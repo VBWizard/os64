@@ -247,6 +247,22 @@ tt_hand_during.html (chrome_hand_during.txt; mode req)
     window has after its frame's first navigation and after its second
     (kept).
 
+tt_hand_jsurl.html, tt_hand_jsurl_f.html (chrome_hand_jsurl.txt; none, req)
+    A javascript: address given ten ways (a link of the page or the frame,
+    aimed at itself or the other; either's location; the frame's src), the
+    frame served with and without the policy, and the two default policies
+    answering apart. The document it runs in judges it, always: that one's
+    default policy is asked, and that one hears the violation. A frame with
+    no policy whose page has one is asked too (tt_hand_reuse.html).
+
+tt_hand_reuse.html, tt_hand_reuse_f.html (chrome_hand_reuse.txt; none, req)
+    A frame with no policy in a page that has one. Its first document keeps
+    the window about:blank had, and with it the asking: innerHTML,
+    script.text, a script's prepare, a string timer and a javascript:
+    address ask the default policy and use a string it answers; null
+    leaves the input and nobody hears a violation; a throw is the sink's. eval and Function do not
+    ask. Its second document, in a window of its own, asks nothing.
+
 tt_hand_nodes.html (chrome_hand_nodes.txt; modes none, req)
     append, prepend, replaceChildren, before, after and replaceWith on a
     script, given a string and a TrustedScript, with a default policy that

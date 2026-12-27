@@ -329,7 +329,7 @@ that hands its value to a shared function.
 | 25 | new Worker | U, `Worker constructor` | `worker.c` `worker_constructor`, `d_string_text` | `d_trusted_text` U | the entry |
 | 26 | importScripts | U, `WorkerGlobalScope importScripts` | `worker.c` `import_scripts`, then `d_url_parse` (shared with fetch and XHR) | `d_trusted_text` U, per argument | the entry, per argument |
 | 27 | SharedWorker, ServiceWorker | U | absent | nothing | their entries, the day they are built |
-| 28 | a `javascript:` URL | S | `scripts.c` `yonder_scripts_address`, for an anchor or area followed on the top page and, since F.12.5, for a frame's `javascript:` address (its src, its location, a link into it); `window.open` runs nothing | nothing: an address is a string | the queued address's own turn, on the decoded source, by the document that would run it (§ 5.6) |
+| 28 | a `javascript:` URL | S | `scripts.c` `yonder_scripts_address`, for an anchor or area followed on the top page and, since F.12.5, for a frame's `javascript:` address (its src set by the page, its location set by anyone); a link aimed at another window, a link inside a frame and `window.open` run nothing | nothing: an address is a string | the queued address's own turn, on the decoded source, by the document that would run it (§ 5.6) |
 | 29 | Element.setHTML, the stream*HTMLUnsafe methods, XSLT | — | absent | nothing | their entries, the day they are built |
 
 - A sink libdom does not have needs no check. Each gets its check the day it
@@ -339,10 +339,7 @@ that hands its value to a shared function.
   setNamedItem and setNamedItemNS and an attached Attr's nodeValue and
   textContent. Whether Chrome treats each as a sink is a capture owed
   (§ 4); TT-2's design gives each its answer.
-- Row 28 changes with a frame's `javascript:` src: once a `javascript:`
-  URL's string result counts in a frame, a frame is a second place one
-  runs. Whichever of that change and TT-2 lands second updates row 28 and
-  D4's case.
+- Row 28's two callers and its one check are § 5.6's.
 
 ### 3.2 One type table
 
@@ -671,6 +668,7 @@ a list handed to a child stays what it was.
 | `document.open()` | unchanged, whoever calls it |
 | a made document (createHTMLDocument, DOMParser, a template's) | has none; its sinks ask the document that made it (§ 5.6) |
 | the window kept across a first navigation (`frame_commit_kept`) | the new document's own list judges. The factory, its default policy and its names stay with the window, as Chrome's do: `chrome_hand_during.txt`, section `kept` (after about:blank then `list`, the old default policy still answers, and a name taken before is "already exists"). The frame's second navigation makes a new window and a new factory |
+| that kept window, when a list it had before named `require-trusted-types-for 'script'` and the new document's does not | nothing is enforced and nothing is reported, but every libdom sink, a script's prepare, a string timer and a `javascript:` address still ask its default policy, and a string it answers is used; null leaves the input as it was; a throw is the sink's own, and the script or the address does not run. eval and Function do not ask. So the window keeps a bit, "asks", set by the first such list and never cleared (`chrome_hand_reuse.txt`; a window made new has it clear) |
 | a worker's response | its own head's lines |
 | a data: or blob: worker | a COPY of the text of its creator's list: it crosses to the worker's thread. No memory for it: the worker does not start |
 | importScripts, module and classic script responses | nothing |
@@ -771,9 +769,18 @@ libdom has only the attribute. Row 26: every argument is checked before any
 URL is parsed.
 
 **Row 28, with F.12.5** (a frame's `javascript:` address runs; its rules are
-named R1 to R6 in IFRAME.md's record of it). Both doors queue the script on
-the document that would run it, and the check is the first thing in that
-queued task (R2), after the decoding and before the run:
+named R1 to R6 in IFRAME.md's record of it). `scripts.c`'s `address_queue`
+is where every such address is decoded and queued on the document that would
+run it, and the check is the first thing in that queued task (R2), after the
+decoding and before the run. In Chrome the document that runs it judges it,
+whoever gave the address (`chrome_hand_jsurl.txt`, ten ways to give one, the
+page and the frame each with and without the policy); here:
+
+| the address is given by | it is run, and judged, in |
+|---|---|
+| a link or an area of the page, followed (`yonder_scripts_address`) | the page's document |
+| a frame's `src`, set by the page, or its `location`, set by anyone (`yonder_scripts_address_string`) | the frame's document |
+| the page's own `location`, a link inside a frame, or a link aimed at another window | nothing runs (DEBTS.md); Chrome runs it in the window that would navigate |
 
 - The document that would run it decides, the frame's own for a frame, with
   that window's own factory and default policy. Its parent's default policy
