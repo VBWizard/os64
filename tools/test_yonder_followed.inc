@@ -333,6 +333,16 @@ static void fw_depth(void) {
     fw_check(told && waited && fw_went()[0]=='\0' && s_pages_followed==0,
              "followed: a link in a frame whose parent frame is removed after it: nothing");
     fw_drop();
+    /* So does a location of code, which would run in this same turn. */
+    fake_answer(NULL,FW_ORIGIN "/k.html",200,FI_HTML_TYPE,FW_KID);
+    (void)fw_open(FW_ORIGIN "/m.html","","<iframe id=g src=/k.html></iframe>","",true);
+    fi_settle();
+    told=frames_js("frames[0].frames[0].location='javascript:void(top.document.getElementById(\"out\").textContent=\"ran\")';"
+                   "document.getElementById('a').remove()");
+    fi_settle();
+    fw_check(told && !probe_text_is("out","ran"),
+             "followed: a location of code in a frame whose parent frame is removed after it: nothing");
+    fw_drop();
 }
 
 /* A person's javascript: link in a frame of an opaque origin whose document
