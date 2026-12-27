@@ -574,12 +574,12 @@ static void fw_early(void) {
         fw_check(os64_streq(fw_went(),rows[i].went),name);
         fw_drop();
     }
-    /* A frame's link to the page clicked as the last bytes of the page are
-     * read: it waits on the page arriving and goes with it onto the screen. */
-    fake_answer(NULL,FW_ORIGIN "/k.html",200,FI_HTML_TYPE,FW_KID);
+    /* A frame's link to the page clicked as the page's last bytes are read,
+     * by the load its last frame was born owing (stream_births): it waits on
+     * the page arriving and goes with it onto the screen. */
     fake_resolve=fw_answer;
-    frames_load_page("<p id=out></p><iframe id=a srcdoc=\"<a id=l href=/to target=_top>l</a>\"></iframe>"
-                     "<script>frames[0].document.getElementById('l').click()</script>",FW_ORIGIN "/page",true);
+    frames_load_page("<p id=out></p><iframe id=a onload=\"var d=this.contentDocument,l=d.createElement('a');l.href='/to';"
+                     "l.target='_top';d.body.appendChild(l);l.click()\"></iframe>",FW_ORIGIN "/page",true);
     fi_settle();
     fw_from=0;
     fw_check(strncmp(fw_went(),"page GET /to",12)==0 && s_pages_followed==0,
