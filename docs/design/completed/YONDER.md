@@ -99,7 +99,7 @@ remaining gates before recommending scripts for ordinary browsing.
   address only, and not on a preflight or a worker's requests), Firefox's
   `Priority` for each kind of request, and `Accept-Language` for Chrome,
   Firefox and Safari. yonder's own asks for English too
-  (`en-US,en;q=0.9`), as a real browser does. A typed agent,
+  (`en-US,en;q=0.9`), as other browsers do. A typed agent,
   Netscape and Lynx claim nothing beyond their strings. A default saved
   as a preset's earlier string (Chrome 154, Firefox 156) is read as that
   preset's current one (`yonder_agent_current`), lines and all. Every

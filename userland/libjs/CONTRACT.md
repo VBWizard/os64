@@ -1193,7 +1193,23 @@ wrapper's module entry (`js_engine.h`) is built on that:
   they are no longer found by name), so a host answers `source` for any
   name of its map, not only for names it has not fetched. Both run inside
   a call and must run no script; `source` may block (a browser fetches a
-  dynamic import there).
+  dynamic import there). A third answer, `baseless(base)`, may be NULL: it
+  is asked when an `import()`'s own specifier resolved to nothing, and
+  says the script named `base` has no address to resolve against (a
+  classic script of another site), which the thrown words then say.
+- **Which `import()` is asking** is `os64_js_realm_import_call`'s answer
+  (patch 0071), for a loader and at any other time: the call's place in the
+  runtime's count, how many calls have been made, and whether the
+  specifier in hand is the call's own or an import written in a module it
+  reached. HTML has calls made before a module failed share the failure
+  and a later one ask for it again; the engine's promise jobs run each
+  call's load long after it was made, so a host compares the call's place
+  with the count it kept at the failure.
+- **An import that fails throws a TypeError in one table's words**
+  (`runtime/words.inc`, `os64_js_words`), by the context's error dialect.
+  An `import()` whose module, or any module under it, could not be had
+  names the address the call named; a specifier that names nothing is
+  named as written.
 - **A module runs once, inside an open task**: `os64_js_module_run(runtime,
   abi, module, outcome)` resolves its imports by name among the modules
   compiled so far (asking `source` for any it cannot find), links and

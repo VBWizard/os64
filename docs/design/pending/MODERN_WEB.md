@@ -3398,13 +3398,14 @@ kept records said `MISSING script module`.
   `exception`, never to an unhandled rejection; a compile's syntax error
   is its outcome's alone, since no task is running to report it.
 - **The page's module map** (`yonder/modules.c`, one per script host, so
-  one per realm). A module is fetched as HTML fetches one: a CORS GET with
-  same-origin credentials through the page's own request path (slice 2's
+  one per realm). A module is fetched as HTML fetches one: a CORS GET,
+  asked for as the script naming it says (§ How a module is asked for),
+  through the page's own request path (slice 2's
   fetch job, the answer told from a fetch()'s by `YONDER_MODULE_TOKEN`),
   ok, a 2xx, typed as JavaScript (`os64_dom_javascript_mime`), read as
   UTF-8 (`script_decode.c`, split out of the script job so both share
   it). Each is compiled as it lands and its imports fetched, each URL
-  once; a graph is READY when everything it reaches is in. An inline
+  once if it can be had; a graph is READY when everything it reaches is in. An inline
   module a running script connects (or `document.write` writes) cannot
   be compiled mid-call: it waits PENDING and the next step compiles it.
   The map keeps every source, because the engine asks the loader again
@@ -3508,6 +3509,48 @@ kept records said `MISSING script module`.
   select-event code, which calls `window.getSelection` unguarded when the
   focused element is not a text field, and its absence unmounted the app.
 - **P5**: GitHub's page, Chris's to run.
+
+### How a module is asked for
+
+*2026-12-27. Chrome 159 was captured first (the frames-f3 kit's
+`workerscope/`, page `ws_m1.html`: every way a page asks for a module, under
+five page policies, and every answer), then yonder on the same page.*
+
+**What the request says is its asker's to say.** HTML gives each script its
+fetch options and its base address, and hands them to what the script
+imports. So a module's request says `Sec-Fetch-Dest: script`, and:
+
+| asked for by | credentials and policy | referrer |
+|---|---|---|
+| a module script's `src`, a preload | the element's `crossorigin` and `referrerpolicy` | the document |
+| an import statement, or `import()` in a module | the importer's, with the policy its own answer's `Referrer-Policy` named | the importer's base address |
+| `import()` in a classic script | its element's | the script's address; an inline one's, the document's base |
+| the same in another site's script fetched without CORS | its element's | none, and a relative specifier resolves to nothing |
+| `import()` in a string timer | none | none |
+
+`crossorigin=use-credentials` sends another host its cookies; anything else
+sends them to the page's own alone. Two askers of one address are one
+request, the first's. **`Origin` to a script's own host** goes under the
+Chrome agent alone (the preset's `script_origin`): the Fetch standard names
+no origin on a same-origin GET, and Chrome does for a script element's CORS
+request, though not for its own `fetch()`.
+
+**A module that could not be had is asked for again** by the next script
+element, preload or `import()` that reaches it, as HTML's map keeps no
+failed fetch. Whoever asked before it failed shares the failure: three
+`import()`s of one address made together are one request, and the engine
+tells the loader which call it is serving (libjs patch 0071). An ask walks
+its graph once and asks once for whatever in it failed. What was fetched is
+never fetched again: a module with a syntax error, or one that threw,
+throws its error again for a second script element, evaluating nothing.
+
+**What a page is told.** An `import()` that fails throws a TypeError naming
+the address the call was given, however deep the module that failed; the
+words are the agent's, in one table (libjs `words.inc`). `window.onerror`'s
+file is the one its line and column count in, a module's own.
+
+Left: a module's `integrity`, the place of a throw apart from the error's,
+and the page's own `Referrer-Policy` header (DEBTS.md).
 
 ### Import maps, as built
 

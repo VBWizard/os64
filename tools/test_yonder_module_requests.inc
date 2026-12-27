@@ -396,6 +396,35 @@ static void mr_kept_case(void) {
     mr_drop();
 }
 
+/* A module an import() was the first to name, then a script element's: it is
+ * asked for once and evaluated once, and the element hears `load`, with the
+ * module's error at the window when it threw. */
+static void mr_imported_first_case(void) {
+    fake_fetch_reset();
+    mr_answer("https://fixture.test/i/good.js",MR_JS,"note('good')");
+    mr_answer("https://fixture.test/i/throws.js",MR_JS,"note('threw');throw Error('boom')");
+    mr_page("<script>onerror=(m,f)=>note('window '+f);"
+            "function add(src){var s=document.createElement('script');s.type='module';s.src=src;"
+            "s.onload=()=>note('load');s.onerror=()=>note('error');document.head.append(s)}</script>",true);
+    static const struct { const char *path, *imported, *element; } kKinds[]={
+        {"/i/good.js","good|imported","load"},
+        {"/i/throws.js","threw|Error","window https://fixture.test/i/throws.js|load"}};
+    for (size_t i=0;i<sizeof(kKinds)/sizeof(kKinds[0]);i++) {
+        char code[256], url[128];
+        snprintf(url,sizeof(url),"https://fixture.test%s",kKinds[i].path);
+        snprintf(code,sizeof(code),"order=[];import('%s').then(()=>note('imported'),e=>note(e.name))",kKinds[i].path);
+        bool ran=frames_js(code);
+        mr_settle();
+        check(ran && probe_text_is("out",kKinds[i].imported),"module requests: an import() is the first to name a module");
+        snprintf(code,sizeof(code),"order=[];add('%s')",kKinds[i].path);
+        ran=frames_js(code);
+        mr_settle();
+        check(ran && probe_text_is("out",kKinds[i].element) && fmod_sent(url)==1,
+              "module requests: a script element of it then asks for nothing and evaluates nothing again");
+    }
+    mr_drop();
+}
+
 /* A page whose error handler names the failing module again: each ask is a
  * request through the ordinary door, answered by a task of its own, so the
  * page asks once a landing and holds no turn. */
@@ -476,6 +505,7 @@ static void module_request_cases(void) {
     mr_again_case();
     mr_together_case();
     mr_kept_case();
+    mr_imported_first_case();
     mr_retry_case();
     mr_inline_file_case();
     if (s_frames_switch) mr_frames_case();

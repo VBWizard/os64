@@ -64,7 +64,7 @@ typedef struct {
     char *source;           // the text the loader answers from (CONTRACT.md)
     size_t length;
     os64_js_module_t *handle;
-    os64_js_module_t *importer; // BROKEN: the module last run in its place (importer_of)
+    os64_js_module_t *importer; // no handle: the module last run in its place (importer_of)
     // Until it is compiled: its compiled form, when the cache holds its
     // body (yonder_modules_answered).
     yonder_bytecode_t *bytecode;
@@ -966,9 +966,11 @@ bool yonder_modules_owed(const yonder_modules_t *m)
     return !m->ended && (m->taken || m->pending != 0);
 }
 
-// A one-line module importing `entry`, which has a syntax error, to run in
-// its place: the engine then throws what the entry's compile threw, as it
-// does for a graph that reaches a broken module. NULL on no memory.
+// A one-line module importing `entry`, which has no handle of the map's, to
+// run in its place. BROKEN: the engine throws what the entry's compile
+// threw, as it does for a graph that reaches a broken module. LOADED: the
+// engine has it already, by an import(), and evaluates it no second time;
+// one that threw throws its error again. NULL on no memory.
 static os64_js_module_t *importer_of(yonder_modules_t *m, int32_t entry)
 {
     // As long as the entry's name, which a data: URL makes any length:

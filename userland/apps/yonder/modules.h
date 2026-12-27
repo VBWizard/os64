@@ -3,11 +3,12 @@
 
 // A WINDOW'S MODULE MAP (HTML § "fetch a module script graph"; MODERN_WEB.md
 // § Slice 3): every module a document's module scripts reach, by its URL,
-// each fetched once, compiled as it lands, and found by that name when a
-// module that imports it runs (libjs CONTRACT.md § Modules). The map is per
-// realm (IFRAME.md F.7.20): a page's and each of its frames' documents has
-// its own, which is its realm's loader and compiles in that realm, so the
-// same URL in two of them is two modules. A graph is READY when its entry
+// each fetched once if it can be had, compiled as it lands, and found by
+// that name when a module that imports it runs (libjs CONTRACT.md
+// § Modules). The map is per realm (IFRAME.md F.7.20): a page's and each of
+// its frames' documents has its own, which is its realm's loader and
+// compiles in that realm, so the same URL in two of them is two modules. A
+// graph is READY when its entry
 // and everything it imports, all the way down, have been fetched and
 // compiled; FAILED when any of them could
 // not be fetched or was not JavaScript, and then nothing of it runs. A
@@ -186,10 +187,11 @@ bool yonder_modules_owed(const yonder_modules_t *m);
 bool yonder_modules_settle(yonder_modules_t *m);
 
 // `entry`'s graph, READY, run inside the task the caller has open
-// (os64_js_module_run's outcome). An entry with nothing of the map's to run
-// (its compile threw, an import() loaded it) or already run is imported by a
-// one-line module run in its place: HTML evaluates a module once, and a
-// second script naming one that failed hears its error again.
+// (os64_js_module_run's outcome). HTML evaluates a module once, and a second
+// script naming one that failed hears its error again, so one run already is
+// OK or throws what it threw. An entry with no handle of the map's (its
+// compile threw, or an import() loaded it) is imported by a one-line module
+// run in its place.
 os64_js_status_t yonder_modules_run(yonder_modules_t *m, int32_t entry, os64_js_outcome_t *outcome);
 
 #endif
