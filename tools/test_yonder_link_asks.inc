@@ -55,6 +55,62 @@ static void link_ask_went_cases(void) {
     }
 }
 
+/* rel=noreferrer followed here (chrome_ref.txt): no Referer, for a pressed
+ * link and a clicked one, read at the click; the request is still the
+ * page's own, and same-origin. */
+static void link_ask_noreferrer_cases(void) {
+    static const struct { const char *name, *script; bool named; } rows[]={
+        {"pressed, without it",NULL,true},
+        {"pressed, with it","a.rel='nofollow NoReferrer'",false},
+        {"pressed, noopener alone","a.rel='noopener'",true},
+        {"clicked","a.rel='noreferrer';a.click()",false},
+        {"clicked and removed","a.rel='noreferrer';a.click();a.remove()",false},
+        {"clicked, taken off after","a.rel='noreferrer';a.click();a.removeAttribute('rel')",false},
+        {"clicked, put on after","a.click();a.rel='noreferrer'",true},
+        {"put on in a listener","a.onclick=function(){a.rel='noreferrer'};a.click()",false},
+        {"aimed at a name","a.target='other';a.rel='noreferrer';a.click()",false},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char name[160];
+        link_ask_page(LINK_ASK_PAGE);
+        bool press=strncmp(rows[i].name,"pressed",7)==0;
+        if(rows[i].script!=NULL) check(frames_js(rows[i].script),"link asks: rel's script");
+        if(press) input_click_at("a");
+        const yonder_trip_t *t=trip_now();
+        snprintf(name,sizeof(name),"link asks: noreferrer, %s: %s",rows[i].name,rows[i].named ? "the page named" : "no Referer");
+        bool right=t!=NULL && os64_streq(link_ask_went(),"/first") && t->metadata.activation==press &&
+                   os64_streq(t->referrer,rows[i].named ? g.page.way.url : "") &&
+                   os64_streq(g.stream.referrer,t->referrer) &&
+                   t->metadata.site==WAY_SITE_SAME_ORIGIN && os64_streq(t->metadata.origin.host,"fixture.test");
+        if(!right) fprintf(stderr,"%s: went '%s' from '%s'\n",name,link_ask_went(),t!=NULL ? t->referrer : "");
+        check(right,name);
+        load_drop();
+    }
+    /* A local page's link still reaches another file. */
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000;
+    slurp_path="/tests/pages/a.html"; slurp_bytes="<a id=next rel=noreferrer href=b.html>next</a>";
+    open_address(slurp_path,NAV_GO,NULL,NULL);
+    check(loop_settle() && probe_id("next"),"link asks: a local page");
+    slurp_path="/tests/pages/b.html"; slurp_bytes="<p id=out>linked file</p>";
+    follow_link(os64_page_link_for(page_model(&g.page),probe_id("next")));
+    check(g.stream.active && g.stream.local!=NULL && loop_settle() && probe_text_is("out","linked file"),
+          "link asks: noreferrer, from a local page to a file: the file opens");
+    slurp_path=NULL;
+    loop_drop();
+    /* A follow the bar asks about first keeps both: no Referer, and the
+     * page's origin. */
+    loop_asked="https://fixture.test/p"; loop_final="https://fixture.test/final"; loop_encrypted=true;
+    link_ask_page("<p id=out>-</p><a id=a rel=noreferrer href='http://fixture.test/first'>a link</a>");
+    loop_asked=loop_final=NULL; loop_encrypted=false;
+    check(frames_js("document.getElementById('a').click()"),"link asks: a downgrade's click");
+    check(g.asker==ASK_REQUEST && g.pending_referrer[0]=='\0' && os64_streq(g.pending_initiator.host,"fixture.test") &&
+          os64_streq(g.pending_initiator.scheme,"https"),
+          "link asks: noreferrer, a downgrade the bar asks about: no Referer, and the page's origin");
+    bar_answered(false);
+    load_drop();
+}
+
 /* A place in this page: the move made at the follow, its element looked
  * for in the page as it is by then. */
 static void link_ask_place_cases(void) {
@@ -139,6 +195,7 @@ static void link_ask_refused_cases(void) {
 
 static void link_ask_yonder_cases(void) {
     link_ask_went_cases();
+    link_ask_noreferrer_cases();
     link_ask_place_cases();
     link_ask_script_case();
     link_ask_blank_cases();

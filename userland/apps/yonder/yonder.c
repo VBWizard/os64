@@ -38255,16 +38255,13 @@ static int32_t link_at(int32_t x, int32_t y)
 }
 
 // The door a link's own `target` and `rel`, and the document's `<base
-// target>`, aim it at (admit.h): one attribute lookup and one compare for a
-// link aimed nowhere.
+// target>`, aim it at (admit.h).
 static admit_t link_door(const os64_page_t *model, const os64_html_node_t *node)
 {
     const os64_html_attr_t *target = node != NULL ? os64_html_attr(node, "target") : NULL;
-    const char *base = os64_page_base_target(model);
-    if (target == NULL && base == NULL)
-        return (admit_t){ADMIT_IN_PLACE, false};
-    const os64_html_attr_t *rel = os64_html_attr(node, "rel");
-    return admit_door(NULL, target != NULL ? target->value : NULL, base, rel != NULL ? rel->value : NULL);
+    const os64_html_attr_t *rel = node != NULL ? os64_html_attr(node, "rel") : NULL;
+    return admit_door(NULL, target != NULL ? target->value : NULL, os64_page_base_target(model),
+                      rel != NULL ? rel->value : NULL);
 }
 
 // The address a link or a form aimed at _blank opens a window at:
@@ -38350,6 +38347,17 @@ static void link_followed(os64_page_verdict_t verdict, os64_page_request_t reque
         way_origin_t storage;
         const way_origin_t *initiator;
         const char *from = page_navigation_from(&storage, &initiator);
+        // rel=noreferrer hides the page's address and not its origin, which
+        // the request's site is still judged from (Chrome 159). A local
+        // page sends no Referer, and its address is what lets it name
+        // another file (request_navigate).
+        if (door.noreferrer && !(os64_strlen(from) >= 7 && os64_memcmp(from, "file://", 7) == 0)) {
+            if (initiator == NULL) {
+                way_origin_of(from, 0, &storage);
+                initiator = &storage;
+            }
+            from = "";
+        }
         request_navigate(&request, NAV_GO, ask, from, initiator, by, g.page.diag);
     } else {
         if (reason_refuses(request.reason))

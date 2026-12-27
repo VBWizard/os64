@@ -1964,8 +1964,14 @@ off N, a question up N, after a No N, the limit N; target=_blank read in
 place N`.
 
 **What a page that never asks pays.** Nothing at a turn: the table is
-still made at the first open. Following a link reads its `target` (one
-attribute lookup) and the model's base target, at the follow; a form's
+still made at the first open. Following a link reads its `target` and
+`rel` (an attribute lookup each) and the document's base target: at the
+follow on a page with no script, at the click on one with
+(`os64_page_link_ask`). `rel=noreferrer` counts for a
+link followed here too: its request carries no Referer, and is still the
+page's own. A form's `rel` counts for a new window alone, as in Chrome
+159, which sends the Referer of a `rel=noreferrer` form sent in place. A
+form's
 send reads its submitter's `formtarget` and its own `target` the same
 way.
 
