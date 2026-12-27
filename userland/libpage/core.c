@@ -1462,6 +1462,17 @@ const char *os64_page_base_target(const os64_page_t *page)
     return page != NULL ? page->base_target : NULL;
 }
 
+const char *os64_page_target(const char *own, const char *base)
+{
+    const char *target = own != NULL && (own[0] != '\0' || base == NULL) ? own : base;
+    bool broken = false, open = false;
+    for (const char *p = target; p != NULL && *p != '\0'; p++) {
+        broken = broken || *p == '\t' || *p == '\n' || *p == '\r';
+        open = open || *p == '<';
+    }
+    return broken && open ? "_blank" : target;
+}
+
 int32_t os64_page_nforms(const os64_page_t *page)
 {
     return page != NULL ? page->nforms : 0;

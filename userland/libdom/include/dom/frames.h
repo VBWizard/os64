@@ -146,8 +146,9 @@ typedef struct {
  * `initial` is an active, origin-bearing member of this cluster, in no context.
  * That no author script has run in it is the HOST'S precondition: the one
  * symptom the call checks is a globalThis that is no longer the one installed
- * with the binding, which it refuses. `name` is the initial target name, the
- * element's `name` attribute at creation for a child (NULL reads as ""), of
+ * with the binding, which it refuses. `name` is the initial target name: for a
+ * child its element's `name` attribute as the frame was born, which a host
+ * that makes the context later has kept (NULL reads as ""), of
  * any length the cluster's budget takes (a root's carried name is given
  * after, by os64_dom_window_name_set, since it may hold NULs). Changing the
  * attribute afterwards does not rename the context. Generation starts at 1,
@@ -393,6 +394,13 @@ bool os64_dom_births(os64_dom_t *, os64_js_outcome_t *outcome);
  * thread, any engine state, allocation-free. */
 uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *element);
 
+/* Whether the iframe `element` has no window yet because the insertion under
+ * way has not come to its turn (html.h's birth load): the hook is not asked
+ * for it, and a host that walks the iframes while a script runs passes it
+ * over for the same reason. False for a NULL holder and one in no cluster.
+ * Owner thread, any engine state. */
+bool os64_dom_frame_unturned(const os64_dom_t *holder, const os64_html_node_t *element);
+
 /* A FRAME'S BLOB ADDRESS (BLOB_URLS.md § 1.3, IFRAME.md § data: and blob:
  * frames). HTML takes the entry a blob: src names where the iframe is
  * connected with it or given it while connected, inside the script's call,
@@ -573,11 +581,14 @@ void os64_dom_context_navigation_held(os64_dom_context_t *);
 /* Whether an ask waits at the binding, its own or its context's, that takes
  * its window to another document: not a place in this one, code of its own,
  * a step in its history, a download, a new window, or a form that is sent
- * nowhere (a dialog's, one that failed its checks). A link to a
- * place in the document, followed after such an ask, leaves the document no
- * less (`<a href="#" onclick="location='/next'">` goes to /next in Chrome 159
- * and Firefox), so a host asks this before it lets one replace the other. */
-bool os64_dom_navigation_leaves(const os64_dom_t *);
+ * nowhere (a dialog's, one that failed its checks). `windows` says whether
+ * the host opens a window for an ask aimed at `_blank`; one that opens none
+ * takes it in the ask's own window, as a POST aimed there goes either way.
+ * A link to a place in the document, followed after such an ask, leaves the
+ * document no less (`<a href="#" onclick="location='/next'">` goes to /next
+ * in Chrome 159 and Firefox), so a host asks this before it lets one
+ * replace the other. */
+bool os64_dom_navigation_leaves(const os64_dom_t *, bool windows);
 
 #pragma GCC visibility pop
 #endif

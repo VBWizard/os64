@@ -1311,8 +1311,10 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
     }
     if ((html_element(node, OS64_HTML_TAG_A) || html_element(node, OS64_HTML_TAG_AREA)) &&
         os64_html_attr_ns(node, NULL, "href") != NULL) {
-        /* A link in a document with no window cannot navigate. */
-        if (d_window_document(dom, node)) d_follow(dom, OS64_DOM_NAVIGATE_FOLLOW, node, NULL, saved->native);
+        /* HTML's "cannot navigate": a link in a document with no window,
+         * and an area that is not in its document, where an a may be. */
+        if (d_window_document(dom, node) && (html_element(node, OS64_HTML_TAG_A) || d_connected(node)))
+            d_follow(dom, OS64_DOM_NAVIGATE_FOLLOW, node, NULL, saved->native);
         return 1;
     }
     bool button = html_element(node, OS64_HTML_TAG_BUTTON);
