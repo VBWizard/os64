@@ -40,8 +40,6 @@ static void link_ask_went_cases(void) {
         {"cancelled","a.onclick=function(){a.remove();return false};a.click()",""},
         {"another page's place, and that page's address taken after",
          "a.href='/later#here';a.click();history.pushState(null,'','/later')","/later"},
-        /* DEBTS.md: a named target goes in place. */
-        {"aimed at a name no window has, removed","a.target='other';a.click();a.remove()","/first"},
     };
     for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
         char name[160];
@@ -71,7 +69,6 @@ static void link_ask_noreferrer_cases(void) {
         {"clicked, taken off after","a.rel='noreferrer';a.click();a.removeAttribute('rel')",false},
         {"clicked, put on after","a.click();a.rel='noreferrer'",true},
         {"put on in a listener","a.onclick=function(){a.rel='noreferrer'};a.click()",false},
-        {"aimed at a name","a.target='other';a.rel='noreferrer';a.click()",false},
     };
     for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
         char name[160];
@@ -195,6 +192,35 @@ static void link_ask_blank_cases(void) {
     s_popups=popups;
 }
 
+/* A name no window has, for a link gone by the turn as for one that stays:
+ * a window is asked about. With `frames` off it goes in place (DEBTS.md),
+ * as its click read it. */
+static void link_ask_named_cases(void) {
+    static const struct { const char *name, *script; bool referrer; } rows[]={
+        {"kept","a.target='other';a.click()",true},
+        {"removed","a.target='other';a.click();a.remove()",true},
+        {"with noreferrer","a.target='other';a.rel='noreferrer';a.click()",false},
+    };
+    links_popups_t popups=s_popups;
+    s_popups=LINKS_POPUPS_ASK;
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char name[160];
+        link_ask_page(LINK_ASK_PAGE);
+        check(frames_js(rows[i].script),"link asks: a named link's click");
+        const yonder_trip_t *t=trip_now();
+        snprintf(name,sizeof(name),"link asks: aimed at a name no window has, %s: %s",rows[i].name,
+                 s_frames_switch ? "a window is asked about, and the page stays" : "followed here");
+        check(s_frames_switch ? windows_counts().asked==1 && g.asker==ASK_WINDOW && t==NULL
+                              : windows_counts().asked==0 && g.asker==ASK_NONE && t!=NULL &&
+                                    os64_streq(link_ask_went(),"/first") &&
+                                    os64_streq(t->referrer,rows[i].referrer ? g.page.way.url : ""),name);
+        if(g.asker==ASK_WINDOW) bar_answered(false);
+        load_drop();
+        if(s_links!=NULL) windows_table_free();
+    }
+    s_popups=popups;
+}
+
 /* A blob: address: `download` as the click read it saves the entry the
  * click took, whatever has become of the link and the address since; with
  * no `download` it is a page yonder does not open. */
@@ -248,6 +274,7 @@ static void link_ask_yonder_cases(void) {
     link_ask_place_cases();
     link_ask_script_case();
     link_ask_blank_cases();
+    link_ask_named_cases();
     link_ask_blob_cases();
     link_ask_refused_cases();
 }
