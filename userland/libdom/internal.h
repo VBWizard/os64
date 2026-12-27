@@ -635,6 +635,7 @@ typedef struct {
     int32_t delta;
     bool user_activated;
     char url[OS64_DOM_URL_MAX];
+    os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link, owned */
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
 } DNavigation;
 /* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was

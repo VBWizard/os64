@@ -1505,7 +1505,7 @@ static void script_types(void) {
     probe_page("<p id=result>before</p><script>document.getElementById('next').setAttribute('language','VBScript');</script>"
         "<script id=next language=JavaScript>document.getElementById('result').textContent='ran';</script>",true);
     script_turn();script_turn();
-    check(probe_text_is("result","before"),"queued script rechecks changed language before execution");
+    check(probe_text_is("result","ran"),"a queued script whose language changed runs as the kind it was prepared as");
     probe_drop();
 }
 static void identity_and_edit(void) {
@@ -3268,10 +3268,10 @@ static void reclaim_browser_holders(void) {
         "<script>document.getElementById('heading').textContent='removed script ran';</script>",true);
     script_turn();
     check(probe_text_is("heading","replacement") && yonder_scripts_pending(g.page.scripts),
-        "replacement drops queued script after publishing a fresh layout");
+        "a queued script waits its turn after the replacement publishes a fresh layout");
     script_turn();
-    check(probe_text_is("heading","replacement") && !yonder_scripts_pending(g.page.scripts),
-        "queue hold permits safely skipping detached script after old layout release");
+    check(probe_text_is("heading","removed script ran") && !yonder_scripts_pending(g.page.scripts),
+        "queue hold keeps a detached script for its turn after old layout release");
     probe_drop();
 
     probe_page("<div id=scroll style='overflow:auto;width:50px;height:30px'><p>content</p></div>",false);
@@ -24097,6 +24097,8 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_no_content.inc"
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
+#include "test_yonder_link_asks.inc"
+#include "test_yonder_script_asks.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_svg_measure.inc"
@@ -24330,6 +24332,16 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"stopped: text released");
         check(live==0,"stopped: heap empty");
         printf("Yonder stopped (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_ASKS_ONLY")) {
+        /* What a script has asked for and then taken away, alone. */
+        link_ask_yonder_cases();
+        script_ask_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"asks: text released");
+        check(live==0,"asks: heap empty");
+        printf("Yonder asks (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_INSIDE_ONLY")) {
@@ -24774,6 +24786,8 @@ int main(void)
     forms_cost_cases();
     frames_motion_cases();
     stopped_cases();
+    link_ask_yonder_cases();
+    script_ask_cases();
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();

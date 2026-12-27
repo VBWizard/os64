@@ -325,7 +325,7 @@ revoke lists it on to release it past the lock: 304 bytes.
 | a classic script | `script_fetch` | the script's document | no blob case of its own: its take is `yonder_scripts_blob_take`'s (the last row) |
 | a module, `import()` | `module_start`, `module_run_now` (scripts.c) | the module's document | no blob case of its own: its take is `yonder_scripts_blob_take`'s |
 | media | `media_open` | the element's document | no blob case of its own: its take is `yonder_scripts_blob_take`'s |
-| a `download` link the binding took no entry for, the download bar's two asks | `blob_follow`, `page_downloadable`, `download_ask_page` | the page's root | scripted host "blob download: the page named an entry" (the root's take); the rest is `yonder_scripts_blob_take`'s |
+| the download bar's two asks | `page_downloadable`, `download_ask_page` | the page's root | scripted host "blob download: the page named an entry" (the root's take); the rest is `yonder_scripts_blob_take`'s |
 | a worker's script | `workers_fetch` | the document making the worker | scripted host "workers: a blob: worker's job carries its entry" |
 | a worker's `importScripts` | `workers_import` | the worker's own blob origin (`Record.blob_origin`, set when its binding is made) | workers host "it takes a blob: entry as the origin the worker's binding names its URLs as" |
 | the host's own door | `yonder_scripts_blob_take` | the binding's blob origin, kept on the host when the binding is retired (`blob_as_keep`); before a binding, the requester's origin, else the address's | csp sandbox "its host's door finds its URL, its address's tuple and another opaque origin do not"; frames blob "the cross-origin frame's URL is found by it alone" |

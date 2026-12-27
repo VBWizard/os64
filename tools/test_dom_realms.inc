@@ -241,6 +241,9 @@ static void cluster_navigation(os64_dom_t **bindings, ClusterProvider *providers
             os64_html_release(providers[i].document, ask.node);
         }
         if (ask.submitter) os64_html_release(providers[i].document, ask.submitter);
+        check(!asked || (ask.link != NULL) == (kind == OS64_DOM_NAVIGATE_FOLLOW),
+              "cluster navigation: a followed link comes read, no other ask does");
+        os64_page_link_ask_free(ask.link);
     }
 }
 
