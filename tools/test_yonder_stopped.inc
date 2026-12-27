@@ -523,8 +523,9 @@ static void stopped_refused_case(int way) {
 }
 
 static void stopped_cases(void) {
-    bool was_animations=s_animations;
+    bool was_animations=s_animations, was_diag=s_diag.on;
     s_animations=true;
+    s_diag.on=false;    /* on, "SCRIPTS ON" stands before what st_says looks for */
     frames_budget(false);
     for (int way=0;way<HV_WAYS;way++)
         for (int framed=0;framed<(s_frames_switch ? 2 : 1);framed++) {
@@ -551,4 +552,5 @@ static void stopped_cases(void) {
     }
     stopped_left_case();
     s_animations=was_animations;
+    s_diag.on=was_diag;
 }
