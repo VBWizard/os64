@@ -471,8 +471,7 @@ the same vintage, listed so one PR list covers the between-arcs work:
   the uncommitted perf-6 record work): the P5 whole-views reading, the
   dirty-rectangle-list decision, "throttle, not freeze", the frame-timing
   switch, the paused-animation test.
-- Transitions and `:hover` (PILE3.md § Transitions): the slice after the
-  perf slice by Chris's 10/14 word.
+- ~~Transitions and `:hover`~~ built (TRANSITIONS.md, HOVER.md).
 - The fonts rows, last by Chris's 10/16 ruling: S9a5, S9b (WOFF2; three
   quarters of the census's web fonts ship WOFF2 only), named families and
   aliases in `fonts.conf`.

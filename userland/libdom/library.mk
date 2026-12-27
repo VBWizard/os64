@@ -50,6 +50,9 @@ LIBDOM_SRCS += libdom/media_session.c
 LIBDOM_SRCS += libdom/fullscreen.c
 # FOCUS.md: the focus, its steps and its events.
 LIBDOM_SRCS += libdom/focus.c
+# HOVER.md: a state bit along a flat-tree chain and its record, which the
+# focus and the pointer share.
+LIBDOM_SRCS += libdom/state_chain.c
 # P2a: a script's failures, as the window's error and rejection events.
 LIBDOM_SRCS += libdom/report.c
 # P1-Da: the document's state reads and document.body's setter.

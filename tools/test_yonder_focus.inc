@@ -30,7 +30,7 @@ static void focus_count_case(void) {
     asks_perform(g.page.scripts,page_doc(&g.page),true);
     inputs_run();
     script_rebuild();
-    uint64_t beyond=os64_html_version_beyond_focus(g.page.way.doc), version=os64_html_version(g.page.way.doc);
+    uint64_t beyond=os64_html_version_beyond_state(g.page.way.doc), version=os64_html_version(g.page.way.doc);
     const flow_tree_t *tree=g.page.tree;
     const os64_page_t *model=page_model(&g.page);
     yonder_scripts_dispatch(g.page.scripts,probe_id("go"),&click,NULL,&outcome);
@@ -42,7 +42,7 @@ static void focus_count_case(void) {
           "focus count: the last call's field is focused");
     check(g.ui.focus==probe_field("a")->w,"focus count: the window follows to the last field's widget");
     script_rebuild();
-    check(os64_html_version(g.page.way.doc)!=version && os64_html_version_beyond_focus(g.page.way.doc)==beyond,
+    check(os64_html_version(g.page.way.doc)!=version && os64_html_version_beyond_state(g.page.way.doc)==beyond,
           "focus count: the focus's bits alone moved the document");
     check(page_model(&g.page)==model,"focus count: the model is never rebuilt");
     check(g.page.tree==tree && g.page.rendered_version==os64_html_version(g.page.way.doc),
@@ -764,7 +764,7 @@ static void focus_key_rings_pressed_case(bool scripts) {
 /* Twenty focus moves on a page whose faces have unicode-ranges, each its
  * own task and rebuild: a focus restyle kept in the shown tree moves no
  * character, so the document's characters are not walked again for it
- * (webfonts_chars keys on the version beyond the focus bits); a kept
+ * (webfonts_chars keys on the version beyond the state bits); a kept
  * restyle that is not the focus's (a class) walks them. */
 static void focus_webfonts_walk_case(void) {
     probe_page("<!doctype html><style>@font-face{font-family:Web;src:url(w.ttf);unicode-range:U+61-7F}"
@@ -781,7 +781,7 @@ static void focus_webfonts_walk_case(void) {
     asks_perform(g.page.scripts,page_doc(&g.page),true);
     inputs_run();
     script_rebuild();
-    uint64_t beyond=os64_html_version_beyond_focus(g.page.way.doc), walks=0;
+    uint64_t beyond=os64_html_version_beyond_state(g.page.way.doc), walks=0;
     int kept=0;
     for (int i=0;i<20;i++) {
         const flow_tree_t *was=g.page.tree;
@@ -799,7 +799,7 @@ static void focus_webfonts_walk_case(void) {
     const os64_html_node_t *focused=NULL;
     check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("a"),"webfonts walk: the twentieth move's field");
     printf("  webfonts walk: %d of 20 moves kept the shown tree, %llu walks in them\n",kept,(unsigned long long)walks);
-    check(os64_html_version_beyond_focus(g.page.way.doc)==beyond && kept>=19,
+    check(os64_html_version_beyond_state(g.page.way.doc)==beyond && kept>=19,
           "webfonts walk: the moves are focus restyles, kept in the shown tree");
     check(walks==0,"webfonts walk: no walk of the document's characters for a kept focus move");
     const flow_tree_t *was=g.page.tree;
