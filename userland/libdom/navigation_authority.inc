@@ -92,6 +92,15 @@ static bool javascript_address(const char *url)
     return true;
 }
 
+/* A navigation of `context` asked now lets go of the one waiting at the
+ * context's other door: a root's binding's queue, or a frame's `src` or
+ * `srcdoc` set and not yet followed. */
+static void navigation_replaces(DBrowsingContext *context)
+{
+    if (context->parent) d_frame_unmark(context);
+    else if (context->active) d_navigate(context->active, OS64_DOM_NAVIGATE_NONE, NULL, 0);
+}
+
 static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst value,
     DNavigationAction action)
 {
@@ -187,8 +196,7 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
      * is unmarked. What replaced them is not given back if this request is
      * later refused or goes stale, as HTML does not restart an aborted
      * navigation. */
-    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
-    else d_frame_unmark(context);
+    navigation_replaces(context);
     return JS_UNDEFINED;
 }
 
@@ -269,4 +277,39 @@ bool os64_dom_context_navigation_dispatch(os64_dom_context_t *context,
 void os64_dom_context_navigation_cancel(os64_dom_context_t *context)
 {
     d_navigation_cancel(context);
+}
+
+void os64_dom_context_navigation_held(os64_dom_context_t *context)
+{
+    if (!context) return;
+    d_navigation_cancel(context);
+    navigation_replaces(context);
+}
+
+/* Whether an ask of `kind` for `url` takes `dom`'s window to another
+ * document: not a place in this one, nor code of its own. A traversal is
+ * not one either: it goes from the entry the window is at when it is
+ * performed, which a place followed after it has added to. */
+static bool address_leaves(const os64_dom_t *dom, os64_dom_navigation_kind_t kind, const char *url)
+{
+    if (kind == OS64_DOM_NAVIGATE_HISTORY) return false;
+    if (kind != OS64_DOM_NAVIGATE_URL && kind != OS64_DOM_NAVIGATE_REPLACE) return true;
+    if (javascript_address(url)) return false;
+    size_t keep = before_fragment(url);
+    const char *own = page_url(dom);
+    return url[keep] != '#' || keep != before_fragment(own) || os64_memcmp(url, own, keep) != 0;
+}
+
+bool os64_dom_navigation_leaves(const os64_dom_t *dom)
+{
+    if (!dom) return false;
+    const DNavigation *own = &dom->navigation;
+    const DNavigationRequest *asked = dom->browsing_context ? dom->browsing_context->navigation : NULL;
+    if (own->kind == OS64_DOM_NAVIGATE_FOLLOW) {
+        const os64_page_link_ask_t *link = own->link;
+        return link && link->href.url && !link->download && !(link->same_document && link->href.has_fragment) &&
+               !(link->target && os64_streq_nocase(link->target, "_blank")) && !javascript_address(link->href.url);
+    }
+    if (own->kind != OS64_DOM_NAVIGATE_NONE) return address_leaves(dom, own->kind, own->url);
+    return asked && asked->kind != OS64_DOM_NAVIGATE_NONE && address_leaves(dom, asked->kind, asked->url);
 }

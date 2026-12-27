@@ -563,6 +563,20 @@ bool os64_dom_context_navigation_dispatch(os64_dom_context_t *,
  * was made after it, or the request's ask would have cleared it. NULL
  * does nothing. */
 void os64_dom_context_navigation_cancel(os64_dom_context_t *);
+/* The host itself holds an ask for this context, a link followed or a form
+ * sent into it that it took (dom/dom.h, `follow`): whatever waited at the
+ * context's doors is let go, as an accepted ask of the binding's lets it
+ * go. The host lets its own go when a later ask is accepted at enqueue, for
+ * a mark it finds set, and when it takes a root's own ask. NULL does
+ * nothing. */
+void os64_dom_context_navigation_held(os64_dom_context_t *);
+/* Whether an ask waits at the binding, its own or its context's, that takes
+ * its window to another document: not a place in this one, code of its own,
+ * a step in its history, a download or a new window. A link to a
+ * place in the document, followed after such an ask, leaves the document no
+ * less (`<a href="#" onclick="location='/next'">` goes to /next in Chrome 159
+ * and Firefox), so a host asks this before it lets one replace the other. */
+bool os64_dom_navigation_leaves(const os64_dom_t *);
 
 #pragma GCC visibility pop
 #endif

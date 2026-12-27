@@ -183,6 +183,14 @@ typedef struct {
     // answers the host's own `url` and origin, its `url` the base, and
     // not encrypted.
     bool (*navigation_source)(void *opaque, const yonder_scripts_t *source, os64_dom_frame_nav_snapshot_t *out);
+    // With `frames`, asked as navigation_loaded is: the policy accepted an
+    // ask to navigate the document of `target`, so an older ask the window
+    // itself holds for it is over. NULL is a window that holds none.
+    void (*navigation_accepted)(void *opaque, const yonder_scripts_t *target);
+    // A link followed or a form sent in the document of `source` (the root
+    // host or a member), given `opaque`: libdom's `follow` option (dom.h),
+    // whose rules are this one's.
+    bool (*follow)(void *opaque, const yonder_scripts_t *source, const os64_dom_follow_t *ask);
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -1220,6 +1228,22 @@ typedef enum {
     YONDER_NAV_OTHER,       // anything else: a frame not under it, another window
 } yonder_nav_to_t;
 bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activated);
+
+// WHO MAY NAVIGATE WHOM within one page (scripts.c § The navigation policy
+// has the rule): a document whose sandbox word is `word`, whose transient
+// activation is `activated`, navigating a context standing in relation `to`
+// to its own, `familiar` when the target's document or one above it is of
+// the asking document's origin. A script's location and a link or a form a
+// person or a script follows are judged by it alike.
+typedef enum {
+    YONDER_NAV_ALLOWED,
+    YONDER_NAV_SANDBOXED,       // the sandbox's gate refuses it
+    YONDER_NAV_TOP_UNACTIVATED, // the page round it, of another origin, without the person's activation
+    YONDER_NAV_NOT_FAMILIAR,    // any other context the source is not familiar with
+} yonder_nav_verdict_t;
+yonder_nav_verdict_t yonder_may_navigate(uint32_t word, yonder_nav_to_t to, bool activated, bool familiar);
+// What the record says of a refusal; "" for YONDER_NAV_ALLOWED.
+const char *yonder_nav_refusal(yonder_nav_verdict_t verdict);
 
 // Who a frame's document asks as, for a member host: its frame's origin as
 // bound (an about:blank or srcdoc document's the one it inherited) in

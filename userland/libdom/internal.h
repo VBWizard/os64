@@ -626,11 +626,12 @@ struct DMadeWriter {
 };
 typedef struct {
     os64_dom_navigation_kind_t kind;
-    const os64_html_node_t *node, *submitter;
+    const os64_html_node_t *node;   /* os64_dom_navigation_t.node, held */
     int32_t delta;
     bool user_activated;
     char url[OS64_DOM_URL_MAX];
-    os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link, owned */
+    os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link and .form, owned */
+    os64_page_form_ask_t *form;
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
 } DNavigation;
 /* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was
@@ -2706,8 +2707,13 @@ JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
  * whichever prototype the method is installed on. */
 JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
                         JSValueConst *argv);
-void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
-                const os64_html_node_t *submitter, const char *url, int32_t delta);
+/* The binding's own queue (window.c): an ask to navigate kept for
+ * os64_dom_take_navigation, or NONE to let go of the one waiting. */
+void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const char *url, int32_t delta);
+/* A link followed (`submitter` NULL), or a form sent, by `node`'s document
+ * `dom`: read, and handed to the host or kept (os64_dom_follow_t). */
+void d_follow(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
+              const os64_html_node_t *submitter, bool native);
 int d_collection_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
 void d_query_free(os64_dom_t *dom, DQuery *query);
 int d_static_list_install(os64_dom_t *dom, JSContext *ctx);

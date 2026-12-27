@@ -117,9 +117,8 @@ static const FormWidget *frame_widget_pressed(Page *c, const os64_html_node_t *n
 }
 
 // A frame's defaults, for a sample its own pointer state dispatched: a
-// click on a link, a form's sender or a stand-in is recorded and does
-// nothing (frame_click_record), and a click's activation of a control is
-// libdom's. An uncancelled primary press on a control of the frame's, or
+// click's activation, a link's and a form's sender's among them, is
+// libdom's, and what it leaves is frame_click_default's. An uncancelled primary press on a control of the frame's, or
 // inside one, whose widget is showing (frame_widget_pressed) is replayed
 // into libui as the root's is (pointer_default), which gives the widget
 // the focus, the caret and its pressed state, the widget's own callbacks
@@ -137,7 +136,7 @@ static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *nod
     bool click = os64_streq(event->type, "click");
     if (click || os64_streq(event->type, "auxclick")) {
         if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->page_commits, p->doc))
-            frame_click_record(p->page, node, true);
+            frame_click_default(p->page, node, true);
         return true;
     }
     bool down = os64_streq(event->type, "mousedown");
@@ -377,7 +376,7 @@ static void pointer_packet_in(Page *p, const os64_dom_pointer_sample_t *sample, 
             frame_press_hold(p, sample->hit);
         } else if (sample->action == OS64_DOM_POINTER_UP) {
             if (s_press_page == p && sample->hit != NULL && sample->hit == s_press_node)
-                frame_click_record(p, sample->hit, false);
+                frame_click_default(p, sample->hit, false);
             frame_press_hold(NULL, NULL);
         }
         return;

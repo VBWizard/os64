@@ -27,29 +27,43 @@ static const char *page_base(const os64_dom_t *dom)
 /* WHO ASKS decides where a navigation goes. A document asking to navigate
  * itself, in a browsing context with no parent, uses its binding's own
  * queue (os64_dom_take_navigation), which carries what a request through
- * the cluster's door has no place for: the link, the form and its
- * submitter, the history delta. A link followed or a form submitted asks as
- * its node's document, which is the binding d_navigate is given. A location
- * or history call asks as the script that made it, so it is the document's
- * own only when the entry and the incumbent settings are both this binding.
- * Any other ask on a binding with a context goes through the door
- * (context_navigate) or, where the door has no action for it, is not made.
- * A binding with no context has its own queue alone. */
-static bool asks_for_itself(os64_dom_t *dom, os64_dom_navigation_kind_t kind)
+ * the cluster's door has no place for: the link, the form, the history
+ * delta. A location or history call asks as the script that made it, so it
+ * is the document's own only when the entry and the incumbent settings are
+ * both this binding. Any other ask on a binding with a context goes through
+ * the door (context_navigate) or, where the door has no action for it, is
+ * not made. A binding with no context has its own queue alone. A link or a
+ * form asks as its own document whatever the script: d_follow. */
+static bool asks_for_itself(os64_dom_t *dom)
 {
     const DBrowsingContext *context = dom->browsing_context;
     if (!context) return true;
     if (context->parent) return false;
-    if (kind == OS64_DOM_NAVIGATE_FOLLOW || kind == OS64_DOM_NAVIGATE_SUBMIT) return true;
     return d_settings_binding(dom, OS64_JS_SETTINGS_ENTRY) == dom &&
         d_settings_binding(dom, OS64_JS_SETTINGS_INCUMBENT) == dom;
 }
 
-void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
-                const os64_html_node_t *submitter, const char *url, int32_t delta)
+/* What the queue's ask holds, let go: it is an empty NONE after. */
+static void navigation_clear(os64_dom_t *dom)
+{
+    os64_dom_blob_release(dom->navigation.blob);
+    os64_page_link_ask_free(dom->navigation.link);
+    os64_page_form_ask_free(dom->navigation.form);
+    if (dom->navigation.node != NULL) os64_html_release(dom->document, dom->navigation.node);
+    dom->navigation.kind = OS64_DOM_NAVIGATE_NONE;
+    dom->navigation.node = NULL;
+    dom->navigation.delta = 0;
+    dom->navigation.user_activated = false;
+    dom->navigation.url[0] = '\0';
+    dom->navigation.link = NULL;
+    dom->navigation.form = NULL;
+    dom->navigation.blob = NULL;
+}
+
+void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const char *url, int32_t delta)
 {
     /* Clearing an owed ask lets go of all it holds even after departure. */
-    if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom, kind))) return;
+    if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom))) return;
     /* An ask of a root's own replaces the request waiting on its context
      * (context_navigate's), as it replaces an earlier ask of its own
      * (d_navigation_cancel; dom/frames.h § NAVIGATION). */
@@ -65,34 +79,63 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_htm
         return;
     }
     /* A blob: address's entry is taken now, inside the call that asked
-     * (BLOB_URLS.md § 1.3): a link followed or a URL assigned, which the
-     * host acts on only after the task, when the page may have revoked
-     * it. All else a link says is read here for the same reason
-     * (os64_dom_navigation_t.link), and the ask holds what was read in the
-     * link's place. */
+     * (BLOB_URLS.md § 1.3): the host acts on the ask only after the task,
+     * when the page may have revoked it. */
     os64_dom_blob_t *blob = NULL;
-    os64_page_link_ask_t *link = NULL;
-    if ((kind == OS64_DOM_NAVIGATE_URL || kind == OS64_DOM_NAVIGATE_REPLACE) && url != NULL) {
+    if ((kind == OS64_DOM_NAVIGATE_URL || kind == OS64_DOM_NAVIGATE_REPLACE) && url != NULL)
         blob = d_blob_url_take(dom, url);
-    } else if (kind == OS64_DOM_NAVIGATE_FOLLOW) {
-        link = os64_page_link_ask(dom->document, d_fallback_base(dom), page_url(dom), node);
-        if (link != NULL && link->href.url != NULL) blob = d_blob_url_take(dom, link->href.url);
-        node = NULL;
-    }
-    os64_dom_blob_release(dom->navigation.blob);
-    dom->navigation.blob = blob;
-    os64_page_link_ask_free(dom->navigation.link);
-    dom->navigation.link = link;
-    if (node != NULL) os64_html_hold(dom->document, node);
-    if (submitter != NULL) os64_html_hold(dom->document, submitter);
-    if (dom->navigation.node != NULL) os64_html_release(dom->document, dom->navigation.node);
-    if (dom->navigation.submitter != NULL) os64_html_release(dom->document, dom->navigation.submitter);
+    navigation_clear(dom);
     dom->navigation.kind = kind;
-    dom->navigation.user_activated = false;
-    dom->navigation.node = node;
-    dom->navigation.submitter = submitter;
+    dom->navigation.blob = blob;
     dom->navigation.delta = delta;
     os64_strcopy(dom->navigation.url, sizeof(dom->navigation.url), url != NULL ? url : "");
+}
+
+/* A LINK FOLLOWED OR A FORM SENT is read here whole (os64_dom_follow_t),
+ * where HTML reads it, so nothing the page does to the element afterwards
+ * reaches the navigation. The host is offered it first, since only the host
+ * knows what windows there are for its target to name; one it leaves is the
+ * document's own. */
+void d_follow(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
+              const os64_html_node_t *submitter, bool native)
+{
+    if (!d_delivery_active(dom)) return;
+    DBrowsingContext *context = dom->browsing_context;
+    bool parented = context != NULL && context->parent != NULL;
+    if (parented && dom->options.follow == NULL) return;
+    os64_dom_follow_t ask = {.kind = kind, .user_activated = native};
+    if (kind == OS64_DOM_NAVIGATE_FOLLOW) {
+        ask.link = os64_page_link_ask(dom->document, d_fallback_base(dom), page_url(dom), node);
+        if (ask.link != NULL && ask.link->href.url != NULL) ask.blob = d_blob_url_take(dom, ask.link->href.url);
+    } else {
+        /* submit() has validated a submitter's submission, with the Modern
+         * Web switch on, before its submit event: HTML does so once. */
+        ask.form = os64_page_form_ask(dom->document, d_fallback_base(dom), page_url(dom), dom->state, node,
+                                      submitter, dom->options.modern);
+    }
+    if (dom->options.follow != NULL && d_provider_enter(dom)) {
+        bool taken = dom->options.follow(dom->options.host_opaque, &ask);
+        d_provider_leave(dom);
+        if (taken) return;
+    }
+    if (parented) {
+        os64_dom_blob_release(ask.blob);
+        os64_page_link_ask_free(ask.link);
+        os64_page_form_ask_free(ask.form);
+        return;
+    }
+    /* As d_navigate's: it replaces what waited before it. */
+    d_navigation_cancel(context);
+    navigation_clear(dom);
+    dom->navigation.kind = kind;
+    dom->navigation.user_activated = native;
+    dom->navigation.link = ask.link;
+    dom->navigation.form = ask.form;
+    dom->navigation.blob = ask.blob;
+    if (ask.form != NULL && ask.form->invalid != NULL) {
+        dom->navigation.node = ask.form->invalid;
+        os64_html_hold(dom->document, dom->navigation.node);
+    }
 }
 
 bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask)
@@ -102,16 +145,16 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask)
     /* An ask recorded before the binding's context was made is the binding's
      * own only if that context has no parent (asks_for_itself). */
     if ((dom->browsing_context && dom->browsing_context->parent) || !d_delivery_active(dom)) {
-        d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
+        navigation_clear(dom);
         return false;
     }
     ask->kind = dom->navigation.kind;
     ask->user_activated = dom->navigation.user_activated;
-    ask->node = dom->navigation.node;
-    ask->submitter = dom->navigation.submitter;
+    ask->node = dom->navigation.node;   /* the hold on it the taker's now, as all the rest is */
     ask->delta = dom->navigation.delta;
     os64_strcopy(ask->url, sizeof(ask->url), dom->navigation.url);
-    ask->link = dom->navigation.link;   /* the taker's now, as the hold on the entry is */
+    ask->link = dom->navigation.link;
+    ask->form = dom->navigation.form;
     ask->blob = dom->navigation.blob;
     os64_memset(&dom->navigation, 0, sizeof(dom->navigation));
     return true;
@@ -646,7 +689,7 @@ static bool fragment_encoded(const char *name, char *out, size_t cap)
 static JSValue ask_url(os64_dom_t *dom, JSContext *ctx, os64_dom_navigation_kind_t kind, JSValueConst value,
                        bool fragment, bool assign)
 {
-    if (!asks_for_itself(dom, kind))
+    if (!asks_for_itself(dom))
         return context_navigate(dom, ctx, value, fragment ? D_NAV_HASH :
             kind == OS64_DOM_NAVIGATE_REPLACE ? D_NAV_REPLACE : assign ? D_NAV_ASSIGN : D_NAV_HREF);
     DString text = {0};
@@ -699,7 +742,7 @@ static JSValue ask_url(os64_dom_t *dom, JSContext *ctx, os64_dom_navigation_kind
         int made = fragment_navigation(dom, ctx, url, kind == OS64_DOM_NAVIGATE_REPLACE || same);
         if (made != 0) return made < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
-    d_navigate(dom, kind, NULL, NULL, url, 0);
+    d_navigate(dom, kind, url, 0);
     return JS_UNDEFINED;
 }
 
@@ -805,12 +848,12 @@ static JSValue location_member(os64_dom_t *owner, JSContext *ctx, JSValueConst s
     case L_ASSIGN: return ask_url(document, ctx, OS64_DOM_NAVIGATE_URL, value, false, true);
     case L_REPLACE: return ask_url(document, ctx, OS64_DOM_NAVIGATE_REPLACE, value, false, false);
     case L_RELOAD: {
-        if (!asks_for_itself(document, OS64_DOM_NAVIGATE_RELOAD))
+        if (!asks_for_itself(document))
             return context_navigate(document, ctx, JS_UNDEFINED, D_NAV_RELOAD);
         /* As ask_url: a retired window reloads nothing. */
         d_owner_t owner = d_owner_live(document, ctx);
         if (owner.is == D_OWNER_LIVE)
-            d_navigate(document, OS64_DOM_NAVIGATE_RELOAD, NULL, NULL, page_url(document), 0);
+            d_navigate(document, OS64_DOM_NAVIGATE_RELOAD, page_url(document), 0);
         return owner.is == D_OWNER_THROWN ? JS_EXCEPTION : JS_UNDEFINED;
     }
     default: return JS_UNDEFINED;
@@ -861,8 +904,8 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         }
         if (!history_active(dom, ctx)) return JS_EXCEPTION;
         /* go(0) is a reload, as HTML's traversal makes it. */
-        if (delta == 0) d_navigate(dom, OS64_DOM_NAVIGATE_RELOAD, NULL, NULL, page_url(dom), 0);
-        else d_navigate(dom, OS64_DOM_NAVIGATE_HISTORY, NULL, NULL, NULL, delta);
+        if (delta == 0) d_navigate(dom, OS64_DOM_NAVIGATE_RELOAD, page_url(dom), 0);
+        else d_navigate(dom, OS64_DOM_NAVIGATE_HISTORY, NULL, delta);
         return JS_UNDEFINED;
     }
     case H_LENGTH: {
@@ -1125,7 +1168,7 @@ static int submit(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *form,
         return 1;
     }
     if (!event) {
-        d_navigate(dom, OS64_DOM_NAVIGATE_SUBMIT, form, submitter, NULL, 0);
+        d_follow(dom, OS64_DOM_NAVIGATE_SUBMIT, form, submitter, false);
         return 1;
     }
     /* HTML's firing-submission-events flag: a submission asked from inside
@@ -1143,10 +1186,8 @@ static int submit(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *form,
     guard->submitting = self.next;
     /* The submit listener can adopt or disconnect the form. */
     dom = d_owner(dom, form);
-    if (valid > 0 && result > 0 && d_delivery_active(dom) && d_window_document(dom, form) && d_connected(form)) {
-        d_navigate(dom, OS64_DOM_NAVIGATE_SUBMIT, form, submitter, NULL, 0);
-        dom->navigation.user_activated = native;
-    }
+    if (valid > 0 && result > 0 && d_delivery_active(dom) && d_window_document(dom, form) && d_connected(form))
+        d_follow(dom, OS64_DOM_NAVIGATE_SUBMIT, form, submitter, native);
     return result;
 }
 
@@ -1265,10 +1306,7 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
     if ((html_element(node, OS64_HTML_TAG_A) || html_element(node, OS64_HTML_TAG_AREA)) &&
         os64_html_attr_ns(node, NULL, "href") != NULL) {
         /* A link in a document with no window cannot navigate. */
-        if (d_delivery_active(dom) && d_window_document(dom, node)) {
-            d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW, node, NULL, NULL, 0);
-            dom->navigation.user_activated = saved->native;
-        }
+        if (d_window_document(dom, node)) d_follow(dom, OS64_DOM_NAVIGATE_FOLLOW, node, NULL, saved->native);
         return 1;
     }
     bool button = html_element(node, OS64_HTML_TAG_BUTTON);
@@ -2833,7 +2871,7 @@ void d_window_free(os64_dom_t *dom)
 {
     location_exotic_free(dom);
     window_proxy_free(dom);
-    d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
+    navigation_clear(dom);
     d_free(dom, dom->url);
     dom->url = NULL;
     d_free(dom, dom->base_url);

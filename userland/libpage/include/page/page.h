@@ -950,6 +950,37 @@ os64_page_verdict_t os64_page_activate_validated(const os64_page_t *page, os64_p
 os64_page_verdict_t os64_page_activate_link_ask(const os64_page_t *page, const os64_page_link_ask_t *ask,
                                                 os64_page_request_t *out);
 void os64_page_request_free(os64_page_request_t *request);
+// A FORM AS IT WAS SENT, read whole at its submission as HTML reads it: its
+// entry list, address, method and encoding (`request`, with `verdict`), and
+// what a host aims it with. The page may change or remove any of it before
+// the host acts, and none of that moves this. It holds no node: `request`
+// names no anchor and no control, and `invalid`, the control that failed
+// (reason INVALID), is borrowed from the document.
+typedef struct {
+    os64_page_verdict_t verdict;     // NAVIGATE, NOTHING or REFUSED
+    os64_page_request_t request;
+    const char *target;              // the submitter's `formtarget`, else the form's, else the first `<base target>`
+    const char *rel;                 // the form's; NULL without one, as `target` is
+    const os64_html_node_t *invalid; // NULL when none failed
+} os64_page_form_ask_t;
+// `what`, a CONTROL, IMPLICIT or FORM ask, read from a model the host
+// keeps: os64_page_activate's answer, or os64_page_activate_validated's.
+// `address` is the document's own (os64_page_link_ask's), which a form with
+// no action is sent to. NULL when there was no memory to keep it.
+os64_page_form_ask_t *os64_page_form_read(const os64_page_t *page, os64_page_what_t what, bool validated,
+                                          const char *address);
+// A submission already decided: `form` sent by `submitter`, or by itself
+// with NULL, which nothing validates. HTML asks whether the button may
+// submit before the page's submit event and not again, so what a listener
+// then does to the button stops nothing: its attributes still say how the
+// form goes, and its entry goes with the form while it is that form's submit
+// button and not disabled (Chrome 159's answers, kit
+// frames-f3/named/chrome_nt_sub.txt). A model is built of `doc` over `state`
+// for the read, against `fallback` as os64_page_link_ask reads.
+os64_page_form_ask_t *os64_page_form_ask(const os64_html_document_t *doc, const char *fallback, const char *address,
+                                         os64_page_state_t *state, const os64_html_node_t *form,
+                                         const os64_html_node_t *submitter, bool validated);
+void os64_page_form_ask_free(os64_page_form_ask_t *ask);
 // The submitter os64_page_activate would take for a button pressed or Enter
 // in a field (its own first question, asked alone): the control's index, -1
 // when the form submits itself. False when the ask would submit nothing,
