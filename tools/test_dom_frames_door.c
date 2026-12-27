@@ -3802,10 +3802,9 @@ static void door_keep_clock_cases(door_settled_fn settled, door_cut_fn cut, door
     door_check(settled(), "frames door keep clock again: teardown returns every allocation");
 }
 
-/* Every image is ready: the old document's images are owed their events as
- * a made document's are (os64_dom_image_event), which HTML would not fire
- * (DEBTS.md, "An image in a document with no window fires its load and
- * error events"). */
+/* Every image is ready, and none of them is asked of the host: the old
+ * document's and a made document's are in documents no window shows, for
+ * which HTML loads nothing. */
 static os64_dom_image_status_t door_image_acquire(void *opaque, const os64_html_node_t *node, bool pixels,
     os64_dom_image_view_t *view)
 {
@@ -3837,15 +3836,20 @@ static void door_keep_image_cases(door_settled_fn settled)
     door_arrival_feed(parser, door_arrived_html);
     os64_dom_image_provider_t images = {.acquire = door_image_acquire, .release = door_image_release};
     os64_dom_set_images(blank.child.binding, &images);
-    unsigned owed = 0, windowless = 0;
     const os64_html_node_t *node = NULL;
     bool failed = true;
-    while (owed < 4 && os64_dom_image_event(blank.child.binding, &node, &failed, true)) {
-        owed++;
-        windowless += node && os64_html_node_document(node) != blank.document->document && !failed;
-    }
-    door_check(owed == 2 && windowless == 2,
-        "frames door keep images: the old document's image is owed its event, as the made document's is");
+    door_check(!os64_dom_image_event(blank.child.binding, &node, &failed, true),
+        "frames door keep images: an image of the old document, or of a made one, is owed no event");
+    door_run(blank.child.realm,
+        "for(const i of [im,mi])assert(i.complete&&i.naturalWidth===0&&i.currentSrc==='',i.src);"
+        "const c=document.createElement('canvas').getContext('2d');c.drawImage(im,0,0);c.drawImage(mi,0,0);",
+        "frames door keep images: it answers as an img with no picture, complete, and draws nothing");
+    door_run(blank.child.realm, "document.body.appendChild(mi);",
+        "frames door keep images: the made document's is put in the window's document");
+    door_check(os64_dom_image_event(blank.child.binding, &node, &failed, true) && !failed &&
+        os64_html_node_document(node) == blank.document->document &&
+        !os64_dom_image_event(blank.child.binding, &node, &failed, true),
+        "frames door keep images: there it is owed its load, once");
     door_close(&page);
     door_check(settled(), "frames door keep images: teardown returns every allocation");
 }
@@ -3853,10 +3857,9 @@ static void door_keep_image_cases(door_settled_fn settled)
 /* decode() across same-origin documents: an img made in one window's
  * document and adopted into the other's is decoded there, and its kept
  * promise settles at the report of the provider that took the request,
- * which is the document's binding and not the wrapper's maker. Both
- * directions are given a provider here; yonder's answers pending for a
- * frame's document (DEBTS.md, "A frame's images are painted but never told
- * to its scripts"), so the frame's half waits there. */
+ * which is the document's binding and not the wrapper's maker. One moved
+ * to another document again before that is refused, as Chrome 159 refuses
+ * it (Firefox 161 resolves it at the new document's load). */
 static os64_dom_image_status_t door_decode_answer = OS64_DOM_IMAGE_PENDING;
 static os64_dom_image_status_t door_decode_acquire(void *opaque, const os64_html_node_t *node, bool pixels,
     os64_dom_image_view_t *view)
@@ -3923,6 +3926,13 @@ static void door_decode_cases(door_settled_fn settled)
     door_run(first.realm, "assert(got.mirror==='resolved','mirror: '+got.mirror);",
         "frames door decode: the mirror's decode resolves at the load");
     door_decode_answer = OS64_DOM_IMAGE_PENDING;
+    door_run(page.realm,
+        "const f=frames[0].fi;f.src='https://a.test/g.png';f.decode().then(()=>got.again='resolved',e=>got.again=e.name);",
+        "frames door decode: the adopted img is asked again");
+    door_run(page.realm, "assert(!('again' in got),'kept: '+got.again);frames[0].document.adoptNode(frames[0].fi);",
+        "frames door decode: that decode is kept, and the img goes home");
+    door_run(page.realm, "assert(got.again==='EncodingError','again: '+got.again);",
+        "frames door decode: the move refuses that decode, whichever window made its wrapper");
     door_close(&page);
     door_check(settled(), "frames door decode: teardown returns every allocation");
 }

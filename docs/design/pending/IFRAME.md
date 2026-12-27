@@ -683,10 +683,11 @@ document's fallback base, `yonder_frame_document_t.base` and
 its scripts' addresses, `baseURI`, a relative `fetch` and its reflected
 addresses resolve against the same base); cookies
 are the jar's as for the page (DEBTS.md, "A frame's load sends the jar's
-Lax and Strict cookies"). Not built, each a DEBTS.md row: a frame's sheets
-and pictures on a record (F.11), a ceiling on the pictures of a whole tree
-of frames (F.8), and `img srcset` and `picture` chosen from in a frame
-(F.9.3). Cases: `tools/test_yonder_scripts_host.sh`'s frames resource
+Lax and Strict cookies"). What a frame's scripts hear of its pictures, the
+choice of a `srcset` or a `picture` in it, and its pictures on the record
+are § A picture's events. Not built, each a DEBTS.md row: a frame's sheets
+on a record (F.11) and a ceiling on the pictures of a whole tree
+of frames (F.8). Cases: `tools/test_yonder_scripts_host.sh`'s frames resource
 cases (`YONDER_FRAMES_ONLY=load`): a sheet mid-parse under the frame's
 serial and origin, its arrival marking the frame, the model and picture
 once parsed, an idle pass walking nothing and allocating nothing, a
@@ -969,8 +970,8 @@ the layout's scopes), so a frame's restaged Page reaches its member; the
 serial lookup, `scripts_for`, stays where an answer carries a host's
 serial and no Page is at hand. A frame's turn runs the sheets' events owed
 its member (`frame_queued_task`, `yonder_frame_owed_fire`), after a ready
-script and before its timers and messages; its pictures' events it does
-not run (DEBTS.md). Its job names the
+script and its pictures' events (§ A picture's events) and before its
+timers and messages. Its job names the
 table's serial (`yonder_webfont_job_t.table`, from `s_web_tables`, a
 window-wide count, so no serial is given twice), and a job that comes
 back reaches a table only while its frame's table has that serial
@@ -3113,6 +3114,79 @@ Chrome puts on its text and image documents; a frame's Back. Cases:
 the navigation request), libway's verdict and body tables
 (`tools/test_frame_policy_host.c`, `tools/test_way_host.c`). Page read by
 eye, served: `tools/pages/frames-data-blob.html`.
+
+## A picture's events
+
+*A frame's pictures take the page's path (as built 2026-12-27). The rules
+are HTML's "update the image data", the `Image()` constructor and
+`decode()` (§ 4.8.3 and 4.8.4.3); the answers are Chrome 159's and Firefox
+161's in every kind of frame: same origin, another origin, sandboxed with
+and without an origin, `srcdoc`, an about:blank its parent writes, and a
+frame in a frame (`framepics/` in the frames-f3 kit). They differ from each
+other in little: the order of a `load` and a decode's settling, a decode
+out when its img is moved (Chrome refuses it, and so does yonder), a blob
+URL revoked in the task that set it (an error in Chrome and yonder), and
+the `currentSrc` of an address that will not parse (empty in Firefox and
+yonder).*
+
+THE RULE: an img belongs to the document it is in now. Its source is
+chosen for that document's view, asked for as that document's request, and
+its `load` or `error` is a task of that document's window, an event of
+that realm. `new w.Image()` is an img of `w`'s document wherever the
+script that calls it lives. An img adopted into another document is loaded
+again there and told there; its decodes out are refused by the move.
+
+HOW: every Page keeps the table of its document's image sources
+(`image_sources.inc`), and the image provider (`canvas_source`) answers
+for the Page whose document holds the img, so `complete`, `naturalWidth`,
+`currentSrc`, `decode()` and `drawImage` read the same record in a frame
+as in the page (`image_sources_served`: the page on screen, and a frame
+until it goes or its page departs). A move to another document clears what
+an img's last event was for (`d_images_adopted`), so it is owed its event
+again even where it was told before, and a selection's number is unique in
+the program (`s_image_generations`), so two documents' answers are never
+taken for one. A frame's turn runs the events and the decodes they
+settle (`frame_queued_task`), one a turn. The view a `srcset`, `sizes` or
+`<source media>` is judged in is the frame's box; a first choice that
+reads it waits until the box is known, so the frame does not load one
+candidate for no width and then another (`image_view_known`).
+
+| What | The page | A frame, any kind | Detached, in a frame's realm | Case |
+|---|---|---|---|---|
+| `load`, `error` | told | told, in the frame's realm | told | frames pictures: the page itself; each kind; a frame in a frame; an about:blank |
+| `complete`, `naturalWidth`, `currentSrc` | answered | answered | answered | the same |
+| `decode()` | settles after the event | the same | the same | the same; and "each move refuses the decode" |
+| `src` set twice, again, empty, none | the second; again; `error`; nothing | the same | the same | "a src set twice" to "an empty src" |
+| `srcset`, `picture` | by the window's view | by the frame's view | by the frame's view | "srcset in a frame is chosen for the frame's view" |
+| moved while loading, and back | told where it is | told where it is | told where it is | "the page's img goes to the frame" |
+| `drawImage` | drawn | drawn; a no-cors picture taints an opaque origin's canvas | drawn | "a frame's Image is drawn on the frame's canvas" |
+| a file's, asked by a document not of a file's origin | an error, asked of nobody | the same, a sandboxed file's among them | the same | "a file's picture is refused a network page" |
+| its frame removed or navigated | | nothing told; `complete` true, `naturalWidth` 0 | the same | "an img of a frame that went" |
+| in a document no window shows | nothing asked, nothing told, `complete` true; loads once moved into a window's | the same | | "an img in a document a script made"; the DOM host's frames door |
+| a CSS background or mask arriving | its page laid out and painted | the frame laid out and its box painted | | frames paint: the frame's masks and pictures behind |
+| `<input type=image>`, `<link rel=preload as=image>`, SVG `<image>` | not told (DEBTS.md) | not told | | |
+| a video's poster | shown | not shown (DEBTS.md, a `<video>` in a frame) | | |
+| the `Image` of a worker | no such name | no such name | | the DOM host's worker cases |
+
+Where yonder still differs from both browsers it does so in the page and
+its frames alike (DEBTS.md, Canvas image-source lifecycle: markup handlers
+nobody reached, the window's `load` not waiting, `loading=lazy`);
+`currentSrc` names a new source in the task that set it, where theirs is
+empty until a microtask, and a broken picture's `decode()` is refused after
+its `error`, not before. A decode out when its frame is removed is never
+settled, and an img of a frame's that outlives a `document.open()` there is
+loaded and told again (DEBTS.md).
+
+A layout measured for a script that reads geometry is made from a copy of
+the Page. The copy shares the Page's image sources and its picture table,
+so it asks for nothing (`image_sources_served`).
+
+THE RECORD: a page's record counts each frame's pictures and names the
+ones that could not be read (YONDER_DIAGNOSTICS.md § A frame's pictures).
+Cases: `YONDER_FRAMES_ONLY=pictures tools/test_yonder_scripts_host.sh`
+(`tools/test_yonder_frames_pictures.inc`), and the DOM host's frames door
+part (`door_keep_image_cases`, the decode cases). Page read by eye:
+`tools/pages/frames-pictures.html`.
 
 ## A frame's javascript: address
 

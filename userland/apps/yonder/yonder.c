@@ -1317,7 +1317,10 @@ typedef struct Page {
     // frame Pages in its tree (page_child_new, page_child_free), which
     // way_frame_bounds is given, and `frames_departed` says its page has
     // departed (page_departs): its frames' loads ended then, and none of
-    // them navigates again. `frame_srcdoc`: the document shown came from a
+    // them navigates again. `frame_number` is a frame's place among the
+    // frames its page has had, in the order they were born, from 1, which
+    // the page's record names it by; the root counts them in
+    // `frames_numbered`. `frame_srcdoc`: the document shown came from a
     // srcdoc navigation (FrameLoad.srcdoc), which inherits as about:blank
     // does, its address about:srcdoc; a reload of it reads the iframe's
     // `srcdoc` again while it has one (frames_navigation_perform).
@@ -1358,6 +1361,7 @@ typedef struct Page {
     bool frame_memory, frame_born;
     os64_dom_blob_t *frame_picture;
     int32_t frames_count;
+    uint32_t frame_number, frames_numbered;
     uint64_t frame_commits;
     // `frame_asker`: the address of the document whose script's navigation
     // loaded the document a frame shows (page_navigate), as it was at the
@@ -1935,6 +1939,9 @@ static uint64_t frame_delay(const Picture *pic);
 static Page *page_of_doc(const os64_html_document_t *);
 static os64_geometry_status_t svg_allocate(void *ctx, size_t bytes, void **out);
 static void svg_free(void *ctx, void *bytes, size_t size);
+// Room for what picture_frame says.
+#define PICTURE_FRAME_SAID (OS64_URL_HOST_MAX + 64)
+static const char *picture_frame(Page *p, char *buf, size_t cap);
 static void image_sources_free(Page *p);
 static size_t image_sources_cost(const Page *p);
 static void image_sources_flush(Page *p);
@@ -4760,17 +4767,19 @@ static Page *page_of_identity(uint64_t identity)
 }
 
 // `to` takes `from`'s frames, which name it as their parent from now on,
-// with the counts that go with them: the frames in its tree, those its
-// `load` waits for (frame_count_join; frames born while the page streamed
-// joined the stream's Page), those with controls (frames_with_controls),
-// those owing a view step (frame_view_owe), the mark of its steps nobody
-// heard (Page.frames_owed), the list of those with motion to show
+// with the counts that go with them: the frames in its tree, the numbers
+// given them (Page.frame_number), those its `load` waits for
+// (frame_count_join; frames born while the page streamed joined the
+// stream's Page), those with controls (frames_with_controls), those owing
+// a view step (frame_view_owe), the mark of its steps nobody heard
+// (Page.frames_owed), the list of those with motion to show
 // (Page.frames_moving), and what its frames' web fonts hold (Page.web);
 // `from` holds none.
 static void page_children_move(Page *to, Page *from)
 {
     to->first_child = from->first_child;
     to->frames_count = from->frames_count;
+    to->frames_numbered = from->frames_numbered;
     to->frames_loading = from->frames_loading;
     to->frames_with_controls = from->frames_with_controls;
     to->frames_view_owed = from->frames_view_owed;
@@ -4865,7 +4874,9 @@ static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const
     while (*last != NULL)
         last = &(*last)->next_sibling;
     *last = child;
-    page_root(parent)->frames_count++;
+    Page *root = page_root(parent);
+    root->frames_count++;
+    child->frame_number = ++root->frames_numbered;
     return child;
 }
 
@@ -8467,7 +8478,13 @@ static bool frames_load_bell(bool stepped)
 //   (page_base_address, the model's and the sheet scan's fallback);
 // - its cookies are the jar's, sent as for the page on screen (DEBTS
 //   § Frames, a frame's SameSite cookies);
-// - it is on no record: a frame's Page has none of its own (DEBTS § Frames).
+// - a picture's is on its page's record, by the frame's number
+//   (diag_frame_pictures, picture_failed); a sheet's is on none (DEBTS
+//   § Frames).
+//
+// What its scripts hear of its pictures (`load`, `error`, decode()) is the
+// page's own path, image_sources.inc and canvas_source, asked for the
+// frame's Page (IFRAME.md § A picture's events).
 
 // A sheet a frame's parse has revealed, unless it is the `style` whose text
 // is still arriving (stream_sheet_add's rule, for the same reason).
@@ -11550,6 +11567,7 @@ static struct {
     // its script's name), and the layouts it forced and their time.
     uint64_t task_longest, task_longest_layouts, task_longest_layout_us;
     char task_longest_what[96];
+    char task_detail[YONDER_SLOW_TEXT];
     // With the profile on, the longest task's forced layouts by phase, and
     // every forced layout of the reading's (forced_phases_t).
     forced_phases_t task_longest_phases, forced_phases;
@@ -12730,8 +12748,61 @@ static void diag_mse(Page *p)
     yonder_diag_mse_fact(p->diag, "mse fed buffers", line);
 }
 
+// The counts a record's pictures line says of `p`'s own pictures. `still
+// coming`: asked for and not yet in, which is what a page left before its
+// pictures arrived leaves; `not asked for`: refused before the table
+// (picture_unasked).
+static void picture_counts(const Page *p, char *out, size_t cap)
+{
+    int32_t shown = 0, failed = 0, coming = 0;
+    for (int32_t i = 0; i < p->npics; i++) {
+        shown += p->pics[i].state == PIC_SHOWN;
+        failed += p->pics[i].state == PIC_FAILED;
+        coming += p->pics[i].state == PIC_WAITING || p->pics[i].state == PIC_QUEUED;
+    }
+    os64_snprintf(out, cap,
+                  "%d, %d shown, %d could not be read, %d past the memory kept, %d still coming, "
+                  "%d not asked for",
+                  (int)p->npics, (int)shown, (int)failed, (int)p->not_kept, (int)coming,
+                  (int)p->unasked);
+}
+
+// THE FRAMES' PICTURES LINES of page `p`'s record: `frame <n> pictures`,
+// with picture_counts's counts and the origin of the frame's document, for
+// each frame that names a picture, nested ones included, `n` its
+// Page.frame_number. At most FRAME_PICTURES_SAID of them, so a page of
+// many frames leaves the record room for its other facts; one more line
+// counts the frames past them. A frame gone since keeps the line it last
+// had.
+#define FRAME_PICTURES_SAID 24
+static void diag_frame_pictures(Page *p)
+{
+    uint32_t said = 0, past = 0;
+    for (Page *c = p; (c = (Page *)frames_next_in(p, c)) != NULL;) {
+        if (c->npics == 0 && c->unasked == 0)
+            continue;
+        if (said == FRAME_PICTURES_SAID) {
+            past++;
+            continue;
+        }
+        said++;
+        char key[48], v[192 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
+        picture_counts(c, v, 192);
+        size_t n = os64_strlen(v);
+        os64_snprintf(v + n, sizeof(v) - n, "%s", picture_frame(c, frame, sizeof(frame)));
+        os64_snprintf(key, sizeof(key), "frame %u pictures", (unsigned)c->frame_number);
+        yonder_diag_fact(p->diag, key, v);
+    }
+    if (past > 0) {
+        char v[64];
+        os64_snprintf(v, sizeof(v), "%u more frames with pictures", (unsigned)past);
+        yonder_diag_fact(p->diag, "frame pictures", v);
+    }
+}
+
 // The record's FRAMES LINE (F.7.8), as the page's frames stand when it is
-// written, nested ones included: how many are loaded, how many ended in a
+// written, nested ones included, and their pictures' lines after it
+// (diag_frame_pictures): how many are loaded, how many ended in a
 // refusal or a failure, how many are still loading, how many keep the
 // document they showed after a navigation answered 204 or 205 with no
 // load in hand (Page.frame_kept; said when there is one), and whether the
@@ -12777,6 +12848,7 @@ static void diag_frames(Page *p)
         os64_snprintf(v + n, sizeof(v) - n, "; aborted under their own script: %u (a broken rule)",
                       (unsigned)s_frames_abort_inside);
     yonder_diag_fact(p->diag, "frames", v);
+    diag_frame_pictures(p);
 }
 
 static void diag_windows(Page *p);
@@ -12882,20 +12954,7 @@ static void diag_observe(Page *p, const char *when)
     }
     if (p->tree != NULL && flow_incomplete(p->tree))
         yonder_diag_failed_seen(d, "layout", "the layout stopped partway (INCOMPLETE on the status line)");
-    // `still coming`: asked for and not yet in, which is what a page left
-    // before its pictures arrived leaves; `not asked for`: refused before
-    // the table (picture_unasked).
-    int32_t shown = 0, failed = 0, coming = 0;
-    for (int32_t i = 0; i < p->npics; i++) {
-        shown += p->pics[i].state == PIC_SHOWN;
-        failed += p->pics[i].state == PIC_FAILED;
-        coming += p->pics[i].state == PIC_WAITING || p->pics[i].state == PIC_QUEUED;
-    }
-    os64_snprintf(v, sizeof(v),
-                  "%d, %d shown, %d could not be read, %d past the memory kept, %d still coming, "
-                  "%d not asked for",
-                  (int)p->npics, (int)shown, (int)failed, (int)p->not_kept, (int)coming,
-                  (int)p->unasked);
+    picture_counts(p, v, sizeof(v));
     yonder_diag_fact(d, "pictures", v);
     diag_picture_memory(p);
     // Kept at the size they are drawn (PICTURE_SIZES.md), and what that
@@ -13000,6 +13059,8 @@ static void diag_arrived(Page *p, uint64_t laid_ms)
 // it arrived.
 static void diag_pictures_in(Page *p)
 {
+    // A frame's pictures are on its page's record (diag_frame_pictures).
+    p = page_root(p);
     if (p->diag == NULL)
         return;
     // A picture or face that moved the shown page is laid out first, and
@@ -15110,6 +15171,22 @@ static bool data_address(const char *text, size_t n)
            (text[2] | 0x20) == 't' && (text[3] | 0x20) == 'a' && text[4] == ':';
 }
 
+// How a line of the page's record about a picture of `p`'s ends: nothing
+// for the page's own, or which frame's it is, by its number
+// (Page.frame_number) and its document's origin ("null" for an opaque one).
+static const char *picture_frame(Page *p, char *buf, size_t cap)
+{
+    buf[0] = '\0';
+    if (p->parent != NULL) {
+        char origin[PICTURE_FRAME_SAID - 24];
+        way_origin_t o;
+        page_origin(p, &o);
+        os64_snprintf(buf, cap, ", in frame %u of %s", (unsigned)p->frame_number,
+                      way_origin_serialize(&o, origin, sizeof(origin)) ? origin : "null");
+    }
+    return buf;
+}
+
 // How the page's record names a picture: by its address, except that a
 // long data: address IS the picture, often kilobytes of base64, and may be
 // longer than the line it is written into, so it is named by its opening
@@ -15231,7 +15308,7 @@ static const char *script_requester(const yonder_scripts_t *host, uint64_t docum
 
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked);
-static void picture_fact(const Page *p, const Picture *pic, const char *what);
+static void picture_fact(Page *p, const Picture *pic, const char *what);
 
 // The entry a picture of `p` at blob: address `url` reads, held for the
 // caller: a memory-fed image document's own picture is the entry its
@@ -16454,9 +16531,15 @@ static void pictures_start(Page *p)
         p->pic_of = p->bg_of = NULL;
         p->nimage_map = p->nbackground_map = 0;
         // None of the page's pictures is gathered: one line says so.
-        yonder_diag_failed_seen(p->diag, "picture",
-                                "the page's pictures: no memory to gather them");
-        if (p == &g.page)
+        if (p->parent == NULL) {
+            yonder_diag_failed_seen(p->diag, "picture", "the page's pictures: no memory to gather them");
+        } else {
+            char line[96 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
+            os64_snprintf(line, sizeof(line), "the frame's pictures: no memory to gather them%s",
+                          picture_frame(p, frame, sizeof(frame)));
+            yonder_diag_failed_seen(frames_diag(p), "picture", line);
+        }
+        if (page_root(p) == &g.page)
             badge_follow();
         if (p->waiting == 0)
             diag_pictures_in(p);
@@ -16483,17 +16566,21 @@ static void pictures_start(Page *p)
     for (int32_t i = 0; i < n; i++) {
         const os64_page_image_t *img = os64_page_image(model, i);
         int32_t k;
-        if(p->modern && p==&g.page) {
+        // An img whose source waits for the frame's view (image_view_known)
+        // has not been refused: the flush asks for it.
+        bool unread = false;
+        if(p->modern && image_sources_served(p)) {
             ImageSource *source=image_source(p,img->node);
             if(source) {
                 source->wants_display=true;
-                if(source->url && source->display<0)source->display=picture_for_mode(p,source->url,
-                    source->mode==1?0:source->mode+2);
+                if(source->url && !source->broken && source->display<0)
+                    source->display=picture_for_mode(p,source->url,source->mode==1?0:source->mode+2);
                 k=source->current_display>=0?source->current_display:source->display;
+                unread=source->generation==0;
             } else k=-1;
         } else k = picture_for(p, img->src.url);
         p->pic_of[i] = k;
-        if (k < 0)
+        if (k < 0 && !unread)
             fresh |= picture_unasked(p, img->src.url, written_attr(img->node, "src"), img->src.refused);
         bool sized = k >= 0 && picture_sized(p, img->node);
         if (k >= 0 && !sized)
@@ -16578,14 +16665,15 @@ static bool unasked_first(Page *p, const char *key)
 // is MISSING picture-scheme, counted by its scheme; an address that was refused
 // (`url` NULL) is FAILED picture, `written` as the page wrote it (named
 // short when it is a long data: address), with the refusal when there is
-// one; one past what a page may name, or with no
-// memory to hold it, is FAILED picture by its address (picture_name). True
-// when it was new, and the record changed.
+// one; a file the document may not show (image_file_refused), one past what
+// a page may name, or with no memory to hold it, is FAILED picture by its
+// address (picture_name). True when it was new, and the record changed.
 static bool picture_unasked(Page *p, const char *url, const char *written,
                             os64_page_reason_t refused)
 {
     const char *addr = url != NULL ? url : written != NULL ? written : "";
-    if (p->diag == NULL || !unasked_first(p, addr))
+    yonder_diag_t *diag = frames_diag(p);
+    if (diag == NULL || !unasked_first(p, addr))
         return false;
     // The scheme as written, by the URL grammar (os64_url_scheme_of), which
     // names one even where the rest is no URL the parser takes.
@@ -16594,23 +16682,26 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
     bool fetched = named && (os64_streq(scheme, "http") || os64_streq(scheme, "https") ||
                              os64_streq(scheme, "file") || os64_streq(scheme, "data") ||
                              os64_streq(scheme, "blob"));
-    char line[OS64_FETCH_URL_MAX + 96], name[128];
+    char line[OS64_FETCH_URL_MAX + 96 + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
+    picture_frame(p, frame, sizeof(frame));
     if (named && !fetched) {
-        yonder_diag_missing(p->diag, "picture-scheme", scheme, 1);
+        yonder_diag_missing(diag, "picture-scheme", scheme, 1);
     } else if (url == NULL) {
         const char *named_as = picture_name(addr, name, sizeof(name));
         if (refused != OS64_PAGE_REASON_OK)
-            os64_snprintf(line, sizeof(line), "%.256s: the address was refused (%s)", named_as,
-                          os64_page_reason_name(refused));
+            os64_snprintf(line, sizeof(line), "%.256s: the address was refused (%s)%s", named_as,
+                          os64_page_reason_name(refused), frame);
         else
-            os64_snprintf(line, sizeof(line), "%.256s: the address was refused", named_as);
-        yonder_diag_failed(p->diag, "picture", line);
+            os64_snprintf(line, sizeof(line), "%.256s: the address was refused%s", named_as, frame);
+        yonder_diag_failed(diag, "picture", line);
     } else {
-        os64_snprintf(line, sizeof(line), "%s: past the pictures a page may name, or no memory",
-                      picture_name(url, name, sizeof(name)));
-        yonder_diag_failed(p->diag, "picture", line);
+        os64_snprintf(line, sizeof(line), "%s: %s%s", picture_name(url, name, sizeof(name)),
+                      p->modern && image_file_refused(p, url) ? "a file, which this document may not show"
+                                                              : "past the pictures a page may name, or no memory",
+                      frame);
+        yonder_diag_failed(diag, "picture", line);
     }
-    if (p == &g.page)
+    if (page_root(p) == &g.page)
         badge_follow();
     return true;
 }
@@ -16652,47 +16743,53 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 }
 
 // A picture that will not be shown, on the page's record by its address
-// (picture_name): an unsupported format or variant is asked for and not
-// had, MISSING image <format>, with the address on a plain line; one that
-// could not be asked for (`asked`, the reason) is FAILED picture; one the
-// worker decided (it would not fetch, came with an error the server
-// answered, its data: address would not decode as one, or the picture
-// would not) is FAILED picture-fetch, a kind of its own because a replay,
-// which fetches no picture, cannot reproduce it (MISSING image is one too).
-// The window's badge follows the page on screen's record alone.
+// (picture_name) and, for a frame's, its frame (picture_frame): an
+// unsupported format or variant is asked for and not had, MISSING image
+// <format>, with the address on a plain line; one that could not be asked
+// for (`asked`, the reason) is FAILED picture; one the worker decided (it
+// would not fetch, came with an error the server answered, its data:
+// address would not decode as one, or the picture would not) is FAILED
+// picture-fetch, a kind of its own because a replay, which fetches no
+// picture, cannot reproduce it (MISSING image is one too).
+// The window's badge follows the page on screen's record alone, its frames'
+// lines with it.
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
-    char why[64], name[128];
+    char why[128 + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
+    yonder_diag_t *diag = frames_diag(p);
     url = picture_name(url, name, sizeof(name));
+    picture_frame(p, frame, sizeof(frame));
     if (product != NULL && product->format != NULL) {
-        yonder_diag_missing(p->diag, "image", product->format, 1);
+        yonder_diag_missing(diag, "image", product->format, 1);
         char key[OS64_FETCH_URL_MAX + 16];
         os64_snprintf(key, sizeof(key), "picture %s", url);
         if (product->why[0])
-            os64_snprintf(why, sizeof(why), "%s, %s", product->format, product->why);
+            os64_snprintf(why, sizeof(why), "%s, %s%s", product->format, product->why, frame);
         else
-            os64_snprintf(why, sizeof(why), "%s, which yonder does not decode", product->format);
-        yonder_diag_fact(p->diag, key, why);
+            os64_snprintf(why, sizeof(why), "%s, which yonder does not decode%s", product->format, frame);
+        yonder_diag_fact(diag, key, why);
     } else {
         os64_strcopy(why, sizeof(why), asked != NULL ? asked : product == NULL ? "no memory to fetch it" :
-                                       product->why[0] != '\0' ? product->why : "no picture came");
-        char line[OS64_FETCH_URL_MAX + 80];
-        os64_snprintf(line, sizeof(line), "%s: %s", url, why);
-        yonder_diag_failed(p->diag, asked != NULL ? "picture" : "picture-fetch", line);
+                              product->why[0] != '\0' ? product->why : "no picture came");
+        char line[OS64_FETCH_URL_MAX + 80 + PICTURE_FRAME_SAID];
+        os64_snprintf(line, sizeof(line), "%s: %s%s", url, why, frame);
+        yonder_diag_failed(diag, asked != NULL ? "picture" : "picture-fetch", line);
     }
-    if (p == &g.page)
+    if (page_root(p) == &g.page)
         badge_follow();
 }
 
 static void pictures_judge(Page *p);
 
-// A note on page `p`'s record about its picture `pic`, keyed by its address.
-static void picture_fact(const Page *p, const Picture *pic, const char *what)
+// A note on the page's record about `p`'s picture `pic`, keyed by its
+// address, a frame's naming its frame.
+static void picture_fact(Page *p, const Picture *pic, const char *what)
 {
-    char key[OS64_FETCH_URL_MAX + 16], name[128];
+    char key[OS64_FETCH_URL_MAX + 16], name[128], said[96 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
     os64_snprintf(key, sizeof(key), "picture %s", picture_name(pic->url, name, sizeof(name)));
-    yonder_diag_fact(p->diag, key, what);
+    os64_snprintf(said, sizeof(said), "%s%s", what, picture_frame(p, frame, sizeof(frame)));
+    yonder_diag_fact(frames_diag(p), key, said);
 }
 
 // A shown picture's pixels asked for again at the size it is drawn
@@ -16777,8 +16874,9 @@ refused:
 // A picture's job finished, for the page it names (Page.identity) wherever
 // that page is in the page trees: what it counts and keeps is that page's,
 // and what it does to the window — the view marked, the layout's pictures
-// revised, a layout or a judging owed, the badge — only the page on
-// screen's. A page that is gone has it let go.
+// revised, a layout or a judging owed — only the page on screen's, whose
+// record and badge its frames' failures are on too (picture_failed). A page
+// that is gone has it let go.
 static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product)
 {
     Page *p = page_of_identity(job->generation);
@@ -18537,6 +18635,7 @@ static bool paint_lines(DiagText *t, DiagText *u)
                (unsigned long)(s_cost.task_longest / rate / 1000), (unsigned long)(s_cost.task_longest / rate % 1000 / 100),
                (unsigned long)s_cost.task_longest_layouts, (unsigned long)(s_cost.task_longest_layout_us / 1000),
                (unsigned long)(s_cost.task_longest_layout_us % 1000 / 100));
+    if (s_cost.task_detail[0]) dt_put(t, "%s", s_cost.task_detail);
     dt_phases(t, "the longest task's", &s_cost.task_longest_phases);
     dt_phases(t, "the reading's", &s_cost.forced_phases);
     if (s_cost.mark_most.w > 0)
@@ -18746,19 +18845,6 @@ static void ledger_callees_top(os64_js_ledger_callee_t *rows, size_t n, size_t s
     }
 }
 
-static void ledger_samples_top(os64_js_ledger_sample_t *rows, size_t n, size_t shown)
-{
-    for (size_t i = 0; i < n && i < shown; i++) {
-        size_t most = i;
-        for (size_t j = i + 1; j < n; j++)
-            if (rows[j].ticks > rows[most].ticks)
-                most = j;
-        os64_js_ledger_sample_t swap = rows[i];
-        rows[i] = rows[most];
-        rows[most] = swap;
-    }
-}
-
 // A file as the profile names it: its last part, an address's path being
 // long and its host the same for every row.
 static const char *ledger_file(const char *file)
@@ -18769,6 +18855,19 @@ static const char *ledger_file(const char *file)
 
 #define LEDGER_CALLEES_SHOWN 10
 #define LEDGER_SAMPLES_SHOWN 20
+
+// Keep the heaviest rows in descending order as the ledger is read.
+// Equal weights keep their first-seen order. The report's scratch space
+// stays bounded by the number shown, independent of the runtime's limit.
+static void profile_consider(os64_js_ledger_sample_t *top, size_t n, const os64_js_ledger_sample_t *row)
+{
+    size_t at = n < LEDGER_SAMPLES_SHOWN ? n : LEDGER_SAMPLES_SHOWN;
+    while (at && row->ticks > top[at - 1].ticks) {
+        if (at < LEDGER_SAMPLES_SHOWN) top[at] = top[at - 1];
+        at--;
+    }
+    if (at < LEDGER_SAMPLES_SHOWN) top[at] = *row;
+}
 
 /* Count the device-space coverage box the renderer actually prepared. A
  * shadow takes a separate path and has no corresponding foreground mask. */
@@ -18996,16 +19095,23 @@ static bool profile_text(const os64_js_runtime_t *rt, uint64_t per_ms, DiagText 
     os64_js_ledger_totals_t k;
     if (!os64_js_ledger_totals(rt, &k))
         return false;
-    os64_js_ledger_sample_t *samples = os64_malloc(sizeof(*samples) * 512);
+    os64_js_ledger_sample_t *samples = os64_malloc(sizeof(*samples) * LEDGER_SAMPLES_SHOWN);
     if (samples == NULL)
         return false;
     size_t n = 0, cursor = 0;
-    while (n < 512 && os64_js_ledger_sample(rt, &cursor, &samples[n]))
+    uint64_t rest_ticks = 0, rest_samples = 0;
+    os64_js_ledger_sample_t row;
+    while (os64_js_ledger_sample(rt, &cursor, &row)) {
+        profile_consider(samples, n, &row);
         n++;
-    ledger_samples_top(samples, n, LEDGER_SAMPLES_SHOWN);
+        rest_ticks += row.ticks;
+        rest_samples += row.samples;
+    }
     dt_put(u, "%lu samples", (unsigned long)k.samples);
     for (size_t i = 0; i < n && i < LEDGER_SAMPLES_SHOWN; i++) {
         const os64_js_ledger_sample_t *s = &samples[i];
+        rest_ticks -= s->ticks;
+        rest_samples -= s->samples;
         if (s->at.function != NULL)
             dt_put(u, "; %s at %s:%d:%d", s->at.name, ledger_file(s->at.file), s->at.line, s->at.column);
         else
@@ -19017,6 +19123,11 @@ static bool profile_text(const os64_js_runtime_t *rt, uint64_t per_ms, DiagText 
             dt_put(u, " from %s", s->caller.name);
         dt_put(u, ": %lu.%lu ms, %lu samples", LEDGER_MS(ledger_tenths(s->ticks, per_ms)), (unsigned long)s->samples);
     }
+    if (n > LEDGER_SAMPLES_SHOWN)
+        dt_put(u, "; other %lu pairs: %lu.%lu ms, %lu samples", (unsigned long)(n - LEDGER_SAMPLES_SHOWN),
+               LEDGER_MS(ledger_tenths(rest_ticks, per_ms)), (unsigned long)rest_samples);
+    if (k.samples)
+        dt_put(u, "; %lu pairs recorded, %lu unplaced samples", (unsigned long)n, (unsigned long)k.samples_lost);
     os64_free(samples);
     return true;
 }
@@ -19027,7 +19138,7 @@ static bool profile_text(const os64_js_runtime_t *rt, uint64_t per_ms, DiagText 
 // every reading, "none" or "0 samples" included: a fact stands until it is
 // replaced, so a window with nothing to show would otherwise carry the last
 // window's rows.
-static void ledger_rows(Page *p, const os64_js_runtime_t *rt, uint64_t per_ms)
+static void ledger_rows(yonder_diag_t *diag, const os64_js_runtime_t *rt, uint64_t per_ms)
 {
     os64_js_ledger_callee_t *callees = os64_malloc(sizeof(*callees) * 1024);
     size_t n = 0, cursor = 0;
@@ -19036,9 +19147,9 @@ static void ledger_rows(Page *p, const os64_js_runtime_t *rt, uint64_t per_ms)
             n++;
     DiagText t = {0};
     if (callees == NULL)
-        yonder_diag_forget(p->diag, "script ledger calls");
+        yonder_diag_forget(diag, "script ledger calls");
     else if (n == 0)
-        yonder_diag_fact(p->diag, "script ledger calls", "none");
+        yonder_diag_fact(diag, "script ledger calls", "none");
     else {
         ledger_callees_top(callees, n, LEDGER_CALLEES_SHOWN);
         for (size_t i = 0; i < n && i < LEDGER_CALLEES_SHOWN; i++) {
@@ -19057,7 +19168,7 @@ static void ledger_rows(Page *p, const os64_js_runtime_t *rt, uint64_t per_ms)
         }
         if (n > LEDGER_CALLEES_SHOWN)
             dt_put(&t, "; and %lu more", (unsigned long)(n - LEDGER_CALLEES_SHOWN));
-        yonder_diag_fact(p->diag, "script ledger calls", dt_text(&t));
+        yonder_diag_fact(diag, "script ledger calls", dt_text(&t));
     }
     os64_free(callees);
     os64_free(t.s);
@@ -19065,18 +19176,19 @@ static void ledger_rows(Page *p, const os64_js_runtime_t *rt, uint64_t per_ms)
     if (s_ledger != YONDER_LEDGER_PROFILE)
         return;
     if (profile_text(rt, per_ms, &u))
-        yonder_diag_fact(p->diag, "script profile", dt_text(&u));
+        yonder_diag_fact(diag, "script profile", dt_text(&u));
     else
-        yonder_diag_forget_key(p->diag, "script profile");   // never the readings, which begin the same
+        yonder_diag_forget_key(diag, "script profile");   // never the readings, which begin the same
     os64_free(u.s);
 }
 
 // The record's ledger lines: the kinds since the page's runtime began (or
 // the last reading), against the time since then; what is not script is
 // yonder's own work and waiting, which a reading splits.
-static void diag_ledger(Page *p)
+static void diag_ledger(yonder_diag_t *diag, const yonder_scripts_t *host)
 {
-    const os64_js_runtime_t *rt = yonder_scripts_ledger(page_scripts(p));
+    if (diag == NULL) return;
+    const os64_js_runtime_t *rt = yonder_scripts_ledger(host);
     os64_js_ledger_totals_t k;
     if (rt == NULL || !os64_js_ledger_totals(rt, &k))
         return;
@@ -19086,11 +19198,11 @@ static void diag_ledger(Page *p)
     dt_put(&t, "%lu.%lu ms since %s: script %lu.%lu ms: ", LEDGER_MS(ledger_tenths(span, per_ms)),
            k.resets != 0 ? "the last reading" : "the page's script began", LEDGER_MS(ledger_tenths(script, per_ms)));
     ledger_kinds(&t, &k, per_ms);
-    dt_put(&t, "; not script %lu.%lu ms (yonder's own work and waiting: a reading with d splits them)",
+    dt_put(&t, "; not script %lu.%lu ms (yonder's own work and waiting: a reading with Ctrl+Shift+D splits them)",
            LEDGER_MS(ledger_tenths(span > script ? span - script : 0, per_ms)));
-    yonder_diag_fact(p->diag, "script ledger", dt_text(&t));
+    yonder_diag_fact(diag, "script ledger", dt_text(&t));
     os64_free(t.s);
-    ledger_rows(p, rt, per_ms);
+    ledger_rows(diag, rt, per_ms);
 }
 
 // A reading's ledger line: the whole span since the last reading split into
@@ -19298,7 +19410,7 @@ static void diag_paint(Page *p)
     os64_free(t.s);
     os64_free(u.s);
     os64_free(w.s);
-    diag_ledger(p);
+    diag_ledger(p->diag, page_scripts(p));
 }
 
 // Where the thread went in reading `n` (s_tr): its steps and calls, its
@@ -27457,6 +27569,9 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
                            css_transitions_count, css_transitions_at},
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
+        .task_marker = yonder_slow_marker(), .task_phase = yonder_slow_phase,
+        .task_metrics = yonder_slow_metrics(),
+        .audio_render_observer = yonder_slow_marker() ? yonder_audio_graph_selected : NULL,
         .audio_graph = (s_web_audio || s_live_audio) ? &yonder_audio_graph_ops : NULL,
         .audio_decode = (s_web_audio || s_live_audio) ? &yonder_audio_decode_ops : NULL,
         .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
@@ -27578,9 +27693,8 @@ static void script_keep_bytecode(void *opaque, const yonder_bytecode_t *where, u
 // begun task that finds nothing to run never reaches task_said, and the
 // next task_begin starts it again.
 static uint64_t s_task_began;
-// The same moment on the clock, for the load's timeline while it runs
-// (0 while it does not).
-static int64_t s_lt_task_began;
+// Shared microsecond clock for timeline, audit and slow-task detail.
+static int64_t s_task_began_us;
 // The member host of the frame whose task just ran, set once the frame's
 // task has run and before task_said, NULL for the root's own: task_said
 // reads the task's records and its name from it, and the page's from the
@@ -27590,7 +27704,8 @@ static yonder_scripts_t *s_task_realm;
 
 // A task is about to run: the layouts it forces are counted from zero
 // (DOM.md § Geometry), and the audit's clock starts, and the paint counts',
-// and the timeline's. Every task kind begins here and ends at task_said.
+// and the timeline's. A task that runs ends at task_said. Unused
+// selections discard their sampling generation before the loop moves on.
 // A task may write into any same-origin frame's document, so the frames
 // may owe a gathering (frames_resources).
 static int64_t task_begin(yonder_scripts_t *host)
@@ -27600,8 +27715,10 @@ static int64_t task_begin(yonder_scripts_t *host)
     (void)yonder_scripts_geometry_stats(host, true);
     s_task_phases = (forced_phases_t){0};
     s_task_began = cycles();
-    s_lt_task_began = s_lt.on ? os64_micros() : 0;
-    return s_script_audit ? os64_micros() : 0;
+    bool measure = yonder_slow_marker() != NULL;
+    s_task_began_us = (s_lt.on || s_script_audit || measure) ? os64_micros() : 0;
+    if (measure) yonder_slow_begin(s_task_began_us, yonder_scripts_slow_counters(host));
+    return s_script_audit ? s_task_began_us : 0;
 }
 
 // A task ran (task_said): its run into the paint counts, by its kind — a
@@ -27639,6 +27756,10 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
     s_task_realm = NULL;
     task_cost(what);
+    // Freeze both clocks before a final procfs read or report formatting.
+    bool measure = yonder_slow_marker() != NULL;
+    int64_t now = (s_lt.on || s_script_audit || measure) ? os64_micros() : 0;
+    const char *detail = measure ? yonder_slow_end(now, yonder_scripts_slow_counters(host), spent) : "";
 
     os64_dom_geometry_stats_t forced = yonder_scripts_geometry_stats(host, false);
     if (s_tr.on) {
@@ -27656,17 +27777,17 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
             os64_snprintf(named, sizeof(named), "a timer set by %s", site);
         else
             os64_snprintf(named, sizeof(named), "%s%s%s", what, out->source_name[0] ? " " : "", out->source_name);
-        yonder_tr_task(&s_tr, named, spent, forced.layouts, forced_ticks);
+        yonder_tr_task(&s_tr, named, spent, forced.layouts, forced_ticks, detail);
     }
     if (s_lt.on) {
         char named[YONDER_LT_TASK_MAX];
         os64_snprintf(named, sizeof(named), "%s%s%s", what, out->source_name[0] ? " " : "", out->source_name);
-        int64_t now = os64_micros();
-        uint64_t us = s_lt_task_began != 0 && now > s_lt_task_began ? (uint64_t)(now - s_lt_task_began) : 0;
-        yonder_lt_task(&s_lt, now, named, us, (uint32_t)forced.layouts, forced.elapsed_us);
+        uint64_t us = s_task_began_us > 0 && now > s_task_began_us ? (uint64_t)(now - s_task_began_us) : 0;
+        yonder_lt_task(&s_lt, now, named, us, (uint32_t)forced.layouts, forced.elapsed_us, detail);
     }
     if (spent > s_cost.task_longest) {
         s_cost.task_longest = spent;
+        os64_strcopy(s_cost.task_detail, sizeof(s_cost.task_detail), detail);
         s_cost.task_longest_layouts = forced.layouts;
         s_cost.task_longest_layout_us = forced.elapsed_us;
         s_cost.task_longest_phases = s_task_phases;
@@ -27677,7 +27798,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         char line[OS64_JS_SOURCE_NAME_CAP + 160];
         os64_snprintf(line, sizeof(line), "yonder: task %s %s: status %d in %ld us, wrote %lu bytes, "
                       "forced %lu layouts in %lu us",
-                      what, out->source_name, (int)out->status, (long)(os64_micros() - began),
+                      what, out->source_name, (int)out->status, (long)(now - began),
                       (unsigned long)yonder_scripts_written(realm), (unsigned long)forced.layouts,
                       (unsigned long)forced.elapsed_us);
         os64_debug_log(line);
@@ -28079,6 +28200,8 @@ static bool body_step(Streamed *e, int step, const uint8_t *bytes, size_t length
             asks_perform(host, doc, false);
         else if (script_rebuild())
             asks_perform(host, doc, true);
+    } else {
+        yonder_slow_cancel();
     }
     e->busy = false;
     return ran && !e->cancelled;
@@ -28311,8 +28434,10 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
         got->bytecode = NULL;
     os64_js_outcome_t out;
     int64_t began = task_begin(host);
-    if (!yonder_scripts_answered(host, job->token, &response, bytecode, &out))
+    if (!yonder_scripts_answered(host, job->token, &response, bytecode, &out)) {
+        yonder_slow_cancel();
         return;
+    }
     task_said(host, true, "request", &out, began);
     const os64_html_document_t *doc = scripts_doc(host);
     if (host != g.page.scripts)
@@ -29145,17 +29270,21 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
 }
 
 // A frame's one task in its turn (realms_task): a ready script of its
-// document's, else a sheet's `load` or `error` owed it (sheet_owe), else
-// a ready media task, else its queued task, by queued_task's rule over its
+// document's, else a picture's `load` or `error` with the decodes it
+// settles, else a sheet's `load` or `error` owed it (sheet_owe), else a
+// ready media task, else its queued task, by queued_task's rule over its
 // binding, the links filed under its context and its workers. Its animations'
 // update step and animation frames run in the root's display frames
 // (frames_rendering_part); what else a frame's loop would run is not
-// served (DEBTS.md, the rows booked with F.7.5, and "A frame's pictures
-// fire no `load` or `error`").
+// served (DEBTS.md, the rows booked with F.7.5).
 static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
     *what = "script";
     if (yonder_scripts_pending(yonder_frame_member(f)) && yonder_frame_script_fire(f, out))
+        return true;
+    // The fire asks whether one is owed, so nothing is asked twice.
+    *what = "image";
+    if (yonder_frame_image_fire(f, out))
         return true;
     if (yonder_scripts_owed_pending(yonder_frame_member(f))) {
         *what = "sheet";
@@ -29320,9 +29449,10 @@ static bool frame_owed_due(const Page *c, uint64_t now)
 
 // Whether a frame has a task due now: the born blanks' loads its document
 // is owed (yonder_scripts_births_due), its stopped parse's script
-// (frame_stop_due), a ready script, a sheet's event, its timer or its
-// oldest message (yonder_frame_task_next: one check of its context, of its
-// member's ready scripts and of its owed ring, one compare here), what its
+// (frame_stop_due), a ready script, a picture's or a sheet's event, a media
+// task, its timer or its oldest message (yonder_frame_task_next, which has
+// the pictures it needs asked for first: a walk of the frame's image
+// sources, image_sources_flush), what its
 // turn owes (frame_owed_due), its view step (frame_view_due), or a message
 // another window or one of its workers sent it.
 static bool frame_task_due(const Page *c, uint64_t now)
@@ -29780,8 +29910,10 @@ static bool scripts_task(yonder_scripts_t *host, const os64_html_document_t *doc
     os64_js_outcome_t out;
     const char *what = "script";
     realms_ran_t r = realms_task(page_of_host(host), host, false, shown, &clock, &what, &out);
-    if (r != REALMS_RAN)
+    if (r != REALMS_RAN) {
+        yonder_slow_cancel();
         return r == REALMS_SAID;
+    }
     task_said(host, true, what, &out, began);
     asks_perform(host, doc, shown);
     return true;
@@ -30284,6 +30416,8 @@ static bool resizes_turn(void)
             if (page_doc(&g.page) == doc)
                 (void)pointer_turn();
         }
+    } else {
+        yonder_slow_cancel();
     }
     return ran;
 }
@@ -32080,6 +32214,8 @@ static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool call
             ran = true;
             s_task_realm = yonder_frame_member(f);
             task_said(root, true, callbacks ? "animation-frame" : "web-animations", &out, began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     r->ran = r->ran || ran;
@@ -32223,6 +32359,8 @@ static bool autofocus_steps(PassClock *clock)
         pass_after_task(clock);
         ran = true;
         task_said(root, true, "focus", &out, began);
+    } else {
+        yonder_slow_cancel();
     }
     uint64_t freed = s_frames_freed;
     for (Page *c = (Page *)frames_next_in(&g.page, &g.page);
@@ -32240,6 +32378,8 @@ static bool autofocus_steps(PassClock *clock)
             ran = true;
             s_task_realm = share;
             task_said(root, true, "focus", &out, began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     // The task may have taken the page or its frames; the flag is the page
@@ -32265,6 +32405,8 @@ static bool focus_steps(PassClock *clock)
         pass_after_task(clock);
         ran = true;
         task_said(root, true, "blur", &out, began);
+    } else {
+        yonder_slow_cancel();
     }
     uint64_t freed = s_frames_freed;
     for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL && s_frames_freed == freed && g.page.scripts == root;
@@ -32278,6 +32420,8 @@ static bool focus_steps(PassClock *clock)
             ran = true;
             s_task_realm = yonder_frame_member(f);
             task_said(root, true, "blur", &out, began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     return ran;
@@ -32375,8 +32519,10 @@ static bool script_turn(void)
     PassClock pass = {0}, *clock = &pass;
     const char *what = "view";
     realms_ran_t r = realms_task(&g.page, g.page.scripts, true, true, clock, &what, &out);
-    if (r == REALMS_SAID)
+    if (r == REALMS_SAID) {
+        yonder_slow_cancel();
         return true;
+    }
     bool ran = r == REALMS_RAN;
     // And when no realm ran a task, an idle callback (MODERN_WEB.md
     // § P2b): the loop is idle. The loop comes back for the next while one
@@ -32399,6 +32545,8 @@ static bool script_turn(void)
     }
     if (ran)
         task_said(g.page.scripts, true, what, &out, began);
+    else
+        yonder_slow_cancel();
     // The task may have changed the DOM; those changes and this batch share
     // the rebuild below. Only a failed rebuild from an earlier turn blocks
     // callbacks (the entry guard), not the task's fresh mutations.
@@ -32434,6 +32582,8 @@ static bool script_turn(void)
             transitions_stepped(&g.page, g.page.tree_given == given);
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     FramesRendering rendering = {0};
@@ -32447,6 +32597,8 @@ static bool script_turn(void)
             ran = true;
             rendering.ran = true;
             task_said(g.page.scripts, true, "animation-frame", &out, frame_began);
+        } else {
+            yonder_slow_cancel();
         }
     }
     if (framing && frames_animation_frames(clock, frame_us, &rendering))
@@ -32983,6 +33135,8 @@ static bool page_event_in(Page *p, const os64_dom_event_t *ev, const os64_html_n
     if (yonder_frame_input_fire(f, node, ev, &prevented, &out)) {
         s_task_realm = yonder_frame_member(f);
         task_said(root, true, ev->type, &out, began);
+    } else {
+        yonder_slow_cancel();
     }
     if (script_rebuild())
         asks_perform(root, page_doc(&g.page), true);
@@ -33038,6 +33192,7 @@ static bool page_focus_in(Page *p, const os64_html_node_t *node, os64_dom_focus_
             s_task_realm = yonder_frame_member(f);
         task_said(root, true, how == OS64_DOM_FOCUS_LET_GO ? "blur" : "focus", &out, began);
     } else {
+        yonder_slow_cancel();
         focus_window_takes(p, node, how);
     }
     if (script_rebuild())
@@ -33110,6 +33265,8 @@ static bool page_validates_in(Page *p, int32_t control, os64_page_activation_t h
         task_said(host, true, "invalid", &out, began);
         if (script_rebuild())
             asks_perform(host, page_doc(&g.page), true);
+    } else {
+        yonder_slow_cancel();
     }
     return valid;
 }
@@ -33413,6 +33570,8 @@ static void focus_state_sync(void)
                     s_task_realm = yonder_frame_member(p->frame_host);
                 task_said(root, true, has ? "focus" : "blur", &out, began);
                 ran = true;
+            } else {
+                yonder_slow_cancel();
             }
             continue;
         }
@@ -34657,6 +34816,8 @@ static void stream_reactions(void)
     int64_t began = task_begin(host);
     if (yonder_scripts_reactions_run(host, &out))
         task_said(host, true, "custom element reactions", &out, began);
+    else
+        yonder_slow_cancel();
 }
 
 // The born blanks' loads a parser call or the page's first host left owed
@@ -34671,6 +34832,8 @@ static void stream_births(void)
     int64_t began = task_begin(host);
     if (yonder_scripts_births(host, &out))
         task_said(host, true, "load", &out, began);
+    else
+        yonder_slow_cancel();
 }
 
 // A parser call's answer, acted on: a stop at a script the page does not
@@ -34720,8 +34883,10 @@ static bool stream_connected(void)
     uint64_t serial = g.stream.serial;
     os64_js_outcome_t out;
     int64_t began = task_begin(host);
-    if (!yonder_scripts_step_connected(host, &out))
+    if (!yonder_scripts_step_connected(host, &out)) {
+        yonder_slow_cancel();
         return false;
+    }
     task_said(host, true, "script", &out, began);
     asks_perform(host, os64_html_parser_document(g.stream.parser), false);
     return g.stream.active && g.stream.serial == serial;
@@ -34930,6 +35095,8 @@ static bool stream_turn(void)
                 asks_perform(host, os64_html_parser_document(g.stream.parser), false);
                 if (!g.stream.active || g.stream.serial != serial)
                     return false;
+            } else {
+                yonder_slow_cancel();
             }
             g.stream.ran = true;
             // A classic inline script it connected ran inside the verb
@@ -35485,7 +35652,8 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     *out=(os64_dom_image_view_t){0};
     Page *p=page_of_doc(opaque);
     if(!p||!p->modern||!os64_html_owns_node(opaque,node))return OS64_DOM_IMAGE_BROKEN;
-    if(p!=&g.page)return OS64_DOM_IMAGE_PENDING;
+    // A page still arriving answers when it is shown.
+    if(!image_sources_served(p))return OS64_DOM_IMAGE_PENDING;
     if (pixels) p->image_pixel_reads++;
     else p->image_metadata_reads++;
     ImageSource *source=image_source(p,node);
@@ -35499,8 +35667,6 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     if(source->refused)return OS64_DOM_IMAGE_REFUSED;
     if(source->broken)return OS64_DOM_IMAGE_BROKEN;
     if(source->empty)return OS64_DOM_IMAGE_PENDING;
-    bool local=source->url && os64_strlen(source->url)>=7 && !os64_memcmp(source->url,"file://",7);
-    if(local && (os64_strlen(p->way.url)<7 || os64_memcmp(p->way.url,"file://",7)))return OS64_DOM_IMAGE_BROKEN;
     source->wants_display=true;
     if(index<0){out->pending=true;return OS64_DOM_IMAGE_PENDING;}
     Picture *pic=&p->pics[index];
@@ -35533,12 +35699,12 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     out->token=loan;return OS64_DOM_IMAGE_READY;
 }
 // What canvas_source's answers stand on, as one number (the image
-// provider's `answers`): which page holds the document, whether it is the
-// one on screen and modern, what an image source reads besides its
-// element (the page's address, scripting, and the view and zoom a
-// selection falls back on before the page has an environment), and
-// image_answers, which moves with every selection made, completed or
-// refused. The binding asks after its update, whose flush
+// provider's `answers`): which page holds the document, whether its images
+// are served (image_sources_served) and it is modern, what an image source
+// reads besides its element (the page's address, scripting, and the view
+// and zoom a selection falls back on before the page has an environment,
+// image_view), and image_answers, which moves with every selection made,
+// completed or refused. The binding asks after its update, whose flush
 // (image_sources_flush) reads every source again: a change to the
 // document, to a picture's sources or to the environment moves
 // image_answers there, where it changes a selection. canvas_source reads
@@ -35550,11 +35716,14 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
 static uint64_t canvas_source_answers(void *opaque)
 {
     Page *p=page_of_doc(opaque);
-    if(p==&g.page && p->modern)image_sources_sync(p);
+    bool served=p && image_sources_served(p);
+    if(served && p->modern)image_sources_sync(p);
+    bool frame=p && p->parent;
     uint64_t h=1469598103934665603ull;
-    uint64_t parts[]={(uint64_t)(uintptr_t)p,p==&g.page,
+    uint64_t parts[]={(uint64_t)(uintptr_t)p,served,
         p?p->modern:0,p?p->scripting:0,p?p->image_answers:0,
-        (uint64_t)(uint32_t)g.view.bounds.w,(uint64_t)(uint32_t)g.view.bounds.h,g.zoom};
+        (uint64_t)(uint32_t)(frame?p->frame_view_w:g.view.bounds.w),
+        (uint64_t)(uint32_t)(frame?p->frame_view_h:g.view.bounds.h),frame?p->frame_view_zoom:g.zoom};
     for(size_t i=0;i<sizeof(parts)/sizeof(parts[0]);i++)h=(h^parts[i])*1099511628211ull;
     for(const char *c=p?p->way.url:"";*c;c++)h=(h^(uint8_t)*c)*1099511628211ull;
     return h|1;
@@ -40564,6 +40733,11 @@ static char *windows_name_take(void *opaque, size_t *length)
 static void windows_retiring(void *opaque, const yonder_scripts_t *root)
 {
     (void)opaque;
+    // Navigation can retire this runtime while its page stays on screen.
+    // Capture its final span in the host's own record before the ledger
+    // goes away. The departure write follows teardown and its last reports.
+    if (s_ledger != YONDER_LEDGER_OFF && s_diag.dir[0] != '\0')
+        diag_ledger(yonder_scripts_diag(root), root);
     size_t length;
     const char *name = yonder_scripts_window_name(root, &length);
     if (name != NULL)
@@ -43335,6 +43509,10 @@ int main(int argc, char **argv)
     interface_font_finish();
     downloads_follow();
 
+    if (s_diag.dir[0]) {
+        yonder_slow_start();
+        yonder_audio_graph_trace(yonder_slow_audio);
+    }
     yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
     yonder_audio_graph_init(audio_graph_notify);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
@@ -43643,6 +43821,10 @@ int main(int argc, char **argv)
     // Every page's unload has run and queued what it said: the links end
     // after it.
     windows_leave();
+    if (yonder_slow_marker()) {
+        yonder_audio_graph_trace(NULL);
+        yonder_slow_stop();
+    }
     leave_mark(LEAVE_PAGES);
     // Every page's binding has closed its media sessions by here, and a
     // video whose plane was placed has its hide owed (video_remove): made

@@ -54,6 +54,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "slow_task.h"
 
 #define YONDER_LT_SLICE_US 5000000ull
 #define YONDER_LT_SLICES 36
@@ -140,6 +141,7 @@ typedef struct {
     uint64_t why_us[YONDER_LT_WHYS];
     uint32_t forced;                // what the tasks inside it forced
     uint64_t forced_us;
+    char detail[YONDER_SLOW_TEXT];
     char task[YONDER_LT_TASK_MAX];  // the longest task inside it, "" for none
     uint64_t task_us;
     uint32_t task_layouts;          // what that task forced
@@ -284,7 +286,7 @@ void yonder_lt_layout(yonder_lt_t *t, int64_t from_us, uint64_t us, yonder_lt_wh
 // slice it ended in and in the step under way, its time inside the step,
 // and the longest task of a step is the one its long-step line names.
 void yonder_lt_task(yonder_lt_t *t, int64_t at_us, const char *what, uint64_t us, uint32_t layouts,
-                    uint64_t layout_us);
+                    uint64_t layout_us, const char *detail);
 // `us` of `in` inside the step under way (a drawing, a look for sheets, a
 // page arriving; tasks, layouts and parser calls have calls of their own).
 void yonder_lt_inside(yonder_lt_t *t, yonder_lt_in_t in, uint64_t us);

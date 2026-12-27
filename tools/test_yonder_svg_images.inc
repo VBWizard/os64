@@ -87,7 +87,7 @@ static void picture_svg_worker_cases(void)
 }
 static void picture_svg_arrive(const char *html, const char *xml)
 {
-    probe_page(html,false);
+    probe_file_page(html,false);
     pictures_start(&g.page);css_pictures(&g.page);
     check(g.page.npics==1,"SVG uses share a single address entry");
     g.page.pics[0].state=PIC_WAITING;g.page.waiting=g.page.in_flight=1;
