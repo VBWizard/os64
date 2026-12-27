@@ -154,8 +154,9 @@ typedef struct {
 yonder_svg_measures_t *yonder_svg_measures_create(const os64_geometry_memory_t *);
 void yonder_svg_measures_free(yonder_svg_measures_t *);
 yonder_svg_measures_stats_t yonder_svg_measures_stats(const yonder_svg_measures_t *);
-// The ledger the tables are charged to from now on, the same ledger at a
-// new address (its owner moved); what is charged stays charged.
+// The ledger the tables and the kept geometry are charged to from now on,
+// the same ledger at a new address (its owner moved); what is charged stays
+// charged.
 void yonder_svg_measures_ledger(yonder_svg_measures_t *, const os64_geometry_memory_t *);
 // Every table and the kept geometry freed, for the shared allocator; a no-op
 // while a read is answering from one.
@@ -261,28 +262,34 @@ svg_status_t yonder_svg_ctm(yonder_svg_measures_t *, const os64_html_document_t 
     const garb_cascade_t *, const flow_tree_t *, uint64_t generation, uint32_t zoom,
     const os64_html_node_t *, const os64_geometry_memory_t *scratch,
     const yonder_svg_text_t *text, bool (*cancelled)(void *), void *, yonder_svg_ctm_t *);
-// getTotalLength's, getPointAtLength's and isPointInStroke's (SVG 2 § 5.5
-// and § 9.9), for a path or a basic shape, as Chrome answers them.
+// getTotalLength's, getPointAtLength's and isPointInStroke's (SVG 2's
+// SVGGeometryElement), for a path or a basic shape, as Chrome answers them.
 //
 // A path's LENGTH and POINT_AT are its `d`'s and nothing else's: they answer
 // a path in any state, detached among them, and read neither `cascade` nor
 // `tree`, which may be NULL. A basic shape's resolve its numbers from the
-// cascade, so a detached one is refused (SVG_UNSUPPORTED); a percentage in
-// an svg with no box is of nothing. A rect or ellipse with one zero extent
-// is measured along the sides it has left, though it draws nothing.
+// cascade, so a detached one is refused, as is one with a size in a unit
+// this does not resolve (both SVG_UNSUPPORTED); a percentage in an svg with
+// no box, or with no svg above, is of nothing. A rect or ellipse with one
+// zero extent is measured along the sides it has left, though it draws
+// nothing.
 //
 // STROKE tests (x, y), the element's own user space, against its stroke's
 // outline, the edge in: the outline the painter strokes, whatever paints it.
-// Dashes are scaled by pathLength (user length over its value; no dashes at
-// 0, no scale below it), and a non-scaling stroke is stroked, and the point
-// taken, in the outermost svg's space. False for what is not laid out: the
-// element or an svg above it display: none, no outermost svg with a box,
-// detached. The document's own transforms do not count, nor the zoom.
+// Dashes are scaled by the path's length over pathLength (none at 0, no
+// scale below it; svg_stroke_options_t), and a non-scaling stroke is
+// stroked, and the point taken, in the outermost svg's space. False for an
+// element in the document that is not laid out: it or an svg above it
+// display: none, or no outermost svg with a box. A detached one is
+// SVG_UNSUPPORTED. The document's own transforms do not count, nor the zoom.
 //
 // One element's geometry is kept between reads (§ THE KEPT GEOMETRY), at
 // most YONDER_SVG_KEPT_BYTES. A path or a stroke past that, past the work
 // limit (YONDER_SVG_KEPT_WORK) or past the geometry engine's limits is
-// SVG_LIMIT, and a stroke the engine has no join for SVG_UNSUPPORTED.
+// SVG_LIMIT. SVG_UNSUPPORTED is also a stroke's own width, dash or offset in
+// a unit this does not resolve, a join the engine has not, and under a
+// non-scaling stroke what a `switch` holds; SVG_MALFORMED an unreadable
+// viewBox or preserveAspectRatio on that stroke's way out.
 #define YONDER_SVG_KEPT_BYTES ((size_t)16 << 20)
 #define YONDER_SVG_KEPT_WORK ((uint64_t)16 << 20)
 typedef enum { YONDER_SVG_LENGTH, YONDER_SVG_POINT_AT, YONDER_SVG_IN_STROKE } yonder_svg_geometry_ask_t;

@@ -1356,10 +1356,10 @@ one paragraph, 300 bindings a run, the runs of both builds taking turns
 on one CPU), a binding's creation took 2.9% longer and held 86 KB more,
 4.2% of what the binding itself holds.
 
-Not built: every member; the SVG values the element attributes hold
-(each one object for its element's life); the methods that need layout
-(`getBBox`, `getCTM`, `getScreenCTM`, `getTotalLength`...); SVG's
-animation elements' methods. Tests: the DOM host's `name-only` part,
+Not built with it: the members, of which the geometry ones came later
+(MEMBERS.md, SVG_STROKES.md) and the rest are DEBTS.md rows: the SVG values
+the element attributes hold (each one object for its element's life) and
+SVG's animation elements' methods. Tests: the DOM host's `name-only` part,
 which reads the capture `tools/svg_captures/svg_interfaces_headless159.txt`
 (made by `svg_interfaces.html` beside it in Chrome for Testing 159) and
 holds every SVG name on window to it both ways, with each one's parents,

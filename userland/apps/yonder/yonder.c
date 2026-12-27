@@ -31416,6 +31416,8 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
     if(!tree)return read_unlaid_answers(doc)?OS64_GEOMETRY_OK:OS64_GEOMETRY_ENGINE_ERROR;
     svg_status_t status=yonder_svg_contains(doc,env.cascade,tree,node,env.zoom,
         memory,cancelled,cancel_context,x,y,inside);
+    // A shape outside the document has no style, and holds no point.
+    if(status==SVG_UNSUPPORTED && os64_html_shadow_including_root(node)->kind!=OS64_HTML_DOCUMENT)return OS64_GEOMETRY_OK;
     switch(status) {
     case SVG_OK:return OS64_GEOMETRY_OK;
     case SVG_LIMIT:return OS64_GEOMETRY_LIMIT;
@@ -31493,10 +31495,11 @@ static os64_geometry_status_t svg_measure_status(svg_status_t status)
 // Page's measures keep (yonder_svg_geometry). A path's own `d` is all its
 // length asks of the page, so it is answered with no layout made; every
 // other question reads the current layout's cascade. A stroke this cannot
-// outline, or that passes a limit, covers no point: the member throws for
-// no state of the page. A frame with nothing laid out has no box to
-// resolve a shape's percentages against, and answers a shape's outline as
-// empty.
+// outline, or that passes a limit, covers no point; a shape's length and
+// points are refused for a size it cannot resolve. No memory, and a script
+// out of its budget, refuse any of them. A frame with nothing laid out has
+// no box to resolve a shape's percentages against, and answers a shape's
+// outline as empty.
 static os64_geometry_status_t svg_outline(const os64_html_document_t *doc, const os64_html_node_t *node,
                                           const os64_dom_svg_query_t *query, const os64_geometry_memory_t *memory,
                                           bool (*cancelled)(void *), void *cancel_context,
@@ -31528,9 +31531,12 @@ static os64_geometry_status_t svg_outline(const os64_html_document_t *doc, const
     svg_status_t status =
         yonder_svg_geometry(p->svg_measures, doc, tree != NULL ? env.cascade : NULL, tree, env.zoom, node, memory,
                             os64_freetype_geometry_v1(), cancelled, cancel_context, &q, &got);
-    // A shape outside the document has no style to take its numbers from;
-    // the answer stands `none`, and no point is in its stroke.
-    if (status == SVG_UNSUPPORTED || (stroke && status == SVG_LIMIT))
+    // A shape outside the document has no style to take its numbers from:
+    // the answer stands `none`. One inside it is refused by a size this
+    // cannot resolve, which is not that and is not said as that.
+    bool outside = os64_html_shadow_including_root(node)->kind != OS64_HTML_DOCUMENT;
+    if (stroke ? status == SVG_UNSUPPORTED || status == SVG_LIMIT || status == SVG_MALFORMED
+               : status == SVG_UNSUPPORTED && outside)
         return OS64_GEOMETRY_OK;
     if (status != SVG_OK)
         return svg_measure_status(status);

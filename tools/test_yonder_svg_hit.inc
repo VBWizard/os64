@@ -22,10 +22,10 @@ static void svg_fill_hit_cases(void)
         "ok(by('line').isPointInFill({x:5,y:5}));ok(!by('line').isPointInFill({x:5,y:6}));"
         "ok(!p.isPointInFill({get x(){p.setAttribute('d','M0 0H2V2H0Z');return 5},y:5}));"
         "var detached=document.createElementNS('http://www.w3.org/2000/svg','path');"
-        "detached.setAttribute('d','M0 0H10V10H0Z');function refused(n){try{n.isPointInFill({x:5,y:5})}catch(e){return e.name==='InvalidStateError'}return false}ok(refused(detached));"
+        "detached.setAttribute('d','M0 0H10V10H0Z');ok(!detached.isPointInFill({x:5,y:5}));"
         "var orphan=document.createElementNS('http://www.w3.org/2000/svg','circle');"
-        "orphan.setAttribute('cx','50');orphan.setAttribute('cy','25');orphan.setAttribute('r','10');ok(refused(orphan));document.body.appendChild(orphan);ok(orphan.isPointInFill({x:50,y:25}));"
-        "orphan.setAttribute('cx','50%');ok(refused(orphan));"
+        "orphan.setAttribute('cx','50');orphan.setAttribute('cy','25');orphan.setAttribute('r','10');ok(!orphan.isPointInFill({x:50,y:25}));document.body.appendChild(orphan);ok(orphan.isPointInFill({x:50,y:25}));"
+        "orphan.setAttribute('cx','50%');ok(!orphan.isPointInFill({x:50,y:25})&&orphan.isPointInFill({x:0,y:25}));"
         "ok(by('padded').isPointInFill({x:50,y:50}));ok(!by('padded').isPointInFill({x:75,y:75}));"
         "by('result').textContent='passed '+step;}catch(e){document.getElementById('result').textContent='failed '+step+' '+e.name+' '+e.message}</script>",true);
     for(unsigned i=0;i<20;i++)if(!script_turn())break;

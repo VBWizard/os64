@@ -731,7 +731,7 @@ static JSValue ctm(JSContext *ctx, JSValueConst self, int argc, JSValueConst *ar
     return svg_matrix_new(ctx, answer.matrix);
 }
 
-/* getTotalLength, getPointAtLength and isPointInStroke (SVG 2 § 7.11): an
+/* getTotalLength, getPointAtLength and isPointInStroke (SVG 2): an
  * SVGGeometryElement's outline and its stroke (measured). An element with
  * no outline to ask about throws in Chrome's words: a shape outside the
  * document or either in a retired window (`none`), and, for a point, an

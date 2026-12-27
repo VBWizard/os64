@@ -83,4 +83,12 @@ svg_geometry_t *svg_new_geometry(Context *);
 void svg_free_geometry(Context *, svg_geometry_t *);
 Status svg_stroke_geometry(Context *, const svg_geometry_t *, const Map *, double,
                            const svg_style_t *, svg_geometry_t **centerline, svg_geometry_t **caps);
+/* The geometry's length as svg_stroke_geometry measures it to place dashes
+ * under the same map and error. */
+Status svg_stroke_length(Context *, const svg_geometry_t *, const Map *, double error, double *length);
+/* Under round and square caps, each centreline contour that stays within
+ * `near` of its first point moves to `caps` as the dot a zero-length one is:
+ * an engine whose grid cannot hold the contour refuses the whole stroke. */
+Status svg_stroke_dots(Context *, svg_geometry_t *centerline, svg_geometry_t *caps, const svg_style_t *,
+                       double near, double error);
 #endif

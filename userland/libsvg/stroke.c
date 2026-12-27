@@ -1,5 +1,6 @@
 #include "internal.h"
 #include <draw2d/stroke.h>
+#include <math.h>
 typedef os64_geometry_command_t Command;
 svg_geometry_t *svg_new_geometry(Context *c)
 {
@@ -96,5 +97,46 @@ Status svg_stroke_geometry(Context *c, const svg_geometry_t *source, const Map *
     }
     if(c->why==SVG_OK) { *centerline=a.center;*cap_geometry=a.caps; }
     else { svg_free_geometry(c,a.center);svg_free_geometry(c,a.caps); }
+    return c->why;
+}
+Status svg_stroke_length(Context *c, const svg_geometry_t *source, const Map *map, double error, double *length)
+{
+    Cut a = {.c = c};
+    draw2d_stroke_ops_t ops = {.opaque = &a, .command_limit = c->options.limits.geometry_commands, .spend = cut_spend};
+    os64_geometry_status_t result = draw2d_stroke_length(&ops, source->commands, source->count, map, error, length);
+    if (result != OS64_GEOMETRY_OK && c->why == SVG_OK)
+        c->why = SVG_LIMIT;
+    return c->why;
+}
+Status svg_stroke_dots(Context *c, svg_geometry_t *centerline, svg_geometry_t *caps, const svg_style_t *style,
+                       double near, double error)
+{
+    static const Map identity = {1, 0, 0, 1, 0, 0};
+    if (style->stroke_style.cap == OS64_GEOMETRY_BUTT)
+        return c->why;
+    size_t kept = 0;
+    for (size_t first = 0, finish; first < centerline->count && svg_spend(c, 1); first = finish) {
+        const Command *v = centerline->commands;
+        Point p = v[first].p[0];
+        bool dot = true;
+        for (finish = first + 1; finish < centerline->count && v[finish].verb != OS64_GEOMETRY_MOVE; ++finish) {
+            if (!svg_spend(c, 1))
+                return c->why;
+            unsigned n = v[finish].verb == OS64_GEOMETRY_CLOSE       ? 0
+                         : v[finish].verb == OS64_GEOMETRY_CUBIC     ? 3
+                         : v[finish].verb == OS64_GEOMETRY_QUADRATIC ? 2
+                                                                     : 1;
+            for (unsigned j = 0; j < n; ++j)
+                dot = dot && fabs(v[finish].p[j].x - p.x) <= near && fabs(v[finish].p[j].y - p.y) <= near;
+        }
+        if (dot) {
+            if (!cap(c, caps, p, style, &identity, error))
+                return c->why;
+        } else {
+            for (size_t i = first; i < finish; ++i)
+                centerline->commands[kept++] = v[i];
+        }
+    }
+    centerline->count = kept;
     return c->why;
 }

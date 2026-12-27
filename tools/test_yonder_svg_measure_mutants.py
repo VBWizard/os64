@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to SVG's measure (svg.c's measure
 scenes, measure_refuses and kept geometry, svg.h says the rules; yonder.c's
-provider and the Page's scenes; libdom's door for a frame's element),
+provider and the Page's scenes; libdom's door for a frame's element;
+libsvg's stroked outline, where a dash's scale is),
 against the scripted-page host's SVG cases with the frames switch on
 (YONDER_SVG_ONLY=1: the shapes, the refusal table, the scenes made while a
 page streams, the outline's captured pages, and a frame's element, the
@@ -53,6 +54,7 @@ SVG = 'userland/apps/yonder/svg.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 GEOMETRY = 'userland/libdom/svg_geometry.c'
+OUTLINE = 'userland/libsvg/measure.c'
 CASES = 'YONDER_SVG_ONLY=1 YONDER_FRAMES=on bash tools/test_yonder_scripts_host.sh'
 # The SVG host's run for a 'text' row, its builds under the tree's own tmp/
 # (ignored by git; a mutants_parallel worker's TMPDIR). Spelled whole and
@@ -189,14 +191,27 @@ mutants = [
     ('kept-outline-made-each-read', SVG, [('if (k->outline && !stroke_same(&k->stroke, s)) {', 'if (k->outline) {')], 'text'),
     ('kept-stays-after-a-refusal', SVG, [('    if (status != SVG_OK) {\n        kept_drop(m);\n        *out',
                                           '    if (status != SVG_OK) {\n        *out')], 'text'),
-    ('stroke-dash-unscaled', SVG, [('            s->dash[i] *= scale;\n', '')], 'text'),
-    ('stroke-offset-unscaled', SVG, [('            s->offset *= scale;', '            s->offset *= 1;')], 'text'),
-    ('stroke-zero-length-dashed', SVG, [('if (!said || (said > 0 && !nonzero))', 'if (said > 0 && !nonzero)')], 'text'),
+    ('kept-length-uncompared', SVG, [(' &&\n                a->path_length == b->path_length;', ';')], 'text'),
+    ('stroke-length-unpassed', SVG, [('                                  .path_length = s->path_length,\n', '')], 'text'),
+    ('stroke-zero-length-dashed', SVG, [('if (!s->path_length)', 'if (false)')], 'text'),
+    ('outline-dash-unscaled', OUTLINE, [('dash_scale *= length / o->path_length;', '(void)length;')]),
+    ('outline-offset-unscaled', OUTLINE, [('o->dash.offset * dash_scale', 'o->dash.offset * scale')]),
+    ('outline-dash-sliver', OUTLINE, [('scale * (1 + 0x1p-20)', 'scale')]),
+    ('outline-dots-refused', OUTLINE, [('        svg_stroke_dots(c, center, caps, &style, DOT_REACH, DASH_ERROR);',
+                                        '        (void)DOT_REACH;')]),
+    ('chain-unreadable-view-refuses', SVG, [('if(status==SVG_PENDING||status==SVG_MALFORMED)status=SVG_OK;',
+                                             'if(status==SVG_PENDING)status=SVG_OK;')]),
+    ('chain-viewport-without-an-svg', SVG, [('.memory=*memory,\n        .cancelled',
+                                             '.memory=*memory,.width=300,.height=150,\n        .cancelled')]),
     ('stroke-hidden-answers', SVG, [('stroke && !stroke_laid_out(&l, last, tree);', 'stroke && false;')], 'text'),
     ('stroke-unscaled-in-hidden-containers', SVG, [('if (!hidden_container(n) && !(svg_named(n, "g") && !c.s.display))',
                                                     'if (true)')], 'text'),
     ('outline-path-lays-out', YONDER, [('if (stroke || !os64_streq(node->name, "path")) {', 'if (true) {')]),
-    ('outline-refusal-throws', YONDER, [('if (status == SVG_UNSUPPORTED || (stroke && status == SVG_LIMIT))', 'if (false)')]),
+    ('outline-refusal-throws', YONDER, [('if (stroke ? status == SVG_UNSUPPORTED || status == SVG_LIMIT || status == SVG_MALFORMED',
+                                         'if (stroke ? false')]),
+    ('outline-unresolved-is-detached', YONDER, [(': status == SVG_UNSUPPORTED && outside)', ': status == SVG_UNSUPPORTED)')]),
+    ('fill-of-a-detached-throws', YONDER, [('    if(status==SVG_UNSUPPORTED && os64_html_shadow_including_root(node)->kind!=OS64_HTML_DOCUMENT)'
+                                            'return OS64_GEOMETRY_OK;\n', '')]),
     ('outline-scenes-stay-behind', YONDER, [('    fresh.svg_measures = found->svg_measures;\n', '')]),
     ('fill-of-a-gone-frame', GEOMETRY, [('    if(!dom||d_window_gone(dom))return JS_FALSE;\n', '')]),
 ]

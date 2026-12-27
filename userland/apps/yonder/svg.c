@@ -125,7 +125,7 @@ typedef struct {
     os64_geometry_memory_t memory;
     Instance *instances;
     size_t capacity;
-    bool base_checked, clip_geometry, clip_style, query_without_viewport;
+    bool base_checked, clip_geometry, clip_style;
     // A measure scene's (yonder_svg_bbox): paint, opacity, overflow, dash,
     // markers, masks and filters are never computed, so none of their
     // values can refuse; geometry the drawing refuses refuses its element
@@ -466,6 +466,11 @@ bool yonder_svg_size(const os64_html_node_t *n, int32_t *w, int32_t *h)
     bool wb = dimension(attr(n, "width"), &width), hb = dimension(attr(n, "height"), &height);
     return natural_size(n, width, height, wb, hb, w, h);
 }
+// `node`'s mapping from its viewBox to a w by h viewport, and the size its
+// percentages take. SVG_PENDING for a viewBox with a zero side, and
+// SVG_MALFORMED for a viewBox or preserveAspectRatio that cannot be read:
+// both with the answer the element has without the attribute, for a caller
+// that reads it as absent.
 static svg_status_t viewport_map(const os64_html_node_t *node, double w, double h,
                                  double *user_width, double *user_height, Map *m)
 {
@@ -489,10 +494,12 @@ static svg_status_t viewport_map(const os64_html_node_t *node, double w, double 
     ws(&s);
     char align[16] = {0};
     size_t n = 0;
+    bool malformed = false;
     while (s.left && !space(*s.p)) {
-        if (n == 15)
-            return SVG_MALFORMED;
-        align[n++] = *s.p++;
+        malformed = malformed || n == 15;
+        if (n < 15)
+            align[n++] = *s.p;
+        ++s.p;
         --s.left;
     }
     if (!n)
@@ -500,14 +507,9 @@ static svg_status_t viewport_map(const os64_html_node_t *node, double w, double 
     ws(&s);
     while (s.left && space(s.p[s.left - 1]))
         --s.left;
-    bool slice = false;
-    if (s.left) {
-        if (s.left == 5 && !os64_memcmp(s.p, "slice", 5))
-            slice = true;
-        else if (s.left != 4 || os64_memcmp(s.p, "meet", 4))
-            return SVG_MALFORMED;
-    }
-    if (same_word(align, "none")) {
+    bool slice = s.left == 5 && !os64_memcmp(s.p, "slice", 5);
+    malformed = malformed || (s.left && !slice && (s.left != 4 || os64_memcmp(s.p, "meet", 4)));
+    if (!malformed && same_word(align, "none")) {
         *m = (Map){sx, 0, 0, sy, -v[0] * sx, -v[1] * sy};
         return SVG_OK;
     }
@@ -520,8 +522,11 @@ static svg_status_t viewport_map(const os64_html_node_t *node, double w, double 
             if (!os64_memcmp(align + 4, ys[i], 4))
                 ay = i;
         }
-    if (ax < 0 || ay < 0)
-        return SVG_MALFORMED;
+    if (malformed || ax < 0 || ay < 0) {
+        malformed = true;
+        ax = ay = 1;
+        slice = false;
+    }
     double scale = slice ? fmax(sx, sy) : fmin(sx, sy);
     *m = (Map){scale,
                0,
@@ -529,7 +534,7 @@ static svg_status_t viewport_map(const os64_html_node_t *node, double w, double 
                scale,
                -v[0] * scale + (w - v[2] * scale) * ax / 2,
                -v[1] * scale + (h - v[3] * scale) * ay / 2};
-    return finite_map(*m) ? SVG_OK : SVG_LIMIT;
+    return !finite_map(*m) ? SVG_LIMIT : malformed ? SVG_MALFORMED : SVG_OK;
 }
 static svg_status_t viewport(Adapter *a, int32_t w, int32_t h, uint32_t zoom, Map *m)
 {
@@ -1349,7 +1354,7 @@ static svg_status_t geometry_value(Adapter *a, uint64_t instance, garb_prop_t pr
             instance = parent;
             continue;
         }
-        if ((a->clip_geometry || a->query_without_viewport) && v->kind == GARB_V_PERCENTAGE)
+        if (a->clip_geometry && v->kind == GARB_V_PERCENTAGE)
             return SVG_UNSUPPORTED; // No resolved local percentage basis.
         return value(v, percent, out) ? SVG_OK : SVG_UNSUPPORTED;
     }
@@ -1438,7 +1443,7 @@ static svg_status_t line_coordinate(Adapter *a, const os64_html_node_t *n, const
     if (!number(&s, &parsed))
         return SVG_OK; // Invalid coordinates use the attribute's initial zero.
     if (s.left && *s.p == '%') {
-        if (a->clip_geometry || a->query_without_viewport)
+        if (a->clip_geometry)
             return SVG_UNSUPPORTED;
         parsed *= percent / 100;
         ++s.p;
@@ -3768,7 +3773,8 @@ static svg_status_t local_chain(const os64_html_document_t *doc,const garb_casca
     *l=(Local){0};
     *last=0;
     if(garb_cascade_incomplete(cascade))return SVG_LIMIT;
-    l->a=(Adapter){.doc=doc,.cascade=cascade,.memory=*memory,.width=300,.height=150,
+    /* No viewport until an svg makes one: with none, a percentage is of 0. */
+    l->a=(Adapter){.doc=doc,.cascade=cascade,.memory=*memory,
         .cancelled=cancelled,.cancel_context=cancel_context};
     Adapter *a=&l->a;
     const os64_html_node_t *chain[SVG_DEPTH_MAX];size_t count=0;
@@ -3821,9 +3827,11 @@ static svg_status_t local_chain(const os64_html_document_t *doc,const garb_casca
             if(root)a->root=n;
             Map map;
             if(status==SVG_OK)status=viewport_map(n,w,h,&a->width,&a->height,&map);
-            /* A zero viewBox reads as none (Chrome's geometry and matrices):
-             * viewport_map has left the viewport's size and no mapping. */
-            if(status==SVG_PENDING)status=SVG_OK;
+            /* A zero viewBox reads as none, as does one that cannot be read,
+             * and an unreadable preserveAspectRatio as the default (Chrome's
+             * geometry and matrices, svg_loose_ends_headless159.txt): that
+             * is the answer viewport_map has left. */
+            if(status==SVG_PENDING||status==SVG_MALFORMED)status=SVG_OK;
             if(status==SVG_OK && root)l->root_map=map;
             a->instances[instance].width=a->width;a->instances[instance].height=a->height;
         }
@@ -3850,7 +3858,6 @@ static svg_status_t local_geometry(const os64_html_document_t *doc,const garb_ca
         if(len>options.limits.input_bytes)status=SVG_LIMIT;
         else status=svg_path_parse(l->ctx,(svg_string_t){d,len},&l->path,&parsed);
     } else if(status==SVG_OK) {
-        a->query_without_viewport=!a->root;
         svg_style_request_t request={.source=(uintptr_t)node,.instance=instance};
         status=shape(a,NULL,&request,&l->shape);
         l->shaped=status==SVG_OK;
@@ -3935,6 +3942,7 @@ typedef struct {
     os64_geometry_stroke_t stroke;
     double dash[SVG_DASH_MAX], offset;
     size_t dashes;
+    double path_length; // the attribute's, 0 without one or without dashes
 } StrokeValues;
 typedef struct {
     bool shaped;       // from a basic shape, whose numbers are `shape`
@@ -3959,6 +3967,7 @@ struct yonder_svg_measures {
     // The read under way, for the kept geometry's context.
     bool (*cancelled)(void *);
     void *cancel_context;
+    uint32_t polls;
 };
 yonder_svg_measures_t *yonder_svg_measures_create(const os64_geometry_memory_t *memory)
 {
@@ -3995,10 +4004,15 @@ static void kept_release(void *ctx, void *p, size_t bytes)
     m->memory.free(m->memory.context, p, bytes);
     m->kept.bytes -= bytes;
 }
+/* libsvg asks at every unit of its work, tens of nanoseconds each, and the
+ * page's budget answers from the clock, a system call that costs several
+ * times that: one question in KEPT_POLL reaches it, the first of each read
+ * among them. */
+#define KEPT_POLL 256
 static bool kept_cancelled(void *ctx)
 {
     yonder_svg_measures_t *m = ctx;
-    return m->cancelled && m->cancelled(m->cancel_context);
+    return m->cancelled && m->polls++ % KEPT_POLL == 0 && m->cancelled(m->cancel_context);
 }
 static void kept_drop(yonder_svg_measures_t *m)
 {
@@ -4804,7 +4818,8 @@ static bool stroke_same(const StrokeValues *a, const StrokeValues *b)
     bool same = a->map.a == b->map.a && a->map.b == b->map.b && a->map.c == b->map.c && a->map.d == b->map.d &&
                 a->map.tx == b->map.tx && a->map.ty == b->map.ty && a->stroke.width == b->stroke.width &&
                 a->stroke.miter_limit == b->stroke.miter_limit && a->stroke.cap == b->stroke.cap &&
-                a->stroke.join == b->stroke.join && a->offset == b->offset && a->dashes == b->dashes;
+                a->stroke.join == b->stroke.join && a->offset == b->offset && a->dashes == b->dashes &&
+                a->path_length == b->path_length;
     for (size_t i = 0; same && i < a->dashes; ++i)
         same = a->dash[i] == b->dash[i];
     return same;
@@ -4853,7 +4868,7 @@ static svg_status_t kept_path(yonder_svg_measures_t *m, const os64_html_node_t *
     return SVG_OK;
 }
 // What `node`'s stroke is made from, into `out`, from its chain in `l` (its
-// instance `last`), the map and pathLength's scale left for the caller.
+// instance `last`), the map and pathLength left for the caller.
 static svg_status_t stroke_values(Local *l, uint64_t last, bool *unscaled, StrokeValues *out)
 {
     Adapter *a = &l->a;
@@ -4892,33 +4907,24 @@ static svg_status_t kept_answer(yonder_svg_measures_t *m, const os64_html_node_t
 {
     KeptGeometry *k = &m->kept;
     svg_status_t status = SVG_OK;
-    // An empty pathLength is there, and reads as 0.
-    const os64_html_attr_t *written = s && s->dashes ? os64_html_attr(node, "pathLength") : NULL;
-    if (!k->measure && (!s || written))
-        status = svg_measure_create(k->context, k->path, &k->measure);
-    if (status != SVG_OK)
-        return status;
     if (!s) {
+        if (!k->measure)
+            status = svg_measure_create(k->context, k->path, &k->measure);
+        if (status != SVG_OK)
+            return status;
         os64_geometry_point_t p = {0, 0};
         if (q->ask == YONDER_SVG_POINT_AT)
             status = svg_measure_point(k->context, k->measure, q->x, &out->empty, &p);
         *out = (yonder_svg_geometry_t){svg_measure_length(k->measure), {p.x, p.y}, out->empty, false};
         return status;
     }
+    // An empty pathLength is there, and like any text that is no number it is
+    // 0, as pathLength.baseVal reads it: no dashes. One below 0 is ignored.
+    const os64_html_attr_t *written = s->dashes ? os64_html_attr(node, "pathLength") : NULL;
     if (written) {
-        double said;
         const char *text = written->value ? written->value : "";
-        svg_number_attribute((svg_string_t){text, os64_strlen(text)}, &said);
-        double scale = svg_measure_length(k->measure) / said;
-        bool nonzero = false;
-        for (size_t i = 0; said > 0 && i < s->dashes; ++i) {
-            s->dash[i] *= scale;
-            nonzero |= s->dash[i] > 0;
-        }
-        if (said > 0)
-            s->offset *= scale;
-        // Text that is no number is 0, as pathLength.baseVal reads it.
-        if (!said || (said > 0 && !nonzero))
+        svg_number_attribute((svg_string_t){text, os64_strlen(text)}, &s->path_length);
+        if (!s->path_length)
             s->dashes = 0;
     }
     if (!s->dashes)
@@ -4932,6 +4938,7 @@ static svg_status_t kept_answer(yonder_svg_measures_t *m, const os64_html_node_t
                                   .map = s->map,
                                   .stroke = s->stroke,
                                   .dash = {s->dash, s->dashes, s->offset},
+                                  .path_length = s->path_length,
                                   .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
         status = svg_stroke_outline(k->context, k->path, &o, &k->outline);
         if (status != SVG_OK)
@@ -4966,7 +4973,6 @@ svg_status_t yonder_svg_geometry(yonder_svg_measures_t *m, const os64_html_docum
         status = local_chain(doc, cascade, tree, node, zoom, scratch, cancelled, cctx, LOCAL_SIZES_ALL, &l, &last);
         bool outside = status == SVG_OK && stroke && !stroke_laid_out(&l, last, tree);
         if (status == SVG_OK && !outside && !path) {
-            l.a.query_without_viewport = !l.a.root;
             svg_style_request_t request = {.source = (uintptr_t)node, .instance = last};
             status = shape_of(&l.a, &request, &shape);
             shape.flat = true;
@@ -4986,6 +4992,7 @@ svg_status_t yonder_svg_geometry(yonder_svg_measures_t *m, const os64_html_docum
     m->active = true;
     m->cancelled = cancelled;
     m->cancel_context = cctx;
+    m->polls = 0;
     status = kept_path(m, node, path ? NULL : &shape);
     if (status == SVG_OK)
         status = kept_answer(m, node, stroke ? &values : NULL, backend, q, out);

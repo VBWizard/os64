@@ -1358,13 +1358,15 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * answer that is not a matrix's, and the binding answers identity where it
  * answers zeros (a retired window).
  *
- * getTotalLength, getPointAtLength and isPointInStroke (SVG 2 § 7.11) are
- * asked of a shape or a path, in its own user space. LENGTH and POINT_AT
- * need no box: a path answers them from its `d` whether or not it is
- * drawn, laid out or in the document, so a page that asks them of a path
- * it is building makes no layout. A shape outside the document is answered
- * `none` for both, and the binding throws InvalidStateError for it as it
- * does for either element of a retired window. POINT_AT's distance is
+ * getTotalLength, getPointAtLength and isPointInStroke (SVG 2's
+ * SVGGeometryElement) are asked of a shape or a path, in its own user
+ * space. LENGTH and POINT_AT need no box: a path answers them from its `d`
+ * whether or not it is drawn, laid out or in the document, so a page that
+ * asks them of a path it is building makes no layout. A shape outside the
+ * document is answered `none` for both, and the binding throws
+ * InvalidStateError for it as it does for either element of a retired
+ * window; one with a size the provider cannot resolve is an ENGINE_ERROR,
+ * an InvalidStateError in other words. POINT_AT's distance is
  * the query's `x` and its point `start`, held to the outline's two ends;
  * an outline with nothing in it is `empty`, which the binding throws
  * InvalidStateError for, and its LENGTH is 0. STROKE is whether the stroke

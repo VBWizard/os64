@@ -153,10 +153,12 @@ typedef struct {
      * coordinates, so a point can be tested against the very shape raster
      * fills. A contour is a MOVE and segments, the last of which ends where
      * the MOVE began; no CLOSE is written. The coordinates are those of the
-     * working grid. *count is always the number the whole outline needs.
-     * Zero capacity (commands may be NULL) only counts; a capacity too small
-     * writes nothing and returns LIMIT. No allocation; charges a visit for
-     * each command counted and each one written. */
+     * working grid. *count is the number the whole outline needs, or 0
+     * for a call that ends before the counting has (bad arguments, a cancel,
+     * no work left). Zero capacity (commands may be NULL) only counts; a
+     * capacity too small writes nothing and returns LIMIT, *count told. No
+     * allocation; charges a visit for each command counted and each one
+     * written. */
     os64_geometry_status_t (*outline_commands)(os64_geometry_context_t *,
                                                const os64_geometry_outline_t *,
                                                os64_geometry_command_t *commands, size_t capacity,

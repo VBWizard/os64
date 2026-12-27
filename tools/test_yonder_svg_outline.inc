@@ -37,6 +37,45 @@ static const struct {
     // A marker's own viewBox, and what a switch chooses.
     {"svg_unscaled_chain", "g.in.marker", "0.6000"},
     {"svg_unscaled_chain", "switch", "out"},
+    // Sums of seven rounded dashes that fall just short of seven, in floats.
+    {"svg_loose_ends", "end.h7.round", ".....##############################################........."},
+    {"svg_loose_ends", "end.h7.square", ".....##############################################........."},
+    {"svg_ring_dashes", "zero.h7.round", "#.#.#.#.#.#.#.#.#.#.."},
+    {"svg_ring_dashes", "zero.h7.square", "#.#.#.#.#.#.#.#.#.#.."},
+    {"svg_ring_dashes", "zero.h7a.round", "#.#.#.#.#.#.#.#.#.#.."},
+    {"svg_ring_dashes", "zero.h7a.square", "#.#.#.#.#.#.#.#.#.#.."},
+    // The browsers' butt end of a curve too short to have one is a dot.
+    {"svg_loose_ends", "tiny.subc.butt", "####################################|................|00"},
+    // Dashes round an arc that the svg squeezes, where Chrome's arc is
+    // measured coarsely (Firefox's answer is another).
+    {"svg_ring_dashes", "fixed.flat.c.fixed", "####....####....####......#####....####......####....####....###"},
+    // An unreadable viewBox or preserveAspectRatio refuses the measure
+    // scene, and in a nested svg the chain of a non-scaling stroke.
+#define REFUSED "T:InvalidStateError:SVG measure refused"
+#define UNREAD_VIEW(key, shape, box)                                                     \
+    {"svg_loose_ends", "vb." key, shape "|11110|" REFUSED "|" REFUSED},                  \
+    {"svg_loose_ends", "vb." key "n", shape "|00000|" REFUSED "|" box}
+#define UNREAD_FIT(key)                                                                               \
+    {"svg_loose_ends", "vb." key, "20|true|false|true|111000000|11000|" REFUSED "|" REFUSED},         \
+    {"svg_loose_ends", "vb." key "n", "20|true|false|true|111000000|00000|" REFUSED "|5,5"}
+    UNREAD_VIEW("px", "60|true|true|true|111111110", "20,10"),
+    UNREAD_VIEW("three", "60|true|true|true|111111110", "20,10"),
+    UNREAD_VIEW("word", "60|true|true|true|111111110", "20,10"),
+    UNREAD_VIEW("neg", "60|true|true|true|111111110", "20,10"),
+    UNREAD_VIEW("five", "60|true|true|true|111111110", "20,10"),
+    UNREAD_VIEW("nan", "60|true|true|true|111111110", "20,10"),
+    UNREAD_FIT("pword"), UNREAD_FIT("plong"), UNREAD_FIT("pextra"), UNREAD_FIT("pcase"), UNREAD_FIT("pdefer"),
+#undef UNREAD_VIEW
+#undef UNREAD_FIT
+    // A size in a unit yonder's svg does not resolve; and a fill's hit with
+    // no svg above, which holds its points.
+#define UNIT(key)                                                                                              \
+    {"svg_loose_ends", "unit." key ".in", REFUSED "|" REFUSED "|T:InvalidStateError:SVG fill query refused|false"}, \
+    {"svg_loose_ends", "unit." key ".bare", REFUSED "|" REFUSED "|T:InvalidStateError:SVG fill query refused|false"}
+    UNIT("in"), UNIT("mm"), UNIT("em"), UNIT("ex"), UNIT("rem"), UNIT("ch"), UNIT("vw"), UNIT("calc"), UNIT("calcp"),
+#undef UNIT
+#undef REFUSED
+    {"svg_loose_ends", "unit.num.bare", "30|1,0|true|false"},
     // A display: none frame is laid out for a read, in no area.
     {"svg_measure_frames", "none.stroke.p", "true true"},
     {"svg_measure_frames", "none.fill.p", "true"},
@@ -184,6 +223,8 @@ static void svg_outline_cases(void)
     svg_outline_page("svg_no_box", 50);
     svg_outline_page("svg_unscaled_stroke", 18);
     svg_outline_page("svg_unscaled_chain", 17);
+    svg_outline_page("svg_loose_ends", 134);
+    svg_outline_page("svg_ring_dashes", 88);
     if (s_frames_switch)
         svg_outline_page("svg_measure_frames", 60);
     svg_outline_cost_cases();

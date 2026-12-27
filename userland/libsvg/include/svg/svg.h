@@ -395,12 +395,18 @@ svg_status_t svg_measure_release(svg_context_t *, svg_measure_t *);
  * answer does not depend on how large it is drawn. Nothing drawn (no command,
  * width zero, moves alone) is an outline without commands. LIMIT and
  * UNSUPPORTED are the painter's own refusals, and a geometry table without
- * outline_commands is UNSUPPORTED. */
+ * outline_commands is UNSUPPORTED.
+ * path_length, above zero, is how long the page says the path is: dashes and
+ * offset are multiplied by the path's own length in user units, before map,
+ * over it. That length is the one the dashes are cut along, not
+ * svg_measure_length's, which is short on a circle: a whole number of periods
+ * ends where the path does. */
 typedef struct {
     const os64_geometry_backend_t *geometry;
     os64_geometry_map_t map;
     os64_geometry_stroke_t stroke;
     svg_dash_t dash;
+    double path_length;
     uint64_t max_geometry_work;
 } svg_stroke_options_t;
 svg_status_t svg_stroke_outline(svg_context_t *, const svg_path_t *, const svg_stroke_options_t *,

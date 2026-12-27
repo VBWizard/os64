@@ -388,6 +388,100 @@ static void stroke_edges(void)
     CHECK(svg_path_release(c, p) == SVG_OK);
     CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }
+/* Dashes scaled by the length the page gives, where they end, and dashes and
+ * subpaths too short to have a direction: a dot under a round or square cap
+ * (svg_loose_ends and svg_ring_dashes, beside their captures). */
+static void stroke_periods(void)
+{
+    enum { BUTT, ROUND, SQUARE };
+#define RING "M10 0A10 10 0 0 1 -10 0A10 10 0 0 1 10 0"
+    static const struct {
+        const char *d;
+        double width;
+        int cap;
+        double length, dash[2], x, y;
+        bool inside;
+    } rows[] = {
+        /* The last of five dashes ends at 9.9 with its cap, and no sixth
+         * begins at 11. */
+        {"M0 0H11", 2, ROUND, 1, {.1, .1}, .5, 0, true},
+        {"M0 0H11", 2, ROUND, 1, {.1, .1}, 10.8, 0, true},
+        {"M0 0H11", 2, ROUND, 1, {.1, .1}, 11.5, 0, false},
+        {"M0 0H11", 2, SQUARE, 1, {.1, .1}, 10.8, .9, true},
+        {"M0 0H11", 2, SQUARE, 1, {.1, .1}, 11.5, 0, false},
+        {"M0 0H11", .4, BUTT, 1, {.1, .1}, .5, 0, true},
+        {"M0 0H11", .4, BUTT, 1, {.1, .1}, 1.6, 0, false},
+        {"M0 0H11", .4, ROUND, 1, {0, .1}, 9.9, 0, true},
+        {"M0 0H11", .4, ROUND, 1, {0, .1}, 11, 0, false},
+        {"M0 0c10 20 30 -20 41 0", 2, ROUND, 1, {.1, .1}, 1, .7, true},
+        {"M0 0c10 20 30 -20 41 0", 2, ROUND, 1, {.1, .1}, 41, 0, false},
+        /* A ring's own length, not the shorter one it measures. */
+        {RING, .2, BUTT, 100, {25, 75}, 9.9985, .1745, true},
+        {RING, .2, BUTT, 100, {25, 75}, 9.9985, -.1745, false},
+        {RING, .2, BUTT, 100, {50, 50}, -9.9985, .1745, true},
+        {RING, .2, BUTT, 100, {50, 50}, -9.9985, -.1745, false},
+        /* Given in user units, whatever the map. */
+        {"M0 0H4000", 10, BUTT, 4, {1, 1}, 900, 0, true},
+        {"M0 0H4000", 10, BUTT, 4, {1, 1}, 1100, 0, false},
+        /* Below zero it scales nothing. */
+        {"M0 0H100", 10, BUTT, -4, {10, 10}, 9, 0, true},
+        {"M0 0H100", 10, BUTT, -4, {10, 10}, 11, 0, false},
+        /* Dots. */
+        {"M0 0h100", 4, ROUND, 0, {1e-7, 10}, 51, 1, true},
+        {"M0 0h100", 4, ROUND, 0, {1e-7, 10}, 51.6, 1.6, false},
+        {"M0 0h100", 4, SQUARE, 0, {1e-7, 10}, 51.6, 1.6, true},
+        {"M0 0h100", 4, ROUND, 0, {1e-7, 10}, 55, 0, false},
+        {"M0 0h100", 4, BUTT, 0, {1e-7, 10}, 50, 0, false},
+        {"M0 0h100M50 20h1e-7M50 40h40", 4, ROUND, 0, {0}, 51, 21, true},
+        {"M0 0h100M50 20h1e-7M50 40h40", 4, ROUND, 0, {0}, 51.6, 21.6, false},
+        {"M0 0h100M50 20h1e-7M50 40h40", 4, SQUARE, 0, {0}, 51.6, 21.6, true},
+        {"M0 0h100M50 20h1e-7M50 40h40", 4, ROUND, 0, {0}, 80, 41, true},
+        {"M0 0h100M50 20h1e-7M50 40h40", 4, ROUND, 0, {0}, 80, 1, true},
+        {"M0 0h100M50 20v1e-5h1e-5z", 4, ROUND, 0, {0}, 51, 21, true},
+    };
+#undef RING
+    Ledger l = {0};
+    svg_context_t *c = context(&l);
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        svg_path_t *p = parse(c, rows[i].d, SVG_OK);
+        svg_stroke_options_t o = {.geometry = os64_freetype_geometry_v1(),
+                                  .map = identity,
+                                  .stroke = {rows[i].width, 4,
+                                             rows[i].cap == ROUND    ? OS64_GEOMETRY_ROUND_CAP
+                                             : rows[i].cap == SQUARE ? OS64_GEOMETRY_SQUARE
+                                                                     : OS64_GEOMETRY_BUTT,
+                                             OS64_GEOMETRY_MITER},
+                                  .dash = {rows[i].dash, rows[i].dash[1] > 0 ? 2 : 0, 0},
+                                  .path_length = rows[i].length,
+                                  .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
+        svg_geometry_t *g = NULL;
+        bool inside = !rows[i].inside;
+        CHECK(svg_stroke_outline(c, p, &o, &g) == SVG_OK && g);
+        CHECK(svg_geometry_contains(c, g, (os64_geometry_point_t){rows[i].x, rows[i].y}, &inside) == SVG_OK);
+        if (inside != rows[i].inside)
+            fprintf(stderr, "stroke period row %zu\n", i);
+        CHECK(inside == rows[i].inside);
+        CHECK(svg_geometry_release(c, g) == SVG_OK);
+        CHECK(svg_path_release(c, p) == SVG_OK);
+    }
+    /* Under a map of two the dashes are still parts of the 100 the path is,
+     * laid along the 200 it is drawn as. */
+    svg_path_t *p = parse(c, "M0 0h100", SVG_OK);
+    svg_stroke_options_t o = {.geometry = os64_freetype_geometry_v1(),
+                              .map = {2, 0, 0, 2, 0, 0},
+                              .stroke = {10, 4, OS64_GEOMETRY_BUTT, OS64_GEOMETRY_MITER},
+                              .dash = {(const double[]){1, 1}, 2, 0},
+                              .path_length = 10,
+                              .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
+    svg_geometry_t *g = NULL;
+    bool first = false, second = true;
+    CHECK(svg_stroke_outline(c, p, &o, &g) == SVG_OK);
+    CHECK(svg_geometry_contains(c, g, (os64_geometry_point_t){9, 0}, &first) == SVG_OK && first);
+    CHECK(svg_geometry_contains(c, g, (os64_geometry_point_t){11, 0}, &second) == SVG_OK && !second);
+    CHECK(svg_geometry_release(c, g) == SVG_OK);
+    CHECK(svg_path_release(c, p) == SVG_OK);
+    CHECK(svg_destroy(c) == SVG_OK && !l.live);
+}
 static svg_status_t outline_of(svg_context_t *c, const char *d, const svg_stroke_options_t *o,
                                svg_geometry_t **g)
 {
@@ -406,8 +500,9 @@ static void stroke_refusals(void)
                                        .stroke = {10, 4, OS64_GEOMETRY_ROUND_CAP,
                                                   OS64_GEOMETRY_ROUND_JOIN},
                                        .dash = {(const double[]){12, 14, 3}, 3, 5},
+                                       .path_length = 170,
                                        .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
-    const char *d = "M10 80C10 0 90 0 90 80";
+    const char *d = "M10 80C10 0 90 0 90 80M50 60h1e-7";
     svg_geometry_t *g = NULL;
     /* A geometry table from before outline_commands, by its size or by an
      * empty member, answers UNSUPPORTED and is not read past its end. */
@@ -436,8 +531,16 @@ static void stroke_refusals(void)
     CHECK(outline_of(c, d, &o, &g) == SVG_BAD_ARGUMENT);
     o.map.a = 1e300;
     CHECK(outline_of(c, "M0 0L1e300 0", &o, &g) == SVG_LIMIT);
+    /* A length so short that the dashes it scales are no numbers. */
+    o = good;
+    o.path_length = 1e-310;
+    CHECK(outline_of(c, d, &o, &g) == SVG_LIMIT);
+    o.dash.offset = 1e300;
+    o.dash.values = (const double[]){0, 0, 0};
+    CHECK(outline_of(c, d, &o, &g) == SVG_LIMIT);
     /* More dashes than the engine takes commands. */
     o = good;
+    o.path_length = 0;
     o.dash = (svg_dash_t){(const double[]){.01, .01}, 2, 0};
     CHECK(outline_of(c, d, &o, &g) == SVG_LIMIT);
     /* A path of more segments than it takes. */
@@ -541,5 +644,6 @@ static void measures(void)
     measure_limits();
     stroke_grids();
     stroke_edges();
+    stroke_periods();
     stroke_refusals();
 }
