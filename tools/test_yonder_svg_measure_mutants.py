@@ -227,6 +227,21 @@ mutants = [
     ('draw-dots-refused', STROKE, [('if (calibrated && c->why == SVG_OK) {', 'if (false && c->why == SVG_OK) {')], 'text'),
     ('draw-engine-limit-refuses', PAINT, [('        if (result == OS64_GEOMETRY_LIMIT && !r->refused &&',
                                             '        if (false && result == OS64_GEOMETRY_LIMIT && !r->refused &&')], 'text'),
+    ('chain-unreadable-view-refuses', SVG, [('    if (!viewbox(node, v))\n        return SVG_OK;',
+                                             '    if (!viewbox(node, v))\n'
+                                             '        return *attr(node, "viewBox") ? SVG_MALFORMED : SVG_OK;')]),
+    # How a viewBox and a preserveAspectRatio are read.
+    ('view-ends-at-its-point', SVG, [("if (*c == '.' && !digit(c[1]))", "if (false && *c == '.' && !digit(c[1]))")], 'text'),
+    ('view-past-a-float', SVG, [('if (!isfinite(read))', 'if (!isfinite(v[i]))')], 'text'),
+    ('view-under-a-float', SVG, [('        if (!read)\n', '        if (false && !read)\n')], 'text'),
+    ('view-fit-junk-kept', SVG, [('if (s.left || (!stretch && ay < 0)) {', 'if (!stretch && ay < 0) {')], 'text'),
+    ('view-fit-slice-kept', SVG, [('stretch = slice = false;', 'stretch = false;')], 'text'),
+    ('view-fit-stretch-kept', SVG, [('stretch = slice = false;', 'slice = false;')], 'text'),
+    ('view-fit-wants-its-space', SVG, [('bool slice = take(&s, "slice");',
+                                        'bool slice = s.left && space(s.p[-1]) && take(&s, "slice");')], 'text'),
+    ('view-fit-leading-space', SVG, [('    ws(&s);\n    bool stretch', '    bool stretch')], 'text'),
+    ('view-image-of-the-attribute', SVG, [('if (!viewbox(root, view_box)) {',
+                                           'if ((void)view_box, !*attr(root, "viewBox")) {')], 'text'),
     # Memory refused is the picture's failure, whichever status it comes with.
     ('draw-refusal-is-the-limit', STROKE, [(': a.full || a.center->full || a.caps->full;', ': c->why == SVG_LIMIT;')], 'paint'),
     ('draw-refusal-beside-a-full-list', STROKE, [
@@ -243,8 +258,6 @@ mutants = [
                                            '            c->why = OS64_GEOMETRY_LIMIT;\n'
                                            '            return false;\n'
                                            '        }\n')], 'text'),
-    ('chain-unreadable-view-refuses', SVG, [('if(status==SVG_PENDING||status==SVG_MALFORMED)status=SVG_OK;',
-                                             'if(status==SVG_PENDING)status=SVG_OK;')]),
     ('chain-viewport-without-an-svg', SVG, [('.memory=*memory,\n        .cancelled',
                                              '.memory=*memory,.width=300,.height=150,\n        .cancelled')]),
     ('stroke-hidden-answers', SVG, [('stroke && !stroke_laid_out(&l, last, tree);',
