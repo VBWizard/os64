@@ -117,10 +117,8 @@ mutants = [
      '    if (out.status == (os64_js_status_t)-99)\n        frame_bind_failed(host, c, &out);\n', CASES),
     # A member's document facts are its own, not its root's.
     ('frame-own-last-modified', SCRIPTS,
-     '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
      '    m->readiness = document == NULL',
-     '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
      '    m->readiness = document == NULL', CASES),
     # A frame's document asks as its frame's origin as bound, and an
     # about:blank one's cookies are of the address it inherits from.
@@ -543,7 +541,7 @@ mutants = [
      '        frame_hashchange_owe(c, old);\n', '        (void)frame_hashchange_owe;\n', NAV),
     # A frame's reload is a load, whatever fragment its address has.
     ('nav-frame-reload-is-a-load', YONDER,
-     '        frame_navigate_to(p, again, &ask, ask.at_us);',
+     '        frame_navigate_to(p, again, &ask, ask.at_us, NULL);',
      '        page_navigate(p, again, &ask);', NAV),
     # javascript: in a frame runs for its own origin alone.
     ('nav-frame-javascript-any-origin', YONDER,
@@ -796,8 +794,8 @@ mutants = [
      '    return way_sandbox_document(parent->sandbox,',
      '    return way_sandbox_document(((void)parent, 0),', SANDBOX),
     ('sandbox-reread-at-commit', YONDER,
-     '    c->sandbox = word;\n    c->frame_inherits = origin == NULL;',
-     '    c->sandbox = frame_sandbox_snapshot(c);\n    c->frame_inherits = origin == NULL;', SANDBOX),
+     '    c->sandbox = word;\n    way_csp_list_t *policies = ',
+     '    c->sandbox = frame_sandbox_snapshot(c);\n    way_csp_list_t *policies = ', SANDBOX),
     ('sandbox-commit-keeps-tuple', YONDER,
      '    if (word & WAY_SANDBOX_ORIGIN)\n        c->frame_origin = (way_origin_t){.opaque = true};\n    else if',
      '    if (word & 0)\n        c->frame_origin = (way_origin_t){.opaque = true};\n    else if', SANDBOX),
@@ -828,9 +826,15 @@ mutants = [
     # guard never decides. The rule's cases are the sandbox suite's.
     ('sandbox-member-word-dropped', SCRIPTS,
      '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
+     '    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;\n'
+     '    m->options.policies_asked = document != NULL && document->policies_asked;\n'
+     '    m->options.response_status = document != NULL ? document->response_status : 0;\n'
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
      '    m->readiness = document == NULL',
      '    m->options.sandbox = 0;\n'
+     '    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;\n'
+     '    m->options.policies_asked = document != NULL && document->policies_asked;\n'
+     '    m->options.response_status = document != NULL ? document->response_status : 0;\n'
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
      '    m->readiness = document == NULL', SANDBOX),
     ('sandbox-verdict-ignores-gate', SCRIPTS,

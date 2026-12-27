@@ -38,12 +38,12 @@ mutants = [
      '    if (false) {', DOM),
     # The owner's realm, not the connecting one's.
     ('runs-in-the-connecting-realm', WINDOW,
-     '        os64_dom_t *owner = d_owner(dom, script);\n        if (d_in_window_tree(owner, script) && d_sandboxed(',
-     '        os64_dom_t *owner = dom;\n        if (d_in_window_tree(owner, script) && d_sandboxed(', DOM),
+     '        os64_dom_t *owner = d_owner(dom, script);\n        bool runs = ',
+     '        os64_dom_t *owner = dom;\n        bool runs = ', DOM),
     # RUN is honoured for a classic script with no src alone.
     ('runs-what-is-not-classic', WINDOW,
-     '            if (kind != OS64_DOM_SCRIPT_CLASSIC || src)\n',
-     '            if (false)\n', DOM),
+     '        if (kind != OS64_DOM_SCRIPT_CLASSIC || src)\n',
+     '        if (src && false)\n', DOM),
     # currentScript is the script while it runs, and what it was after.
     ('current-script-not-set', WINDOW,
      '    os64_dom_set_current_script(owner, script);\n\n    InsideRun call',
@@ -64,8 +64,8 @@ mutants = [
      '            JS_SetUncatchableException(ctx, true);\n',
      '', DOM),
     ('sticky-goes-on-to-the-next', WINDOW,
-     '            else if (run_inside(owner, script) < 0)\n                return -1;',
-     '            else if (run_inside(owner, script) < 0)\n                continue;', DOM),
+     'script_prepare(owner, script) < 0) {\n            return -1;',
+     'script_prepare(owner, script) < 0) {\n            continue;', DOM),
     ('sticky-verb-returns', NODE,
      '    return ran < 0 ? -1 : 0;',
      '    (void)ran;\n    return 0;', DOM),
