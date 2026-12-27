@@ -767,8 +767,10 @@ struct os64_dom_context {
     DNavigationRequest *navigation;
     /* The handles of the links filed under this context (window_open.inc). */
     DHandleList handles;
-    /* A document in this frame context called window.open for a new
-     * window, whatever the host answered; `ended_owed` marks one whose
+    /* A document in this frame context asked for a window, by window.open
+     * or by a link or a form its host opens one for
+     * (os64_dom_context_asked_window), whatever the host answered;
+     * `ended_owed` marks one whose
      * context_ended a context change owes once it has committed
      * (browsing_context.inc). */
     bool asked_window, ended_owed;

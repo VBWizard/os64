@@ -51,7 +51,7 @@ static size_t length(const char *s)
 
 admit_t admit_door(const char *target, const char *rel)
 {
-    admit_t a = {ADMIT_IN_PLACE, rel_has(rel, "noreferrer"), NULL};
+    admit_t a = {.door = ADMIT_IN_PLACE, .noreferrer = rel_has(rel, "noreferrer")};
     if (target == NULL)
         return a;
     size_t n = length(target);
@@ -61,15 +61,18 @@ admit_t admit_door(const char *target, const char *rel)
         a.door = same_nocase(target, n, "_top") ? ADMIT_TOP : ADMIT_PARENT;
         return a;
     }
+    // A window opened by a name has an opener and one opened by _blank has
+    // none unless the element asks for one; noopener and noreferrer each
+    // win over both.
+    const bool refused = rel_has(rel, "noopener") || a.noreferrer;
     if (!same_nocase(target, n, "_blank")) {
         a.door = ADMIT_NAMED;
         a.name = target;
+        a.linked = !refused;
         return a;
     }
-    // A new window has no opener unless the element asks for one, and
-    // noopener and noreferrer each win over opener.
-    bool linked = rel_has(rel, "opener") && !rel_has(rel, "noopener") && !a.noreferrer;
-    a.door = linked ? ADMIT_BLANK_LINKED : ADMIT_BLANK_UNLINKED;
+    a.door = ADMIT_BLANK;
+    a.linked = !refused && rel_has(rel, "opener");
     return a;
 }
 

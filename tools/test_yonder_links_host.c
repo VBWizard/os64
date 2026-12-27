@@ -1144,7 +1144,7 @@ static void loopback_case(void)
     // The opener's own document, for the window's mirror of it.
     links_document(p.t, "https://a.test/next", "https://a.test");
     check(pump(&p, until_parent_serial, NULL, false), "loopback: the opener's STATE");
-    // A name found, with the same origin and context: navigated, not opened.
+    // A name found, by the context that opened it: navigated, not opened.
     links_open_ask_t again = ask_for("https://b.test/fourth", "signin");
     again.context = context;
     links_token_t found;
@@ -1156,15 +1156,39 @@ static void loopback_case(void)
     links_counts_t counts;
     links_counts(p.t, &counts);
     check(counts.found == 1 && counts.opened == 1, "loopback: the counts");
-    // Another context's name is not this one's: a second window.
-    check(links_open(p.t, &again, &other) == LINKS_OPENED && other != token, "loopback: a name in another context opens anew");
+    // Another context of its origin finds it, one whose sandbox keeps it to
+    // the windows it opened does not: a second window.
+    again.address = "";
+    check(links_named(p.t, &again) && links_open(p.t, &again, &found) == LINKS_FOUND && found == token,
+          "loopback: a name is found from another context of its origin");
+    again.own_only = true;
+    check(!links_named(p.t, &again), "loopback: and not by one kept to its own windows");
+    check(links_open(p.t, &again, &other) == LINKS_OPENED && other != token, "loopback: which opens anew");
+    check(links_named(p.t, &again), "loopback: and finds that one after");
     check(close_now(&p, other) == LINKS_OK && state_of(p.t, other) == LINKS_FREE,
           "loopback: CLOSE in ASKING frees the slot at once, nothing started");
-    // Another origin's name is not this one's either.
+    check(!links_named(p.t, &again), "loopback: a closed window's name is nobody's");
     again.context = context;
+    check(links_named(p.t, &again), "loopback: the context that opened a window finds it, kept to its own or not");
+    again.own_only = false;
+    // Another origin's name is not this one's.
     again.document_origin = "https://b.test";
+    check(!links_named(p.t, &again), "loopback: another origin does not find it");
     check(links_open(p.t, &again, &other) == LINKS_OPENED && other != token, "loopback: a name of another origin opens anew");
     check(close_now(&p, other) == LINKS_OK, "loopback: and is closed");
+    // Two opaque origins read alike and are not one: the context tells.
+    again.document_origin = "null";
+    check(links_open(p.t, &again, &other) == LINKS_OPENED && other != token && links_named(p.t, &again),
+          "loopback: an opaque origin's window is found by its own context");
+    again.context = NULL;
+    check(!links_named(p.t, &again), "loopback: and by no other");
+    check(close_now(&p, other) == LINKS_OK, "loopback: and closed");
+    // A window with no name is not what no name finds.
+    links_open_ask_t nameless = ask_for("", "");
+    check(links_open(p.t, &nameless, &other) == LINKS_OPENED && !links_named(p.t, &nameless),
+          "loopback: no name finds no window, one with none open");
+    check(close_now(&p, other) == LINKS_OK, "loopback: which is closed");
+    check(!links_named(NULL, &again), "loopback: a page with no table finds none");
     // An opened window cannot close its opener; a pack past owl's bound is
     // refused before it is read.
     check(close_now(c, links_parent(c->t)) == LINKS_IS_CLOSED, "loopback: the opener is not the window's to close");
@@ -2618,7 +2642,7 @@ static void send_bound_case(bool sever)
     p.env.close_ms = 60000;
     p.t = links_make(&p.env);
     links_token_t token;
-    links_open_ask_t ask = ask_for("https://b.test/", "");
+    links_open_ask_t ask = ask_for("https://b.test/", "full");
     ask.context = "ctx";
     check(links_open(p.t, &ask, &token) == LINKS_OPENED, "send bound: open");
     links_turn(p.t, page_now(&p));
@@ -2653,6 +2677,17 @@ static void send_bound_case(bool sever)
     check(links_post(p.t, token, "https://a.test", "*", pack, 1, NULL, 0) == LINKS_IS_FULL, "send bound: POST answers FULL there");
     free(pack);
     check(info_of(p.t, token).full >= 3, "send bound: each counted");
+    // An open of its name finds it, cannot send it the address, and is
+    // refused by that name.
+    links_open_ask_t again = ask_for("https://b.test/2", "full");
+    again.context = "ctx";
+    links_token_t found;
+    links_counts_t was, now;
+    links_counts(p.t, &was);
+    check(links_open(p.t, &again, &found) == LINKS_REFUSED && found == LINKS_NO_TOKEN, "send bound: a found window that is full");
+    links_counts(p.t, &now);
+    check(now.refused_full == was.refused_full + 1 && now.found == was.found && now.opened == was.opened,
+          "send bound: is counted as full, nothing found or opened");
     // A lane left open holds the other window's port: its close is held to
     // no bound, and a PORT is.
     pack = pack_of("p");

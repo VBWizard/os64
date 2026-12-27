@@ -12,13 +12,14 @@ typedef enum {
     ADMIT_IN_PLACE,        // no target, "" or _self: the document's own window or frame
     ADMIT_PARENT,          // _parent: the window or frame holding the document's, itself at the top
     ADMIT_TOP,             // _top: the window the document is in, whatever frames it is under
-    ADMIT_BLANK_UNLINKED,  // _blank: a new window with no link to this one
-    ADMIT_BLANK_LINKED,    // _blank with rel=opener: a new window whose opener is this page
-    ADMIT_NAMED,           // any other name: the frame of that name, where there is one
+    ADMIT_BLANK,           // _blank: a new window
+    ADMIT_NAMED,           // any other name: the frame or the window of that name, else a new window
 } admit_door_t;
 
 typedef struct {
     admit_door_t door;
+    bool linked;           // a new window's opener is this page: _blank's with rel=opener, a name's
+                           // without rel=noopener or noreferrer; false at any other door
     bool noreferrer;       // rel=noreferrer: a new window, or a link followed here, sends no Referer
     const char *name;      // NAMED alone: the target itself, borrowed from the caller; else NULL
 } admit_t;

@@ -580,15 +580,15 @@ void os64_dom_context_navigation_cancel(os64_dom_context_t *);
 void os64_dom_context_navigation_held(os64_dom_context_t *);
 /* Whether an ask waits at the binding, its own or its context's, that takes
  * its window to another document: not a place in this one, code of its own,
- * a step in its history, a download, a new window, or a form that is sent
- * nowhere (a dialog's, one that failed its checks). `windows` says whether
- * the host opens a window for an ask aimed at `_blank`; one that opens none
- * takes it in the ask's own window, as a POST aimed there goes either way.
+ * a step in its history, a download, or a form that is sent nowhere (a
+ * dialog's, one that failed its checks). A link or a form that waits here
+ * is one the host left to go in its own window whatever its target says:
+ * one it opens another window for it takes as it acts (`follow`).
  * A link to a place in the document, followed after such an ask, leaves the
  * document no less (`<a href="#" onclick="location='/next'">` goes to /next
  * in Chrome 159 and Firefox), so a host asks this before it lets one
  * replace the other. */
-bool os64_dom_navigation_leaves(const os64_dom_t *, bool windows);
+bool os64_dom_navigation_leaves(const os64_dom_t *);
 
 #pragma GCC visibility pop
 #endif

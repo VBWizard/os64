@@ -657,12 +657,12 @@ static RpLine rp_classify(const char *line, size_t len, bool index) {
 /* THE WINDOWS BLOCK'S COUNTS OF WINDOWS ASKED FOR (diag_windows, yonder.c):
  * each by the plain fact it is on and the words before it. An ask counts
  * one wherever it went (opened, found, unlinked, put to the person,
- * refused), and so does a link or form aimed at _blank read in place,
+ * refused), and so does a link or form aimed at a window read in place,
  * which only `popups = off` reads so. */
 static const struct { const char *key, *words; } kWindowCounts[]={
     {"windows","opened"},{"windows","found"},{"windows","unlinked"},
     {"questions","asked"},{"questions","off"},{"questions","a question up"},{"questions","after a No"},
-    {"questions","the limit"},{"questions","target=_blank read in place"},
+    {"questions","the limit"},{"questions","aimed at a window, read in place"},
     {"windows refused","popups off"},{"windows refused","at the limit"},{"windows refused","long name"},
     {"windows refused","javascript"},{"windows refused","no memory"},{"windows refused","spawn failed"}};
 /* The count `words` stand before in a block line's value (`v`, `n`
@@ -1536,7 +1536,7 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
         s_links=NULL;
         memset(s_mirrors,0,sizeof(s_mirrors)); s_document_sent[0]='\0'; s_document_serial=0;
     }
-    s_blank_in_place=0; s_coop_switches=0;
+    s_aimed_in_place=0; s_coop_switches=0;
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
     /* The list of canvases a paint acknowledges unseen is the process's,
      * kept between paints, and yonder's process ending is what lets it go;
@@ -2724,7 +2724,7 @@ static const char *rp_drop_fact;
 #define RP_WINDOWS_ROLE(role) "windows: " role ", popups ask, live 0 of 8; opened 0, found 0, unlinked 0; " \
     "policy switches 0, severed by policy 0; another version 0\n"
 #define RP_WINDOWS_ASKS(asked, withdrawn) "questions: asked " asked ": yes 0, no 0, withdrawn " withdrawn "; refused: " \
-    "off 0, a question up 0, after a No 0, the limit 0; target=_blank read in place 0\n" \
+    "off 0, a question up 0, after a No 0, the limit 0; aimed at a window, read in place 0\n" \
     "windows jar: first load held: end 0, link ended 0, late 0, superseded 0; removals forgotten 0\n"
 #define RP_WINDOWS_REFUSED "windows refused: popups off 0, at the limit 0, long name 0, javascript 0, no memory 0"
 static const char *rp_windows_block(RpEdit edit) {

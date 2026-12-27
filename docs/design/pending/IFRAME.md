@@ -1514,10 +1514,9 @@ without, goes where its target says when that is a keyword: the frame (no
 target, `_self`), the frame or page round it (`_parent`), the page
 (`_top`), or a new window (`_blank`, WINDOW_OPEN.md § 4); and the page's
 links and forms and a frame's alike go to the frame whose NAME their target
-is (A NAME, below). A name nobody has is followed in place by the page
-and, in a frame, recorded ("link in a frame aimed at a name no frame has",
-"form in a frame aimed at a name no frame has") and followed nowhere
-(DEBTS.md). `frames` is the only switch;
+is (A NAME, below). A name no frame has is a window's: the one open by it,
+or a new one, for the page's elements and a frame's alike (WINDOW_OPEN.md
+§ WO.5, as built, A name). `frames` and `popups` are the only switches;
 `modern` changes nothing here. What the browsers do was captured first, in
 Chrome 159 and Firefox 161 (kit `frames-f3/named`: `chrome_nt*.txt`,
 `firefox_nt*.txt`), and Chrome's answer is the one followed but where a row
@@ -1563,10 +1562,12 @@ BESIDE A NAVIGATION THAT WAITS, three kinds of ask let go of nothing
 (`chrome_nt_own.txt`, `chrome_nt_js.txt`): a place in the target's own
 document goes nowhere while something waits that leaves the document (so
 `<a href="#" onclick="location='/next'">` goes to `/next`), a `javascript:`
-address has its code queued at once beside it, and a `blob:` address with
+address has its code run beside it (§ A frame's javascript: address, for a
+frame's), and a `blob:` address with
 `download` is a download. The page's own links obey the first two
-(`root_link_beside`); its own download and `_blank` link take the place of
-a `location` that waits (DEBTS.md).
+(`root_link_beside`); its own download takes the place of a `location` that
+waits (DEBTS.md). What is aimed at a window waits nowhere: the window is
+asked for as the element acts, and lets go of nothing.
 
 WHO MAY. `yonder_may_navigate` (scripts.h) is the one rule for a script's
 `location` and for these, pure over the asker's sandbox word, the target's
@@ -1624,16 +1625,17 @@ of `modern`'s, the move is not). A page not yet shown performs what is
 aimed at a frame of it, and what a frame aims at it, and not a link or a
 form of its own that goes in place (DEBTS.md). A link or a form aimed at a
 frame and answered with a file offers the file to save (§ A file aimed at a
-frame). Not built, each a DEBTS.md
-row: a name of another window's or of none, a POST into a window, the
-reload of a POST's document as a POST, a stand-in clicked in a frame.
+frame). Not built, each a DEBTS.md row: a name of a window this one did not
+open, a POST into a window, the reload of a POST's document as a POST, a
+stand-in clicked in a frame.
 
 Cases: `tools/test_yonder_followed.inc` (the table, both inputs' presses, a
 frame in a frame, windows, scripts off, a page still loading, the policy
 over every word and relation, no memory), `tools/test_yonder_named.inc`
 (names: where each is found and by whom, `window.open` by the same rule,
 what happens between the click and the turn, presses with scripts off and
-on, no memory), the DOM host's link-ask part (the
+on, no memory), `tools/test_yonder_windows.inc` (a name a window has, from
+the page and from a frame), the DOM host's link-ask part (the
 reading) and frames-door part (`follow`, `os64_dom_navigation_leaves`), and
 `tools/test_libpage_host.c`. Page for the eye, served:
 `tools/pages/frames-named.html`.
@@ -2105,11 +2107,10 @@ kept.
 `_top` navigates that ancestor (subject to the sandbox); `_self` and no
 target navigate the frame; a name that matches a frame's `name` in the
 tree (nearest first, then the whole tree) navigates that frame;
-`_blank` opens a new window (WINDOW_OPEN.md § 4). Built (F.10.3, as built,
-which says how a name is looked for); an unknown name, which other browsers
-open a new window for, is DEBTS.md's. `window.open` with
-`_self`, `_parent`, `_top` or a frame's name is the same navigation ask
-(P3a already leans this way); anything else answers `null`.
+`_blank`, and a name no frame has, are a window's (WINDOW_OPEN.md § 4 and
+§ WO.5, as built, A name). Built (F.10.3, as built, which says how a name is
+looked for). `window.open` with `_self`, `_parent`, `_top` or a frame's
+name is the same navigation ask; with anything else it asks for a window.
 
 **The right-click menu** (YONDER_HONEY_DO.md § 5, built; its verbs are
 chosen by what is under the pointer) gains three verbs when the pointer
@@ -3388,23 +3389,38 @@ address is unchanged (DECLINED.md).
   whatever the first address came to (`chrome_f37u7.txt`).
   **The iframe's own `sandbox`, as it reads now, must allow an origin**
   (`frame_js_boxed`): while it lacks `allow-same-origin` no code runs in
-  the frame, whoever asks, its own document among them, and nothing is
-  said (`chrome_f37x.txt`, 99 rows of what the attribute was and has
-  become; Firefox runs the same ones). It is read when the frames' turn
+  the frame, whoever asks, its own document among them
+  (`chrome_f37x.txt`, 99 rows of what the attribute was and has
+  become; Firefox runs the same ones). For a link or a form it is read as
+  the element acts; for a `src` or a `location`, when the frames' turn
   performs the ask, where those browsers read it at the ask itself
   (`chrome_f37y.txt`; DEBTS.md, "A frame's sandbox is read at the frames'
   turn"). Whether scripts run is the document's word alone: without
   `allow-scripts` there nothing runs.
   Otherwise a `location.href` or `location.replace()` from another origin
   throws a SecurityError in the setter, before anything is queued (libdom
-  `context_navigate`); a `src` set from another origin runs nothing and
-  says nothing. A frame whose sandbox lacks `allow-scripts` runs nothing
-  and says so on the record; one whose page has scripts off runs nothing
-  silently; one whose page's scripts have stopped says `not run: this
-  page's scripts have stopped`.
+  `context_navigate`); a `src` set from another origin runs nothing. Nor
+  does a frame whose sandbox lacks `allow-scripts`, one whose scripts are
+  off, or one whose page's scripts have stopped.
+  **An ask that is refused is said**, on the page's record, with its
+  reason: the asker's other origin, a `sandbox` without `allow-same-origin`
+  or without `allow-scripts`, scripts off or stopped, another ask still
+  waiting to run, or no window or memory for it. Code a navigation or a
+  `document.open()` cancels is not said: it runs in no browser.
 - **When it runs.** The ask queues the code as a task of the frame's
   document (`yonder_scripts_address_string`), one at a time: a second ask
-  while one waits is dropped. A navigation of the frame that begins while
+  while one waits is dropped.
+  **A frame no script has touched** has no window to queue it in, and
+  yonder can make none while libdom is inside its `follow` call
+  (`s_follow_answering`), which is where a script's `click()` or `submit()`
+  asks, and where a frame the lookup of a name gives birth to asks for its
+  own `src`. The address is kept on the
+  frame's Page (`Page.js_kept`), and the frames' turn joins the frame and
+  queues it. The page's load waits for it, and a navigation of the frame
+  cancels it, as for one queued at the ask. The kit's
+  `named/chrome_door_js.txt` is the capture: a link, a form's action and
+  `window.open` at a named frame run the code there whether or not a
+  script has touched it. A navigation of the frame that begins while
   the code waits cancels it (`frame_js_cancel`), and so does a
   `document.open()` on its document (`frame_js_reopened`, rows M, O and
   P): the code never runs. One that begins after the run and before the
@@ -3490,7 +3506,8 @@ host it is given (`MODE_ADDRESS`). Two functions there call it:
   page (`followed_code`). It runs in the page's document, and its string is
   dropped. One of the page's that names a frame is that frame's address
   (below).
-- `yonder_scripts_address_string`, from `frame_js_ask`: a frame's address.
+- `yonder_scripts_address_string`, from `frame_js_queue`: a frame's address,
+  as `frame_js_ask` judged it.
   It runs in the frame's document. A link or a form aimed at the frame
   asks it, the frame's own, another frame's or the page's
   (`followed_code`), and so does `frame_navigate_to`, for:

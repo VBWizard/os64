@@ -113,10 +113,10 @@ typedef enum {
 typedef struct {
     void *opaque;
     /* window.open for a new window or for a name `named` answered no context
-     * for. The host finds an open child link of
-     * `context` named `name` whose opener document's origin is `source`'s,
-     * and otherwise admits, asks or refuses. It takes `source`'s initiator
-     * snapshot inside this call, which is the moment the script called.
+     * for. The host finds an open child link named `name` that `context`
+     * opened for a document of `source`'s origin, and otherwise admits, asks
+     * or refuses. It takes `source`'s initiator snapshot inside this call,
+     * which is the moment the script called.
      * `context` is the frame's context that files the link, NULL for the
      * window's own (top-level) links. `address` is absolute, or "" for
      * about:blank; `name` is `name_length` bytes, none for _blank. Answers
@@ -131,7 +131,8 @@ typedef struct {
     void (*state)(void *opaque, os64_dom_link_t link, os64_dom_window_state_t *out);
     /* A frame context that asked for a window has ended (its element left
      * the page, or the page above it navigated): once per such context,
-     * whatever `open` answered it. The host severs the links filed under
+     * whatever `open` answered it, and for one the host marked
+     * (os64_dom_context_asked_window). The host severs the links filed under
      * it, and ends whatever it holds for a window asked unlinked. Never for
      * a root context. */
     void (*context_ended)(void *opaque, os64_dom_context_t *context);
@@ -185,6 +186,12 @@ os64_js_status_t os64_dom_window_opened(os64_dom_t *top, os64_dom_link_t parent,
  * cannot take it, the old name kept. */
 const char *os64_dom_window_name(const os64_dom_t *dom, size_t *length);
 os64_js_status_t os64_dom_window_name_set(os64_dom_t *dom, const char *name, size_t length);
+/* The host opened, or asked the person for, a window for this frame context
+ * itself: a link or a form the frame aimed at one, which reaches the host
+ * past `open`. The context's end is then told by `context_ended`, as it is
+ * for one `open` was called for. A root's context is told of nothing
+ * (`open`'s NULL), and NULL does nothing. */
+void os64_dom_context_asked_window(os64_dom_context_t *);
 
 /* A message the host has taken off a link, run NOW as one task of `dom`,
  * the document now in the context the link belongs to (the host resolves

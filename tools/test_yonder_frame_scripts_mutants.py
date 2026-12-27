@@ -547,8 +547,8 @@ mutants = [
      '        page_navigate(p, again, &ask);', NAV),
     # javascript: in a frame runs for its own origin alone.
     ('nav-frame-javascript-any-origin', YONDER,
-     '        if (!way_origin_same(&asker, &own)) {\n            if (birth)',
-     '        if (false && !way_origin_same(&asker, &own)) {\n            if (birth)', JS),
+     '        if (!way_origin_same(&asker, &own)) {\n            yonder_diag_failed(',
+     '        if (false && !way_origin_same(&asker, &own)) {\n            yonder_diag_failed(', JS),
     # The request is from the source: its Referer and initiator, kept at
     # the commit for document.referrer.
     ('nav-request-from-source', YONDER,
@@ -888,11 +888,11 @@ mutants = [
      '    if ((ask->verb == OS64_DOM_LINK_NAVIGATE) &&\n'
      '        !windows_sandbox_lets(', WINDOWS),
     ('windows-opened-by-anyone', YONDER,
-     '        if (info.token == link && info.context != NULL && info.context == page_window_context(p))',
-     '        if (info.token == link && ((void)page_window_context, true))', WINDOWS),
+     '        if (info.token == link && info.context == windows_filed(p))',
+     '        if (info.token == link)', WINDOWS),
     ('windows-opened-by-none', YONDER,
-     '        if (info.token == link && info.context != NULL && info.context == page_window_context(p))',
-     '        if (info.token == link && info.context == NULL && ((void)page_window_context, true))', WINDOWS),
+     '        if (info.token == link && info.context == windows_filed(p))',
+     '        if (info.token == link && info.context == NULL)', WINDOWS),
     ('close-self-ignores-sandbox', YONDER,
      '    if (p != NULL && p->parent != NULL &&\n        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP,',
      '    if (p != NULL && p->parent != NULL && false &&\n        !yonder_sandbox_lets_navigate(p->sandbox, YONDER_NAV_TOP,',

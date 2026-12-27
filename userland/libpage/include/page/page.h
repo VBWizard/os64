@@ -437,10 +437,11 @@ bool os64_page_resolve_in(const os64_html_document_t *doc, const char *document_
 char *os64_page_resolve_in_alloc(const os64_html_document_t *doc, const char *document_url,
                                  const char *reference);
 
-// A LINK AS IT WAS CLICKED: what following an `a` or an `area` uses, read
-// in one go, so what the page does to the link after its click (takes it
-// out, changes its href) moves nothing. Every text is a whole copy, however
-// long, in one allocation with the record itself: no node is held, and one
+// A LINK AS IT WAS CLICKED: what following an `a` or an `area` uses, or a
+// frame offered as a link to its document (its `src`), read in one go, so
+// what the page does to the link after its click (takes it out, changes its
+// href) moves nothing. Every text is a whole copy, however long, in one
+// allocation with the record itself: no node is held, and one
 // os64_page_link_ask_free gives it all back.
 typedef struct {
     os64_page_ref_t href;    // the reference as a model's row resolves it, a refusal included

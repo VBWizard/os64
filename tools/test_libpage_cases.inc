@@ -96,6 +96,14 @@ static void family_a(void)
                 .link = true,
                 .verdict = OS64_PAGE_NAVIGATE,
                 .url = "http://host/dir/page.html?old=1"});
+    // A frame is a link to its document, and read at its click it is the
+    // same one.
+    run((PCase){.steps = "A5",
+                .name = "A: an iframe's document as a link",
+                .html = "<base target=_blank><iframe href=no src=f.html#x></iframe>",
+                .link = true,
+                .verdict = OS64_PAGE_NAVIGATE,
+                .url = "http://host/dir/f.html"});
     // The `:443` finding: a port the scheme already implies is not spelled,
     // or every link on the page names an address nobody wrote.
     run((PCase){.steps = "A6",
