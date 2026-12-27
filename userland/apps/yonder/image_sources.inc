@@ -17,6 +17,69 @@ struct ImageSource {
     bool wants_display, empty, broken, refused, dirty;
 };
 
+// The last ImageSource.generation given out. One counter for every page, so
+// an img adopted from one page's document into another's never finds there
+// the number its load was reported under: its new document reports it
+// again, as HTML's adopting steps update its image data again.
+static uint64_t s_image_generations;
+
+// Whether scripts of `p`'s document are answered about its images and its
+// sources are asked for: the page on screen, and a frame until it goes or
+// its page departs.
+static bool image_sources_served(Page *p)
+{
+    return p==&g.page || (p->parent && !p->frame_going && !page_root(p)->frames_departed);
+}
+
+// What an image's address in `p`'s document resolves against before a
+// `<base href>` (page_base_address): a pointer into the Page or its model
+// where that is what it reads, else written to `out`, empty (which leaves
+// only absolute addresses) when it cannot be.
+static const char *image_base(const Page *p,char *out,size_t cap)
+{
+    if(!p->parent)return p->way.url;
+    if(!p->frame_inherits)return p->frame_base?p->frame_base:p->way.url;
+    const os64_page_t *model=page_model(p);
+    const char *kept=model?os64_page_document_url(model):NULL;
+    if(kept)return kept;
+    if(!page_base_address((Page *)p,out,cap))out[0]=0;
+    return out;
+}
+
+// The view `p`'s images are chosen for: its last layout's, and before one
+// the window's, or a frame's own box as its sheets are judged in it
+// (sheet_holds).
+static garb_env_t image_view(const Page *p)
+{
+    garb_env_t env=p->image_environment;
+    if(env.width<=0)
+        env=p->parent?css_view(p->frame_view_w,p->frame_view_h,p->frame_view_zoom?p->frame_view_zoom:1000)
+                     :css_view(g.view.bounds.w,g.view.bounds.h,g.zoom?g.zoom:1000);
+    env.scripting=p->scripting;
+    return env;
+}
+
+// Whether the view `p`'s images are chosen for is known: a frame's is once
+// its box has been found in its parent's layout, or a frame around it is
+// found with no area, which leaves it none (frame_view_found).
+static bool image_view_known(const Page *p)
+{
+    if(!p->parent || p->image_environment.width>0 || p->frame_view_zoom)return true;
+    for(p=p->parent;p->parent;p=p->parent)
+        if(p->frame_view_zoom && (p->frame_view_w<=0 || p->frame_view_h<=0))return true;
+    return false;
+}
+
+// Whether what `node` loads may depend on the view: a srcset of its own, or
+// a picture's sources.
+static bool image_reads_view(const os64_html_node_t *node)
+{
+    const os64_html_attr_t *set=os64_html_attr(node,"srcset");
+    if(set && *set->value)return true;
+    const os64_html_node_t *parent=node->parent;
+    return parent && parent->ns==OS64_HTML_NS_HTML && parent->tag==OS64_HTML_TAG_PICTURE;
+}
+
 // The list owns entries; the open-addressed index makes node lookups independent
 // of how many other images the page has selected. Staged pages borrow both.
 static size_t image_source_slot(const Page *p, const os64_html_node_t *node)
@@ -147,9 +210,7 @@ static bool image_same_environment(garb_env_t a, garb_env_t b)
 static os64_page_source_status_t image_choose(const Page *p, const os64_html_node_t *node,
     os64_page_source_t *chosen)
 {
-    garb_env_t env=p->image_environment;
-    if(env.width<=0) env=css_view(g.view.bounds.w,g.view.bounds.h,g.zoom?g.zoom:1000);
-    env.scripting=p->scripting;
+    garb_env_t env=image_view(p);
     const os64_html_node_t *parent=node->parent;
     if(node->tag==OS64_HTML_TAG_IMG && parent && parent->ns==OS64_HTML_NS_HTML && parent->tag==OS64_HTML_TAG_PICTURE) {
         unsigned count=0;
@@ -175,12 +236,15 @@ static void image_source_read(Page *p, ImageSource *s)
     const os64_html_document_t *doc=page_doc(p);
     image_sources_sync(p);
     uint64_t hash=1469598103934665603ull;
-    const char *base=p->way.url;
+    char inherited[OS64_FETCH_URL_MAX];
+    const char *base=image_base(p,inherited,sizeof(inherited));
     for(const char *c=base;*c;c++){hash^=(unsigned char)*c;hash*=1099511628211ull;}
-    garb_env_t env=p->image_environment;
-    if(env.width<=0)env=css_view(g.view.bounds.w,g.view.bounds.h,g.zoom?g.zoom:1000);
-    env.scripting=p->scripting;
+    garb_env_t env=image_view(p);
     if(!s->dirty && s->base_hash==hash && image_same_environment(s->environment,env))return;
+    // A first selection that reads a view not known yet waits for it, still
+    // loading: chosen for no width it would load the smallest candidate,
+    // tell the page so, and then load the right one as well.
+    if(!s->generation && image_reads_view(s->node) && !image_view_known(p))return;
     s->dirty=false;s->base_hash=hash;s->environment=env;
     os64_page_source_t chosen={0};
     os64_page_source_status_t status=image_choose(p,s->node,&chosen);
@@ -209,7 +273,8 @@ static void image_source_read(Page *p, ImageSource *s)
     if(url && (data_address(url,os64_strlen(url)) ||
                (os64_strlen(url)>=7 && !os64_memcmp(url,"file://",7))))mode=1;
     if(url && s->url && os64_streq(url,s->url) && mode==s->mode && chosen.density==s->density) {os64_free(url);return;}
-    bool authored=*image_attr(s->node,"src") || *image_attr(s->node,"srcset");
+    // An empty `src` is an address that names no picture, an error.
+    bool authored=os64_html_attr(s->node,"src")!=NULL || *image_attr(s->node,"srcset");
     if(!authored && status==OS64_PAGE_SOURCE_EMPTY && s->node->parent &&
        s->node->parent->ns==OS64_HTML_NS_HTML && s->node->parent->tag==OS64_HTML_TAG_PICTURE)
         for(const os64_html_node_t *n=s->node->parent->first_child;n && n!=s->node;n=n->next)
@@ -222,20 +287,20 @@ static void image_source_read(Page *p, ImageSource *s)
     if(s->url)p->image_source_bytes-=os64_strlen(s->url)+1;
     os64_free(s->url);s->url=url;
     if(url)p->image_source_bytes+=os64_strlen(url)+1;
-    s->density=chosen.density;s->mode=mode;s->generation++;p->image_answers++;
+    s->density=chosen.density;s->mode=mode;s->generation=++s_image_generations;p->image_answers++;
     s->display=-1;s->empty=empty;s->broken=status==OS64_PAGE_SOURCE_EMPTY && authored;
     s->refused=status==OS64_PAGE_SOURCE_LIMIT;
     if(!url) {s->current_display=-1;s->current_generation=s->generation;}
-    if(s->refused)yonder_diag_failed_seen(p->diag,"image source","source selection exceeded its limits or has no memory");
+    if(s->refused)yonder_diag_failed_seen(frames_diag(p),"image source","source selection exceeded its limits or has no memory");
 }
 
 static ImageSource *image_source(Page *p, const os64_html_node_t *node)
 {
     ImageSource *found=image_source_find(p,node);
     if(found){image_source_read(p,found);return found;}
-    if(p!=&g.page)return NULL;
+    if(!image_sources_served(p))return NULL;
     if(p->image_source_count>=4096) {
-        yonder_diag_failed_seen(p->diag,"image source","past the selected image element limit");return NULL;
+        yonder_diag_failed_seen(frames_diag(p),"image source","past the selected image element limit");return NULL;
     }
     if((p->image_source_count+1)*2>p->image_source_slot_cap) {
         size_t cap=p->image_source_slot_cap?p->image_source_slot_cap*2:16;
@@ -246,7 +311,7 @@ static ImageSource *image_source(Page *p, const os64_html_node_t *node)
             slots[image_source_slot(p,at->node)]=at;
     }
     ImageSource *s=os64_calloc(1,sizeof(*s));
-    if(!s){yonder_diag_failed_seen(p->diag,"image source","no memory for selected image state");return NULL;}
+    if(!s){yonder_diag_failed_seen(frames_diag(p),"image source","no memory for selected image state");return NULL;}
     os64_html_hold(page_doc(p),node);
     s->node=node;s->dirty=true;s->display=s->current_display=-1;
     s->density=s->current_density=1;s->next=p->image_sources;p->image_sources=s;p->image_source_count++;
@@ -267,10 +332,11 @@ static int32_t image_display(const Page *p, const os64_html_node_t *node, double
             char *raw=os64_malloc(chosen.length+1);
             if(raw) {
                 os64_memcpy(raw,chosen.url,chosen.length);raw[chosen.length]=0;
-                char resolved[OS64_FETCH_URL_MAX];
+                char resolved[OS64_FETCH_URL_MAX],inherited[OS64_FETCH_URL_MAX];
                 const char *url=NULL;
                 if(data_address(raw,chosen.length)) {os64_memcpy(raw,"data:",5);url=raw;}
-                else if(os64_dom_resolve(page_doc(p),p->way.url,raw,resolved,sizeof(resolved)))url=resolved;
+                else if(os64_dom_resolve(page_doc(p),image_base(p,inherited,sizeof(inherited)),raw,resolved,
+                                         sizeof(resolved)))url=resolved;
                 const os64_html_attr_t *cors=os64_html_attr(node,"crossorigin");
                 unsigned mode=!cors?0:os64_streq_nocase(cors->value,"use-credentials")?5:4;
                 if(url && (data_address(url,os64_strlen(url)) ||
@@ -297,9 +363,13 @@ static bool image_finished(const Page *p,int32_t index)
 
 static void image_sources_flush(Page *p)
 {
-    if(p!=&g.page || !p->modern || !p->image_sources)return;
+    if(!p->modern || !p->image_sources || !image_sources_served(p))return;
+    const os64_html_document_t *doc=page_doc(p);
     bool moved=false;
     for(ImageSource *s=p->image_sources;s;s=s->next) {
+        // An img adopted into another document asks through that one's page;
+        // its entry here waits for its return, or for the page's end.
+        if(!os64_html_owns_node(doc,s->node))continue;
         image_source_read(p,s);
         if(!s->url)continue;
         if(s->wants_display && s->display<0) {
@@ -310,7 +380,7 @@ static void image_sources_flush(Page *p)
         if(refused) {
             if(!s->refused)p->image_answers++;
             s->refused=true;
-            yonder_diag_failed_seen(p->diag,"image source","selected image cannot be requested: catalog limit, unsupported URL, or no memory");
+            yonder_diag_failed_seen(frames_diag(p),"image source","selected image cannot be requested: catalog limit, unsupported URL, or no memory");
         }
         // Completion belongs to the selected request. Pixel acquisition can
         // synchronously use its retained raster or exact encoded response.
@@ -338,7 +408,10 @@ static void image_sources_flush(Page *p)
         if(index<0 && s)index=s->display;
         p->pic_of[i]=index;
     }
-    if(moved){g.pictures_moved=true;layout_revision(&s_layout_resources.pictures);}
+    // Another picture chosen lays its own page out again, a frame by the
+    // mark an arrival gives it.
+    if(moved && p->parent)frame_owes(p);
+    else if(moved){g.pictures_moved=true;layout_revision(&s_layout_resources.pictures);}
 }
 
 static void image_sources_environment(Page *p,int32_t width,int32_t height,uint32_t zoom)
@@ -366,5 +439,5 @@ static size_t image_sources_cost(const Page *p)
 static void image_sources_update(void *doc)
 {
     Page *p=page_of_doc(doc);
-    if(p==&g.page)pictures_feed(p);
+    if(p && image_sources_served(p))pictures_feed(p);
 }

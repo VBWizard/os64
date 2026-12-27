@@ -1317,7 +1317,10 @@ typedef struct Page {
     // frame Pages in its tree (page_child_new, page_child_free), which
     // way_frame_bounds is given, and `frames_departed` says its page has
     // departed (page_departs): its frames' loads ended then, and none of
-    // them navigates again. `frame_srcdoc`: the document shown came from a
+    // them navigates again. `frame_number` is a frame's place among the
+    // frames its page has had, in the order they were born, from 1, which
+    // the page's record names it by; the root counts them in
+    // `frames_numbered`. `frame_srcdoc`: the document shown came from a
     // srcdoc navigation (FrameLoad.srcdoc), which inherits as about:blank
     // does, its address about:srcdoc; a reload of it reads the iframe's
     // `srcdoc` again while it has one (frames_navigation_perform).
@@ -1358,6 +1361,7 @@ typedef struct Page {
     bool frame_memory, frame_born;
     os64_dom_blob_t *frame_picture;
     int32_t frames_count;
+    uint32_t frame_number, frames_numbered;
     uint64_t frame_commits;
     // `frame_asker`: the address of the document whose script's navigation
     // loaded the document a frame shows (page_navigate), as it was at the
@@ -1935,6 +1939,9 @@ static uint64_t frame_delay(const Picture *pic);
 static Page *page_of_doc(const os64_html_document_t *);
 static os64_geometry_status_t svg_allocate(void *ctx, size_t bytes, void **out);
 static void svg_free(void *ctx, void *bytes, size_t size);
+// Room for what picture_frame says.
+#define PICTURE_FRAME_SAID (OS64_URL_HOST_MAX + 64)
+static const char *picture_frame(Page *p, char *buf, size_t cap);
 static void image_sources_free(Page *p);
 static size_t image_sources_cost(const Page *p);
 static void image_sources_flush(Page *p);
@@ -4760,17 +4767,19 @@ static Page *page_of_identity(uint64_t identity)
 }
 
 // `to` takes `from`'s frames, which name it as their parent from now on,
-// with the counts that go with them: the frames in its tree, those its
-// `load` waits for (frame_count_join; frames born while the page streamed
-// joined the stream's Page), those with controls (frames_with_controls),
-// those owing a view step (frame_view_owe), the mark of its steps nobody
-// heard (Page.frames_owed), the list of those with motion to show
+// with the counts that go with them: the frames in its tree, the numbers
+// given them (Page.frame_number), those its `load` waits for
+// (frame_count_join; frames born while the page streamed joined the
+// stream's Page), those with controls (frames_with_controls), those owing
+// a view step (frame_view_owe), the mark of its steps nobody heard
+// (Page.frames_owed), the list of those with motion to show
 // (Page.frames_moving), and what its frames' web fonts hold (Page.web);
 // `from` holds none.
 static void page_children_move(Page *to, Page *from)
 {
     to->first_child = from->first_child;
     to->frames_count = from->frames_count;
+    to->frames_numbered = from->frames_numbered;
     to->frames_loading = from->frames_loading;
     to->frames_with_controls = from->frames_with_controls;
     to->frames_view_owed = from->frames_view_owed;
@@ -4865,7 +4874,9 @@ static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const
     while (*last != NULL)
         last = &(*last)->next_sibling;
     *last = child;
-    page_root(parent)->frames_count++;
+    Page *root = page_root(parent);
+    root->frames_count++;
+    child->frame_number = ++root->frames_numbered;
     return child;
 }
 
@@ -12730,8 +12741,61 @@ static void diag_mse(Page *p)
     yonder_diag_mse_fact(p->diag, "mse fed buffers", line);
 }
 
+// The counts a record's pictures line says of `p`'s own pictures. `still
+// coming`: asked for and not yet in, which is what a page left before its
+// pictures arrived leaves; `not asked for`: refused before the table
+// (picture_unasked).
+static void picture_counts(const Page *p, char *out, size_t cap)
+{
+    int32_t shown = 0, failed = 0, coming = 0;
+    for (int32_t i = 0; i < p->npics; i++) {
+        shown += p->pics[i].state == PIC_SHOWN;
+        failed += p->pics[i].state == PIC_FAILED;
+        coming += p->pics[i].state == PIC_WAITING || p->pics[i].state == PIC_QUEUED;
+    }
+    os64_snprintf(out, cap,
+                  "%d, %d shown, %d could not be read, %d past the memory kept, %d still coming, "
+                  "%d not asked for",
+                  (int)p->npics, (int)shown, (int)failed, (int)p->not_kept, (int)coming,
+                  (int)p->unasked);
+}
+
+// THE FRAMES' PICTURES LINES of page `p`'s record: `frame <n> pictures`,
+// with picture_counts's counts and the origin of the frame's document, for
+// each frame that names a picture, nested ones included, `n` its
+// Page.frame_number. At most FRAME_PICTURES_SAID of them, so a page of
+// many frames leaves the record room for its other facts; one more line
+// counts the frames past them. A frame gone since keeps the line it last
+// had.
+#define FRAME_PICTURES_SAID 24
+static void diag_frame_pictures(Page *p)
+{
+    uint32_t said = 0, past = 0;
+    for (Page *c = p; (c = (Page *)frames_next_in(p, c)) != NULL;) {
+        if (c->npics == 0 && c->unasked == 0)
+            continue;
+        if (said == FRAME_PICTURES_SAID) {
+            past++;
+            continue;
+        }
+        said++;
+        char key[48], v[192 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
+        picture_counts(c, v, 192);
+        size_t n = os64_strlen(v);
+        os64_snprintf(v + n, sizeof(v) - n, "%s", picture_frame(c, frame, sizeof(frame)));
+        os64_snprintf(key, sizeof(key), "frame %u pictures", (unsigned)c->frame_number);
+        yonder_diag_fact(p->diag, key, v);
+    }
+    if (past > 0) {
+        char v[64];
+        os64_snprintf(v, sizeof(v), "%u more frames with pictures", (unsigned)past);
+        yonder_diag_fact(p->diag, "frame pictures", v);
+    }
+}
+
 // The record's FRAMES LINE (F.7.8), as the page's frames stand when it is
-// written, nested ones included: how many are loaded, how many ended in a
+// written, nested ones included, and their pictures' lines after it
+// (diag_frame_pictures): how many are loaded, how many ended in a
 // refusal or a failure, how many are still loading, how many keep the
 // document they showed after a navigation answered 204 or 205 with no
 // load in hand (Page.frame_kept; said when there is one), and whether the
@@ -12777,6 +12841,7 @@ static void diag_frames(Page *p)
         os64_snprintf(v + n, sizeof(v) - n, "; aborted under their own script: %u (a broken rule)",
                       (unsigned)s_frames_abort_inside);
     yonder_diag_fact(p->diag, "frames", v);
+    diag_frame_pictures(p);
 }
 
 static void diag_windows(Page *p);
@@ -12882,20 +12947,7 @@ static void diag_observe(Page *p, const char *when)
     }
     if (p->tree != NULL && flow_incomplete(p->tree))
         yonder_diag_failed_seen(d, "layout", "the layout stopped partway (INCOMPLETE on the status line)");
-    // `still coming`: asked for and not yet in, which is what a page left
-    // before its pictures arrived leaves; `not asked for`: refused before
-    // the table (picture_unasked).
-    int32_t shown = 0, failed = 0, coming = 0;
-    for (int32_t i = 0; i < p->npics; i++) {
-        shown += p->pics[i].state == PIC_SHOWN;
-        failed += p->pics[i].state == PIC_FAILED;
-        coming += p->pics[i].state == PIC_WAITING || p->pics[i].state == PIC_QUEUED;
-    }
-    os64_snprintf(v, sizeof(v),
-                  "%d, %d shown, %d could not be read, %d past the memory kept, %d still coming, "
-                  "%d not asked for",
-                  (int)p->npics, (int)shown, (int)failed, (int)p->not_kept, (int)coming,
-                  (int)p->unasked);
+    picture_counts(p, v, sizeof(v));
     yonder_diag_fact(d, "pictures", v);
     diag_picture_memory(p);
     // Kept at the size they are drawn (PICTURE_SIZES.md), and what that
@@ -13000,6 +13052,8 @@ static void diag_arrived(Page *p, uint64_t laid_ms)
 // it arrived.
 static void diag_pictures_in(Page *p)
 {
+    // A frame's pictures are on its page's record (diag_frame_pictures).
+    p = page_root(p);
     if (p->diag == NULL)
         return;
     // A picture or face that moved the shown page is laid out first, and
@@ -15110,6 +15164,22 @@ static bool data_address(const char *text, size_t n)
            (text[2] | 0x20) == 't' && (text[3] | 0x20) == 'a' && text[4] == ':';
 }
 
+// How a line of the page's record about a picture of `p`'s ends: nothing
+// for the page's own, or which frame's it is, by its number
+// (Page.frame_number) and its document's origin ("null" for an opaque one).
+static const char *picture_frame(Page *p, char *buf, size_t cap)
+{
+    buf[0] = '\0';
+    if (p->parent != NULL) {
+        char origin[PICTURE_FRAME_SAID - 24];
+        way_origin_t o;
+        page_origin(p, &o);
+        os64_snprintf(buf, cap, ", in frame %u of %s", (unsigned)p->frame_number,
+                      way_origin_serialize(&o, origin, sizeof(origin)) ? origin : "null");
+    }
+    return buf;
+}
+
 // How the page's record names a picture: by its address, except that a
 // long data: address IS the picture, often kilobytes of base64, and may be
 // longer than the line it is written into, so it is named by its opening
@@ -15231,7 +15301,7 @@ static const char *script_requester(const yonder_scripts_t *host, uint64_t docum
 
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked);
-static void picture_fact(const Page *p, const Picture *pic, const char *what);
+static void picture_fact(Page *p, const Picture *pic, const char *what);
 
 // The entry a picture of `p` at blob: address `url` reads, held for the
 // caller: a memory-fed image document's own picture is the entry its
@@ -16454,9 +16524,15 @@ static void pictures_start(Page *p)
         p->pic_of = p->bg_of = NULL;
         p->nimage_map = p->nbackground_map = 0;
         // None of the page's pictures is gathered: one line says so.
-        yonder_diag_failed_seen(p->diag, "picture",
-                                "the page's pictures: no memory to gather them");
-        if (p == &g.page)
+        if (p->parent == NULL) {
+            yonder_diag_failed_seen(p->diag, "picture", "the page's pictures: no memory to gather them");
+        } else {
+            char line[96 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
+            os64_snprintf(line, sizeof(line), "the frame's pictures: no memory to gather them%s",
+                          picture_frame(p, frame, sizeof(frame)));
+            yonder_diag_failed_seen(frames_diag(p), "picture", line);
+        }
+        if (page_root(p) == &g.page)
             badge_follow();
         if (p->waiting == 0)
             diag_pictures_in(p);
@@ -16483,7 +16559,7 @@ static void pictures_start(Page *p)
     for (int32_t i = 0; i < n; i++) {
         const os64_page_image_t *img = os64_page_image(model, i);
         int32_t k;
-        if(p->modern && p==&g.page) {
+        if(p->modern && image_sources_served(p)) {
             ImageSource *source=image_source(p,img->node);
             if(source) {
                 source->wants_display=true;
@@ -16585,7 +16661,8 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
                             os64_page_reason_t refused)
 {
     const char *addr = url != NULL ? url : written != NULL ? written : "";
-    if (p->diag == NULL || !unasked_first(p, addr))
+    yonder_diag_t *diag = frames_diag(p);
+    if (diag == NULL || !unasked_first(p, addr))
         return false;
     // The scheme as written, by the URL grammar (os64_url_scheme_of), which
     // names one even where the rest is no URL the parser takes.
@@ -16594,23 +16671,24 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
     bool fetched = named && (os64_streq(scheme, "http") || os64_streq(scheme, "https") ||
                              os64_streq(scheme, "file") || os64_streq(scheme, "data") ||
                              os64_streq(scheme, "blob"));
-    char line[OS64_FETCH_URL_MAX + 96], name[128];
+    char line[OS64_FETCH_URL_MAX + 96 + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
+    picture_frame(p, frame, sizeof(frame));
     if (named && !fetched) {
-        yonder_diag_missing(p->diag, "picture-scheme", scheme, 1);
+        yonder_diag_missing(diag, "picture-scheme", scheme, 1);
     } else if (url == NULL) {
         const char *named_as = picture_name(addr, name, sizeof(name));
         if (refused != OS64_PAGE_REASON_OK)
-            os64_snprintf(line, sizeof(line), "%.256s: the address was refused (%s)", named_as,
-                          os64_page_reason_name(refused));
+            os64_snprintf(line, sizeof(line), "%.256s: the address was refused (%s)%s", named_as,
+                          os64_page_reason_name(refused), frame);
         else
-            os64_snprintf(line, sizeof(line), "%.256s: the address was refused", named_as);
-        yonder_diag_failed(p->diag, "picture", line);
+            os64_snprintf(line, sizeof(line), "%.256s: the address was refused%s", named_as, frame);
+        yonder_diag_failed(diag, "picture", line);
     } else {
-        os64_snprintf(line, sizeof(line), "%s: past the pictures a page may name, or no memory",
-                      picture_name(url, name, sizeof(name)));
-        yonder_diag_failed(p->diag, "picture", line);
+        os64_snprintf(line, sizeof(line), "%s: past the pictures a page may name, or no memory%s",
+                      picture_name(url, name, sizeof(name)), frame);
+        yonder_diag_failed(diag, "picture", line);
     }
-    if (p == &g.page)
+    if (page_root(p) == &g.page)
         badge_follow();
     return true;
 }
@@ -16652,47 +16730,53 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 }
 
 // A picture that will not be shown, on the page's record by its address
-// (picture_name): an unsupported format or variant is asked for and not
-// had, MISSING image <format>, with the address on a plain line; one that
-// could not be asked for (`asked`, the reason) is FAILED picture; one the
-// worker decided (it would not fetch, came with an error the server
-// answered, its data: address would not decode as one, or the picture
-// would not) is FAILED picture-fetch, a kind of its own because a replay,
-// which fetches no picture, cannot reproduce it (MISSING image is one too).
-// The window's badge follows the page on screen's record alone.
+// (picture_name) and, for a frame's, its frame (picture_frame): an
+// unsupported format or variant is asked for and not had, MISSING image
+// <format>, with the address on a plain line; one that could not be asked
+// for (`asked`, the reason) is FAILED picture; one the worker decided (it
+// would not fetch, came with an error the server answered, its data:
+// address would not decode as one, or the picture would not) is FAILED
+// picture-fetch, a kind of its own because a replay, which fetches no
+// picture, cannot reproduce it (MISSING image is one too).
+// The window's badge follows the page on screen's record alone, its frames'
+// lines with it.
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
-    char why[64], name[128];
+    char why[128 + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
+    yonder_diag_t *diag = frames_diag(p);
     url = picture_name(url, name, sizeof(name));
+    picture_frame(p, frame, sizeof(frame));
     if (product != NULL && product->format != NULL) {
-        yonder_diag_missing(p->diag, "image", product->format, 1);
+        yonder_diag_missing(diag, "image", product->format, 1);
         char key[OS64_FETCH_URL_MAX + 16];
         os64_snprintf(key, sizeof(key), "picture %s", url);
         if (product->why[0])
-            os64_snprintf(why, sizeof(why), "%s, %s", product->format, product->why);
+            os64_snprintf(why, sizeof(why), "%s, %s%s", product->format, product->why, frame);
         else
-            os64_snprintf(why, sizeof(why), "%s, which yonder does not decode", product->format);
-        yonder_diag_fact(p->diag, key, why);
+            os64_snprintf(why, sizeof(why), "%s, which yonder does not decode%s", product->format, frame);
+        yonder_diag_fact(diag, key, why);
     } else {
         os64_strcopy(why, sizeof(why), asked != NULL ? asked : product == NULL ? "no memory to fetch it" :
-                                       product->why[0] != '\0' ? product->why : "no picture came");
-        char line[OS64_FETCH_URL_MAX + 80];
-        os64_snprintf(line, sizeof(line), "%s: %s", url, why);
-        yonder_diag_failed(p->diag, asked != NULL ? "picture" : "picture-fetch", line);
+                              product->why[0] != '\0' ? product->why : "no picture came");
+        char line[OS64_FETCH_URL_MAX + 80 + PICTURE_FRAME_SAID];
+        os64_snprintf(line, sizeof(line), "%s: %s%s", url, why, frame);
+        yonder_diag_failed(diag, asked != NULL ? "picture" : "picture-fetch", line);
     }
-    if (p == &g.page)
+    if (page_root(p) == &g.page)
         badge_follow();
 }
 
 static void pictures_judge(Page *p);
 
-// A note on page `p`'s record about its picture `pic`, keyed by its address.
-static void picture_fact(const Page *p, const Picture *pic, const char *what)
+// A note on the page's record about `p`'s picture `pic`, keyed by its
+// address, a frame's naming its frame.
+static void picture_fact(Page *p, const Picture *pic, const char *what)
 {
-    char key[OS64_FETCH_URL_MAX + 16], name[128];
+    char key[OS64_FETCH_URL_MAX + 16], name[128], said[96 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
     os64_snprintf(key, sizeof(key), "picture %s", picture_name(pic->url, name, sizeof(name)));
-    yonder_diag_fact(p->diag, key, what);
+    os64_snprintf(said, sizeof(said), "%s%s", what, picture_frame(p, frame, sizeof(frame)));
+    yonder_diag_fact(frames_diag(p), key, said);
 }
 
 // A shown picture's pixels asked for again at the size it is drawn
@@ -29145,17 +29229,21 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
 }
 
 // A frame's one task in its turn (realms_task): a ready script of its
-// document's, else a sheet's `load` or `error` owed it (sheet_owe), else
-// a ready media task, else its queued task, by queued_task's rule over its
+// document's, else a picture's `load` or `error` with the decodes it
+// settles, else a sheet's `load` or `error` owed it (sheet_owe), else a
+// ready media task, else its queued task, by queued_task's rule over its
 // binding, the links filed under its context and its workers. Its animations'
 // update step and animation frames run in the root's display frames
 // (frames_rendering_part); what else a frame's loop would run is not
-// served (DEBTS.md, the rows booked with F.7.5, and "A frame's pictures
-// fire no `load` or `error`").
+// served (DEBTS.md, the rows booked with F.7.5).
 static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
     *what = "script";
     if (yonder_scripts_pending(yonder_frame_member(f)) && yonder_frame_script_fire(f, out))
+        return true;
+    // The fire asks whether one is owed, so nothing is asked twice.
+    *what = "image";
+    if (yonder_frame_image_fire(f, out))
         return true;
     if (yonder_scripts_owed_pending(yonder_frame_member(f))) {
         *what = "sheet";
@@ -35485,7 +35573,8 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     *out=(os64_dom_image_view_t){0};
     Page *p=page_of_doc(opaque);
     if(!p||!p->modern||!os64_html_owns_node(opaque,node))return OS64_DOM_IMAGE_BROKEN;
-    if(p!=&g.page)return OS64_DOM_IMAGE_PENDING;
+    // A page still arriving answers when it is shown.
+    if(!image_sources_served(p))return OS64_DOM_IMAGE_PENDING;
     if (pixels) p->image_pixel_reads++;
     else p->image_metadata_reads++;
     ImageSource *source=image_source(p,node);
@@ -35500,7 +35589,13 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     if(source->broken)return OS64_DOM_IMAGE_BROKEN;
     if(source->empty)return OS64_DOM_IMAGE_PENDING;
     bool local=source->url && os64_strlen(source->url)>=7 && !os64_memcmp(source->url,"file://",7);
-    if(local && (os64_strlen(p->way.url)<7 || os64_memcmp(p->way.url,"file://",7)))return OS64_DOM_IMAGE_BROKEN;
+    if(local) {
+        // A file's picture is a file's document's: the origin says so for a
+        // frame whose address does not (a srcdoc, an about:blank).
+        way_origin_t asking;
+        page_origin(p,&asking);
+        if(!asking.file)return OS64_DOM_IMAGE_BROKEN;
+    }
     source->wants_display=true;
     if(index<0){out->pending=true;return OS64_DOM_IMAGE_PENDING;}
     Picture *pic=&p->pics[index];
@@ -35533,12 +35628,12 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     out->token=loan;return OS64_DOM_IMAGE_READY;
 }
 // What canvas_source's answers stand on, as one number (the image
-// provider's `answers`): which page holds the document, whether it is the
-// one on screen and modern, what an image source reads besides its
-// element (the page's address, scripting, and the view and zoom a
-// selection falls back on before the page has an environment), and
-// image_answers, which moves with every selection made, completed or
-// refused. The binding asks after its update, whose flush
+// provider's `answers`): which page holds the document, whether its images
+// are served (image_sources_served) and it is modern, what an image source
+// reads besides its element (the page's address, scripting, and the view
+// and zoom a selection falls back on before the page has an environment,
+// image_view), and image_answers, which moves with every selection made,
+// completed or refused. The binding asks after its update, whose flush
 // (image_sources_flush) reads every source again: a change to the
 // document, to a picture's sources or to the environment moves
 // image_answers there, where it changes a selection. canvas_source reads
@@ -35550,11 +35645,14 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
 static uint64_t canvas_source_answers(void *opaque)
 {
     Page *p=page_of_doc(opaque);
-    if(p==&g.page && p->modern)image_sources_sync(p);
+    bool served=p && image_sources_served(p);
+    if(served && p->modern)image_sources_sync(p);
+    bool frame=p && p->parent;
     uint64_t h=1469598103934665603ull;
-    uint64_t parts[]={(uint64_t)(uintptr_t)p,p==&g.page,
+    uint64_t parts[]={(uint64_t)(uintptr_t)p,served,
         p?p->modern:0,p?p->scripting:0,p?p->image_answers:0,
-        (uint64_t)(uint32_t)g.view.bounds.w,(uint64_t)(uint32_t)g.view.bounds.h,g.zoom};
+        (uint64_t)(uint32_t)(frame?p->frame_view_w:g.view.bounds.w),
+        (uint64_t)(uint32_t)(frame?p->frame_view_h:g.view.bounds.h),frame?p->frame_view_zoom:g.zoom};
     for(size_t i=0;i<sizeof(parts)/sizeof(parts[0]);i++)h=(h^parts[i])*1099511628211ull;
     for(const char *c=p?p->way.url:"";*c;c++)h=(h^(uint8_t)*c)*1099511628211ull;
     return h|1;

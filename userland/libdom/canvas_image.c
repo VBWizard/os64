@@ -25,6 +25,10 @@ static os64_dom_image_status_t image_acquire(os64_dom_t *dom,const os64_html_nod
 {
     *view=(os64_dom_image_view_t){0};
     *loan=(DImageLoan){0};
+    // HTML loads nothing for a document no window shows (one a script made,
+    // one its window has left): its image has no source, so it is asked of
+    // nobody and owed no event until it is adopted into one a window shows.
+    if(os64_html_node_document(node)!=dom->document->document){view->empty=true;return OS64_DOM_IMAGE_PENDING;}
     if(!dom->image_provider.acquire||!d_provider_enter(dom))return OS64_DOM_IMAGE_PENDING;
     *loan=(DImageLoan){dom,dom->image_provider};
     return loan->provider.acquire(loan->provider.opaque,node,pixels,view);
@@ -138,7 +142,10 @@ void d_image_changed(os64_dom_t *dom,const os64_html_change_t *change)
     if(t->tag!=OS64_HTML_TAG_IMG||(!srcset&&os64_strcmp(name,"src")&&os64_strcmp(name,"crossorigin")))return;
     DValue *e=d_find(dom,t);
     if(!e)return;
-    if(!e->image_generation)e->image_reported=false;
+    // HTML updates the image data at every set of `src`, whatever it was
+    // set to: a picture already had is told again, and one its new address
+    // asks for is told when it is.
+    if(!e->image_generation||!os64_strcmp(name,"src"))e->image_reported=false;
     if(!same)d_image_decodes_changed(e);
     d_images_moved(dom);
 }
@@ -206,10 +213,13 @@ void d_image_decodes_changed(DValue *e)
 }
 void d_image_decodes_adopted(os64_dom_t *from,const os64_html_node_t *root)
 {
-    // image_decoders counts the decodes kept by wrappers `from` made, not
-    // the decodes of its document's images: a wrapper adopted from another
-    // window is passed over here (DEBTS.md).
-    if(!from||!from->image_decoders)return;
+    // Kept decodes are counted on the window that made the wrapper, which
+    // for an img adopted before is not the one it leaves now.
+    if(!from)return;
+    bool kept=from->image_decoders!=0;
+    for(size_t i=0;from->cluster && i<from->cluster->count && !kept;++i)
+        kept=from->cluster->members[i]->image_decoders!=0;
+    if(!kept)return;
     for(const os64_html_node_t *at=root;at;at=os64_html_shadow_including_next(root,at)) {
         if(at->kind!=OS64_HTML_ELEMENT||at->ns!=OS64_HTML_NS_HTML||at->tag!=OS64_HTML_TAG_IMG)continue;
         DValue *e=d_find(from,at);

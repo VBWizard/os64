@@ -24098,6 +24098,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_script_asks.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_frames_local.inc"
+#include "test_yonder_frames_pictures.inc"
 #include "test_yonder_svg_measure.inc"
 #include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
@@ -24137,6 +24138,7 @@ int main(void)
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
+         * =pictures what a frame's scripts are told of its pictures,
          * =svg getBBox answered from the layout, =javascript a frame's
          * javascript: address and the document its string makes, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
@@ -24180,6 +24182,8 @@ int main(void)
             frames_blob_cases();
         } else if (os64_streq(only,"local")) {
             frames_local_cases();
+        } else if (os64_streq(only,"pictures")) {
+            frames_pictures_cases();
         } else if (os64_streq(only,"svg")) {
             frames_svg_measure_cases();
         } else if (os64_streq(only,"events")) {
@@ -24235,6 +24239,7 @@ int main(void)
             csp_sandbox_cases();
             frames_blob_cases();
             frames_local_cases();
+            frames_pictures_cases();
             frames_svg_measure_cases();
             frames_abort_cases();
             frames_into_cases();
@@ -24785,6 +24790,7 @@ int main(void)
     csp_sandbox_cases();
     frames_blob_cases();
     frames_local_cases();
+    frames_pictures_cases();
     frames_svg_measure_cases();
     frames_abort_cases();
     frames_into_cases();
