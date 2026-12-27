@@ -411,6 +411,11 @@ mutants = [
     ('followed-lost-to-code', FOLLOW, '(url != NULL && (code_scheme(url) ||', '(url != NULL && (', FOLLOWED),
     ('followed-lost-as-its-page-arrives', YONDER, '    fresh.followed = found->followed;\n', '', FOLLOWED),
     ('followed-outlives-a-page-given-up', YONDER, '    followed_drop(&g.stream.page);\n', '', FOLLOWED),
+    ('followed-in-a-frame-gone', YONDER,
+     '    if (p != root && p->frame_going)\n        return false;\n    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)\n'
+     '        if (frames_navigation_in(root, host, c, nav))',
+     '    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)\n'
+     '        if (frames_navigation_in(root, host, c, nav))', FOLLOWED),
     ('followed-opaque-not-its-own', FOLLOW, ', .own = asker == target}', '}', FOLLOWED),
     ('followed-root-link-replaces', FOLLOW,
      '    if (link == NULL || link->href.url == NULL || !page_leaving(p))',
