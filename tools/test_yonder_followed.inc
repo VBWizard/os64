@@ -400,6 +400,16 @@ static void fw_pressed(bool modern) {
         fw_check(a!=NULL && os64_streq(fw_went(),rows[i].went) && s_pages_followed==0,name);
         fw_drop();
     }
+    /* A link its binding followed is not the window's to follow again:
+     * code, unlike a load, shows a second time. */
+    Page *a=fw_open(FW_ORIGIN "/k.html","",FW_KID "<script>l.href='javascript:void L(1)'</script>","",modern);
+    fi_ui_click(110,60);
+    fi_settle();
+    fi_settle();
+    fw_check(a!=NULL && os64_streq(frames_text_in(a,"log"),"1"),
+             modern ? "followed (modern): a javascript: link pressed runs once"
+                    : "followed (classic): a javascript: link pressed runs once");
+    fw_drop();
 }
 
 /* The page's own button, disabled or taken away by its submit listener:

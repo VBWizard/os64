@@ -461,7 +461,7 @@ mutants = [
     ('followed-lost-to-code', FOLLOW, '(url != NULL && (code_scheme(url) ||', '(url != NULL && (', FOLLOWED),
     ('followed-lost-as-its-page-arrives', YONDER, '    fresh.followed = found->followed;\n', '', FOLLOWED),
     ('followed-outlives-a-page-given-up', YONDER, '    followed_drop(&g.stream.page);\n', '', FOLLOWED),
-    ('followed-opaque-not-its-own', FOLLOW, ', .own = asker == target}', '}', FOLLOWED),
+    ('followed-opaque-not-its-own', FOLLOW, ', .own = asker == target}', ', .own = asker == NULL}', FOLLOWED),
     ('followed-root-link-replaces', FOLLOW,
      '    if (link == NULL || link->href.url == NULL || !page_leaving(p))',
      '    if (true || link == NULL || link->href.url == NULL || !page_leaving(p))', FOLLOWED),
