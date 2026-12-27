@@ -534,7 +534,8 @@ static void tt_written_case(const char *capture)
  * commit": nothing is kept half-made, and a refused createPolicy takes no
  * name). Each step is
  * [setup, the step, after a refusal, after a success, whether the step
- * allocates in the binding]: the step runs as `step()` in a task with the
+ * allocates in the binding, the window's policies or NULL]: the step runs
+ * as `step()` in a task with the
  * cut armed; the check that follows runs without it, and retries what was
  * refused. An engine refusal the engine cannot answer with an exception
  * fails the runtime, which then runs nothing more (libjs CONTRACT.md,
@@ -545,10 +546,11 @@ static void tt_written_case(const char *capture)
 static const struct {
     const char *name, *setup, *step, *refused, *succeeded;
     bool binding;
+    const char *policies;
 } kTtSweep[] = {
     {"the first read of trustedTypes", "", "return self.trustedTypes",
      "var t=trustedTypes;assert(t===trustedTypes&&t instanceof TrustedTypePolicyFactory,'the next read')",
-     "assert(trustedTypes instanceof TrustedTypePolicyFactory,'the factory')", true},
+     "assert(trustedTypes instanceof TrustedTypePolicyFactory,'the factory')", true, NULL},
     /* The options object is made in setup, not in the step, only because
      * of DEBTS.md "A closure made while memory is refused": whoever lands
      * that cure moves it back into the step. */
@@ -556,14 +558,39 @@ static const struct {
      "function mk(){return F.createPolicy('default',O)}", "return mk()",
      "assert(F.defaultPolicy===null,'nothing taken');var p=mk();"
      "assert(F.defaultPolicy===p&&String(p.createHTML('a'))==='a!','the name free after')",
-     "assert(F.defaultPolicy!==null&&F.defaultPolicy.name==='default','made')", false},
+     "assert(F.defaultPolicy!==null&&F.defaultPolicy.name==='default','made')", false, NULL},
     {"a policy's createHTML", "var P=trustedTypes.createPolicy('p',{createHTML:function(s){return s}})",
      "return P.createHTML('<b>x</b>')",
      "assert(String(P.createHTML('<b>y</b>'))==='<b>y</b>','the next value')",
-     "assert(trustedTypes.isHTML(P.createHTML('z')),'a value')", false},
+     "assert(trustedTypes.isHTML(P.createHTML('z')),'a value')", false, NULL},
     {"the first read of emptyHTML", "var F=trustedTypes", "return F.emptyHTML",
      "var e=F.emptyHTML;assert(e===F.emptyHTML&&String(e)===''&&F.isHTML(e),'the next read')",
-     "assert(F.emptyHTML===F.emptyHTML,'the same value')", false},
+     "assert(F.emptyHTML===F.emptyHTML,'the same value')", false, NULL},
+    /* Enforced: a sink refused memory leaves what it would have changed as
+     * it was, and never lets the string by. */
+    {"innerHTML a default policy answers", "trustedTypes.createPolicy('default',{createHTML:function(s){return s+'!'}});"
+     "var E=document.createElement('div')", "E.innerHTML='<b>x</b>'",
+     "assert(E.innerHTML==='','half written: '+E.innerHTML);E.innerHTML='y';assert(E.innerHTML==='y!','the next set')",
+     "assert(E.innerHTML==='<b>x</b>!','what the policy answered')", true, TT_REQUIRE},
+    {"innerHTML refused, and its event", "var H=0,E=document.createElement('div');"
+     "document.addEventListener('securitypolicyviolation',function(){H++})",
+     "try{E.innerHTML='x'}catch(e){if(!(e instanceof TypeError))throw e}",
+     "assert(E.innerHTML===''&&H<=1,'nothing written, one event at most')",
+     "assert(E.innerHTML===''&&H<=1,'nothing written, one event at most')", true, TT_REQUIRE},
+    {"setAttribute of a handler", "trustedTypes.createPolicy('default',{createScript:function(s){return s+'!'}});"
+     "var E=document.createElement('div')", "E.setAttribute('onclick','x')",
+     "var v=E.getAttribute('onclick');assert(v===null||v==='x!','half set: '+v)",
+     "assert(E.getAttribute('onclick')==='x!','what the policy answered')", true, TT_REQUIRE},
+    {"a script's text at prepare", "trustedTypes.createPolicy('default',{createScript:function(s){return s+'!'}});"
+     "var E=document.createElement('script');E.append('x')", "document.body.appendChild(E)",
+     "assert(E.textContent==='x','its text is its own')", "assert(E.isConnected&&E.textContent==='x','connected')",
+     true, TT_REQUIRE},
+    /* A policy there was no memory to keep closes the list: a name is
+     * refused, never let by. */
+    {"a <meta> policy heard", "var M=document.createElement('meta');M.httpEquiv='Content-Security-Policy';"
+     "M.content='trusted-types one'", "document.head.appendChild(M)",
+     "var no=false;try{trustedTypes.createPolicy('two',{})}catch(e){no=true}assert(no||!M.isConnected,'let by')",
+     "var no=false;try{trustedTypes.createPolicy('two',{})}catch(e){no=true}assert(no,'let by')", false, NULL},
 };
 
 static void tt_sweep_cases(void)
@@ -574,7 +601,10 @@ static void tt_sweep_cases(void)
         for (int side = 0; side < 2; side++) {
             size_t refused = 0, failed = 0, cut = 1;
             for (; cut < 4096; cut++) {
-                DomFixture f = fixture_new(NULL);
+                os64_dom_options_t options = os64_dom_default_options();
+                options.policies = tt_policies(kTtSweep[row].policies != NULL ? kTtSweep[row].policies : "");
+                DomFixture f = fixture_new(&options);
+                way_csp_release(options.policies);
                 if (!fixture_ready(&f)) return;
                 os64_js_outcome_t out;
                 os64_js_realm_t *realm = os64_js_primary_realm(f.runtime, OS64_JS_ABI_ID, &out);
@@ -670,5 +700,6 @@ static void dom_tt_cases(void)
         chrome_agent = agent;
     }
     free(capture);
+    tt_enforce_cases();
     tt_sweep_cases();
 }

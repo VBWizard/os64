@@ -1626,6 +1626,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->sandbox_refused = sandbox_refused;
     options->sandbox = s->options.sandbox;
     options->policies = s->options.policies;
+    options->policies_asked = s->options.policies_asked;
     options->response_status = s->options.response_status;
     options->failed = failed;
     options->entropy = entropy;
@@ -2490,6 +2491,7 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->options.encrypted = document != NULL && document->encrypted;
     m->options.sandbox = document != NULL ? document->sandbox : 0;
     m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;
+    m->options.policies_asked = document != NULL && document->policies_asked;
     m->options.response_status = document != NULL ? document->response_status : 0;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = document == NULL  ? OS64_DOM_LOADING

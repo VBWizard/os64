@@ -1,0 +1,121 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'; trusted-types page checks">
+<title>Trusted Types, enforced</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}h2{font-size:22px;margin:26px 0 8px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+button{font:17px sans-serif;padding:6px 18px;margin-right:8px}
+input{font:17px monospace;width:420px;padding:4px}
+#box{min-height:40px;border:2px solid #b9ae98;background:#fff;padding:8px;margin-top:10px}
+#said{font-family:monospace;color:#7a6f5c;min-height:44px;white-space:pre-line}
+</style>
+<main>
+<p class="eyebrow">YONDER / SCRIPTS / TRUSTED TYPES, ENFORCED</p>
+<h1>Trusted Types, enforced</h1>
+<p>This page carries a policy of its own, in a <code>&lt;meta&gt;</code>:
+the places that turn a string into markup or script must refuse a plain
+string here, and only policies named <code>page</code> and
+<code>checks</code> may be made. (<a href="trusted-types.html">The other
+page</a> asks for nothing.)</p>
+
+<h2>1. Try it</h2>
+<p>Press the three buttons from left to right. The white box starts with the
+word <i>untouched</i>.</p>
+<ol>
+<li>Press <b>Plain string</b>. The box must still say <i>untouched</i>, and
+the grey lines below say <code>refused: TypeError</code> and <code>the page
+was told: require-trusted-types-for</code>.</li>
+<li>Press <b>Through a policy</b>. The box now shows your text in bold, and
+the grey line says <code>taken</code>.</li>
+<li>Press <b>A policy it does not allow</b>. The box does not change, and the
+grey lines say <code>refused: TypeError</code> and <code>the page was told:
+trusted-types</code>.</li>
+</ol>
+<p><input id="text" value="<i>some markup</i>"></p>
+<p><button id="plain">Plain string</button><button id="through">Through a policy</button><button
+id="other">A policy it does not allow</button></p>
+<p id="said"></p>
+<div id="box">untouched</div>
+
+<h2>2. What the page checked by itself</h2>
+<p>These lines ran when the page opened. Every line should read
+<code>pass</code>, as it does in other browsers, and the title says how many
+passed. A <code>FAIL</code> line says what it found in brackets. Each line
+goes to the console too.</p>
+<ol id="out"></ol>
+
+<script>
+var out = document.getElementById('out'), box = document.getElementById('box'), saying = document.getElementById('said');
+var passed = 0, counted = 0, byHand = false, heard = [];
+function show(what, ok, found) {
+    var li = document.createElement('li');
+    li.className = ok ? 'pass' : 'fail';
+    li.textContent = (ok ? 'pass ' : 'FAIL ') + what + (ok ? '' : ' [' + String(found).slice(0, 120) + ']');
+    out.appendChild(li);
+    counted++;
+    if (ok) passed++;
+    console.log(li.textContent);
+}
+function check(what, f, want) {
+    var got;
+    try { got = f(); } catch (e) { got = e.name; }
+    show(what, got === want, got);
+}
+document.addEventListener('securitypolicyviolation', function (e) {
+    heard.push(e.effectiveDirective + ' ' + e.sample);
+    if (byHand) saying.textContent += '\nthe page was told: ' + e.effectiveDirective;
+});
+function attempt(f) {
+    byHand = true;
+    try { f(); saying.textContent = 'taken'; } catch (e) { saying.textContent = 'refused: ' + e.name; }
+}
+
+var policy = trustedTypes.createPolicy('page', {createHTML: function (s) { return '<b>' + s + '</b>'; }});
+document.getElementById('plain').onclick = function () {
+    attempt(function () { box.innerHTML = document.getElementById('text').value; });
+};
+document.getElementById('through').onclick = function () {
+    attempt(function () { box.innerHTML = policy.createHTML(document.getElementById('text').value); });
+};
+document.getElementById('other').onclick = function () {
+    attempt(function () { trustedTypes.createPolicy('somebody-else', {}); });
+};
+
+var values = trustedTypes.createPolicy('checks', {
+    createHTML: function (s) { return s; }, createScript: function (s) { return s; }
+});
+var d = document.createElement('div');
+check('innerHTML refuses a plain string', function () { d.innerHTML = '<u>x</u>'; return 'taken'; }, 'TypeError');
+check('and leaves the element as it was', function () { return d.innerHTML; }, '');
+check('innerHTML takes a value a policy made',
+      function () { d.innerHTML = values.createHTML('<u>x</u>'); return d.innerHTML; }, '<u>x</u>');
+check('an onclick attribute refuses a plain string',
+      function () { d.setAttribute('onclick', '1'); return 'taken'; }, 'TypeError');
+check('a title attribute is no place for script, and takes one',
+      function () { d.setAttribute('title', 'plain'); return d.title; }, 'plain');
+check('textContent makes no markup, and takes one',
+      function () { d.textContent = '<u>x</u>'; return d.innerHTML; }, '&lt;u&gt;x&lt;/u&gt;');
+check('eval refuses a plain string', function () { return eval('6 * 7'); }, 'EvalError');
+check('eval runs a value a policy made', function () { return eval(values.createScript('6 * 7')); }, 42);
+check('a policy with a name the page does not list is refused',
+      function () { trustedTypes.createPolicy('two', {}); return 'made'; }, 'TypeError');
+check('a script given a plain string does not run', function () {
+    var s = document.createElement('script');
+    s.append('window.ranPlain = true;');
+    document.body.appendChild(s);
+    return window.ranPlain;
+}, undefined);
+setTimeout(function () {
+    check('the page was told of each refusal, in order', function () { return heard.join(' / '); },
+          'require-trusted-types-for Element innerHTML|<u>x</u> / require-trusted-types-for Element onclick|1 / ' +
+          'require-trusted-types-for eval|6 * 7 / trusted-types two / ' +
+          "require-trusted-types-for HTMLScriptElement text|window.ranPlain = true;");
+    document.title = 'Trusted Types, enforced ' + passed + '/' + counted;
+    console.log('RESULT ' + document.title);
+}, 0);
+</script>
+</main>

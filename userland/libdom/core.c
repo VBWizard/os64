@@ -1854,6 +1854,7 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
     dom->token_class = os64_js_class_id(&token_slot);
     dom->map_class = os64_js_class_id(&map_slot);
     d_policies_take(dom, way_csp_hold(selected.policies));
+    dom->trusted_asks = dom->trusted_asks || selected.policies_asked;
     dom->options.policies = NULL;
     return dom;
 }
@@ -2348,6 +2349,7 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outc
      * departed document's frames are never loaded. */
     if (dom->cluster) d_context_release_frames(dom->cluster, dom);
     d_frame_blobs_release(dom);
+    d_frame_policies_release(dom);
     dom->departure_finished = true;
     d_observers_member_gone(dom);
 done:
@@ -2468,6 +2470,7 @@ static void binding_free(os64_dom_t *dom)
     d_window_index_free(dom);
     d_frame_list_free(dom);
     d_frame_blobs_release(dom);
+    d_frame_policies_release(dom);
     d_window_name_free(dom);
     if (dom->body_context != NULL) os64_html_release(dom->document, dom->body_context);
     d_performance_free(dom);

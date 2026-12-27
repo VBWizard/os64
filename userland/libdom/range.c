@@ -1118,9 +1118,9 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 8). Its scripts
          * run unless a default policy's parser options say otherwise. */
         DHtmlOptions options = {.run = true};
-        if (!d_trusted_markup(dom, dom, ctx,
-                              D_SINK_OF("Range", "createContextualFragment", D_SINK_CALL, D_EMPTY_NONE), 1, argv,
-                              &options, &markup))
+        if (!d_trusted_fragment(dom, bounds_of(r).start, ctx,
+                                D_SINK_OF("Range", "createContextualFragment", D_SINK_CALL, D_EMPTY_NONE), argv[0],
+                                &options, &markup))
             return JS_EXCEPTION;
         JSValue result = contextual_fragment(dom, ctx, r, &markup, options.run);
         d_string_free(dom, &markup);

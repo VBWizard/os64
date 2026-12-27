@@ -25,7 +25,11 @@
         'a javascript: address': function (w) { w.location.href = "javascript:void%20parent.ran('given')"; }
     };
     var steps = [];
+    // ?which=first or second: that half alone, for a browser that gives one
+    // page fewer windows than both halves make.
+    var half = new URLSearchParams(location.search).get('which');
     ['the first document', 'the second document'].forEach(function (which) {
+        if (half && which.indexOf(half) < 0) return;
         ['same', 'changed', 'null', 'a throw'].forEach(function (a) { Object.keys(ways).forEach(function (way) { steps.push([which, a, way]); }); });
     });
     function next() {

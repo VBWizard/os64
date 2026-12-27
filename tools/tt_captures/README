@@ -319,6 +319,25 @@ tt_hand_reuse.html, tt_hand_reuse_f.html (chrome_hand_reuse.txt; none, req)
     address ask the default policy and use a string it answers; null
     leaves the input and nobody hears a violation; a throw is the sink's. eval and Function do not
     ask. Its second document, in a window of its own, asks nothing.
+    ?which=first or second gives one document's rows alone (as ?which= does
+    for a section of tt_hand_policies.html and tt_hand_births.html): yonder
+    makes one page fewer windows than the whole page wants.
+
+tt_hand_births.html (chrome_hand_births.txt; mode none)
+    Which of its page's policies a frame has when the page adds one by a
+    <meta>: the ones there were when its iframe was inserted, for its
+    about:blank, and when its address was asked for, for a data:, blob: or
+    srcdoc document, whichever way the iframe came and whether or not
+    anything touched it. Then which first documents keep the window that
+    asks: one an address asked for at the insertion, and no other.
+
+tt_hand_documents.html (chrome_hand_documents.txt; mode req)
+    What a default policy is asked by each markup member, by the kind of
+    document its element is in: outside an HTML document never for options,
+    but by setHTMLUnsafe. Then a script its own check moves: it is prepared
+    in the document it is in by then, without a second question, runs there
+    if a window runs scripts there, and is not started where none does. In a
+    document with no window its text is asked about all the same.
 
 tt_hand_nodes.html (chrome_hand_nodes.txt; modes none, req)
     append, prepend, replaceChildren, before, after and replaceWith on a

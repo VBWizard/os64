@@ -705,6 +705,11 @@ static char *wpt_any_worker_js(const char *src, const char *path);
  * address's bytes and its response's lines after its type, both malloc'd,
  * NULL for one it does not know. */
 static char *(*wpt_serve_own)(const char *url, size_t *len, char **headers);
+/* The rest of what a runner of its own pages sets: who hears each request a
+ * page's scripts send, and the page's script heap in bytes (0: libjs's own
+ * size). */
+static void (*wpt_sent_own)(const char *method, const char *url, const char *body, size_t body_len);
+static size_t wpt_script_memory;
 static char *wpt_serve(const char *url, size_t *len) {
     if(wpt_serve_own!=NULL) {
         char *headers=NULL, *bytes=wpt_serve_own(url,len,&headers);
@@ -1224,7 +1229,9 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     wpt_serve_broken=false;
     fake_fetch_reset();
     fake_resolve=wpt_fetch_resolve;
+    fake_sent=wpt_sent_own;
     stream_window();
+    if(wpt_script_memory!=0) g.script_memory=wpt_script_memory;
     pool_submit_hook=wpt_submit;pool_cancel_hook=wpt_cancel_image;
     g.scripts_on=true; g.script_ms=5000; now_ms=100; clock_step=1000;
     now_us_read_ms=WPT_READ_MS;

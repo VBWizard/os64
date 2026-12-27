@@ -427,8 +427,11 @@ typedef struct {
      * or the list it inherits (TRUSTED_TYPES.md § 5.3). BORROWED for the
      * call: the binding takes a hold of its own, and os64_dom_policies
      * answers what its document has from then on. NULL, the default, for
-     * none. */
+     * none. `policies_asked` says the window showed a document before this
+     * one, never bound, whose list required Trusted Types: its default
+     * policy is asked from the start, as a kept window's is. */
     struct way_csp_list *policies;
+    bool policies_asked;
     /* The status its response had, which a violation of a policy names; 0,
      * the default, for a document no response made. */
     uint16_t response_status;

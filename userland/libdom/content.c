@@ -184,10 +184,7 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
     if (property == D_INNER_HTML) {
         const DTrustedSink *sink = context != node ? D_SINK_OF("ShadowRoot", "innerHTML", D_SINK_SET, D_EMPTY_NULL)
                                                    : D_SINK_OF("Element", "innerHTML", D_SINK_SET, D_EMPTY_NULL);
-        os64_dom_t *judge = d_owner(dom, node);
-        converted = node->xml_document
-            ? d_trusted_string(dom, judge, ctx, value, D_TRUSTED_HTML, sink, &string)
-            : d_trusted_markup(dom, judge, ctx, sink, 1, &value, &options, &string);
+        converted = d_trusted_fragment(dom, node, ctx, sink, value, &options, &string);
     } else if (JS_IsNull(value) ||
                (JS_IsUndefined(value) && (property == D_NODE_VALUE || property == D_TEXT_CONTENT))) {
         JSValue empty = JS_NewString(ctx, "");
@@ -686,9 +683,7 @@ static JSValue outer_html_set(os64_dom_t *dom, JSContext *ctx, const os64_html_n
     const DTrustedSink *sink = D_SINK_OF("Element", "outerHTML", D_SINK_SET, D_EMPTY_NULL);
     DHtmlOptions options = {0};
     DString markup = {0};
-    if (!(node->xml_document ? d_trusted_string(dom, d_owner(dom, node), ctx, value, D_TRUSTED_HTML, sink, &markup)
-                             : d_trusted_markup(dom, d_owner(dom, node), ctx, sink, 1, &value, &options, &markup)))
-        return JS_EXCEPTION;
+    if (!d_trusted_fragment(dom, node, ctx, sink, value, &options, &markup)) return JS_EXCEPTION;
     /* The conversion ran the page's script, which may have moved or removed
      * the element: its parent and its owner are read now. The string stays
      * the converting binding's. */

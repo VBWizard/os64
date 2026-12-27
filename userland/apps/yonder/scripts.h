@@ -286,9 +286,10 @@ typedef struct {
     // The policies the document was born with and its response's status
     // (os64_dom_options_t.policies and response_status): a root's are its
     // response's, a frame's member takes its document's
-    // (yonder_frame_document_t). Borrowed for the call: the host holds the
-    // list for the binding it makes later.
+    // (yonder_frame_document_t), `policies_asked` with them. Borrowed for
+    // the call: the host holds the list for the binding it makes later.
     struct way_csp_list *policies;
+    bool policies_asked;
     uint16_t response_status;
     // A root's own opaque origin when `sandbox` refuses it one: the host
     // token its page minted with the word (dom/frames.h,
@@ -514,8 +515,11 @@ typedef struct {
     // kept window's arrival carries; 0 for none.
     uint32_t sandbox;
     // The policies it was born with, borrowed (the member holds its own),
-    // and its response's status, 0 for a document no response made.
+    // and its response's status, 0 for a document no response made; and
+    // whether the window it shows in showed one before, made no binding
+    // of, whose policies required (os64_dom_options_t.policies_asked).
     struct way_csp_list *policies;
+    bool policies_asked;
     uint16_t response_status;
     // Its navigation timing as far as it has gone, copied at admission and
     // at a renew: its origin is when the navigation that made it began, so

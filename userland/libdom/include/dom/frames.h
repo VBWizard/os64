@@ -397,6 +397,20 @@ bool os64_dom_births(os64_dom_t *, os64_js_outcome_t *outcome);
  * thread, any engine state, allocation-free. */
 uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *element);
 
+/* A FRAME'S POLICIES (TRUSTED_TYPES.md § 5.3). HTML gives an iframe's born
+ * about:blank the policies its document has as it is inserted, and the
+ * local document its address asks for the ones it has at the ask, both
+ * inside the script's call; the host meets the frame later, when a `<meta>`
+ * may have added more. libdom remembers, by whatever door the iframe or its
+ * address arrived. This hands the host those policies in `*policies`, a
+ * hold it releases (NULL for none): with `born` the insertion's, else the
+ * last ask's. False, `*policies` NULL, when they are the ones the document
+ * has now (os64_dom_policies), which is also the answer when there was no
+ * memory to remember. Each is handed out once. Owner thread, any engine
+ * state, allocation-free. */
+bool os64_dom_frame_policies_take(os64_dom_t *holder, const os64_html_node_t *element, bool born,
+                                  struct way_csp_list **policies);
+
 /* A FRAME'S BLOB ADDRESS (BLOB_URLS.md § 1.3, IFRAME.md § data: and blob:
  * frames). HTML takes the entry a blob: src names where the iframe is
  * connected with it or given it while connected, inside the script's call,

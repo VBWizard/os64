@@ -373,9 +373,13 @@ way_csp_list_t *os64_dom_head_policies(const os64_html_document_t *document, way
  * list, which any list handed out before stays apart from. */
 static void metas_heard(os64_dom_t *dom, const os64_html_node_t *under)
 {
-    way_csp_list_t *held = dom->policies;
+    way_csp_list_t *held = dom->policies, *was = way_csp_hold(held);
     dom->policies = NULL;
     d_policies_take(dom, metas_under(under, held));
+    /* A list somebody else holds is never added to in place, so a new
+     * pointer is a new policy. */
+    if (dom->policies != was) d_frame_policies_note(dom, was);
+    way_csp_release(was);
 }
 
 void d_metas_first(os64_dom_t *dom)

@@ -302,9 +302,9 @@ static JSValue insert_adjacent(os64_dom_t *dom, JSContext *ctx, const os64_html_
         if (element != NULL) result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, element, NULL, false);
     } else if (magic == D_ADJACENT_HTML
                    /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 3). */
-                   ? d_trusted_markup(dom, d_owner(dom, self), ctx,
-                                      D_SINK_OF("Element", "insertAdjacentHTML", D_SINK_CALL, D_EMPTY_NONE), 1,
-                                      argv + 1, &options, &text)
+                   ? d_trusted_fragment(dom, self, ctx,
+                                        D_SINK_OF("Element", "insertAdjacentHTML", D_SINK_CALL, D_EMPTY_NONE),
+                                        argv[1], &options, &text)
                    : d_string(dom, ctx, argv[1], &text)) {
         result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, NULL, &text, options.run);
     }

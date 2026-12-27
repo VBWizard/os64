@@ -1,0 +1,194 @@
+req|window|member|innerHTML in an HTML document (string)|result|ok undefined undefined
+req|window|member|innerHTML in an HTML document (string)|calls|options
+req|window|member|innerHTML in an HTML document (trusted)|result|ok undefined undefined
+req|window|member|innerHTML in an HTML document (trusted)|calls|options
+req|window|member|innerHTML in a made HTML document (string)|result|ok undefined undefined
+req|window|member|innerHTML in a made HTML document (string)|calls|options
+req|window|member|innerHTML in a made HTML document (trusted)|result|ok undefined undefined
+req|window|member|innerHTML in a made HTML document (trusted)|calls|options
+req|window|member|innerHTML in an XML document (string)|result|ok undefined undefined
+req|window|member|innerHTML in an XML document (string)|calls|html <a/>
+req|window|member|innerHTML in an XML document (trusted)|result|ok undefined undefined
+req|window|member|innerHTML in an SVG document (string)|result|ok undefined undefined
+req|window|member|innerHTML in an SVG document (string)|calls|html <a/>
+req|window|member|innerHTML in an SVG document (trusted)|result|ok undefined undefined
+req|window|member|innerHTML in an XHTML document (string)|result|ok undefined undefined
+req|window|member|innerHTML in an XHTML document (string)|calls|html <a/>
+req|window|member|innerHTML in an XHTML document (trusted)|result|ok undefined undefined
+req|window|member|innerHTML in new Document() (string)|result|ok undefined undefined
+req|window|member|innerHTML in new Document() (string)|calls|html <a/>
+req|window|member|innerHTML in new Document() (trusted)|result|ok undefined undefined
+req|window|member|innerHTML in an XML element adopted into HTML (string)|result|ok undefined undefined
+req|window|member|innerHTML in an XML element adopted into HTML (string)|calls|options
+req|window|member|innerHTML in an XML element adopted into HTML (trusted)|result|ok undefined undefined
+req|window|member|innerHTML in an XML element adopted into HTML (trusted)|calls|options
+req|window|member|innerHTML in an HTML element adopted into XML (string)|result|ok undefined undefined
+req|window|member|innerHTML in an HTML element adopted into XML (string)|calls|html <a/>
+req|window|member|innerHTML in an HTML element adopted into XML (trusted)|result|ok undefined undefined
+req|window|member|outerHTML in an HTML document (string)|result|ok undefined undefined
+req|window|member|outerHTML in an HTML document (string)|calls|options
+req|window|member|outerHTML in an HTML document (trusted)|result|ok undefined undefined
+req|window|member|outerHTML in an HTML document (trusted)|calls|options
+req|window|member|outerHTML in a made HTML document (string)|result|ok undefined undefined
+req|window|member|outerHTML in a made HTML document (string)|calls|options
+req|window|member|outerHTML in a made HTML document (trusted)|result|ok undefined undefined
+req|window|member|outerHTML in a made HTML document (trusted)|calls|options
+req|window|member|outerHTML in an XML document (string)|result|ok undefined undefined
+req|window|member|outerHTML in an XML document (string)|calls|html <a/>
+req|window|member|outerHTML in an XML document (trusted)|result|ok undefined undefined
+req|window|member|outerHTML in an SVG document (string)|result|ok undefined undefined
+req|window|member|outerHTML in an SVG document (string)|calls|html <a/>
+req|window|member|outerHTML in an SVG document (trusted)|result|ok undefined undefined
+req|window|member|outerHTML in an XHTML document (string)|result|ok undefined undefined
+req|window|member|outerHTML in an XHTML document (string)|calls|html <a/>
+req|window|member|outerHTML in an XHTML document (trusted)|result|ok undefined undefined
+req|window|member|outerHTML in new Document() (string)|result|ok undefined undefined
+req|window|member|outerHTML in new Document() (string)|calls|html <a/>
+req|window|member|outerHTML in new Document() (trusted)|result|ok undefined undefined
+req|window|member|outerHTML in an XML element adopted into HTML (string)|result|ok undefined undefined
+req|window|member|outerHTML in an XML element adopted into HTML (string)|calls|options
+req|window|member|outerHTML in an XML element adopted into HTML (trusted)|result|ok undefined undefined
+req|window|member|outerHTML in an XML element adopted into HTML (trusted)|calls|options
+req|window|member|outerHTML in an HTML element adopted into XML (string)|result|ok undefined undefined
+req|window|member|outerHTML in an HTML element adopted into XML (string)|calls|html <a/>
+req|window|member|outerHTML in an HTML element adopted into XML (trusted)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an HTML document (string)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an HTML document (string)|calls|options
+req|window|member|insertAdjacentHTML in an HTML document (trusted)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an HTML document (trusted)|calls|options
+req|window|member|insertAdjacentHTML in a made HTML document (string)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in a made HTML document (string)|calls|options
+req|window|member|insertAdjacentHTML in a made HTML document (trusted)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in a made HTML document (trusted)|calls|options
+req|window|member|insertAdjacentHTML in an XML document (string)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an XML document (string)|calls|html <a/>
+req|window|member|insertAdjacentHTML in an XML document (trusted)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an SVG document (string)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an SVG document (string)|calls|html <a/>
+req|window|member|insertAdjacentHTML in an SVG document (trusted)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an XHTML document (string)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an XHTML document (string)|calls|html <a/>
+req|window|member|insertAdjacentHTML in an XHTML document (trusted)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in new Document() (string)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in new Document() (string)|calls|html <a/>
+req|window|member|insertAdjacentHTML in new Document() (trusted)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an XML element adopted into HTML (string)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an XML element adopted into HTML (string)|calls|options
+req|window|member|insertAdjacentHTML in an XML element adopted into HTML (trusted)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an XML element adopted into HTML (trusted)|calls|options
+req|window|member|insertAdjacentHTML in an HTML element adopted into XML (string)|result|ok undefined undefined
+req|window|member|insertAdjacentHTML in an HTML element adopted into XML (string)|calls|html <a/>
+req|window|member|insertAdjacentHTML in an HTML element adopted into XML (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an HTML document (string)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an HTML document (string)|calls|options
+req|window|member|setHTMLUnsafe in an HTML document (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an HTML document (trusted)|calls|options
+req|window|member|setHTMLUnsafe in a made HTML document (string)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in a made HTML document (string)|calls|options
+req|window|member|setHTMLUnsafe in a made HTML document (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in a made HTML document (trusted)|calls|options
+req|window|member|setHTMLUnsafe in an XML document (string)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an XML document (string)|calls|options
+req|window|member|setHTMLUnsafe in an XML document (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an XML document (trusted)|calls|options
+req|window|member|setHTMLUnsafe in an SVG document (string)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an SVG document (string)|calls|options
+req|window|member|setHTMLUnsafe in an SVG document (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an SVG document (trusted)|calls|options
+req|window|member|setHTMLUnsafe in an XHTML document (string)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an XHTML document (string)|calls|options
+req|window|member|setHTMLUnsafe in an XHTML document (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an XHTML document (trusted)|calls|options
+req|window|member|setHTMLUnsafe in new Document() (string)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in new Document() (string)|calls|options
+req|window|member|setHTMLUnsafe in new Document() (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in new Document() (trusted)|calls|options
+req|window|member|setHTMLUnsafe in an XML element adopted into HTML (string)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an XML element adopted into HTML (string)|calls|options
+req|window|member|setHTMLUnsafe in an XML element adopted into HTML (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an XML element adopted into HTML (trusted)|calls|options
+req|window|member|setHTMLUnsafe in an HTML element adopted into XML (string)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an HTML element adopted into XML (string)|calls|options
+req|window|member|setHTMLUnsafe in an HTML element adopted into XML (trusted)|result|ok undefined undefined
+req|window|member|setHTMLUnsafe in an HTML element adopted into XML (trusted)|calls|options
+req|window|member|createContextualFragment in an HTML document (string)|result|ok undefined undefined
+req|window|member|createContextualFragment in an HTML document (string)|calls|options
+req|window|member|createContextualFragment in an HTML document (trusted)|result|ok undefined undefined
+req|window|member|createContextualFragment in an HTML document (trusted)|calls|options
+req|window|member|createContextualFragment in a made HTML document (string)|result|ok undefined undefined
+req|window|member|createContextualFragment in a made HTML document (string)|calls|options
+req|window|member|createContextualFragment in a made HTML document (trusted)|result|ok undefined undefined
+req|window|member|createContextualFragment in a made HTML document (trusted)|calls|options
+req|window|member|createContextualFragment in an XML document (string)|result|ok undefined undefined
+req|window|member|createContextualFragment in an XML document (string)|calls|html <a/>
+req|window|member|createContextualFragment in an XML document (trusted)|result|ok undefined undefined
+req|window|member|createContextualFragment in an SVG document (string)|result|ok undefined undefined
+req|window|member|createContextualFragment in an SVG document (string)|calls|html <a/>
+req|window|member|createContextualFragment in an SVG document (trusted)|result|ok undefined undefined
+req|window|member|createContextualFragment in an XHTML document (string)|result|ok undefined undefined
+req|window|member|createContextualFragment in an XHTML document (string)|calls|html <a/>
+req|window|member|createContextualFragment in an XHTML document (trusted)|result|ok undefined undefined
+req|window|member|createContextualFragment in new Document() (string)|result|ok undefined undefined
+req|window|member|createContextualFragment in new Document() (string)|calls|html <a/>
+req|window|member|createContextualFragment in new Document() (trusted)|result|ok undefined undefined
+req|window|member|createContextualFragment in an XML element adopted into HTML (string)|result|ok undefined undefined
+req|window|member|createContextualFragment in an XML element adopted into HTML (string)|calls|options
+req|window|member|createContextualFragment in an XML element adopted into HTML (trusted)|result|ok undefined undefined
+req|window|member|createContextualFragment in an XML element adopted into HTML (trusted)|calls|options
+req|window|member|createContextualFragment in an HTML element adopted into XML (string)|result|ok undefined undefined
+req|window|member|createContextualFragment in an HTML element adopted into XML (string)|calls|html <a/>
+req|window|member|createContextualFragment in an HTML element adopted into XML (trusted)|result|ok undefined undefined
+req|window|member|a shadow root's innerHTML in an HTML document (string)|result|ok undefined undefined
+req|window|member|a shadow root's innerHTML in an HTML document (string)|calls|options
+req|window|member|a shadow root's innerHTML in an HTML document (trusted)|result|ok undefined undefined
+req|window|member|a shadow root's innerHTML in an HTML document (trusted)|calls|options
+req|window|member|a shadow root's innerHTML in a made HTML document (string)|result|ok undefined undefined
+req|window|member|a shadow root's innerHTML in a made HTML document (string)|calls|options
+req|window|member|a shadow root's innerHTML in a made HTML document (trusted)|result|ok undefined undefined
+req|window|member|a shadow root's innerHTML in a made HTML document (trusted)|calls|options
+req|window|member|a shadow root's innerHTML in an XHTML document (string)|result|ok undefined undefined
+req|window|member|a shadow root's innerHTML in an XHTML document (string)|calls|html <a/>
+req|window|member|a shadow root's innerHTML in an XHTML document (trusted)|result|ok undefined undefined
+req|window|member|a shadow root's innerHTML in an HTML element adopted into XML (string)|result|ok undefined undefined
+req|window|member|a shadow root's innerHTML in an HTML element adopted into XML (string)|calls|html <a/>
+req|window|member|a shadow root's innerHTML in an HTML element adopted into XML (trusted)|result|ok undefined undefined
+req|window|during|a script moved into a frame with no policy|result|ok string connected true
+req|window|during|a script moved into a frame with no policy|calls|script ; ran in the frame free ; ran in the frame free
+req|window|during|a script moved into a frame with no policy, refused|result|ok string connected true
+req|window|during|a script moved into a frame with no policy, refused|calls|script ; ran in the frame free
+req|window|during|a script moved into a frame with no policy, refused|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document
+req|window|during|a script moved into a frame with a policy and a default|result|ok string connected true
+req|window|during|a script moved into a frame with a policy and a default|calls|script ; the frame asked for HTMLScriptElement text ; ran in the frame own ; ran in the frame own
+req|window|during|a script moved into a frame with a policy and a default, refused|result|ok string connected true
+req|window|during|a script moved into a frame with a policy and a default, refused|calls|script ; the frame asked for HTMLScriptElement text ; ran in the frame own
+req|window|during|a script moved into a frame with a policy and a default, refused|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document
+req|window|during|a script moved into a frame that may not run scripts|result|ok string connected true
+req|window|during|a script moved into a frame that may not run scripts|calls|script
+req|window|during|a script moved into a frame that may not run scripts, refused|result|ok string connected true
+req|window|during|a script moved into a frame that may not run scripts, refused|calls|script
+req|window|during|a script moved into a frame that may not run scripts, refused|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document
+req|window|during|a script moved into a frame that may not run scripts, then back|result|ok string connected true
+req|window|during|a script moved into a frame that may not run scripts, then back|calls|script ; back
+req|window|during|a script moved into a frame that may not run scripts, then back, refused|result|ok string connected true
+req|window|during|a script moved into a frame that may not run scripts, then back, refused|calls|script ; back
+req|window|during|a script moved into a frame that may not run scripts, then back, refused|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document
+req|window|during|a script moved into a document with no window|result|ok string connected true
+req|window|during|a script moved into a document with no window|calls|script ; script
+req|window|during|a script moved into a document with no window, refused|result|ok string connected true
+req|window|during|a script moved into a document with no window, refused|calls|script ; script
+req|window|during|a script moved into a document with no window, refused|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document ; task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document
+req|window|during|a script moved into a document with no window, then back|result|ok string connected true
+req|window|during|a script moved into a document with no window, then back|calls|script ; script ; back
+req|window|during|a script moved into a document with no window, then back, refused|result|ok string connected true
+req|window|during|a script moved into a document with no window, then back, refused|calls|script ; script ; back ; script ; ran in the page
+req|window|during|a script moved into a document with no window, then back, refused|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document ; task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document
+req|window|during|a script adopted by a frame and left out|result|ok string connected false
+req|window|during|a script adopted by a frame and left out|calls|script
+req|window|during|a script adopted by a frame and left out, refused|result|ok string connected false
+req|window|during|a script adopted by a frame and left out, refused|calls|script
+req|window|during|a script adopted by a frame and left out, refused|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document
+req|window|during|a script adopted by a frame and left out, then back|result|ok string connected true
+req|window|during|a script adopted by a frame and left out, then back|calls|script ; back ; script ; ran in the page
+req|window|during|a script adopted by a frame and left out, then back, refused|result|ok string connected true
+req|window|during|a script adopted by a frame and left out, then back, refused|calls|script ; back ; script ; ran in the page
+req|window|during|a script adopted by a frame and left out, then back, refused|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\ptop.TTS.log('ran in '+(self===top?'the p target=#document

@@ -108,6 +108,10 @@
     var cases = H.map(function (c) { return ['header', c[0], headerSrc(c)]; })
         .concat(ME.map(function (c) { return ['meta', c[0], null, c[1]]; }))
         .concat(RE.map(function (c) { return ['report', c[0], 'tt_hand_policies_f.html?' + c[1]]; }));
+    // ?which=header, meta or report: those cases alone, for a browser that
+    // gives one page fewer windows than all of them make.
+    var which = new URLSearchParams(location.search).get('which');
+    if (which) cases = cases.filter(function (c) { return c[0] === which; });
     function next() {
         if (!cases.length) {
             setTimeout(function () { fetch('/report?c=' + mode, {method: 'POST', body: rows.join('\n') + '\nDONE\n'}); }, 8000);

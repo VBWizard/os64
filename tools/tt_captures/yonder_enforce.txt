@@ -1,0 +1,941 @@
+# Where yonder's rows are not Chrome 159's, row by row: read by
+# tools/test_yonder_tt_enforce.py. A `=` line gives the beginning of the
+# DEBTS.md row that books what follows it, which has to stand there, open. Then
+# a row by its page, mode and first five fields, and under it the value yonder
+# gives, `-` for no row at all. A row that is not seen as written fails.
+
+= **A DOM error's message lacks the words
+enforce/none none|window|attr|invalid name with a sink-less value|result
+  throws InvalidCharacterError: Invalid attribute name
+enforce/none none|window|value|innerHTML = Symbol|result
+  throws TypeError: cannot convert symbol to string
+enforce/none none|window|value|insertAdjacentHTML bad position|result
+  throws SyntaxError: The position is not beforebegin, afterbegin, beforeend or afterend
+enforce/none none|window|value|insertAdjacentHTML beforebegin, no parent|result
+  throws NoModificationAllowedError: The element has no parent element to insert beside
+enforce/none none|window|value|insertAdjacentHTML no second argument|result
+  throws TypeError: insertAdjacent takes a position and what to insert
+enforce/none none|window|value|parseFromString bad type|result
+  throws TypeError: Not a DOMParserSupportedType
+enforce/none none|window|compile|eval(a syntax error)|result
+  throws SyntaxError: unexpected token in expression: ''
+enforce/none none|window|compile|Function(a syntax error)|result
+  throws SyntaxError: unexpected token in expression: '}'
+enforce/none none|window|load|new Worker() of nothing|result
+  throws TypeError: Worker needs its script's URL
+enforce/none none|window|load|new Worker(unparseable string)|result
+  throws SyntaxError: The worker's script URL is not valid
+enforce/none none|window|sample|eval of 52 letters|result
+  throws ReferenceError: 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP' is not defined
+enforce/none none|window|attr|invalid name with a sink-less value (default)|result
+  throws InvalidCharacterError: Invalid attribute name
+enforce/none none|window|value|innerHTML = Symbol (default)|result
+  throws TypeError: cannot convert symbol to string
+enforce/none none|window|value|insertAdjacentHTML bad position (default)|result
+  throws SyntaxError: The position is not beforebegin, afterbegin, beforeend or afterend
+enforce/none none|window|value|insertAdjacentHTML beforebegin, no parent (default)|result
+  throws NoModificationAllowedError: The element has no parent element to insert beside
+enforce/none none|window|value|insertAdjacentHTML no second argument (default)|result
+  throws TypeError: insertAdjacent takes a position and what to insert
+enforce/none none|window|value|parseFromString bad type (default)|result
+  throws TypeError: Not a DOMParserSupportedType
+enforce/none none|window|compile|eval(a syntax error) (default)|result
+  throws SyntaxError: unexpected token in expression: ''
+enforce/none none|window|compile|Function(a syntax error) (default)|result
+  throws SyntaxError: unexpected token in expression: '}'
+enforce/none none|window|load|new Worker() of nothing (default)|result
+  throws TypeError: Worker needs its script's URL
+enforce/none none|window|load|new Worker(unparseable string) (default)|result
+  throws SyntaxError: The worker's script URL is not valid
+enforce/none none|window|sample|eval of 52 letters (default)|result
+  throws ReferenceError: 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP' is not defined
+enforce/req req|window|attr|invalid name with a sink-less value|result
+  throws InvalidCharacterError: Invalid attribute name
+enforce/req req|window|value|innerHTML = Symbol|result
+  throws TypeError: cannot convert symbol to string
+enforce/req req|window|value|insertAdjacentHTML no second argument|result
+  throws TypeError: insertAdjacent takes a position and what to insert
+enforce/req req|window|value|parseFromString bad type|result
+  throws TypeError: Not a DOMParserSupportedType
+enforce/req req|window|load|new Worker() of nothing|result
+  throws TypeError: Worker needs its script's URL
+enforce/req req|window|attr|invalid name with a sink-less value (default)|result
+  throws InvalidCharacterError: Invalid attribute name
+enforce/req req|window|value|innerHTML = Symbol (default)|result
+  throws TypeError: cannot convert symbol to string
+enforce/req req|window|value|insertAdjacentHTML bad position (default)|result
+  throws SyntaxError: The position is not beforebegin, afterbegin, beforeend or afterend
+enforce/req req|window|value|insertAdjacentHTML beforebegin, no parent (default)|result
+  throws NoModificationAllowedError: The element has no parent element to insert beside
+enforce/req req|window|value|insertAdjacentHTML no second argument (default)|result
+  throws TypeError: insertAdjacent takes a position and what to insert
+enforce/req req|window|value|parseFromString bad type (default)|result
+  throws TypeError: Not a DOMParserSupportedType
+enforce/req req|window|compile|eval(a syntax error) (default)|result
+  throws SyntaxError: unexpected token in expression: ''
+enforce/req req|window|compile|Function(a syntax error) (default)|result
+  throws SyntaxError: unexpected token in expression: '}'
+enforce/req req|window|load|new Worker() of nothing (default)|result
+  throws TypeError: Worker needs its script's URL
+enforce/req req|window|load|new Worker(unparseable string) (default)|result
+  throws SyntaxError: The worker's script URL is not valid
+enforce/req req|window|sample|eval of 52 letters (default)|result
+  throws ReferenceError: 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP' is not defined
+enforce/req_ro req_ro|window|attr|invalid name with a sink-less value|result
+  throws InvalidCharacterError: Invalid attribute name
+enforce/req_ro req_ro|window|value|innerHTML = Symbol|result
+  throws TypeError: cannot convert symbol to string
+enforce/req_ro req_ro|window|value|insertAdjacentHTML bad position|result
+  throws SyntaxError: The position is not beforebegin, afterbegin, beforeend or afterend
+enforce/req_ro req_ro|window|value|insertAdjacentHTML beforebegin, no parent|result
+  throws NoModificationAllowedError: The element has no parent element to insert beside
+enforce/req_ro req_ro|window|value|insertAdjacentHTML no second argument|result
+  throws TypeError: insertAdjacent takes a position and what to insert
+enforce/req_ro req_ro|window|value|parseFromString bad type|result
+  throws TypeError: Not a DOMParserSupportedType
+enforce/req_ro req_ro|window|compile|eval(a syntax error)|result
+  throws SyntaxError: unexpected token in expression: ''
+enforce/req_ro req_ro|window|compile|Function(a syntax error)|result
+  throws SyntaxError: unexpected token in expression: '}'
+enforce/req_ro req_ro|window|load|new Worker() of nothing|result
+  throws TypeError: Worker needs its script's URL
+enforce/req_ro req_ro|window|load|new Worker(unparseable string)|result
+  throws SyntaxError: The worker's script URL is not valid
+enforce/req_ro req_ro|window|sample|eval of 52 letters|result
+  throws ReferenceError: 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP' is not defined
+enforce/req_ro req_ro|window|attr|invalid name with a sink-less value (default)|result
+  throws InvalidCharacterError: Invalid attribute name
+enforce/req_ro req_ro|window|value|innerHTML = Symbol (default)|result
+  throws TypeError: cannot convert symbol to string
+enforce/req_ro req_ro|window|value|insertAdjacentHTML bad position (default)|result
+  throws SyntaxError: The position is not beforebegin, afterbegin, beforeend or afterend
+enforce/req_ro req_ro|window|value|insertAdjacentHTML beforebegin, no parent (default)|result
+  throws NoModificationAllowedError: The element has no parent element to insert beside
+enforce/req_ro req_ro|window|value|insertAdjacentHTML no second argument (default)|result
+  throws TypeError: insertAdjacent takes a position and what to insert
+enforce/req_ro req_ro|window|value|parseFromString bad type (default)|result
+  throws TypeError: Not a DOMParserSupportedType
+enforce/req_ro req_ro|window|compile|eval(a syntax error) (default)|result
+  throws SyntaxError: unexpected token in expression: ''
+enforce/req_ro req_ro|window|compile|Function(a syntax error) (default)|result
+  throws SyntaxError: unexpected token in expression: '}'
+enforce/req_ro req_ro|window|load|new Worker() of nothing (default)|result
+  throws TypeError: Worker needs its script's URL
+enforce/req_ro req_ro|window|load|new Worker(unparseable string) (default)|result
+  throws SyntaxError: The worker's script URL is not valid
+enforce/req_ro req_ro|window|sample|eval of 52 letters (default)|result
+  throws ReferenceError: 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP' is not defined
+during/req req|window|during|insertAdjacentHTML beforebegin: the element removed|calls
+  later html(<p>x</p>) ; later answer: throws NoModificationAllowedError: The element has no parent element to insert beside
+during/req req|window|during|setAttributeNode: the Attr given to another element|calls
+  later script(1) ; later script(1) ; later answer: throws InUseAttributeError: That Attr belongs to another element
+during/req req|window|during|innerHTML: its own iframe removed, null answered|calls
+  later html(x) ; later answer: throws TypeError: This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute.
+during/req req|window|during|innerHTML: adopted, null answered|calls
+  later html(x) ; later answer: throws TypeError: This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px
+during/req req|window|during|innerHTML: adopted by a document with no policy, null answered|calls
+  later html(x) ; later answer: throws TypeError: This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px
+during/req req|window|during|createPolicy inside|calls
+  later html(x) ; later string inside ; later throws TypeError: Policy with name "default" already exists. ; later answer: string x!
+during/req req|window|during|a meta policy added inside, null answered|calls
+  later html(x) ; later answer: throws TypeError: This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px ; later heard Element innerHTML\px
+during/req req|window|during|a meta policy added inside, null answered, report-only document|calls
+  later html(x) ; later answer: throws TypeError: This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ; later heard Element innerHTML\px ; later heard Element innerHTML\px
+during/req req|window|kept|about:blank, then list|calls
+  later first: mark=set factory kept default=default ; later innerHTML q! ; later one Policy with name "one" already exists. ; later two made ; later second: mark=undefined factory new default=null ; later innerHTML q ; later one made ; later two made
+during/req req|window|kept|about:blank, then list_req|calls
+  later first: mark=set factory kept default=default ; later innerHTML q! ; later one Policy with name "one" already exists. ; later two made ; later second: mark=undefined factory new default=null ; later innerHTML TypeError ; later one made ; later two made
+realms/none none|worker|descriptor|getter called on {}|
+  throws TypeError: Expected a WorkerGlobalScope
+realms/none none|worker|descriptor|getter called on WorkerGlobalScope.prototype|
+  throws TypeError: Expected a WorkerGlobalScope
+realms/req req|worker|descriptor|getter called on {}|
+  throws TypeError: Expected a WorkerGlobalScope
+realms/req req|worker|descriptor|getter called on WorkerGlobalScope.prototype|
+  throws TypeError: Expected a WorkerGlobalScope
+
+= **In an XML document `innerHTML` and `outerHTML` parse HTML**
+enforce_opt/none none|window|nodefault|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|nodefault|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|html_only|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|html_only|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|options_only|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|options_only|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|both|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|both|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_empty|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_empty|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_scripts|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_scripts|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_null|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_null|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_undefined|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_undefined|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_throw|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_throw|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_number|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_number|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_trusted|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/none none|window|both_trusted|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|nodefault|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|html_only|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|html_only|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|options_only|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|both|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|both|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_empty|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_empty|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_scripts|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_scripts|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_null|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_null|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_undefined|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_undefined|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_throw|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_throw|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_number|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_number|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_trusted|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req req|window|both_trusted|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|nodefault|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|nodefault|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|html_only|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|html_only|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|options_only|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|options_only|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_empty|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_empty|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_scripts|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_scripts|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_null|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_null|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_undefined|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_undefined|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_throw|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_throw|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_number|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_number|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_trusted|innerHTML in an XML document (string)|result
+  ok string <a></a>
+enforce_opt/req_ro req_ro|window|both_trusted|innerHTML in an XML document (trusted)|result
+  ok string <a></a>
+
+= **`DOMParser` parses HTML only.**
+enforce/none none|window|value|parseFromString text/xml|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/none none|window|value|parseFromString application/xhtml+xml|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/none none|window|value|parseFromString text/xml (default)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/none none|window|value|parseFromString application/xhtml+xml (default)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/req req|window|value|parseFromString text/xml (default)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/req req|window|value|parseFromString application/xhtml+xml (default)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/req_ro req_ro|window|value|parseFromString text/xml|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/req_ro req_ro|window|value|parseFromString application/xhtml+xml|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/req_ro req_ro|window|value|parseFromString text/xml (default)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce/req_ro req_ro|window|value|parseFromString application/xhtml+xml (default)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|nodefault|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|nodefault|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|html_only|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|html_only|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|options_only|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|options_only|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_empty|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_empty|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_scripts|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_scripts|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_null|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_null|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_undefined|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_undefined|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_throw|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_throw|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_number|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_number|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_trusted|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/none none|window|both_trusted|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|nodefault|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|html_only|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|html_only|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|options_only|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_empty|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_empty|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_scripts|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_scripts|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_null|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_null|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_undefined|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_undefined|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_throw|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_throw|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_number|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_number|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_trusted|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req req|window|both_trusted|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|nodefault|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|nodefault|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|html_only|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|html_only|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|options_only|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|options_only|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_empty|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_empty|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_scripts|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_scripts|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_null|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_null|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_undefined|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_undefined|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_throw|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_throw|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_number|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_number|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_trusted|parseFromString text/xml (string)|result
+  throws NotSupportedError: DOMParser parses HTML only
+enforce_opt/req_ro req_ro|window|both_trusted|parseFromString text/xml (trusted)|result
+  throws NotSupportedError: DOMParser parses HTML only
+
+= **A top-level page's `javascript:` address runs only from a link**
+enforce/none none|window|jsurl|location.href, this window|ran
+  -
+enforce/none none|window|jsurl|location.assign|ran
+  -
+enforce/none none|window|jsurl|window.open(_self)|ran
+  -
+enforce/none none|window|jsurl|form.submit()|ran
+  -
+enforce/none none|window|jsurl|location.href, this window (default)|ran
+  -
+enforce/none none|window|jsurl|location.assign (default)|ran
+  -
+enforce/none none|window|jsurl|window.open(_self) (default)|ran
+  -
+enforce/none none|window|jsurl|form.submit() (default)|ran
+  -
+enforce/req req|window|jsurl|location.href, this window|events
+  -
+enforce/req req|window|jsurl|location.assign|events
+  -
+enforce/req req|window|jsurl|window.open(_self)|events
+  -
+enforce/req req|window|jsurl|form.submit()|events
+  -
+enforce/req req|window|jsurl|location.href, this window (default)|calls
+  -
+enforce/req req|window|jsurl|location.href, this window (default)|ran
+  -
+enforce/req req|window|jsurl|location.assign (default)|calls
+  -
+enforce/req req|window|jsurl|location.assign (default)|ran
+  -
+enforce/req req|window|jsurl|window.open(_self) (default)|calls
+  -
+enforce/req req|window|jsurl|window.open(_self) (default)|ran
+  -
+enforce/req req|window|jsurl|form.submit() (default)|calls
+  -
+enforce/req req|window|jsurl|form.submit() (default)|ran
+  -
+enforce/req_ro req_ro|window|jsurl|location.href, this window|events
+  -
+enforce/req_ro req_ro|window|jsurl|location.href, this window|ran
+  -
+enforce/req_ro req_ro|window|jsurl|location.assign|events
+  -
+enforce/req_ro req_ro|window|jsurl|location.assign|ran
+  -
+enforce/req_ro req_ro|window|jsurl|window.open(_self)|events
+  -
+enforce/req_ro req_ro|window|jsurl|window.open(_self)|ran
+  -
+enforce/req_ro req_ro|window|jsurl|form.submit()|events
+  -
+enforce/req_ro req_ro|window|jsurl|form.submit()|ran
+  -
+enforce/req_ro req_ro|window|jsurl|location.href, this window (default)|calls
+  -
+enforce/req_ro req_ro|window|jsurl|location.href, this window (default)|ran
+  -
+enforce/req_ro req_ro|window|jsurl|location.assign (default)|calls
+  -
+enforce/req_ro req_ro|window|jsurl|location.assign (default)|ran
+  -
+enforce/req_ro req_ro|window|jsurl|window.open(_self) (default)|calls
+  -
+enforce/req_ro req_ro|window|jsurl|window.open(_self) (default)|ran
+  -
+enforce/req_ro req_ro|window|jsurl|form.submit() (default)|calls
+  -
+enforce/req_ro req_ro|window|jsurl|form.submit() (default)|ran
+  -
+jsurl/none none|hand|jsurl|the page's own location, the frame none, the page's default answering same, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|the page's own location, the frame none, the page's default answering null, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|the page's own location, the frame none, the page's default answering same, the frame's null|
+  nothing
+jsurl/none none|hand|jsurl|the page's own location, the frame req, the page's default answering same, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|the page's own location, the frame req, the page's default answering null, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|the page's own location, the frame req, the page's default answering same, the frame's null|
+  nothing
+jsurl/req req|hand|jsurl|the page's own location, the frame none, the page's default answering same, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|the page's own location, the frame none, the page's default answering null, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|the page's own location, the frame none, the page's default answering same, the frame's null|
+  nothing
+jsurl/req req|hand|jsurl|the page's own location, the frame req, the page's default answering same, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|the page's own location, the frame req, the page's default answering null, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|the page's own location, the frame req, the page's default answering same, the frame's null|
+  nothing
+
+= **A link or a form whose `target` names a window
+enforce/none none|window|jsurl|held frame, a.click() with its name as target|ran
+  -
+enforce/none none|window|jsurl|held frame, a.click() with its name as target (default)|ran
+  -
+enforce/req req|window|jsurl|held frame, a.click() with its name as target|events
+  -
+enforce/req req|window|jsurl|held frame, a.click() with its name as target (default)|events
+  -
+enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target|events
+  -
+enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target|ran
+  -
+enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target (default)|events
+  -
+enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target (default)|ran
+  -
+jsurl/none none|hand|jsurl|a link of the page aimed at the frame, the frame none, the page's default answering same, the frame's same|
+  ran in the page
+jsurl/none none|hand|jsurl|a link of the page aimed at the frame, the frame none, the page's default answering null, the frame's same|
+  ran in the page
+jsurl/none none|hand|jsurl|a link of the page aimed at the frame, the frame none, the page's default answering same, the frame's null|
+  ran in the page
+jsurl/none none|hand|jsurl|a link of the page aimed at the frame, the frame req, the page's default answering same, the frame's same|
+  ran in the page
+jsurl/none none|hand|jsurl|a link of the page aimed at the frame, the frame req, the page's default answering null, the frame's same|
+  ran in the page
+jsurl/none none|hand|jsurl|a link of the page aimed at the frame, the frame req, the page's default answering same, the frame's null|
+  ran in the page
+jsurl/req req|hand|jsurl|a link of the page aimed at the frame, the frame none, the page's default answering same, the frame's same|
+  page's default asked "void (parent===self?self:parent).ran(where)" for Location href; ran in the page
+jsurl/req req|hand|jsurl|a link of the page aimed at the frame, the frame none, the page's default answering null, the frame's same|
+  page's default asked "void (parent===self?self:parent).ran(where)" for Location href; page heard require-trusted-types-for "Location href|void (parent===self?self:parent).ran(whe"
+jsurl/req req|hand|jsurl|a link of the page aimed at the frame, the frame none, the page's default answering same, the frame's null|
+  page's default asked "void (parent===self?self:parent).ran(where)" for Location href; ran in the page
+jsurl/req req|hand|jsurl|a link of the page aimed at the frame, the frame req, the page's default answering same, the frame's same|
+  page's default asked "void (parent===self?self:parent).ran(where)" for Location href; ran in the page
+jsurl/req req|hand|jsurl|a link of the page aimed at the frame, the frame req, the page's default answering null, the frame's same|
+  page's default asked "void (parent===self?self:parent).ran(where)" for Location href; page heard require-trusted-types-for "Location href|void (parent===self?self:parent).ran(whe"
+jsurl/req req|hand|jsurl|a link of the page aimed at the frame, the frame req, the page's default answering same, the frame's null|
+  page's default asked "void (parent===self?self:parent).ran(where)" for Location href; ran in the page
+
+= **A link, a form's sender or a stand-in clicked in a frame does nothing**
+jsurl/none none|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame, the frame none, the page's default answering null, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's null|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame, the frame req, the page's default answering same, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame, the frame req, the page's default answering null, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame, the frame req, the page's default answering same, the frame's null|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering same, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering null, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering same, the frame's null|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering null, the frame's same|
+  nothing
+jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's null|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame, the frame none, the page's default answering null, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's null|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame, the frame req, the page's default answering same, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame, the frame req, the page's default answering null, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame, the frame req, the page's default answering same, the frame's null|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering same, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering null, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering same, the frame's null|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering null, the frame's same|
+  nothing
+jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's null|
+  nothing
+
+= **A link clicked by script and removed in the same task
+enforce/none none|window|jsurl|a.click(), this window|ran
+  -
+enforce/none none|window|jsurl|percent-encoded|ran
+  -
+enforce/none none|window|jsurl|a.click(), this window (default)|ran
+  -
+enforce/none none|window|jsurl|percent-encoded (default)|ran
+  -
+enforce/none none|window|jsurl|answer throw: a.click()|ran
+  -
+enforce/none none|window|jsurl|answer null: a.click()|ran
+  -
+enforce/none none|window|jsurl|answer change: a.click()|ran
+  -
+enforce/none none|window|jsurl|answer same: a.click()|ran
+  -
+enforce/req req|window|jsurl|a.click(), this window|events
+  -
+enforce/req req|window|jsurl|percent-encoded|events
+  -
+enforce/req req|window|jsurl|a.click(), this window (default)|calls
+  -
+enforce/req req|window|jsurl|a.click(), this window (default)|ran
+  -
+enforce/req req|window|jsurl|percent-encoded (default)|calls
+  -
+enforce/req req|window|jsurl|percent-encoded (default)|ran
+  -
+enforce/req req|window|jsurl|answer throw: a.click()|calls
+  -
+enforce/req req|window|jsurl|answer null: a.click()|calls
+  -
+enforce/req req|window|jsurl|answer null: a.click()|events
+  -
+enforce/req req|window|jsurl|answer change: a.click()|calls
+  -
+enforce/req req|window|jsurl|answer change: a.click()|ran
+  -
+enforce/req req|window|jsurl|answer same: a.click()|calls
+  -
+enforce/req req|window|jsurl|answer same: a.click()|ran
+  -
+enforce/req_ro req_ro|window|jsurl|a.click(), this window|events
+  -
+enforce/req_ro req_ro|window|jsurl|a.click(), this window|ran
+  -
+enforce/req_ro req_ro|window|jsurl|percent-encoded|events
+  -
+enforce/req_ro req_ro|window|jsurl|percent-encoded|ran
+  -
+enforce/req_ro req_ro|window|jsurl|a.click(), this window (default)|calls
+  -
+enforce/req_ro req_ro|window|jsurl|a.click(), this window (default)|ran
+  -
+enforce/req_ro req_ro|window|jsurl|percent-encoded (default)|calls
+  -
+enforce/req_ro req_ro|window|jsurl|percent-encoded (default)|ran
+  -
+enforce/req_ro req_ro|window|jsurl|answer throw: a.click()|calls
+  -
+enforce/req_ro req_ro|window|jsurl|answer null: a.click()|calls
+  -
+enforce/req_ro req_ro|window|jsurl|answer null: a.click()|events
+  -
+enforce/req_ro req_ro|window|jsurl|answer null: a.click()|ran
+  -
+enforce/req_ro req_ro|window|jsurl|answer change: a.click()|calls
+  -
+enforce/req_ro req_ro|window|jsurl|answer change: a.click()|ran
+  -
+enforce/req_ro req_ro|window|jsurl|answer same: a.click()|calls
+  -
+enforce/req_ro req_ro|window|jsurl|answer same: a.click()|ran
+  -
+
+= **A module script taken out of the document before it runs
+enforce/none none|window|load|type module, a text node|ran
+  -
+enforce/none none|window|load|type module, text = trusted|ran
+  -
+enforce/none none|window|load|type module, a text node (default)|ran
+  -
+enforce/none none|window|load|type module, text = trusted (default)|ran
+  -
+enforce/req req|window|load|type module, text = trusted|ran
+  -
+enforce/req req|window|load|type module, a text node (default)|ran
+  -
+enforce/req req|window|load|type module, text = trusted (default)|ran
+  -
+enforce/req_ro req_ro|window|load|type module, a text node|ran
+  -
+enforce/req_ro req_ro|window|load|type module, text = trusted|ran
+  -
+enforce/req_ro req_ro|window|load|type module, a text node (default)|ran
+  -
+enforce/req_ro req_ro|window|load|type module, text = trusted (default)|ran
+  -
+
+= **An SVG `script` never runs**
+enforce/none none|window|attr|svg script href.baseVal|result
+  ok string no href
+enforce/none none|window|slot|svg script, a text node|ran
+  -
+enforce/none none|window|slot|svg script, textContent = string|ran
+  -
+enforce/none none|window|slot|svg script, textContent = trusted|ran
+  -
+enforce/none none|window|load|svg script href attribute, set before connecting|ran
+  -
+enforce/none none|window|attr|svg script href.baseVal (default)|result
+  ok string no href
+enforce/none none|window|slot|svg script, a text node (default)|ran
+  -
+enforce/none none|window|slot|svg script, textContent = string (default)|ran
+  -
+enforce/none none|window|slot|svg script, textContent = trusted (default)|ran
+  -
+enforce/none none|window|load|svg script href attribute, set before connecting (default)|ran
+  -
+enforce/req req|window|attr|svg script href.baseVal|result
+  ok string no href
+enforce/req req|window|attr|svg script href.baseVal|events
+  -
+enforce/req req|window|slot|svg script, a text node|events
+  -
+enforce/req req|window|slot|svg script, textContent = string|events
+  -
+enforce/req req|window|slot|svg script, textContent = trusted|events
+  -
+enforce/req req|window|load|svg script href attribute, set before connecting|ran
+  -
+enforce/req req|window|attr|svg script href.baseVal (default)|result
+  ok string no href
+enforce/req req|window|attr|svg script href.baseVal (default)|calls
+  -
+enforce/req req|window|slot|svg script, a text node (default)|calls
+  -
+enforce/req req|window|slot|svg script, a text node (default)|ran
+  -
+enforce/req req|window|slot|svg script, textContent = string (default)|calls
+  -
+enforce/req req|window|slot|svg script, textContent = string (default)|ran
+  -
+enforce/req req|window|slot|svg script, textContent = trusted (default)|calls
+  -
+enforce/req req|window|slot|svg script, textContent = trusted (default)|ran
+  -
+enforce/req req|window|load|svg script href attribute, set before connecting (default)|ran
+  -
+enforce/req_ro req_ro|window|attr|svg script href.baseVal|result
+  ok string no href
+enforce/req_ro req_ro|window|attr|svg script href.baseVal|events
+  -
+enforce/req_ro req_ro|window|slot|svg script, a text node|events
+  -
+enforce/req_ro req_ro|window|slot|svg script, a text node|ran
+  -
+enforce/req_ro req_ro|window|slot|svg script, textContent = string|events
+  -
+enforce/req_ro req_ro|window|slot|svg script, textContent = string|ran
+  -
+enforce/req_ro req_ro|window|slot|svg script, textContent = trusted|events
+  -
+enforce/req_ro req_ro|window|slot|svg script, textContent = trusted|ran
+  -
+enforce/req_ro req_ro|window|load|svg script href attribute, set before connecting|ran
+  -
+enforce/req_ro req_ro|window|attr|svg script href.baseVal (default)|result
+  ok string no href
+enforce/req_ro req_ro|window|attr|svg script href.baseVal (default)|calls
+  -
+enforce/req_ro req_ro|window|slot|svg script, a text node (default)|calls
+  -
+enforce/req_ro req_ro|window|slot|svg script, a text node (default)|ran
+  -
+enforce/req_ro req_ro|window|slot|svg script, textContent = string (default)|calls
+  -
+enforce/req_ro req_ro|window|slot|svg script, textContent = string (default)|ran
+  -
+enforce/req_ro req_ro|window|slot|svg script, textContent = trusted (default)|calls
+  -
+enforce/req_ro req_ro|window|slot|svg script, textContent = trusted (default)|ran
+  -
+enforce/req_ro req_ro|window|load|svg script href attribute, set before connecting (default)|ran
+  -
+
+= **`HTMLObjectElement` has none of its form-associated members
+enforce/none none|window|attr|object.codeBase|result
+  ok null
+enforce/none none|window|attr|object.codeBase (default)|result
+  ok null
+enforce/req req|window|attr|object.codeBase|result
+  ok null
+enforce/req req|window|attr|object.codeBase|events
+  -
+enforce/req req|window|attr|object.codeBase (default)|result
+  ok null
+enforce/req req|window|attr|object.codeBase (default)|calls
+  -
+enforce/req_ro req_ro|window|attr|object.codeBase|result
+  ok null
+enforce/req_ro req_ro|window|attr|object.codeBase|events
+  -
+enforce/req_ro req_ro|window|attr|object.codeBase (default)|result
+  ok null
+enforce/req_ro req_ro|window|attr|object.codeBase (default)|calls
+  -
+
+= **There is no SharedWorker and no service worker**
+enforce/none none|window|load|new SharedWorker(string)|result
+  throws ReferenceError: 'SharedWorker' is not defined
+enforce/none none|window|load|serviceWorker.register(string)|result
+  throws TypeError: cannot read property 'register' of undefined
+enforce/none none|window|load|serviceWorker.register(string)|ran
+  -
+enforce/none none|window|load|new SharedWorker(string) (default)|result
+  throws ReferenceError: 'SharedWorker' is not defined
+enforce/none none|window|load|serviceWorker.register(string) (default)|result
+  throws TypeError: cannot read property 'register' of undefined
+enforce/req req|window|load|new SharedWorker(string)|result
+  throws ReferenceError: 'SharedWorker' is not defined
+enforce/req req|window|load|new SharedWorker(string)|events
+  -
+enforce/req req|window|load|serviceWorker.register(string)|result
+  throws TypeError: cannot read property 'register' of undefined
+enforce/req req|window|load|serviceWorker.register(string)|events
+  -
+enforce/req req|window|load|serviceWorker.register(string)|ran
+  -
+enforce/req req|window|load|new SharedWorker(string) (default)|result
+  throws ReferenceError: 'SharedWorker' is not defined
+enforce/req req|window|load|new SharedWorker(string) (default)|calls
+  -
+enforce/req req|window|load|serviceWorker.register(string) (default)|result
+  throws TypeError: cannot read property 'register' of undefined
+enforce/req req|window|load|serviceWorker.register(string) (default)|calls
+  -
+enforce/req req|window|load|serviceWorker.register(string) (default)|ran
+  -
+enforce/req_ro req_ro|window|load|new SharedWorker(string)|result
+  throws ReferenceError: 'SharedWorker' is not defined
+enforce/req_ro req_ro|window|load|new SharedWorker(string)|events
+  -
+enforce/req_ro req_ro|window|load|serviceWorker.register(string)|result
+  throws TypeError: cannot read property 'register' of undefined
+enforce/req_ro req_ro|window|load|serviceWorker.register(string)|events
+  -
+enforce/req_ro req_ro|window|load|serviceWorker.register(string)|ran
+  -
+enforce/req_ro req_ro|window|load|new SharedWorker(string) (default)|result
+  throws ReferenceError: 'SharedWorker' is not defined
+enforce/req_ro req_ro|window|load|new SharedWorker(string) (default)|calls
+  -
+enforce/req_ro req_ro|window|load|serviceWorker.register(string) (default)|result
+  throws TypeError: cannot read property 'register' of undefined
+enforce/req_ro req_ro|window|load|serviceWorker.register(string) (default)|calls
+  -
+
+= **A dedicated worker has no module
+enforce/none none|worker|load|new Worker(string)|result
+  throws NotSupportedError: A worker cannot start a worker
+enforce/none none|worker|load|new Worker(string) (default)|result
+  throws NotSupportedError: A worker cannot start a worker
+enforce/req req|worker|load|new Worker(string) (default)|result
+  throws NotSupportedError: A worker cannot start a worker
+enforce/req_ro req_ro|worker|load|new Worker(string)|result
+  throws NotSupportedError: A worker cannot start a worker
+enforce/req_ro req_ro|worker|load|new Worker(string) (default)|result
+  throws NotSupportedError: A worker cannot start a worker
+
+= **Only the `sandbox` directive of a `Content-Security-Policy` is enforced**
+policies/none hand|policies|header|script-src with no unsafe-eval, and require|2
+  eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+policies/none hand|policies|header|script-src with no unsafe-eval, and require|3
+  eval trusted allowed
+policies/none hand|policies|header|script-src with no unsafe-eval, and require|4
+  Function trusted EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+policies/none hand|policies|header|script-src with no unsafe-eval, and require|7
+  event enforce require-trusted-types-for sample=Function\p(\n) {\n1\n}) policy=[script-src 'unsafe-inline' 'self'; require-trusted-types-for 'script']
+policies/none hand|policies|header|script-src with no unsafe-eval, and require|8
+  -
+policies/none hand|policies|header|script-src 'trusted-types-eval', and require|2
+  eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+policies/none hand|policies|header|script-src 'trusted-types-eval', and require|4
+  Function trusted EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+policies/none hand|policies|header|script-src 'trusted-types-eval' alone|2
+  eval allowed
+policies/none hand|policies|header|script-src 'trusted-types-eval' alone|3
+  eval trusted allowed
+policies/none hand|policies|header|script-src 'trusted-types-eval' alone|4
+  Function trusted allowed
+policies/none hand|policies|header|script-src 'trusted-types-eval' alone|5
+  -
+policies/none hand|policies|header|script-src 'trusted-types-eval' alone|6
+  -
+policies/none hand|policies|header|script-src 'trusted-types-eval' alone|7
+  -
+
+= **A recursion without end throws InternalError**
+during/req req|window|during|innerHTML: the same sink, without end|calls
+  later html(x) ; later html(x) ; later html(x) ; later html(x) ; later html(x) ; later many calls false ; later answer: throws InternalError: stack overflow
+
+= **A frame performs only the last `src` set of a task
+births/none none|hand|window|the meta, then a frame with a srcdoc set to an address|
+  changed (asked)
+
+= **The members that parse markup through a Sanitizer or a stream are absent**
+enforce/none none|window|names|HTML methods|result
+  ok string Element:afterHTMLUnsafe,appendHTMLUnsafe,beforeHTMLUnsafe,getHTML,innerHTML,insertAdjacentHTML,outerHTML,prependHTMLUnsafe,replaceWithHTMLUnsafe,setHTMLUnsafe ShadowRoot:appendHTMLUnsafe,getHTML,innerHTML,prependHTMLUnsafe,setHTMLUnsafe Document:createDocumentFragment,parseHTMLUnsafe,write...(318)
+enforce/req req|window|names|HTML methods|result
+  ok string Element:afterHTMLUnsafe,appendHTMLUnsafe,beforeHTMLUnsafe,getHTML,innerHTML,insertAdjacentHTML,outerHTML,prependHTMLUnsafe,replaceWithHTMLUnsafe,setHTMLUnsafe ShadowRoot:appendHTMLUnsafe,getHTML,innerHTML,prependHTMLUnsafe,setHTMLUnsafe Document:createDocumentFragment,parseHTMLUnsafe,write...(318)
+enforce/req_ro req_ro|window|names|HTML methods|result
+  ok string Element:afterHTMLUnsafe,appendHTMLUnsafe,beforeHTMLUnsafe,getHTML,innerHTML,insertAdjacentHTML,outerHTML,prependHTMLUnsafe,replaceWithHTMLUnsafe,setHTMLUnsafe ShadowRoot:appendHTMLUnsafe,getHTML,innerHTML,prependHTMLUnsafe,setHTMLUnsafe Document:createDocumentFragment,parseHTMLUnsafe,write...(318)

@@ -2835,9 +2835,11 @@ const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *
  * RUN. A refused one is left unmarked, so connecting it again asks again.
  *
  * The check may have run a default policy, so the script is looked at anew
- * after it: one taken out of this document is left alone, and one the policy
- * connected again, which that connect marked and ran, runs again here, as
- * it does in Chrome. What was asked about once runs once for each answer. */
+ * after it: one no longer in a window's tree is left alone, one in another
+ * window's now is prepared in that window, whose document is not asked
+ * again, and one the policy connected again, which that connect marked and
+ * ran, runs again here; all as in Chrome (`chrome_hand_during.txt`). What
+ * was asked about once runs once for each answer. */
 static int script_prepare(os64_dom_t *owner, const os64_html_node_t *script)
 {
     char *text;
@@ -2845,7 +2847,9 @@ static int script_prepare(os64_dom_t *owner, const os64_html_node_t *script)
     int judged = d_script_judged(owner, script, &text, &length);
     if (judged <= 0) return judged;
     os64_dom_script_kind_t kind = os64_dom_script_kind(script);
-    if (kind == OS64_DOM_SCRIPT_NONE || d_owner(owner, script) != owner || !d_in_window_tree(owner, script)) {
+    owner = d_owner(owner, script);
+    if (kind == OS64_DOM_SCRIPT_NONE || !d_in_window_tree(owner, script) ||
+        d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
         os64_free(text);
         return 0;
     }
@@ -2898,7 +2902,17 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
         os64_dom_t *owner = d_owner(dom, script);
         bool runs = os64_dom_script_kind(script) != OS64_DOM_SCRIPT_NONE;
         if (!d_in_window_tree(owner, script)) {
-            if (runs && d_connected(script)) (void)d_script_mark(dom, script);
+            if (d_connected(script)) {
+                /* Its text is asked about all the same, and one refused is
+                 * not started, as in Chrome (`chrome_hand_documents.txt`). */
+                char *text;
+                size_t length;
+                int judged = d_script_judged(owner, script, &text, &length);
+                os64_free(text);
+                if (judged < 0) return -1;
+                if (runs && judged > 0 && !d_in_window_tree(d_owner(dom, script), script) && d_connected(script))
+                    (void)d_script_mark(d_owner(dom, script), script);
+            }
         } else if (d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
             /* Started and never offered: HTML's "prepare the script
              * element" returns when scripting is disabled for the

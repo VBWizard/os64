@@ -285,6 +285,7 @@ static void keep_settle(os64_dom_keep_t *keep, const os64_html_node_t *left)
     /* The promote tells the listener nothing, so the old document's frame
      * rows, which no removal record will drop, go here. */
     d_frame_blobs_release(dom);
+    d_frame_policies_release(dom);
     os64_js_outcome_t access;
     JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
     if (ctx) d_census_mark_document(dom, ctx, keep->census, keep->census_name, keep->census_count);

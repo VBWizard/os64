@@ -19,6 +19,8 @@
         return;
     }
     var S = TTS, tt = trustedTypes;
+    // A browser with no Sanitizer runs the rows all the same.
+    if (!self.Sanitizer) self.Sanitizer = function (o) { this.get = function () { return o; }; };
     S.hear(document);
     var P = tt.createPolicy('hand', {createHTML: function (s) { return s; }, createParserOptions: function (o) { return o; }});
     function show(o) {

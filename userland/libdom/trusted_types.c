@@ -248,6 +248,21 @@ bool d_trusted_markup(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, const 
     return converted;
 }
 
+bool d_trusted_fragment(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, const DTrustedSink *sink,
+                        JSValueConst value, DHtmlOptions *options, DString *out)
+{
+    os64_dom_t *judge = d_owner(dom, node);
+    if (!node->xml_document && d_document_type(judge, d_node_document(judge, node)) == D_DOCUMENT_HTML)
+        return d_trusted_markup(dom, judge, ctx, sink, 1, &value, options, out);
+    bool trusted;
+    JSValue text = sink_input(ctx, value, D_TRUSTED_HTML, sink, &trusted);
+    if (!trusted && d_trusted_asks(judge)) text = d_trusted_check(judge, ctx, text, D_TRUSTED_HTML, sink);
+    if (JS_IsException(text)) return false;
+    bool converted = d_string(dom, ctx, text, out);
+    JS_FreeValue(ctx, text);
+    return converted;
+}
+
 /* document.write's and writeln's arguments, where `judge`'s document asks
  * and one of them is no TrustedHTML: each converted, in order, and one
  * check made of them joined. The string to write in their place, or

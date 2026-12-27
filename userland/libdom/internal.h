@@ -81,6 +81,17 @@ typedef struct {
     os64_dom_blob_t *blob;
 } DFrameBlob;
 #define D_FRAME_BLOBS_MAX WAY_FRAME_TREE_MAX
+
+/* An iframe whose document's policies have changed since they mattered to
+ * it (os64_dom_t.frame_policies), the element borrowed as a blob row's is:
+ * the policies as they were when it was inserted, for its born document,
+ * and as they were when its address was last asked for, each until the
+ * host takes it. */
+typedef struct {
+    const os64_html_node_t *element;
+    way_csp_list_t *born, *asked;
+    bool born_taken;
+} DFramePolicies;
 int64_t d_non_negative(const char *);
 JSValue d_computed_property(os64_dom_t *,JSContext *,const os64_html_node_t *,int32_t,const char *);
 JSValue d_computed_color(os64_dom_t *, JSContext *, const os64_html_node_t *);
@@ -1734,6 +1745,13 @@ struct os64_dom {
         DFrameBlob *at;
         size_t count, capacity;
     } frame_blobs;
+    /* THE FRAMES' POLICIES (browsing_context.inc § A frame's policies): a
+     * row an iframe that was connected when this document's policies last
+     * changed; NULL before the first. */
+    struct {
+        DFramePolicies *at;
+        size_t count, capacity;
+    } frame_policies;
 };
 #define D_NO_SCRIPT UINT32_MAX
 /* Native walks not wholly described by the engine's task state. */
@@ -1919,6 +1937,10 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
 /* Lets go of every row of the binding's held frame blob entries
  * (os64_dom_t.frame_blobs) and the block that held them. */
 void d_frame_blobs_release(os64_dom_t *dom);
+/* `dom`'s document's policies are no longer `was`, borrowed: each connected
+ * iframe with no row gets one that remembers it. */
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was);
+void d_frame_policies_release(os64_dom_t *dom);
 /* A frame's `src` or `srcdoc` set and not yet followed is unmarked: libhtml's
  * navigate mark cleared, and the blob entry its holder kept for that `src`
  * let go, since the host will not follow it. */
@@ -3918,6 +3940,12 @@ JSValue d_trusted_check(os64_dom_t *judge, JSContext *ctx, JSValue text, DTruste
  * as the parse is to have them. False with an exception pending. */
 bool d_trusted_markup(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, const DTrustedSink *sink, int argc,
                       JSValueConst *argv, DHtmlOptions *options, DString *out);
+/* The same for `value`, given to a member that parses it as `node`'s
+ * markup and reads no options: in a document that is no HTML document the
+ * default policy is asked about the markup and never for options, as in
+ * Chrome (`chrome_hand_documents.txt`), and `*options` is left alone. */
+bool d_trusted_fragment(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, const DTrustedSink *sink,
+                        JSValueConst value, DHtmlOptions *options, DString *out);
 /* Its two checks (trusted_check.c), where the document asks: `text` is taken. */
 JSValue d_trusted_markup_check(os64_dom_t *judge, JSContext *ctx, JSValue text, bool trusted,
                                const DTrustedSink *sink, DHtmlOptions *options);

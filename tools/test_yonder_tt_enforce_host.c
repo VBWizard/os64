@@ -102,10 +102,8 @@ static void tt_sent(const char *method, const char *url, const char *body, size_
     tt_report[tt_report_len]='\0';
 }
 
-/* The report once it is whole. Asked at every turn, so the fake's hook,
- * which the visit's start emptied, is in place before a page can send. */
+/* The report once it is whole. */
 static char *tt_reported(void) {
-    fake_sent=tt_sent;
     if(tt_report==NULL || strstr(tt_report,"\nDONE\n")==NULL) return NULL;
     char *text=tt_report;
     tt_report=NULL;
@@ -131,6 +129,8 @@ int main(int argc, char **argv) {
     wpt_root=tt_captures;
     wpt_dir="trusted-types";    /* its frames load, as that directory's do */
     wpt_serve_own=tt_serve;
+    wpt_sent_own=tt_sent;
+    wpt_script_memory=(size_t)YONDER_SCRIPT_MEMORY_MB_DEFAULT<<20;
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
         .backend=flow_test_backend(),.memory_cap=8*1024*1024};
     check(os64_text_create(&options,&probe_text)==OS64_FONT_OK,"text context");
@@ -143,7 +143,12 @@ int main(int argc, char **argv) {
     memset(&out,0,sizeof(out));
     char *rows=wpt_visit(url,html,len,lines,4*WPT_LONG_BUDGET_MS,tt_reported,&out);
     free(html); free(lines); free(url);
-    if(rows==NULL) { fprintf(stderr,"tt enforce: %s/%s: %s\n",mode,page,out.why); return 1; }
+    if(rows==NULL) {
+        /* What the page had sent, and what it and its frames said of errors. */
+        fprintf(stderr,"tt enforce: %s/%s: %s\n%s%s\n",mode,page,out.why,
+                tt_report!=NULL ? tt_report : "",yonder_host_console);
+        return 1;
+    }
     fputs(rows,stdout);
     free(rows);
     return failures==0 ? 0 : 1;

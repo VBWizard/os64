@@ -14,6 +14,7 @@
 #include <dom/windows.h>
 #include <html/html.h>
 #include <page/page.h>
+#include <way/csp.h>
 #include <way/frame_policy.h>
 #include <way/origin.h>
 #include <way/sandbox.h>
@@ -1235,6 +1236,98 @@ static void door_act_consume(void *opaque, const os64_dom_frame_nav_request_t *r
 static uint64_t door_act(DoorPage *page, const char *id)
 {
     return os64_dom_frame_act_take(page->binding, door_find(page->document->document, id));
+}
+
+/* A FRAME'S POLICIES (dom/frames.h, os64_dom_frame_policies_take;
+ * TRUSTED_TYPES.md § 5.3): what an iframe's document's policies were when it
+ * was inserted and when its address was asked for, once they have changed. */
+static bool door_policies(DoorPage *page, const char *id, bool born, const struct way_csp_list *want)
+{
+    struct way_csp_list *got = NULL;
+    bool kept = os64_dom_frame_policies_take(page->binding, door_find(page->document->document, id), born, &got);
+    bool right = kept && got == want;
+    way_csp_release(got);
+    return right;
+}
+
+static bool door_policies_none(DoorPage *page, const char *id, bool born)
+{
+    struct way_csp_list *got = NULL;
+    return !os64_dom_frame_policies_take(page->binding, door_find(page->document->document, id), born, &got) &&
+           got == NULL;
+}
+
+static void door_policies_cases(door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page) &&
+        os64_dom_frames_wanted(page.cluster, door_act_wanted, NULL, &out) == OS64_JS_OK,
+        "frames door policies: parent and the hook");
+    door_run(page.realm,
+        "globalThis.put=function(id){const f=document.createElement('iframe');f.id=id;"
+        "return document.body.appendChild(f);};"
+        "globalThis.meta=function(text){const m=document.createElement('meta');"
+        "m.httpEquiv='Content-Security-Policy';m.content=text;document.head.appendChild(m);};"
+        "put('early');put('again');document.body.insertAdjacentHTML('beforeend','<iframe id=markup></iframe>');"
+        "meta('img-src *');",
+        "frames door policies: three iframes, and a meta whose policy is not kept");
+    door_check(door_policies_none(&page, "early", true) && door_policies_none(&page, "early", false),
+        "frames door policies: nothing changed, nothing remembered");
+    door_run(page.realm, "meta('trusted-types one');put('middle');", "frames door policies: a policy, then an iframe");
+    struct way_csp_list *first = way_csp_hold(os64_dom_policies(page.binding));
+    door_check(first != NULL && door_policies(&page, "early", true, NULL) && door_policies_none(&page, "early", true) &&
+        door_policies(&page, "early", false, NULL) && door_policies_none(&page, "early", false),
+        "frames door policies: an iframe there before has none, each handed out once");
+    door_check(door_policies_none(&page, "middle", true), "frames door policies: one put in after has the document's");
+    door_run(page.realm, "document.body.appendChild(document.getElementById('again'));meta('trusted-types two');",
+        "frames door policies: an iframe put in again, then a second policy");
+    struct way_csp_list *second = way_csp_hold(os64_dom_policies(page.binding));
+    door_check(second != first && door_policies(&page, "again", true, first) && door_policies(&page, "middle", true, first),
+        "frames door policies: each has what stood at its last insertion");
+    door_check(door_policies(&page, "markup", true, NULL), "frames door policies: a second change leaves the first's memory");
+    door_run(page.realm, "document.getElementById('middle').src='https://a.test/m';document.getElementById('markup').title='t';",
+        "frames door policies: one's src set, another attribute of another's");
+    door_check(door_policies(&page, "middle", false, second) && door_policies(&page, "markup", false, NULL),
+        "frames door policies: an address asked for now has what stands now");
+    door_run(page.realm, "put('left');meta('trusted-types three');globalThis.left=document.getElementById('left');left.remove();",
+        "frames door policies: an iframe remembered, then removed");
+    door_run(page.realm, "document.body.appendChild(left);", "frames door policies: and put in again");
+    door_check(door_policies_none(&page, "left", true), "frames door policies: a removal forgets");
+    struct way_csp_list *got = first;
+    door_check(!os64_dom_frame_policies_take(NULL, door_find(page.document->document, "left"), true, &got) && got == NULL,
+        "frames door policies: NULL answers false");
+    /* With no memory to remember it by, an iframe reads as unchanged. */
+    size_t remembered = 0, unremembered = 0, wrong = 0;
+    for (size_t at = 1; at < 200; at++) {
+        char put[160], add[96];
+        snprintf(put, sizeof(put), "document.querySelectorAll('.swept').forEach(e=>e.remove());"
+            "for(let i=0;i<9;i++)put('swept'+i).className='swept';globalThis.n=%zu", at);
+        snprintf(add, sizeof(add), "meta('trusted-types swept%zu');", at);
+        struct way_csp_list *was = way_csp_hold(os64_dom_policies(page.binding));
+        if (!door_quiet(page.realm, put)) wrong++;
+        cut(at);
+        (void)door_quiet(page.realm, add);
+        bool met = cut_end();
+        if (os64_dom_policies(page.binding) != was) {
+            struct way_csp_list *had = NULL;
+            bool kept = os64_dom_frame_policies_take(page.binding,
+                door_find(page.document->document, "swept8"), true, &had);
+            if (kept ? had != was : had != NULL) wrong++;
+            remembered += kept;
+            unremembered += !kept;
+            way_csp_release(had);
+        }
+        way_csp_release(was);
+        if (!met) break;
+    }
+    door_check(wrong == 0 && remembered != 0 && unremembered != 0,
+        "frames door policies: a sweep of refusals, remembered or read as unchanged");
+    door_run(page.realm, "put('kept');meta('trusted-types four');", "frames door policies: rows left for the close");
+    way_csp_release(first);
+    way_csp_release(second);
+    door_close(&page);
+    door_check(settled(), "frames door policies: teardown returns every allocation");
 }
 
 static void door_act_cases(door_settled_fn settled)
@@ -3444,9 +3537,9 @@ static void door_keep_refusals(door_settled_fn settled)
     door_check(!os64_dom_context_keeps(blank.context, 1, &page.b) && !os64_dom_context_keeps(blank.context, 1, &opaque)
         && !os64_dom_context_keeps(blank.context, 2, &page.a) && !os64_dom_context_keeps(blank.context, 1, NULL),
         "frames door keep refusals: another origin, an opaque one, another generation and no origin do not");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
-    os64_dom_keep_arrival_t other = {"https://b.test/first", NULL, &page.b, OS64_DOM_NO_DATE, NULL, NULL, 0};
-    os64_dom_keep_arrival_t nameless = {NULL, NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
+    os64_dom_keep_arrival_t other = {"https://b.test/first", NULL, &page.b, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
+    os64_dom_keep_arrival_t nameless = {NULL, NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     bool refused = !os64_dom_context_keep_prepare(blank.context, 2, blank.child.binding, &arrival, &out) &&
         out.status == OS64_JS_BAD_ARGUMENT;
     refused = refused && !os64_dom_context_keep_prepare(blank.context, 1, page.binding, &arrival, &out) &&
@@ -3550,7 +3643,7 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "frames door keep: the second request has its head");
     door_heard_is(heard, "", "frames door keep: nothing heard before");
 
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     /* Every allocation the prepare makes, refused in turn: each refusal
      * leaves the window as it was. */
     os64_dom_keep_t *keep = NULL;
@@ -3699,7 +3792,7 @@ static void door_keep_clock_cases(door_settled_fn settled, door_cut_fn cut, door
         "performance.mark('before');assert(performance.now()===1000,String(performance.now()));"
         "assert(performance.timeOrigin===1234000,String(performance.timeOrigin));",
         "frames door keep clock: the blank's clock");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, &same, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, &same, 0, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3800,7 +3893,7 @@ static void door_keep_image_cases(door_settled_fn settled)
         "globalThis.md=document.implementation.createHTMLDocument('');globalThis.mi=md.createElement('img');"
         "mi.src='https://a.test/j.png';md.body.appendChild(mi);",
         "frames door keep images: an image in the about:blank and one in a made document");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3917,7 +4010,7 @@ static void door_keep_classic_cases(door_settled_fn settled)
      * a Selection class first asked for now would land. */
     static JSClassID taken[1024];
     for (size_t i = 0; i < sizeof(taken) / sizeof(taken[0]); i++) (void)os64_js_class_id(&taken[i]);
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -3982,7 +4075,7 @@ static void door_keep_timeout_cases(door_settled_fn settled)
         "globalThis.c=new AbortController();"
         "fetch('https://a.test/f',{signal:c.signal}).then(()=>ran.push('fetch-ok'),e=>ran.push('fetch:'+e.name));",
         "frames door keep timeout: a request with a timeout out, and a fetch with a signal");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(net.started == 2 && keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -4018,7 +4111,7 @@ static void door_keep_commit_refusals(door_settled_fn settled)
     static char heard[256];
     heard[0] = 0;
     door_census(window, heard);
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     os64_dom_keep_t *outlived = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
     door_check(keep && outlived, "frames door keep commit refusals: two records");
@@ -4231,7 +4324,7 @@ static void door_keep_transition_cases(door_settled_fn settled)
     DoorBlank blank = door_blank(&page, "one");
     door_check(blank.context != NULL, "frames door keep transition: an initial context");
     if (!blank.context) { door_close(&page); return; }
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     door_run(blank.child.realm, "document.addEventListener('transitionend',()=>{});",
         "frames door keep transition: a listener");
     os64_dom_css_animations_t css = {door_css_count, door_css_at, door_css_drive, door_css_version, NULL,
@@ -5132,7 +5225,7 @@ static void door_origin_keep_cases(door_settled_fn settled)
     door_run(blank.child.realm, "localStorage.setItem('born','1');",
         "frames door origin keep: the born about:blank touches storage");
     door_check(!strcmp(store.origin, "https://a.test"), "frames door origin keep: as its parent's origin");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = door_arrival_parser(blank.document);
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -5351,7 +5444,7 @@ static void door_base_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
     /* The keep: the arrival's fallback base, handed or not, replaces the
      * about:blank's; its copy is one more allocation the prepare may be
      * refused. */
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(based.context, 1, based.child.binding, &arrival, &out);
     os64_html_parser_t *parser = keep ? door_arrival_parser(based.document) : NULL;
     door_check(parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -5363,7 +5456,7 @@ static void door_base_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "assert(read.a==='https://a.test/x.html',read.a);",
         "frames door base: the arrival's own address is its fallback base");
 
-    os64_dom_keep_arrival_t inheriting = {"about:blank", NULL, &page.a, OS64_DOM_NO_DATE, "https://a.test/q/", NULL, 0};
+    os64_dom_keep_arrival_t inheriting = {"about:blank", NULL, &page.a, OS64_DOM_NO_DATE, "https://a.test/q/", NULL, 0, NULL, 0};
     keep = NULL;
     bool swept = true;
     for (size_t at = 1; at < 64 && !keep; at++) {
@@ -5578,16 +5671,16 @@ static void door_sandbox_invariant_cases(door_settled_fn settled)
         "frames door sandbox keep: the born window sets timers");
     door_check(os64_dom_timer_next(blank.binding) != UINT64_MAX, "frames door sandbox keep: they are queued");
     os64_dom_keep_arrival_t lacking_arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
-        WAY_SANDBOX_SCRIPTS};
+        WAY_SANDBOX_SCRIPTS, NULL, 0};
     os64_dom_keep_arrival_t tuple_arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
-        WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_ORIGIN};
+        WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_ORIGIN, NULL, 0};
     door_check(!os64_dom_context_keep_prepare(context, 1, blank.binding, &lacking_arrival, &out) &&
         out.status == OS64_JS_BAD_ARGUMENT, "frames door sandbox keep: an arrival lacking the parent's bit is refused");
     door_check(!os64_dom_context_keep_prepare(context, 1, blank.binding, &tuple_arrival, &out) &&
         out.status == OS64_JS_BAD_ARGUMENT,
         "frames door sandbox keep: an arrival refusing an origin is refused its tuple one");
     os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
-        WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_MODALS | WAY_SANDBOX_SCRIPTS};
+        WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_MODALS | WAY_SANDBOX_SCRIPTS, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(context, 1, blank.binding, &arrival, &out);
     os64_html_parser_t *parser = blank.consumed ? door_arrival_parser(blank_document) : NULL;
     door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -5664,7 +5757,7 @@ static void door_sandbox_handler_keep_cases(door_settled_fn settled)
             "onhashchange=()=>{globalThis.fn_heard=1};",
             "frames door sandbox handlers: one compiled from the body, one assigned");
         os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
-            flagged ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN : 0};
+            flagged ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN : 0, NULL, 0};
         os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
         os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
         door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -5698,7 +5791,7 @@ static void door_sandbox_handler_keep_cases(door_settled_fn settled)
             "assert(typeof onmessage==='function','compiled');",
             "frames door sandbox handlers: one compiled from the body");
         os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
-            flagged ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN : 0};
+            flagged ? WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN : 0, NULL, 0};
         os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
         os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
         door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -7071,7 +7164,7 @@ static void door_blob_owner_cases(door_settled_fn settled)
     DoorBlank blank = door_blank(&page, "one");
     door_check(blank.context != NULL, "frames door blob owner keep: an initial context");
     door_run(blank.child.realm, make, "frames door blob owner keep: the about:blank names one");
-    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0};
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0, NULL, 0};
     os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
     os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
     door_check(parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
@@ -7282,7 +7375,7 @@ static void door_frame_blob_cases(door_settled_fn settled)
     char kept_url[128] = "";
     if (kept) snprintf(kept_url, sizeof(kept_url), "%s", os64_html_attr(kept, "src")->value);
     os64_dom_keep_arrival_t arrival = {"https://a.test/kept", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE,
-                                       NULL, NULL, 0};
+                                       NULL, NULL, 0, NULL, 0};
     os64_dom_keep_t *keep = blank.context
         ? os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out) : NULL;
     os64_html_parser_t *parser = keep ? door_arrival_parser(blank.document) : NULL;
@@ -7374,6 +7467,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_retired_receiver_cases(settled);
     door_wanted_cases(settled);
     door_act_cases(settled);
+    door_policies_cases(settled, cut, cut_end);
     door_classic_cases(settled);
     door_audio_cases(settled);
     door_large_cases(settled);
