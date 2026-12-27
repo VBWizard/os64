@@ -200,6 +200,16 @@ static bool scanner(const char *text, Scanner *s)
     *s = (Scanner){text, len};
     return len <= SVG_ATTR_MAX;
 }
+// Past `word`, if the text goes on with it.
+static bool take(Scanner *s, const char *word)
+{
+    size_t n = os64_strlen(word);
+    if (s->left < n || os64_memcmp(s->p, word, n))
+        return false;
+    s->p += n;
+    s->left -= n;
+    return true;
+}
 static bool digit(char c)
 {
     return c >= '0' && c <= '9';
@@ -413,9 +423,25 @@ static bool transform_attribute(const char *text, Map *out)
     }
     return true;
 }
-static bool viewbox(const os64_html_node_t *root, double v[4])
+// False for no viewBox and for one that cannot be read, which browsers treat
+// alike. Its numbers are read as floats, so one past a float's range cannot
+// be read and one too small for it is 0, and none ends at its point.
+static bool viewbox(const os64_html_node_t *node, double v[4])
 {
-    return numbers(attr(root, "viewBox"), v, 4) && v[2] >= 0 && v[3] >= 0;
+    const char *text = attr(node, "viewBox");
+    if (!numbers(text, v, 4))
+        return false;
+    for (const char *c = text; *c; ++c)
+        if (*c == '.' && !digit(c[1]))
+            return false;
+    for (int i = 0; i < 4; ++i) {
+        float read = (float)v[i];
+        if (!isfinite(read))
+            return false;
+        if (!read)
+            v[i] = 0;
+    }
+    return v[2] >= 0 && v[3] >= 0;
 }
 static bool dimension(const char *text, double *out)
 {
@@ -467,10 +493,10 @@ bool yonder_svg_size(const os64_html_node_t *n, int32_t *w, int32_t *h)
     return natural_size(n, width, height, wb, hb, w, h);
 }
 // `node`'s mapping from its viewBox to a w by h viewport, and the size its
-// percentages take. SVG_PENDING for a viewBox with a zero side, and
-// SVG_MALFORMED for a viewBox or preserveAspectRatio that cannot be read:
-// both with the answer the element has without the attribute, for a caller
-// that reads it as absent.
+// percentages take. A viewBox that cannot be read is none, and a
+// preserveAspectRatio that cannot be read is its default. SVG_PENDING for a
+// viewBox with a zero side, which draws nothing: the answer left is then the
+// one without a viewBox, for a caller that measures.
 static svg_status_t viewport_map(const os64_html_node_t *node, double w, double h,
                                  double *user_width, double *user_height, Map *m)
 {
@@ -478,54 +504,36 @@ static svg_status_t viewport_map(const os64_html_node_t *node, double w, double 
     *m = identity;
     *user_width = w;
     *user_height = h;
-    if (!*attr(node, "viewBox"))
-        return SVG_OK;
     if (!viewbox(node, v))
-        return SVG_MALFORMED;
+        return SVG_OK;
     if (!v[2] || !v[3])
-        return SVG_PENDING; // A zero viewport has no painted content.
+        return SVG_PENDING;
     *user_width = v[2];
     *user_height = v[3];
     double sx = w / v[2], sy = h / v[3];
-    const char *par = attr(node, "preserveAspectRatio");
     Scanner s;
-    if (!scanner(par, &s))
+    if (!scanner(attr(node, "preserveAspectRatio"), &s))
         return SVG_LIMIT;
-    ws(&s);
-    char align[16] = {0};
-    size_t n = 0;
-    bool malformed = false;
-    while (s.left && !space(*s.p)) {
-        malformed = malformed || n == 15;
-        if (n < 15)
-            align[n++] = *s.p;
-        ++s.p;
-        --s.left;
-    }
-    if (!n)
-        os64_memcpy(align, "xMidYMid", 9);
-    ws(&s);
-    while (s.left && space(s.p[s.left - 1]))
-        --s.left;
-    bool slice = s.left == 5 && !os64_memcmp(s.p, "slice", 5);
-    malformed = malformed || (s.left && !slice && (s.left != 4 || os64_memcmp(s.p, "meet", 4)));
-    if (!malformed && same_word(align, "none")) {
-        *m = (Map){sx, 0, 0, sy, -v[0] * sx, -v[1] * sy};
-        return SVG_OK;
-    }
+    static const char *const xs[] = {"xMin", "xMid", "xMax"}, *const ys[] = {"YMin", "YMid", "YMax"};
     int ax = -1, ay = -1;
-    const char *xs[] = {"xMin", "xMid", "xMax"}, *ys[] = {"YMin", "YMid", "YMax"};
-    if (os64_strlen(align) == 8)
-        for (int i = 0; i < 3; ++i) {
-            if (!os64_memcmp(align, xs[i], 4))
-                ax = i;
-            if (!os64_memcmp(align + 4, ys[i], 4))
-                ay = i;
-        }
-    if (malformed || ax < 0 || ay < 0) {
-        malformed = true;
+    ws(&s);
+    bool stretch = take(&s, "none");
+    for (int i = 0; i < 3 && !stretch && ax < 0; ++i)
+        ax = take(&s, xs[i]) ? i : -1;
+    for (int i = 0; i < 3 && ax >= 0 && ay < 0; ++i)
+        ay = take(&s, ys[i]) ? i : -1;
+    ws(&s); // Chrome wants no space before the second word; Firefox does.
+    bool slice = take(&s, "slice");
+    if (!slice)
+        take(&s, "meet");
+    ws(&s);
+    if (s.left || (!stretch && ay < 0)) {
         ax = ay = 1;
-        slice = false;
+        stretch = slice = false;
+    }
+    if (stretch) {
+        *m = (Map){sx, 0, 0, sy, -v[0] * sx, -v[1] * sy};
+        return finite_map(*m) ? SVG_OK : SVG_LIMIT;
     }
     double scale = slice ? fmax(sx, sy) : fmin(sx, sy);
     *m = (Map){scale,
@@ -534,7 +542,7 @@ static svg_status_t viewport_map(const os64_html_node_t *node, double w, double 
                scale,
                -v[0] * scale + (w - v[2] * scale) * ax / 2,
                -v[1] * scale + (h - v[3] * scale) * ay / 2};
-    return !finite_map(*m) ? SVG_LIMIT : malformed ? SVG_MALFORMED : SVG_OK;
+    return finite_map(*m) ? SVG_OK : SVG_LIMIT;
 }
 static svg_status_t viewport(Adapter *a, int32_t w, int32_t h, uint32_t zoom, Map *m)
 {
@@ -1461,7 +1469,7 @@ static svg_status_t line_coordinate(Adapter *a, const os64_html_node_t *n, const
     return SVG_OK;
 }
 // In a measure, geometry it cannot resolve (a unit or calc() in a length, a
-// CSS transform it cannot resolve, a viewport it cannot read, a reference
+// CSS transform it cannot resolve, a reference
 // it cannot follow) refuses the element it belongs to: the element is
 // marked, a read of its own box is refused, and the boxes around it leave
 // it out, as they leave out a kind yonder does not draw. Its subtree's
@@ -1705,6 +1713,22 @@ static svg_status_t dash_pattern(Adapter *a, const Computed *c, svg_dash_t *out)
     return !c->dashoffset_css || value(c->dashoffset_css, percent, &out->offset) ? SVG_OK
                                                                                   : SVG_UNSUPPORTED;
 }
+// How long `node` says its path is, for its dashes: 0 for nothing said and for
+// a number below 0, which is ignored. False is a solid stroke: the attribute
+// is there and is 0, as an empty one and a text that is no number are, which
+// is how pathLength.baseVal reads them.
+static bool dash_path_length(const os64_html_node_t *node, double *out)
+{
+    *out = 0;
+    const os64_html_attr_t *written = os64_html_attr(node, "pathLength");
+    if (!written)
+        return true;
+    const char *text = written->value ? written->value : "";
+    double length = 0;
+    svg_number_attribute((svg_string_t){text, os64_strlen(text)}, &length);
+    *out = length > 0 ? length : 0;
+    return length != 0;
+}
 // The style of an element the scene draws, once its instance is remembered.
 static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool symbol, svg_style_t *out,
                                svg_string_t *d)
@@ -1749,12 +1773,11 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
         if (c.vector)
             return SVG_UNSUPPORTED;
         status = dash_pattern(a, &c, &out->dash);
-        // The drawing does not scale a dash by pathLength (DEBTS.md): it
-        // omits the element rather than draw the pattern at another size.
-        if (status == SVG_OK && out->dash.count && *attr(n, "pathLength"))
-            status = SVG_UNSUPPORTED;
         if (status != SVG_OK)
             return status;
+        // Glyphs are a text node's, which has no attribute to say a length.
+        if (out->dash.count && !dash_path_length(n, &out->dash.path_length))
+            out->dash = (svg_dash_t){0};
     }
     if (geometry && out->visible) {
         status = gradient_paint(a, c.fill_css, c.color, 0, &out->fill);
@@ -3701,7 +3724,8 @@ svg_status_t yonder_svg_render_image_tree(const os64_html_document_t *doc,
                  .cancel_context = view->cancel_context, .cancelled = view->cancelled,
                  .text = view->text};
     double width = view->width, height = view->height;
-    if (!*attr(root, "viewBox")) {
+    double view_box[4];
+    if (!viewbox(root, view_box)) {
         // Without viewBox, fixed root dimensions define the image's drawing
         // space. Scale that space into the host's object rectangle per axis;
         // using the smaller host dimensions here would crop the artwork.
@@ -3827,11 +3851,9 @@ static svg_status_t local_chain(const os64_html_document_t *doc,const garb_casca
             if(root)a->root=n;
             Map map;
             if(status==SVG_OK)status=viewport_map(n,w,h,&a->width,&a->height,&map);
-            /* A zero viewBox reads as none, as does one that cannot be read,
-             * and an unreadable preserveAspectRatio as the default (Chrome's
-             * geometry and matrices, svg_loose_ends_headless159.txt): that
-             * is the answer viewport_map has left. */
-            if(status==SVG_PENDING||status==SVG_MALFORMED)status=SVG_OK;
+            /* A zero viewBox reads as none here (Chrome's geometry and
+             * matrices), and that is the answer viewport_map has left. */
+            if(status==SVG_PENDING)status=SVG_OK;
             if(status==SVG_OK && root)l->root_map=map;
             a->instances[instance].width=a->width;a->instances[instance].height=a->height;
         }
@@ -3942,7 +3964,7 @@ typedef struct {
     os64_geometry_stroke_t stroke;
     double dash[SVG_DASH_MAX], offset;
     size_t dashes;
-    double path_length; // the attribute's, 0 without one or without dashes
+    double path_length; // dash_path_length's, 0 without dashes
 } StrokeValues;
 typedef struct {
     bool shaped;       // from a basic shape, whose numbers are `shape`
@@ -4918,15 +4940,8 @@ static svg_status_t kept_answer(yonder_svg_measures_t *m, const os64_html_node_t
         *out = (yonder_svg_geometry_t){svg_measure_length(k->measure), {p.x, p.y}, out->empty, false};
         return status;
     }
-    // An empty pathLength is there, and like any text that is no number it is
-    // 0, as pathLength.baseVal reads it: no dashes. One below 0 is ignored.
-    const os64_html_attr_t *written = s->dashes ? os64_html_attr(node, "pathLength") : NULL;
-    if (written) {
-        const char *text = written->value ? written->value : "";
-        svg_number_attribute((svg_string_t){text, os64_strlen(text)}, &s->path_length);
-        if (!s->path_length)
-            s->dashes = 0;
-    }
+    if (s->dashes && !dash_path_length(node, &s->path_length))
+        s->dashes = 0;
     if (!s->dashes)
         s->offset = 0;
     if (k->outline && !stroke_same(&k->stroke, s)) {
@@ -4937,8 +4952,7 @@ static svg_status_t kept_answer(yonder_svg_measures_t *m, const os64_html_node_t
         svg_stroke_options_t o = {.geometry = backend,
                                   .map = s->map,
                                   .stroke = s->stroke,
-                                  .dash = {s->dash, s->dashes, s->offset},
-                                  .path_length = s->path_length,
+                                  .dash = {s->dash, s->dashes, s->offset, s->path_length},
                                   .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
         status = svg_stroke_outline(k->context, k->path, &o, &k->outline);
         if (status != SVG_OK)

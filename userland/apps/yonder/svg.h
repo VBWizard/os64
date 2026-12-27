@@ -177,7 +177,6 @@ void yonder_svg_measures_trim(yonder_svg_measures_t *);
 // Paint is never computed for a box. Geometry the measure cannot resolve
 // refuses its element (SVG_UNSUPPORTED), with the containers under it and
 // the use whose instance holds it, and the boxes around it leave it out; a
-// root viewBox it cannot read refuses every element of the root, and a
 // limit, memory or cancellation refuses the read.
 // `scratch` is the preparation's memory; a table is `measures`' own.
 svg_status_t yonder_svg_bbox(yonder_svg_measures_t *, const os64_html_document_t *,
@@ -277,8 +276,8 @@ svg_status_t yonder_svg_ctm(yonder_svg_measures_t *, const os64_html_document_t 
 // STROKE tests (x, y), the element's own user space, against its stroke's
 // outline, the edge in: the outline the painter strokes, whatever paints it.
 // Dashes are scaled by the path's length over pathLength (none at 0, no
-// scale below it; svg_stroke_options_t), and a non-scaling stroke is
-// stroked, and the point taken, in the outermost svg's space. False for an
+// scale below it; svg_dash_t), and a non-scaling stroke is stroked, and
+// the point taken, in the outermost svg's space. False for an
 // element in the document that is not laid out: it or an svg above it
 // display: none, or no outermost svg with a box. A detached one is
 // SVG_UNSUPPORTED. The document's own transforms do not count, nor the zoom.
@@ -288,8 +287,7 @@ svg_status_t yonder_svg_ctm(yonder_svg_measures_t *, const os64_html_document_t 
 // limit (YONDER_SVG_KEPT_WORK) or past the geometry engine's limits is
 // SVG_LIMIT. SVG_UNSUPPORTED is also a stroke's own width, dash or offset in
 // a unit this does not resolve, a join the engine has not, and under a
-// non-scaling stroke what a `switch` holds; SVG_MALFORMED an unreadable
-// viewBox or preserveAspectRatio on that stroke's way out.
+// non-scaling stroke what a `switch` holds.
 #define YONDER_SVG_KEPT_BYTES ((size_t)16 << 20)
 #define YONDER_SVG_KEPT_WORK ((uint64_t)16 << 20)
 typedef enum { YONDER_SVG_LENGTH, YONDER_SVG_POINT_AT, YONDER_SVG_IN_STROKE } yonder_svg_geometry_ask_t;

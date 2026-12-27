@@ -138,7 +138,6 @@ button. The button is a toggle. Scroll and change zoom to check repaint.
 [Clip silhouettes](SVG_CLIPS.md) add one direct path/shape resource.
 Broader clip combinations and the remaining static SVG
 features stay in [DEBTS.md](../../../DEBTS.md). Relative/calc geometry, SVG
-animated-length and point-list DOM objects, hit testing and pathLength-based
-stroke calibration are not added here. Nonzero working-grid degeneracies
-and curved-edge coverage limits still apply. External SVG image decoding is
+animated-length and point-list DOM objects and hit testing are not added here.
+Nonzero working-grid degeneracies and curved-edge coverage limits still apply. External SVG image decoding is
 still a separate integration milestone.

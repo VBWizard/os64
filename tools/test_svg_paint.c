@@ -540,7 +540,7 @@ static void failure_sweeps(void)
      * scene across failures; release must leave its pins and allocations intact. */
     stroke(&d.nodes[2], 0xff2091de, 4);
     const double dash[] = {0, 8, 12, 4};
-    d.nodes[2].style.dash = (svg_dash_t){dash, 4, 0};
+    d.nodes[2].style.dash = (svg_dash_t){dash, 4, 0, 120};
     d.nodes[2].style.stroke_style.cap = OS64_GEOMETRY_ROUND_CAP;
     svg_scene_t *s = prepare(c, &d), *other = prepare(c, &d);
     uint32_t pixels[68 * 64];
@@ -643,7 +643,7 @@ static void dash_contracts(void)
     add(&d, 0, "M4 16H60", 0);
     stroke(&d.nodes[1], 0xff2091de, 4);
     double dash[] = {8, 4};
-    d.nodes[1].style.dash = (svg_dash_t){dash, 2, 0};
+    d.nodes[1].style.dash = (svg_dash_t){dash, 2, 0, 0};
     svg_scene_t *s = prepare(c, &d);
     dash[0] = 60;
     dash[1] = 0;
@@ -682,9 +682,185 @@ static void dash_contracts(void)
     CHECK(svg_scene_prepare(c, &provider, SVG_MODE_INLINE, &map, &s) == SVG_PROVIDER_ERROR && !s);
     dash[0] = NAN;
     CHECK(svg_scene_prepare(c, &provider, SVG_MODE_INLINE, &map, &s) == SVG_PROVIDER_ERROR && !s);
+    dash[0] = 1;
+    d.nodes[1].style.dash.path_length = -1;
+    CHECK(svg_scene_prepare(c, &provider, SVG_MODE_INLINE, &map, &s) == SVG_PROVIDER_ERROR && !s);
+    d.nodes[1].style.dash.path_length = NAN;
+    CHECK(svg_scene_prepare(c, &provider, SVG_MODE_INLINE, &map, &s) == SVG_PROVIDER_ERROR && !s);
     d.nodes[1].style.dash.count = SVG_DASH_MAX + 1;
     CHECK(svg_scene_prepare(c, &provider, SVG_MODE_INLINE, &map, &s) == SVG_LIMIT && !s);
     CHECK(!d.pins && svg_destroy(c) == SVG_OK && !l.live);
+}
+/* Dashes in parts of the length the page says a path has: as many as fit are
+ * painted, and too many are that stroke gone and nothing else, whichever list
+ * they fill (the dashes, the dots of zero-length ones, or both together). */
+static void calibrated_dashes(void)
+{
+    static const struct {
+        double dash[2], length;
+        os64_geometry_cap_t cap;
+        bool painted;
+    } rows[] = {
+        {{1, 1}, 7, OS64_GEOMETRY_BUTT, true},           {{1, 1}, 4096, OS64_GEOMETRY_BUTT, true},
+        {{1, 1}, 4100, OS64_GEOMETRY_BUTT, false},       {{1, 1}, 1e6, OS64_GEOMETRY_BUTT, false},
+        {{1, 1}, 1e30, OS64_GEOMETRY_ROUND_CAP, false},  {{0, 1}, 800, OS64_GEOMETRY_SQUARE, true},
+        {{0, 1}, 820, OS64_GEOMETRY_SQUARE, false},      {{0, 1}, 3000, OS64_GEOMETRY_ROUND_CAP, false},
+        {{0, 1}, 5000, OS64_GEOMETRY_ROUND_CAP, false},
+        /* 0 in a browser's float once scaled, and solid; one step above that
+         * 0 is a dash, and too many. A gap or a dash that moves nothing. */
+        {{1e-300, 1e-300}, 1e38, OS64_GEOMETRY_BUTT, true},
+        {{7e-46, 7e-46}, 56, OS64_GEOMETRY_BUTT, true},
+        {{8e-46, 8e-46}, 56, OS64_GEOMETRY_BUTT, false},
+        {{1, 1e-20}, 4, OS64_GEOMETRY_BUTT, true},       {{1e-20, 1}, 4, OS64_GEOMETRY_ROUND_CAP, true},
+    };
+    Ledger l = {0};
+    svg_context_t *c = create(&l);
+    uint32_t pixels[68 * 64];
+    svg_render_target_t t = target(pixels);
+    svg_render_options_t o = svg_render_options_default(os64_freetype_geometry_v1());
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        Document d = {0};
+        add(&d, SIZE_MAX, NULL, 0);
+        add(&d, 0, "M4 16H60", 0);
+        add(&d, 0, "M4 40H60V60H4Z", 0xff2091de);
+        stroke(&d.nodes[1], 0xff2091de, 4);
+        d.nodes[1].style.dash = (svg_dash_t){rows[i].dash, 2, 0, rows[i].length};
+        d.nodes[1].style.stroke_style.cap = rows[i].cap;
+        svg_scene_t *s = prepare(c, &d);
+        size_t baseline = l.live, ink = 0;
+        CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK && l.live == baseline);
+        for (size_t x = 0; x < 64; ++x)
+            ink += pixels[16 * 68 + x] != 0;
+        if ((ink > 0) != rows[i].painted)
+            fprintf(stderr, "calibrated row %zu: %zu\n", i, ink);
+        CHECK((ink > 0) == rows[i].painted && pixels[50 * 68 + 30] == 0xff2091de);
+        CHECK(svg_scene_release(c, s) == SVG_OK);
+    }
+    /* A dash cut beside dots: each list has room, the engine's one has not. */
+    const double both[] = {1, 1, 0, 1};
+    Document d = {0};
+    add(&d, SIZE_MAX, NULL, 0);
+    add(&d, 0, "M4 16H60", 0);
+    stroke(&d.nodes[1], 0xff2091de, 4);
+    d.nodes[1].style.dash = (svg_dash_t){both, 4, 0, 1500};
+    d.nodes[1].style.stroke_style.cap = OS64_GEOMETRY_SQUARE;
+    svg_scene_t *s = prepare(c, &d);
+    CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK && pixels[16 * 68 + 30] == 0xff2091de);
+    CHECK(svg_scene_release(c, s) == SVG_OK);
+    d.nodes[1].style.dash.path_length = 2000;
+    s = prepare(c, &d);
+    CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK && !pixels[16 * 68 + 30]);
+    CHECK(svg_scene_release(c, s) == SVG_OK);
+    /* Each paint has a share of the engine's work. Round dashes that the
+     * geometry holds outgrow a small share: that stroke goes, no other. */
+    const double one[] = {1, 1};
+    for (size_t paints = 2; paints <= 24; paints += 22) {
+        d = (Document){0};
+        add(&d, SIZE_MAX, NULL, 0);
+        add(&d, 0, "M4 16H60", 0);
+        stroke(&d.nodes[1], 0xff2091de, 4);
+        d.nodes[1].style.dash = (svg_dash_t){one, 2, 0, 1500};
+        d.nodes[1].style.stroke_style.cap = OS64_GEOMETRY_ROUND_CAP;
+        while (d.count < 1 + paints)
+            add(&d, 0, "M4 40H60V60H4Z", 0xff2091de);
+        s = prepare(c, &d);
+        CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK && pixels[50 * 68 + 30] == 0xff2091de);
+        CHECK((pixels[16 * 68 + 30] != 0) == (paints == 2));
+        CHECK(svg_scene_release(c, s) == SVG_OK);
+    }
+    /* A dash growing from nothing through the engine's grid, a quarter of a
+     * step at a time, on a line and on a curve. */
+    static const char *const paths[] = {"M16 16H48", "M16 16C24 8 40 24 48 16"};
+    for (int step = 0; step <= 80; ++step)
+        for (int i = 0; i < 2 * 2 * 3; ++i) {
+            static const double scales[] = {.25, 1, 3};
+            double scale = scales[i / 4], user[] = {step / 1024.0 / fmax(1, scale), 1000};
+            d = (Document){0};
+            add(&d, SIZE_MAX, NULL, 0);
+            add(&d, 0, paths[i & 1], 0);
+            stroke(&d.nodes[1], 0xff2091de, 8 / scale);
+            d.nodes[1].style.dash = (svg_dash_t){user, 2, 0, 32};
+            d.nodes[1].style.stroke_style.cap = i & 2 ? OS64_GEOMETRY_ROUND_CAP : OS64_GEOMETRY_SQUARE;
+            svg_render_options_t scaled = o;
+            scaled.viewport_to_device = (os64_geometry_map_t){scale, 0, 0, scale, 16 - 16 * scale, 16 - 16 * scale};
+            s = prepare(c, &d);
+            svg_status_t status = svg_scene_render(c, s, &scaled, &t, NULL);
+            /* Square caps turn with the piece's direction, which the grid
+             * rounds on a curve this short, with or without a path length:
+             * those are held to ink at the dash and none past it. */
+            bool turned = (i & 1) && !(i & 2);
+            bool dot = status == SVG_OK && !pixels[16 * 68 + 26] &&
+                       (turned ? pixels[16 * 68 + 16] != 0 : pixels[16 * 68 + 16] == 0xff2091de);
+            if (!dot)
+                fprintf(stderr, "growing dash %d case %d: %d %08x %08x\n", step, i, status,
+                        pixels[16 * 68 + 16], pixels[16 * 68 + 26]);
+            CHECK(dot);
+            CHECK(svg_scene_release(c, s) == SVG_OK);
+        }
+    CHECK(svg_destroy(c) == SVG_OK && !l.live);
+}
+/* A row for each way a dash's result becomes a stroke left out or a dot
+ * (the table in SVG_STROKES.md): memory refused at any allocation of any of
+ * them, with either status, is the picture's failure, and no pixel is given. */
+static void calibrated_refusals(void)
+{
+    static const double single[] = {1, 1}, dots[] = {0, 1}, mixed[] = {1, 1, 0, 1}, tiny[] = {1e-5, 1};
+    static const struct {
+        const char *name, *d;
+        svg_dash_t dash;
+        os64_geometry_cap_t cap;
+        size_t siblings;
+        bool painted;
+    } rows[] = {
+        {"the centreline full, then a dot", "M4 16H12", {single, 2, 0, 4096}, OS64_GEOMETRY_ROUND_CAP, 1, false},
+        {"the centreline full", "M4 16H60", {single, 2, 0, 4100}, OS64_GEOMETRY_BUTT, 1, false},
+        {"the caps full", "M4 16H60", {dots, 2, 0, 820}, OS64_GEOMETRY_SQUARE, 1, false},
+        {"more dots than a list", "M4 16H60", {dots, 2, 0, 5000}, OS64_GEOMETRY_ROUND_CAP, 1, false},
+        {"both together", "M4 16H60", {mixed, 4, 0, 2000}, OS64_GEOMETRY_SQUARE, 1, false},
+        {"the engine's work", "M4 16H60", {single, 2, 0, 1500}, OS64_GEOMETRY_ROUND_CAP, 24, false},
+        {"dashes drawn as dots", "M4 16H60", {tiny, 2, 0, 4}, OS64_GEOMETRY_ROUND_CAP, 1, true},
+    };
+    Ledger l = {0};
+    svg_context_t *c = create(&l);
+    uint32_t pixels[68 * 64];
+    svg_render_target_t t = target(pixels);
+    svg_render_options_t o = svg_render_options_default(os64_freetype_geometry_v1());
+    size_t cuts = 0;
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        Document d = {0};
+        add(&d, SIZE_MAX, NULL, 0);
+        add(&d, 0, rows[i].d, 0);
+        stroke(&d.nodes[1], 0xff2091de, 4);
+        d.nodes[1].style.dash = rows[i].dash;
+        d.nodes[1].style.stroke_style.cap = rows[i].cap;
+        for (size_t j = 0; j < rows[i].siblings; ++j)
+            add(&d, 0, "M4 40H60V60H4Z", 0xff2091de);
+        svg_scene_t *s = prepare(c, &d);
+        size_t baseline = l.live, allocations = l.allocations, ink = 0;
+        CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK && l.live == baseline);
+        allocations = l.allocations - allocations;
+        for (size_t x = 0; x < 64; ++x)
+            ink += pixels[16 * 68 + x] != 0;
+        CHECK((ink > 0) == rows[i].painted && pixels[50 * 68 + 30] == 0xff2091de);
+        for (size_t j = 1; j <= allocations; ++j)
+            for (int admission = 0; admission < 2; ++admission) {
+                l.admission = admission;
+                l.fail = l.allocations + j;
+                sentinel(pixels);
+                svg_status_t status = svg_scene_render(c, s, &o, &t, NULL);
+                bool given = pixels[50 * 68 + 30] == 0xff2091de;
+                if (status != (admission ? SVG_LIMIT : SVG_NO_MEMORY) || given)
+                    fprintf(stderr, "%s: allocation %zu refused, status %d, pixels %d\n", rows[i].name, j, status,
+                            given);
+                CHECK(status == (admission ? SVG_LIMIT : SVG_NO_MEMORY) && !given);
+                CHECK(l.live == baseline && d.pins == 1);
+                l.fail = 0;
+            }
+        cuts += allocations;
+        CHECK(svg_scene_release(c, s) == SVG_OK);
+    }
+    printf("Dashes under a path length: %zu allocations refused both ways\n", cuts);
+    CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }
 static void dashed_circle(void)
 {
@@ -695,7 +871,7 @@ static void dashed_circle(void)
     add(&d, 0, "M56 32A24 24 0 0 1 32 56A24 24 0 0 1 8 32A24 24 0 0 1 32 8A24 24 0 0 1 56 32Z", 0);
     stroke(&d.nodes[1], 0xff2091de, 4);
     const double dash[] = {8, 4};
-    d.nodes[1].style.dash = (svg_dash_t){dash, 2, 0};
+    d.nodes[1].style.dash = (svg_dash_t){dash, 2, 0, 0};
     d.nodes[1].style.stroke_style.cap = OS64_GEOMETRY_ROUND_CAP;
     svg_scene_t *s = prepare(c, &d);
     uint32_t pixels[68 * 64];
@@ -1112,6 +1288,8 @@ int main(int argc, char **argv)
     limits();
     clipping();
     dash_contracts();
+    calibrated_dashes();
+    calibrated_refusals();
     dashed_circle();
     failure_sweeps();
     printf("SVG paint: %zu assertions passed\n", checks);

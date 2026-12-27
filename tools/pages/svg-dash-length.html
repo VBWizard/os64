@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SVG: dashes in parts of the path</title>
+<style>
+body { margin:16px; background:#f4f1ea; color:#2c2a26; font:15px sans-serif; }
+h1 { margin:0 0 6px; font-size:22px; }
+h2 { margin:18px 0 4px; font-size:17px; }
+p { max-width:820px; line-height:1.45; margin:6px 0; }
+.stage { background:white; border:1px solid #c9c2b4; display:inline-block; }
+.stage svg { display:block; }
+</style></head><body>
+<h1>SVG: dashes in parts of the path</h1>
+<p>A path may say how long it is (<code>pathLength</code>), and its dashes are
+then parts of that length, whatever the path really measures. Only section 1
+needs <code>scripts = on</code>.</p>
+
+<h2>1. A line that draws itself</h2>
+<p><b>What to do:</b> press <button id="go">Draw the line</button>. A thick
+blue line should appear along the grey one from its left end to its right
+end, at an even speed, over about three seconds, and stay when it is done.
+Nothing blue should be there before you press.</p>
+<div class="stage"><svg width="620" height="170" viewBox="0 0 620 170" fill="none">
+  <path d="M20 110 C80 -20 160 -20 200 75 S330 190 370 75 T540 75 L600 40" stroke="#d8d2c6" stroke-width="2"/>
+  <path id="line" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"
+        d="M20 110 C80 -20 160 -20 200 75 S330 190 370 75 T540 75 L600 40" stroke="#2f62c8" stroke-width="7"/>
+</svg></div>
+<p id="says">The line has not been drawn yet.</p>
+
+<h2>2. Rings that show a part of a hundred</h2>
+<p><b>Nothing to do, just look:</b> each green arc starts at three o'clock and
+goes clockwise. The first covers a quarter of its ring, the second a half,
+the third three quarters, and the last closes with no gap.</p>
+<div class="stage"><svg width="620" height="150" viewBox="0 0 620 150" fill="none" stroke-width="14">
+  <g stroke="#e3ded3"><circle cx="85" cy="75" r="50"/><circle cx="235" cy="75" r="50"/><circle cx="385" cy="75" r="50"/><circle cx="535" cy="75" r="50"/></g>
+  <g stroke="#2f9e5a">
+    <circle cx="85" cy="75" r="50" pathLength="100" stroke-dasharray="25 75"/>
+    <circle cx="235" cy="75" r="50" pathLength="100" stroke-dasharray="50 50"/>
+    <circle cx="385" cy="75" r="50" pathLength="100" stroke-dasharray="75 25"/>
+    <circle cx="535" cy="75" r="50" pathLength="100" stroke-dasharray="100 0"/>
+  </g>
+</svg></div>
+
+<h2>3. Five dashes each</h2>
+<p><b>Nothing to do, just look:</b> the four shapes have different lengths and
+each says it is 10 long, with dashes of 1. Each should have exactly five
+dashes, evenly spaced: long ones on the long line, short ones on the short.</p>
+<div class="stage"><svg width="620" height="150" viewBox="0 0 620 150" fill="none" stroke="#a04a9a" stroke-width="8" stroke-dasharray="1">
+  <path d="M20 25 H600" pathLength="10"/>
+  <path d="M20 55 H170" pathLength="10"/>
+  <rect x="220" y="55" width="120" height="75" pathLength="10"/>
+  <ellipse cx="480" cy="92" rx="100" ry="38" pathLength="10"/>
+</svg></div>
+
+<h2>4. Too many to draw</h2>
+<p><b>Nothing to do, just look:</b> the first square asks for half a million
+dashes around its edge. It should be a plain yellow square with no edge, and
+the second square beside it should have its blue edge as usual.</p>
+<div class="stage"><svg width="620" height="110" viewBox="0 0 620 110" fill="#f0c040" stroke="#2f62c8" stroke-width="6">
+  <rect x="20" y="20" width="70" height="70" pathLength="1000000" stroke-dasharray="1"/>
+  <rect x="130" y="20" width="70" height="70"/>
+</svg></div>
+<script>
+var began = 0;
+function draw(now) {
+  if (!began) began = now;
+  var done = Math.min(1, (now - began) / 3000);
+  document.getElementById('line').setAttribute('stroke-dashoffset', 1 - done);
+  document.getElementById('says').textContent = done < 1 ? 'Drawing: ' + Math.round(done * 100) + '%' : 'Done: the whole line is blue.';
+  if (done < 1) requestAnimationFrame(draw); else began = 0;
+}
+document.getElementById('go').addEventListener('click', function () { if (!began) requestAnimationFrame(draw); });
+</script></body></html>

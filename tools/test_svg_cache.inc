@@ -26,7 +26,7 @@ static void cache_key_contracts(void)
     d.nodes[1].style.fill = (svg_paint_t){.kind = SVG_PAINT_LINEAR, .linear = &linear};
     d.nodes[1].style.stroke = (svg_paint_t){.kind = SVG_PAINT_RADIAL, .radial = &radial};
     double dash[] = {3, 4};
-    d.nodes[1].style.dash = (svg_dash_t){dash, 2, 1};
+    d.nodes[1].style.dash = (svg_dash_t){dash, 2, 1, 0};
     d.nodes[0].style.viewport = (svg_viewport_t){true, true, 64, 64, map};
     d.nodes[1].clip = (svg_clip_source_t){.active = true,
                                           .kind = SVG_NODE_PATH,
@@ -69,6 +69,7 @@ static void cache_key_contracts(void)
     DIFFERENT(s->items[1].style.stroke_style.cap, OS64_GEOMETRY_ROUND_CAP);
     DIFFERENT(s->items[1].style.stroke_style.join, OS64_GEOMETRY_BEVEL);
     DIFFERENT(s->items[1].style.dash.offset, 2);
+    DIFFERENT(s->items[1].style.dash.path_length, 2);
     DIFFERENT(((double *)s->items[1].style.dash.values)[0], 2);
     DIFFERENT(s->items[1].style.visible, false);
     DIFFERENT(s->items[1].style.even_odd, true);
