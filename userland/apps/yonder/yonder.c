@@ -5360,12 +5360,14 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     return child;
 }
 
-// Whether `p` is gone for input: it, or a frame round it, is going. A
-// frame inside a going frame is not marked itself, and is gone with it.
+// Whether `p` is gone for input: it, or a frame round it, is going, or its
+// element left the page in the task under way, which marks it going only
+// once that is over (frames_mark_removed). A frame inside a going frame is
+// not marked itself, and is gone with it.
 static bool page_gone_for_input(const Page *p)
 {
     for (; p != NULL && p->parent != NULL; p = p->parent)
-        if (p->frame_going)
+        if (p->frame_going || yonder_frame_removed(p->frame_host))
             return true;
     return false;
 }
@@ -22162,17 +22164,18 @@ static void form_send(Page *p, int32_t control, os64_page_activation_t how)
 
 // A person's submission whose submit event `p`'s scripts have heard and let
 // go on, `form` sent by `button` (NULL: by itself), nodes the caller holds:
-// what may be sent was decided before that event, so what a listener did to
-// the button since stops nothing (os64_page_form_ask). A form it took out of
-// the document sends nothing.
-static void form_send_decided(Page *p, const os64_html_node_t *form, const os64_html_node_t *button)
+// that the button may send it was decided before that event, so what a
+// listener did to the button since stops nothing (os64_page_form_ask), and
+// the form is validated here only when nothing did before (`validated`). A
+// form a listener took out of the document sends nothing.
+static void form_send_decided(Page *p, const os64_html_node_t *form, const os64_html_node_t *button, bool validated)
 {
     forms_flush();
     char base[OS64_FETCH_URL_MAX];
     size_t cap;
     form_sent(p, page_base_address(p, base, sizeof(base))
                      ? os64_page_form_ask(page_doc(p), base, page_address(p, &cap),
-                                          os64_page_shared_state(page_model(p)), form, button, true)
+                                          os64_page_shared_state(page_model(p)), form, button, validated)
                      : NULL,
               NAV_GO, WAY_BY_PERSON);
 }
@@ -33540,10 +33543,12 @@ static bool input_holds(const InputHold *h)
 // sandbox's word, its validation, its submit event, then the form sent.
 // What is sent is decided when the validation ends (HTML § 4.10.21.3), so
 // what a submit listener does to the button stops nothing and only a form
-// it took out of the document is not sent (form_send_decided); with no
-// scripts, or a task of theirs that failed, the model decides at the door
-// (form_send). The form is held across the event (s_submitting). Nothing is
-// done once `hold` says the document no longer stands for the input.
+// it took out of the document is not sent (form_send_decided). Where no
+// script validated it (none runs, or its task failed), the model does as it
+// is sent, and Enter's goes by the door, which asks the rules of implicit
+// submission too (form_send). The form is held across the event
+// (s_submitting). Nothing is done once `hold` says the document no longer
+// stands for the input.
 static void submission_run(Page *p, const os64_html_node_t *by, os64_page_activation_t how, const InputHold *hold)
 {
     int32_t control = os64_page_control_for(page_model(p), by);
@@ -33560,9 +33565,10 @@ static void submission_run(Page *p, const os64_html_node_t *by, os64_page_activa
     s_submitting = form;
     s_submitting_doc = hold->doc;
     if (!submit_event_in(p, control, how) && input_holds(hold) && s_submitting == form) {
+        const os64_html_node_t *button = how == OS64_PAGE_ACTIVATE_CONTROL ? by : NULL;
         control = os64_page_control_for(page_model(p), by);
-        if (validated)
-            form_send_decided(p, form, how == OS64_PAGE_ACTIVATE_CONTROL ? by : NULL);
+        if (validated || button != NULL)
+            form_send_decided(p, form, button, validated);
         else if (control >= 0)
             form_send(p, control, how);
     }

@@ -2900,8 +2900,8 @@ static void fi_sandbox_forms(bool modern) {
                          kind==3 ? " target=_blank" : "",
                          kind==0 || kind>=3 ? "<input type=submit id=s>" : kind==2 ? "<input type=image alt=go id=s>" : "");
                 fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
-                /* The image button's point goes with it. */
-                const char *to=kind==2 ? "https://fixture.test/send?q=v&x=6&y=6" : "https://fixture.test/send?q=v";
+                /* An image button's point goes with it, as 0,0 (DEBTS.md). */
+                const char *to=kind==2 ? "https://fixture.test/send?q=v&x=0&y=0" : "https://fixture.test/send?q=v";
                 fake_answer(NULL,to,204,"","");
                 snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-same-origin%s%s' src=f.html></iframe>",
                          scripted ? " allow-scripts allow-popups allow-popups-to-escape-sandbox" : "",
@@ -2938,7 +2938,8 @@ static void fi_sandbox_forms(bool modern) {
                          forms ? "sends the form, once" : "submits nothing, fires no submit, one line on the record");
                 check(a!=NULL && ok,fi_name(name,sizeof(name),what));
                 if (a==NULL || !ok)
-                    fprintf(stderr,"%s: heard [%s] refused %lu->%lu sent %d in place %lu->%lu\n",name,
+                    fprintf(stderr,"%s: to %s heard [%s] refused %lu->%lu sent %d in place %lu->%lu\n",name,
+                            nfake_requests>0 ? fake_requests[nfake_requests-1].url : "",
                             a!=NULL ? frames_text_in(a,"log") : "(no frame)",refused,now_refused,sent,(unsigned long)in_place,(unsigned long)s_blank_in_place);
                 if (g.stream.active) stream_drop();
                 if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }

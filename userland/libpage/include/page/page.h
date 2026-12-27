@@ -975,8 +975,10 @@ os64_page_form_ask_t *os64_page_form_read(const os64_page_t *page, os64_page_wha
 // then does to the button stops nothing: its attributes still say how the
 // form goes, and its entry goes with the form while it is that form's submit
 // button and not disabled (Chrome 159's answers, kit
-// frames-f3/named/chrome_nt_sub.txt). A model is built of `doc` over `state`
-// for the read, against `fallback` as os64_page_link_ask reads.
+// frames-f3/named/chrome_nt_sub.txt). `validated` says its constraints were
+// judged before that event; false judges a submitter's here. A model is
+// built of `doc` over `state` for the read, against `fallback` as
+// os64_page_link_ask reads.
 os64_page_form_ask_t *os64_page_form_ask(const os64_html_document_t *doc, const char *fallback, const char *address,
                                          os64_page_state_t *state, const os64_html_node_t *form,
                                          const os64_html_node_t *submitter, bool validated);
