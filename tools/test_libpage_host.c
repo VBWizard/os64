@@ -354,6 +354,11 @@ static const char *verdict_name(os64_page_verdict_t v)
                                      : "REFUSED";
 }
 
+static bool text_same(const char *a, const char *b)
+{
+    return a == NULL || b == NULL ? a == b : strcmp(a, b) == 0;
+}
+
 static void run(PCase c)
 {
     checks++;
@@ -418,6 +423,21 @@ static void run(PCase c)
         fail(c.name, "downgrade %d, want %d", (int)request.downgrade, (int)c.downgrade);
     if (c.check_facts && request.leaves_machine != c.leaves)
         fail(c.name, "leaves_machine %d, want %d", (int)request.leaves_machine, (int)c.leaves);
+    // A link read at its click answers what the model's row does.
+    const os64_page_link_t *row = c.link ? os64_page_link(page, index) : NULL;
+    if (row != NULL) {
+        const char *address = c.document != NULL ? c.document : kPage;
+        os64_page_link_ask_t *ask = os64_page_link_ask(doc, address, address, row->node);
+        os64_page_request_t read;
+        os64_page_verdict_t same = os64_page_activate_link_ask(page, ask, &read);
+        os64_page_link_ask_free(ask);
+        if (same != got || read.reason != request.reason || !text_same(read.url, request.url) ||
+            !text_same(read.fragment, request.fragment) || read.anchor != request.anchor ||
+            read.downgrade != request.downgrade || read.leaves_machine != request.leaves_machine)
+            fail(c.name, "read at its click: %s |%s| %s", verdict_name(same),
+                 read.url != NULL ? read.url : "(none)", os64_page_reason_name(read.reason));
+        os64_page_request_free(&read);
+    }
     os64_page_request_free(&request);
     os64_page_free(page);
     os64_html_document_free(doc);
@@ -638,6 +658,61 @@ static void base_url_cases(void)
     }
 }
 
+// A link read at its click (os64_page_link_ask) and followed after the page
+// has moved on: the place it names is looked for in the page as it then is.
+static void link_ask_cases(void)
+{
+    static const char *const kAt = "https://a.test/dir/page";
+    static const struct { const char *name; bool gone; const char *then; } kCases[] = {
+        {"its place there", false, "https://a.test/dir/page"},
+        {"its place taken out", true, "https://a.test/dir/page"},
+        {"the page's address changed", false, "https://a.test/other"}};
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        checks++;
+        os64_html_document_t *doc = parse("<a id=l href=#here>x</a><p id=here>y</p>", "utf-8");
+        os64_page_t *page = doc != NULL ? os64_page_build(doc, kAt, NULL, NULL) : NULL;
+        if (page == NULL) {
+            fail("link ask", "no page");
+            os64_html_document_free(doc);
+            return;
+        }
+        // About a blank document, whose references another address resolves.
+        os64_page_link_ask_t *ask = os64_page_link_ask(doc, kAt, "about:blank", os64_page_link(page, 0)->node);
+        if (ask == NULL || ask->same_document || !text_same(ask->href.url, kAt))
+            fail("link ask", "a place in the page a blank one takes its base from is not in the blank one");
+        os64_page_link_ask_free(ask);
+        ask = os64_page_link_ask(doc, kAt, kAt, os64_page_link(page, 0)->node);
+        os64_html_node_t *link = (os64_html_node_t *)os64_page_link(page, 0)->node;
+        os64_html_node_t *place = link->next;
+        os64_html_remove(doc, link);
+        if (kCases[i].gone)
+            os64_html_remove(doc, place);
+        os64_page_request_t request;
+        checks++;
+        if (os64_page_activate_link_ask(page, ask, &request) != OS64_PAGE_REFUSED ||
+            request.reason != OS64_PAGE_REASON_STALE)
+            fail("link ask", "a model behind its tree followed one");
+        os64_page_request_free(&request);
+        os64_page_free(page);
+        page = os64_page_build(doc, kCases[i].then, NULL, NULL);
+        os64_page_verdict_t got = os64_page_activate_link_ask(page, ask, &request);
+        bool right = kCases[i].gone ? got == OS64_PAGE_NOTHING && request.reason == OS64_PAGE_REASON_NO_ANCHOR &&
+                                          request.anchor == NULL
+                                    : got == OS64_PAGE_FRAGMENT && request.anchor == place;
+        if (!right || !text_same(request.fragment, "here"))
+            fail("link ask", "%s: %s, anchor %p", kCases[i].name, verdict_name(got), (const void *)request.anchor);
+        os64_page_request_free(&request);
+        checks++;
+        if (os64_page_activate_link_ask(page, NULL, &request) != OS64_PAGE_REFUSED ||
+            request.reason != OS64_PAGE_REASON_NO_MEMORY)
+            fail("link ask", "one that could not be read is not said to be out of memory");
+        os64_page_request_free(&request);
+        os64_page_link_ask_free(ask);
+        os64_page_free(page);
+        os64_html_document_free(doc);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--rebuild-live-state-free") == 0) {
@@ -686,6 +761,7 @@ int main(int argc, char **argv)
         shadow_cases();
         sheets_walk_cases();
         base_url_cases();
+        link_ask_cases();
     }
     if (sweep)
         allocation_sweep();
