@@ -547,8 +547,8 @@ mutants = [
      '        page_navigate(p, again, &ask);', NAV),
     # javascript: in a frame runs for its own origin alone.
     ('nav-frame-javascript-any-origin', YONDER,
-     '    if (!way_origin_same(&asker, &own)) {\n        if (birth)',
-     '    if (false && !way_origin_same(&asker, &own)) {\n        if (birth)', JS),
+     '        if (!way_origin_same(&asker, &own)) {\n            if (birth)',
+     '        if (false && !way_origin_same(&asker, &own)) {\n            if (birth)', JS),
     # The request is from the source: its Referer and initiator, kept at
     # the commit for document.referrer.
     ('nav-request-from-source', YONDER,
@@ -571,9 +571,9 @@ mutants = [
     # the target alone, the source's address and origin are recorded at
     # the ask and travel with the request to its perform.
     ('nav-request-outlives-source', NAVAUTH,
-     '    request.source = request.entry = NULL;\n',
-     '    if (!navigation_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }\n'
-     '    request.source = request.entry = NULL;\n', NAV),
+     '    request->source = request->entry = NULL;\n',
+     '    if (!navigation_current(request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }\n'
+     '    request->source = request->entry = NULL;\n', NAV),
     ('nav-source-address-travels', SCRIPTS,
      '    os64_strcopy(out->from, sizeof(out->from), r->snapshot.source_url);',
      '    os64_strcopy(out->from, sizeof(out->from), r->url);', NAV),
@@ -643,11 +643,10 @@ mutants = [
      '    if (kind != OS64_DOM_NAVIGATE_NONE) d_navigation_cancel(dom->browsing_context);',
      '', NAV),
     ('nav-request-keeps-the-own-ask', NAVAUTH,
-     '    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if',
-     '    if (0) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if', NAV),
-    ('nav-request-keeps-the-src-mark', NAVAUTH,
-     '    else if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);',
-     '', NAV),
+     '    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n'
+     '    else d_frame_unmark(context);',
+     '    if (context->parent) d_frame_unmark(context);', NAV),
+    ('nav-request-keeps-the-src-mark', NAVAUTH, '    else d_frame_unmark(context);\n', '', NAV),
     ('nav-src-keeps-the-request', YONDER,
      '                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));\n',
      '', NAV),
@@ -703,7 +702,7 @@ mutants = [
      '    if (l == NULL || (srcdoc_len != 0 && bytes == NULL)) {',
      '    if (l == NULL || (verdict == WAY_FRAME_SRCDOC && bytes == NULL)) {', SRCDOC),
     ('srcdoc-load-takes-a-trip', YONDER,
-     '    if (l->srcdoc || l->local) {', '    if (l->local) {', SRCDOC),
+     '    if (l->srcdoc || l->local || l->memory) {', '    if (l->local || l->memory) {', SRCDOC),
     ('srcdoc-quirks-not-asked', YONDER, '    opt.srcdoc = l->srcdoc;', '    opt.srcdoc = false;', SRCDOC),
     ('srcdoc-commit-not-inheriting', YONDER,
      "l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, l->sandbox)",
@@ -712,8 +711,8 @@ mutants = [
      '    c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;', '    c->frame_srcdoc = false;',
      SRCDOC),
     ('srcdoc-referrer-whole', YONDER,
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;\n',
-     '    const char *about = c->frame_asked ? "about:blank" : NULL;\n', SRCDOC),
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank"\n',
+     '    const char *about = c->frame_asked ? "about:blank"\n', SRCDOC),
     ('srcdoc-reload-by-address', YONDER,
      '        if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {',
      '        if (false && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {', SRCDOC),
@@ -754,8 +753,8 @@ mutants = [
      '    bool based = c->frame_inherits || c->frame_asked || c->frame_base != NULL;\n',
      '    bool based = c->frame_inherits;\n', BLANK),
     ('blank-referrer-whole-address', YONDER,
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;\n',
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : NULL;\n', BLANK),
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank"\n',
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc"\n', BLANK),
     ('blank-cookies-of-own-address', YONDER,
      '    document->cookies_of_holder = c->frame_asked || c->frame_holders_cookies;\n',
      '    document->cookies_of_holder = false;\n', BLANK),
