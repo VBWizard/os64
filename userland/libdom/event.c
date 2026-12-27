@@ -4210,10 +4210,9 @@ JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target,
 
 /* SECURITYPOLICYVIOLATIONEVENT (CSP Level 3 § 5.1): a family's interface
  * (families.c), made with the Trusted Types family, which makes its
- * prototype and calls these for its constructor and its members. Nothing
- * fires one while nothing is enforced (DEBTS.md, "Trusted Types: the API
- * is present and nothing is enforced"); a page may make one. Chrome 159 gives a constructed one
- * bubbles true, cancelable false and composed true whatever its init says
+ * prototype and calls these for its constructor and its members. The
+ * Trusted Types check fires one for each violation (trusted_check.c); a
+ * page may make one too. Chrome 159 gives a constructed one bubbles true, cancelable false and composed true whatever its init says
  * (TRUSTED_TYPES.md § 1.3, D6), and requires none of its init's members:
  * each absent one is "" or 0, and disposition "enforce". */
 

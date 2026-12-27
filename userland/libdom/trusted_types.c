@@ -3,14 +3,11 @@
 
 /* TRUSTED TYPES (docs/design/pending/TRUSTED_TYPES.md; the W3C Trusted
  * Types specification, to Chrome 159's behaviour where the two differ).
- * The API whole, with nothing enforced: the factory, its policies and
- * their values, the type table, `trustedTypes`, and the two ways a value
- * reaches a sink, d_trusted_text and the engine's eval hook (libjs patch
- * 0071). Every sink of TRUSTED_TYPES.md § 3.1 whose libdom entry or
- * engine path converts a value goes through one of the two, so TT-2's
- * enforcement goes inside them; the sinks that convert nowhere here (a
- * script's text at prepare, a `javascript:` URL) are TT-2's own sites,
- * named in that table.
+ * The API: the factory, its policies and their values, the type table,
+ * `trustedTypes`, and the two ways a value reaches a sink, d_trusted_text
+ * and the engine's eval hook (libjs patch 0071). What a document's policies
+ * require of a value, at these and at the sinks that convert nowhere here,
+ * is trusted_check.c's.
  *
  * The interfaces are the Trusted Types family (families.c), made whole on
  * the first touch of a name or the getter's first call. Their members are

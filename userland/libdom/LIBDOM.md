@@ -1766,10 +1766,23 @@ the sink's kind its own text, read from its slot (so a replaced
 always did; setAttribute and setAttributeNS read through
 `d_trusted_attribute_text`, which gives a trusted value of any kind its
 text, as their `(TrustedType or DOMString)` value does in Chrome.
-Nothing is enforced (DEBTS.md, "Trusted Types: the API is present and
-nothing is enforced"). The engine's eval and Function and its kin ask
+The engine's eval and Function and its kin ask
 `d_trusted_types_install`'s callback for an object's text (libjs patch
 0071).
+
+`trusted_check.c` is the enforcement (TRUSTED_TYPES.md § 5). A binding has
+a list of policies (`way_csp_list_t`, libway): its host's
+`os64_dom_options_t.policies`, a hold of the binding's own, and what the
+`<meta>` elements that come under its head add. Where one requires
+trusted types, `d_trusted_asks`, a sink given anything else asks the
+document's default policy, then the list as it stands after that call, and
+each policy that requires them raises a `securitypolicyviolation` event as a
+task of its own. A script's text is known by a bit of its node and, once
+its children have changed, an entry of its binding's table; where neither
+says a policy gave it, it is judged at prepare, and `os64_dom_script_text`
+gives the host what runs. `os64_dom_address_judged` is asked by the host
+before a `javascript:` address's code runs, and `os64_dom_head_policies` is a
+document's list where it has no binding.
 
 - **Held to Chrome's capture.** The DOM host's `tt` part replays the probe
   of `tools/tt_captures/` in a window, a worker, a frame and a sandboxed
