@@ -24248,6 +24248,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_csp_sandbox.inc"
 #include "test_yonder_link_asks.inc"
 #include "test_yonder_script_asks.inc"
+#include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_frames_pictures.inc"
@@ -24285,7 +24286,8 @@ int main(void)
          * data: and blob: documents, the abort of its document at a
          * navigation's start and the page's parser building into it, and
          * getBBox answered from the layout, alone; =abort that abort alone;
-         * =input the input a frame takes alone; =nav a frame's navigations
+         * =input the input a frame takes alone; =followed a frame's own
+         * links and forms alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
@@ -24313,6 +24315,8 @@ int main(void)
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"into")) {
             frames_into_cases();
+        } else if (os64_streq(only,"followed")) {
+            frames_followed_cases();
         } else if (os64_streq(only,"fragments")) {
             fragment_door_cases();
         } else if (os64_streq(only,"input")) {
@@ -24940,6 +24944,7 @@ int main(void)
     stopped_cases();
     link_ask_yonder_cases();
     script_ask_cases();
+    frames_followed_cases();
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();

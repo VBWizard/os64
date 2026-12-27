@@ -23,7 +23,10 @@ line, so one page can be served sandboxed by its response
 
 A POST is answered as a GET of the same address would be, its request body
 read and dropped (its length is logged), as a media player's POST that asks
-for bytes is answered.
+for bytes is answered. `?echo=1` answers a small page that says how it was
+asked and shows the request body's first 4096 bytes, with a link back to the
+file the address names, so a page can show a person that a form's body
+arrived.
 
 --rate sends every body at most that fast, so a seek in a sound can land past
 what has arrived; --no-ranges answers every request whole and says nothing of
@@ -41,6 +44,7 @@ The guest reaches it at 10.0.2.2:<port>.
 """
 
 import argparse
+import html
 import http.server
 import os
 import re
@@ -56,8 +60,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        # The request body read and dropped: by its length, or by its chunks.
+        # The request body read and dropped but for what ?echo=1 shows: by
+        # its length, or by its chunks.
         dropped = 0
+        self.body_head = b''
         if self.headers.get('Transfer-Encoding', '').lower() == 'chunked':
             while True:
                 size = int(self.rfile.readline().split(b';')[0].strip() or b'0', 16)
@@ -65,7 +71,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     while self.rfile.readline() not in (b'\r\n', b'\n', b''):
                         pass
                     break
-                dropped += len(self.rfile.read(size))
+                got = self.rfile.read(size)
+                dropped += len(got)
+                self.body_head = (self.body_head + got)[:4096]
                 self.rfile.readline()
         else:
             left = int(self.headers.get('Content-Length') or 0)
@@ -74,6 +82,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not got:
                     break
                 dropped += len(got)
+                self.body_head = (self.body_head + got)[:4096]
                 left -= len(got)
         self.method_said = f'POST (body {dropped} bytes)'
         self.do_GET()
@@ -104,6 +113,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             print(f'{said} {self.path} -> {status} (asked)', flush=True)
+            return
+        if 'echo' in asks:
+            shown = html.escape(getattr(self, 'body_head', b'').decode('utf-8', 'replace')) or 'nothing'
+            back = html.escape(urllib.parse.urlsplit(self.path).path)
+            body = ('<!doctype html><meta charset="utf-8"><title>echo</title>'
+                    '<body style="margin:0;padding:10px;background:#f3d3dc;color:#2f2b25;font:17px sans-serif">'
+                    f'<p style="margin:0 0 8px">Asked by <b>{self.command}</b>. The body held: <b>{shown}</b></p>'
+                    f'<a href="{back}">Back to the start</a>\n').encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            print(f'{said} {self.path} -> 200 (echo)', flush=True)
             return
         path = self.translate_path(self.path)
         if not os.path.isfile(path):

@@ -291,12 +291,12 @@ static void retirement_no_navigation(RetirementProvider *p, const char *label)
     os64_dom_navigation_t ask;
     bool taken = os64_dom_take_navigation(p->binding, &ask);
     check(!taken && ask.kind == OS64_DOM_NAVIGATE_NONE, label);
-    /* A failing implementation can return held nodes, or a link's record;
-     * give those back so the assertion, rather than fixture teardown,
-     * diagnoses the regression. */
+    /* A failing implementation can return a held node, or a link's or a
+     * form's record; give those back so the assertion, rather than fixture
+     * teardown, diagnoses the regression. */
     os64_page_link_ask_free(ask.link);
+    os64_page_form_ask_free(ask.form);
     if (ask.node) os64_html_release(p->base.document, ask.node);
-    if (ask.submitter) os64_html_release(p->base.document, ask.submitter);
 }
 static uint64_t retirement_storage_identity(void *opaque, const char *origin)
 {

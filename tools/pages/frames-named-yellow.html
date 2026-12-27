@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The yellow page</title>
+<style>body{margin:0;padding:10px;background:#f5e6a8;color:#2f2b25;font:17px sans-serif}p{margin:0 0 8px}</style>
+<p>Now it is yellow. Your word was <b id="word">(no script ran to read it)</b></p>
+<p><a href="frames-named-kid.html">Back to the start</a></p>
+<script>
+document.getElementById('word').textContent = new URLSearchParams(location.search).get('word') || '(nothing)';
+</script>
