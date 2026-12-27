@@ -33,11 +33,12 @@
  * | TrustedHTMLParserOptions | none (see createParserOptions) | createParserOptions                     |
  *
  * A record's strings and callbacks are traced by its class's gc_mark and
- * freed by its finalizer. What a member makes is made in the window of the
- * object it was called on, whichever window's member it is, and what it
- * throws in its own realm (LIBDOM.md § The receiver's window). The binding
- * a record names is not counted: it is freed after the engine and its
- * objects are, and it is read only once d_receiver_admit has passed it. */
+ * freed by its finalizer. The policies, values and options a member makes
+ * are made in the window of the object it was called on, whichever window's
+ * member it is, and what it throws in its own realm (LIBDOM.md § The
+ * receiver's window). The binding a record names is not counted: a
+ * cluster's bindings are freed together, after the engine and its objects
+ * are, so a record never outlives it. */
 
 static JSClassID value_slot, policy_slot, factory_slot, options_slot;
 static int options_mark;
@@ -250,8 +251,8 @@ static const char *const kCallbackNames[CB_COUNT] = {
 
 /* The policy's `callback` called with `first`, then argv[1] onwards as
  * given, `this` undefined; a policy whose options named no such member is
- * refused in Chrome's words, and a callback whose window has gone as every
- * callback whose answer is needed now is (d_synchronous_call). */
+ * refused in Chrome's words, and a callback that can run no more
+ * (d_capture_retired) as d_synchronous_call refuses every one. */
 static JSValue policy_call(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *policy, int callback, JSValueConst first, int argc,
                            JSValueConst *argv)
 {
@@ -606,7 +607,8 @@ static JSValue get_property_type(JSContext *ctx, int argc, JSValueConst *argv)
 }
 
 /* getTypeMapping(ns) (D1): a new object every call, from Chrome's text,
- * with no namespace or ""; null for any other. */
+ * with no namespace or ""; null for any other. Its objects are the
+ * member's realm's, as Chrome's are, whichever window's factory is asked. */
 static JSValue get_type_mapping(JSContext *ctx, int argc, JSValueConst *argv)
 {
     if (argc > 0 && !JS_IsUndefined(argv[0])) {

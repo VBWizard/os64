@@ -1032,6 +1032,11 @@ callbacks|live, the frame's policy, createParserOptions = [object TrustedHTMLPar
 callbacks|live, the frame's policy, what createParserOptions handed its callback = [object Object] of the frame
 callbacks|live, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
 callbacks|live, its createHTML = [object TrustedHTML] of the page
+callbacks|live, a policy the frame's code made earlier of the page's functions, createHTML = [object TrustedHTML] of the page
+callbacks|live, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks|live, its createHTML = [object TrustedHTML] of the page
+callbacks|live, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks|live, the frame's code asking the frame's factory = [object TrustedTypePolicy] of the frame
 callbacks|removed by its callback, createHTML = [object TrustedHTML] of the page
 callbacks|removed by its callback, createHTML's text throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
 callbacks|removed, the page's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
@@ -1046,6 +1051,11 @@ callbacks|removed, the frame's policy, createParserOptions throws Error of the f
 callbacks|removed, the frame's policy, what createParserOptions handed its callback = undefined
 callbacks|removed, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
 callbacks|removed, its createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, a policy the frame's code made earlier of the page's functions, createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks|removed, its createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks|removed, the frame's code asking the frame's factory throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
 callbacks navigated|live, the page's policy, createHTML = [object TrustedHTML] of the page
 callbacks navigated|live, the page's policy, createScript = [object TrustedScript] of the page
 callbacks navigated|live, the page's policy, createScriptURL = [object TrustedScriptURL] of the page
@@ -1058,6 +1068,11 @@ callbacks navigated|live, the frame's policy, createParserOptions = [object Trus
 callbacks navigated|live, the frame's policy, what createParserOptions handed its callback = [object Object] of the frame
 callbacks navigated|live, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
 callbacks navigated|live, its createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, a policy the frame's code made earlier of the page's functions, createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks navigated|live, its createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks navigated|live, the frame's code asking the frame's factory = [object TrustedTypePolicy] of the frame
 callbacks navigated|navigated, the page's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
 callbacks navigated|navigated, the page's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
 callbacks navigated|navigated, the page's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
@@ -1070,3 +1085,8 @@ callbacks navigated|navigated, the frame's policy, createParserOptions throws Er
 callbacks navigated|navigated, the frame's policy, what createParserOptions handed its callback = undefined
 callbacks navigated|navigated, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
 callbacks navigated|navigated, its createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, a policy the frame's code made earlier of the page's functions, createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks navigated|navigated, its createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks navigated|navigated, the frame's code asking the frame's factory throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.

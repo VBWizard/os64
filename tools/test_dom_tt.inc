@@ -337,8 +337,8 @@ static void tt_hand_cases(const char *capture, size_t capture_length, const char
  * begin with its name, each difference a line of __ttresult unless named:
  * [page, Chrome's line, reason, what must still hold of both lines]. */
 static const char kTtPageCompare[] =
-    "(function(){function kGone(c,h){return c.replace(/ of the frame: Failed to execute '\\w+' on 'TrustedTypePolicy': /,': ')"
-    "===h.replace(/ of the (page|frame): /,': ');}var named=["
+    "(function(){function kGone(c,h){return h===c.replace(/ of the (page|frame): Failed to execute '\\w+' on 'TrustedTypePolicy': /,"
+    "/, the frame's policy, /.test(c)?' of the frame: ':' of the page: ');}var named=["
     /* DEBTS.md, "A DataCloneError's message is not Chrome's". */
     "['clone','^(structuredClone|postMessage) throws DataCloneError: ','the clone refuses in its own words',"
     "function(c,h){return /^[A-Za-z]+ throws DataCloneError: /.test(h)&&c.split(':')[0]===h.split(':')[0];}],"

@@ -1,8 +1,8 @@
 <!DOCTYPE html><body><script>
 // A policy whose callbacks are a frame's functions, the page's policy and
 // the frame's own, with the frame there and then with it gone: removed, by
-// one of the callbacks as it runs, or, at ?navigated, navigated. Each row
-// says what came back or was thrown, and whose: the window whose prototype
+// one of the callbacks as it runs, or, at ?navigated, navigated; and
+// policies the frame's code makes of the page's functions. Each row says what came back or was thrown, and whose: the window whose prototype
 // it has.
 var out = [], handed, f = document.createElement('iframe'), first = true;
 document.body.appendChild(f);
@@ -20,6 +20,9 @@ function theirs(first, answer) { return w.Function('first', 'return function (x)
 var options = {}, leaves = {createHTML: theirs(function () { f.remove(); }, 'x + "?"')};
 names.forEach(function (n) { options[n] = theirs(function (x) { handed = x; }, n === 'createParserOptions' ? '{}' : 'x + "?"'); });
 var policies = [['the page\'s policy', window.trustedTypes.createPolicy('page', options)], ['the frame\'s policy', w.trustedTypes.createPolicy('frame', options)]];
+// The frame's code making a policy of a factory, of the page's functions.
+var mine = {createHTML: function (s) { return s + '!'; }}, frames = w.Function('factory', 'options', 'return factory.createPolicy("made", options);');
+var early = frames(window.trustedTypes, mine), frameFactory = w.trustedTypes;
 var leaving = window.trustedTypes.createPolicy('leaving', leaves);
 function all(state) {
     policies.forEach(function (row) {
@@ -33,15 +36,25 @@ function all(state) {
     t(state + ', a policy made now of those callbacks', function () { return made = window.trustedTypes.createPolicy(state, options); });
     t(state + ', its createHTML', function () { return made.createHTML('q'); });
 }
+function incumbents(state) {
+    var made;
+    t(state + ', a policy the frame\'s code made earlier of the page\'s functions, createHTML', function () { return early.createHTML('q'); });
+    t(state + ', a policy the frame\'s code makes now of the page\'s functions', function () { return made = frames(window.trustedTypes, mine); });
+    t(state + ', its createHTML', function () { return made.createHTML('q'); });
+    t(state + ', the frame\'s code asking for a policy whose createHTML is 5', function () { return frames(window.trustedTypes, {createHTML: 5}); });
+    t(state + ', the frame\'s code asking the frame\'s factory', function () { return frames(frameFactory, mine); });
+}
 function finish() { document.body.textContent = out.join('\n'); }
 all('live');
+incumbents('live');
 if (window.navigated || location.search === '?navigated') {
-    f.onload = function () { f.onload = null; all('navigated'); finish(); };
+    f.onload = function () { f.onload = null; all('navigated'); incumbents('navigated'); finish(); };
     f.src = 'about:blank?2';
 } else {
     t('removed by its callback, createHTML', function () { return leaving.createHTML('q'); });
     t('removed by its callback, createHTML\'s text', function () { return String(leaving.createHTML('q')); });
     all('removed');
+    incumbents('removed');
     finish();
 }
 </script></body>

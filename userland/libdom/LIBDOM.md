@@ -237,7 +237,8 @@ lists and a mark's or measure's detail, a Range's rects, a
 `getComputedStyle` declaration, a `matchMedia` list, a
 `structuredClone` copy). What it throws is made in its own realm, as
 Chrome 159 makes it; Chrome's exceptions are kept where they are made: a
-WebIDL default `toJSON` makes its object in the member's realm, and
+WebIDL default `toJSON` makes its object, and Trusted Types'
+`getTypeMapping` its objects, in the member's realm, and
 `structuredClone`'s DataCloneError is the receiver's. A promise a
 member's steps make is the realm's of the object it was called on, and
 so are its value and what a step rejects it with: a window's member's

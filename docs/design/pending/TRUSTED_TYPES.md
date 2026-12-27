@@ -449,11 +449,11 @@ its kin do on a script under one is a capture TT-2 owes.
 A member can be taken from one window's interface and called on another
 window's factory or policy. LIBDOM.md § The receiver's window is the rule:
 what a member reads and makes is the window's of the object it was called
-on, and what it throws is made in the member's own. Chrome 159 follows it
-for every member, whichever of the two windows is the frame's and whether
-the frame is there or has been removed (`tools/tt_captures/tt_hand_borrowed.html`;
-`chrome_hand_pages.txt`'s `borrowed` lines, each a case of the `tt` part).
-A frame navigated rather than removed answers as a removed one.
+on, and what it throws is made in the member's own. Chrome 159 follows it,
+whichever of the two windows is the frame's and whether the frame is there
+or has been removed (`tools/tt_captures/tt_hand_borrowed.html`;
+`chrome_hand_pages.txt`'s `borrowed` lines, each a case of the `tt` part),
+but for the objects getTypeMapping makes, which are the member's window's.
 
 The factory's record and a policy's each name the binding they were made in
 (trusted_types.c), as a Range's and a Performance's do.
@@ -482,16 +482,21 @@ yonder takes Chrome's answer.
 window's functions. Its callbacks are captured at createPolicy and called as
 every callback whose answer is needed at once is (internal.h
 `DSynchronousCallback`, a NodeFilter's way). Chrome 159's rows
-(`tools/tt_captures/tt_hand_callbacks.html`, the `callbacks` lines), the same
-for the page's policy and the frame's own, and for each of the four
-callbacks:
+(`tools/tt_captures/tt_hand_callbacks.html`, the `callbacks` lines):
 
-| the callback's frame | what createHTML and its kin do |
-|---|---|
-| there | the callback runs; the dictionary createParserOptions hands it is made in the callback's window |
-| removed by the callback as it runs | its answer is taken, and the value is made |
-| removed or navigated before the call | a plain Error, "The provided callback is no longer runnable."; the callback does not run |
-| gone before createPolicy | the policy is made, and its createHTML throws that Error |
+| the frame | what createHTML and its kin do | taken with |
+|---|---|---|
+| there | the callback runs; the dictionary createParserOptions hands it is made in the callback's window | each of the four callbacks, the page's policy and the frame's |
+| removed by the callback as it runs | its answer is taken, and the value is made | createHTML, the page's policy |
+| removed or navigated before the call | a plain Error, "The provided callback is no longer runnable."; the callback does not run | each of the four, the page's policy and the frame's |
+| gone before createPolicy is given its function | the policy is made, and its createHTML throws that Error | the page's policy |
+| gone, its code having made the policy of the page's functions, before it went or after | the policy is made, and its createHTML throws that Error | the page's policy |
+
+The last row is Blink's rule for every callback: it runs only while both its
+own window and the one whose code handed it over are there
+(`d_capture_retired`). The record of a callback handed over by code whose
+window has gone names that window (report.c `d_synchronous_capture`), for a
+NodeFilter and a forEach as for a policy.
 
 yonder's Error lacks Blink's prefix and is made in the member's window where
 Chrome makes it in the callback's: the DEBTS row "Under the Chrome agent many

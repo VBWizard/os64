@@ -46,6 +46,7 @@ TIMER_C = 'userland/libdom/timer.c'
 WORKER_C = 'userland/libdom/worker.c'
 FRAMES_C = 'userland/libdom/frames.c'
 EVENT_C = 'userland/libdom/event.c'
+REPORT_C = 'userland/libdom/report.c'
 FAMILIES_C = 'userland/libdom/families.c'
 EVAL_PATCH = 'userland/libjs/patches/0071-host-code-for-eval.patch'
 MANIFEST = 'userland/libjs/manifest.json'
@@ -167,6 +168,9 @@ mutants = [
     ('callback-of-a-window-gone-runs', TYPES_C,
      'd_synchronous_call(dom, ctx, &policy->callbacks[callback], JS_UNDEFINED, count, args);',
      'JS_Call(ctx, policy->callbacks[callback].captured.value, JS_UNDEFINED, count, args); (void)dom;', (TT,)),
+    ('gone-codes-callback-refused-when-handed-over', REPORT_C,
+     '    if (incumbent != NULL) {',
+     '    if (false) {', (TT,)),
     ('callback-handed-the-members-dictionary', TYPES_C,
      'JS_NewObject(d_object_realm(ctx, policy->callbacks[CB_PARSER_OPTIONS].captured.value));',
      'JS_NewObject(ctx);', (TT,)),
