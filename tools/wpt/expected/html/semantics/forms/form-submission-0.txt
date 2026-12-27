@@ -1,0 +1,29 @@
+# WPT's html/semantics/forms/form-submission-0 in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/semantics/forms/form-submission-0 --update
+# rewrites [passing].
+[required]
+[excluded]
+[passing]
+SubmitEvent.window.html	Failing SubmitEvent constructor
+SubmitEvent.window.html	SubmitEvent.submitter remains set after dispatch in a shadow tree
+SubmitEvent.window.html	Successful SubmitEvent constructor
+SubmitEvent.window.html	Successful SubmitEvent constructor; empty dictionary
+SubmitEvent.window.html	Successful SubmitEvent constructor; missing dictionary
+SubmitEvent.window.html	Successful SubmitEvent constructor; null/undefined dictionary
+SubmitEvent.window.html	Successful SubmitEvent constructor; null/undefined submitter
+form-submit-invalid.html	Form can be submitted when it contains invalid inputs and has novalidate attribute
+form-submit-invalid.html	Form can be submitted when it contains valid inputs
+form-submit-invalid.html	Form can't be submitted when it contains invalid inputs
+form-submitters.html	Form is not submitted by other button types
+form-submitters.html	Form is not submitted by other input types
+form-submitters.html	Form is submitted by image inputs
+form-submitters.html	Form is submitted by submit buttons
+form-submitters.html	Form is submitted by submit inputs
+historical.window.html	invalid event is only supported for form controls
+newline-normalization.html	Constructing the entry list shouldn't perform newline normalization: \\r\\n in the name
+newline-normalization.html	Constructing the entry list shouldn't perform newline normalization: \\r\\n in the value
+submit-event-shadow-host.html	A composed SubmitEvent can target the submitter's own shadow host
+submit-event.html	Clicking a submit button sets the submitter
+submit-event.html	Requesting submit with a submitter sets the submitter
+submit-event.html	Requesting submit without a submitter does not set the submitter

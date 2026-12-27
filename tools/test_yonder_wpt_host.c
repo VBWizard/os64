@@ -3,8 +3,8 @@
  *
  *   test_yonder_wpt_host --wpt <checkout> --dir <dir> --expect <file>
  *                        [--pages <file>] [--update] [--only <substring>]
- *                        [--report <file>] [--modern-off] [--fault]
- *                        [--short-read <path>]
+ *                        [--report <file>] [--modern-off] [--frames]
+ *                        [--fault] [--short-read <path>]
  *
  * The window is the scripted-page host's (that file is included whole,
  * without its main, for its fakes of the OS: the pool, the mailbox, the
@@ -16,7 +16,10 @@
  * how a slice shows its required tests are its own surface's: then every
  * [required] test that passes is listed as LEAKED and fails the run, the
  * baseline is not compared (it is the switch on's), and --update is
- * refused.
+ * refused. The frames switch is off, as an untouched yonder.conf leaves it;
+ * --frames turns it on, so a page's frames are loaded from the checkout and
+ * run. The run is then compared with the same baseline, which is the
+ * switch off's, and --update is refused.
  *
  * WHAT IS RUN: with --pages, the pages that file lists, which
  * tools/wpt/pages.py makes from WPT's own MANIFEST.json (the suite's list of
@@ -187,6 +190,8 @@ static size_t wpt_npages, wpt_pages_cap;
 static bool wpt_navigated;
 /* The window's modern switch is off (--modern-off). */
 static bool wpt_modern_off;
+/* The window's frames switch is on (--frames). */
+static bool wpt_frames;
 /* --fault: a fault in the fakes after the last page, as if one had been
  * met, for the selftest to prove a faulted run rewrites nothing. */
 static bool wpt_fault;
@@ -869,6 +874,8 @@ static bool wpt_cancel_image(os64_work_id_t id)
     return false;
 }
 
+static bool wpt_never_cancelled(void *ctx) { (void)ctx; return false; }
+
 /* The worker's answer to every fetch the window has out, as the pool would
  * reap them: true when there was one. */
 static bool wpt_answer(void) {
@@ -944,6 +951,16 @@ static bool wpt_answer(void) {
         wpt_images[0]=wpt_images[--wpt_nimages];void *got=NULL;
         work.run(work.job,NULL,NULL,&got);reaped(id,work.job,got);any=true;
     }
+    /* A frame's load, whole: its worker's own run, whose libfetch (faked)
+     * the checkout answers as it does a script's request. */
+    while(nframe_jobs>0) {
+        os64_work_id_t id=frame_jobs[0].id; yonder_trip_t *job=frame_jobs[0].job;
+        frame_jobs[0]=frame_jobs[--nframe_jobs];
+        void *got=NULL;
+        (void)yonder_trip_run(job,wpt_never_cancelled,NULL,&got);
+        reaped(id,job,got);
+        any=true;
+    }
     if(pool_work.job && *(const uint32_t *)pool_work.job==YONDER_JOB_TRIP)
         wpt_navigated=true;
     return any;
@@ -969,6 +986,7 @@ static bool wpt_turns(void) {
         bool quiet=yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
         workers_turn();
         bool more=stream_turn();
+        if(wpt_frames) more=frames_load_turn() || more;
         more=coming_turn() || more;
         if (s_web_audio) more=media_turn() || more;
         more=script_turn() || more;
@@ -978,6 +996,11 @@ static bool wpt_turns(void) {
          * loop takes them: before the frame's (here unpainted) paint. */
         more=resizes_turn() || more;
         more=intersections_turn() || more;
+        if(wpt_frames) {
+            frames_turn();
+            frames_resources();
+            more=frames_lay_out() || more;
+        }
         /* This headless runner presents no pixels, but completes the same
          * frame boundary so subsequent animation requests can become due. */
         motion_painted();
@@ -1185,6 +1208,7 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
      * page's animations a time from that page's end. */
     s_frames=(frame_plan_t){0};
     g.modern=!wpt_modern_off;
+    s_frames_switch=wpt_frames;
     s_web_audio = !strncmp(wpt_dir, "webaudio/", 9);
     if (s_web_audio) yonder_audio_graph_init(offline_ready);
     s_ranges=true;
@@ -1421,8 +1445,8 @@ static bool wpt_pages_sound(void) {
 
 static int wpt_usage(void) {
     fprintf(stderr,"usage: test_yonder_wpt_host --wpt <checkout> --dir <dir> --expect <file>"
-        " [--pages <file>] [--update] [--only <substring>] [--report <file>] [--modern-off] [--fault]"
-        " [--short-read <path>]\n");
+        " [--pages <file>] [--update] [--only <substring>] [--report <file>] [--modern-off] [--frames]"
+        " [--fault] [--short-read <path>]\n");
     return 2;
 }
 
@@ -1438,6 +1462,7 @@ int main(int argc, char **argv) {
         else if(i+1<argc && !strcmp(argv[i],"--only")) only=argv[++i];
         else if(i+1<argc && !strcmp(argv[i],"--report")) wpt_report=argv[++i];
         else if(!strcmp(argv[i],"--modern-off")) wpt_modern_off=true;
+        else if(!strcmp(argv[i],"--frames")) wpt_frames=true;
         else if(!strcmp(argv[i],"--fault")) wpt_fault=true;
         else if(i+1<argc && !strcmp(argv[i],"--short-read")) wpt_short_read=argv[++i];
         else return wpt_usage();
@@ -1445,6 +1470,10 @@ int main(int argc, char **argv) {
     if(wpt_root==NULL || wpt_dir==NULL || expect==NULL) return wpt_usage();
     if(update && wpt_modern_off) {
         fprintf(stderr,"wpt: --update writes the switch on's baseline, and --modern-off turns it off\n");
+        return 2;
+    }
+    if(update && wpt_frames) {
+        fprintf(stderr,"wpt: --update writes the baseline without frames, and --frames turns them on\n");
         return 2;
     }
     if(wpt_bad_name(wpt_dir)!=NULL) {

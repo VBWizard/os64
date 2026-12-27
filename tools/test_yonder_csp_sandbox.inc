@@ -363,7 +363,7 @@ static void csp_root_door_cases(const char *mode) {
 
     /* A form a person sends from a page whose word refuses it an origin
      * (allow-forms alone) is asked with no Referer, as no origin
-     * (form_send_as, page_navigation_from), as Chrome 159 sends one (f319
+     * (form_sent, page_navigation_from), as Chrome 159 sends one (f319
      * t_fpost2: Origin null). */
     csp_page(WAY_SANDBOX_ALL & ~WAY_SANDBOX_FORMS,"<style>html,body{margin:0}input{display:block;width:100px;"
              "height:25px;margin:0;border:0}</style><form action=/send><input id=f name=q value=v>"
@@ -621,6 +621,7 @@ static void csp_formless_cases(const char *mode) {
                             forms_place();
                         }
                         unsigned long before=probe_reasons_said;
+                        int asked=nfake_requests;
                         int32_t x=frame ? 110 : 50, y=frame ? 60 : 12;
                         fi_ui_click(x,row->how==CSP_CLICKED ? y+25 : y);
                         if (row->how==CSP_KEYED) { fi_key('\t'); fi_key(' '); }
@@ -636,8 +637,7 @@ static void csp_formless_cases(const char *mode) {
                                  want ? "says it belongs to no form, once" : "says nothing");
                         bool ok=heard!=NULL && os64_streq(heard,scripted && row->how!=CSP_ENTERED ? "c" : "") &&
                                 said==want && row_says==(want!=0) && frames_record_times(refused)==0 &&
-                                frames_record_times("submit control clicked in a frame")==0 &&
-                                frames_record_times("form sent by Enter in a frame's field")==0 && !g.stream.active;
+                                nfake_requests==asked && !g.stream.active;
                         check(ok,what);
                         if (!ok) printf("%s: heard [%s], said %lu, the row [%s]\n",what,heard,said,g.status_text);
                         if (frame) frames_load_drop(); else loop_drop();

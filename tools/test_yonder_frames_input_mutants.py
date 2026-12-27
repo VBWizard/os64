@@ -5,9 +5,10 @@ frame paths of pointer_input.inc and yonder.c, a frame's controls'
 widgets in yonder.c's forms section, and the counters libpage and libhtml
 keep of states and documents moved, which gate the frames' compare, and
 the page's activation across its windows in scripts.c), against the scripted-page host's frames
-input cases; and to what a frame's scripts are told of its pictures
-(IFRAME.md § A picture's events; the `pic-` mutants, against
-YONDER_FRAMES_ONLY=pictures). A mutant is CAUGHT when they fail, and MISSED when they pass,
+input cases; to where a link or a form of a frame goes (followed.inc,
+against YONDER_FRAMES_ONLY=followed); and to what a frame's scripts are
+told of its pictures (IFRAME.md § A picture's events; the `pic-` mutants,
+against YONDER_FRAMES_ONLY=pictures). A mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 Each verdict names the first case that failed, so a catch says which rule's
 case saw it.
@@ -38,7 +39,9 @@ YONDER = 'userland/apps/yonder/yonder.c'
 LIBPAGE_STATE = 'userland/libpage/state.c'
 LIBHTML_CORE = 'userland/libhtml/core.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
+FOLLOW = 'userland/apps/yonder/followed.inc'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
+FOLLOWED = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=followed bash tools/test_yonder_scripts_host.sh'
 IMAGES = 'userland/apps/yonder/image_sources.inc'
 CANVAS_IMAGE = 'userland/libdom/canvas_image.c'
 PICTURES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=pictures bash tools/test_yonder_scripts_host.sh'
@@ -142,14 +145,17 @@ mutants = [
     ('frame-memo-any-element', FRAMES,
      '        if (c != NULL && c->parent == p && c->frame == n && !c->frame_going)',
      '        if (c != NULL && c->parent == p && !c->frame_going)', CASES),
-    # A link, a form's sender or a stand-in in a frame never navigates the
-    # window: the Modern Web's default and the classic click follow no link,
-    # and a stand-in in a frame is recorded as one.
-    ('frame-link-navigates-window', POINTER,
-     '            frame_click_record(p->page, node, true);',
-     '            follow_link(os64_page_link_for(page_model(p->page), node));', CASES),
+    # A frame's click is the frame's: under the Modern Web libdom's
+    # activation has followed the link and sent the form before the default
+    # runs, which must do neither again, and the classic click's default
+    # goes from the frame, not from the page round it. A stand-in in a frame
+    # is recorded as one.
+    ('frame-link-followed-twice', FRAMES,
+     '            if (bound)\n                return;\n', '', FOLLOWED),
+    ('frame-form-sent-twice', FRAMES,
+     '                !(bound && control->form >= 0))', '                true)', FOLLOWED),
     ('frame-link-navigates-window-classic', YONDER,
-     '            frame_click_record(p, in->node, false);\n        break;',
+     '            frame_click_default(p, in->node, false);\n        break;',
      '            follow_link(os64_page_link_for(page_model(p), in->node));\n        break;', CASES),
     ('frame-stand-in-not-recorded', FRAMES,
      '        (node->tag == OS64_HTML_TAG_IFRAME || node->tag == OS64_HTML_TAG_FRAME)) {',
@@ -332,8 +338,16 @@ mutants = [
      '        if (bars && false)\n            frame_view_unbarred(c, &w, &h);\n', CASES),
     # Going is the chain's: a frame inside a going frame is gone for input.
     ('frame-going-own-only', YONDER,
-     '    for (; p != NULL && p->parent != NULL; p = p->parent)\n        if (p->frame_going)\n            return true;\n    return false;',
-     '    if (p != NULL && p->parent != NULL && p->frame_going)\n        return true;\n    return false;', CASES),
+     '    for (; p != NULL && p->parent != NULL; p = p->parent)\n'
+     '        if (p->frame_going || yonder_frame_removed(p->frame_host))\n            return true;\n    return false;',
+     '    if (p != NULL && p->parent != NULL && (p->frame_going || yonder_frame_removed(p->frame_host)))\n'
+     '        return true;\n    return false;', CASES),
+    # An element its own click took out of the page is gone at once, before
+    # the frames' mark: a frame removed by its link's listener follows
+    # nothing.
+    ('frame-removed-in-the-task-follows', YONDER,
+     '        if (p->frame_going || yonder_frame_removed(p->frame_host))',
+     '        if (p->frame_going)', FOLLOWED),
     # A widget going cancels its own gesture, no other widget's.
     ('forms-destroy-cancels-every-gesture', YONDER,
      '    if (g.ui.grab == fw->w)\n        os64_ui_cancel_gestures(&g.ui);\n    else if (g.ui.hover == fw->w)',
@@ -345,12 +359,12 @@ mutants = [
     ('frame-still-implicit', YONDER,
      ('    change_if_edited(p, in->node);\n    if (!input_holds(&hold))\n        return;\n'
       '    int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
-      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||\n            !input_holds(&hold))',
-      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) || !input_holds(&hold))'),
+      '!page_validates_in(p, control, how, &validated) || !input_holds(hold))',
+      '!submit_event_in(p, control, how) && input_holds(hold) && s_submitting == form)'),
      ('    change_if_edited(p, in->node);\n'
       '    int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
-      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))',
-      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT))'), CASES),
+      '!page_validates_in(p, control, how, &validated))',
+      '!submit_event_in(p, control, how) && s_submitting == form)'), CASES),
     ('frame-still-click-record', POINTER,
      '        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->page_commits, p->doc))',
      '        if (!prevented && node != NULL && click)', CASES),
@@ -369,21 +383,18 @@ mutants = [
      '            (void)0;\n        }\n        if (sample->event.button != 0) return;', CASES),
     # A submit control's keyboard activation and Enter validate first.
     ('frame-button-unvalidated', YONDER,
-     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
-     '            !input_holds(hold))',
-     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', CASES),
+     '!page_validates_in(p, control, how, &validated) || !input_holds(hold))',
+     '!(how == OS64_PAGE_ACTIVATE_CONTROL ? (validated = true) : page_validates_in(p, control, how, &validated)) ||\n'
+     '        !input_holds(hold))', CASES),
     ('frame-implicit-unvalidated', YONDER,
-     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
+     '!page_validates_in(p, control, how, &validated) || !input_holds(hold))',
+     '!(how == OS64_PAGE_ACTIVATE_IMPLICIT ? (validated = true) : page_validates_in(p, control, how, &validated)) ||\n'
+     '        !input_holds(hold))', CASES),
     # A frame's form has the root's door: what the model refuses is said
-    # in the frame and recorded nowhere, with scripts and without, and
-    # every start reaches it.
-    ('form-door-frame-records-refused', YONDER,
-     '    if (p != &g.page && (verdict == OS64_PAGE_NAVIGATE || verdict == OS64_PAGE_FRAGMENT))',
-     '    if (p != &g.page)', CASES),
+    # in the frame, with scripts and without, and every start reaches it.
     ('form-door-frame-refusal-unsaid', YONDER,
-     '    else if (!quiet)\n        form_refusal_say(p, &request);',
-     '    else if (!quiet && p == &g.page)\n        form_refusal_say(p, &request);', CASES),
+     '        form_refusal_say(p, ask);\n        os64_page_form_ask_free(ask);',
+     '        if (p == &g.page)\n            form_refusal_say(p, ask);\n        os64_page_form_ask_free(ask);', CASES),
     ('frame-button-native-bypass', YONDER,
      '    form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);\n}',
      '    if (fw->page == &g.page)\n        form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);\n}', CASES),
@@ -398,31 +409,55 @@ mutants = [
     # submit event, said once; a document that runs no scripts of its own
     # admits no frame's input to its binding.
     ('form-door-sandbox-ignored', YONDER,
-     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet))\n        return;',
-     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet) && false)\n        return;', CASES),
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p))\n        return;',
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p) && false)\n        return;', CASES),
     # A control with no form: its submission is not one the sandbox
     # refuses, at the door and before a button's activation, and its reset
     # button resets no control, with scripts and without.
     ('form-door-sandbox-says-formless', YONDER,
-     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet))\n        return;',
-     '    if ((c == NULL || true) && form_sandbox_refuses(p, quiet))\n        return;', CASES),
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p))\n        return;',
+     '    if ((c == NULL || true) && form_sandbox_refuses(p))\n        return;', CASES),
     ('button-activates-formless', YONDER,
      '    if (control_form_in(p, control) == NULL) {\n        if (c->submits)',
      '    if (false) {\n        if (c->submits)', CASES),
     ('button-clicked-resets-formless', YONDER,
      '        if (c->form >= 0)\n            form_reset(fw->page, c->form);',
      '        form_reset(fw->page, c->form);', CASES),
-    ('form-door-sandbox-said-twice', YONDER,
-     '    if (!quiet)\n        yonder_diag_failed(frames_diag(p), "sandbox",',
-     '    if ((void)quiet, true)\n        yonder_diag_failed(frames_diag(p), "sandbox",', CASES),
     ('frame-button-sandbox-late', YONDER,
-     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
-     '            !input_holds(hold))',
-     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
-     '            !input_holds(hold))', CASES),
+     '    if (form_sandbox_refuses(p) || !page_validates_in(p, control, how, &validated)',
+     '    if ((how != OS64_PAGE_ACTIVATE_CONTROL && form_sandbox_refuses(p)) ||\n'
+     '        !page_validates_in(p, control, how, &validated)', CASES),
     ('frame-implicit-sandbox-late', YONDER,
-     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||', CASES),
+     '    if (form_sandbox_refuses(p) || !page_validates_in(p, control, how, &validated)',
+     '    if ((how != OS64_PAGE_ACTIVATE_IMPLICIT && form_sandbox_refuses(p)) ||\n'
+     '        !page_validates_in(p, control, how, &validated)', CASES),
+    # A FRAME'S OWN LINKS AND FORMS (F.10.3's as-built paragraph;
+    # followed.inc). Where it goes, what it replaces and what it keeps.
+    ('followed-parent-is-the-page', FOLLOW,
+     'door.door == ADMIT_PARENT ? c->parent :', 'door.door == ADMIT_PARENT ? page_root(c) :', FOLLOWED),
+    ('followed-policy-ignored', FOLLOW,
+     '    if (verdict != YONDER_NAV_ALLOWED) {', '    if (verdict != YONDER_NAV_ALLOWED && false) {', FOLLOWED),
+    ('followed-place-beside-a-load-goes', FOLLOW,
+     'page_place(target, f->url) && page_leaving(target)) {',
+     'page_place(target, f->url) && page_leaving(target) && false) {', FOLLOWED),
+    ('followed-referrer-kept', FOLLOW,
+     "        f->from.source_url[0] = '\\0';\n", '        (void)0;\n', FOLLOWED),
+    ('followed-keeps-the-older-ask', FOLLOW,
+     '        os64_dom_context_navigation_held(yonder_frame_context(target->frame_host));\n',
+     '        (void)0;\n', FOLLOWED),
+    ('followed-kept-by-a-location', FOLLOW,
+     '    if (p != NULL && !(url != NULL && (code_scheme(url)', '    if (p == NULL && !(url != NULL && (code_scheme(url)', FOLLOWED),
+    # A place in the document, or code of its own, asked beside a link that
+    # leaves it lets go of nothing; and what waits on a page arriving is
+    # that page's, on the screen or given up.
+    ('followed-lost-to-a-place', FOLLOW, '(page_place(p, url) && followed_leaves(p))', 'false', FOLLOWED),
+    ('followed-lost-to-code', FOLLOW, '(url != NULL && (code_scheme(url) ||', '(url != NULL && (', FOLLOWED),
+    ('followed-lost-as-its-page-arrives', YONDER, '    fresh.followed = found->followed;\n', '', FOLLOWED),
+    ('followed-outlives-a-page-given-up', YONDER, '    followed_drop(&g.stream.page);\n', '', FOLLOWED),
+    ('followed-opaque-not-its-own', FOLLOW, ', .own = asker == target}', '}', FOLLOWED),
+    ('followed-root-link-replaces', FOLLOW,
+     '    if (link == NULL || link->href.url == NULL || !page_leaving(p))',
+     '    if (true || link == NULL || link->href.url == NULL || !page_leaving(p))', FOLLOWED),
     # Enter in a frame: the default button's keyed click, which a cancel
     # ends, then the clicked button's own activation (fi_enter's row t3: a
     # click listener puts a submit button before it, and it still submits),

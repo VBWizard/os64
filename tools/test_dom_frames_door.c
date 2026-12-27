@@ -305,6 +305,8 @@ static bool door_root(DoorPage *page)
 /* What door_child_showing's options say of the document holding the frame. */
 static os64_dom_holder_t door_holder;
 
+/* What a child made while it is set is given to aim its links and forms. */
+static bool (*door_child_follow)(void *, const os64_dom_follow_t *);
 /* A child binding of `origin` showing `html`, not yet in a context; its
  * document goes to `*document` when that is not NULL. */
 static os64_dom_child_t door_child_showing(DoorPage *page, const way_origin_t *origin, const char *url,
@@ -314,6 +316,7 @@ static os64_dom_child_t door_child_showing(DoorPage *page, const way_origin_t *o
     if (document) *document = d.document;
     os64_dom_options_t options = door_options(url, page->modern);
     options.holder = door_holder;
+    options.follow = door_child_follow;
     os64_dom_installation_t installation = door_installation();
     os64_js_outcome_t out;
     os64_dom_child_t child = os64_dom_create_child_with_origin(page->cluster, d.document, d.state, &options,
@@ -1475,23 +1478,26 @@ static bool door_asked_allow(void *opaque, const os64_dom_frame_nav_request_t *r
 }
 
 /* What the binding's own queue holds, released; kind NONE when empty. A
- * followed link's address, with its record given back, is left in `url`. */
+ * followed link's or a sent form's address, with its record given back, is
+ * left in `url`. */
 static os64_dom_navigation_t door_take(os64_dom_t *binding, os64_html_document_t *document)
 {
     os64_dom_navigation_t ask;
     if (!os64_dom_take_navigation(binding, &ask)) return ask;
     if (ask.node) os64_html_release(document, ask.node);
-    if (ask.submitter) os64_html_release(document, ask.submitter);
     if (ask.link && ask.link->href.url) snprintf(ask.url, sizeof(ask.url), "%s", ask.link->href.url);
+    if (ask.form && ask.form->request.url) snprintf(ask.url, sizeof(ask.url), "%s", ask.form->request.url);
     os64_page_link_ask_free(ask.link);
+    os64_page_form_ask_free(ask.form);
     ask.link = NULL;
+    ask.form = NULL;
     return ask;
 }
 
 static const char door_nav_html[] =
     "<!doctype html><html><head><title>parent</title></head><body>"
     "<iframe id=one name=first></iframe><a id=link href=/linked>link</a>"
-    "<form id=form action=/sent><button id=send>send</button></form></body></html>";
+    "<form id=form action=/sent><button id=send name=go value=1>send</button></form></body></html>";
 static const char door_nav_child_html[] =
     "<!doctype html><html><head><title>child</title></head><body><a id=link href=/inner>link</a></body></html>";
 
@@ -1684,8 +1690,6 @@ static void door_navigation_cases(door_settled_fn settled)
         os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
         "frames door navigation: a root and a policy");
     const os64_html_node_t *one = door_find(page.document->document, "one");
-    const os64_html_node_t *form = door_find(page.document->document, "form");
-    const os64_html_node_t *send = door_find(page.document->document, "send");
     os64_html_document_t *inner = NULL;
     os64_dom_child_t child = door_child_showing(&page, &page.a, "https://a.test/child", door_nav_child_html, &inner);
     os64_dom_context_result_t framed = os64_dom_context_create(page.cluster, page.context, child.binding, one, "first", &out);
@@ -1713,7 +1717,7 @@ static void door_navigation_cases(door_settled_fn settled)
         "frames door navigation: the root's link is followed to its address");
     door_run(page.realm, "document.getElementById('send').click();", "frames door navigation: the root's form");
     ask = door_take(page.binding, page.document);
-    door_check(ask.kind == OS64_DOM_NAVIGATE_SUBMIT && ask.node == form && ask.submitter == send && asked.asked == 0,
+    door_check(ask.kind == OS64_DOM_NAVIGATE_SUBMIT && !strcmp(ask.url, "https://a.test/sent?go=1") && asked.asked == 0,
         "frames door navigation: the root's form is submitted with its submitter");
 
     door_run(child.realm, "location.href='/elsewhere';", "frames door navigation: the child sets its own location");
@@ -1742,6 +1746,127 @@ static void door_navigation_cases(door_settled_fn settled)
         "frames door navigation: the root asking of its child goes through the door");
     door_close(&page);
     door_check(settled(), "frames door navigation: teardown returns every allocation");
+}
+
+/* A CHILD'S LINK AND FORM ARE ITS HOST'S TO AIM (dom/dom.h, `follow`): each is
+ * offered as it happens, taken or left, and one left goes nowhere, since a
+ * child's binding keeps no queue. Then a host's own ask for a context lets
+ * go of what waits at the context's doors (os64_dom_context_navigation_held). */
+static struct { bool take; unsigned heard; char url[64]; } door_followed;
+static bool door_follow(void *opaque, const os64_dom_follow_t *ask)
+{
+    (void)opaque;
+    const char *url = ask->link ? ask->link->href.url : ask->form ? ask->form->request.url : NULL;
+    snprintf(door_followed.url, sizeof(door_followed.url), "%s", url ? url : "(none)");
+    door_followed.heard++;
+    if (!door_followed.take) return false;
+    os64_page_link_ask_free(ask->link);
+    os64_page_form_ask_free(ask->form);
+    os64_dom_blob_release(ask->blob);
+    return true;
+}
+static void door_held_consume(void *opaque, const os64_dom_frame_nav_request_t *request)
+{
+    (void)request;
+    ++*(unsigned *)opaque;
+}
+
+static void door_follow_cases(door_settled_fn settled)
+{
+    static const char inner_html[] = "<!doctype html><html><body><a id=link href=/inner>link</a>"
+        "<form id=form action=/sent><button id=send name=go value=1>send</button></form></body></html>";
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorAsked asked = {0};
+    os64_dom_frame_nav_policy_t policy = {.opaque = &asked, .snapshot = door_asked_snapshot, .allow = door_asked_allow};
+    door_check(door_open_showing(&page, true, true, door_nav_html) && door_root(&page) &&
+        os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK, "frames door follow: a root");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_html_document_t *inner = NULL;
+    door_child_follow = door_follow;
+    os64_dom_child_t child = door_child_showing(&page, &page.a, "https://a.test/child", inner_html, &inner);
+    door_child_follow = NULL;
+    os64_dom_context_result_t framed = os64_dom_context_create(page.cluster, page.context, child.binding, one, "first", &out);
+    door_check(framed.context != NULL, "frames door follow: a child whose host aims");
+    for (int take = 0; take < 2; take++) {
+        door_followed.take = take != 0;
+        door_followed.heard = 0;
+        door_run(child.realm, "document.getElementById('link').click();", "frames door follow: the child's link");
+        door_check(door_followed.heard == 1 && !strcmp(door_followed.url, "https://a.test/inner"),
+            "frames door follow: the host is offered the child's link");
+        door_run(child.realm, "document.getElementById('send').click();", "frames door follow: the child's form");
+        door_check(door_followed.heard == 2 && !strcmp(door_followed.url, "https://a.test/sent?go=1"),
+            "frames door follow: the host is offered the child's form");
+        door_check(door_take(child.binding, inner).kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 0,
+            "frames door follow: the child's binding keeps neither, and no policy is asked");
+    }
+
+    unsigned consumed = 0;
+    door_run(page.realm, "frames[0].location.href='/to-child';document.getElementById('one').src='/src';",
+        "frames door follow: the child's location, then its src, set");
+    door_check(os64_html_iframe_navigate_marked(one), "frames door follow: the src is marked");
+    os64_dom_context_navigation_held(framed.context);
+    door_check(!os64_dom_context_navigation_dispatch(framed.context, door_held_consume, &consumed, &out) && consumed == 0 &&
+        !os64_html_iframe_navigate_marked(one), "frames door follow: a held ask lets go of a frame's request and its mark");
+    door_run(page.realm, "location.href='/own';", "frames door follow: the root's own location set");
+    os64_dom_context_navigation_held(page.context);
+    door_check(door_take(page.binding, page.document).kind == OS64_DOM_NAVIGATE_NONE,
+        "frames door follow: a held ask lets go of the root's own");
+    door_run(child.realm, "parent.location.href='/from-child';", "frames door follow: the root's location set by its child");
+    os64_dom_context_navigation_held(page.context);
+    door_check(!os64_dom_context_navigation_dispatch(page.context, door_held_consume, &consumed, &out) && consumed == 0,
+        "frames door follow: a held ask lets go of another's request for the root");
+    os64_dom_context_navigation_held(NULL);
+
+    /* WHAT LEAVES THE DOCUMENT (os64_dom_navigation_leaves), asked of a root,
+     * whose binding keeps its own link, and of a child's context. */
+    static const struct { const char *name, *script; bool leaves; } leaving[] = {
+        {"nothing asked", "", false},
+        {"a location", "location.href='/next'", true},
+        {"a location in this document", "location.href='#p'", false},
+        {"its own address with a query and a place", "location.href='?q=1#p'", true},
+        {"replace()", "location.replace('/next')", true},
+        {"its own code", "location.href='javascript:void 0'", false},
+        {"a reload", "location.reload()", true},
+        {"a step in the history", "history.back()", false},
+        {"a link", "link.click()", true},
+        {"a link to its own address", "link.href='';link.click()", true},
+        {"a link to a place in it", "link.href='#p';link.click()", false},
+        {"a link to code", "link.href='JavaScript:void 0';link.click()", false},
+        {"a link to a new window", "link.target='_BLANK';link.click()", false},
+        {"a download", "link.download='x';link.click()", false},
+        {"a link with an address that is none", "link.href='http://[';link.click()", false},
+        {"a form", "send.click()", true},
+        {"a form to a new window", "form.target='_BLANK';send.click()", false},
+        {"a POST to a new window, which goes in this one", "form.method='post';form.target='_blank';send.click()", true},
+        {"a form that is code", "form.action='JavaScript:void 0';send.click()", false},
+        {"a dialog's form", "form.method='dialog';send.click()", false},
+        {"a location, then a link to a place", "location.href='/next';link.href='#p';link.click()", false},
+        {"a child asking of it", NULL, true},
+    };
+    for (size_t i = 0; i < sizeof(leaving) / sizeof(*leaving); i++) {
+        char name[160], script[512];
+        snprintf(name, sizeof(name), "frames door leaves: %s: the script", leaving[i].name);
+        if (leaving[i].script != NULL) {
+            snprintf(script, sizeof(script), "{const link=document.createElement('a');link.href='/linked';"
+                "document.body.append(link);const send=document.getElementById('send'),form=send.form;"
+                "form.target='';form.method='get';form.action='/sent';%s}", leaving[i].script);
+            door_run(page.realm, script, name);
+        } else {
+            door_run(child.realm, "parent.location.href='/from-child';", name);
+        }
+        snprintf(name, sizeof(name), "frames door leaves: %s: %s", leaving[i].name, leaving[i].leaves ? "it does" : "it does not");
+        door_check(os64_dom_navigation_leaves(page.binding) == leaving[i].leaves, name);
+        (void)door_take(page.binding, page.document);
+        os64_dom_context_navigation_held(page.context);
+    }
+    door_run(page.realm, "frames[0].location.href='/to-child';", "frames door leaves: a child's location set");
+    door_check(os64_dom_navigation_leaves(child.binding), "frames door leaves: a child's, its request waiting: it does");
+    door_run(page.realm, "frames[0].location.href='/child#p';", "frames door leaves: a child's place set");
+    door_check(!os64_dom_navigation_leaves(child.binding), "frames door leaves: a child's, a place in it: it does not");
+    door_check(!os64_dom_navigation_leaves(NULL), "frames door leaves: no document");
+    door_close(&page);
+    door_check(settled(), "frames door follow: teardown returns every allocation");
 }
 
 /* A provider and a renderer that do nothing but count, so the case can ask
@@ -7429,6 +7554,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_storage_event_cases(settled);
     door_storage_late_window_cases(settled);
     door_navigation_cases(settled);
+    door_follow_cases(settled);
     door_reader_name_cases(settled);
     door_reader_removal_cases(settled);
     door_reader_nested_cases(settled);

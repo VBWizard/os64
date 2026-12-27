@@ -243,9 +243,12 @@ only libdom sees happen; yonder meets the frame a pass later.
   instant (`os64_dom_frame_nav_request_t.asked_us`, read in
   `context_navigate` once the policy has accepted it), and yonder's
   perform passes it on (`yonder_navigation_t.asked_us`, `PageAsk.at_us`).
+- **A link followed or a form sent in a frame, wherever it is aimed.** Its
+  instant is yonder's clock as it is taken (`Followed.at_us`,
+  followed.inc), passed on the same way.
 - **Everything else begins when yonder starts it**: an iframe with no
   wrapper at the act (the parser's, one inserted by markup) begins at its
-  birth; form submission into a frame is not built (IFRAME_TRACKER F.10.3).
+  birth.
 
 **The Page owns the timing**, member or not: `Page.frame_timing` is the
 document shown, `Page.frame_next` the navigation in flight, from
