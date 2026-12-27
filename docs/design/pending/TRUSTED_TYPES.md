@@ -492,11 +492,17 @@ every callback whose answer is needed at once is (internal.h
 | gone before createPolicy is given its function | the policy is made, and its createHTML throws that Error | the page's policy |
 | gone, its code having made the policy of the page's functions, before it went or after | the policy is made, and its createHTML throws that Error | the page's policy |
 
-The last row is Blink's rule for every callback: it runs only while both its
-own window and the one whose code handed it over are there
+The last row is Blink's rule for a callback function: it runs only while both
+its own window and the one whose code handed it over are there
 (`d_capture_retired`). The record of a callback handed over by code whose
-window has gone names that window (report.c `d_synchronous_capture`), for a
-NodeFilter and a forEach as for a policy.
+window has gone names that window (report.c `d_synchronous_capture`),
+whoever keeps it. Two places differ from Chrome, each a DEBTS row: Chrome
+runs a stream's callbacks whichever window has gone, and judges a filter
+object by the object's own window, not its `acceptNode`'s.
+
+Each call of a policy is a settings scope, and the engine nests 64 of them:
+a policy whose callback calls the policy again throws InternalError past
+that depth, where Chrome goes on to the stack's end (DEBTS.md).
 
 yonder's Error lacks Blink's prefix and is made in the member's window where
 Chrome makes it in the callback's: the DEBTS row "Under the Chrome agent many
