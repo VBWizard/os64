@@ -1158,6 +1158,54 @@ static way_metadata_t request_from(const char *page, way_dest_t dest, way_mode_t
     return m;
 }
 
+// What a worker's script asks for carries the page's lines less the hints:
+// the same block as a page's request for the same thing with the hints cut
+// out of it, to its own origin, to another, on each hop of a redirect and
+// with a preflight, which has none for either. `hinted` has hints.
+static void requests_from_a_worker(const way_identity_t *hinted)
+{
+    static const struct {
+        const char *what;
+        way_dest_t dest;
+        way_mode_t mode;
+        const char *hops[3];
+    } kAsked[] = {
+        {"fetch, its own origin", WAY_DEST_EMPTY, WAY_MODE_CORS, {"https://a.test/x"}},
+        {"fetch, another origin", WAY_DEST_EMPTY, WAY_MODE_CORS, {"https://b.test/x"}},
+        {"fetch, no-cors", WAY_DEST_EMPTY, WAY_MODE_NO_CORS, {"https://b.test/x"}},
+        {"fetch, redirected to another origin and back", WAY_DEST_EMPTY, WAY_MODE_CORS,
+         {"https://a.test/r", "https://b.test/r", "https://a.test/x"}},
+        {"importScripts", WAY_DEST_SCRIPT, WAY_MODE_NO_CORS, {"https://a.test/lib.js"}},
+        {"importScripts, redirected to another origin", WAY_DEST_SCRIPT, WAY_MODE_NO_CORS,
+         {"https://a.test/lib.js", "https://b.test/lib.js"}},
+        {"fetch, an address that is not trustworthy", WAY_DEST_EMPTY, WAY_MODE_CORS, {"http://a.test/x"}},
+    };
+    size_t hints = strlen(hinted->hints);
+    for (size_t i = 0; i < sizeof(kAsked) / sizeof(kAsked[0]); i++) {
+        way_metadata_t page = request_from("https://a.test/p", kAsked[i].dest, kAsked[i].mode), worker = page;
+        expect("from a worker: a request is a page's until its maker says", !page.from_worker, kAsked[i].what);
+        worker.from_worker = true;
+        for (size_t h = 0; h < 3 && kAsked[i].hops[h] != NULL; h++) {
+            const char *to = kAsked[i].hops[h];
+            char pages[WAY_IDENTITY_MAX], name[128];
+            snprintf(pages, sizeof(pages), "%s", hop_lines(&page, hinted, to, 0));
+            char *at = strstr(pages, hinted->hints);
+            snprintf(name, sizeof(name), "from a worker: %s, hop %zu: a page's has the hints", kAsked[i].what, h + 1);
+            expect(name, (at != NULL) == (strncmp(to, "https:", 6) == 0), pages);
+            if (at != NULL)
+                memmove(at, at + hints, strlen(at + hints) + 1);
+            snprintf(name, sizeof(name), "from a worker: %s, hop %zu: the page's lines less the hints",
+                     kAsked[i].what, h + 1);
+            expect_text(name, hop_lines(&worker, hinted, to, 0), pages);
+            way_metadata_t before = way_metadata_preflight(&page), pre = way_metadata_preflight(&worker);
+            snprintf(pages, sizeof(pages), "%s", hop_lines(&before, hinted, to, 0));
+            snprintf(name, sizeof(name), "from a worker: %s, hop %zu: a preflight is the page's", kAsked[i].what,
+                     h + 1);
+            expect_text(name, hop_lines(&pre, hinted, to, 0), pages);
+        }
+    }
+}
+
 static way_metadata_t navigation_from(way_initiator_t by, const char *page)
 {
     way_metadata_t m;
@@ -1373,6 +1421,7 @@ static void metadata(void)
     expect_text("worker: its mode", line_value(wl, "Sec-Fetch-Mode"), "same-origin");
     expect_text("worker: its destination", line_value(wl, "Sec-Fetch-Dest"), "worker");
     expect_text("worker: no client hints", line_value(wl, "sec-ch-ua"), "<absent>");
+    requests_from_a_worker(&hinted);
     expect_text("preflight: Accept-Language goes", line_value(pl, "Accept-Language"), "en-US,en;q=0.9");
     m = request_from("https://a.test/p", WAY_DEST_FONT, WAY_MODE_NO_CORS);
     pre = way_metadata_preflight(&m);

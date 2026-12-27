@@ -253,10 +253,10 @@ mutants = [
     ('display-motion-never-ends', YONDER,
      '    bool began = s_motion.on;\n    s_motion.on = false;\n',
      '    bool began = s_motion.on;\n', CASES),
-    # A frame is judged by its own last layout before its first frame.
+    # A frame is judged by its own quickest layout before its first frame.
     ('frame-judged-by-the-roots-layout', YONDER,
-     '    return p->parent == NULL ? g.laid_ms * 1000 : counter_us(p->laid_ticks);',
-     '    return g.laid_ms * 1000;', CASES),
+     '    return p->motion.layout.had ? p->motion.layout.us : counter_us(p->least_ticks);',
+     '    return p->motion.layout.had ? p->motion.layout.us : counter_us(page_root(p)->least_ticks);', CASES),
     ('frame-layout-time-not-kept', YONDER,
      '    p->laid_ticks = cost_layout_ticks() - own_from;',
      '    (void)own_from;\n    p->laid_ticks = 0;', CASES),
@@ -390,8 +390,8 @@ mutants = [
     # Expected to be equivalent: a new document's first layout sets it
     # before anything reads it.
     ('new-document-keeps-the-layout-time', YONDER,
-     '    c->laid_ticks = 0;\n',
-     '', CASES),
+     '    c->laid_ticks = c->least_ticks = 0;\n',
+     '    c->least_ticks = 0;\n', CASES),
     # A paint something else forced whole is no animation's cost (F.9.7,
     # whole_forced), the frames' and the root's.
     ('forced-paint-charged', YONDER,
