@@ -650,6 +650,11 @@ static links_counts_t windows_counts(void) {
 /* The records written to the first window, waited for. */
 static uint64_t s_windows_sent;
 static bool windows_sent(void) { return windows_info(1).out_records>=s_windows_sent; }
+/* The first window landed again: child.html says hello from its script and
+ * its document is told after, two records a landing. An address sent to a
+ * window whose last has not landed takes its place. */
+static uint64_t s_windows_heard;
+static bool windows_landed(void) { return windows_info(1).in_records>=s_windows_heard+2; }
 static bool windows_said_hello(void) { return strstr(load_log(),"hello http://b.test")!=NULL; }
 static void windows_named_open(const char *html, int landed, const char *leaving) {
     s_window_case=WINDOWS_SANDBOX;
@@ -713,17 +718,20 @@ static void windows_named_case(const char *mode) {
     for (int i=0;i<20;i++) { windows_pass(); link_nap(); }
     s_windows_sent=windows_info(1).out_records+1;
     uint64_t base=windows_info(1).out_records;
+    s_windows_heard=windows_info(1).in_records;
     check(frames_js("c.click()") && windows_until(windows_sent),"named windows: a script's click finds it");
+    check(windows_until(windows_landed),"named windows: the window lands the script's address");
     for (int i=0;i<20;i++) { windows_pass(); link_nap(); }
     uint64_t scripted=windows_info(1).out_records-base;
     base=windows_info(1).out_records;
     s_windows_sent=base+2;
+    s_windows_heard=windows_info(1).in_records;
     input_click_at("c");
     snprintf(name,sizeof(name),"named windows (%s): a script's link sends the window an address, a press an address and "
              "the focus",mode);
     check(scripted==1 && windows_until(windows_sent) && windows_info(1).out_records==base+2 &&
           windows_counts().found==2 && windows_counts().opened==1,name);
-    for (int i=0;i<20;i++) { windows_pass(); link_nap(); }
+    check(windows_until(windows_landed),"named windows: and the press's");
     check(frames_js("w=open('','kid');w.close()"),"named windows: the page closes it");
     windows_named_over("named windows: the window landed three times, and its opener closed it");
 
@@ -933,6 +941,7 @@ static void windows_named_frame_case(void) {
         windows_named_open(html,rows[i].apart ? 1 : 2,"(CLOSE)");
         check(frames_js("c.click()") && windows_until(windows_said_hello),"named windows: the page's link opens a window");
         s_popups=LINKS_POPUPS_ASK;
+        s_windows_heard=windows_info(1).in_records;
         windows_frame_told("c.click()");
         snprintf(name,sizeof(name),"named windows: %s link %s the page's window by its name",rows[i].name,
                  rows[i].apart ? "asks for one of its own and does not take" : "finds");
@@ -950,6 +959,7 @@ static void windows_named_frame_case(void) {
         }
         s_popups=LINKS_POPUPS_ALLOW;
         for (int n=0;n<20;n++) { windows_pass(); link_nap(); }
+        check(rows[i].apart || windows_until(windows_landed),"named windows: the page's window lands the frame's address");
         check(links_close(s_links,windows_info(1).token,yonder_now_us())==LINKS_OK,"named windows: the page's window is closed");
         windows_named_over("named windows: the page's window landed what was sent to it");
     }
