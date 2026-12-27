@@ -896,7 +896,7 @@ enforce/req_ro req_ro|worker|load|new Worker(string)|result
 enforce/req_ro req_ro|worker|load|new Worker(string) (default)|result
   throws NotSupportedError: A worker cannot start a worker
 
-= **Only the `sandbox` directive of a `Content-Security-Policy` is enforced**
+= **`script-src`, `default-src`, `style-src` and most of a `Content-Security-Policy`'s other directives are not enforced**
 policies/none hand|policies|header|script-src with no unsafe-eval, and require|2
   eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
 policies/none hand|policies|header|script-src with no unsafe-eval, and require|3

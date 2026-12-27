@@ -2811,6 +2811,7 @@ static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, co
     m->options.sandbox = document != NULL ? document->sandbox : 0;
     way_csp_release(m->options.policies);
     m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;
+    m->options.policies_asked = document != NULL && document->policies_asked;
     m->options.response_status = document != NULL ? document->response_status : 0;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = OS64_DOM_LOADING;

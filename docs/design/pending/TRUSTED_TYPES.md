@@ -70,7 +70,7 @@ does not do, with or without Trusted Types, and each is booked in DEBTS.md:
 | a Sanitizer | parser options naming `sanitizer`, a page's or its policy's, throw NotSupportedError | "`setHTMLUnsafe` and its family take no Sanitizer" |
 | `Sanitizer`, `setHTML`, `appendHTML`, `prependHTML`, `beforeHTML`, `afterHTML`, `replaceWithHTML`, `Document.parseHTML`, and the streaming form of each and of each `Unsafe` one (`streamHTMLUnsafe` and its kin) | absent. The `Unsafe` streams are sinks in Chrome 159; finished Trusted Types claims nothing of them, because yonder does not offer them | "The members that parse markup through a Sanitizer or a stream are absent" |
 | reports to a server (`report-uri`, `report-to`) | nothing: the event fires, and no request is sent | "Content Security Policy violations are not reported to a server" |
-| `script-src`, `'unsafe-eval'`, `'trusted-types-eval'` | they limit nothing | "Only the `sandbox` directive of a `Content-Security-Policy` is enforced", which TT-2 rewrites to name its two |
+| `script-src`, `'unsafe-eval'`, `'trusted-types-eval'` | they limit nothing | "`script-src`, `default-src`, `style-src` and most of a `Content-Security-Policy`'s other directives are not enforced" |
 | SVG scripts | they do not run, so nothing asks about their text | "An SVG `script` never runs" |
 | `document.execCommand` | absent | "`document.execCommand` is absent" |
 | SharedWorker, ServiceWorker | absent | "There is no SharedWorker and no service worker" |
@@ -700,7 +700,7 @@ Pure, like `sandbox.c`: spans in, a value out, no document.
 reads it. The `sandbox` directive has its own reader (`sandbox.c`), and
 `frame-ancestors` its own (`frame_policy.c`); every other directive,
 `script-src` with them, is still read past and limits nothing (DEBTS.md,
-"Only the `sandbox` directive"). Each entry is:
+"`script-src`, `default-src`, `style-src`"). Each entry is:
 
 - its text, trimmed, exactly as sent (`originalPolicy`);
 - its disposition;
