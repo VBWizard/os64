@@ -1705,6 +1705,22 @@ static svg_status_t dash_pattern(Adapter *a, const Computed *c, svg_dash_t *out)
     return !c->dashoffset_css || value(c->dashoffset_css, percent, &out->offset) ? SVG_OK
                                                                                   : SVG_UNSUPPORTED;
 }
+// How long `node` says its path is, for its dashes: 0 for nothing said and for
+// a number below 0, which is ignored. False is a solid stroke: the attribute
+// is there and is 0, as an empty one and a text that is no number are, which
+// is how pathLength.baseVal reads them.
+static bool dash_path_length(const os64_html_node_t *node, double *out)
+{
+    *out = 0;
+    const os64_html_attr_t *written = os64_html_attr(node, "pathLength");
+    if (!written)
+        return true;
+    const char *text = written->value ? written->value : "";
+    double length = 0;
+    svg_number_attribute((svg_string_t){text, os64_strlen(text)}, &length);
+    *out = length > 0 ? length : 0;
+    return length != 0;
+}
 // The style of an element the scene draws, once its instance is remembered.
 static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool symbol, svg_style_t *out,
                                svg_string_t *d)
@@ -1749,12 +1765,10 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
         if (c.vector)
             return SVG_UNSUPPORTED;
         status = dash_pattern(a, &c, &out->dash);
-        // The drawing does not scale a dash by pathLength (DEBTS.md): it
-        // omits the element rather than draw the pattern at another size.
-        if (status == SVG_OK && out->dash.count && *attr(n, "pathLength"))
-            status = SVG_UNSUPPORTED;
         if (status != SVG_OK)
             return status;
+        if (out->dash.count && !glyphs && !dash_path_length(n, &out->dash.path_length))
+            out->dash = (svg_dash_t){0};
     }
     if (geometry && out->visible) {
         status = gradient_paint(a, c.fill_css, c.color, 0, &out->fill);
@@ -3942,7 +3956,7 @@ typedef struct {
     os64_geometry_stroke_t stroke;
     double dash[SVG_DASH_MAX], offset;
     size_t dashes;
-    double path_length; // the attribute's, 0 without one or without dashes
+    double path_length; // dash_path_length's, 0 without dashes
 } StrokeValues;
 typedef struct {
     bool shaped;       // from a basic shape, whose numbers are `shape`
@@ -4918,15 +4932,8 @@ static svg_status_t kept_answer(yonder_svg_measures_t *m, const os64_html_node_t
         *out = (yonder_svg_geometry_t){svg_measure_length(k->measure), {p.x, p.y}, out->empty, false};
         return status;
     }
-    // An empty pathLength is there, and like any text that is no number it is
-    // 0, as pathLength.baseVal reads it: no dashes. One below 0 is ignored.
-    const os64_html_attr_t *written = s->dashes ? os64_html_attr(node, "pathLength") : NULL;
-    if (written) {
-        const char *text = written->value ? written->value : "";
-        svg_number_attribute((svg_string_t){text, os64_strlen(text)}, &s->path_length);
-        if (!s->path_length)
-            s->dashes = 0;
-    }
+    if (s->dashes && !dash_path_length(node, &s->path_length))
+        s->dashes = 0;
     if (!s->dashes)
         s->offset = 0;
     if (k->outline && !stroke_same(&k->stroke, s)) {
@@ -4937,8 +4944,7 @@ static svg_status_t kept_answer(yonder_svg_measures_t *m, const os64_html_node_t
         svg_stroke_options_t o = {.geometry = backend,
                                   .map = s->map,
                                   .stroke = s->stroke,
-                                  .dash = {s->dash, s->dashes, s->offset},
-                                  .path_length = s->path_length,
+                                  .dash = {s->dash, s->dashes, s->offset, s->path_length},
                                   .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
         status = svg_stroke_outline(k->context, k->path, &o, &k->outline);
         if (status != SVG_OK)

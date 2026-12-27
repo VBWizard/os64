@@ -86,6 +86,10 @@ Status svg_stroke_geometry(Context *, const svg_geometry_t *, const Map *, doubl
 /* The geometry's length as svg_stroke_geometry measures it to place dashes
  * under the same map and error. */
 Status svg_stroke_length(Context *, const svg_geometry_t *, const Map *, double error, double *length);
+/* `in`, which has dashes, times `scale` (a part in 2^20 over), its path_length
+ * spent. The values are the caller's to svg_free, NULL on a refusal; a number
+ * that is not finite is SVG_LIMIT. */
+Status svg_scaled_dash(Context *, const svg_dash_t *in, double scale, svg_dash_t *out);
 /* Under round and square caps, each centreline contour that stays within
  * `near` of its first point moves to `caps` as the dot a zero-length one is:
  * an engine whose grid cannot hold the contour refuses the whole stroke. */

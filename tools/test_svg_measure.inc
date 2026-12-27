@@ -423,9 +423,6 @@ static void stroke_periods(void)
         /* Given in user units, whatever the map. */
         {"M0 0H4000", 10, BUTT, 4, {1, 1}, 900, 0, true},
         {"M0 0H4000", 10, BUTT, 4, {1, 1}, 1100, 0, false},
-        /* Below zero it scales nothing. */
-        {"M0 0H100", 10, BUTT, -4, {10, 10}, 9, 0, true},
-        {"M0 0H100", 10, BUTT, -4, {10, 10}, 11, 0, false},
         /* Dots. */
         {"M0 0h100", 4, ROUND, 0, {1e-7, 10}, 51, 1, true},
         {"M0 0h100", 4, ROUND, 0, {1e-7, 10}, 51.6, 1.6, false},
@@ -451,8 +448,7 @@ static void stroke_periods(void)
                                              : rows[i].cap == SQUARE ? OS64_GEOMETRY_SQUARE
                                                                      : OS64_GEOMETRY_BUTT,
                                              OS64_GEOMETRY_MITER},
-                                  .dash = {rows[i].dash, rows[i].dash[1] > 0 ? 2 : 0, 0},
-                                  .path_length = rows[i].length,
+                                  .dash = {rows[i].dash, rows[i].dash[1] > 0 ? 2 : 0, 0, rows[i].length},
                                   .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
         svg_geometry_t *g = NULL;
         bool inside = !rows[i].inside;
@@ -470,8 +466,7 @@ static void stroke_periods(void)
     svg_stroke_options_t o = {.geometry = os64_freetype_geometry_v1(),
                               .map = {2, 0, 0, 2, 0, 0},
                               .stroke = {10, 4, OS64_GEOMETRY_BUTT, OS64_GEOMETRY_MITER},
-                              .dash = {(const double[]){1, 1}, 2, 0},
-                              .path_length = 10,
+                              .dash = {(const double[]){1, 1}, 2, 0, 10},
                               .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
     svg_geometry_t *g = NULL;
     bool first = false, second = true;
@@ -499,8 +494,7 @@ static void stroke_refusals(void)
                                        .map = identity,
                                        .stroke = {10, 4, OS64_GEOMETRY_ROUND_CAP,
                                                   OS64_GEOMETRY_ROUND_JOIN},
-                                       .dash = {(const double[]){12, 14, 3}, 3, 5},
-                                       .path_length = 170,
+                                       .dash = {(const double[]){12, 14, 3}, 3, 5, 170},
                                        .max_geometry_work = OS64_GEOMETRY_WORK_DEFAULT};
     const char *d = "M10 80C10 0 90 0 90 80M50 60h1e-7";
     svg_geometry_t *g = NULL;
@@ -533,15 +527,21 @@ static void stroke_refusals(void)
     CHECK(outline_of(c, "M0 0L1e300 0", &o, &g) == SVG_LIMIT);
     /* A length so short that the dashes it scales are no numbers. */
     o = good;
-    o.path_length = 1e-310;
+    o.dash.path_length = 1e-310;
     CHECK(outline_of(c, d, &o, &g) == SVG_LIMIT);
     o.dash.offset = 1e300;
     o.dash.values = (const double[]){0, 0, 0};
     CHECK(outline_of(c, d, &o, &g) == SVG_LIMIT);
-    /* More dashes than the engine takes commands. */
+    o.dash.path_length = -1;
+    CHECK(outline_of(c, d, &o, &g) == SVG_BAD_ARGUMENT);
+    o.dash.path_length = NAN;
+    CHECK(outline_of(c, d, &o, &g) == SVG_BAD_ARGUMENT);
+    /* More dashes than the engine takes commands, by their size or by what
+     * they are calibrated to. */
     o = good;
-    o.path_length = 0;
-    o.dash = (svg_dash_t){(const double[]){.01, .01}, 2, 0};
+    o.dash = (svg_dash_t){(const double[]){.01, .01}, 2, 0, 0};
+    CHECK(outline_of(c, d, &o, &g) == SVG_LIMIT);
+    o.dash = (svg_dash_t){(const double[]){1, 1}, 2, 0, 1e6};
     CHECK(outline_of(c, d, &o, &g) == SVG_LIMIT);
     /* A path of more segments than it takes. */
     char *big = malloc(OS64_GEOMETRY_COMMAND_MAX * 2 + 8), *at = big;
@@ -618,7 +618,8 @@ static void stroke_refusals(void)
     CHECK(svg_path_release(c, p) == SVG_OK);
     CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }
-/* pathLength's text, as svg_box0.html read it back. */
+/* pathLength's text, as Chrome read it back (svg_number_text, beside its
+ * capture). */
 static void number_attributes(void)
 {
     static const struct {
@@ -629,7 +630,9 @@ static void number_attributes(void)
                 {"10px", false, 0}, {"", false, 0},    {" 10 ", true, 10}, {"1e1", true, 10},
                 {"1e40", false, 0}, {"0.5", true, .5}, {"50%", false, 0},  {"0.1", true, 0.1f},
                 {"10 10", false, 0}, {"1e999", false, 0}, {"5.", false, 0}, {"-5. ", false, 0},
-                {"5.e1", false, 0}, {".5", true, .5}, {"+.5", true, .5},   {"1e1.", false, 0}};
+                {"5.e1", false, 0}, {".5", true, .5}, {"+.5", true, .5},   {"1e1.", false, 0},
+                {"10,", true, 10},  {"10 , ", true, 10}, {"10,,", false, 0}, {",10", false, 0},
+                {"10,5", false, 0}, {"5.,", false, 0}, {"-10,", true, -10}, {",", false, 0}};
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
         double v = 7;
         CHECK(svg_number_attribute((svg_string_t){rows[i].text, strlen(rows[i].text)}, &v) ==

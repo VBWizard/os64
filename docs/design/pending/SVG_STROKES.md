@@ -73,18 +73,31 @@ initial/unset, custom properties and stylesheet/attribute precedence.
 Dash lengths are resolved at the geometry consumer, not at an ancestor.
 A script mutation rebuilds the scene through the existing repaint path.
 
-Relative/calc dash values remain outside the adapter's profile. The drawing
-refuses a nonempty `pathLength` attribute with an active nonzero dash
-pattern; a script's question about the stroke scales the pattern (below).
-Solid or all-zero patterns do not need that calibration. Non-scaling stroke,
+A dash under `pathLength` is drawn at the scale `isPointInStroke` answers
+for (§ A script's questions, **Dashes**): the adapter passes the number with
+the pattern (`svg_dash_t.path_length`) and libsvg scales it by the path's
+length before any transform. `tools/svg_captures/svg_dash_draw.html` is the
+reference, each of its cases drawn and asked about pixel by pixel in
+`tools/test_yonder_svg_dash_draw.inc`. The attribute counts on the element
+that has it, reached through a `use` too, and not on a `use`, a group or
+text. Where browsers differ we follow Chrome: a value that is no number is 0,
+so the stroke is solid, and `10,` is 10, where Firefox ignores both and draws
+the dashes as written.
+One attribute can ask for any number of dashes. Past what a geometry holds
+(`OS64_GEOMETRY_COMMAND_MAX`: about 2,000 straight dashes, or 800 square dots)
+that element's stroke is
+not drawn and answers false, its fill and the rest of the svg drawn as ever;
+browsers draw a shade there, and nothing once a dash is a small enough part
+of a pixel. A pattern that dense without a `pathLength` refuses the svg.
+
+Relative/calc dash values remain outside the adapter's profile. Non-scaling stroke,
 markers, additional join modes, animation and the other static SVG feature
 debts are unchanged in the drawing. See [DEBTS.md](../../../DEBTS.md).
 
 The semantics are grounded in SVG2's
 [stroke dashing and shape algorithms](https://www.w3.org/TR/SVG2/painting.html#StrokeDashing)
 and [pathLength definition](https://www.w3.org/TR/SVG2/paths.html#PathLengthAttribute).
-The square-dot browser choice above and the calibration refusal are explicit
-profile boundaries.
+The square-dot browser choice above is an explicit profile boundary.
 
 ## A script's questions: length, a point along, the stroke's area
 
