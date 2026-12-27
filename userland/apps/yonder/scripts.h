@@ -29,6 +29,7 @@
 #include <dom/windows.h>
 
 #include "diag.h"
+#include "slow_task.h"
 #include "census.h"
 #include "script_job.h"
 #include "storage.h"
@@ -307,6 +308,10 @@ typedef struct {
     const os64_dom_web_audio_provider_t *web_audio;
     const os64_dom_audio_live_t *audio_live;
     const os64_dom_audio_graph_t *audio_graph;
+    uint8_t *task_marker;
+    struct os64_js_task_metrics *task_metrics;
+    void (*task_phase)(bool finishing);
+    void (*audio_render_observer)(void *handle, int status);
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     os64_dom_fed_provider_t fed;
@@ -585,9 +590,9 @@ uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
 // its own (yonder_scripts_web_animations_next). UINT64_MAX for none, and
 // both for a frame not served.
 uint64_t yonder_frame_rendering_next(const yonder_frame_t *frame, uint64_t *step);
-// A ready script, sheet event or media task makes a served frame runnable
-// now. Otherwise return the earlier timer or message, UINT64_MAX if idle
-// or the frame is no longer served.
+// A ready script, picture or sheet event or media task makes a served frame
+// runnable now. Otherwise return the earlier timer or message, UINT64_MAX if
+// idle or the frame is no longer served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
 const char *yonder_frame_message_kind(const yonder_frame_t *frame);
@@ -610,6 +615,9 @@ bool yonder_frame_worker_item(yonder_frame_t *frame, yonder_worker_item_t *item,
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
+// The `load` or `error` of one picture in the frame's document, and the
+// decode() promises it settles, as yonder_scripts_image_fire runs a root's.
+bool yonder_frame_image_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_media_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The sheets' `load` and `error` owed the frame's elements, as
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
@@ -1132,6 +1140,9 @@ bool yonder_scripts_ledger_running(const yonder_scripts_t *s);
 void yonder_scripts_ledger_layout(yonder_scripts_t *s, bool begin);
 void yonder_scripts_ledger_reset(yonder_scripts_t *s);
 const os64_js_runtime_t *yonder_scripts_ledger(const yonder_scripts_t *s);
+// Paired readings need the same instrumented runtime. A zero identity
+// means the runtime or its execution marker was unavailable.
+yonder_slow_counters_t yonder_scripts_slow_counters(const yonder_scripts_t *);
 // What the runtime's collector has cost since it was made
 // (os64_js_collector), with or without the ledger; zeroed with no runtime.
 void yonder_scripts_collector(const yonder_scripts_t *s, os64_js_collector_t *out);
