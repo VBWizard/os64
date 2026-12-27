@@ -478,6 +478,26 @@ every realm it has the member for (it has no getTypeMapping and no
 createParserOptions); it still makes a policy in a removed frame, where
 yonder takes Chrome's answer.
 
+**A policy's callback whose window has gone.** A policy may be given another
+window's functions. Its callbacks are captured at createPolicy and called as
+every callback whose answer is needed at once is (internal.h
+`DSynchronousCallback`, a NodeFilter's way). Chrome 159's rows
+(`tools/tt_captures/tt_hand_callbacks.html`, the `callbacks` lines), the same
+for the page's policy and the frame's own, and for each of the four
+callbacks:
+
+| the callback's frame | what createHTML and its kin do |
+|---|---|
+| there | the callback runs; the dictionary createParserOptions hands it is made in the callback's window |
+| removed by the callback as it runs | its answer is taken, and the value is made |
+| removed or navigated before the call | a plain Error, "The provided callback is no longer runnable."; the callback does not run |
+| gone before createPolicy | the policy is made, and its createHTML throws that Error |
+
+yonder's Error lacks Blink's prefix and is made in the member's window where
+Chrome makes it in the callback's: the DEBTS row "Under the Chrome agent many
+of the binding's refusals keep libdom's words" and the comment at report.c's
+`not_runnable` have both, for every such callback.
+
 ### 3.4 The engine's hook for eval
 
 `eval(TrustedScript)` must evaluate the value's text, and
@@ -530,7 +550,7 @@ reviewed then.
 | thing | made | holds | lives until | freed by |
 |---|---|---|---|---|
 | factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | its binding (not counted), the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
-| policy | createPolicy, after every option is read and every check has passed | its binding (not counted, § 3.3b), its name and its callbacks (JS values, marked) | garbage; the default policy is also held by its factory | its class finalizer |
+| policy | createPolicy, after every option is read and every check has passed | its binding (not counted, § 3.3b), its name and its captured callbacks (marked) | garbage; the default policy is also held by its factory | its class finalizer |
 | trusted value | a policy's createX, or the factory's empty values | its kind and its text (a JS string, marked) | garbage | its class finalizer |
 | TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | nothing: of the dictionary's members yonder refuses `sanitizer` and does not read `runScripts` (DEBTS.md), so one that converts holds nothing | garbage | the garbage collector (no finalizer) |
 | the eval hook's registration | `d_trusted_types_install`, at each binding's install (`JS_SetHostCodeForEval`); every binding of a runtime sets the same callback, so a second setting changes nothing | the callback; no state of its own | the runtime | the runtime's teardown |

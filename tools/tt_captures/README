@@ -171,6 +171,11 @@ tt_hand_borrowed.html        Every member of the factory, the policy and
     objects and the other way round, with the frame there and removed: what
     came back or was thrown, and in which window it was made.
 
+tt_hand_callbacks.html       A policy whose callbacks are a frame's
+    functions, the page's policy and the frame's own, with the frame there,
+    removed by one of the callbacks as it runs, removed, and, at the address
+    `?navigated` (the lines led by `callbacks navigated|`), navigated.
+
 tt_hand_written.html         document.write and writeln in the parse, given
     strings, TrustedHTMLs and a TrustedScript whose toStrings are replaced:
     a TrustedHTML's kept text, and the others' toString.

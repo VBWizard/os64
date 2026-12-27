@@ -1020,3 +1020,53 @@ borrowed|gone, the frame's member on the frame's object: a value's toString = <i
 borrowed|gone, the frame's member on the frame's object: a value's toJSON = <i>v</i>!
 borrowed|gone, the frame's member on the frame's object: createPolicy on a plain object throws TypeError of the frame: Illegal invocation
 borrowed|gone, the frame's member on the frame's object: a policy's createHTML on the factory throws TypeError of the frame: Illegal invocation
+callbacks|live, the page's policy, createHTML = [object TrustedHTML] of the page
+callbacks|live, the page's policy, createScript = [object TrustedScript] of the page
+callbacks|live, the page's policy, createScriptURL = [object TrustedScriptURL] of the page
+callbacks|live, the page's policy, createParserOptions = [object TrustedHTMLParserOptions] of the page
+callbacks|live, the page's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks|live, the frame's policy, createHTML = [object TrustedHTML] of the frame
+callbacks|live, the frame's policy, createScript = [object TrustedScript] of the frame
+callbacks|live, the frame's policy, createScriptURL = [object TrustedScriptURL] of the frame
+callbacks|live, the frame's policy, createParserOptions = [object TrustedHTMLParserOptions] of the frame
+callbacks|live, the frame's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks|live, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks|live, its createHTML = [object TrustedHTML] of the page
+callbacks|removed by its callback, createHTML = [object TrustedHTML] of the page
+callbacks|removed by its callback, createHTML's text throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, what createParserOptions handed its callback = undefined
+callbacks|removed, the frame's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, what createParserOptions handed its callback = undefined
+callbacks|removed, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks|removed, its createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|live, the page's policy, createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, the page's policy, createScript = [object TrustedScript] of the page
+callbacks navigated|live, the page's policy, createScriptURL = [object TrustedScriptURL] of the page
+callbacks navigated|live, the page's policy, createParserOptions = [object TrustedHTMLParserOptions] of the page
+callbacks navigated|live, the page's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks navigated|live, the frame's policy, createHTML = [object TrustedHTML] of the frame
+callbacks navigated|live, the frame's policy, createScript = [object TrustedScript] of the frame
+callbacks navigated|live, the frame's policy, createScriptURL = [object TrustedScriptURL] of the frame
+callbacks navigated|live, the frame's policy, createParserOptions = [object TrustedHTMLParserOptions] of the frame
+callbacks navigated|live, the frame's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks navigated|live, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks navigated|live, its createHTML = [object TrustedHTML] of the page
+callbacks navigated|navigated, the page's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, what createParserOptions handed its callback = undefined
+callbacks navigated|navigated, the frame's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, what createParserOptions handed its callback = undefined
+callbacks navigated|navigated, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks navigated|navigated, its createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.

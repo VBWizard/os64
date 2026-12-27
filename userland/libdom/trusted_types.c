@@ -53,7 +53,7 @@ enum { CB_HTML, CB_PARSER_OPTIONS, CB_SCRIPT, CB_SCRIPT_URL, CB_COUNT };
 typedef struct {
     os64_dom_t *owner;
     JSValue name;
-    JSValue callbacks[CB_COUNT]; /* JS_UNDEFINED where the options named none */
+    DSynchronousCallback callbacks[CB_COUNT]; /* captured.value JS_UNDEFINED where the options named none */
 } DTrustedPolicy;
 
 typedef struct {
@@ -95,7 +95,7 @@ static void policy_finalize(JSRuntime *rt, JSValue object)
     DTrustedPolicy *policy = policy_of(object);
     if (policy == NULL) return;
     JS_FreeValueRT(rt, policy->name);
-    for (int i = 0; i < CB_COUNT; i++) JS_FreeValueRT(rt, policy->callbacks[i]);
+    for (int i = 0; i < CB_COUNT; i++) d_synchronous_clear(rt, &policy->callbacks[i]);
     js_free_rt(rt, policy);
 }
 
@@ -104,7 +104,7 @@ static void policy_mark(JSRuntime *rt, JSValueConst object, JS_MarkFunc *visit)
     DTrustedPolicy *policy = policy_of(object);
     if (policy == NULL) return;
     JS_MarkValue(rt, policy->name, visit);
-    for (int i = 0; i < CB_COUNT; i++) JS_MarkValue(rt, policy->callbacks[i], visit);
+    for (int i = 0; i < CB_COUNT; i++) JS_MarkValue(rt, policy->callbacks[i].captured.value, visit);
 }
 
 static DTrustedFactory *factory_of(JSValueConst value)
@@ -250,12 +250,13 @@ static const char *const kCallbackNames[CB_COUNT] = {
 
 /* The policy's `callback` called with `first`, then argv[1] onwards as
  * given, `this` undefined; a policy whose options named no such member is
- * refused in Chrome's words. */
-static JSValue policy_call(JSContext *ctx, DTrustedPolicy *policy, int callback, JSValueConst first, int argc,
+ * refused in Chrome's words, and a callback whose window has gone as every
+ * callback whose answer is needed now is (d_synchronous_call). */
+static JSValue policy_call(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *policy, int callback, JSValueConst first, int argc,
                            JSValueConst *argv)
 {
     const char *op = kCallbackNames[callback];
-    if (JS_IsUndefined(policy->callbacks[callback])) {
+    if (JS_IsUndefined(policy->callbacks[callback].captured.value)) {
         const char *name = JS_ToCString(ctx, policy->name);
         if (name == NULL) return JS_EXCEPTION;
         char reason[256];
@@ -269,7 +270,7 @@ static JSValue policy_call(JSContext *ctx, DTrustedPolicy *policy, int callback,
     if (args == NULL) return JS_EXCEPTION;
     args[0] = first;
     for (int i = 1; i < argc; i++) args[i] = argv[i];
-    JSValue answer = JS_Call(ctx, policy->callbacks[callback], JS_UNDEFINED, count, args);
+    JSValue answer = d_synchronous_call(dom, ctx, &policy->callbacks[callback], JS_UNDEFINED, count, args);
     js_free(ctx, (void *)args);
     return answer;
 }
@@ -285,7 +286,7 @@ static JSValue policy_create(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *po
     if (argc < 1) return too_few(ctx, kCallbackNames[callback], "TrustedTypePolicy", 1, argc);
     JSValue input = JS_ToString(ctx, argv[0]);
     if (JS_IsException(input)) return input;
-    JSValue answer = policy_call(ctx, policy, callback, input, argc, argv);
+    JSValue answer = policy_call(dom, ctx, policy, callback, input, argc, argv);
     JS_FreeValue(ctx, input);
     if (JS_IsException(answer)) return answer;
     JSValue text;
@@ -328,9 +329,10 @@ static JSValue policy_parser_options(os64_dom_t *dom, JSContext *ctx, DTrustedPo
                                      JSValueConst *argv)
 {
     if (parser_options_value(ctx, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) return JS_EXCEPTION;
-    JSValue given = JS_NewObject(ctx);
+    /* Web IDL makes what it hands a callback in the callback's realm. */
+    JSValue given = JS_NewObject(d_object_realm(ctx, policy->callbacks[CB_PARSER_OPTIONS].captured.value));
     if (JS_IsException(given)) return given;
-    JSValue answer = policy_call(ctx, policy, CB_PARSER_OPTIONS, given, argc, argv);
+    JSValue answer = policy_call(dom, ctx, policy, CB_PARSER_OPTIONS, given, argc, argv);
     JS_FreeValue(ctx, given);
     if (JS_IsException(answer)) return answer;
     int converted = parser_options_value(ctx, answer);
@@ -344,7 +346,7 @@ static JSValue policy_parser_options(os64_dom_t *dom, JSContext *ctx, DTrustedPo
 static void policy_discard(JSContext *ctx, DTrustedPolicy *policy)
 {
     JS_FreeValue(ctx, policy->name);
-    for (int i = 0; i < CB_COUNT; i++) JS_FreeValue(ctx, policy->callbacks[i]);
+    for (int i = 0; i < CB_COUNT; i++) d_synchronous_clear(JS_GetRuntime(ctx), &policy->callbacks[i]);
     js_free(ctx, policy);
 }
 
@@ -363,7 +365,7 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
     DTrustedPolicy *policy = js_mallocz(ctx, sizeof(*policy));
     if (policy == NULL) return JS_EXCEPTION;
     policy->owner = dom;
-    for (int i = 0; i < CB_COUNT; i++) policy->callbacks[i] = JS_UNDEFINED;
+    for (int i = 0; i < CB_COUNT; i++) policy->callbacks[i] = (DSynchronousCallback)D_SYNCHRONOUS_CALLBACK_INIT;
     policy->name = JS_ToString(ctx, argv[0]);
     bool failed = JS_IsException(policy->name);
     JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
@@ -384,7 +386,8 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
             d_failed_to(ctx, op, interface, reason);
             failed = true;
         } else {
-            policy->callbacks[i] = callback;
+            failed = !JS_IsUndefined(callback) && !d_synchronous_capture(dom, ctx, callback, &policy->callbacks[i]);
+            JS_FreeValue(ctx, callback);
         }
     }
     bool is_default = false;
