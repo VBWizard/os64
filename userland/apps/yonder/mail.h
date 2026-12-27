@@ -30,11 +30,11 @@ typedef struct yonder_mail yonder_mail_t;
 #define YONDER_STREAM_CHUNKS 16
 
 // How a fetch ended. `page` false means there never was one: `reason` is
-// then libway's sentence, and no head was posted; `offer.url` set means it
-// was a reply that is no page, which the window offers to save instead of
-// showing the sentence (`offer.type` set without it, one to a POST, which
-// cannot be asked for again); `no_content` set means it was a 204 or 205, which
-// leaves the document shown where it is.
+// then libway's sentence, and no head was posted; `offer.file` set means the
+// reply was a file, which the window offers to save instead of showing the
+// sentence (one with no `offer.url` answered a POST and cannot be asked for
+// again); `no_content` set means it was a 204 or 205, which leaves the
+// document shown where it is.
 typedef struct {
     bool page;
     os64_fetch_status_t fetch;

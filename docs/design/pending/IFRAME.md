@@ -1642,9 +1642,10 @@ reading) and frames-door part (`follow`, `os64_dom_navigation_leaves`), and
 
 **A file aimed at a frame.** A frame's navigation can come to a body
 yonder shows as no document: a zip, a PDF, an `application/octet-stream`
-blob. It is a FILE, and it goes through the door a page's own file goes
-through (`download_ask`, § Downloads in yonder.c): the Save question, one
-at a time, its refusals, and a fetch of its own after the person's Yes. The
+blob, or a reply of any type its server sent as an attachment. It is a
+FILE, and it goes through the door a page's own file goes through
+(`download_ask`, § Downloads in yonder.c): the Save question, one at a
+time, its refusals, and a fetch of its own after the person's Yes. The
 request that fetches it is the frame's navigation over again: an iframe's
 Fetch Metadata, its initiator and Referer, and activation when a person's
 press asked. Chrome 159 saves it whoever asked and pressed or not, a
@@ -1671,8 +1672,14 @@ and it stays when the frame is removed or the page is left; before that the
 load ends with the frame and nothing is asked. A FILE IS JUDGED BEFORE THE
 FRAMING RULE (libway's `way_open`): `X-Frame-Options` and `frame-ancestors`
 speak for a document that would be shown in the frame, and a file is not,
-so it is offered where a document is refused. A SANDBOX IS THE FRAME'S AND
-THE ASKER'S: a frame's document its response sandboxes may not send itself
+so it is offered where a document is refused. AN ATTACHMENT IS WHAT THE
+FINAL HEAD'S `Content-Disposition` SAYS (`way_disposition_saves`), for a
+page's own load as for a frame's: the word before the first `;`, in any
+case, saves when it is `attachment` or any other token but `inline`, and a
+line with no token there (`filename=x`, a quoted `"attachment"`) is as if
+it were not sent. A redirect's own line says nothing of what it leads to
+(`named/chrome_door_disp.txt`, `chrome_door_dtype.txt`). A SANDBOX IS THE
+FRAME'S AND THE ASKER'S: a frame's document its response sandboxes may not send itself
 to a file, by script, link or a frame of its own, while the page round it,
 unsandboxed, may send that frame to one (`named/chrome_door_own.txt`). The
 record's line is `frame file <address>:` with the type, or `FAILED frame: a

@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A page sent to be saved</title>
+<style>
+body{background:#f3efe6;color:#262119;font-family:serif;margin:0}
+main{padding:28px;max-width:900px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+iframe{width:460px;height:110px;border:2px solid #b9ae98;background:#cfe8c9}
+li{margin:10px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / SAVING / ATTACHMENTS</p>
+<h1>A page sent to be saved</h1>
+<p>A server can say that what it sends is to be saved and not shown, even
+when it is a page the browser could show. (The page must be served by
+<code>tools/pages_serve.py</code>, and frames must be on in
+<code>yonder.conf</code> for steps 3 and 4.)</p>
+<ol>
+<li><a href="attachment-note.html?disposition=attachment;%20filename=%22my%20note.html%22">Press
+this link.</a> A window asks where to save <code>my note.html</code>. Press
+Save. This page stays, and the file is in your downloads folder.</li>
+<li><a href="attachment-note.html?disposition=inline;%20filename=%22my%20note.html%22">Press
+this link.</a> The same note, sent to be shown: a yellow page opens and
+nothing is asked. Press Back.</li>
+<li><a href="attachment-note.html?disposition=attachment" target="box">Press
+this link.</a> It is aimed at the frame below. A window asks where to save
+<code>attachment-note.html</code>. Press Cancel. The frame stays green and
+empty.</li>
+<li><a href="attachment-note.html" target="box">Press this link.</a> Nothing
+is asked, and the frame shows the yellow note.</li>
+</ol>
+<p><iframe name="box"></iframe></p>
+</main>

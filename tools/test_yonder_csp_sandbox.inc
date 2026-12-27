@@ -942,6 +942,7 @@ static void csp_root_attachment_case(void) {
             yonder_verdict_t v; memset(&v,0,sizeof(v));
             v.fetch=OS64_FETCH_OK;
             os64_strcopy(v.reason,sizeof(v.reason),"That is no page: a file");
+            v.offer.file=v.offer.attachment=true;
             os64_strcopy(v.offer.url,sizeof(v.offer.url),"http://fixture.test/f.txt");
             os64_strcopy(v.offer.type,sizeof(v.offer.type),"text/plain");
             os64_strcopy(v.offer.disposition,sizeof(v.offer.disposition),"attachment");

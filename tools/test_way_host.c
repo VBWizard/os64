@@ -285,6 +285,42 @@ static void bodies(void)
     }
 }
 
+// What a Content-Disposition line says to do with the reply, each row what
+// Chrome 159 does with a text/html one (the frames-f3 kit's
+// chrome_door_disp.txt and chrome_door_dtype.txt).
+static void dispositions(void)
+{
+    static const struct { const char *line; bool saves; } rows[] = {
+        {"attachment", true},
+        {"attachment; filename=a.txt", true},
+        {"ATTACHMENT ; filename=a.txt", true},
+        {" \tattachment\t ", true},
+        {"attachmentx", true},
+        {"foo; filename=x", true},
+        {"form-data", true},
+        {"inlined", true},
+        {"inlin", true},
+        {"inline", false},
+        {"InLine ; filename=a.txt", false},
+        {"", false},
+        {" ", false},
+        {"; filename=x", false},
+        {"filename=x", false},
+        {"\"attachment\"", false},
+        {"attachment,inline", false},
+        {"a b", false},
+        {"a/b", false},
+        {"=", false},
+        {"attachment\xE9", false},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        expect("disposition: whether the line says to save the reply",
+               way_disposition_saves(rows[i].line, strlen(rows[i].line)) == rows[i].saves, rows[i].line);
+    // The bytes are the caller's `len`, not a string's.
+    expect("disposition: nothing past the length is read", !way_disposition_saves("inline-not", 6), NULL);
+    expect("disposition: a NUL inside is no token's byte", !way_disposition_saves("a\0b", 3), NULL);
+}
+
 // ── The refresh rules ───────────────────────────────────────────────────
 
 static void refresh_case(const char *name, const char *meta, const char *url, int32_t chain_before,
@@ -753,6 +789,7 @@ int main(void)
     cache_cases();
     judgements();
     bodies();
+    dispositions();
     refreshes();
     history();
     forward();

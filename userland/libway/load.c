@@ -138,6 +138,7 @@ static void leg_header(void *ctx, const char *name, size_t name_len, const char 
     }
     if (value == NULL || !name_is(name, name_len, "content-disposition"))
         return;
+    s->offer.attachment = way_disposition_saves(value, value_len);
     if (value_len >= sizeof(s->offer.disposition)) {
         s->offer.disposition[0] = '\0';
         return;
@@ -443,7 +444,10 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
         s->sandbox_hop = s->sandbox;
         return OS64_FETCH_HOP_STOP;
     }
-    s->offer.disposition[0] = '\0';     // the redirect's own, heard before this
+    // The redirect's own, heard before this: an attachment is a final
+    // head's to say.
+    s->offer.disposition[0] = '\0';
+    s->offer.attachment = false;
     // The redirect's opener policy lines and sandbox are kept aside, not
     // emptied: a page's load that stops here shows this head (way_open).
     s->coop_hop = s->coop;
@@ -533,6 +537,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     os64_memset(&s->coop_hop, 0, sizeof(s->coop_hop));
     s->sandbox = s->sandbox_hop = 0;
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
+    s->offer.file = s->offer.attachment = false;
     s->no_content = 0;
     way_frame_load_t *frame = s->frame;
     if (frame != NULL) {
@@ -631,12 +636,14 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         os64_fetch_close(f);
         return false;
     }
-    // A reply that is no page is a file, whatever its status but a 204's or
+    // A reply that is no page is a file, and so is one of any type its
+    // server sent as an attachment, whatever its status but a 204's or
     // 205's, which are no reply to show or to save.
     way_body_t body = WAY_BODY_HTML;
     bool file = head != NULL && head->status != 204 && head->status != 205 &&
-                !way_body_of_type(head->content_type, s->pictures, s->sounds, head->method == OS64_FETCH_METHOD_POST,
-                                  &body);
+                (s->offer.attachment ||
+                 !way_body_of_type(head->content_type, s->pictures, s->sounds, head->method == OS64_FETCH_METHOD_POST,
+                                   &body));
     // THE FRAMING IS JUDGED BEFORE A BYTE OF BODY IS READ: a server that
     // refuses to be framed has said so in its head (way_frame_framing). A
     // file is never shown in the frame, so no framing line refuses it, as
@@ -679,23 +686,33 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     // downloader would throw away.
     const char *type = head->content_type;
     if (file) {
-        // Not a page at all. Say what it is and how to keep it — unless the
+        // Not to be shown. Say what it is and how to keep it — unless the
         // reply was to a POST, which a new GET of the address cannot fetch
         // again. The FINAL method decides: a redirect may have turned it.
         // A GET's is offered too (way_leg_t.offer), for a face that saves
         // it itself; the sentence is for one that does not.
+        // An attachment may be of a type that is a page, or of none, so it is
+        // called what its server called it.
+        bool sent = s->offer.attachment;
+        s->offer.file = true;
         os64_strcopy(s->offer.type, sizeof(s->offer.type), type);
+        if (sent && type[0] == '\0')
+            type = "a file";
+        const char *what = sent ? "sent as an attachment" : "not a page";
         if (head->method == OS64_FETCH_METHOD_POST) {
-            leg_say(s, " that is %s - %s cannot display or save this POST response",
-                    type, s->session->name);
+            if (sent)
+                leg_say(s, " that is %s, %s - %s cannot save this POST response", type, what, s->session->name);
+            else
+                leg_say(s, " that is %s - %s cannot display or save this POST response",
+                        type, s->session->name);
         } else {
             os64_strcopy(s->offer.url, sizeof(s->offer.url), head->url_text);
             if (way_shell_quotable(head->url_text))
-                leg_say(s, " that is %s, not a page - save it with:  os64get '%s'",
-                        type, head->url_text);
+                leg_say(s, " that is %s, %s - save it with:  os64get '%s'",
+                        type, what, head->url_text);
             else
-                leg_say(s, " that is %s, not a page - and its address holds a quote,"
-                           " so save it by hand", type);
+                leg_say(s, " that is %s, %s - and its address holds a quote,"
+                           " so save it by hand", type, what);
         }
         os64_fetch_close(f);
         return false;

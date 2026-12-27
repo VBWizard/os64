@@ -72,7 +72,7 @@ static void ff_doors(void) {
         snprintf(what,sizeof(what),"frame files: %s: the file is offered to save, by its server's name",rows[i].how);
         ff_check((ff_asks("https://fixture.test/f.zip","named.zip") || ff_asks("https://fixture.test/f.zip?","named.zip")) &&
                  frames_record_has("frame file https://fixture.test/f.zip") &&
-                 frames_record_has(": application/zip, not a page: offered to save, and the frame keeps its document") &&
+                 frames_record_has(": application/zip, sent as an attachment: offered to save, and the frame keeps its document") &&
                  !frames_record_has("FAILED"),what);
         snprintf(what,sizeof(what),"frame files: %s: it is fetched again as the frame's request, nobody's press",rows[i].how);
         ff_check(s_ask.url!=NULL && s_ask.asked.dest==WAY_DEST_IFRAME && !s_ask.asked.activation &&
@@ -153,7 +153,9 @@ static void ff_own_src(void) {
                  rows[i].asks!=NULL ? "the file is offered" : "nothing is offered, and the record says why");
         if (rows[i].asks!=NULL)
             ff_check(ff_asks(rows[i].asks,rows[i].as) && !s_ask.asked.activation &&
-                     load_record_says("application/zip, not a page: offered to save"),what);
+                     load_record_says(strcmp(rows[i].headers,FF_PLAIN_ZIP)==0
+                                          ? "application/zip, not a page: offered to save"
+                                          : "application/zip, sent as an attachment: offered to save"),what);
         else
             ff_check(s_ask.url==NULL && g.status_rest[0]!='O' &&
                      load_record_says("FAILED sandbox: a file (the sandbox has no allow-downloads): "
@@ -199,7 +201,7 @@ static void ff_inside(void) {
         load_open(html);
         fload_settle();
         ff_check((s_ask.url!=NULL)==(allowed!=0) &&
-                 load_record_says(allowed ? "not a page: offered to save" : "FAILED sandbox: a file (the sandbox has no allow-downloads)"),
+                 load_record_says(allowed ? "sent as an attachment: offered to save" : "FAILED sandbox: a file (the sandbox has no allow-downloads)"),
                  allowed ? "frame files: inside a sandboxed frame with allow-downloads a file is offered"
                          : "frame files: inside a sandboxed frame without it none is, whatever the inner frame allows");
         ff_check(os64_streq(load_log(),"b,page"),"frame files: and the frame round it and the page load");
@@ -317,22 +319,31 @@ static void ff_leaving(void) {
 
 /* A form's POST answered with a file cannot be fetched again: the frame
  * keeps its document, and the status line and the record say why nothing
- * was saved. */
+ * was saved, of an attachment that names no type as well. */
 static void ff_post(void) {
-    Page *a=nc_frame_page();
-    check(a!=NULL,"frame files: a frame to send a form to");
-    fake_answer("POST","https://fixture.test/make",200,FF_ZIP,"PK");
-    check(frames_js("document.getElementById('a').contentWindow.name='a';var f=document.createElement('form');f.method='post';"
-                    "f.action='/make';f.target='a';document.body.appendChild(f);f.submit()"),
-          "frame files: a POST is sent to the frame");
-    ff_settle();
-    ff_check(s_ask.url==NULL && strstr(g.status_rest,"that is application/zip")!=NULL &&
-             strstr(g.status_rest,"cannot display or save this POST response")!=NULL &&
-             frames_record_has("FAILED frame: a file, not saved (that is application/zip"),
-             "frame files: a POST's file is not asked for again, and the status line and the record say so");
-    ff_check(ff_kept(),"frame files: a POST's file leaves the frame its document");
-    ff_forget();
-    frames_load_drop();
+    static const struct { const char *headers, *is, *cannot; } rows[]={
+        {FF_PLAIN_ZIP,"that is application/zip","cannot display or save this POST response"},
+        {FF_ZIP,"that is application/zip, sent as an attachment","cannot save this POST response"},
+        {"Content-Disposition: attachment\r\n","that is a file, sent as an attachment","cannot save this POST response"},
+    };
+    char what[200], says[160];
+    for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        Page *a=nc_frame_page();
+        check(a!=NULL,"frame files: a frame to send a form to");
+        fake_answer("POST","https://fixture.test/make",200,rows[i].headers,"PK");
+        check(frames_js("document.getElementById('a').contentWindow.name='a';var f=document.createElement('form');"
+                        "f.method='post';f.action='/make';f.target='a';document.body.appendChild(f);f.submit()"),
+              "frame files: a POST is sent to the frame");
+        ff_settle();
+        snprintf(says,sizeof(says),"FAILED frame: a file, not saved (%s",rows[i].is);
+        snprintf(what,sizeof(what),"frame files: a POST's file (%s) is not asked for again, and the status line and the "
+                 "record say so",rows[i].is);
+        ff_check(s_ask.url==NULL && strstr(g.status_rest,rows[i].is)!=NULL &&
+                 strstr(g.status_rest,rows[i].cannot)!=NULL && frames_record_has(says),what);
+        ff_check(ff_kept(),"frame files: a POST's file leaves the frame its document");
+        ff_forget();
+        frames_load_drop();
+    }
 }
 
 /* A file the page made: a blob: one is offered with its bytes, a press or
@@ -365,19 +376,50 @@ static void ff_made_here(void) {
     load_drop();
 }
 
-/* What a frame shows is what a page shows: a document sent as an
- * attachment is shown in both (DEBTS.md). */
-static void ff_shown(void) {
-    Page *a=nc_frame_page();
-    check(a!=NULL,"frame files: a frame to give an attachment");
-    fake_answer(NULL,"https://fixture.test/d.html",200,"Content-Type: text/html\r\nContent-Disposition: attachment\r\n",
+/* A document its server sent as an attachment is a file, whatever its
+ * type; one sent `inline` is shown. */
+static void ff_attachment(void) {
+    static const struct { const char *type, *line, *as; } rows[]={
+        {"text/html","attachment","d.html"},
+        {"text/html","attachment; filename=\"said.html\"","said.html"},
+        {"text/plain","attachment","d.html"},
+        {"image/png","attachment; filename=p.png","p.png"},
+        {"text/html","inline; filename=said.html",NULL},
+    };
+    char what[220], headers[200], says[120];
+    for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        Page *a=nc_frame_page();
+        check(a!=NULL,"frame files: a frame to give an attachment");
+        snprintf(headers,sizeof(headers),"Content-Type: %s\r\nContent-Disposition: %s\r\n",rows[i].type,rows[i].line);
+        fake_answer(NULL,"https://fixture.test/d.html",200,headers,"<p id=x>shown</p>");
+        check(frames_js("document.getElementById('a').src='/d.html'"),"frame files: the frame is sent to it");
+        ff_settle();
+        snprintf(what,sizeof(what),"frame files: %s sent as [%s] is %s",rows[i].type,rows[i].line,
+                 rows[i].as!=NULL ? "offered by its name, and the record says how it was sent" : "shown");
+        if (rows[i].as!=NULL) {
+            snprintf(says,sizeof(says),"frame file https://fixture.test/d.html: %s, sent as an attachment: offered to save",
+                     rows[i].type);
+            ff_check(ff_asks("https://fixture.test/d.html",rows[i].as) && frames_record_has(says),what);
+            ff_forget();
+            ff_check(ff_kept(),"frame files: an attachment leaves the frame its document");
+        } else {
+            a=frames_of(&g.page,"a");
+            ff_check(s_ask.url==NULL && a!=NULL && os64_streq(frames_text_in(a,"x"),"shown"),what);
+        }
+        ff_forget();
+        frames_load_drop();
+    }
+    /* A frame that may not download neither saves it nor shows it. */
+    fake_answer(NULL,"http://fixture.test/s.html",200,"Content-Type: text/html\r\nContent-Disposition: attachment\r\n",
                 "<p id=x>shown</p>");
-    check(frames_js("document.getElementById('a').src='/d.html'"),"frame files: the frame is sent to it");
-    ff_settle();
-    a=frames_of(&g.page,"a");
-    ff_check(s_ask.url==NULL && a!=NULL && os64_streq(frames_text_in(a,"x"),"shown"),
-             "frame files: a document sent as an attachment is shown, as a page's is (DEBTS.md)");
-    frames_load_drop();
+    load_open(FLOAD_LOG "<iframe id=b sandbox src=/s.html onload=\"note('b')\"></iframe>");
+    fload_settle();
+    Page *b=frames_of(load_root(),"b");
+    ff_check(s_ask.url==NULL && b!=NULL && !os64_streq(frames_text_in(b,"x"),"shown") &&
+             load_record_says("FAILED sandbox: a file (the sandbox has no allow-downloads)"),
+             "frame files: an attachment in a frame sandboxed without allow-downloads is neither saved nor shown");
+    ff_forget();
+    load_drop();
 }
 
 static void frame_file_cases(void) {
@@ -394,6 +436,6 @@ static void frame_file_cases(void) {
     ff_leaving();
     ff_post();
     ff_made_here();
-    ff_shown();
+    ff_attachment();
     nfake_dirs=ff_dirs;
 }

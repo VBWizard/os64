@@ -172,13 +172,18 @@ typedef struct {
     way_jar_t *jar;
 } way_session_t;
 
-// A reply that was no page (way_leg_t.offer): the address it came from
-// after its redirects, its type, and the final head's Content-Disposition
-// as the server sent it ("" for none, or one too long to keep whole).
+// A reply that was a file (way_leg_t.offer): `file` says one came, and the
+// rest of it is read only then. The address it came from after its
+// redirects, its type ("" for a reply that named none), and the final head's
+// Content-Disposition as the server sent it ("" for none, or one too long to
+// keep whole). `attachment`, whether that line says to save the reply
+// (way_disposition_saves), judged of a line too long to keep as well.
 typedef struct {
+    bool file;
     char url[OS64_FETCH_URL_MAX];
     char type[HTTP_TYPE_MAX];
     char disposition[WAY_DISPOSITION_MAX];
+    bool attachment;
 } way_offer_t;
 
 // The most of a frame's final head way_open keeps for way_frame_framing:
@@ -290,9 +295,9 @@ typedef struct {
     way_cookies_short_t cookies_short;
     // A REPLY THAT IS NO PAGE, a page's load or a frame's, kept for a face
     // that offers to save it: way_open fills it when it refuses a GET's
-    // reply as not a page. A POST's, which a GET of the address cannot
-    // fetch again, has its `type` and no `url`. At every other outcome both
-    // are "".
+    // reply, of a type no page is made of, or of any type when its server
+    // sent it as an attachment. A POST's, which a GET of the address cannot
+    // fetch again, has no `url`. At every other outcome `file` is false.
     way_offer_t offer;
     // A REPLY WITH NO CONTENT: the status of a final head that is 204 or
     // 205, which answers a navigation with no document at all (HTML makes
@@ -359,9 +364,10 @@ bool way_accept_names(const char *list, const char *type);
 const char *way_accept_compose(const char *pages, const char *pictures, char *out, size_t cap);
 
 // What a body is, judged from its head. A head that is none of these is not
-// a page: way_open says so and refuses. IMAGE only for a leg whose face shows
-// pictures, MEDIA only for one whose face plays sounds, and neither for the
-// reply to a POST.
+// a page: way_open says so and refuses, as it does a head of any type sent
+// as an attachment (way_disposition_saves). IMAGE only for a leg whose face
+// shows pictures, MEDIA only for one whose face plays sounds, and neither
+// for the reply to a POST.
 typedef enum { WAY_BODY_HTML = 0, WAY_BODY_TEXT, WAY_BODY_IMAGE, WAY_BODY_MEDIA } way_body_t;
 
 // That judgement, of a media type alone, for way_open's head and for a body
@@ -373,6 +379,14 @@ typedef enum { WAY_BODY_HTML = 0, WAY_BODY_TEXT, WAY_BODY_IMAGE, WAY_BODY_MEDIA 
 // list, NULL for none), neither for a reply to a POST (`posted`). False,
 // `*body` untouched, for anything else: no page.
 bool way_body_of_type(const char *type, const char *pictures, const char *sounds, bool posted, way_body_t *body);
+
+// Whether a Content-Disposition line's `len` bytes at `value` say to save
+// the reply and not show it: its disposition type, what stands before the
+// first `;` with the blanks round it off, is an HTTP token and is not
+// `inline`, in any case. RFC 6266 § 4.2 has a type nobody knows taken as
+// `attachment`. A line whose type is no token (nothing at all, `filename=x`,
+// a quoted word) says nothing, and the reply is shown, as in Chrome 159.
+bool way_disposition_saves(const char *value, size_t len);
 
 // The head, COPIED out of the fetch: os64_fetch_head_t is storage inside
 // the fetch and dies with it, and the note is written from the head after

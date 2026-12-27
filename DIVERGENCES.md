@@ -148,6 +148,13 @@ purpose; ORIGIN.md carries each argument.
 | An element's own `target` wins over `<base target>` whenever it is present, an empty one included (HTML's "get an element's target"), so `target=""` under a base goes in place. Chrome 159 takes the base's for a link, a form and a button's `formtarget`; Firefox 161 takes it for a link and goes in place for the other two (the frames-f3 kit's `named/chrome_nt.txt` and `named/firefox_nt.txt`) | The base's, for all three, as Chrome does | Both browsers differ from the text for a link, and one rule for the three is what a page tested in Chrome was written against | libpage `os64_page_target`; IFRAME.md § As built, F.10.3 |
 | A popup blocker asks nothing: Chrome and Firefox open a window a page asks for at a press, refuse one with none, and show the refusal beside the address, where the person may allow it | `popups = ask`, the default, puts every window a script asks for to the person on the question bar, press or not; a link or a form the person pressed or sent is never asked | A window in yonder is another program on the desktop, started for the page: the person decides whether the page may start one, and a handle returned at once makes the wait invisible to the page (WINDOW_OPEN.md § 4) | WINDOW_OPEN.md § 4 and § WO.5, as built |
 
+## The browser's downloads (yonder, 2026-12-27)
+
+| The standard / browsers | yonder | Why | Recorded |
+|---|---|---|---|
+| Chrome 159 without a window saves every file a page or a frame comes to, one sent as an attachment included, and asks nothing | The Save question, one at a time, whoever asked for the file | A file lands on the person's disk because the person said so, under a name they saw | IFRAME.md § A file aimed at a frame; DEBTS.md (files nobody pressed for) |
+| A path in a `Content-Disposition` name: Chrome 159 keeps all of it as one name, each slash made `_` (`../../etc/passwd` is `_.._etc_passwd`) | Its last part alone (`passwd`) | RFC 6266 § 4.3 says to take the last path segment; both keep the file inside the folder | `download.c` `yonder_download_name`; `tools/test_yonder_host.c` |
+
 ## The browser's identity (yonder, 2026-10-24)
 
 | The standard / browsers | yonder | Why | Recorded |

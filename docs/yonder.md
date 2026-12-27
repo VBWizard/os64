@@ -154,9 +154,10 @@ goes in the Save dialog, which opens on the `downloads` folder with a name
 filled in: the one the server gives (its `Content-Disposition`), else the
 last part of the address, else `download`, numbered (`tool-1.zip`) when
 the folder already has one. A click on a link to something yonder cannot
-show (a zip, a program, a PDF) opens the same dialog instead of leaving
-the page. While the dialog is up, yonder's window takes no clicks or keys;
-a click on it brings the dialog forward.
+show (a zip, a program, a PDF), or to anything its server sends to be saved
+(as an attachment, a page or a picture included), opens the same dialog
+instead of leaving the page. While the dialog is up, yonder's window takes
+no clicks or keys; a click on it brings the dialog forward.
 
 The file is written as `<name>.part` (or `<name>.1.part` when that is
 taken) and renamed when the last byte is in,
