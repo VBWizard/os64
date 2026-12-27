@@ -335,7 +335,8 @@ static void tt_hand_cases(const char *capture, size_t capture_length, const char
  * begin with its name, each difference a line of __ttresult unless named:
  * [page, Chrome's line, reason, what must still hold of both lines]. */
 static const char kTtPageCompare[] =
-    "(function(){var named=["
+    "(function(){function kGone(c,h){return h===c.replace(/ of the (page|frame): Failed to execute '\\w+' on 'TrustedTypePolicy': /,"
+    "/, the frame's policy, /.test(c)?' of the frame: ':' of the page: ');}var named=["
     /* DEBTS.md, "A DataCloneError's message is not Chrome's". */
     "['clone','^(structuredClone|postMessage) throws DataCloneError: ','the clone refuses in its own words',"
     "function(c,h){return /^[A-Za-z]+ throws DataCloneError: /.test(h)&&c.split(':')[0]===h.split(':')[0];}],"
@@ -349,6 +350,10 @@ static const char kTtPageCompare[] =
     /* TRUSTED_TYPES.md § 3.3: a window that has gone makes no family. */
     "['unread','^(trustedTypes|by this window)','nothing is made for a window that has gone',"
     "function(c,h){return c.replace('[object TrustedTypePolicyFactory]','undefined')===h;}],"
+    /* DEBTS.md, "Under the Chrome agent many of the binding's refusals":
+     * its words lack the prefix, and it is the member's realm's. */
+    "['callbacks','is no longer runnable','a refused callback\\'s Error is the member\\'s, unprefixed',kGone],"
+    "['callbacks navigated','is no longer runnable','a refused callback\\'s Error is the member\\'s, unprefixed',kGone],"
     "];"
     "var want=capture.split('\\n').filter(function(l){return l.indexOf(__ttpage+'|')===0;})"
     ".map(function(l){return l.slice(__ttpage.length+1);}),got=document.body.textContent.split('\\n'),bad=[],used={};"
@@ -385,17 +390,18 @@ static void tt_page_run(const char *name, const TtScript *script, os64_dom_t *do
     JS_FreeValue(ctx, global);
 }
 
-/* Before a page that makes one iframe and removes it: the frame is
- * identity_open's page C (its proxy PC), and its removal retires C's realm,
- * as a removed frame's is. */
+/* Before a page that makes one iframe and removes it or navigates it: the
+ * frame is identity_open's page C (its proxy PC), and either retires C's
+ * realm, a navigation then telling the frame's load. */
 static const char kTtFrameThatGoes[] =
     "(function(){var make=document.createElement.bind(document),add=document.body.appendChild.bind(document.body),"
-    "frame={contentWindow:PC,remove:retireC};"
+    "frame={contentWindow:PC,remove:retireC,set src(v){retireC();this.onload();}};"
     "document.createElement=function(n){return n==='iframe'?frame:make(n);};"
     "document.body.appendChild=function(n){return n===frame?n:add(n);};})();";
 
-/* tt_page_run for a page that removes its iframe. */
-static void tt_frame_page_case(const char *name, const char *capture, size_t capture_length)
+/* tt_page_run for a page that removes its iframe, or navigates it when the
+ * page takes `navigated` as its address's query. */
+static void tt_frame_page_case(const char *name, bool navigated, const char *capture, size_t capture_length)
 {
     char path[160], label[160];
     snprintf(path, sizeof(path), "tools/tt_captures/tt_hand_%s.html", name);
@@ -417,7 +423,10 @@ static void tt_frame_page_case(const char *name, const char *capture, size_t cap
     check(ready, label);
     if (ready) {
         os64_dom_set_user_agent(c.bindings[2], chrome_agent_of, NULL);
-        tt_page_run(name, &script, c.bindings[0], ce_realms[0], kTtFrameThatGoes, capture, capture_length);
+        char before[sizeof(kTtFrameThatGoes) + 32], page_name[64];
+        snprintf(before, sizeof(before), "%s%s", kTtFrameThatGoes, navigated ? "var navigated=true;" : "");
+        snprintf(page_name, sizeof(page_name), "%s%s", name, navigated ? " navigated" : "");
+        tt_page_run(page_name, &script, c.bindings[0], ce_realms[0], before, capture, capture_length);
     }
     ce_close(&c);
     free(page);
@@ -629,8 +638,11 @@ static void dom_tt_cases(void)
         tt_page_case("options", capture, capture_length);
         tt_page_case("kept", capture, capture_length);
         tt_page_case("members", capture, capture_length);
-        tt_frame_page_case("gone", capture, capture_length);
-        tt_frame_page_case("unread", capture, capture_length);
+        tt_frame_page_case("gone", false, capture, capture_length);
+        tt_frame_page_case("unread", false, capture, capture_length);
+        tt_frame_page_case("borrowed", false, capture, capture_length);
+        tt_frame_page_case("callbacks", false, capture, capture_length);
+        tt_frame_page_case("callbacks", true, capture, capture_length);
         tt_written_case(capture);
         chrome_agent = agent;
     }

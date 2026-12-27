@@ -46,6 +46,7 @@ TIMER_C = 'userland/libdom/timer.c'
 WORKER_C = 'userland/libdom/worker.c'
 FRAMES_C = 'userland/libdom/frames.c'
 EVENT_C = 'userland/libdom/event.c'
+REPORT_C = 'userland/libdom/report.c'
 FAMILIES_C = 'userland/libdom/families.c'
 EVAL_PATCH = 'userland/libjs/patches/0071-host-code-for-eval.patch'
 MANIFEST = 'userland/libjs/manifest.json'
@@ -153,6 +154,29 @@ mutants = [
     ('create-policy-when-retired', TYPES_C,
      '    if (!failed && dom->realm != NULL && os64_js_realm_is_retired(dom->realm)) {\n',
      '    if (false) {\n', (TT,)),
+    ('create-policy-in-the-members-window', TYPES_C,
+     '    case D_TRUSTED_M_CREATE_POLICY:\n'
+     '        if ((dom = d_receiver_admit(dom, ctx, factory->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;\n',
+     '    case D_TRUSTED_M_CREATE_POLICY:\n', (TT,)),
+    ('empty-in-the-members-window', TYPES_C,
+     '        int which = member == D_TRUSTED_M_EMPTY_HTML ? 0 : 1;\n'
+     '        if ((dom = d_receiver_admit(dom, ctx, factory->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;\n',
+     '        int which = member == D_TRUSTED_M_EMPTY_HTML ? 0 : 1;\n', (TT,)),
+    ('create-in-the-members-window', TYPES_C,
+     '        if ((dom = d_receiver_admit(dom, ctx, policy->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;\n',
+     '', (TT,)),
+    ('callback-of-a-window-gone-runs', TYPES_C,
+     'd_synchronous_call(dom, ctx, &policy->callbacks[callback], JS_UNDEFINED, count, args);',
+     'JS_Call(ctx, policy->callbacks[callback].captured.value, JS_UNDEFINED, count, args); (void)dom;', (TT,)),
+    ('gone-codes-callback-refused-when-handed-over', REPORT_C,
+     '    if (incumbent != NULL) {',
+     '    if (false) {', (TT,)),
+    ('callback-handed-the-members-dictionary', TYPES_C,
+     'JS_NewObject(d_object_realm(ctx, policy->callbacks[CB_PARSER_OPTIONS].captured.value));',
+     'JS_NewObject(ctx);', (TT,)),
+    ('callbacks-not-released', TYPES_C,
+     '    for (int i = 0; i < CB_COUNT; i++) d_synchronous_clear(rt, &policy->callbacks[i]);\n',
+     '', (TT,)),
     ('factory-in-callers-realm', TYPES_C,
      '    JSContext *own = d_receiver_realm(dom, ctx);\n'
      '    if (d_family_make',

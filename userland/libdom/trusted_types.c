@@ -18,20 +18,27 @@
  * holding a record in engine memory, so a value outlives the binding whose
  * policy made it: a value kept by another realm of the agent is accepted
  * there (TRUSTED_TYPES.md § 2, Realms), and its record names no binding.
+ * A factory's and a policy's name the one they were made in, whose window
+ * their members answer for (TRUSTED_TYPES.md § 3.3b).
  *
  * | object                   | record                         | made by                                 |
  * |--------------------------|--------------------------------|-----------------------------------------|
  * | a value                  | its kind and its text (string) | a policy's createX, the factory's empty |
  * |                          |                                | values                                  |
- * | a policy                 | its name and its four callbacks| createPolicy                            |
- * | the factory              | its default policy, its two    | the `trustedTypes` getter's first call  |
- * |                          | empty values once read         | in its realm                            |
+ * | a policy                 | its binding, its name and its  | createPolicy                            |
+ * |                          | four callbacks                 |                                         |
+ * | the factory              | its binding, its default       | the `trustedTypes` getter's first call  |
+ * |                          | policy, its two empty values   | in its realm                            |
+ * |                          | once read                      |                                         |
  * | TrustedHTMLParserOptions | none: its `runScripts`, a mark | createParserOptions                     |
  *
  * A record's strings and callbacks are traced by its class's gc_mark and
- * freed by its finalizer. A value made by a member is made with the
- * prototype of the member's own realm, as Blink makes a wrapper in the
- * realm of the function called. */
+ * freed by its finalizer. The policies, values and options a member makes
+ * are made in the window of the object it was called on, whichever window's
+ * member it is, and what it throws in its own realm (LIBDOM.md § The
+ * receiver's window). The binding a record names is not counted: a
+ * cluster's bindings are freed together, after the engine and its objects
+ * are, so a record never outlives it. */
 
 static JSClassID value_slot, policy_slot, factory_slot, options_slot;
 /* What an options object's opaque points at: its `runScripts`, false or
@@ -47,11 +54,13 @@ typedef struct {
 enum { CB_HTML, CB_PARSER_OPTIONS, CB_SCRIPT, CB_SCRIPT_URL, CB_COUNT };
 
 typedef struct {
+    os64_dom_t *owner;
     JSValue name;
-    JSValue callbacks[CB_COUNT]; /* JS_UNDEFINED where the options named none */
+    DSynchronousCallback callbacks[CB_COUNT]; /* captured.value JS_UNDEFINED where the options named none */
 } DTrustedPolicy;
 
 typedef struct {
+    os64_dom_t *owner;
     JSValue default_policy;      /* JS_NULL until a policy named "default" is made */
     JSValue empty[2];            /* emptyHTML, emptyScript: JS_UNDEFINED until read */
 } DTrustedFactory;
@@ -89,7 +98,7 @@ static void policy_finalize(JSRuntime *rt, JSValue object)
     DTrustedPolicy *policy = policy_of(object);
     if (policy == NULL) return;
     JS_FreeValueRT(rt, policy->name);
-    for (int i = 0; i < CB_COUNT; i++) JS_FreeValueRT(rt, policy->callbacks[i]);
+    for (int i = 0; i < CB_COUNT; i++) d_synchronous_clear(rt, &policy->callbacks[i]);
     js_free_rt(rt, policy);
 }
 
@@ -98,7 +107,7 @@ static void policy_mark(JSRuntime *rt, JSValueConst object, JS_MarkFunc *visit)
     DTrustedPolicy *policy = policy_of(object);
     if (policy == NULL) return;
     JS_MarkValue(rt, policy->name, visit);
-    for (int i = 0; i < CB_COUNT; i++) JS_MarkValue(rt, policy->callbacks[i], visit);
+    for (int i = 0; i < CB_COUNT; i++) JS_MarkValue(rt, policy->callbacks[i].captured.value, visit);
 }
 
 static DTrustedFactory *factory_of(JSValueConst value)
@@ -147,11 +156,12 @@ static int classes_register(os64_dom_t *dom)
 }
 
 
-/* An object of `slot`'s class over the family's prototype `name` in
+/* An object of `slot`'s class over the family's prototype `name`, made in
  * `dom`'s realm, holding `record`. On a failure the record is the
  * caller's still. */
 static JSValue object_new(os64_dom_t *dom, JSContext *ctx, const char *name, JSClassID *slot, void *record)
 {
+    ctx = d_receiver_realm(dom, ctx);
     JSValue prototype = d_family_prototype(dom, ctx, name);
     JSValue object = JS_IsException(prototype) ? JS_EXCEPTION
         : JS_NewObjectProtoClass(ctx, prototype, os64_js_class_id(slot));
@@ -160,7 +170,7 @@ static JSValue object_new(os64_dom_t *dom, JSContext *ctx, const char *name, JSC
     return object;
 }
 
-/* A value of `kind` holding `text` (taken). */
+/* A value of `kind` holding `text` (taken), made in `dom`'s realm. */
 static JSValue value_new(os64_dom_t *dom, JSContext *ctx, DTrustedKind kind, JSValue text)
 {
     DTrustedValue *value = js_mallocz(ctx, sizeof(*value));
@@ -245,12 +255,13 @@ static const char *const kCallbackNames[CB_COUNT] = {
 
 /* The policy's `callback` called with `first`, then argv[1] onwards as
  * given, `this` undefined; a policy whose options named no such member is
- * refused in Chrome's words. */
-static JSValue policy_call(JSContext *ctx, DTrustedPolicy *policy, int callback, JSValueConst first, int argc,
+ * refused in Chrome's words, and a callback that can run no more
+ * (d_capture_retired) as d_synchronous_call refuses every one. */
+static JSValue policy_call(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *policy, int callback, JSValueConst first, int argc,
                            JSValueConst *argv)
 {
     const char *op = kCallbackNames[callback];
-    if (JS_IsUndefined(policy->callbacks[callback])) {
+    if (JS_IsUndefined(policy->callbacks[callback].captured.value)) {
         const char *name = JS_ToCString(ctx, policy->name);
         if (name == NULL) return JS_EXCEPTION;
         char reason[256];
@@ -264,7 +275,7 @@ static JSValue policy_call(JSContext *ctx, DTrustedPolicy *policy, int callback,
     if (args == NULL) return JS_EXCEPTION;
     args[0] = first;
     for (int i = 1; i < argc; i++) args[i] = argv[i];
-    JSValue answer = JS_Call(ctx, policy->callbacks[callback], JS_UNDEFINED, count, args);
+    JSValue answer = d_synchronous_call(dom, ctx, &policy->callbacks[callback], JS_UNDEFINED, count, args);
     js_free(ctx, (void *)args);
     return answer;
 }
@@ -280,7 +291,7 @@ static JSValue policy_create(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *po
     if (argc < 1) return too_few(ctx, kCallbackNames[callback], "TrustedTypePolicy", 1, argc);
     JSValue input = JS_ToString(ctx, argv[0]);
     if (JS_IsException(input)) return input;
-    JSValue answer = policy_call(ctx, policy, callback, input, argc, argv);
+    JSValue answer = policy_call(dom, ctx, policy, callback, input, argc, argv);
     JS_FreeValue(ctx, input);
     if (JS_IsException(answer)) return answer;
     JSValue text;
@@ -324,13 +335,14 @@ static JSValue policy_parser_options(os64_dom_t *dom, JSContext *ctx, DTrustedPo
 {
     bool run;
     if (parser_options_value(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &run) < 0) return JS_EXCEPTION;
-    JSValue given = JS_NewObject(ctx);
+    /* Web IDL makes what it hands a callback in the callback's realm. */
+    JSValue given = JS_NewObject(d_object_realm(ctx, policy->callbacks[CB_PARSER_OPTIONS].captured.value));
     if (JS_IsException(given)) return given;
     if (JS_DefinePropertyValueStr(ctx, given, "runScripts", JS_NewBool(ctx, run), JS_PROP_C_W_E) < 0) {
         JS_FreeValue(ctx, given);
         return JS_EXCEPTION;
     }
-    JSValue answer = policy_call(ctx, policy, CB_PARSER_OPTIONS, given, argc, argv);
+    JSValue answer = policy_call(dom, ctx, policy, CB_PARSER_OPTIONS, given, argc, argv);
     JS_FreeValue(ctx, given);
     if (JS_IsException(answer)) return answer;
     int converted = parser_options_value(ctx, answer, &run);
@@ -344,7 +356,7 @@ static JSValue policy_parser_options(os64_dom_t *dom, JSContext *ctx, DTrustedPo
 static void policy_discard(JSContext *ctx, DTrustedPolicy *policy)
 {
     JS_FreeValue(ctx, policy->name);
-    for (int i = 0; i < CB_COUNT; i++) JS_FreeValue(ctx, policy->callbacks[i]);
+    for (int i = 0; i < CB_COUNT; i++) d_synchronous_clear(JS_GetRuntime(ctx), &policy->callbacks[i]);
     js_free(ctx, policy);
 }
 
@@ -353,7 +365,8 @@ static void policy_discard(JSContext *ctx, DTrustedPolicy *policy)
  * or absent; then the policy is made; only then is the name taken, so a
  * refusal anywhere before takes nothing. A window that has gone (its
  * iframe removed) makes no policy, whatever its name (the capture's `gone`
- * rows); a second policy named "default" is refused. */
+ * rows); a second policy named "default" is refused. `dom` is the
+ * factory's binding. */
 static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFactory *factory, int argc,
                                      JSValueConst *argv)
 {
@@ -361,7 +374,8 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
     if (argc < 1) return too_few(ctx, op, interface, 1, argc);
     DTrustedPolicy *policy = js_mallocz(ctx, sizeof(*policy));
     if (policy == NULL) return JS_EXCEPTION;
-    for (int i = 0; i < CB_COUNT; i++) policy->callbacks[i] = JS_UNDEFINED;
+    policy->owner = dom;
+    for (int i = 0; i < CB_COUNT; i++) policy->callbacks[i] = (DSynchronousCallback)D_SYNCHRONOUS_CALLBACK_INIT;
     policy->name = JS_ToString(ctx, argv[0]);
     bool failed = JS_IsException(policy->name);
     JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
@@ -382,7 +396,8 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
             d_failed_to(ctx, op, interface, reason);
             failed = true;
         } else {
-            policy->callbacks[i] = callback;
+            failed = !JS_IsUndefined(callback) && !d_synchronous_capture(dom, ctx, callback, &policy->callbacks[i]);
+            JS_FreeValue(ctx, callback);
         }
     }
     bool is_default = false;
@@ -601,7 +616,8 @@ static JSValue get_property_type(JSContext *ctx, int argc, JSValueConst *argv)
 }
 
 /* getTypeMapping(ns) (D1): a new object every call, from Chrome's text,
- * with no namespace or ""; null for any other. */
+ * with no namespace or ""; null for any other. Its objects are the
+ * member's realm's, as Chrome's are, whichever window's factory is asked. */
 static JSValue get_type_mapping(JSContext *ctx, int argc, JSValueConst *argv)
 {
     if (argc > 0 && !JS_IsUndefined(argv[0])) {
@@ -637,6 +653,7 @@ JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
         DTrustedPolicy *policy = policy_of(self);
         if (policy == NULL) return d_throw_receiver(ctx, "Illegal invocation");
         if (member == D_TRUSTED_M_NAME) return JS_DupValue(ctx, policy->name);
+        if ((dom = d_receiver_admit(dom, ctx, policy->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;
         if (member == D_TRUSTED_M_CREATE_HTML)
             return policy_create(dom, ctx, policy, D_TRUSTED_HTML, CB_HTML, argc, argv);
         if (member == D_TRUSTED_M_CREATE_SCRIPT)
@@ -654,6 +671,7 @@ JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     case D_TRUSTED_M_EMPTY_HTML:
     case D_TRUSTED_M_EMPTY_SCRIPT: {
         int which = member == D_TRUSTED_M_EMPTY_HTML ? 0 : 1;
+        if ((dom = d_receiver_admit(dom, ctx, factory->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;
         if (JS_IsUndefined(factory->empty[which])) {
             JSValue text = JS_NewString(ctx, "");
             JSValue made = JS_IsException(text) ? text
@@ -664,7 +682,9 @@ JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
         return JS_DupValue(ctx, factory->empty[which]);
     }
     case D_TRUSTED_M_DEFAULT_POLICY: return JS_DupValue(ctx, factory->default_policy);
-    case D_TRUSTED_M_CREATE_POLICY: return factory_create_policy(dom, ctx, factory, argc, argv);
+    case D_TRUSTED_M_CREATE_POLICY:
+        if ((dom = d_receiver_admit(dom, ctx, factory->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;
+        return factory_create_policy(dom, ctx, factory, argc, argv);
     case D_TRUSTED_M_GET_ATTRIBUTE_TYPE: return get_attribute_type(ctx, argc, argv);
     case D_TRUSTED_M_GET_PROPERTY_TYPE: return get_property_type(ctx, argc, argv);
     case D_TRUSTED_M_GET_TYPE_MAPPING: return get_type_mapping(ctx, argc, argv);
@@ -707,6 +727,7 @@ static JSValue trusted_types_get(JSContext *ctx, JSValueConst self, int argc, JS
     if (d_family_make(dom, own, D_FAMILY_TRUSTED_TYPES) < 0) return JS_EXCEPTION;
     DTrustedFactory *factory = js_mallocz(own, sizeof(*factory));
     if (factory == NULL) return JS_EXCEPTION;
+    factory->owner = dom;
     factory->default_policy = JS_NULL;
     factory->empty[0] = factory->empty[1] = JS_UNDEFINED;
     JSValue object = object_new(dom, own, "TrustedTypePolicyFactory", &factory_slot, factory);

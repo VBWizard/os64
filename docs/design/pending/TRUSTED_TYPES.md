@@ -447,6 +447,65 @@ document.title call toString. A TrustedHTML is its toString at every one of
 these members. These rows are taken with no policy enforced; what append and
 its kin do on a script under one is a capture TT-2 owes.
 
+### 3.3b Whose window a member answers for
+
+A member can be taken from one window's interface and called on another
+window's factory or policy. LIBDOM.md § The receiver's window is the rule:
+what a member reads and makes is the window's of the object it was called
+on, and what it throws is made in the member's own. Chrome 159 follows it,
+whichever of the two windows is the frame's and whether the frame is there
+or has been removed (`tools/tt_captures/tt_hand_borrowed.html`;
+`chrome_hand_pages.txt`'s `borrowed` lines, each a case of the `tt` part),
+but for the objects getTypeMapping makes, which are the member's window's.
+
+The factory's record and a policy's each name the binding they were made in
+(trusted_types.c), as a Range's and a Performance's do.
+
+| member | what it reads of a window | what it makes, and whose |
+|---|---|---|
+| createPolicy | the factory's: whether its window has gone, whether it has a default policy (TT-2: the names taken, the `trusted-types` lists) | the policy, the factory's |
+| defaultPolicy | the factory's own record | nothing |
+| emptyHTML, emptyScript | the factory's own record | the value at the first read, the factory's; the same object for every member after |
+| isHTML, isScript, isScriptURL | nothing: a value of any window is one | nothing |
+| getAttributeType, getPropertyType | nothing | nothing |
+| getTypeMapping | nothing | its objects, the member's |
+| a policy's createHTML, createScript, createScriptURL | the policy's own record | the value, the policy's |
+| a policy's createParserOptions | the policy's own record | the options, the policy's |
+| a policy's name | the policy's own record | nothing |
+| a value's toString, toJSON | the value's own record | nothing |
+
+So createPolicy taken from the page and called on a removed frame's factory
+throws the page's InvalidStateError, and the removed frame's own, called on
+the page's factory, makes a policy of the page's. Firefox 161 agrees on
+every realm it has the member for (it has no getTypeMapping and no
+createParserOptions); it still makes a policy in a removed frame, where
+yonder takes Chrome's answer.
+
+**A policy's callback whose window has gone.** A policy may be given another
+window's functions. Its callbacks are captured at createPolicy and called as
+every callback whose answer is needed at once is (internal.h
+`DSynchronousCallback`, a NodeFilter's way). Chrome 159's rows
+(`tools/tt_captures/tt_hand_callbacks.html`, the `callbacks` lines):
+
+| the frame | what createHTML and its kin do | taken with |
+|---|---|---|
+| there | the callback runs; the dictionary createParserOptions hands it is made in the callback's window | each of the four callbacks, the page's policy and the frame's |
+| removed by the callback as it runs | its answer is taken, and the value is made | createHTML, the page's policy |
+| removed or navigated before the call | a plain Error, "The provided callback is no longer runnable."; the callback does not run | each of the four, the page's policy and the frame's |
+| gone before createPolicy is given its function | the policy is made, and its createHTML throws that Error | the page's policy |
+| gone, its code having made the policy of the page's functions, before it went or after | the policy is made, and its createHTML throws that Error | the page's policy |
+
+The last row is Blink's rule for every callback: it runs only while both its
+own window and the one whose code handed it over are there
+(`d_capture_retired`). The record of a callback handed over by code whose
+window has gone names that window (report.c `d_synchronous_capture`), for a
+NodeFilter and a forEach as for a policy.
+
+yonder's Error lacks Blink's prefix and is made in the member's window where
+Chrome makes it in the callback's: the DEBTS row "Under the Chrome agent many
+of the binding's refusals keep libdom's words" and the comment at report.c's
+`not_runnable` have both, for every such callback.
+
 ### 3.4 The engine's hook for eval
 
 `eval(TrustedScript)` must evaluate the value's text, and
@@ -498,8 +557,8 @@ reviewed then.
 
 | thing | made | holds | lives until | freed by |
 |---|---|---|---|---|
-| factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
-| policy | createPolicy, after every option is read and every check has passed | its name and its callbacks (JS values, marked) | garbage; the default policy is also held by its factory | its class finalizer |
+| factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | its binding (not counted), the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
+| policy | createPolicy, after every option is read and every check has passed | its binding (not counted, § 3.3b), its name and its captured callbacks (marked) | garbage; the default policy is also held by its factory | its class finalizer |
 | trusted value | a policy's createX, or the factory's empty values | its kind and its text (a JS string, marked) | garbage | its class finalizer |
 | TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | `runScripts`, true or false, as one of two marks: yonder refuses `sanitizer` (DEBTS.md), so one that converts holds nothing else | garbage | the garbage collector (no finalizer) |
 | the eval hook's registration | `d_trusted_types_install`, at each binding's install (`JS_SetHostCodeForEval`); every binding of a runtime sets the same callback, so a second setting changes nothing | the callback; no state of its own | the runtime | the runtime's teardown |

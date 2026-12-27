@@ -835,3 +835,258 @@ unread|typeof TrustedHTML = undefined
 unread|typeof TrustedTypePolicyFactory = undefined
 written|write = kept kept replaced s
 written|writeln = kept kept replaced s
+borrowed|live, the page's member on the frame's object: createPolicy = [object TrustedTypePolicy] of the frame
+borrowed|live, the page's member on the frame's object: the createHTML of the policy made so = [object TrustedHTML] of the frame
+borrowed|live, the page's member on the frame's object: createPolicy, nothing given throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|live, the page's member on the frame's object: createPolicy, options 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|live, the page's member on the frame's object: createPolicy, createHTML 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|live, the page's member on the frame's object: createPolicy default = [object TrustedTypePolicy] of the frame
+borrowed|live, the page's member on the frame's object: whose defaultPolicy that set = the frame's true
+borrowed|live, the page's member on the frame's object: createPolicy default again throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+borrowed|live, the page's member on the frame's object: defaultPolicy = [object TrustedTypePolicy] of the frame
+borrowed|live, the page's member on the frame's object: emptyHTML = [object TrustedHTML] of the frame
+borrowed|live, the page's member on the frame's object: emptyHTML is the object its own getter answers = true
+borrowed|live, the page's member on the frame's object: emptyScript = [object TrustedScript] of the frame
+borrowed|live, the page's member on the frame's object: emptyScript is the object its own getter answers = true
+borrowed|live, the page's member on the frame's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the page's member on the frame's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the page's member on the frame's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the page's member on the frame's object: isHTML, nothing given throws TypeError of the page: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|live, the page's member on the frame's object: getAttributeType = TrustedScriptURL
+borrowed|live, the page's member on the frame's object: getAttributeType, one given throws TypeError of the page: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|live, the page's member on the frame's object: getPropertyType = TrustedScript
+borrowed|live, the page's member on the frame's object: getTypeMapping = [object Object] of the page
+borrowed|live, the page's member on the frame's object: getTypeMapping, its script's = [object Object] of the page
+borrowed|live, the page's member on the frame's object: policy name = own
+borrowed|live, the page's member on the frame's object: policy createHTML = [object TrustedHTML] of the frame
+borrowed|live, the page's member on the frame's object: policy createHTML it has no callback for throws TypeError of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|live, the page's member on the frame's object: policy createScript = [object TrustedScript] of the frame
+borrowed|live, the page's member on the frame's object: policy createScript it has no callback for throws TypeError of the page: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|live, the page's member on the frame's object: policy createScriptURL = [object TrustedScriptURL] of the frame
+borrowed|live, the page's member on the frame's object: policy createScriptURL it has no callback for throws TypeError of the page: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|live, the page's member on the frame's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the frame
+borrowed|live, the page's member on the frame's object: policy createParserOptions it has no callback for throws TypeError of the page: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|live, the page's member on the frame's object: policy createHTML, nothing given throws TypeError of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|live, the page's member on the frame's object: policy createParserOptions, given 5 throws TypeError of the page: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|live, the page's member on the frame's object: a value's toString = <i>v</i>!
+borrowed|live, the page's member on the frame's object: a value's toJSON = <i>v</i>!
+borrowed|live, the page's member on the frame's object: createPolicy on a plain object throws TypeError of the page: Illegal invocation
+borrowed|live, the page's member on the frame's object: a policy's createHTML on the factory throws TypeError of the page: Illegal invocation
+borrowed|live, the frame's member on the page's object: createPolicy = [object TrustedTypePolicy] of the page
+borrowed|live, the frame's member on the page's object: the createHTML of the policy made so = [object TrustedHTML] of the page
+borrowed|live, the frame's member on the page's object: createPolicy, nothing given throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|live, the frame's member on the page's object: createPolicy, options 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|live, the frame's member on the page's object: createPolicy, createHTML 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|live, the frame's member on the page's object: createPolicy default = [object TrustedTypePolicy] of the page
+borrowed|live, the frame's member on the page's object: whose defaultPolicy that set = the page's true
+borrowed|live, the frame's member on the page's object: createPolicy default again throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+borrowed|live, the frame's member on the page's object: defaultPolicy = [object TrustedTypePolicy] of the page
+borrowed|live, the frame's member on the page's object: emptyHTML = [object TrustedHTML] of the page
+borrowed|live, the frame's member on the page's object: emptyHTML is the object its own getter answers = true
+borrowed|live, the frame's member on the page's object: emptyScript = [object TrustedScript] of the page
+borrowed|live, the frame's member on the page's object: emptyScript is the object its own getter answers = true
+borrowed|live, the frame's member on the page's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the frame's member on the page's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the frame's member on the page's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the frame's member on the page's object: isHTML, nothing given throws TypeError of the frame: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|live, the frame's member on the page's object: getAttributeType = TrustedScriptURL
+borrowed|live, the frame's member on the page's object: getAttributeType, one given throws TypeError of the frame: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|live, the frame's member on the page's object: getPropertyType = TrustedScript
+borrowed|live, the frame's member on the page's object: getTypeMapping = [object Object] of the frame
+borrowed|live, the frame's member on the page's object: getTypeMapping, its script's = [object Object] of the frame
+borrowed|live, the frame's member on the page's object: policy name = own
+borrowed|live, the frame's member on the page's object: policy createHTML = [object TrustedHTML] of the page
+borrowed|live, the frame's member on the page's object: policy createHTML it has no callback for throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|live, the frame's member on the page's object: policy createScript = [object TrustedScript] of the page
+borrowed|live, the frame's member on the page's object: policy createScript it has no callback for throws TypeError of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|live, the frame's member on the page's object: policy createScriptURL = [object TrustedScriptURL] of the page
+borrowed|live, the frame's member on the page's object: policy createScriptURL it has no callback for throws TypeError of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|live, the frame's member on the page's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the page
+borrowed|live, the frame's member on the page's object: policy createParserOptions it has no callback for throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|live, the frame's member on the page's object: policy createHTML, nothing given throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|live, the frame's member on the page's object: policy createParserOptions, given 5 throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|live, the frame's member on the page's object: a value's toString = <i>v</i>!
+borrowed|live, the frame's member on the page's object: a value's toJSON = <i>v</i>!
+borrowed|live, the frame's member on the page's object: createPolicy on a plain object throws TypeError of the frame: Illegal invocation
+borrowed|live, the frame's member on the page's object: a policy's createHTML on the factory throws TypeError of the frame: Illegal invocation
+borrowed|gone, the page's member on the frame's object: createPolicy throws InvalidStateError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the page's member on the frame's object: the createHTML of the policy made so throws TypeError of the page: Cannot read properties of undefined (reading 'createHTML')
+borrowed|gone, the page's member on the frame's object: createPolicy, nothing given throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the page's member on the frame's object: createPolicy, options 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|gone, the page's member on the frame's object: createPolicy, createHTML 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|gone, the page's member on the frame's object: createPolicy default throws InvalidStateError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the page's member on the frame's object: whose defaultPolicy that set = false
+borrowed|gone, the page's member on the frame's object: createPolicy default again throws InvalidStateError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the page's member on the frame's object: defaultPolicy = [object TrustedTypePolicy] of the frame
+borrowed|gone, the page's member on the frame's object: emptyHTML = [object TrustedHTML] of the frame
+borrowed|gone, the page's member on the frame's object: emptyHTML is the object its own getter answers = true
+borrowed|gone, the page's member on the frame's object: emptyScript = [object TrustedScript] of the frame
+borrowed|gone, the page's member on the frame's object: emptyScript is the object its own getter answers = true
+borrowed|gone, the page's member on the frame's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the page's member on the frame's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the page's member on the frame's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the page's member on the frame's object: isHTML, nothing given throws TypeError of the page: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the page's member on the frame's object: getAttributeType = TrustedScriptURL
+borrowed|gone, the page's member on the frame's object: getAttributeType, one given throws TypeError of the page: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|gone, the page's member on the frame's object: getPropertyType = TrustedScript
+borrowed|gone, the page's member on the frame's object: getTypeMapping = [object Object] of the page
+borrowed|gone, the page's member on the frame's object: getTypeMapping, its script's = [object Object] of the page
+borrowed|gone, the page's member on the frame's object: policy name = own
+borrowed|gone, the page's member on the frame's object: policy createHTML = [object TrustedHTML] of the frame
+borrowed|gone, the page's member on the frame's object: policy createHTML it has no callback for throws TypeError of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|gone, the page's member on the frame's object: policy createScript = [object TrustedScript] of the frame
+borrowed|gone, the page's member on the frame's object: policy createScript it has no callback for throws TypeError of the page: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|gone, the page's member on the frame's object: policy createScriptURL = [object TrustedScriptURL] of the frame
+borrowed|gone, the page's member on the frame's object: policy createScriptURL it has no callback for throws TypeError of the page: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|gone, the page's member on the frame's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the frame
+borrowed|gone, the page's member on the frame's object: policy createParserOptions it has no callback for throws TypeError of the page: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|gone, the page's member on the frame's object: policy createHTML, nothing given throws TypeError of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|gone, the page's member on the frame's object: policy createParserOptions, given 5 throws TypeError of the page: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|gone, the page's member on the frame's object: a value's toString = <i>v</i>!
+borrowed|gone, the page's member on the frame's object: a value's toJSON = <i>v</i>!
+borrowed|gone, the page's member on the frame's object: createPolicy on a plain object throws TypeError of the page: Illegal invocation
+borrowed|gone, the page's member on the frame's object: a policy's createHTML on the factory throws TypeError of the page: Illegal invocation
+borrowed|gone, the frame's member on the page's object: createPolicy = [object TrustedTypePolicy] of the page
+borrowed|gone, the frame's member on the page's object: the createHTML of the policy made so = [object TrustedHTML] of the page
+borrowed|gone, the frame's member on the page's object: createPolicy, nothing given throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the page's object: createPolicy, options 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|gone, the frame's member on the page's object: createPolicy, createHTML 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|gone, the frame's member on the page's object: createPolicy default throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+borrowed|gone, the frame's member on the page's object: whose defaultPolicy that set = false
+borrowed|gone, the frame's member on the page's object: createPolicy default again throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+borrowed|gone, the frame's member on the page's object: defaultPolicy = [object TrustedTypePolicy] of the page
+borrowed|gone, the frame's member on the page's object: emptyHTML = [object TrustedHTML] of the page
+borrowed|gone, the frame's member on the page's object: emptyHTML is the object its own getter answers = true
+borrowed|gone, the frame's member on the page's object: emptyScript = [object TrustedScript] of the page
+borrowed|gone, the frame's member on the page's object: emptyScript is the object its own getter answers = true
+borrowed|gone, the frame's member on the page's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the page's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the page's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the page's object: isHTML, nothing given throws TypeError of the frame: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the page's object: getAttributeType = TrustedScriptURL
+borrowed|gone, the frame's member on the page's object: getAttributeType, one given throws TypeError of the frame: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|gone, the frame's member on the page's object: getPropertyType = TrustedScript
+borrowed|gone, the frame's member on the page's object: getTypeMapping = [object Object] of the frame
+borrowed|gone, the frame's member on the page's object: getTypeMapping, its script's = [object Object] of the frame
+borrowed|gone, the frame's member on the page's object: policy name = own
+borrowed|gone, the frame's member on the page's object: policy createHTML = [object TrustedHTML] of the page
+borrowed|gone, the frame's member on the page's object: policy createHTML it has no callback for throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|gone, the frame's member on the page's object: policy createScript = [object TrustedScript] of the page
+borrowed|gone, the frame's member on the page's object: policy createScript it has no callback for throws TypeError of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|gone, the frame's member on the page's object: policy createScriptURL = [object TrustedScriptURL] of the page
+borrowed|gone, the frame's member on the page's object: policy createScriptURL it has no callback for throws TypeError of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|gone, the frame's member on the page's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the page
+borrowed|gone, the frame's member on the page's object: policy createParserOptions it has no callback for throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|gone, the frame's member on the page's object: policy createHTML, nothing given throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the page's object: policy createParserOptions, given 5 throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|gone, the frame's member on the page's object: a value's toString = <i>v</i>!
+borrowed|gone, the frame's member on the page's object: a value's toJSON = <i>v</i>!
+borrowed|gone, the frame's member on the page's object: createPolicy on a plain object throws TypeError of the frame: Illegal invocation
+borrowed|gone, the frame's member on the page's object: a policy's createHTML on the factory throws TypeError of the frame: Illegal invocation
+borrowed|gone, the frame's member on the frame's object: createPolicy throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the frame's member on the frame's object: the createHTML of the policy made so throws TypeError of the page: Cannot read properties of undefined (reading 'createHTML')
+borrowed|gone, the frame's member on the frame's object: createPolicy, nothing given throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the frame's object: createPolicy, options 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|gone, the frame's member on the frame's object: createPolicy, createHTML 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|gone, the frame's member on the frame's object: createPolicy default throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the frame's member on the frame's object: whose defaultPolicy that set = false
+borrowed|gone, the frame's member on the frame's object: createPolicy default again throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the frame's member on the frame's object: defaultPolicy = [object TrustedTypePolicy] of the frame
+borrowed|gone, the frame's member on the frame's object: emptyHTML = [object TrustedHTML] of the frame
+borrowed|gone, the frame's member on the frame's object: emptyHTML is the object its own getter answers = true
+borrowed|gone, the frame's member on the frame's object: emptyScript = [object TrustedScript] of the frame
+borrowed|gone, the frame's member on the frame's object: emptyScript is the object its own getter answers = true
+borrowed|gone, the frame's member on the frame's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the frame's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the frame's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the frame's object: isHTML, nothing given throws TypeError of the frame: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the frame's object: getAttributeType = TrustedScriptURL
+borrowed|gone, the frame's member on the frame's object: getAttributeType, one given throws TypeError of the frame: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|gone, the frame's member on the frame's object: getPropertyType = TrustedScript
+borrowed|gone, the frame's member on the frame's object: getTypeMapping = [object Object] of the frame
+borrowed|gone, the frame's member on the frame's object: getTypeMapping, its script's = [object Object] of the frame
+borrowed|gone, the frame's member on the frame's object: policy name = own
+borrowed|gone, the frame's member on the frame's object: policy createHTML = [object TrustedHTML] of the frame
+borrowed|gone, the frame's member on the frame's object: policy createHTML it has no callback for throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|gone, the frame's member on the frame's object: policy createScript = [object TrustedScript] of the frame
+borrowed|gone, the frame's member on the frame's object: policy createScript it has no callback for throws TypeError of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|gone, the frame's member on the frame's object: policy createScriptURL = [object TrustedScriptURL] of the frame
+borrowed|gone, the frame's member on the frame's object: policy createScriptURL it has no callback for throws TypeError of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|gone, the frame's member on the frame's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the frame
+borrowed|gone, the frame's member on the frame's object: policy createParserOptions it has no callback for throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|gone, the frame's member on the frame's object: policy createHTML, nothing given throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the frame's object: policy createParserOptions, given 5 throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|gone, the frame's member on the frame's object: a value's toString = <i>v</i>!
+borrowed|gone, the frame's member on the frame's object: a value's toJSON = <i>v</i>!
+borrowed|gone, the frame's member on the frame's object: createPolicy on a plain object throws TypeError of the frame: Illegal invocation
+borrowed|gone, the frame's member on the frame's object: a policy's createHTML on the factory throws TypeError of the frame: Illegal invocation
+callbacks|live, the page's policy, createHTML = [object TrustedHTML] of the page
+callbacks|live, the page's policy, createScript = [object TrustedScript] of the page
+callbacks|live, the page's policy, createScriptURL = [object TrustedScriptURL] of the page
+callbacks|live, the page's policy, createParserOptions = [object TrustedHTMLParserOptions] of the page
+callbacks|live, the page's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks|live, the frame's policy, createHTML = [object TrustedHTML] of the frame
+callbacks|live, the frame's policy, createScript = [object TrustedScript] of the frame
+callbacks|live, the frame's policy, createScriptURL = [object TrustedScriptURL] of the frame
+callbacks|live, the frame's policy, createParserOptions = [object TrustedHTMLParserOptions] of the frame
+callbacks|live, the frame's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks|live, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks|live, its createHTML = [object TrustedHTML] of the page
+callbacks|live, a policy the frame's code made earlier of the page's functions, createHTML = [object TrustedHTML] of the page
+callbacks|live, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks|live, its createHTML = [object TrustedHTML] of the page
+callbacks|live, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks|live, the frame's code asking the frame's factory = [object TrustedTypePolicy] of the frame
+callbacks|removed by its callback, createHTML = [object TrustedHTML] of the page
+callbacks|removed by its callback, createHTML's text throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, what createParserOptions handed its callback = undefined
+callbacks|removed, the frame's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, what createParserOptions handed its callback = undefined
+callbacks|removed, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks|removed, its createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, a policy the frame's code made earlier of the page's functions, createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks|removed, its createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks|removed, the frame's code asking the frame's factory throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+callbacks navigated|live, the page's policy, createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, the page's policy, createScript = [object TrustedScript] of the page
+callbacks navigated|live, the page's policy, createScriptURL = [object TrustedScriptURL] of the page
+callbacks navigated|live, the page's policy, createParserOptions = [object TrustedHTMLParserOptions] of the page
+callbacks navigated|live, the page's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks navigated|live, the frame's policy, createHTML = [object TrustedHTML] of the frame
+callbacks navigated|live, the frame's policy, createScript = [object TrustedScript] of the frame
+callbacks navigated|live, the frame's policy, createScriptURL = [object TrustedScriptURL] of the frame
+callbacks navigated|live, the frame's policy, createParserOptions = [object TrustedHTMLParserOptions] of the frame
+callbacks navigated|live, the frame's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks navigated|live, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks navigated|live, its createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, a policy the frame's code made earlier of the page's functions, createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks navigated|live, its createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks navigated|live, the frame's code asking the frame's factory = [object TrustedTypePolicy] of the frame
+callbacks navigated|navigated, the page's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, what createParserOptions handed its callback = undefined
+callbacks navigated|navigated, the frame's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, what createParserOptions handed its callback = undefined
+callbacks navigated|navigated, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks navigated|navigated, its createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, a policy the frame's code made earlier of the page's functions, createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks navigated|navigated, its createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks navigated|navigated, the frame's code asking the frame's factory throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
