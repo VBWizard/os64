@@ -3613,22 +3613,31 @@ static void reading_chord_case(void) {
     probe_drop();
 }
 static bool status_says(const char *text) { return strstr(g.status_text,text)!=NULL; }
-static void input_links(void) {
+/* A click comes to a page by one of two doors: the pointer events', or with
+ * the Modern Web off (`classic`) the window's own queue of inputs. */
+static void input_links(bool classic) {
+    probe_modern_off=classic;
     probe_page("<p><a id=stay href=/away>stay</a> <a id=go href=/gone>go</a></p><p id=log>-</p>"
         "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
         "document.getElementById('stay').onclick=function(){note('stay');return false};"
         "document.getElementById('go').addEventListener('mousedown',function(){note('down')});"
         "document.getElementById('go').addEventListener('mouseup',function(){note('up')});"
         "document.getElementById('go').addEventListener('click',function(e){note('go '+e.clientX+' '+e.isTrusted)});</script>",true);
+    probe_modern_off=false;
     script_turn();
     input_click_at("stay");
     check(probe_text_is("log","stay") && !status_says("background workers"),
-        "input: a click a handler cancels follows no link");
+        classic ? "input: with the Modern Web off too, a click a handler cancels follows no link"
+                : "input: a click a handler cancels follows no link");
     input_click_at("go");
     const flow_box_t *b=flow_box_for(g.page.tree,probe_id("go"));
     char want[64]; snprintf(want,sizeof(want),"stay|down|up|go %d true",b->rect.x+2);
-    check(probe_text_is("log",want),"input: mousedown, mouseup and click reach the element, with clientX and isTrusted");
-    check(status_says("background workers"),"input: an uncancelled click follows its link after its listeners");
+    check(probe_text_is("log",want),
+        classic ? "input: with the Modern Web off too, mousedown, mouseup and click reach the element"
+                : "input: mousedown, mouseup and click reach the element, with clientX and isTrusted");
+    check(status_says("background workers"),
+        classic ? "input: with the Modern Web off too, an uncancelled click follows its link after its listeners"
+                : "input: an uncancelled click follows its link after its listeners");
     probe_drop();
 }
 static os64_dom_media_control_t s_player_ask[8];
@@ -5150,7 +5159,8 @@ static void input_cases(void) {
           "loss: later release cannot answer an old question press");
     yonder_bar_lower(&g.bar);
 
-    input_links();
+    input_links(false);
+    input_links(true);
     reading_chord_case();
     input_activation();
     player_cases();
@@ -8765,6 +8775,14 @@ static void sheets_wait_cases(void) {
     check(loop_settle() && g.page.tree!=NULL && os64_streq(box_width(),"300") &&
           flow_box_for(g.page.tree,probe_id("box"))->rect.w==300,
         "sheets: a style split by a slice is parsed whole, for the script and on the shown page");
+    loop_drop();
+    /* One the page never closes is open until the input ends, so the look
+     * at the end is the one that takes it, before DOMContentLoaded. */
+    loop_page("<div id=box style='height:10px'></div><script>document.addEventListener('DOMContentLoaded',function(){"
+        "var b=document.getElementById('box');b.setAttribute('data-w',String(b.offsetWidth))})</script>"
+        "<style>#box{width:300px}");
+    check(loop_settle() && g.page.tree!=NULL && os64_streq(box_width(),"300"),
+        "sheets: a style the page never closes is in force at DOMContentLoaded");
     loop_drop();
     /* A sheet that never lands holds one wait, not one per script: at
      * expiry it lapses, and neither a later script nor the first paint
@@ -24396,7 +24414,7 @@ int main(void)
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_POINTER_ONLY")) {
-        pointer_window_cases(); input_links(); input_activation(); player_cases(); input_hover(); input_ui_events(); hover_batch_cases();
+        pointer_window_cases(); input_links(false); input_activation(); player_cases(); input_hover(); input_ui_events(); hover_batch_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"pointer: text released");
         check(live==0,"pointer: heap empty");
@@ -24415,9 +24433,11 @@ int main(void)
     }
     if(getenv("YONDER_LOOP_ONLY")) {
         /* The loop (DOM_D7.md): a page's scripts from their start to their
-         * end, the window's inputs, the stream's turns, and the layouts and
-         * sheets a script waits for. */
-        script_lifecycle(); native_refusals(); input_cases(); stream_cases(); reporting_teardown(); join_cases();
+         * end, its modules and import maps among them, the window's inputs,
+         * the stream's turns, and the layouts and sheets a script waits
+         * for. */
+        script_lifecycle(); native_refusals(); input_cases(); stream_cases(); module_cases(); reporting_teardown();
+        join_cases();
         load_event_cases(); window_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"loop: text released");
