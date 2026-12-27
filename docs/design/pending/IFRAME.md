@@ -1566,10 +1566,11 @@ WHO MAY. `yonder_may_navigate` (scripts.h) is the one rule for a script's
 relation to it, the activation and familiarity: the sandbox first, then the
 asker's own frame, then anything familiar, then the page of another origin
 with the person's activation. So `_top` from another origin's frame goes
-with a press and is refused without one, one counted FAILED line. This
-headless Chrome followed the link with no press, and `top.location` too,
-which a headed Chrome refuses; Firefox refuses both
-(`firefox_nt_toplocation.txt`), and so does yonder. A `javascript:` address
+with a press and is refused without one, one counted FAILED line. The
+capture's headless Chrome followed the link with no press, and
+`top.location` too, and its answer is not taken as Chrome's: Firefox
+refuses both (`firefox_nt_toplocation.txt`), and so does yonder. A
+`javascript:` address
 runs in the document it is aimed at when that is of the asker's origin, by
 that document's own policy (§ A frame's javascript: address), and nowhere
 otherwise.
@@ -1579,7 +1580,8 @@ as Chrome does; a sandboxed frame without `allow-same-origin` names no
 address. A POST's answer is the frame's document, a 204 leaves the frame
 the one it had, and no entry is added to the history (DEBTS.md). A frame
 whose document ran no script has a window made for it when its `<body
-onhashchange>` would hear a place's link (`frame_door`). A page not yet
+onhashchange>` would hear a place's link (`frame_door`; the event is one
+of `modern`'s, the move is not). A page not yet
 shown performs its frames' asks and not its own (DEBTS.md). Not built, each
 a DEBTS.md row: names, a POST into a window, the reload of a POST's
 document as a POST, a stand-in clicked in a frame.

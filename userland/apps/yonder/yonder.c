@@ -27433,20 +27433,17 @@ static bool navigation_loaded(void *opaque, const yonder_scripts_t *target)
 }
 
 // THE ASKER'S RECORD, the `source_` fields of a navigation asked from
-// `p`'s document: the address its Referer is sent
-// from, document base URL and encryption
-// (page_referrer_address, empty for a document refused an origin, its
-// document's `<base
-// href>` against page_base_address, page_encrypted), and the origin its
-// binding was made with, or would be (frame_js_origin: a bound opaque one
-// is a token,
-// its cluster's or its page's host token, so an about:blank made of it is
-// the same origin as the asker, which page_origin's untokened answer for
-// an opaque address never is (a root its sandbox refuses an origin answers
-// the token its binding was given); a file's is the exception frame_blank
-// makes). The ask carries it to its perform, so it is performed from it
-// whatever becomes of the Page by then. A base that cannot be read is
-// empty. False when the address does not fit.
+// `p`'s document: the address its Referer is sent from, its base URL and
+// its encryption (page_referrer_address, empty for a document refused an
+// origin; its `<base href>` against page_base_address; page_encrypted),
+// and the origin its binding was made with, or would be (frame_js_origin).
+// A bound opaque origin is a token, its cluster's or its page's host's, so
+// an about:blank made of it is the same origin as the asker, which
+// page_origin's untokened answer for an opaque address never is; a file's
+// is the exception frame_blank makes. The ask carries the record to its
+// perform, so it is performed from it whatever becomes of the Page by
+// then. A base that cannot be read is empty. False when the address does
+// not fit.
 static bool page_asker(Page *p, os64_dom_frame_nav_snapshot_t *out)
 {
     frame_js_origin(p, &out->source_origin);
@@ -27462,9 +27459,9 @@ static bool page_asker(Page *p, os64_dom_frame_nav_snapshot_t *out)
 // THE NAVIGATION POLICY'S asker (scripts.h, the options'
 // navigation_source), asked beside navigation_loaded at each ask: the Page
 // of `source` (page_asker), its origin the one `source` itself is bound
-// with. A host no Page holds
-// answers the empty address and base and an opaque origin of no identity,
-// which send no Referer, resolve nothing and claim no origin's authority.
+// with. A host no Page holds answers the empty address and base and an
+// opaque origin of no identity, which send no Referer, resolve nothing and
+// claim no origin's authority.
 static bool navigation_source(void *opaque, const yonder_scripts_t *source, os64_dom_frame_nav_snapshot_t *out)
 {
     (void)opaque;

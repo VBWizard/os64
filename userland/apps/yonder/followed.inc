@@ -14,7 +14,8 @@
 //   a `location` accepted for the Page   let go (script_navigation_accepted)
 //   a `src` or `srcdoc` set after it     let go as the mark is followed
 //   document.open() on the Page          let go (frame_reopen_commit)
-//   the page's own ask, made after it    let go as that one is taken
+//   the page's own ask made after it,    let go as that one is taken
+//   to leave its document
 //   its Page freed or departed           freed with it
 //   its asker removed or navigated       nothing: it holds no node of it
 //
