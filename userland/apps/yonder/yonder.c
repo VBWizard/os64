@@ -1146,9 +1146,9 @@ typedef struct {
 // stopped half had their layout asked for (motion_finish_due): one that
 // failed is not asked for again. `ended_by` is the halves (STOPPED_LAYOUTS,
 // STOPPED_TICKS) a layout ended a transition for, one under way or one it
-// started, while they were stopped, and that every layout since has found
-// stopped too (page_lay_out_over): what the page then says of itself is
-// motion_says'.
+// started, while they were stopped, each half one that it alone would have
+// ended, and that every layout since has found stopped too
+// (page_lay_out_over): what the page then says of itself is motion_says'.
 typedef struct {
     MotionFrame layout, tick;
     uint64_t finished_for;
@@ -3861,10 +3861,10 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     // to show, whatever moves it between.
     bool zoomed = p->laid_zoom != 0 && p->laid_zoom != zoom;
     const flow_tree_t *shown = p->measuring ? NULL : p->restyle_from != NULL ? p->restyle_from : p->tree;
-    uint32_t stopped = s_animations && !p->measuring ? motion_stopped(p) : 0;
+    uint32_t stopped = p->measuring ? 0 : motion_stopped(p);
     s_env.transitions_from = !zoomed && p->parser_fresh == 0 ? shown : NULL;
-    s_env.transitions_finish = zoomed || (stopped & STOPPED_LAYOUTS) != 0;
-    s_env.ticks_stopped = (stopped & STOPPED_TICKS) != 0;
+    s_env.transitions_finish = zoomed || (s_animations && (stopped & STOPPED_LAYOUTS) != 0);
+    s_env.ticks_stopped = s_animations && (stopped & STOPPED_TICKS) != 0;
     // An open frame's time, which the frame's other samples share.
     s_env.now_ms = animation_time_ms();
     geometry_layout_total++;
@@ -3927,14 +3927,20 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
         return false;
     }
     // What the rule ended is kept with the page shown, which a staged
-    // layout is a copy of, and asked before the tree is shown. A zoom
-    // ends transitions on any page, so its layout says nothing of the
-    // rule; with animations off no layout does.
-    if (s_animations && !p->measuring) {
+    // layout is a copy of, and asked before the tree is shown, each half
+    // for itself: with both stopped, a width is the layouts' alone to end
+    // (§ 10, Whose ending it is). A half found within the rule forgets,
+    // with animations off too. A zoom ends transitions on any page, as
+    // animations off do, so neither's layout says anything of the rule.
+    if (!p->measuring) {
         Motion *motion = reclaim != NULL ? &reclaim->motion : &p->motion;
         motion->ended_by &= stopped;
-        if (stopped != 0 && !zoomed && flow_transitions_ended(fresh))
-            motion->ended_by |= stopped;
+        if (s_animations && !zoomed) {
+            if ((stopped & STOPPED_LAYOUTS) != 0 && flow_transitions_ended(fresh, false))
+                motion->ended_by |= STOPPED_LAYOUTS;
+            if ((stopped & STOPPED_TICKS) != 0 && flow_transitions_ended(fresh, true))
+                motion->ended_by |= STOPPED_TICKS;
+        }
     }
     // A box keeps where it was scrolled to, as near as the new layout lets
     // it: the range may have shrunk, and the element may make no scroll

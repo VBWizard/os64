@@ -2939,9 +2939,9 @@ bool flow_transitions_shown(const flow_tree_t *tree, bool ticks)
     return false;
 }
 
-bool flow_transitions_ended(const flow_tree_t *tree)
+bool flow_transitions_ended(const flow_tree_t *tree, bool ticks)
 {
-    return tree != NULL && tree->styles != NULL && f_timeline_transitions_ended(tree->styles->timeline);
+    return tree != NULL && tree->styles != NULL && f_timeline_transitions_ended(tree->styles->timeline, ticks);
 }
 
 // Whether `n` or anything inside it has a box: what no box stands for

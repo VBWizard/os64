@@ -241,33 +241,57 @@ static void stopped_said_case(int way, bool framed, int by) {
     st_close();
 }
 
-/* A page that says it is too slow, left for another as a navigation leaves
- * it: the new one says nothing, stopped by none of the old one's cost, and
- * nothing of the old one's endings once its own cost stops it. */
-static void stopped_left_case(void) {
+/* A page that says it is too slow, both its halves stopped and both having
+ * ended a transition, left for another, reloaded, or gone back from: the
+ * new one says nothing, stopped by none of the old one's cost, and nothing
+ * of the old one's endings once its own cost stops both. */
+static void stopped_left_case(NavKind kind, const char *where) {
     static const char kBody[]=ST_STYLE ST_BODY("still");
-    StPage t={.way=HV_MODERN,.p=&g.page,.at=20000,.where="left for another page"};
+    StPage t={.way=HV_MODERN,.p=&g.page,.at=20000};
+    snprintf(t.where,sizeof(t.where),"%s",where);
     loop_page(kBody);
     now_ms=20000;
-    check(loop_settle() && g.page.tree!=NULL,"stopped (left for another page): the first page arrives");
+    st_check(&t,loop_settle() && g.page.tree!=NULL,"the first page arrives");
     st_stop(&t,ST_BY_FRAME);
+    st_stop(&t,ST_BY_TICK);
     st_class(&t,"x","on");
     st_pass(&t); st_look(&t);
     st_says_slow(&t,ST_BY_FRAME,false,"the first page is too slow");
-    start_trip("http://fixture.test/second",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
-    way_head_t h=stream_head("text/html","",false);
-    yonder_mail_post_head(g.stream.mail,&h);
-    stream_post_body((const uint8_t *)kBody,strlen(kBody),YONDER_STREAM_CHUNK);
-    stream_post_verdict(true,OS64_FETCH_OK,"");
-    check(loop_settle() && g.page.tree!=NULL,"stopped (left for another page): the second page arrives");
+    storage_page_as(kind==NAV_RELOAD ? "http://fixture.test/p" : "http://fixture.test/second",kBody,kind);
+    st_check(&t,loop_settle() && g.page.tree!=NULL,"the second page arrives");
     g.laid_ms=0;
     st_look(&t);
     st_says(&t,"",NULL,"the second says nothing");
     st_check(&t,motion_stopped(&g.page)==0,"and is not stopped");
     st_stop(&t,ST_BY_FRAME);
+    st_stop(&t,ST_BY_TICK);
     st_look(&t);
     st_says(&t,"",NULL,"nor once its own cost stops it, with none of its transitions ended");
     loop_drop();
+}
+/* A frame the same, its next document in its place. */
+static void stopped_frame_left_case(void) {
+    static const char kNext[]=ST_STYLE ST_BODY("still");
+    StPage t;
+    st_open(&t,HV_MODERN,true,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_stop(&t,ST_BY_FRAME);
+    st_stop(&t,ST_BY_TICK);
+    st_class(&t,"x","on");
+    st_pass(&t); st_look(&t);
+    st_says_slow(&t,ST_BY_FRAME,false,"left for another document, the first is too slow");
+    fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,kNext);
+    st_check(&t,frames_js("document.querySelector('iframe').src='g.html';"),"its src is written");
+    fi_settle(); fi_settle();
+    t.p=frames_of(&g.page,"a");
+    st_check(&t,t.p!=NULL && t.p->tree!=NULL && st_back(&t)==ST_BLUE,"its next document arrives");
+    if (t.p!=NULL) {
+        st_stop(&t,ST_BY_FRAME);
+        st_stop(&t,ST_BY_TICK);
+        st_look(&t);
+        st_check(&t,st_said(&t)[0]=='\0',"stopped, with none of its own ended, the next says nothing");
+    }
+    st_close();
 }
 
 /* The half stopped by a frame that failed, not by what one cost: it took
@@ -312,6 +336,99 @@ static void stopped_both_case(bool framed) {
     st_stop(&t,ST_BY_TICK);
     st_look(&t);
     st_check(&t,st_said(&t)[0]=='\0',"the ticks stopped in their place ended none, and nothing is said");
+    st_close();
+}
+
+/* § 10's table of which half a transition's ending is of: `id` is `#x`, of
+ * a longhand that ticks, `#w`, of one that is laid out, or `#m`, of one of
+ * each, which is laid out as a whole; `halves` the ones stopped; `born` at
+ * its end rather than under way when the stop comes; `ended` the halves it
+ * is an ending of, none for one that goes on. The page's layouts are
+ * stopped by its load's cost, a frame's by a frame's. Then each half is let
+ * go by itself: the page says what the other ended, or nothing. */
+static void stopped_half_case(bool framed, const char *id, uint32_t halves, bool born, uint32_t ended) {
+    StPage t;
+    int by=framed ? ST_BY_FRAME : ST_BY_LAYOUT;
+    st_open(&t,HV_OFF,framed,ST_BODY("still"));
+    snprintf(t.where,sizeof(t.where),"%s, #%s, %s, %s",framed ? "a frame" : "the page",id,
+             halves==STOPPED_LAYOUTS ? "layouts" : halves==STOPPED_TICKS ? "ticks" : "both",born ? "born" : "running");
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    if (!born) {
+        st_class(&t,id,"on");
+        for (int i=0;i<8;i++) st_pass(&t);
+        st_check(&t,flow_transitions_shown(t.p->tree,false),"it is on its way");
+        t.p->motion.layout=t.p->motion.tick=(MotionFrame){0};
+    }
+    if ((halves&STOPPED_LAYOUTS)!=0) st_stop(&t,by);
+    if ((halves&STOPPED_TICKS)!=0) st_stop(&t,ST_BY_TICK);
+    if (born) st_class(&t,id,"on");
+    st_pass(&t); st_pass(&t); st_look(&t);
+    st_check(&t,flow_transitions_shown(t.p->tree,false)==(ended==0),ended!=0 ? "it is at its end" : "it goes on");
+    st_check(&t,t.p->motion.ended_by==ended,"its ending is of the halves that would have ended it");
+    if (ended==0) st_says(&t,"",NULL,"and nothing is said");
+    else if ((ended&STOPPED_LAYOUTS)!=0) st_says_slow(&t,by,false,"and the layouts are named");
+    else st_says_slow(&t,ST_BY_TICK,true,"and the ticks are named");
+    if (halves==(STOPPED_LAYOUTS|STOPPED_TICKS)) {
+        /* The layouts let go by a quick layout: a resize's, or a frame's
+         * own, before a first animation frame. */
+        t.p->motion.layout=(MotionFrame){0};
+        st_stop(&t,ST_BY_LAYOUT);
+        if (framed) st_attr(&t,"log","style","color:rgb(1,1,1)");
+        else relayout(true);
+        for (int later=0;later<2;later++) {
+            st_look(&t);
+            st_check(&t,motion_stopped(t.p)==STOPPED_TICKS,"a quick layout lets the layouts go");
+            if ((ended&STOPPED_TICKS)!=0) st_says_slow(&t,ST_BY_TICK,true,"and what the ticks ended is said");
+            else st_check(&t,st_said(&t)[0]=='\0',"and of the ticks, which ended none, nothing is");
+            st_attr(&t,"log","style",later==0 ? "color:rgb(1,2,3)" : "color:rgb(3,2,1)");
+        }
+        st_stop(&t,by);
+        st_look(&t);
+        if ((ended&STOPPED_TICKS)!=0) st_says_slow(&t,ST_BY_TICK,false,"stopped again, the layouts ended none, the ticks did");
+        else st_check(&t,st_said(&t)[0]=='\0',"stopped again, neither has ended any");
+    } else if (ended==STOPPED_TICKS) {
+        /* No tick runs in a stopped half to let it go; were its cost
+         * within the rule again, what it ended would go with it. */
+        for (int i=0;i<4;i++) st_pass(&t);
+        st_check(&t,t.p->motion.tick.us==ST_OVER_MS*1000ull,"the stopped ticks make no frame");
+        t.p->motion.tick.us=1000;
+        st_look(&t);
+        st_check(&t,st_said(&t)[0]=='\0',"a quick tick would say nothing");
+        st_attr(&t,"log","style","color:rgb(1,2,3)");
+        st_stop(&t,ST_BY_TICK);
+        st_look(&t);
+        st_check(&t,st_said(&t)[0]=='\0',"nor once stopped again");
+    }
+    st_close();
+}
+
+/* The layouts' half let go while animations are off, by a resize, and
+ * stopped again by another before they are on: what it ended before is
+ * forgotten all the same, and what the ticks' half ended, stopped
+ * throughout, is not. */
+static void stopped_off_case(bool framed, const char *id, bool ticks_too) {
+    StPage t;
+    st_open(&t,HV_OFF,framed,ST_BODY("still"));
+    snprintf(t.where,sizeof(t.where),"%s, #%s, animations off",framed ? "a frame" : "the page",id);
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    int by=framed ? ST_BY_FRAME : ST_BY_LAYOUT;
+    st_stop(&t,by);
+    st_stop(&t,ST_BY_TICK);
+    st_class(&t,id,"on");
+    st_pass(&t); st_look(&t);
+    st_says_slow(&t,by,false,"what the layouts ended is said");
+    s_animations=false;
+    t.p->motion.layout=(MotionFrame){0};
+    for (int i=0;i<2;i++) {
+        if (framed) st_attr(&t,"log","style",i==0 ? "color:rgb(1,1,1)" : "color:rgb(2,2,2)");
+        else relayout(true);
+    }
+    st_look(&t);
+    st_stop(&t,by);
+    s_animations=true;
+    st_look(&t);
+    if (ticks_too) st_says_slow(&t,ST_BY_TICK,false,"let go and stopped again meanwhile, the ticks' is what is said");
+    else st_check(&t,st_said(&t)[0]=='\0',"let go and stopped again meanwhile, it says nothing");
     st_close();
 }
 
@@ -549,8 +666,25 @@ static void stopped_cases(void) {
         stopped_chain_case(framed!=0);
         stopped_zoom_case(framed!=0);
         stopped_both_case(framed!=0);
+        for (int born=0;born<2;born++) {
+            const uint32_t both=STOPPED_LAYOUTS|STOPPED_TICKS;
+            stopped_half_case(framed!=0,"x",STOPPED_LAYOUTS,born!=0,STOPPED_LAYOUTS);
+            stopped_half_case(framed!=0,"x",STOPPED_TICKS,born!=0,STOPPED_TICKS);
+            stopped_half_case(framed!=0,"x",both,born!=0,both);
+            stopped_half_case(framed!=0,"w",STOPPED_LAYOUTS,born!=0,STOPPED_LAYOUTS);
+            stopped_half_case(framed!=0,"w",STOPPED_TICKS,born!=0,0);
+            stopped_half_case(framed!=0,"w",both,born!=0,STOPPED_LAYOUTS);
+            stopped_half_case(framed!=0,"m",STOPPED_LAYOUTS,born!=0,STOPPED_LAYOUTS);
+            stopped_half_case(framed!=0,"m",STOPPED_TICKS,born!=0,0);
+            stopped_half_case(framed!=0,"m",both,born!=0,STOPPED_LAYOUTS);
+        }
+        stopped_off_case(framed!=0,"x",true);
+        stopped_off_case(framed!=0,"w",false);
     }
-    stopped_left_case();
+    stopped_left_case(NAV_GO,"left for another page");
+    stopped_left_case(NAV_RELOAD,"reloaded");
+    stopped_left_case(NAV_BACK,"gone back from");
+    if (s_frames_switch) stopped_frame_left_case();
     s_animations=was_animations;
     s_diag.on=was_diag;
 }

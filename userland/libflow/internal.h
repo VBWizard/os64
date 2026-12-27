@@ -832,16 +832,17 @@ void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, d
 // `old` by its fate (a cancel at `now`), then each of `starts` made, its
 // start and end values `block`'s two styles, pending — or, with `finish`,
 // every pending and running one finished at `now`, a new one born
-// finished (§ 6). Each one pending or running is handed out as an
-// FAnimation in `live` (room for `nold + nstarts`), its two keyframes from
-// `arena`, `*nlive` how many. False on no memory.
+// finished (§ 6). `ticking`: the face's stopped ticks finish them, whether
+// or not something else does. Each one pending or running is handed out as
+// an FAnimation in `live` (room for `nold + nstarts`), its two keyframes
+// from `arena`, `*nlive` how many. False on no memory.
 bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, double now,
                                 const FTrOld *old, const FTrFate *fate, int32_t nold,
                                 const FTrStart *starts, int32_t nstarts, FTransitionStyles *block,
-                                bool finish, FArena *arena, FAnimation *live, int32_t *nlive);
-// Whether `finish` ended one in the layout that built `t`
-// (flow_transitions_ended). False for no timeline.
-bool f_timeline_transitions_ended(const flow_timeline_t *t);
+                                bool finish, bool ticking, FArena *arena, FAnimation *live, int32_t *nlive);
+// Whether `finish` ended one in the layout that built `t`, or with `ticks`
+// one that was `ticking` (flow_transitions_ended). False for no timeline.
+bool f_timeline_transitions_ended(const flow_timeline_t *t, bool ticks);
 
 // Whether `a` and `b` give longhand `p` one value, as the motion compares
 // values (same_value); `from`'s value of `p` written into `to` whole, its

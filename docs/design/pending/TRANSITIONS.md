@@ -1034,10 +1034,26 @@ events, which are the born-finished ones.
 A page that shows every end at once looks broken to a person who expects a
 fade, so it says why, where a pause is said: a mode of the status row
 before every message (PILE3.md § Animations), and the record's
-`animations:` line. The page keeps which halves a layout has ended a
-transition for while they were stopped, one under way or one it started
-(`Motion.ended_by`, `flow_transitions_ended`); a half a layout finds
-within the rule again is out of it. `motion_says` is the rule:
+`animations:` line. The page keeps a mark for each half
+(`Motion.ended_by`), set when a layout made while that half was stopped
+ended a transition the half's stop ends by itself
+(`flow_transitions_ended`).
+
+**Whose ending it is**, the same whether the transition was under way and
+finished by the stop or was born finished:
+
+| The transition's element | The layouts alone stopped | The ticks alone stopped | Both stopped |
+|---|---|---|---|
+| Its motion ticks (a colour, an opacity: Which half, above) | the layouts': `TOO SLOW TO ANIMATE: a layout's frame …` | the ticks': `TOO SLOW FOR SOME ANIMATIONS: a tick's frame …` | both halves': `TOO SLOW TO ANIMATE: a layout's frame …` |
+| It is laid out (a width; a width and an opacity on one element, which lays out as a whole) | the layouts', the same words | neither: it goes on by layouts, and nothing is said | the layouts' alone, the same words |
+
+One that ticks is both halves' when both are stopped, because either stop
+alone would have ended it: a tick shows it moving, and a layout shows its
+start and its end. So with the layouts let go, a page that ended a colour
+still says what its ticks do to one, and a page that ended only widths
+says nothing.
+
+`motion_says` is the rule:
 
 | The page | The status row | The record's `animations:` |
 |---|---|---|
@@ -1060,14 +1076,19 @@ What the line names is what stopped the page:
 | An animation frame whose layout was measured | `a layout's frame took 412 ms, over 200` |
 | An animation frame that ticked, with the layouts ending none, or stopped by one that failed | `a tick's frame took 412 ms, over 200` |
 
-| It ends by | What the page says after |
-|---|---|
-| A quick layout, before a first animation frame, of those that stand for its cost (the table above): of a frame any, of the page on screen one of its own | nothing. The next layout, made with nothing stopped, forgets what was ended |
-| A quick layout after an animation frame that cost too much | the same as before it: the page is stopped until it is left |
-| A reload, a navigation, Back, a frame's next document | nothing (`Motion` starts over) |
-| Animations turned off | nothing; `off` on the record |
-| Animations turned on again, the half still stopped | said again: what was ended is kept |
-| A zoom | as after any layout of the page itself. What it ends it ends on any page (§ 6), so that is not the stop's and is not kept |
+Each half is let go by itself, and its mark counts while it is stopped and
+no longer: the next layout made with the half running forgets it, so one
+stopped again says nothing until it has ended another.
+
+| It ends by | The layouts' half | The ticks' half | What the page says after |
+|---|---|---|---|
+| A quick layout, before a first animation frame, of those that stand for its cost (the table above): of a frame any, of the page on screen one of its own | let go | stays stopped, if it was | what the ticks' half ended, or nothing |
+| A quick layout after an animation frame that cost too much | stays stopped | stays stopped | the same as before it: the page is stopped until it is left |
+| A quick tick's frame | — | there is none: stopped ticks make no frame (`ticks_run`), so it is stopped until the page is left | the same |
+| A reload, a navigation, Back, a frame's next document | starts over | starts over | nothing (`Motion`) |
+| Animations turned off | as it was | as it was | nothing; `off` on the record |
+| Animations turned on again | said again if it has been stopped throughout; one let go meanwhile has forgotten | the same | what the marks still say |
+| A zoom | judged by its layout, as by any of the page itself | stays stopped, if it was | as after any such layout. What it ends it ends on any page (§ 6), so that is not the stop's and is not kept |
 
 - **An ended transition nobody could see**, of an element scrolled away or
   hidden, is said too: telling those apart is a walk of the page at each

@@ -164,7 +164,9 @@ struct flow_timeline {
     // took (f_timeline_begin), which go with `from`.
     double now;
     bool keep_css;
-    bool ended;                 // this layout finished a transition at once (f_timeline_transitions_ended)
+    // This layout finished a transition at once, and one that stopped ticks
+    // finish (f_timeline_transitions_ended).
+    bool ended, ended_ticking;
     flow_transition_counts_t counts;    // carried on from `from`, but `live`
 };
 
@@ -794,7 +796,7 @@ static bool tr_animation(FRecord *r, FArena *arena, FAnimation *an)
 bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, double now,
                                 const FTrOld *old, const FTrFate *fate, int32_t nold,
                                 const FTrStart *starts, int32_t nstarts, FTransitionStyles *block,
-                                bool finish, FArena *arena, FAnimation *live, int32_t *nlive)
+                                bool finish, bool ticking, FArena *arena, FAnimation *live, int32_t *nlive)
 {
     *nlive = 0;
     // Every record of `n` the layout reads is answered here, listed or not:
@@ -823,6 +825,7 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
         } else if (finish && (state == F_TR_PENDING || state == F_TR_RUNNING)) {
             tr_finish(r, now);
             t->ended = true;
+            t->ended_ticking |= ticking;
         }
         made[nmade++] = r;
     }
@@ -861,6 +864,7 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
             t->counts.born_finished++;
             tr_finish(r, now);
             t->ended = true;
+            t->ended_ticking |= ticking;
         } else {
             r->state = F_TR_PENDING;
             r->paused = true;
@@ -1035,9 +1039,9 @@ bool flow_timeline_transitions_live(const flow_timeline_t *t)
     return false;
 }
 
-bool f_timeline_transitions_ended(const flow_timeline_t *t)
+bool f_timeline_transitions_ended(const flow_timeline_t *t, bool ticks)
 {
-    return t != NULL && t->ended;
+    return t != NULL && (ticks ? t->ended_ticking : t->ended);
 }
 
 int32_t flow_timeline_transitions(const flow_timeline_t *t)
