@@ -1342,6 +1342,7 @@ static const way_identity_t s_window_identity={.hints="sec-ch-ua: \"Window\";v=\
  * first script makes, was reached; `probe_start_cut` while the cut is armed
  * for that start alone. */
 static const char *probe_url;
+static const char *probe_agent;     /* the window's agent for a page; NULL: yonder's own */
 static bool probe_diag;
 static bool probe_host_cut_reached;
 static bool probe_start_cut;
@@ -1352,7 +1353,7 @@ static void probe_page(const char *html, bool scripts) {
      * between pages, which a real clock never does, so the frames start
      * afresh too (frame_plan_sample never hands an earlier time). */
     os64_memset(&s_frames,0,sizeof(s_frames));
-    g.scripts_on=scripts; g.way.agent=YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
+    g.scripts_on=scripts; g.way.agent=probe_agent!=NULL ? probe_agent : YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
     g.modern=g.page.modern=!probe_modern_off;
     g.page.sandbox=probe_sandbox;
     /* The opaque identity stream_take_word mints with a word that refuses
@@ -24074,6 +24075,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_stopped.inc"
 #include "test_yonder_sheet_rules.inc"
 #include "test_yonder_workers_page.inc"
+#include "test_yonder_workers_secure.inc"
 
 #include "test_yonder_windows.inc"
 #include "test_yonder_window_name.inc"
@@ -24326,8 +24328,10 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_WORKERS_ONLY")) {
-        /* A page's dedicated workers alone (test_yonder_workers_page.inc). */
+        /* A page's dedicated workers alone (test_yonder_workers_page.inc,
+         * test_yonder_workers_secure.inc). */
         worker_page_cases();
+        workers_secure_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"workers: text released");
         if(live!=0) fprintf(stderr,"workers: %zu blocks still live\n",(size_t)live);
@@ -24652,6 +24656,7 @@ int main(void)
     adopted_refused_join_cases();
     sheet_rules_cases();
     worker_page_cases();
+    workers_secure_cases();
     geometry_publish_cases();
     geometry_scroll_cases();
     geometry_fragment_cases();
