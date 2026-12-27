@@ -765,7 +765,8 @@ frame that asked has ended. No caller sets a provider yet: with none,
 
 | Call | When | |
 |---|---|---|
-| `open(opaque, source, context, address, name, name_length, &features)` | a new window, or a name not found among this window's own frames | answers a link, or `OS64_DOM_NO_LINK` for a refusal and for an unlinked window |
+| `named(opaque, asker, name, length)` | a name `open` was given that is no keyword | the context of the window's own of that name, admitting its frame if need be, or NULL |
+| `open(opaque, source, context, address, name, name_length, &features)` | a new window, or a name `named` found nobody for | answers a link, or `OS64_DOM_NO_LINK` for a refusal and for an unlinked window |
 | `link(opaque, link, &ask)` | POST, CLOSE, FOCUS, NAVIGATE, DISOWN | OK, CLOSED, or FULL for a POST |
 | `state(opaque, link, &out)` | each read of `closed`, `location`, `opener` and each post | closed, a serial, the address, the origin |
 | `context_ended(opaque, context)` | a frame context that asked for a window has ended | once a context, after the commit, never for a root |
@@ -805,15 +806,13 @@ context:
 - `_self`, `_parent`, `_top`, any case: that context is navigated when an
   address was given and its proxy returned, with `noopener` too (Chrome
   159 and Firefox 161 agree).
-- a name: the asking context first; then, while the cluster has a frames
-  hook, the frames of its own document in tree order, an iframe no
-  context holds yet (one appended in the same task, or never touched)
-  offered to the hook as a reader's lookup by name offers it, and called
-  by its `name` attribute until then (a frame the hook refuses is called
-  nothing); then the cluster's other contexts in registry order
-  (DEBTS.md), each taken only when the asker is familiar with it (HTML:
-  its own top, or the found context or an ancestor of it whose document
-  is of the asker's origin; the asker's own frames are). It is navigated when an
+- a name: asked of the host (`windows.named`, dom/windows.h), which knows
+  the frames no script has touched as well as those with a context. yonder
+  looks it up as it does a link's target, by the same function (IFRAME.md
+  § As built, F.10.3, "A NAME"): the asking frame, its own frames, then the
+  page and its frames, passing over one the asker may not navigate, and
+  the frame found joins the page's scripts there, since `open` returns its
+  window. A host with no lookup finds nothing. It is navigated when an
   address was given and returned; with `noopener` it is navigated and
   `null` returned. That is Chrome's answer; **Firefox 161 skips the name
   search under `noopener` and opens a new top window**.
@@ -954,10 +953,9 @@ allocation, and both closed, read empty without a throw, also when the
 host still answers the last address, origin and serial; the opened
 window's opener, disown and close, and an opener whose link has closed;
 `noopener` null when the host links anyway. A window with frames: the
-keywords, names and familiarity, a frame in the markup never touched and
-one appended in the same task found by name through the frames hook, the
-host's `open` asked nothing, and one the hook refuses left to the host's
-`open`, a named frame with `noopener`, a cross-realm function, `top.close()` from either frame,
+keywords, which look no name up, a name the host finds, one it makes a
+frame for as it is asked, one it finds nobody for left to its `open`, and
+a removed frame's, a named frame with `noopener`, a cross-realm function, `top.close()` from either frame,
 `context_ended` on removal (a frame whose one ask was unlinked included)
 and after a replace's commit, never for the root, a frame that removed
 its own iframe (or had it removed inside the
@@ -1925,9 +1923,10 @@ own.
 | the same form, a script's `submit()` or `requestSubmit()` | the same | no | as a link |
 | a link or a GET form aimed at `_blank` in a frame, the person's or a script's (IFRAME.md § As built, F.10.3) | `frame_followed` | the person's, yes; a script's, no | as a link |
 
-A POST aimed at `_blank` is sent in the document it is in, and a `target`
-naming a window is followed where the element is, or in a frame nowhere
-(§ 9). A `javascript:` link aimed at `_blank` runs in the document that
+A POST aimed at `_blank` is sent in the document it is in. A `target`
+naming a frame of the page is followed in that frame (IFRAME.md § As built,
+F.10.3), and one naming a window where the element is, or in a frame
+nowhere (§ 9). A `javascript:` link aimed at `_blank` runs in the document that
 holds it (DIVERGENCES.md). Under `off` a link or a
 GET form aimed at `_blank` is followed in the document it is in, counted
 `target=_blank read in place`. `<base target>` is libpage's

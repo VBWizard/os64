@@ -1,0 +1,434 @@
+/* A TARGET THAT IS A NAME (yonder's followed.inc § A name; IFRAME.md § As
+ * built, F.10.3): which frame of the page a link, a form or window.open
+ * finds by it, from the page and from its frames, when it is looked up, and
+ * what goes where. What the browsers do is Chrome 159's and Firefox 161's
+ * (kit frames-f3/named, chrome_nt*.txt and firefox_nt*.txt), a row's name
+ * saying where yonder differs. test_yonder_followed.inc has the wait
+ * between the ask and the turn, and the helpers. */
+
+/* The page's own link and form, and hands for its script. */
+#define FN_PAGE "<a id=l href=/to>l</a><form id=f action=/send><input type=hidden name=q value=one>" \
+    "<button id=b name=b value=1>go</button></form><script>function E(i){return document.getElementById(i)}" \
+    "function W(i){return E(i).contentWindow}function F(n){var e=document.createElement('iframe');e.id=e.name=n;" \
+    "document.body.appendChild(e);return e}var l=E('l'),f=E('f'),b=E('b')</script>"
+#define FN_N "<iframe id=n name=n></iframe>"
+#define FN_M "<iframe id=m src=/m.html></iframe>"
+#define FN_MO "<iframe id=m src=https://other.test/m.html></iframe>"
+#define FN_O "<iframe id=o name=n src=https://other.test/o.html></iframe>"
+
+typedef struct {
+    const char *name, *more, *act, *went;
+    const char *lands;      /* the frame the answer is shown in, "a/c" for frame c of frame a; NULL for no frame's */
+    const char *says, *log, *out;
+    const char *attrs, *url;
+    bool by_frame;          /* `act` is frame a's, in FW_KID */
+} FnRow;
+
+static const FnRow kFnRows[]={
+    /* The page's link, and where its name is found. */
+    {.name="a link goes in the frame it names",.more=FN_N,.act="l.target='n';l.click()",.went="GET /to from /page",.lands="n"},
+    {.name="in a hidden one",.more="<iframe id=n name=n style=display:none></iframe>",.act="l.target='n';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="in one in a shadow tree",.act="var h=document.createElement('div');document.body.appendChild(h);"
+     "h.attachShadow({mode:'open'}).innerHTML='<iframe id=n name=n></iframe>';l.target='n';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="in one put in the page by the same task",.act="F('n');l.target='n';l.click()",.went="GET /to from /page",
+     .lands="n"},
+    {.name="and by the click's own listener",.act="l.onclick=function(){F('n')};l.target='n';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="in another origin's",.url=FW_OTHER,.attrs=" name=k",.act="l.target='k';l.click()",.went="GET /to from /page",
+     .lands="a"},
+    {.name="in a frame of a frame",.more=FN_M,.act="l.target='g';l.click()",.went="GET /to from /page",.lands="m/g"},
+    {.name="in a frame of another origin's",.more=FN_MO,.act="l.target='g';l.click()",.went="GET /to from /page",
+     .lands="m/g"},
+    {.name="in a sandboxed one",.more="<iframe id=n name=n sandbox></iframe>",.act="l.target='n';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="of two of a name, in the first in tree order, a frame's frames before the next",
+     .more=FN_M "<iframe id=n name=g></iframe>",.act="l.target='g';l.click()",.went="GET /to from /page",.lands="m/g"},
+    {.name="whenever it was put there",.more=FN_N,
+     .act="var e=document.createElement('iframe');e.id='z';e.name='n';document.body.insertBefore(e,document.body.firstChild);"
+          "l.target='n';l.click()",.went="GET /to from /page",.lands="z"},
+    {.name="a name's case counts, and nobody has it: in place (DEBTS.md)",.more=FN_N,.act="l.target='N';l.click()",
+     .went="page GET /to from /page"},
+    {.name="and its spaces",.more=FN_N,.act="l.target=' n';l.click()",.went="page GET /to from /page"},
+    {.name="_foo is a name like another",.more="<iframe id=n name=_foo></iframe>",.act="l.target='_foo';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="a name of 300 letters",.act="F('n').name='x'.repeat(300);E('n').remove();var e=document.createElement('iframe');"
+     "e.id='n';e.name='x'.repeat(300);document.body.appendChild(e);l.target='x'.repeat(300);l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="the page's own name before a frame's",.more=FN_N,.act="window.name='n';l.target='n';l.click()",
+     .went="page GET /to from /page"},
+    {.name="an area's",.more=FN_N "<map name=mp><area id=ar href=/to target=n></map>",.act="E('ar').click()",
+     .went="GET /to from /page",.lands="n"},
+
+    /* What a frame is called. */
+    {.name="a frame its window.name renamed, by the new name",.more=FN_N,.act="W('n').name='new';l.target='new';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="and not by the old",.more=FN_N,.act="W('n').name='new';l.target='n';l.click()",.went="page GET /to from /page"},
+    {.name="the name attribute set later calls it nothing",.more=FN_N,.act="E('n').name='q';l.target='q';l.click()",
+     .went="page GET /to from /page"},
+    {.name="and taken away leaves its name",.more=FN_N,.act="E('n').removeAttribute('name');l.target='n';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="with its window made as well",.more=FN_N,.act="W('n');E('n').name='q';l.target='n';l.click()",
+     .went="GET /to from /page",.lands="n"},
+
+    /* A base's target. */
+    {.name="the base's, for a link with none",.more=FN_N,.act="document.head.innerHTML='<base target=n>';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="and with an empty one",.more=FN_N,.act="document.head.innerHTML='<base target=n>';l.target='';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="and a form's empty one",.more=FN_N,.act="document.head.innerHTML='<base target=n>';f.target='';f.submit()",
+     .went="GET /send?q=one from /page",.lands="n"},
+    {.name="and a button's empty formtarget",.more=FN_N,
+     .act="document.head.innerHTML='<base target=n>';b.setAttribute('formtarget','');b.click()",
+     .went="GET /send?q=one&b=1 from /page",.lands="n"},
+    {.name="_self goes in place under one",.more=FN_N,
+     .act="document.head.innerHTML='<base target=n>';l.target='_self';l.click()",.went="page GET /to from /page"},
+    {.name="an empty formtarget with no base goes in place",.more=FN_N,
+     .act="f.target='n';b.setAttribute('formtarget','');b.click()",.went="page GET /send?q=one&b=1 from /page"},
+
+    /* From inside a frame. */
+    {.name="a frame's own name is itself",.by_frame=true,.attrs=" name=k",.act="l.target='k';l.click()",
+     .went="GET /to from /k.html",.lands="a"},
+    {.name="before a frame of its own",.by_frame=true,.attrs=" name=k",
+     .act="var e=document.createElement('iframe');e.id=e.name='k';document.body.appendChild(e);l.target='k';l.click()",
+     .went="GET /to from /k.html",.lands="a"},
+    {.name="the page's name is the page",.by_frame=true,.act="top.name='me';l.target='me';l.click()",
+     .went="page GET /to from /k.html"},
+    {.name="a sibling",.by_frame=true,.more=FN_N,.act="l.target='n';l.click()",.went="GET /to from /k.html",.lands="n"},
+    {.name="a sibling's frame",.by_frame=true,.more=FN_M,.act="l.target='g';l.click()",.went="GET /to from /k.html",
+     .lands="m/g"},
+    {.name="its own frame before a sibling",.by_frame=true,.more=FN_N,
+     .act="var e=document.createElement('iframe');e.id=e.name='n';document.body.appendChild(e);l.target='n';l.click()",
+     .went="GET /to from /k.html",.lands="a/n"},
+    {.name="the page's base is not a frame's",.by_frame=true,.more=FN_N,
+     .act="top.document.head.innerHTML='<base target=n>';l.click()",.went="GET /to from /k.html",.lands="a"},
+    {.name="a name nobody has goes nowhere (DEBTS.md)",.by_frame=true,.more=FN_N,.act="l.target='w';l.click()",.went="",
+     .says="link in a frame aimed at a name no frame has"},
+    {.name="another origin's frame finds one of its own origin",.by_frame=true,.url=FW_OTHER,.more=FN_O,
+     .act="l.target='n';l.click()",.went="GET https://other.test/to from https://other.test/k.html",.lands="o"},
+    {.name="and passes over one of the page's",.by_frame=true,.url=FW_OTHER,.more=FN_N,.act="l.target='n';l.click()",.went="",
+     .says="link in a frame aimed at a name no frame has"},
+    {.name="to the next of that name",.by_frame=true,.url=FW_OTHER,.more=FN_N FN_O,.act="l.target='n';l.click()",
+     .went="GET https://other.test/to from https://other.test/k.html",.lands="o"},
+    {.name="its own frame of an opaque origin",.by_frame=true,.url=FW_OTHER,
+     .act="var e=document.createElement('iframe');e.id=e.name='c';e.sandbox='';document.body.appendChild(e);l.target='c';"
+          "l.click()",.went="GET https://other.test/to from https://other.test/k.html",.lands="a/c"},
+    {.name="the page by its name, with no press, is refused as _top is",.by_frame=true,.url=FW_OTHER,
+     .more="<script>window.name='me'</script>",.act="l.target='me';l.click()",.went="",
+     .says="without the person's activation"},
+    {.name="a sandboxed frame finds its own frame",.by_frame=true,.attrs=" sandbox=allow-scripts",
+     .act="var e=document.createElement('iframe');e.id=e.name='c';document.body.appendChild(e);l.target='c';l.click()",
+     .went="GET /to from -",.lands="a/c"},
+    {.name="and passes over a sibling",.by_frame=true,.attrs=" sandbox='allow-scripts allow-same-origin'",.more=FN_N,
+     .act="l.target='n';l.click()",.went="",.says="link in a frame aimed at a name no frame has"},
+
+    /* Forms. */
+    {.name="a form's GET",.more=FN_N,.act="f.target='n';f.submit()",.went="GET /send?q=one from /page",.lands="n"},
+    {.name="a POST, body and all",.more=FN_N,.act="f.target='n';f.method='post';b.click()",
+     .went="POST /send [q=one&b=1] from /page",.lands="n"},
+    {.name="a POST to a hidden frame of another origin",.url=FW_OTHER,.attrs=" name=k style=display:none",
+     .act="f.target='k';f.method='post';f.submit()",.went="POST /send [q=one] from /page",.lands="a"},
+    {.name="a POST from a frame to its sibling",.by_frame=true,.more=FN_N,.act="f.target='n';f.method='post';f.submit()",
+     .went="POST /send [q=one] from /k.html",.lands="n"},
+    {.name="a button's formtarget over the form's",.more=FN_N,.act="f.target='_top';b.setAttribute('formtarget','n');b.click()",
+     .went="GET /send?q=one&b=1 from /page",.lands="n"},
+    {.name="which submit() does not read",.more=FN_N,.act="b.setAttribute('formtarget','n');f.submit()",
+     .went="page GET /send?q=one from /page"},
+    {.name="two forms to two frames both go",.attrs=" name=k",.more=FN_N,
+     .act="f.target='n';f.method='post';f.submit();f.target='k';f.q.value='two';f.submit()",
+     .went="POST /send [q=two] from /page, POST /send [q=one] from /page",.lands="n"},
+    {.name="one form twice to one frame: the last",.more=FN_N,.act="f.target='n';f.submit();f.q.value='two';f.submit()",
+     .went="GET /send?q=two from /page",.lands="n"},
+    {.name="a form changed and taken out after goes as it was",.more=FN_N,
+     .act="f.target='n';f.submit();f.q.value='two';f.target='_self';f.remove()",.went="GET /send?q=one from /page",
+     .lands="n"},
+
+    /* rel. */
+    {.name="noopener goes in the frame",.more=FN_N,.act="l.target='n';l.rel='noopener';l.click()",.went="GET /to from /page",
+     .lands="n"},
+    {.name="noreferrer does, with no Referer",.more=FN_N,.act="l.target='n';l.rel='noreferrer';l.click()",
+     .went="GET /to from -",.lands="n"},
+    {.name="a form's noreferrer keeps it, as Chrome does",.more=FN_N,.act="f.target='n';f.rel='noreferrer';f.submit()",
+     .went="GET /send?q=one from /page",.lands="n"},
+
+    /* A place, code, and addresses no request is made for. */
+    {.name="#p at a frame is the page's address, there",.more=FN_N,.act="l.target='n';l.href='#p';l.click()",
+     .went="GET /page from /page",.lands="n"},
+    {.name="a place in the frame's own document moves in it",.attrs=" name=k",
+     .act="W('a').onhashchange=function(){W('a').L(W('a').location.hash)};l.target='k';l.href='/k.html#p';l.click()",
+     .went="",.log="#p"},
+    {.name="javascript: runs in the frame",.attrs=" name=k",.act="l.target='k';l.href='javascript:void L(1)';l.click()",
+     .went="",.log="1",.out=""},
+    {.name="as a form's action too",.attrs=" name=k",.act="f.target='k';f.action='javascript:void L(1)';f.submit()",
+     .went="",.log="1",.out=""},
+    {.name="a string it makes is the frame's document",.attrs=" name=k",
+     .act="l.target='k';l.href='javascript:\"<p id=x>str</p>\"';l.click()",.went="",.lands="a"},
+    {.name="in another origin's frame it runs nowhere",.url=FW_OTHER,.attrs=" name=k",
+     .act="l.target='k';l.href='javascript:void L(1)';l.click()",.went="",.log="",.out=""},
+    {.name="nor in a frame whose sandbox has no scripts",.more="<iframe id=n name=n sandbox=allow-same-origin></iframe>",
+     .act="l.target='n';l.href='javascript:void top.L(1)';l.click()",.went="",.out=""},
+    {.name="nor in one taken away after the click",.more=FN_N,
+     .act="l.target='n';l.href='javascript:void top.L(1)';l.click();E('n').remove()",.went="",.out=""},
+    {.name="a blob: address revoked at once",.more=FN_N,
+     .act="l.href=URL.createObjectURL(new Blob(['<p id=x>blob</p>'],{type:'text/html'}));l.target='n';l.click();"
+          "URL.revokeObjectURL(l.href)",.went="",.lands="n"},
+    {.name="a data: address",.more=FN_N,.act="l.target='n';l.href='data:text/html,<p id=x>data</p>';l.click()",.went="",
+     .lands="n"},
+    {.name="about:blank empties the frame",.attrs=" name=k",.act="W('a').L('kept');l.target='k';l.href='about:blank';l.click()",
+     .went="",.log=""},
+    {.name="mailto: leaves it as it is",.attrs=" name=k",
+     .act="W('a').L('kept');l.target='k';l.href='mailto:x@example.test';l.click()",.went="",.log="kept",
+     .says="not navigated:"},
+    {.name="an address that does not parse leaves it too",.attrs=" name=k",
+     .act="W('a').L('kept');l.target='k';l.href='http://[bad';l.click()",.went="",.log="kept",.says="link refused"},
+
+    /* Looked up as the click acts, and never again. */
+    {.name="the link's target changed after its click",.attrs=" name=k",.more=FN_N,
+     .act="l.target='n';l.click();l.target='k'",.went="GET /to from /page",.lands="n"},
+    {.name="the link taken out after it",.more=FN_N,.act="l.target='n';l.click();l.remove()",.went="GET /to from /page",
+     .lands="n"},
+    {.name="the frame renamed after it",.more=FN_N,.act="l.target='n';l.click();W('n').name='z'",.went="GET /to from /page",
+     .lands="n"},
+    {.name="its name given to another after it",.more=FN_N,.act="l.target='n';l.click();W('n').name='z';W('a').name='n'",
+     .went="GET /to from /page",.lands="n"},
+    {.name="a name given after the click is too late",.more=FN_N,.act="l.target='late';l.click();W('n').name='late'",
+     .went="page GET /to from /page"},
+    {.name="the frame removed after it: nothing",.more=FN_N,.act="l.target='n';l.click();E('n').remove()",.went=""},
+    {.name="removed and put back: nothing",.more=FN_N,
+     .act="l.target='n';l.click();var e=E('n');e.remove();document.body.appendChild(e)",.went=""},
+    {.name="a frame taken out and put back before it is a new frame, found",.more=FN_N,
+     .act="W('n').name='old';var e=E('n');e.remove();document.body.appendChild(e);l.target='n';l.click()",
+     .went="GET /to from /page",.lands="n"},
+    {.name="and its old name is gone",.more=FN_N,
+     .act="W('n').name='old';var e=E('n');e.remove();document.body.appendChild(e);l.target='old';l.click()",
+     .went="page GET /to from /page"},
+    {.name="the frame removed by the click's listener is nobody",.more=FN_N,
+     .act="l.target='n';l.onclick=function(){E('n').remove()};l.click()",.went="page GET /to from /page"},
+    {.name="a frame whose insertion has not come to it is no window",
+     .act="var h=document.createElement('div');h.innerHTML='<iframe id=p onload=\"l.click()\"></iframe>"
+          "<iframe id=q name=q></iframe>';l.target='q';document.body.appendChild(h)",.went="page GET /to from /page"},
+    {.name="the frame's src set after the click: the src",.more=FN_N,.act="l.target='n';l.click();E('n').src='/src'",
+     .went="GET /src from /page",.lands="n"},
+    {.name="and before it: the link",.more=FN_N,.act="E('n').src='/src';l.target='n';l.click()",.went="GET /to from /page",
+     .lands="n"},
+    {.name="its location set after: the location",.more=FN_N,.act="l.target='n';l.click();W('n').location='/loc'",
+     .went="GET /loc from /page",.lands="n"},
+    {.name="two links to two frames both go",.attrs=" name=k",.more=FN_N,
+     .act="l.target='n';l.click();l.target='k';l.href='/two';l.click()",
+     .went="GET /two from /page, GET /to from /page",.lands="n"},
+    {.name="a link to a frame and then the page's own: both",.more=FN_N,
+     .act="l.target='n';l.click();l.target='';l.href='/mine';l.click()",
+     .went="GET /to from /page, page GET /mine from /page"},
+    {.name="and the other way about",.more=FN_N,.act="l.click();l.target='n';l.href='/two';l.click()",
+     .went="GET /two from /page, page GET /to from /page"},
+    {.name="the asking frame removed after it: it goes",.more=FN_N,
+     .act="W('a').l.target='n';W('a').l.click();E('a').remove()",.went="GET /to from /k.html",.lands="n"},
+    {.name="the asking frame navigates itself as well: both",.by_frame=true,.more=FN_N,
+     .act="l.target='n';l.click();location.href='/loc'",.went="GET /loc from /k.html, GET /to from /k.html",.lands="n"},
+
+    /* window.open, by the same rule. */
+    {.name="open() finds the page's frame and returns it",.more=FN_N,.act="L(open('/to','n')===W('n'))",
+     .went="GET /to from /page",.lands="n",.out="true"},
+    {.name="one put in by the same task",.act="var e=F('n');L(open('/to','n')===e.contentWindow)",
+     .went="GET /to from /page",.lands="n",.out="true"},
+    {.name="one taken out and put back in it",.more=FN_N,
+     .act="var e=E('n'),o=W('n');e.remove();document.body.appendChild(e);var w=open('/to','n');L((w===W('n'))+','+(w===o))",
+     .went="GET /to from /page",.lands="n",.out="true,false"},
+    {.name="a frame of a frame",.more=FN_M,.act="L(open('','g')===W('m').frames[0])",.went="",.out="true"},
+    {.name="from a frame, its sibling",.by_frame=true,.more=FN_N,.act="top.L(open('/to','n')===top.W('n'))",
+     .went="GET /to from /k.html",.lands="n",.out="true"},
+    {.name="its own name",.by_frame=true,.attrs=" name=k",.act="top.L(open('','k')===window)",.went="",.out="true"},
+    {.name="the page's",.by_frame=true,.act="top.name='me';top.L(open('','me')===top)",.went="",.out="true"},
+    {.name="its own frame before a sibling's",.by_frame=true,.more=FN_N,
+     .act="var e=document.createElement('iframe');e.id=e.name='n';document.body.appendChild(e);"
+          "top.L(open('/to','n')===e.contentWindow)",.went="GET /to from /k.html",.lands="a/n",.out="true"},
+    {.name="another origin's, one of its own origin past the page's",.by_frame=true,.url=FW_OTHER,.more=FN_N FN_O,
+     .act="open('/to','n')",.went="GET https://other.test/to from https://other.test/k.html",.lands="o"},
+};
+
+/* The frame `path` names under the page. */
+static Page *fn_at(const char *path) {
+    Page *p=&g.page;
+    char id[32];
+    while (p!=NULL && *path!='\0') {
+        size_t n=strcspn(path,"/");
+        snprintf(id,sizeof(id),"%.*s",(int)n,path);
+        p=frames_of(p,id);
+        path+=n+(path[n]=='/');
+    }
+    return p;
+}
+
+/* How many frames of `p`'s tree show an answer (an element `x`). */
+static int fn_shown(const Page *p) {
+    int n=0;
+    for (const Page *c=p->first_child;c!=NULL;c=c->next_sibling)
+        n+=(frames_text_in(c,"x")[0]!='\0')+fn_shown(c);
+    return n;
+}
+
+static void fn_documents(void) {
+    fake_answer(NULL,FW_ORIGIN "/m.html",200,FI_HTML_TYPE,"<iframe id=g name=g></iframe>");
+    fake_answer(NULL,"https://other.test/m.html",200,FI_HTML_TYPE,"<iframe id=g name=g></iframe>");
+    fake_answer(NULL,"https://other.test/o.html",200,FI_HTML_TYPE,"<p>o</p>");
+}
+
+static void fn_rows(void) {
+    char name[256], more[2048];
+    links_popups_t popups=s_popups;
+    s_popups=LINKS_POPUPS_ASK;
+    for (size_t i=0;i<sizeof(kFnRows)/sizeof(kFnRows[0]);i++) {
+        const FnRow *r=&kFnRows[i];
+        snprintf(more,sizeof(more),"%s%s",FN_PAGE,r->more!=NULL ? r->more : "");
+        fn_documents();
+        Page *a=fw_open(r->url!=NULL ? r->url : FW_ORIGIN "/k.html",r->attrs!=NULL ? r->attrs : "",FW_KID,more,true);
+        fi_settle();
+        fw_from=nfake_requests;
+        bool told=r->by_frame ? fw_tell("frames[0]",r->act) : frames_js(r->act);
+        bool waited=nfake_requests==fw_from;
+        fi_settle();
+        fi_settle();
+        snprintf(name,sizeof(name),"named: %s",r->name);
+        const Page *at=r->lands!=NULL ? fn_at(r->lands) : NULL;
+        bool landed=r->lands==NULL || (at!=NULL && at!=&g.page && frames_text_in(at,"x")[0]!='\0');
+        int shown=fn_shown(&g.page);
+        const char *log=r->log!=NULL ? frames_text_in(frames_of(&g.page,"a"),"log") : NULL;
+        bool ok=a!=NULL && told && waited && os64_streq(fw_went(),r->went) && landed && (r->lands!=NULL || r->went[0]!='\0' ||
+                shown==0) && (r->says==NULL || frames_record_has(r->says)) && (log==NULL || os64_streq(log,r->log)) &&
+                (r->out==NULL || os64_streq(probe_text_of("out"),r->out)) && s_pages_followed==0 && g.asker!=ASK_WINDOW;
+        if (!ok) fprintf(stderr,"%s: want [%s] in [%s], told %d, waited %d, waiting %d, landed %d, shown %d, log [%s]\n",name,
+                         r->went,r->lands!=NULL ? r->lands : "",told,waited,(int)s_pages_followed,landed,shown,
+                         log!=NULL ? log : "(not asked)");
+        fw_check(ok,name);
+        if (g.asker==ASK_WINDOW) bar_answered(false);
+        fw_drop();
+        if (s_links!=NULL) windows_table_free();
+    }
+    s_popups=popups;
+}
+
+/* A name open() finds nobody for asks for a window: one nobody has, and one
+ * only a frame the asker may not navigate has. */
+static void fn_open_asks(void) {
+    static const struct { const char *act, *name; bool other; const char *attrs; } rows[]={
+        {"open('/to','w')","a name nobody has",false,""},
+        {"open('/to','n')","a name only the page's own frame has, asked from another origin's",true,""},
+        {"open('/to','n')","a name only a frame its sandbox keeps it from has",false,
+         " sandbox='allow-scripts allow-same-origin allow-popups'"},
+    };
+    char name[200];
+    links_popups_t popups=s_popups;
+    s_popups=LINKS_POPUPS_ASK;
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        (void)fw_open(rows[i].other ? FW_OTHER : FW_ORIGIN "/k.html",rows[i].attrs,FW_KID,FN_PAGE FN_N,true);
+        bool told=fw_tell("frames[0]",rows[i].act);
+        bool asked=g.asker==ASK_WINDOW;
+        if (asked) bar_answered(false);
+        fi_settle();
+        snprintf(name,sizeof(name),"named: open() asks for a window for %s",rows[i].name);
+        fw_check(told && asked && fw_went()[0]=='\0',name);
+        fw_drop();
+        if (s_links!=NULL) windows_table_free();
+    }
+    s_popups=popups;
+}
+
+/* A PERSON'S PRESS on the page's own link or button, under each input and
+ * with the page's scripts off: neither the lookup nor the follow is a
+ * script's. */
+static void fn_pressed(int input) {
+    static const char *const inputs[]={"scripts off","classic","modern"};
+    static const struct { const char *body, *went, *lands, *name; } rows[]={
+        {"<a href=/to target=n>l</a>","GET /to from /page pressed","n","a link"},
+        {"<a href=/to target=g>l</a>","GET /to from /page pressed","m/g","a link to a frame of a frame"},
+        {"<a href=/to target=w>l</a>","page GET /to from /page pressed",NULL,"a link to a name nobody has"},
+        {"<form action=/send target=n><input type=hidden name=q value=one><button>go</button></form>",
+         "GET /send?q=one from /page pressed","n","a form's button"},
+        {"<form action=/send target=n method=post><input type=hidden name=q value=one><button>go</button></form>",
+         "POST /send [q=one] from /page pressed","n","a POST's button"},
+        {"<form action=/send target=w><input type=hidden name=q value=one><button>go</button></form>",
+         "page GET /send?q=one from /page pressed",NULL,"a form's to a name nobody has"},
+    };
+    char name[200], html[2048];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        snprintf(html,sizeof(html),"<style>html,body{margin:0}a,button{display:block;width:100px;height:25px;margin:0;border:0;"
+                 "padding:0}</style>%s<p id=out></p>" FN_N FN_M,rows[i].body);
+        fn_documents();
+        probe_modern_off=input!=2;
+        frames_load_page(html,FW_ORIGIN "/page",input!=0);
+        probe_modern_off=false;
+        fi_settle();
+        fi_settle();
+        forms_place();
+        fw_from=nfake_requests;
+        fake_resolve=fw_answer;
+        fi_ui_click(50,12);
+        (void)view_turns();
+        fi_settle();
+        fi_settle();
+        snprintf(name,sizeof(name),"named (%s): %s pressed",inputs[input],rows[i].name);
+        const Page *at=rows[i].lands!=NULL ? fn_at(rows[i].lands) : NULL;
+        fw_check(os64_streq(fw_went(),rows[i].went) && s_pages_followed==0 &&
+                 fn_shown(&g.page)==(rows[i].lands!=NULL ? 1 : 0) &&
+                 (rows[i].lands==NULL || (at!=NULL && frames_text_in(at,"x")[0]!='\0')),name);
+        fw_drop();
+    }
+}
+
+/* With `frames` off an iframe is no window, and a name is nobody's. */
+static void fn_frames_off(void) {
+    frames_load_page("<p id=out></p>" FN_PAGE FN_N,FW_ORIGIN "/page",true);
+    fi_settle();
+    fw_from=nfake_requests;
+    bool told=frames_js("l.target='n';l.click()");
+    fi_settle();
+    fw_check(told && os64_streq(fw_went(),"page GET /to from /page"),"named (frames off): a link goes in place");
+    fw_drop();
+}
+
+/* NO MEMORY: each allocation refused in turn, from a frame put in the page
+ * by the task to its request, the name looked up between. The form goes
+ * whole, to the frame or, one that could not be born having no name, in
+ * place, or not at all; nothing waits, and the heap comes back. */
+static void fn_refusals(void) {
+    unsigned rows=0, framed=0, placed=0, left=0;
+    char name[200];
+    for (size_t cut=0;cut<=8000;cut+=cut<120 ? 1 : 41) {
+        size_t before=live;
+        Page *a=fw_open(FW_ORIGIN "/k.html","",FW_KID,FN_PAGE,true);
+        check(a!=NULL && frames_js("setTimeout(function(){F('n');f.target='n';f.method='post';f.submit()},0)"),
+              "named refusal: a submission queued");
+        if (cut!=0) cut_arm(&engine_cut,attempts+cut);
+        (void)script_turn();
+        frames_turn();
+        bool reached=cut!=0 && cut_end(&engine_cut);
+        fi_settle();
+        fi_settle();
+        const char *was=fw_went();
+        bool in_frame=os64_streq(was,"POST /send [q=one] from /page"), in_place=os64_streq(was,"page POST /send [q=one] from /page");
+        if (in_frame) framed++; else if (in_place) placed++; else left++;
+        snprintf(name,sizeof(name),"named refusal %zu: a form goes whole or not at all, and waits nowhere",cut);
+        fw_check((in_frame || in_place || strstr(was,"/send")==NULL) && s_pages_followed==0,name);
+        fw_drop();
+        snprintf(name,sizeof(name),"named refusal %zu: the page's drop gives the heap back",cut);
+        check(cut==0 || live==before,name);
+        if (cut==0) { check(in_frame,"named refusal: uncut, the form goes in the frame"); continue; }
+        if (!reached) break;
+        rows++;
+    }
+    printf("named refusal: %u allocations refused, the first 120 each; the form went to the frame %u times, in place %u, "
+           "%u did not go\n",rows,framed,placed,left);
+    check(rows>0 && framed>1 && left>0,"named refusal: the sweep reached the ask's allocations");
+}
+
+static void frames_named_cases(void) {
+    if (!s_frames_switch) {
+        fn_frames_off();
+        return;
+    }
+    fn_rows();
+    fn_open_asks();
+    for (int input=0;input<3;input++) fn_pressed(input);
+    fn_refusals();
+}

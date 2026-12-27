@@ -1,13 +1,15 @@
-// followed.inc: a frame's own links and forms (IFRAME.md § As built,
+// followed.inc: a frame's own links and forms, the page's own aimed at one
+// of its frames, and which frame a name names (IFRAME.md § As built,
 // F.10.3). Included by yonder.c; the scripted host includes yonder.c whole.
 //
-// A LINK FOLLOWED OR A FORM SENT IN A FRAME is read whole as its click or
-// its submission acts, by libdom (the `follow` option) or by yonder where
-// the click has no activation of libdom's, and aimed there and then: at the
-// frame itself, its parent or the page (admit.h), or at a new window. It
-// waits on the Page it is aimed at and is performed in the frames' turn,
-// after the asking task, by the door a script's `location` takes
-// (page_navigate).
+// A LINK FOLLOWED OR A FORM SENT IN A FRAME, or in the page and aimed at a
+// frame, is read whole as its click or its submission acts, by libdom (the
+// `follow` option) or by yonder where the click has no activation of
+// libdom's, and aimed there and then: at its own document, that document's
+// parent or the page (admit.h), at the frame its target names (§ A name),
+// or at a new window. It waits on the Page it is aimed at and is performed
+// in the frames' turn, after the asking task, by the door a script's
+// `location` takes (page_navigate).
 //
 //   what happens to one that waits       what becomes of it
 //   another follow into the same Page    replaced: the last one asked goes

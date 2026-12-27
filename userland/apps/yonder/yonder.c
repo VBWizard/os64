@@ -22205,17 +22205,16 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 // A FORM OF DOCUMENT `p` AS IT WAS SENT (`ask`, freed here), the root's or a
 // frame's, by a person or by the page's script (`by`): read whole at its
 // submission, so nothing the page does to it since changes what goes.
-// `target` is where it was aimed as it was sent (form_aimed). The root's
-// that goes to none of its frames goes to libway, which judges it; `kind` is
-// how the reply comes, a
-// new way or a refresh when a script sends the form before its page has
-// completely loaded (navigation_perform). A frame's, and the root's aimed at
-// a frame, is followed as a link there is (frame_followed). A GET aimed at _blank
-// opens a new window while windows are allowed (WINDOW_OPEN.md § 4);
-// under `popups = off` it is sent here, and so is a POST, whose body no
-// window's start can carry (§ 9). What libpage refused is said in the
-// document it is of (form_refusal_say), the focus on an invalid control's
-// widget in a frame as at the root.
+// `target` is where it was aimed as it was sent (form_aimed). A frame's, and
+// the root's aimed at a frame, is followed as a link there is
+// (frame_followed). The root's other goes to libway, which judges it; `kind`
+// is how the reply comes, a new way or a refresh when a script sends the
+// form before its page has completely loaded (navigation_perform). A GET
+// aimed at _blank opens a new window while windows are allowed
+// (WINDOW_OPEN.md § 4); under `popups = off` it is sent here, and so is a
+// POST, whose body no window's start can carry (§ 9). What libpage refused
+// is said in the document it is of (form_refusal_say), the focus on an
+// invalid control's widget in a frame as at the root.
 static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
 {
     if (ask == NULL) {
