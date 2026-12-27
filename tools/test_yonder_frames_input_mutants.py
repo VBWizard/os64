@@ -39,6 +39,7 @@ POINTER = 'userland/apps/yonder/pointer_input.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
 LIBPAGE_STATE = 'userland/libpage/state.c'
 LIBPAGE_CORE = 'userland/libpage/core.c'
+LIBPAGE_RESOLVE = 'userland/libpage/resolve.c'
 LIBHTML_CORE = 'userland/libhtml/core.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 FOLLOW = 'userland/apps/yonder/followed.inc'
@@ -520,7 +521,17 @@ mutants = [
      '        if (!s_frames_switch)\n            return p;\n        break;', '        break;', FRAMES_OFF),
     ('window-given-what-it-cannot-carry', FOLLOW,
      '    if (!carried)\n        return p;\n', '    (void)carried;\n', FOLLOWED),
-    ('window-given-a-pages-code', FOLLOW, 'url != NULL && !code_scheme(url) &&', 'url != NULL &&', FOLLOWED),
+    ('window-given-what-it-cannot-load', FOLLOW, 'url != NULL && window_loads(url)', 'url != NULL', WINDOWS),
+    ('window-given-a-forms-code', FOLLOW,
+     '                          window_loads(ask->request.url));', '                          true);', FOLLOWED),
+    ('window-question-is-asked-of-a-press', YONDER,
+     'if (ask->pressed && window_question_pressed(*token))', 'if (false && window_question_pressed(*token))', WINDOWS),
+    ('window-question-owed-outlives-a-press', YONDER,
+     '    if (g.asker == ASK_WINDOW)\n        bar_answered(true);\n    else\n        window_question_end(LINKS_SAY_YES);',
+     '    if (g.asker == ASK_WINDOW)\n        bar_answered(true);', WINDOWS),
+    ('window-open-takes-another-contexts', YONDER, '                            .own_only = true, ',
+     '                            .own_only = false, ', WINDOWS),
+    ('window-link-of-a-frame-reads-its-href', LIBPAGE_RESOLVE, 'framed ? "src" : "href"', '"href"', LIBPAGE),
     ('window-open-not-found-with-popups-off', FOLLOW,
      '(door.door == ADMIT_NAMED && windows_finds(p, door.name))', 'false', WINDOWS),
     ('window-opened-with-popups-off', FOLLOW,
@@ -537,9 +548,11 @@ mutants = [
     ('window-found-by-a-script-comes-forward', YONDER,
      '== LINKS_FOUND && pressed)', '== LINKS_FOUND)', WINDOWS),
     ('window-found-by-a-sandboxed-stranger', YONDER,
-     '    ask->own_only = (p->sandbox & WAY_SANDBOX_NAVIGATION) != 0;\n', '    ask->own_only = false;\n', WINDOWS),
+     '    ask->own_only = ask->own_only || (p->sandbox & WAY_SANDBOX_NAVIGATION) != 0;\n', '', WINDOWS),
+    ('window-found-in-place-by-a-sandboxed-stranger', YONDER,
+     '.own_only = (p->sandbox & WAY_SANDBOX_NAVIGATION) != 0, .document_origin', '.document_origin', WINDOWS),
     ('window-question-keeps-the-first-address', YONDER,
-     '        window_question_readdress(p, *token, ask->address);\n', '', WINDOWS),
+     '            window_question_readdress(p, *token, ask->address);\n', '            (void)0;\n', WINDOWS),
     ('window-question-answers-before-it-is-seen', YONDER,
      '        window_question_ask(token, g.window_host, up, words);',
      '        { if (up) os64_strcopy(g.qtext, sizeof(g.qtext), words); else window_question_ask(token, g.window_host, up, words); }',

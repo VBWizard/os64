@@ -784,8 +784,9 @@ static links_open_answer_t open_unlinked(links_t *t, const links_open_ask_t *ask
 }
 
 // The window opened by the ask's name for a document of the asker's origin,
-// whichever context of this window asked for it. Two opaque origins both
-// read "null" and are not one, so there the context is what they share.
+// whichever context of this window asked for it unless the ask is kept to
+// its own. Two opaque origins both read "null" and are not one, so there
+// the context is what they share.
 static LinkSlot *find_named(const links_t *t, const links_open_ask_t *ask)
 {
     if (ask->name_length == 0 || ask->name_length > OWL_NAME_MAX) return NULL;
@@ -820,8 +821,10 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
     if (found) {
         if (ask->address[0] &&
             links_navigate(t, token_of(found), ask->address, false, ask->noreferrer ? "" : ask->from,
-                           ask->document_origin, ask->activation) != LINKS_OK)
+                           ask->document_origin, ask->activation) != LINKS_OK) {
+            t->counts.refused_full++;
             return LINKS_REFUSED;
+        }
         t->counts.found++;
         *token = token_of(found);
         return LINKS_FOUND;

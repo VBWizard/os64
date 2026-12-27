@@ -2642,7 +2642,7 @@ static void send_bound_case(bool sever)
     p.env.close_ms = 60000;
     p.t = links_make(&p.env);
     links_token_t token;
-    links_open_ask_t ask = ask_for("https://b.test/", "");
+    links_open_ask_t ask = ask_for("https://b.test/", "full");
     ask.context = "ctx";
     check(links_open(p.t, &ask, &token) == LINKS_OPENED, "send bound: open");
     links_turn(p.t, page_now(&p));
@@ -2677,6 +2677,17 @@ static void send_bound_case(bool sever)
     check(links_post(p.t, token, "https://a.test", "*", pack, 1, NULL, 0) == LINKS_IS_FULL, "send bound: POST answers FULL there");
     free(pack);
     check(info_of(p.t, token).full >= 3, "send bound: each counted");
+    // An open of its name finds it, cannot send it the address, and is
+    // refused by that name.
+    links_open_ask_t again = ask_for("https://b.test/2", "full");
+    again.context = "ctx";
+    links_token_t found;
+    links_counts_t was, now;
+    links_counts(p.t, &was);
+    check(links_open(p.t, &again, &found) == LINKS_REFUSED && found == LINKS_NO_TOKEN, "send bound: a found window that is full");
+    links_counts(p.t, &now);
+    check(now.refused_full == was.refused_full + 1 && now.found == was.found && now.opened == was.opened,
+          "send bound: is counted as full, nothing found or opened");
     // A lane left open holds the other window's port: its close is held to
     // no bound, and a PORT is.
     pack = pack_of("p");

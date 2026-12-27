@@ -113,11 +113,10 @@ typedef enum {
 typedef struct {
     void *opaque;
     /* window.open for a new window or for a name `named` answered no context
-     * for. The host finds an open child link named `name` that a document of
-     * `source`'s origin opened, one of `context`'s own where that origin is
-     * opaque or `source`'s sandbox lets it navigate no other, and otherwise
-     * admits, asks or refuses. It takes `source`'s initiator
-     * snapshot inside this call, which is the moment the script called.
+     * for. The host finds an open child link named `name` that `context`
+     * opened for a document of `source`'s origin, and otherwise admits, asks
+     * or refuses. It takes `source`'s initiator snapshot inside this call,
+     * which is the moment the script called.
      * `context` is the frame's context that files the link, NULL for the
      * window's own (top-level) links. `address` is absolute, or "" for
      * about:blank; `name` is `name_length` bytes, none for _blank. Answers

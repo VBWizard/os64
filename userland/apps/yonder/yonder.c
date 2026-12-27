@@ -40475,6 +40475,8 @@ static void windows_refused_said(const links_counts_t *before, const links_count
         status_rest("A page asked for a window by a name over 255 bytes; it was refused.");
     else if (after->refused_memory > before->refused_memory)
         status_rest("No memory for another window.");
+    else if (after->refused_full > before->refused_full)
+        status_rest("The window that link names is too busy to take it; nothing was sent.");
 }
 
 // One link's mirror origin, parsed when its serial moved.
@@ -40517,6 +40519,20 @@ static void window_question_readdress(Page *p, links_token_t token, const char *
     const bool up = g.asker == ASK_WINDOW;
     if (!up || !os64_streq(g.qtext, words))
         window_question_ask(token, g.window_host, up, words);
+}
+
+// The person's own press asks for the window the question under `token`
+// holds: the press is the Yes, wherever the question waits, since a press is
+// never asked about. False when `token` holds no question.
+static bool window_question_pressed(links_token_t token)
+{
+    if (token == LINKS_NO_TOKEN || token != g.window_token || !links_asking(s_links, token))
+        return false;
+    if (g.asker == ASK_WINDOW)
+        bar_answered(true);
+    else
+        window_question_end(LINKS_SAY_YES);
+    return true;
 }
 
 // A window asked for by `p`'s document (WINDOW_OPEN.md § 4), by a script's
@@ -40574,7 +40590,7 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
     page_bound_origin(p, &creator);
     page_bound_origin(root, &top_origin);
     ask->cluster = top;
-    ask->own_only = (p->sandbox & WAY_SANDBOX_NAVIGATION) != 0;
+    ask->own_only = ask->own_only || (p->sandbox & WAY_SANDBOX_NAVIGATION) != 0;
     ask->popups = s_popups;
     ask->cookies = (uint8_t)(s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked);
     ask->document_address = document_address;
@@ -40603,7 +40619,10 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
         (void)yonder_scripts_activation_consume(host, (int64_t)yonder_now_us());
         break;
     case LINKS_FOUND:
-        window_question_readdress(p, *token, ask->address);
+        if (ask->pressed && window_question_pressed(*token))
+            (void)yonder_scripts_activation_consume(host, (int64_t)yonder_now_us());
+        else
+            window_question_readdress(p, *token, ask->address);
         break;
     case LINKS_REFUSED:
         windows_refused_said(&before, &after);
@@ -40654,7 +40673,10 @@ static bool windows_finds(Page *p, const char *name)
 
 // window.open, for a new window or a name the page's own frames do not
 // hold (dom/windows.h), through windows_ask. A linked window asked about
-// is a handle at once, `closed` false until the answer.
+// is a handle at once, `closed` false until the answer. The name finds the
+// windows its own context opened and no other's: a link is filed under the
+// context that opened it, so another's handle on it would have its replies
+// come to that context's document, and would be cut as it went (DEBTS.md).
 static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_context_t *context,
                                     const char *address, const char *name, size_t name_length,
                                     const os64_dom_window_features_t *features)
@@ -40665,8 +40687,8 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
         return OS64_DOM_NO_LINK;
     yonder_scripts_t *host = page_host(p);
     links_open_ask_t ask = {.context = context, .address = address, .name = name, .name_length = name_length,
-                            .width = features->width, .height = features->height, .popup = features->popup,
-                            .noopener = features->noopener, .noreferrer = features->noreferrer};
+                            .own_only = true, .width = features->width, .height = features->height,
+                            .popup = features->popup, .noopener = features->noopener, .noreferrer = features->noreferrer};
     links_token_t token;
     links_open_answer_t answer = windows_ask(p, &ask, &token);
     if (answer == LINKS_REFUSED)
@@ -41634,10 +41656,11 @@ static void diag_windows(Page *p)
                   (unsigned long)c.hold_superseded, (unsigned long)way_jar_forgotten(g.way.jar));
     yonder_diag_windows_fact(p->diag, "windows jar", line);
     os64_snprintf(line, sizeof(line),
-                  "popups off %lu, at the limit %lu, long name %lu, javascript %lu, no memory %lu, spawn failed %lu",
+                  "popups off %lu, at the limit %lu, long name %lu, javascript %lu, no memory %lu, spawn failed %lu, "
+                  "found but full %lu",
                   (unsigned long)c.refused_popups, (unsigned long)c.refused_limit, (unsigned long)c.refused_name,
                   (unsigned long)c.refused_javascript, (unsigned long)c.refused_memory,
-                  (unsigned long)c.spawn_failed);
+                  (unsigned long)c.spawn_failed, (unsigned long)c.refused_full);
     yonder_diag_windows_fact(p->diag, "windows refused", line);
     for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
         links_info_t info;

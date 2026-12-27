@@ -88,6 +88,18 @@ static bool code_scheme(const char *url)
     return os64_strlen(url) >= 11 && os64_memcmp(url, "javascript:", 11) == 0;
 }
 
+// Whether a window can be started or sent at `url`, resolved. A window runs
+// no javascript: address (links_open), a blob: one names an entry of this
+// process's, and an address yonder does not fetch (mailto:) would leave a
+// window with nothing in it: the document that asked says so instead.
+static bool window_loads(const char *url)
+{
+    char scheme[OS64_URL_SCHEME_MAX];
+    return os64_url_scheme_of(url, scheme, sizeof(scheme)) &&
+           (os64_streq(scheme, "http") || os64_streq(scheme, "https") || os64_streq(scheme, "file") ||
+            os64_streq(scheme, "about"));
+}
+
 // Whether the link or form that waits on `p` takes it to another document.
 static bool followed_leaves(const Page *p)
 {
@@ -230,7 +242,8 @@ static Page *named_target(Page *asker, const char *name, size_t length)
 // the link or the form acts: a page's own ask that waits in its binding is
 // not looked up again when it is performed. What is aimed at a window goes
 // in `p` itself where no window can take it (`carried` false: what a
-// window's start holds is a GET's address, WINDOW_OPEN.md § 9), and, under
+// window's start holds is a GET's address, WINDOW_OPEN.md § 9, and one it
+// can load, window_loads), and, under
 // `popups = off`, where none of its name is open. With `frames` off a
 // name is not looked up (named_target), so a window opened for it might
 // take what a frame of the page should have, and `p` keeps it.
@@ -263,16 +276,13 @@ static Page *aimed_page(Page *p, admit_t door, bool carried)
 }
 
 // The Page a link read as its click left it goes to, or a form as it was
-// sent: the document's own for one that goes nowhere. A window runs no
-// javascript: address (links_open), and a blob: one names an entry of this
-// process's: the page's own refuses it or downloads it (blob_follow).
+// sent: the document's own for one that goes nowhere.
 static Page *link_aimed(Page *p, const os64_page_link_ask_t *link)
 {
     if (link == NULL)
         return p;
     const char *url = link->href.refused == OS64_PAGE_REASON_OK ? link->href.url : NULL;
-    return aimed_page(p, admit_door(link->target, link->rel),
-                      url != NULL && !code_scheme(url) && !(p->parent == NULL && blob_scheme(url)));
+    return aimed_page(p, admit_door(link->target, link->rel), url != NULL && window_loads(url));
 }
 
 static Page *form_aimed(Page *p, const os64_page_form_ask_t *ask)
@@ -280,7 +290,8 @@ static Page *form_aimed(Page *p, const os64_page_form_ask_t *ask)
     if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE)
         return p;
     return aimed_page(p, admit_door(ask->target, ask->rel),
-                      ask->request.method == OS64_PAGE_METHOD_GET && !os64_streq(ask->request.scheme, "javascript"));
+                      ask->request.method == OS64_PAGE_METHOD_GET && ask->request.url != NULL &&
+                          window_loads(ask->request.url));
 }
 
 // `address`, a javascript: address of the document `from` describes, that
@@ -319,9 +330,10 @@ static bool followed_address(const char *url, const char *fragment, bool has_fra
 // aimed elsewhere, read as it acted, goes to `target` (aimed_page of
 // `door`), or, for NULL, to a window (windows_aimed): `request`, taken
 // here, `blob` the entry a blob: address named, `by_person` a press or a
-// submission of theirs. `rel=noreferrer` empties a link's Referer, and not
-// a form's, as Chrome 159 sends them; a local page's address is not a
-// Referer and stays, being what lets it name another file.
+// submission of theirs. In a Page `rel=noreferrer` empties a link's
+// Referer, and not a form's, as Chrome 159 sends them (a window's is
+// windows_ask's); a local page's address is not a Referer and stays, being
+// what lets it name another file.
 static void frame_followed(Page *c, Page *target, os64_page_request_t *request, admit_t door, bool link,
                            os64_dom_blob_t *blob, bool by_person)
 {

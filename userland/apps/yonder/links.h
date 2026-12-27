@@ -228,14 +228,15 @@ typedef enum {
 } links_popups_t;
 
 typedef struct {
-    const void *context;    // the frame context that asked, NULL for the window
-    const void *cluster;    // what retires a frame-filed link
+    const void *context;    // what the link is filed under and never read through: NULL for the window,
+                            // a frame's context, or what stands for a frame that has none
+    const void *cluster;   // what retires a frame-filed link
     links_popups_t popups;
     const char *address;    // absolute, "" for about:blank
     const char *name;       // `name_length` bytes, none for _blank
     size_t name_length;
-    bool own_only;          // the name finds a window this context opened and no other (its sandbox may
-                            // navigate no other)
+    bool own_only;          // the name finds a window this context opened and no other: its sandbox may
+                            // navigate no other, or a script is to hold the link
     int32_t width, height;  // -1: not asked
     bool popup, noopener, noreferrer;
     uint8_t cookies;        // below OWL_COOKIE_MODES
@@ -267,7 +268,8 @@ typedef enum {
 } links_open_answer_t;
 
 // Admission (WINDOW_OPEN.md § 4), in this order: a javascript: address is
-// refused; a name an open child holds is FOUND; `off` refuses; past the
+// refused; a name an open child holds is FOUND, and refused where its link
+// cannot be sent the address; `off` refuses; past the
 // limit, or a name too long, refuses; a person's own press starts; a top
 // document the person said No to is refused without transient activation;
 // then an ask under `ask`, or under `allow` from an untouched top
@@ -550,7 +552,9 @@ bool links_last(const links_t *t, uint32_t slot, links_info_t *out);
 
 typedef struct {
     uint64_t opened, found, unlinked;
-    uint64_t refused_popups, refused_limit, refused_name, refused_javascript, refused_memory;
+    // `refused_full`: a window found by its name whose link could take no
+    // more (its room full, or no memory), so the address was not sent.
+    uint64_t refused_popups, refused_limit, refused_name, refused_javascript, refused_memory, refused_full;
     // Questions: asked, answered, gone unanswered (closed, their context
     // ended, the window left, the bar taken), and asks refused while one
     // was up or by a top document the person said No to.

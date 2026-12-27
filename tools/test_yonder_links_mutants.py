@@ -84,6 +84,8 @@ mutants = [
     ('a-javascript-navigate-is-sent', LINKS,
      'if (address && scheme_is_javascript(address)) return LINKS_IS_JAVASCRIPT;',
      'if (address && scheme_is_javascript(address) && !address[0]) return LINKS_IS_JAVASCRIPT;'),
+    ('a-full-window-found-is-not-said', LINKS,
+     '            t->counts.refused_full++;\n', ''),
     ('a-long-name-is-not-refused-by-name', LINKS,
      'if (ask->name_length > OWL_NAME_MAX) {',
      'if (ask->name_length > OWL_NAME_MAX + 1) {'),

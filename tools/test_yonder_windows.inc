@@ -613,6 +613,18 @@ static void windows_link_door_case(const char *mode) {
           fnav_trip()==NULL,name);
     load_drop();
     windows_table_free();
+    /* A frame offered as a link to its document, under a base target. */
+    load_open("<base target=_blank><p id=out>-</p><iframe src=http://b.test/alone.html></iframe>");
+    fload_settle();
+    s_spawn_refuse=1;
+    follow_link(0);
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): a frame's own row, pressed under a _blank base target, starts a window "
+             "and the page stays",mode);
+    check(s_links!=NULL && c.spawn_failed==1 && fnav_trip()==NULL,name);
+    s_spawn_refuse=0;
+    load_drop();
+    windows_table_free();
     s_popups=LINKS_POPUPS_ALLOW;
 }
 
@@ -760,6 +772,52 @@ static void windows_named_case(const char *mode) {
     check(g.asker==ASK_NONE && windows_counts().refused_after_no==1 && fnav_trip()==NULL,name);
     load_drop(); windows_table_free();
 
+    /* A PERSON'S PRESS on the link while that question is up, or owed to a
+     * page not yet shown, is its Yes. */
+    for (int owed=0;owed<2;owed++) {
+        windows_load(WINDOWS_NAMED);
+        s_popups=LINKS_POPUPS_ASK;
+        check(frames_js("c.click()") && g.asker==ASK_WINDOW,"named windows: a script's link asks again");
+        if (owed) {
+            links_token_t token=g.window_token; yonder_scripts_t *host=g.window_host;
+            g.asker=ASK_NONE; yonder_bar_lower(&g.bar); bar_show(false);
+            window_question_ask(token,host,false,"owed");
+            check(frames_js("c.href='http://c.test/x';c.click()"),"named windows: a script's link while it is owed");
+            snprintf(name,sizeof(name),"named windows (%s): an owed question names the last host asked",mode);
+            check(g.window_owed && g.asker==ASK_NONE && strstr(g.window_text,"open a window at c.test.")!=NULL,name);
+        }
+        s_spawn_refuse=1;
+        input_click_at("c");
+        snprintf(name,sizeof(name),"named windows (%s): a press while the question is %s starts the window, nothing left asked",
+                 mode,owed ? "owed" : "up");
+        check(g.asker==ASK_NONE && !g.window_owed && g.window_token==LINKS_NO_TOKEN && windows_counts().asked==1 &&
+              windows_counts().answered_yes==1 && windows_counts().withdrawn==0,name);
+        windows_pass();
+        check(windows_counts().spawn_failed==1,"named windows: which is then started");
+        s_spawn_refuse=0;
+        load_drop(); windows_table_free();
+    }
+
+    /* A noreferrer link that finds the window sends no Referer with its
+     * address, the one the window starts at here. */
+    windows_named_open(WINDOWS_NAMED,1,"window.close");
+    s_sandbox_first="http://b.test/two.html"; s_window_referrer="";
+    check(frames_js("c.click();c.rel='noreferrer';c.href='http://b.test/two.html';c.click()"),
+          "named windows: a noreferrer link to a name that is open");
+    snprintf(name,sizeof(name),"named windows (%s): a noreferrer link finds the window and names no Referer",mode);
+    check(windows_counts().opened==1 && windows_counts().found==1,name);
+    windows_named_over(name);
+    s_window_referrer=WINDOWS_OPENER_ADDRESS;
+
+    /* An address no window loads is the document's own to refuse. */
+    windows_named_open(WINDOWS_NAMED,0,"-");
+    check(frames_js("c.href='mailto:someone@fixture.test';c.click();c.target='_blank';c.click()"),
+          "named windows: a mailto: link to a window");
+    snprintf(name,sizeof(name),"named windows (%s): a mailto: link starts no window, and the page says it is not fetched",mode);
+    check(windows_counts().opened==0 && windows_counts().unlinked==0 && windows_counts().spawn_failed==0 &&
+          fnav_trip()==NULL && strstr(g.status_text,"mailto: address")!=NULL,name);
+    load_drop(); windows_table_free();
+
     /* A NAME LONGER THAN A WINDOW'S MAY BE opens none, and the page is not
      * taken for it (DIVERGENCES.md). */
     windows_named_open(WINDOWS_NAMED,0,"-");
@@ -853,6 +911,13 @@ static void windows_named_frame_case(void) {
                  rows[i].name);
         check(windows_counts().found==(opaque ? 1u : 2u) && windows_counts().asked==(opaque ? 1u : 0u),name);
         if (g.asker==ASK_WINDOW) bar_answered(false);
+        if (i==0) {
+            /* A script's handle is on a window its own context opened. */
+            check(frames_js("w=open('http://b.test/child.html','kid')"),"named windows: the page's window.open of the name");
+            check(windows_counts().found==2 && windows_counts().asked==1,
+                  "named windows: window.open does not take a window another context opened");
+            if (g.asker==ASK_WINDOW) bar_answered(false);
+        }
         /* The frame goes, and its window is severed. */
         check(frames_js("document.getElementById('f').remove()"),"named windows: the frame is removed");
         links_info_t info=windows_info(1);
@@ -873,6 +938,16 @@ static void windows_named_frame_case(void) {
                  rows[i].apart ? "asks for one of its own and does not take" : "finds");
         check(windows_counts().found==(rows[i].apart ? 0u : 1u) && windows_counts().asked==(rows[i].apart ? 1u : 0u),name);
         if (g.asker==ASK_WINDOW) bar_answered(false);
+        if (rows[i].apart) {
+            /* With no windows allowed, what it may not find is not open to
+             * it, and the frame goes there itself. */
+            s_popups=LINKS_POPUPS_OFF;
+            uint64_t in_place=s_aimed_in_place;
+            windows_frame_told("c.click()");
+            snprintf(name,sizeof(name),"named windows: with popups off %s link goes in the frame, not in the page's window",
+                     rows[i].name);
+            check(s_aimed_in_place==in_place+1 && windows_counts().found==0,name);
+        }
         s_popups=LINKS_POPUPS_ALLOW;
         for (int n=0;n<20;n++) { windows_pass(); link_nap(); }
         check(links_close(s_links,windows_info(1).token,yonder_now_us())==LINKS_OK,"named windows: the page's window is closed");
@@ -924,6 +999,20 @@ static const char *windows_frame_does(const char *what) {
 }
 static void windows_sandbox_case(void) {
     const char *html_type="Content-Type: text/html\r\n";
+    /* A PAGE its response sandboxes navigates the window it opened, held
+     * here for the answer: the question's address moves. */
+    windows_load(WINDOWS_OPENER);
+    s_popups=LINKS_POPUPS_ASK;
+    check(frames_js("w=open('http://b.test/child.html','kid')") && g.asker==ASK_WINDOW,
+          "windows sandbox: a page asks for a window");
+    g.page.sandbox|=WAY_SANDBOX_NAVIGATION;
+    check(frames_js("try{w.location.href='http://d.test/y';say('sent')}catch(e){say(e.name)}") &&
+          os64_streq(load_log(),"sent") && strstr(g.qtext,"open a window at d.test.")!=NULL,
+          "windows sandbox: a sandboxed page navigates the window it opened");
+    g.page.sandbox&=~WAY_SANDBOX_NAVIGATION;
+    load_drop();
+    windows_table_free();
+    s_popups=LINKS_POPUPS_ALLOW;
     s_window_case=WINDOWS_SANDBOX;
     /* The page's window. */
     s_sandbox_landed=1; s_sandbox_leaving="(CLOSE)";

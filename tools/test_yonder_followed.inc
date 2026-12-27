@@ -483,6 +483,15 @@ static void fw_answers(void) {
     fw_check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"blob"),
              "followed: a blob: address followed and revoked in one task shows its document");
     fw_drop();
+
+    /* And one aimed at a window, which could not load it. */
+    a=fw_open(FW_ORIGIN "/k.html","",FW_KID,"",true);
+    check(fw_tell("frames[0]","l.href=URL.createObjectURL(new Blob(['<p id=x>blob</p>'],{type:'text/html'}));"
+                  "l.target='_blank';l.click()"),"followed: a blob: address's link to a window");
+    fi_settle();
+    fw_check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"blob"),
+             "followed: a blob: address aimed at a window shows its document in the frame");
+    fw_drop();
 }
 
 /* A place in a document whose one script is its body's onhashchange: the

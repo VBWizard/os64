@@ -93,15 +93,17 @@ The default is **ask**.
 
 **Admission comes first and is the same for every window a page asks
 for**, whatever kind of window it then gets: `window.open`, with or
-without `noopener`; a link or a GET form aimed at `_blank` (by its own
-`target` or `formtarget`, or the document's `<base target>`); a script's
+without `noopener`; a link or a GET form aimed at `_blank` or at a name
+no frame of the page has (by its own `target` or `formtarget`, or the
+document's `<base target>`); a script's
 `click()` or submission of either. In order (`links_open`):
 
 1. A `javascript:` address is refused, and an open that names an open
    child link's name is that window (below).
 2. `off`: refused. The status line says the page tried to open a window,
-   and the record counts it. A link or a form aimed at `_blank` is followed
-   in this window instead, as it was before windows existed, and counted.
+   and the record counts it. A link or a form aimed at `_blank`, or at a
+   name whose window is not open, is followed in the document it is in
+   instead, and counted.
 3. **The limit**: 8 live windows that this window's pages have opened,
    linked or not, counted by process (an unlinked one until it is reaped,
    one held for an answer as a process to come). A ninth is refused and
@@ -1011,8 +1013,8 @@ it over POSIX:
   windows not yet reaped, linked or not, count against the limit of 8, and
   an open at the limit reaps once first (a pid that is not a window's is
   handed back). A reap clears the row from every link that names it. The
-  open's order: `javascript:`, a name already open in the asking context
-  and origin (navigated, FOUND), popups off, the limit, a name over 255,
+  open's order: `javascript:`, a name already open that the asker finds
+  (navigated, FOUND; WO.5, as built, A name), popups off, the limit, a name over 255,
   then unlinked or a new slot.
 - *Starting*, at the page's next turn: two pipes, the start records
   written into `down`, the spawn on `(down[0], up[1], up[0])`, `up[1]`
@@ -1888,7 +1890,8 @@ window.open 82.
 
 **What it is.** Admission in full (§ 4): `popups = ask`, the default; the
 question bar; Settings' windows row; the status lines; and the doors that
-reach it besides `window.open`: a link or a GET form aimed at `_blank`.
+reach it besides `window.open`: a link or a GET form aimed at `_blank` or
+at a window's name.
 No kernel, ABI, libos64 or owl change: `OWL_VERSION` stays 2.
 
 **Admission** is `links_open`, read from what `windows_ask` gathers the
@@ -1903,6 +1906,7 @@ question is up or owed. In order:
 |---|---|---|---|
 | a `javascript:` address | null | `refused_javascript` | — |
 | the name of an open child link this document finds (A name, below) | the found window, navigated | `found` | — |
+| that window, whose link has no room for the address | null | `refused_full` | "The window that link names is too busy to take it; nothing was sent." |
 | `off` | null | `refused_popups` | "A page asked to open a window; Settings has windows off." |
 | 8 processes live, an asked slot counting as one | null | `refused_limit` | "A page asked for more windows than eight; the ninth was refused." |
 | a name over 255 bytes | null | `refused_name` | "... by a name over 255 bytes; it was refused." |
@@ -1931,8 +1935,10 @@ Where a link or a form goes is decided once, as it acts (`aimed_page`,
 followed.inc): the document of a Page, or a window. A window is asked for
 in that task, so two links clicked in one task ask twice, and the page's
 own `location` beside one still goes. A POST aimed at a window is sent in
-the document it is in, and a `javascript:` address runs there
-(DIVERGENCES.md). A `target` naming a frame of the page is followed in that
+the document it is in, a `javascript:` address runs there
+(DIVERGENCES.md), and an address a window could not load (`mailto:`, a
+`blob:` of this window's) is that document's to follow or refuse
+(`window_loads`). A `target` naming a frame of the page is followed in that
 frame (IFRAME.md § As built, F.10.3); with `frames` off no frame is looked
 for, so no name can be known to be nobody's, and one is followed in place.
 Under `popups = off` a link or a GET form aimed at `_blank`, or at a name
@@ -1941,22 +1947,25 @@ at a window, read in place`. `<base target>` is libpage's
 `os64_page_base_target`, read from the first `base` with a `target` as
 the model is built, in the walk that finds the base URL.
 
-**A name** (`find_named`, links.c, for `window.open`, a link and a form
-alike). The asker finds an open window of that name when its origin is the
-one the window was opened for, and either that origin is not opaque or the
-asking context is the one that opened it. A document sandboxed without
-navigation finds only what its own context opened. A link or a form that
-finds one sends it the address; a person's press raises it too, or nothing
-would be seen to happen, and a script's does not. `noopener` finds a window
-as other browsers do, and the one it opens is not found again.
+**A name** (`find_named`, links.c). A link or a form finds an open window
+of that name when its document's origin is the one the window was opened
+for, and either that origin is not opaque or its context is the one that
+opened it. A document sandboxed without navigation finds only what its own
+context opened, and so does `window.open`, whose handle would otherwise be
+on a window whose messages come to another document (DEBTS.md). A link or
+a form that finds one sends it the address; a person's press raises it
+too, or nothing would be seen to happen, and a script's does not.
+`noopener` finds a window as other browsers do, and the one it opens is
+not found again.
 
 | What | Becomes of the ask |
 |---|---|
 | the name's window is open | navigated, whatever `popups` says |
-| its question is still up | the question's address changes, and Yes opens that one |
+| its question is still up, or owed, and a script asks | the question's address changes, and Yes opens that one |
+| the same, and the person presses | the press is the Yes: the window starts at the press's address (`window_question_pressed`) |
 | it was closed, or the question answered No | asked for again, as a new window |
 | `off`, and none open | in place, counted |
-| refused (a sandbox without popups, the limit, a name over 255 bytes, after a No, a question up, no memory) | nothing is followed, never in place, and the status line says why |
+| refused (a sandbox without popups, the limit, a name over 255 bytes, after a No, another question up, no memory, no room to send the found window the address) | nothing is followed, never in place, and the status line says why |
 | the frame that opened it is removed | the window stays, unlinked, and its name is not found |
 
 A window is filed under the page (no context) or under the frame's context
@@ -1969,8 +1978,8 @@ are § 6's ASKING row):
 
 | State | Enters | The bar | `w.closed` | Leaves |
 |---|---|---|---|---|
-| OWED | asked by a page not yet on screen (`window_question_ask`) | down | false | the page shown: UP (`window_question_raise`). The page dropped, or an UP state's withdrawals: gone, withdrawn |
-| UP | asked by the page on screen, or OWED raised | "*origin* wants to open a window at *host*. Open it?" (`admit_words`) | false | Yes (the button): the window starts, the bar down. No (the button, or Esc): the slot freed, `w.closed` true, the top document marked (`yonder_scripts_say_no`). Withdrawn, the slot freed and nothing marked: the asking context ends, `w.close()`, the page navigates away, a worker's or a request's question takes the bar, Settings turns windows off, the policy severs, the window leaves |
+| OWED | asked by a page not yet on screen (`window_question_ask`) | down | false | the page shown: UP (`window_question_raise`). A press that finds its name: Yes. The page dropped, or an UP state's withdrawals: gone, withdrawn |
+| UP | asked by the page on screen, or OWED raised | "*origin* wants to open a window at *host*. Open it?" (`admit_words`) | false | Yes (the button, or the person's press of a link or a form of that name): the window starts, the bar down. No (the button, or Esc): the slot freed, `w.closed` true, the top document marked (`yonder_scripts_say_no`). Withdrawn, the slot freed and nothing marked: the asking context ends, `w.close()`, the page navigates away, a worker's or a request's question takes the bar, Settings turns windows off, the policy severs, the window leaves |
 | gone | above | down | true, unless Yes started it | — |
 
 The bar is a row of the window and freezes nothing: the page runs, its
@@ -1992,17 +2001,16 @@ off N, a question up N, after a No N, the limit N; aimed at a window,
 read in place N`.
 
 **What a page that never asks pays.** Nothing at a turn: the table is
-still made at the first open. Following a link reads its `target` and
-`rel` (an attribute lookup each) and the document's base target: when the
-click's listeners have run, for a script's `click()` and, with the Modern
-Web switch on, a person's (`os64_page_link_ask`); at the follow otherwise,
-where a link its own listener took out is not found. `rel=noreferrer` counts for a
-link followed here too: its request carries no Referer, and is still the
-page's own. A form's `rel` counts for a new window alone, as in Chrome
-159, which sends the Referer of a `rel=noreferrer` form sent in place. A
-form's
-send reads its submitter's `formtarget` and its own `target` the same
-way.
+still made at the first open. Following a link reads it whole, its address,
+its `rel` and where it is aimed, into one allocation
+(`os64_page_link_ask`): when the click's listeners have run, for a
+script's `click()` and, with the Modern Web switch on, a person's; at the
+follow otherwise, where a link its own listener took out is not found.
+`rel=noreferrer` counts for a link followed here too: its request carries
+no Referer, and is still the page's own. A form's `rel` counts for a
+window alone, as in Chrome 159, which sends the Referer of a
+`rel=noreferrer` form sent in place. A form's send reads its submitter's
+`formtarget` and its own `target` the same way.
 
 **Trying it.** `/tests/pages/window-ask.html` from `file:`, with
 `scripts = on` in `yonder.conf`. Its seven doors, each a button or a
