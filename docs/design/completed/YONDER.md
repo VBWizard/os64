@@ -93,12 +93,13 @@ remaining gates before recommending scripts for ordinary browsing.
   carry and the config file keeps: no `#`, no space at either end, under
   `OS64_FETCH_AGENT_MAX`.
 - **A preset is a whole identity**: beside its string, every request
-  carries the lines that browser sends on every request, byte for byte
+  carries the lines that browser sends on such a request, byte for byte
   as it sends them: Chrome's client hints (`sec-ch-ua`,
   `sec-ch-ua-mobile`, `sec-ch-ua-platform`, to a potentially trustworthy
-  address only), Firefox's `Priority` for each kind of request, and
-  `Accept-Language` for Chrome, Firefox and Safari. yonder's own asks for
-  English too (`en-US,en;q=0.9`), as a real browser does. A typed agent,
+  address only, and not on a preflight or a worker's requests), Firefox's
+  `Priority` for each kind of request, and `Accept-Language` for Chrome,
+  Firefox and Safari. yonder's own asks for English too
+  (`en-US,en;q=0.9`), as a real browser does. A typed agent,
   Netscape and Lynx claim nothing beyond their strings. A default saved
   as a preset's earlier string (Chrome 154, Firefox 156) is read as that
   preset's current one (`yonder_agent_current`), lines and all. Every

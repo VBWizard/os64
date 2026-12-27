@@ -682,6 +682,9 @@ const char *os64_tls_error_description(os64_tls_status_t s, os64_tls_policy_reas
 }
 const char *os64_tls_store_status_name(os64_tls_store_status_t s) { (void)s; return "store-status"; }
 
+// What libway's origin.c asks of libos64 beside what h2_peer.c gives.
+void *os64_calloc(size_t count, size_t size) { return calloc(count, size); }
+
 // ── A fetch, on a thread of its own ─────────────────────────────────────
 
 typedef struct {
@@ -701,6 +704,8 @@ typedef struct {
     os64_fetch_detail_t detail;
     char cookies[512];                  // "E:value\n" or "P:value\n", by whether the hop was encrypted
     char extra[128];                    // a line the case composed for it
+    const way_identity_t *identity;     // with `metadata`, the hop's lines as libway writes them (job_lines)
+    way_metadata_t metadata;
     atomic_bool cancel, done;
     bool keep_open;                     // stop after the head; `f` is the case's to read and close
     os64_fetch_t *f;
@@ -721,6 +726,18 @@ static void job_cookie(void *ctx, const os64_url_t *url, bool encrypted, const c
     (void)url;
     size_t at = strlen(j->cookies);
     snprintf(j->cookies + at, sizeof(j->cookies) - at, "%c:%.*s\n", encrypted ? 'E' : 'P', (int)len, value);
+}
+
+// The per-hop lines that say who is asking, as yonder's fetch job hands
+// libfetch them.
+static bool job_lines(void *ctx, const os64_url_t *url, bool encrypted, char *out, size_t cap)
+{
+    job_t *j = ctx;
+    way_origin_t to;
+    (void)encrypted;
+    way_origin_of_url(url, 0, &to);
+    way_metadata_hop(&j->metadata, &to);
+    return way_identity_lines(j->identity, &j->metadata, &to, 0, out, cap);
 }
 
 static bool job_cancelled(void *ctx) { return atomic_load(&((job_t *)ctx)->cancel); }
@@ -1860,6 +1877,51 @@ static void greeting_cases(void)
         job_go(&j, "https://font.test/page");
         JOB_OK(&j);
         CHECK(asked_of(0, 0, &a) && strcmp(a.priority, "0/x/220") == 0 && ends_with(a.fields, "priority: u=1, i\n"));
+        settle();
+    }
+
+    // WHO ASKS, over HTTP/2: a page's fetch under Chrome has the three
+    // client hints among its fields, a worker's the same fields without
+    // them, on one connection.
+    {
+        static job_t j;
+        asked_t asked[2];
+        begin();
+        route("/page", R_REPLY, "200", kPage);
+        const yonder_agent_preset_t *chrome = preset("Chrome on Windows");
+        for (int worker = 0; worker < 2; worker++) {
+            way_origin_t from;
+            way_origin_of("https://who.test/", 0, &from);
+            as_preset(&j, chrome, WAY_DEST_EMPTY, WAY_ORDER_CORS);
+            way_metadata_request(&j.metadata, &from, WAY_DEST_EMPTY, WAY_MODE_CORS);
+            j.metadata.from_worker = worker != 0;
+            j.identity = &chrome->identity;
+            j.opt.headers_for = job_lines;
+            job_go(&j, "https://who.test/page");
+            JOB_OK(&j);
+            CHECK(j.http2 && asked_of(0, worker, &asked[worker]));
+        }
+        CHECK(atomic_load(&ndials) == 1);
+        // The page's fields with its hint lines cut out are the worker's.
+        char left[sizeof(asked[0].fields)];
+        size_t at = 0;
+        int cut = 0;
+        for (const char *p = asked[0].fields; *p != '\0';) {
+            size_t n = strcspn(p, "\n") + 1;
+            if (strncmp(p, "sec-ch-ua", 9) == 0) {
+                cut++;
+            } else {
+                memcpy(left + at, p, n);
+                at += n;
+            }
+            p += n;
+        }
+        left[at] = '\0';
+        CHECK(cut == 3 && strstr(asked[1].fields, "sec-ch-ua") == NULL);
+        CHECK(strstr(asked[1].fields, "sec-fetch-dest: empty\n") != NULL);
+        if (strcmp(left, asked[1].fields) != 0)
+            fprintf(stderr, "a page's less its hints:\n%sa worker's:\n%s", left, asked[1].fields);
+        CHECK(strcmp(left, asked[1].fields) == 0);
         settle();
     }
 

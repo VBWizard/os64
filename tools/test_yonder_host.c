@@ -3032,6 +3032,43 @@ static void wire_request_cases(void)
                 CHROME_SUB_HEAD("/fetch-cross", "127.0.0.1:8765") "Accept: */*\r\n"
                 "Origin: http://localhost:8765\r\n"
                 "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n" CHROME_TAIL);
+    // The same two asked by a worker's script, and its importScripts: the
+    // hints gone and every other line in its place (Chrome 159, the
+    // frames-f3 kit's workerscope/reports/chrome4-requests.txt).
+    way_metadata_t from_worker = same;
+    from_worker.from_worker = true;
+    expect_text("wire: Chrome, a worker's same-origin fetch",
+                wire_request(chrome, &from_worker, "GET", "https://localhost:8765/fetch-same", NULL, ref),
+                "GET /fetch-same HTTP/1.1\r\nHost: localhost:8765\r\nConnection: keep-alive\r\n" CHROME_UA
+                "Accept: */*\r\n"
+                "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n" CHROME_TAIL);
+    from_worker = script;
+    from_worker.from_worker = true;
+    expect_text("wire: Chrome, a worker's importScripts",
+                wire_request(chrome, &from_worker, "GET", "https://localhost:8765/lib.js", NULL, ref),
+                "GET /lib.js HTTP/1.1\r\nHost: localhost:8765\r\nConnection: keep-alive\r\n" CHROME_UA
+                "Accept: */*\r\n"
+                "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: no-cors\r\nSec-Fetch-Dest: script\r\n" CHROME_TAIL);
+    from_worker = cross;
+    from_worker.from_worker = true;
+    expect_text("wire: Chrome, a worker's cross-site fetch",
+                wire_request(chrome, &from_worker, "GET", "https://127.0.0.1:8765/fetch-cross", NULL, extra),
+                "GET /fetch-cross HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nConnection: keep-alive\r\n" CHROME_UA
+                "Accept: */*\r\nOrigin: http://localhost:8765\r\n"
+                "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n" CHROME_TAIL);
+    // An agent with no hints says the same whoever asks.
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const yonder_agent_preset_t *p = yonder_agent_preset(i);
+        const way_identity_t *id = yonder_agent_identity(p->agent);
+        if (id != NULL && id->hints != NULL)
+            continue;
+        char pages[4096];
+        snprintf(pages, sizeof(pages), "%s",
+                 wire_request(p, &cross, "GET", "https://127.0.0.1:8765/fetch-cross", NULL, extra));
+        expect_text("wire: an agent with no hints, a worker's request is the page's",
+                    wire_request(p, &from_worker, "GET", "https://127.0.0.1:8765/fetch-cross", NULL, extra), pages);
+        expect("wire: and it was written", strncmp(pages, "GET ", 4) == 0, p->name);
+    }
     // capture-07: its preflight.
     snprintf(extra, sizeof(extra), "Access-Control-Request-Method: PUT\r\nAccess-Control-Request-Headers: x-w1\r\n%s%s",
              origin, ref);

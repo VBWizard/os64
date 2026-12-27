@@ -183,5 +183,6 @@ it, and not at all with the layout profile off. `tools/hovercost_host.sh` and
   pending verdicts. `tools/test_html_dom_host.sh`: the log's merging.
 - `YONDER_STOPPED_ONLY=1 tools/test_yonder_scripts_host.sh`: a hover, and a
   class's change, on a page or a frame the cost rule has stopped.
-- `tools/pages/hover.html`, and `slow-page.html` for a page too slow to
-  animate: by hand, their steps on the page.
+- `tools/pages/hover.html`, `slow-page.html` for a page too slow to
+  animate, and `slow-load.html` for one slow only to load: by hand, their
+  steps on the page.
