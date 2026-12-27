@@ -8,7 +8,7 @@
 // other is typed.
 //
 // A PRESET IS A WHOLE IDENTITY: the string, and the lines that browser
-// sends beside it on every request (its client hints, its
+// sends beside it, on the requests it sends them on (its client hints, its
 // Accept-Language, its Priority for each kind of request), because a site
 // that is told "Chrome" and hears none of Chrome's other headers is right
 // not to believe it. A typed agent claims nothing beyond itself. What

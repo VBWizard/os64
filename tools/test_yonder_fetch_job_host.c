@@ -162,6 +162,7 @@ typedef struct {
     const way_identity_t *identity;     // the agent's preset lines, NULL for none
     way_cache_mode_t cache_mode;        // how the request uses http_cache
     bool module;                        // a module script's fetch
+    bool worker;                        // a worker's script asks (the job's token)
     bool style;                         // native stylesheet response, never script delivery
     yonder_net_tap_t *tap;              // the record's tap, the job's to let go; NULL for none
 } Ask;
@@ -211,6 +212,7 @@ static yonder_fetch_job_t *job_of(const Ask *a)
     j->cache = http_cache;
     j->cache_mode = a->cache_mode;
     j->module = a->module;
+    j->worker = a->worker ? 5 : 0;
     return j;
 }
 
@@ -947,6 +949,47 @@ static void who_is_asking(void)
     expect_text("who: the request after it has them", field(1, "sec-ch-ua"), "\"Fixture\";v=\"1\"");
     expect_text("who: and its site", field(1, "Sec-Fetch-Site"), "cross-site");
     yonder_fetched_free(g);
+
+    // Asked by a worker: no hints on a request, on its preflight or on
+    // either hop of a redirect that leaves the origin, where the page's
+    // has them on both; the site, the mode, the language and the priority
+    // are what the page's request says.
+    fresh();
+    fake_answer(NULL, "https://a.test/api", 200, "", "x");
+    g = run(&(Ask){"https://a.test/w.js", "https://a.test/api", .identity = &kWho, .worker = true});
+    expect("who: a worker's fetch", g != NULL && g->ok, g ? g->why : NULL);
+    expect_text("who: a worker's fetch has no hints", field(0, "sec-ch-ua"), "");
+    expect_text("who: a worker's fetch has the site", field(0, "Sec-Fetch-Site"), "same-origin");
+    expect_text("who: a worker's fetch has the mode", field(0, "Sec-Fetch-Mode"), "cors");
+    expect_text("who: a worker's fetch has the language", field(0, "Accept-Language"), "en-US,en;q=0.9");
+    expect_text("who: a worker's fetch has the priority", field(0, "Priority"), "u=4");
+    yonder_fetched_free(g);
+    fresh();
+    fake_answer("OPTIONS", "https://b.test/api", 204,
+                "Access-Control-Allow-Origin: https://a.test\r\nAccess-Control-Allow-Methods: PUT\r\n"
+                "Access-Control-Allow-Headers: x-w1\r\n", NULL);
+    fake_answer("PUT", "https://b.test/api", 200, "Access-Control-Allow-Origin: https://a.test\r\n", "done");
+    g = run(&(Ask){"https://a.test/w.js", "https://b.test/api", "PUT", "X-W1: 1\r\n", .identity = &kWho,
+                   .worker = true});
+    expect("who: a worker's preflighted PUT", g != NULL && g->ok && nfake_requests == 2, g ? g->why : NULL);
+    expect_text("who: no hints with a worker's preflight", field(0, "sec-ch-ua"), "");
+    expect_text("who: nor with the PUT after it", field(1, "sec-ch-ua"), "");
+    expect_text("who: the PUT's site", field(1, "Sec-Fetch-Site"), "cross-site");
+    yonder_fetched_free(g);
+    for (int worker = 0; worker < 2; worker++) {
+        fresh();
+        fake_answer(NULL, "https://a.test/r", 302, "Location: https://b.test/final\r\n", NULL);
+        fake_answer(NULL, "https://b.test/final", 200, "Access-Control-Allow-Origin: *\r\n", "end");
+        g = run(&(Ask){"https://a.test/w.js", "https://a.test/r", .identity = &kWho, .worker = worker != 0});
+        const char *hints = worker ? "" : "\"Fixture\";v=\"1\"";
+        expect("who: a redirect to another origin", g != NULL && g->ok && nfake_requests == 2, g ? g->why : NULL);
+        expect_text(worker ? "who: a worker's redirect, no hints" : "who: a page's redirect, its hints",
+                    field(0, "sec-ch-ua"), hints);
+        expect_text(worker ? "who: nor on the hop that leaves" : "who: and on the hop that leaves",
+                    field(1, "sec-ch-ua"), hints);
+        expect_text("who: the hop that leaves is cross-site", field(1, "Sec-Fetch-Site"), "cross-site");
+        yonder_fetched_free(g);
+    }
 
     // A redirect to another site: that hop, and the URL list after it.
     fresh();
@@ -1940,6 +1983,31 @@ static void http_cache_cases(void)
                way_cache_find(http_cache, &policed, &e, &kept_body, &kept_len, &kept_blocks, 1 << 20) && !e.no_policy,
            NULL);
     os64_free(kept_body);
+
+    // A page and its worker ask for one address with different hints: a
+    // reply kept for one is the other's when its Vary names no hint, and is
+    // kept for neither when it does.
+    for (int first = 0; first < 2; first++) {
+        const char *plain = first ? "https://cdn.test/wk1.js" : "https://cdn.test/wk0.js";
+        const char *varied = first ? "https://cdn.test/wv1.js" : "https://cdn.test/wv0.js";
+        fake_answer(NULL, plain, 200, MODULE_HEAD "Cache-Control: max-age=600\r\n", kModule);
+        fake_answer(NULL, varied, 200, MODULE_HEAD "Vary: sec-ch-ua\r\nCache-Control: max-age=600\r\n", kModule);
+        before = nfake_requests;
+        yonder_fetched_free(run(&(Ask){page, plain, .identity = &kWho, .worker = first != 0}));
+        g = run(&(Ask){page, plain, .identity = &kWho, .worker = first == 0});
+        expect("cache: a page and its worker share a kept reply",
+               g != NULL && g->served == WAY_SERVED_KEPT && nfake_requests == before + 1, NULL);
+        yonder_fetched_free(g);
+        before = nfake_requests;
+        yonder_fetched_free(run(&(Ask){page, varied, .identity = &kWho, .worker = first != 0}));
+        g = run(&(Ask){page, varied, .identity = &kWho, .worker = first == 0});
+        expect("cache: one that varies on a hint is asked for by each",
+               g != NULL && g->served == WAY_SERVED_NETWORK && nfake_requests == before + 2, NULL);
+        yonder_fetched_free(g);
+        expect_text("cache: with the hints when the page asks", field(before + first, "sec-ch-ua"),
+                    "\"Fixture\";v=\"1\"");
+        expect_text("cache: and without when the worker does", field(before + 1 - first, "sec-ch-ua"), "");
+    }
 
     // Vary: on Origin, kept and held to it; on a header the job cannot say,
     // not kept.

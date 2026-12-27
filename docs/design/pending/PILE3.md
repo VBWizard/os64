@@ -1911,8 +1911,9 @@ window's whole view, libui's one rectangle, and counting the layout
 alone let a page whose paint costs twice its layout keep the window's
 thread busy all the time):
 
-- a page whose last frame — or, before there was one, its last layout —
-  took more than MOTION_COST_MS (200) lays out for no animation: its
+- a page whose last frame — or, before there was one, its quickest layout
+  (TRANSITIONS.md § 10, What a page costs before its first animation
+  frame) — took more than MOTION_COST_MS (200) lays out for no animation: its
   animations show what they were at the last layout made for another
   reason, but for those that tick, which are held to their own cost (§
   Animations in place, What a tick may cost). Its transitions are

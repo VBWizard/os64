@@ -11,15 +11,15 @@
 // A WORKER'S REQUESTS (WORKERS.md § Fetch). Its binding's network
 // provider and importScripts are the serving thread's RELAYS: a request
 // goes on the record's request queue, which the window's turn drains into
-// jobs built as the page's (env.request, env.import), and its answer comes
-// back on the record's answer queue, taken by the worker's loop, or by its
-// nested wait for a synchronous request. A body from the network streams
-// through a fetch pipe (fetch_pipe.h) whose reader is the serving thread
-// and whose writer rings that thread's bell, which lives until the
-// thread's join, after the pool's: no job outlives it. The window keeps an
-// entry for each request out (its job), so a cancel, a closing record and
-// a broken pool reach the job. Each queue's bytes count against its
-// direction's inbox bound.
+// jobs built as the page's, less the client hints (env.request,
+// env.import), and its answer comes back on the record's answer queue,
+// taken by the worker's loop, or by its nested wait for a synchronous
+// request. A body from the network streams through a fetch pipe
+// (fetch_pipe.h) whose reader is the serving thread and whose writer rings
+// that thread's bell, which lives until the thread's join, after the
+// pool's: no job outlives it. The window keeps an entry for each request
+// out (its job), so a cancel, a closing record and a broken pool reach the
+// job. Each queue's bytes count against its direction's inbox bound.
 //
 // THREADS. Every function here runs on the window's thread; the worker
 // threads are this file's own. What the two share is in the record, under
@@ -127,12 +127,13 @@ typedef struct {
     void (*fact)(void *opaque, os64_dom_t *owner, const char *key, const char *value);
     void (*missing)(void *opaque, os64_dom_t *owner, const char *kind, const char *name, uint32_t times);
     // A worker's request (its binding's, `q`), submitted as `owner`'s page
-    // submits its own, made from the worker's origin (its address,
-    // `worker_url`): the job, which names the worker's `token` and its
-    // `relay` for the reap (yonder_workers_reaped), or 0 when it could not
-    // be begun. `pipe` is the writer side its body streams into, NULL for
-    // one answered whole (a synchronous request); the call takes it, and
-    // lets it go when it makes no job.
+    // submits its own but for the client hints, which a worker's goes
+    // without, made from the worker's origin (its address, `worker_url`):
+    // the job, which names the worker's `token` and its `relay` for the
+    // reap (yonder_workers_reaped), or 0 when it could not be begun.
+    // `pipe` is the writer side its body streams into, NULL for one
+    // answered whole (a synchronous request); the call takes it, and lets
+    // it go when it makes no job.
     uint64_t (*request)(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
                         const char *worker_url, const os64_dom_request_t *q, yonder_fetch_pipe_t *pipe);
     // importScripts' fetch of `url` (a classic script: destination script,

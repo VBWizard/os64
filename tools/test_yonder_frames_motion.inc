@@ -1090,10 +1090,10 @@ static size_t frames_motion_unrecorded(void) {
         relayout(true);
         frames_motion_settle();
         Page *a=frames_of(&g.page,"a");
-        uint64_t start=frames_motion_start(a), laid_ms=g.laid_ms;
+        uint64_t start=frames_motion_start(a);
         check(a!=NULL && a->moving && start!=0 && tick_next()!=YONDER_NEVER,"frames motion: the page and a frame each tick");
-        if (stopped) g.laid_ms=MOTION_COST_MS+100;
         motion_rate_pin();
+        if (stopped) least_layout_set(&g.page,MOTION_COST_MS+100);
         cost_tree=g.page.tree; cost_us=FRAMES_MOTION_SLOW_TICK; tick_refuse_tree=g.page.tree;
         /* The ticks' stop is recorded as a failure, and a new count on the
          * badge lays the host's bars out again in a window of no size,
@@ -1112,7 +1112,6 @@ static size_t frames_motion_unrecorded(void) {
                       : "frames motion: the page's tick laid out instead costs the page its tick, and a frame nothing");
         if (!cheap) printf("  frame %lu us\n",(unsigned long)a->motion.tick.us);
         motion_rate_unpin();
-        g.laid_ms=laid_ms;
         frames_load_drop();
     }
     for (int stopped=0;stopped<2;stopped++) {
@@ -1128,7 +1127,7 @@ static size_t frames_motion_unrecorded(void) {
         check(first!=NULL && second!=NULL && start!=0 && tick_next()!=YONDER_NEVER,
               "frames motion: the page and two frames each tick");
         motion_rate_pin();
-        if (stopped) second->laid_ticks=(uint64_t)FRAMES_MOTION_SLOW_TICK*COST_TICKS_PER_US;
+        if (stopped) least_layout_set(second,MOTION_COST_MS+100);
         cost_tree=second->tree; cost_us=FRAMES_MOTION_SLOW_TICK; tick_refuse_tree=second->tree;
         frames_motion_one(start+500,1000);
         tick_refuse_tree=NULL; cost_tree=NULL;
@@ -1148,9 +1147,10 @@ static size_t frames_motion_unrecorded(void) {
 }
 
 /* JUDGED BY ITS OWN LAYOUT (cold read B): before its first frame of the
- * layouts' half, a frame is held to its own last layout, so a slow page
+ * layouts' half, a frame is held to its own quickest layout, so a slow page
  * on screen stops none of a cheap frame's animations, and a frame whose
- * own first layout was slow moves none until something changes. */
+ * own first layout was slow moves none until one of its layouts is quick
+ * (let_go_case, test_yonder_stopped.inc). */
 static size_t frames_motion_own_last(void) {
     const char *html_type="Content-Type: text/html\r\n";
     size_t before=live;
@@ -1158,15 +1158,14 @@ static size_t frames_motion_own_last(void) {
     frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
     frames_motion_settle();
     Page *a=frames_of(&g.page,"a");
-    uint64_t start=frames_motion_start(a), owed=s_frames_motion_owed, laid_ms=g.laid_ms;
-    g.laid_ms=MOTION_COST_MS+100;
+    uint64_t start=frames_motion_start(a), owed=s_frames_motion_owed;
+    least_layout_set(&g.page,MOTION_COST_MS+100);
     bool due=motion_next_of(a)!=YONDER_NEVER;
     frames_motion_one(start+500,0);
     const char *record=frames_motion_record();
     check(a!=NULL && start!=0 && due && s_frames_motion_owed==owed+1 && a->motion.layout.had &&
           strstr(record,"animations in frame")==NULL,
           "frames motion: a slow page on screen stops none of a cheap frame's animations, nor is it said of the frame");
-    g.laid_ms=laid_ms;
     frames_load_drop();
     /* A frame whose own first layout was slow. */
     motion_rate_pin();
@@ -1177,7 +1176,7 @@ static size_t frames_motion_own_last(void) {
     cost_frames=false;
     a=frames_of(&g.page,"a");
     record=frames_motion_record();
-    check(a!=NULL && a->moving && !a->motion.layout.had && counter_us(a->laid_ticks)>FRAMES_MOTION_OVER &&
+    check(a!=NULL && a->moving && !a->motion.layout.had && counter_us(a->least_ticks)>FRAMES_MOTION_OVER &&
           motion_next_of(a)==YONDER_NEVER && frames_motion_next()==YONDER_NEVER &&
           strstr(record,"animations in frame https://fixture.test/go.html: paused: the layout took")!=NULL,
           "frames motion: a frame whose own first layout was slow is held before its first frame, and it is said");

@@ -280,6 +280,15 @@ mutants = [
      '    way_metadata_t m = h->metadata;\n    opt->order', JOB),
     ('job-fetch-accept', JOB_C,
      '        if (fields->accepts == 0 && preset != NULL)', '        if (false && preset != NULL)', JOB),
+    # Whose client hints go (WORKERS.md § Fetch)
+    ('hints-from-a-worker', ORIGIN_C, '!m->from_worker && ', '', WAYO),
+    ('hints-by-the-destination', ORIGIN_C, '!m->from_worker && ', 'm->dest != WAY_DEST_EMPTY && ', WAYO),
+    ('hints-with-a-workers-script', ORIGIN_C, ' && m->dest != WAY_DEST_WORKER;', ';', WAYO),
+    ('hints-with-a-preflight', ORIGIN_C,
+     'trustworthy && !m->preflight && ', 'trustworthy && ', WAYO),
+    ('hints-the-job-forgets-the-worker', JOB_C, '    h.metadata.from_worker = job->worker != 0;\n', '', JOB),
+    ('hints-every-job-is-a-workers', JOB_C,
+     'h.metadata.from_worker = job->worker != 0;', 'h.metadata.from_worker = true;', JOB),
     # The table
     ('table-chrome-webp', AGENT_C,
      '[WAY_DEST_IMAGE] = "image/*,*/*;q=0.8"', '[WAY_DEST_IMAGE] = "image/webp,image/*,*/*;q=0.8"', YONDER),

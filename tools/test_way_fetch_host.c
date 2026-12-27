@@ -1412,6 +1412,24 @@ static void pieces_make_the_same_page(void)
 
 static const way_identity_t kWho = {.hints = "sec-ch-ua: \"Fixture\";v=\"1\"\r\n", .language = "en-US,en;q=0.9"};
 
+// A whole body through hooks that describe the script at `url`, asked for
+// by a page's script element or by a worker's importScripts.
+static bool whole_script(const char *url, bool from_worker, way_whole_t *out)
+{
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    hooks.identity = &kWho;
+    way_origin_t o;
+    way_origin_of("http://127.0.0.1/w.js", 0, &o);
+    way_metadata_request(&hooks.metadata, &o, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+    hooks.metadata.from_worker = from_worker;
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    return way_fetch_whole(&hooks, url, &opt, 1 << 20, out);
+}
+
 // A whole body through hooks that describe a picture asked for by the page
 // at `page`.
 static bool whole_picture(const char *page, const char *url, way_whole_t *out)
@@ -1542,6 +1560,34 @@ static void who_is_asking(void)
            s_last_request[1]);
     expect("who: asked again, same-origin again", has(s_last_request[0], "Sec-Fetch-Site: same-origin\r\n"),
            s_last_request[0]);
+
+    // A worker's import sends no client hints on the hop a redirect takes
+    // to another host, nor when it is asked again after that host's 304;
+    // the same script asked for by a page sends them on both. Each address
+    // is a loopback one, so trustworthy: what leaves them off is who asks.
+    for (int worker = 0; worker < 2; worker++) {
+        fresh();
+        script("127.0.0.1", kOld);
+        script("127.0.0.1",
+               "HTTP/1.1 301 Moved Permanently\r\nLocation: http://127.0.0.2/y\r\nContent-Length: 0\r\n\r\n");
+        script("127.0.0.2", "HTTP/1.1 304 Not Modified\r\n\r\n");
+        script("127.0.0.1", "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nTHEM");
+        expect("who: a script", whole_script("http://127.0.0.1/x.js", worker != 0, &w), NULL);
+        free(w.bytes);
+        expect(worker ? "who: a worker's import has no hints" : "who: a page's script has the hints",
+               has(s_last_request[0], "Sec-Fetch-Dest: script\r\n") && has(s_last_request[0], "sec-ch-ua") == !worker,
+               s_last_request[0]);
+        expect("who: the script asked again", whole_script("http://127.0.0.1/x.js", worker != 0, &w) &&
+               body_is(&w, "THEM"), NULL);
+        free(w.bytes);
+        expect(worker ? "who: a worker's import has none on the hop that leaves"
+                      : "who: a page's script has them on the hop that leaves",
+               has(s_last_request[1], "Sec-Fetch-Site: cross-site\r\n") && has(s_last_request[1], "sec-ch-ua") == !worker,
+               s_last_request[1]);
+        expect(worker ? "who: nor asked again after the 304" : "who: and asked again after the 304",
+               has(s_last_request[0], "Sec-Fetch-Site: same-origin\r\n") &&
+                   has(s_last_request[0], "sec-ch-ua") == !worker, s_last_request[0]);
+    }
 }
 
 // ── How it asks: the preset's Accept, order and Connection line ─────────

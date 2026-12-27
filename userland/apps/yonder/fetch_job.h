@@ -53,7 +53,8 @@ typedef struct {
     uint32_t token;                 // which of that page's requests
     // A dedicated worker's request (worker.h): the worker's token, 0 for
     // the page's own, and which of its requests. Its answer goes to the
-    // window's workers.
+    // window's workers, and its request says a worker asks, which leaves
+    // the client hints off it (way_metadata_t.from_worker).
     uint64_t worker;
     uint64_t relay;
     const char *agent;              // the browser's, read-only for the run
