@@ -22078,6 +22078,9 @@ static void form_refusal_say(Page *p, const os64_page_form_ask_t *ask)
         os64_ui_set_focus(&g.ui, failed->w);
 }
 
+static void frame_followed(Page *c, os64_page_request_t *request, admit_t door, bool link, os64_dom_blob_t *blob,
+                           bool by_person);
+
 // A FORM OF DOCUMENT `p` AS IT WAS SENT (`ask`, freed here), the root's or a
 // frame's, by a person or by the page's script (`by`): read whole at its
 // submission, so nothing the page does to it since changes what goes. The
@@ -22090,8 +22093,6 @@ static void form_refusal_say(Page *p, const os64_page_form_ask_t *ask)
 // window's start can carry (§ 9). What libpage refused is said in the
 // document it is of (form_refusal_say), the focus on an invalid control's
 // widget in a frame as at the root.
-static void frame_followed(Page *c, os64_page_request_t *request, admit_t door, bool link, os64_dom_blob_t *blob,
-                           bool by_person);
 static void form_sent(Page *p, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
 {
     if (ask == NULL) {
@@ -33667,12 +33668,12 @@ static void implicit_run(Page *p, const Input *in)
 // the default actions a frame has: a mousedown nobody cancelled takes the
 // focus for the frame's document (view_press_frames), and a click on a link
 // or a form's sender follows it (frame_click_default). Its controls'
-// widgets' inputs are the root's in the
-// frame's document and model: a cancelled tick put back, a reset button's
-// form reset, the events their edits, choices and focus send, and a
-// submission validated and heard as the root's is (submission_run). After each dispatch the
-// frame is asked whether it still stands for the input
-// (frame_input_still), and its control is found again by node.
+// widgets' inputs are the root's in the frame's document and model: a
+// cancelled tick put back, a reset button's form reset, the events their
+// edits, choices and focus send, and a submission validated and heard as
+// the root's is (submission_run). After each dispatch the frame is asked
+// whether it still stands for the input (frame_input_still), and its
+// control is found again by node.
 static void frame_input_run(const Input *in)
 {
     static const char *const names[] = {"mousedown", "mouseup", "", "mouseover", "mouseout", "mousemove"};

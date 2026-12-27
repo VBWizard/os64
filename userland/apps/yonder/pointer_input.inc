@@ -118,16 +118,16 @@ static const FormWidget *frame_widget_pressed(Page *c, const os64_html_node_t *n
 
 // A frame's defaults, for a sample its own pointer state dispatched: a
 // click's activation, a link's and a form's sender's among them, is
-// libdom's, and what it leaves is frame_click_default's. An uncancelled primary press on a control of the frame's, or
-// inside one, whose widget is showing (frame_widget_pressed) is replayed
-// into libui as the root's is (pointer_default), which gives the widget
-// the focus, the caret and its pressed state, the widget's own callbacks
-// suppressed; and while that widget holds the press, the frame's moves and
-// its release are replayed too. Any other uncancelled primary press, off
-// the bars (press_on_bar), gives the view the focus and the frame's
-// document the focused one (focus_follow moves it after the task). A
-// listener may have marked the frame going or navigated it during the
-// sample: nothing is done for a
+// libdom's, and what it leaves is frame_click_default's. An uncancelled
+// primary press on a control of the frame's, or inside one, whose widget is
+// showing (frame_widget_pressed) is replayed into libui as the root's is
+// (pointer_default), which gives the widget the focus, the caret and its
+// pressed state, the widget's own callbacks suppressed; and while that
+// widget holds the press, the frame's moves and its release are replayed
+// too. Any other uncancelled primary press, off the bars (press_on_bar),
+// gives the view the focus and the frame's document the focused one
+// (focus_follow moves it after the task). A listener may have marked the
+// frame going or navigated it during the sample: nothing is done for a
 // frame that no longer stands for the sample (frame_input_still), asked
 // only where something would be done.
 static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *node,

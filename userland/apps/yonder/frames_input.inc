@@ -636,10 +636,10 @@ static void frames_touch(Page *c)
 // (form_send) from the frame's own document. `bound`: the frame's binding
 // has run the click's activation first, which followed the link or sent the
 // form itself (script_follow), so what is left is a button in no form,
-// which the binding has nothing to report of: whether
-// that is said is the door's to decide (form_refusal_say). The frame's model is brought up to its document
-// first (frame_model): this may run inside the click's own task, whose
-// listeners may have changed the document.
+// which the binding has nothing to report of: whether that is said is the
+// door's to decide (form_refusal_say). The frame's model is brought up to
+// its document first (frame_model): this may run inside the click's own
+// task, whose listeners may have changed the document.
 static void frame_click_default(Page *c, const os64_html_node_t *node, bool bound)
 {
     if (node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
