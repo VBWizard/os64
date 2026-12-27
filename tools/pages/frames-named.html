@@ -2,8 +2,8 @@
 <meta charset="utf-8">
 <title>Links and forms, and where they go</title>
 <!--
-  A frame's own links and forms (IFRAME.md § As built, F.10.3), judged by
-  eye. The frames are frames-named-kid.html; the second is sandboxed so
+  A frame's own links and forms, and the page's aimed at a frame by its name
+  (IFRAME.md § As built, F.10.3), judged by eye. The frames are frames-named-kid.html; the second is sandboxed so
   that it may not move this page. Served, because a form's answer needs a
   server (tools/pages_serve.py's ?echo=1 shows the body it was sent).
 -->
@@ -36,17 +36,48 @@ pink, says <i>Asked by POST</i>, and shows <i>word=</i> and your word. Press
 <iframe id="a" src="frames-named-kid.html"></iframe>
 <ol start="4">
 <li>In the box below, which is not allowed to move this page, press
-<b>Move the whole page</b>. <b>Nothing should happen.</b></li>
+<b>Move the whole page</b>. <b>Nothing should happen</b> to the page or its
+boxes. The row at the bottom of the window will say <b>FAILED 1</b>: that is
+the browser recording that it refused, and it is right.</li>
 </ol>
 <iframe id="b" class="small" sandbox="allow-forms" src="frames-named-kid.html"></iframe>
+
+<h2>2. This page's own links and forms go into a box it names</h2>
 <ol start="5">
+<li>Press this link: <a href="frames-named-green.html" target="results">Turn the box
+below green</a>. The box under these steps turns green, and this page stays.</li>
+<li>Type a word here and press Look:
+<form action="frames-named-yellow.html" target="results" style="display:inline"><input name="word" autocomplete="off" size="12">
+<button>Look</button></form>. The same box turns yellow and shows your word.</li>
+<li>Press <button type="button" onclick="make()">Make another box</button>. A
+second box appears under the first and turns green by itself. (This one step
+needs scripts on.)</li>
+</ol>
+<iframe id="c" class="small" name="results" src="frames-named-kid.html"></iframe>
+<div id="made"></div>
+
+<h2>3. A box moves the whole page</h2>
+<ol start="8">
 <li>Last: in the <b>first</b> box, press <b>Move the whole page</b>. This
 whole page should go, and a green page should fill the window. Then press the
 browser's <b>Back</b>: this page should return.</li>
 </ol>
-<p>It is <b>wrong</b> if a press does nothing in steps 1 to 3 or 5, or if this
-page disappears before step 5.</p>
+<p>It is <b>wrong</b> if a press does nothing in any step but step 4, if
+a box other than the one a step names changes, or if this page disappears
+before step 8.</p>
 </main>
 <script>
 if (location.protocol === 'file:') document.getElementById('file').style.display = 'block';
+// The box is put in and its link followed in one go, so its name is looked
+// up before the box has been given anything to show.
+function make() {
+  if (document.getElementById('d')) return;
+  var box = document.createElement('iframe'), link = document.createElement('a');
+  box.id = 'd'; box.name = 'another'; box.className = 'small';
+  document.getElementById('made').appendChild(box);
+  link.href = 'frames-named-green.html'; link.target = 'another';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
 </script>

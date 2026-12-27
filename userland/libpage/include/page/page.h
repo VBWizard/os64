@@ -445,7 +445,7 @@ char *os64_page_resolve_in_alloc(const os64_html_document_t *doc, const char *do
 typedef struct {
     os64_page_ref_t href;    // the reference as a model's row resolves it, a refusal included
     bool same_document;      // it named this document then (os64_page_link_t's)
-    const char *target;      // its own `target`, else the first `<base target>`; NULL for neither
+    const char *target;      // what it is aimed at (os64_page_target); NULL for nothing
     const char *rel;         // NULL without one
     const char *download;    // the attribute's value, "" when it is bare; NULL without one
 } os64_page_link_ask_t;
@@ -469,9 +469,16 @@ int32_t os64_page_nlinks(const os64_page_t *page);
 const os64_page_link_t *os64_page_link(const os64_page_t *page, int32_t i);
 int32_t os64_page_link_for(const os64_page_t *page, const os64_html_node_t *node);
 // The first `<base target>`'s value as the model was built, "" when it is
-// empty, NULL when no `base` has a target: what a link or a form with no
-// target of its own is aimed at.
+// empty, NULL when no `base` has a target (os64_page_target's `base`).
 const char *os64_page_base_target(const os64_page_t *page);
+// WHAT AN ELEMENT IS AIMED AT (HTML's "get an element's target"): `own`,
+// its own target (a submitter's `formtarget` before its form's), else
+// `base`, the document's `<base target>`; NULL for neither. An empty `own`
+// takes `base` when there is one, as Chrome 159 has it, where HTML's words
+// let the empty one stand (DIVERGENCES.md). A target holding a tab or a line
+// break and a `<`, an unclosed attribute's, is "_blank". The answer is one of
+// the two texts, or that literal.
+const char *os64_page_target(const char *own, const char *base);
 
 int32_t os64_page_nforms(const os64_page_t *page);
 const os64_page_form_t *os64_page_form(const os64_page_t *page, int32_t i);
@@ -959,7 +966,7 @@ void os64_page_request_free(os64_page_request_t *request);
 typedef struct {
     os64_page_verdict_t verdict;     // NAVIGATE, NOTHING or REFUSED
     os64_page_request_t request;
-    const char *target;              // the submitter's `formtarget`, else the form's, else the first `<base target>`
+    const char *target;              // what it is aimed at (os64_page_target)
     const char *rel;                 // the form's; NULL without one, as `target` is
     const os64_html_node_t *invalid; // NULL when none failed
 } os64_page_form_ask_t;

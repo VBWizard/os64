@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to yonder's doors and question words
-(userland/apps/yonder/admit.c: which target an element is aimed at, what
-`_blank` and `rel` make of it, and the question bar's words with their
+(userland/apps/yonder/admit.c: the door a target names, what `rel` makes
+of it, and the question bar's words with their
 hosts held to a budget), against tools/test_yonder_admit_host.sh: a mutant
 is CAUGHT when the suite fails, MISSED when it passes, which means a test
 is missing and gets written. A build failure is neither. A mutant that
@@ -41,30 +41,22 @@ mutants = [
      '        return p > start && same_nocase(start, (size_t)(p - start), keyword);\n    }'),
 
     # The target.
-    ('target-wins-over-formtarget', ADMIT,
-     'const char *t = formtarget != NULL ? formtarget : target != NULL ? target : base_target;',
-     'const char *t = target != NULL ? target : formtarget != NULL ? formtarget : base_target;'),
-    ('an-empty-target-gives-way-to-base', ADMIT,
-     'const char *t = formtarget != NULL ? formtarget : target != NULL ? target : base_target;',
-     'const char *t = formtarget != NULL ? formtarget : target != NULL && target[0] ? target : base_target;'),
-    ('the-base-target-is-not-read', ADMIT,
-     'const char *t = formtarget != NULL ? formtarget : target != NULL ? target : base_target;',
-     'const char *t = formtarget != NULL ? formtarget : target != NULL ? target : base_target == NULL ? NULL : NULL;'),
     ('noreferrer-is-not-read', ADMIT,
-     'admit_t a = {ADMIT_IN_PLACE, rel_has(rel, "noreferrer")};',
-     'admit_t a = {ADMIT_IN_PLACE, false};'),
+     'admit_t a = {ADMIT_IN_PLACE, rel_has(rel, "noreferrer"), NULL};',
+     'admit_t a = {ADMIT_IN_PLACE, false, NULL};'),
     ('an-empty-target-is-a-name', ADMIT,
-     'if (n == 0 || same_nocase(t, n, "_self")',
-     'if (same_nocase(t, n, "_self")'),
+     'if (n == 0 || same_nocase(target, n, "_self")',
+     'if (same_nocase(target, n, "_self")'),
     ('top-is-a-name', ADMIT,
-     '    if (same_nocase(t, n, "_parent") || same_nocase(t, n, "_top")) {',
-     '    if (same_nocase(t, n, "_parent")) {'),
+     '    if (same_nocase(target, n, "_parent") || same_nocase(target, n, "_top")) {',
+     '    if (same_nocase(target, n, "_parent")) {'),
     ('top-is-the-parent', ADMIT,
-     'a.door = same_nocase(t, n, "_top") ? ADMIT_TOP : ADMIT_PARENT;',
+     'a.door = same_nocase(target, n, "_top") ? ADMIT_TOP : ADMIT_PARENT;',
      'a.door = ADMIT_PARENT;'),
     ('a-name-is-blank', ADMIT,
-     '        a.door = ADMIT_NAMED;\n        return a;',
-     '        a.door = ADMIT_BLANK_UNLINKED;\n        return a;'),
+     '        a.door = ADMIT_NAMED;\n',
+     '        a.door = ADMIT_BLANK_UNLINKED;\n'),
+    ('a-name-is-not-handed-on', ADMIT, '        a.name = target;\n', ''),
     ('opener-is-not-read', ADMIT,
      'bool linked = rel_has(rel, "opener") && !rel_has(rel, "noopener") && !a.noreferrer;',
      'bool linked = false;'),
