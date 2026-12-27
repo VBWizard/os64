@@ -143,7 +143,7 @@ static void dom_worker_cases(void)
     modern_names_free(bare, bare_count);
 
     dom_script(&f, WORKER_ASSERT
-        "assert(typeof document==='undefined'&&typeof window==='undefined'&&typeof Node==='undefined'&&"
+        "assert(typeof document==='undefined'&&typeof window==='undefined'&&typeof Node==='undefined'&&typeof Image==='undefined'&&"
         "typeof alert==='undefined'&&typeof localStorage==='undefined'&&typeof Window==='undefined','no document');"
         "assert(typeof UIEvent==='undefined'&&typeof InputDeviceCapabilities==='undefined','no UI events');"
         /* Chrome 159 exposes the interface to a worker and gives its

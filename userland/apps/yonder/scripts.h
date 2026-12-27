@@ -594,9 +594,9 @@ uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
 // its own (yonder_scripts_web_animations_next). UINT64_MAX for none, and
 // both for a frame not served.
 uint64_t yonder_frame_rendering_next(const yonder_frame_t *frame, uint64_t *step);
-// A ready script, sheet event or media task makes a served frame runnable
-// now. Otherwise return the earlier timer or message, UINT64_MAX if idle
-// or the frame is no longer served.
+// A ready script, picture or sheet event or media task makes a served frame
+// runnable now. Otherwise return the earlier timer or message, UINT64_MAX if
+// idle or the frame is no longer served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
 const char *yonder_frame_message_kind(const yonder_frame_t *frame);
@@ -619,6 +619,9 @@ bool yonder_frame_worker_item(yonder_frame_t *frame, yonder_worker_item_t *item,
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
+// The `load` or `error` of one picture in the frame's document, and the
+// decode() promises it settles, as yonder_scripts_image_fire runs a root's.
+bool yonder_frame_image_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_media_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The sheets' `load` and `error` owed the frame's elements, as
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,

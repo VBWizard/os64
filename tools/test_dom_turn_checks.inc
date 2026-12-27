@@ -127,13 +127,16 @@ static void dom_turn_check_cases(void)
     check(!turn_poll(&f, true, &node, &visited) && visited > 0,
           "turn checks: an adoption makes the next check walk");
     /* So does an insertion that moves an image from one document to
-     * another, in either direction, and so does replaceChildren. */
+     * another, in either direction, and so does replaceChildren. One
+     * whose picture is here is told so again in the document it came to:
+     * adopting an img updates its image data (HTML § 4.8.4.3). */
     while (turn_poll(&f, true, &node, &visited)) {}
     check(!turn_poll(&f, true, &node, &visited) && visited == 0, "turn checks: quiet before an insertion");
     dom_script(&f, "document.body.appendChild(e);", "turn checks: an image inserted from another document");
-    check(!turn_poll(&f, true, &node, &visited) && visited > 0,
-          "turn checks: an insertion from another document makes the next check walk");
-    check(!turn_poll(&f, true, &node, &visited) && visited == 0, "turn checks: and quiet after");
+    check(turn_poll(&f, true, &node, &visited) && !strcmp(turn_id(node), "e") && visited > 0,
+          "turn checks: an insertion from another document makes the next check walk, and tells the image");
+    check(!turn_poll(&f, true, &node, &visited) && visited > 0 && !turn_poll(&f, true, &node, &visited) &&
+          visited == 0, "turn checks: once, and quiet after");
     dom_script(&f, "other.body.appendChild(e);", "turn checks: an image inserted into another document");
     check(!turn_poll(&f, true, &node, &visited) && visited > 0,
           "turn checks: an insertion into another document makes the next check walk");
@@ -154,8 +157,8 @@ static void dom_turn_check_cases(void)
     while (turn_poll(&f, true, &node, &visited)) {}
     check(!turn_poll(&f, true, &node, &visited) && visited == 0, "turn checks: quiet before a replaceChild");
     dom_script(&f, "box.replaceChild(e,box.firstChild);", "turn checks: an image carried in by replaceChild");
-    check(!turn_poll(&f, true, &node, &visited) && visited > 0,
-          "turn checks: replaceChild from another document makes the next check walk");
+    check(turn_poll(&f, true, &node, &visited) && !strcmp(turn_id(node), "e") && visited > 0,
+          "turn checks: replaceChild from another document makes the next check walk, and tells the image");
     /* A picture's source that changes what it offers chooses again for each
      * wrapped img after it, so the next check walks. */
     dom_script(&f, "var pic=document.createElement('picture');var src=document.createElement('source');"

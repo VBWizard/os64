@@ -2923,7 +2923,7 @@ uint64_t yonder_frame_task_next(const yonder_frame_t *f)
     if (!yonder_frame_serves(f))
         return UINT64_MAX;
     if (yonder_scripts_pending(f->own) || f->own->owed_next < f->own->owed_count ||
-        yonder_scripts_media_pending(f->own))
+        yonder_scripts_images_pending(f->own) || yonder_scripts_media_pending(f->own))
         return 0;
     uint64_t timer = os64_dom_timer_next(f->binding), message = os64_dom_message_next(f->binding);
     return timer < message ? timer : message;
@@ -3007,6 +3007,11 @@ bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame
 bool yonder_frame_web_animations_update(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_web_animations_update(f->own, now, frame_us, out);
+}
+
+bool yonder_frame_image_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_image_fire(f->own, out);
 }
 
 bool yonder_frame_media_fire(yonder_frame_t *f, os64_js_outcome_t *out)
@@ -3420,7 +3425,7 @@ static void module_kept(void *opaque, uint32_t token, const char *url, const cha
 // its root's (Scripts.modules_page). A frame's map keeps no module source
 // on the record: its tokens are its own map's indices and would name the
 // root's modules there, and a replay loads no frame (DEBTS.md, a frame's
-// sheets and pictures on no record). NULL with no realm or no memory, or
+// sheets on no record). NULL with no realm or no memory, or
 // when the realm refuses its loader (member_bound says when).
 static yonder_modules_t *module_map_new(yonder_scripts_t *s)
 {
