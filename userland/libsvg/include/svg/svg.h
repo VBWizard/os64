@@ -11,6 +11,7 @@ typedef struct svg_geometry svg_geometry_t;
 typedef struct svg_scene svg_scene_t;
 typedef struct svg_raster_key svg_raster_key_t;
 typedef struct svg_raster_cache svg_raster_cache_t;
+typedef struct svg_measure svg_measure_t;
 typedef enum {
     SVG_OK,
     SVG_MALFORMED,
@@ -43,14 +44,16 @@ typedef struct {
 typedef struct {
     size_t live_bytes, peak_bytes, paths, geometries, scenes;
     uint64_t last_work;
-    size_t raster_keys, raster_caches;
+    size_t raster_keys, raster_caches, measures;
 } svg_stats_t;
 typedef enum { SVG_MOVE, SVG_LINE, SVG_QUADRATIC, SVG_CUBIC, SVG_CLOSE, SVG_ARC } svg_verb_t;
 typedef struct {
     svg_verb_t verb;
     os64_geometry_point_t p[3]; /* Same point order as the geometry backend. */
     /* ARC uses p[0] as endpoint; radii are nonnegative, rotation in degrees.
-     * Endpoint arcs remain exact parameters until transform-specific lowering. */
+     * Endpoint arcs remain exact parameters until transform-specific lowering.
+     * In a path made from a basic shape p[1] is the corner of the quarter's
+     * box; elsewhere it is unused. */
     double rx, ry, rotation;
     bool large, sweep;
 } svg_command_t;
@@ -83,6 +86,10 @@ typedef struct {
      * Initialize unused fields to zero. */
     double x, y, width, height, rx, ry, x2, y2;
     svg_string_t points; /* Borrowed coordinate pairs for polyline/polygon. */
+    /* A rect or ellipse with exactly one zero extent paints nothing, so its
+     * path is empty; its outline can still be measured and stroked. Set, this
+     * keeps that outline. */
+    bool flat;
 } svg_shape_t;
 #define SVG_GRADIENT_STOPS_MAX DRAW2D_GRADIENT_STOPS_MAX
 #define SVG_SPREAD_PAD DRAW2D_SPREAD_PAD
@@ -348,6 +355,10 @@ svg_status_t svg_path_parse(svg_context_t *, svg_string_t, svg_path_t **, svg_pa
  * lists retain complete coordinate pairs with the same prefix ownership as d. */
 svg_status_t svg_path_from_shape(svg_context_t *, const svg_shape_t *, svg_path_t **,
                                  svg_parse_result_t *);
+/* An attribute that is one number (pathLength): the path scanner's number with
+ * white space around it, as the float it is stored as. Zero and false for any
+ * other text, a unit or a value past a float among them. */
+bool svg_number_attribute(svg_string_t, double *out);
 const svg_command_t *svg_path_commands(const svg_path_t *, size_t *count);
 svg_status_t svg_path_release(svg_context_t *, svg_path_t *);
 /* Analytic geometric extrema in the supplied coordinate space, evaluated in
@@ -363,6 +374,46 @@ svg_status_t svg_path_bounds(svg_context_t *, const svg_path_t *, const os64_geo
  * queries are outside. Paint, transforms and clipping belong to the caller. */
 svg_status_t svg_path_contains(svg_context_t *, const svg_path_t *,
     os64_geometry_point_t, bool even_odd, bool *out);
+/* The path's length in user units, and what finds a point along it (measure.c
+ * has the rule for each kind of curve, and why a circle measures short of its
+ * circumference). It copies what it needs: the path may be released. Moves
+ * add nothing and a CLOSE adds its segment. A path too long for a double
+ * measures infinity. */
+svg_status_t svg_measure_create(svg_context_t *, const svg_path_t *, svg_measure_t **);
+double svg_measure_length(const svg_measure_t *);
+/* The point a distance along: the first MOVE at zero or less, the last drawn
+ * point past the end (the first MOVE when nothing is drawn). Where one subpath
+ * ends and another begins the answer is the end. A path without a command has
+ * no point: empty is set. */
+svg_status_t svg_measure_point(svg_context_t *, const svg_measure_t *, double along, bool *empty,
+                               os64_geometry_point_t *out);
+svg_status_t svg_measure_release(svg_context_t *, svg_measure_t *);
+/* The outline the painter would fill for a path's stroke, contours in the
+ * space map leads to. Width, dashes and offset are in that space too: a
+ * non-scaling stroke is the path's map to the space it does not scale from.
+ * The path is first brought to a size of the engine's own grid, so the
+ * answer does not depend on how large it is drawn. Nothing drawn (no command,
+ * width zero, moves alone) is an outline without commands. LIMIT and
+ * UNSUPPORTED are the painter's own refusals, and a geometry table without
+ * outline_commands is UNSUPPORTED.
+ * path_length, above zero, is how long the page says the path is: dashes and
+ * offset are multiplied by the path's own length in user units, before map,
+ * over it. That length is the one the dashes are cut along, not
+ * svg_measure_length's, which is short on a circle: a whole number of periods
+ * ends where the path does. */
+typedef struct {
+    const os64_geometry_backend_t *geometry;
+    os64_geometry_map_t map;
+    os64_geometry_stroke_t stroke;
+    svg_dash_t dash;
+    double path_length;
+    uint64_t max_geometry_work;
+} svg_stroke_options_t;
+svg_status_t svg_stroke_outline(svg_context_t *, const svg_path_t *, const svg_stroke_options_t *,
+                                svg_geometry_t **);
+/* svg_path_contains's test over geometry commands, by the nonzero rule. */
+svg_status_t svg_geometry_contains(svg_context_t *, const svg_geometry_t *, os64_geometry_point_t,
+                                   bool *out);
 /* Lower arcs to cubic Hermite pieces using a per-axis device-space positional
  * error budget. This is separate from backend quantization, stroke-boundary
  * error and raster coverage. Lowering retains user-space coordinates and adds

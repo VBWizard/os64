@@ -24097,6 +24097,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_svg_measure.inc"
+#include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
 #include "test_yonder_frames_javascript.inc"
 int main(void)
@@ -24271,8 +24272,7 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_SVG_ONLY")) {
-        /* The SVG queries alone (isPointInFill, getBBox); with
-         * YONDER_FRAMES=on, a frame's too. */
+        /* The SVG queries alone; with YONDER_FRAMES=on, a frame's too. */
         svg_fill_hit_cases();
         svg_measure_cases();
         svg_measure_refusal_cases();
@@ -24281,6 +24281,7 @@ int main(void)
         svg_measure_stream_cases();
         svg_ctm_cases();
         svg_out_cases();
+        svg_outline_cases();
         frames_svg_measure_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"SVG: released text context");
@@ -24659,6 +24660,7 @@ int main(void)
     svg_measure_stream_cases();
     svg_ctm_cases();
     svg_out_cases();
+    svg_outline_cases();
     geometry_pseudo_cases();
     geometry_body_cases();
     geometry_shadow_cases();

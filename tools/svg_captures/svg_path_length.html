@@ -1,0 +1,49 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: pathLength's object and the refusals' words</title>
+<!-- Builder F37, SVG 3c: what chrome_slice3 and chrome_states did not ask. Served by svgt_cap.sh. -->
+<body><svg id=root width=400 height=300 viewBox="0 0 200 150"><path id=p d="M0 0 L30 40" pathLength="100"/><path id=e d=""/><path id="n"/>
+<path id=m d="M5 5"/><rect id=r width=30 height=40 /><path id=ds d="M0 0 h100" stroke-width=10 stroke-dasharray="10 10" pathLength="50"/>
+<path id=pw d="M0 0 h100" stroke-width="10%"/><path id=bad d="M0 0 h100" stroke-width=10 stroke-miterlimit="0.5"/><path id=css style="d:path('M0 0 h77')" d="M0 0 h5"/>
+<circle id=c r=10 pathLength="7"/><g id=g></g></svg><script>
+var who=new URLSearchParams(location.search).get('c')||'x', out=[], NS='http://www.w3.org/2000/svg';
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+function el(i){return document.getElementById(i)}
+function t(n,f){var v;try{v=String(f())}catch(x){v='THROW '+(x instanceof DOMException?'DOMException ':'')+x.name+': '+x.message}out.push(n+'|'+v)}
+function pt(q){return q.x+','+q.y}
+function run(){
+ var p=el('p'),A=p.pathLength,D=document.createElementNS(NS,'path'),R=document.createElementNS(NS,'rect');D.setAttribute('d','M0 0 h12');
+ t('plen.same',function(){return p.pathLength===p.pathLength});
+ t('plen.same.base',function(){return p.pathLength.baseVal});
+ t('plen.own',function(){return Object.getOwnPropertyNames(SVGGeometryElement.prototype).join()});
+ t('plen.anim.own',function(){return Object.getOwnPropertyNames(SVGAnimatedNumber.prototype).join()});
+ t('plen.anim.set',function(){'use strict';A.animVal=9;return A.animVal+' '+p.getAttribute('pathLength')});
+ t('plen.desc',function(){var d=Object.getOwnPropertyDescriptor(SVGGeometryElement.prototype,'pathLength');return typeof d.get+' '+typeof d.set+' '+d.enumerable});
+ ['0.1','-5','1e3','abc','','NaN','5px','1e40','7 8'].forEach(function(v){t('plen.attr '+v,function(){p.setAttribute('pathLength',v);return A.baseVal+' '+A.animVal})});
+ [0.1,-3,NaN,Infinity,1e40,'8','x',1e21,1e-7,123456.789].forEach(function(v){t('plen.write '+v,function(){A.baseVal=v;return A.baseVal+' ['+p.getAttribute('pathLength')+']'})});
+ t('plen.removed',function(){p.removeAttribute('pathLength');return A.baseVal+' '+p.hasAttribute('pathLength')});
+ t('plen.brand',function(){return Object.getOwnPropertyDescriptor(SVGGeometryElement.prototype,'pathLength').get.call(el('g'))});
+ t('plen.brand2',function(){return Object.getOwnPropertyDescriptor(SVGAnimatedNumber.prototype,'baseVal').get.call({})});
+ t('plen.kept',function(){return el('c').pathLength.baseVal});
+ t('plen.expando',function(){p.pathLength.zz=4;return p.pathLength.zz});
+ t('len.brand',function(){return SVGGeometryElement.prototype.getTotalLength.call(el('g'))});
+ t('at.brand.order',function(){return SVGGeometryElement.prototype.getPointAtLength.call(el('g'))});
+ t('at.empty.words',function(){return el('e').getPointAtLength(0)});
+ t('at.nod.words',function(){return el('n').getPointAtLength(0)});
+ t('at.empty.nan',function(){return el('e').getPointAtLength(NaN)});
+ t('at.det.nan',function(){return R.getPointAtLength(NaN)});
+ t('at.det.path',function(){return pt(D.getPointAtLength(6))+' '+D.getTotalLength()});
+ t('at.huge',function(){return pt(p.getPointAtLength(1e300))});
+ t('at.big',function(){return pt(p.getPointAtLength(1e30))});
+ t('at.args',function(){return SVGGeometryElement.prototype.getPointAtLength.length+' '+SVGGeometryElement.prototype.isPointInStroke.length+' '+SVGGeometryElement.prototype.getTotalLength.length});
+ t('len.css.d',function(){return el('css').getTotalLength()});
+ t('stroke.nan',function(){return el('ds').isPointInStroke({x:NaN,y:0})+' '+el('ds').isPointInStroke({x:Infinity,y:0})});
+ t('stroke.brand',function(){return SVGGeometryElement.prototype.isPointInStroke.call(el('g'))});
+ t('stroke.plen',function(){return [5,15,25,35,45,55].map(function(x){return el('ds').isPointInStroke({x:x,y:0})}).join(' ')});
+ t('stroke.pct',function(){return [8,8.5,9,10,12.4,12.6].map(function(y){return el('pw').isPointInStroke({x:50,y:y})}).join(' ')});
+ t('stroke.miterlow',function(){return el('bad').isPointInStroke({x:50,y:1})});
+ t('stroke.detstyle',function(){D.setAttribute('stroke-width','10');return D.isPointInStroke({x:6,y:0})});
+ t('len.removed',function(){var q=el('m');q.remove();return q.getTotalLength()+' '+pt(q.getPointAtLength(3))});
+ out.push('END|'+out.length);
+ var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n');
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+</script>
