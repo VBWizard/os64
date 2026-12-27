@@ -86,7 +86,8 @@ int d_document_type(os64_dom_t *dom, const os64_html_node_t *node)
  *
  * A written script never runs: the parser marks each one started as it
  * makes it (D_BINDING_STARTED), so it runs neither now nor when it is
- * moved into the page, as in other browsers. Where Firefox and the
+ * moved into the page, as in other browsers. One in a template's contents
+ * is not marked, and runs once a script has moved it there. Where Firefox and the
  * standard differ, Firefox's order is followed: close() fires
  * readystatechange ("interactive"), DOMContentLoaded and readystatechange
  * ("complete") at the document before it returns, and no load; and an
@@ -965,7 +966,7 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
             (context = made(ctx, os64_html_create_element(doc, OS64_HTML_NS_HTML, "html", &status), &status)) != NULL &&
             (html = made(ctx, os64_html_parse_fragment_root(doc, context, text.data != NULL ? text.data : "",
                                                             text.length, false, &status), &status)) != NULL;
-        if (built && d_script_mark_tree(dom, html) < 0) { status = OS64_HTML_NO_MEMORY; built = false; }
+        if (built && d_script_mark_tree(dom, html, false) < 0) { status = OS64_HTML_NO_MEMORY; built = false; }
         if (built) status = os64_html_insert(doc, document, html, NULL);
         if (built && status == OS64_HTML_OK) result = document_new(dom, ctx, document, D_DOCUMENT_HTML);
         else result = document == NULL || JS_HasException(ctx) ? JS_EXCEPTION : d_html_error(ctx, status);
@@ -978,7 +979,8 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
  * document of `html`, parsed by the document parser libhtml makes for a
  * document of its own (os64_html_parser_for_document_declarative), not
  * DOMParser's fragment, so a doctype decides its mode. Scripting is off: a
- * script in it is born started and never runs, and noscript is markup.
+ * script in it outside a template's contents is born started and never
+ * runs, and noscript is markup.
  * With shadow trees on it allows declarative shadow roots, under a policy
  * that refuses no host (the document has no custom element registry), and
  * keeps allowing them for a later open() (THE WRITER). The options are
@@ -995,7 +997,7 @@ static JSValue parse_html_unsafe(JSContext *ctx, JSValueConst self, int argc, JS
     /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 6). */
     if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "Document parseHTMLUnsafe", &text))
         return JS_EXCEPTION;
-    if (d_html_options(ctx, "parseHTMLUnsafe", "Document", argc, argv) < 0) {
+    if (d_html_options(ctx, "parseHTMLUnsafe", "Document", argc, argv, NULL) < 0) {
         d_string_free(dom, &text);
         return JS_EXCEPTION;
     }

@@ -1,3 +1,5 @@
+none|hand|realm|B's getter called on A makes A's factory||boolean true
+none|hand|realm|the interfaces made so are functions of A||boolean true
 none|hand|realm|value made in A, its prototype is A's TrustedScript.prototype||true
 none|hand|realm|B.trustedTypes.isScript(A value)||boolean true
 none|hand|realm|A.trustedTypes.isScript(B value)||boolean true
@@ -24,6 +26,13 @@ none|hand|descriptor|getter called on another window||boolean true
 none|hand|spve|new SecurityPolicyViolationEvent("x")||object [object SecurityPolicyViolationEvent] "[object SecurityPolicyViolationEvent]"
 none|hand|spve|new SecurityPolicyViolationEvent("x", {})||object [object SecurityPolicyViolationEvent] "[object SecurityPolicyViolationEvent]"
 none|hand|spve|with the required members||string "securitypolicyviolation,v,e,o,enforce,7,s,b,,,,0,0,true,false"
+none|hand|spve|statusCode, lineNumber and columnNumber 65535||string "65535,65535,65535"
+none|hand|spve|statusCode, lineNumber and columnNumber 65537||string "1,65537,65537"
+none|hand|spve|statusCode, lineNumber and columnNumber -1||string "65535,-1,-1"
+none|hand|spve|statusCode, lineNumber and columnNumber 200.9||string "200,200,200"
+none|hand|spve|statusCode, lineNumber and columnNumber 2147483648||string "0,-2147483648,-2147483648"
+none|hand|spve|statusCode, lineNumber and columnNumber 4294967297||string "1,1,1"
+none|hand|spve|its sample getter called on a plain Event||throws TypeError: Illegal invocation
 none|hand|spve|missing disposition||string "enforce"
 none|hand|spve|missing statusCode||number 0
 none|hand|spve|disposition "nonsense"||throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': Failed to read the 'disposition' property from 'SecurityPolicyViolationEventInit': The provided value 'nonsense' is not a valid enum value of type SecurityPolicyViolationEventDisposition.
@@ -76,6 +85,13 @@ none|worker|descriptor|own of DedicatedWorkerGlobalScope.prototype||absent
 none|worker|listing|Object.keys(self) has it||false
 none|worker|listing|for-in self has it||true
 none|worker|listing|same object on every read||true
+none|worker|descriptor|getter called on undefined||true
+none|worker|descriptor|getter called on null||true
+none|worker|descriptor|getter called on {}||throws TypeError: Illegal invocation
+none|worker|descriptor|getter called on WorkerGlobalScope.prototype||throws TypeError: Illegal invocation
+none|worker|tostring|importScripts(value), its text no URL, with toString replaced||throws SyntaxError
+req|hand|realm|B's getter called on A makes A's factory||boolean true
+req|hand|realm|the interfaces made so are functions of A||boolean true
 req|hand|realm|value made in A, its prototype is A's TrustedScript.prototype||true
 req|hand|realm|B.trustedTypes.isScript(A value)||boolean true
 req|hand|realm|A.trustedTypes.isScript(B value)||boolean true
@@ -102,6 +118,13 @@ req|hand|descriptor|getter called on another window||boolean true
 req|hand|spve|new SecurityPolicyViolationEvent("x")||object [object SecurityPolicyViolationEvent] "[object SecurityPolicyViolationEvent]"
 req|hand|spve|new SecurityPolicyViolationEvent("x", {})||object [object SecurityPolicyViolationEvent] "[object SecurityPolicyViolationEvent]"
 req|hand|spve|with the required members||string "securitypolicyviolation,v,e,o,enforce,7,s,b,,,,0,0,true,false"
+req|hand|spve|statusCode, lineNumber and columnNumber 65535||string "65535,65535,65535"
+req|hand|spve|statusCode, lineNumber and columnNumber 65537||string "1,65537,65537"
+req|hand|spve|statusCode, lineNumber and columnNumber -1||string "65535,-1,-1"
+req|hand|spve|statusCode, lineNumber and columnNumber 200.9||string "200,200,200"
+req|hand|spve|statusCode, lineNumber and columnNumber 2147483648||string "0,-2147483648,-2147483648"
+req|hand|spve|statusCode, lineNumber and columnNumber 4294967297||string "1,1,1"
+req|hand|spve|its sample getter called on a plain Event||throws TypeError: Illegal invocation
 req|hand|spve|missing disposition||string "enforce"
 req|hand|spve|missing statusCode||number 0
 req|hand|spve|disposition "nonsense"||throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': Failed to read the 'disposition' property from 'SecurityPolicyViolationEventInit': The provided value 'nonsense' is not a valid enum value of type SecurityPolicyViolationEventDisposition.
@@ -154,3 +177,8 @@ req|worker|descriptor|own of DedicatedWorkerGlobalScope.prototype||absent
 req|worker|listing|Object.keys(self) has it||false
 req|worker|listing|for-in self has it||true
 req|worker|listing|same object on every read||true
+req|worker|descriptor|getter called on undefined||true
+req|worker|descriptor|getter called on null||true
+req|worker|descriptor|getter called on {}||throws TypeError: Illegal invocation
+req|worker|descriptor|getter called on WorkerGlobalScope.prototype||throws TypeError: Illegal invocation
+req|worker|tostring|importScripts(value), its text no URL, with toString replaced||throws SyntaxError

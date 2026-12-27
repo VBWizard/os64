@@ -115,9 +115,9 @@ struct HDoc {
      * judged against the pins of the document it was retired from and
      * every member's widened pins (d_retirement_held). */
     uint64_t version;
-    /* The moves of `version` that a STATE change of the focus bits alone
-     * made (os64_html_version_beyond_focus). */
-    uint64_t focus_moves;
+    /* The moves of `version` that a STATE change of USER_ACTION bits alone
+     * made (os64_html_version_beyond_state). */
+    uint64_t state_moves;
     uint64_t pins[H_PINS];
     os64_html_pin_t pin_handles[H_PINS];    /* what os64_html_pin answered for each held slot */
     HBlock *retired;
@@ -428,7 +428,7 @@ struct os64_html_parser {
     /* `made`: os64_html_parser_for_document's, and always `second`. Its
      * input is script-written text appended at the end, it never stops, and
      * `created_binding` is ORed onto each HTML `script` element it makes
-     * (the host's bits). */
+     * outside a template's contents (the host's bits). */
     bool made;
     /* `reopen`: os64_html_parser_for_reopen's, and always `second`. It
      * builds the arena's CURRENT document again, in place (its root is

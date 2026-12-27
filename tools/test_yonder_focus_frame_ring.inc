@@ -365,18 +365,24 @@ static void fr_moves_case(void)
     fi_key('m');
     for (int i = 0; i < 3; i++)
         fi_settle();
-    uint64_t laid = s_frames_laid, tables = g.pages_made, beyond = os64_html_version_beyond_focus(page_doc(a));
+    uint64_t laid = s_frames_laid, tables = g.pages_made, beyond = os64_html_version_beyond_state(page_doc(a));
+    /* The page posts it: the keys are the frame's now. */
+    int moves = 0;
     for (int i = 0; i < 20; i++) {
-        fi_key('m');
+        const os64_html_node_t *f = probe_id_in(page_doc(a), "ff");
+        bool was = f != NULL && (f->state & OS64_HTML_STATE_FOCUS) != 0;
+        (void)frames_js("document.getElementById('a').contentWindow.postMessage('focus','*')");
         for (int k = 0; k < 3; k++)
             fi_settle();
+        moves += f != NULL && ((f->state & OS64_HTML_STATE_FOCUS) != 0) != was;
     }
     a = frames_of(&g.page, "a");
     const os64_html_node_t *ff = a != NULL ? probe_id_in(page_doc(a), "ff") : NULL;
-    printf("  frame moves: 20 moves, %llu frame layouts, %llu sheet tables, beyond %s\n",
+    printf("  frame moves: %d moves, %llu frame layouts, %llu sheet tables, beyond %s\n", moves,
            (unsigned long long)(s_frames_laid - laid), (unsigned long long)(g.pages_made - tables),
-           a != NULL && os64_html_version_beyond_focus(page_doc(a)) == beyond ? "kept" : "moved");
-    check(ff != NULL && (ff->state & OS64_HTML_STATE_FOCUS) != 0, fi_name(name, sizeof(name), "frame moves: the twentieth move's element"));
+           a != NULL && os64_html_version_beyond_state(page_doc(a)) == beyond ? "kept" : "moved");
+    check(moves == 20 && ff != NULL && (ff->state & OS64_HTML_STATE_FOCUS) != 0,
+          fi_name(name, sizeof(name), "frame moves: twenty of them, and the last one's element"));
     check(a != NULL && g.pages_made == tables && a->frame_gathered_at == os64_html_version(page_doc(a)),
           fi_name(name, sizeof(name), "frame moves: no sheet table is made again for a focus move"));
     check(s_frames_laid - laid <= 20, fi_name(name, sizeof(name), "frame moves: one frame layout a move at most"));

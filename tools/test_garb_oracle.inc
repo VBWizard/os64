@@ -376,10 +376,53 @@ static bool oracle_walk(uint64_t seed, int steps, unsigned *taken, unsigned *ref
 }
 
 // The oracle cannot see the matcher's own mistakes (a fresh cascade makes
-// them too), so the :has() walks has_matches narrows are held to answers
-// worked out by hand: a leading `>`, `+` or `~` with the compounds after it
-// going down, and with a sibling combinator among them, which it must not
-// narrow. (tools/test_garb_select.py holds the same forms to cssselect2.)
+// them too), so some matches are held to answers worked out by hand: the
+// ids of the elements each selector matches, in the tree's order.
+// (tools/test_garb_select.py holds more forms to cssselect2.)
+typedef struct { const char *sel, *want; } OracleMatch;
+static bool oracle_matches(const char *page, const OracleMatch *cases, size_t ncases)
+{
+    os64_html_document_t *doc = update_doc(page);
+    bool ok = true;
+    for (size_t i = 0; i < ncases; i++) {
+        garb_parsed_t r;
+        garb_parse_values(cases[i].sel, strlen(cases[i].sel), &r);
+        garb_selectors_t *sel = garb_selectors_parse(&r, r.values, r.nvalues, OS64_HTML_NO_QUIRKS, false);
+        char got[256] = "";
+        os64_html_node_t *els[64];
+        int n = oracle_elements(doc->document, els, 64);
+        for (int k = 0; sel != NULL && k < n; k++) {
+            const os64_html_attr_t *id = os64_html_attr(els[k], "id");
+            if (id == NULL || !garb_selector_matches(sel, 0, els[k])) continue;
+            if (got[0]) strcat(got, " ");
+            strcat(got, id->value);
+        }
+        if (sel == NULL || strcmp(got, cases[i].want) != 0) {
+            fprintf(stderr, "FAIL oracle: %s matches '%s', not '%s'\n", cases[i].sel, got, cases[i].want);
+            ok = false;
+        }
+        garb_free(&r);
+    }
+    os64_html_document_free(doc);
+    return ok;
+}
+// An attribute's value folds case where HTML's list names the attribute and
+// the element is HTML's, unless a flag says otherwise.
+static bool oracle_attribute_case(void)
+{
+    static const OracleMatch kCases[] = {
+        {"[type=TEXT]", "a"}, {"[TYPE=text]", "a"}, {"[type=TEXT s]", ""}, {"[type=Text s]", "a"},
+        {"[type^=TE]", "a"}, {"[rel~=NEXT]", "b"}, {"[data-k=TEXT]", ""}, {"[data-k=Text]", "a"},
+        {"[data-k=TEXT i]", "a"}, {"[title=NEXT]", ""}, {"[title=next]", "b"},
+        {"[type=RED]", ""}, {"[type=red]", "g"}, {"[type=RED i]", "g"},
+    };
+    return oracle_matches("<!doctype html><body><input id=a type=Text data-k=Text>"
+                          "<a id=b rel='up next' title=next></a><svg><g id=g type=red></g></svg>",
+                          kCases, sizeof(kCases) / sizeof(*kCases));
+}
+// The :has() walks has_matches narrows: a leading `>`, `+` or `~` with the
+// compounds after it going down, and with a sibling combinator among them,
+// which it must not narrow.
 static bool oracle_has_walks(void)
 {
     static const char kPage[] =
@@ -392,35 +435,13 @@ static bool oracle_has_walks(void)
         "<h1 id=h></h1><p id=hp><span id=hs></span></p><div id=hd></div>"
         "<h2 id=k></h2><div id=kd><a id=ka></a></div><p id=kp><a id=kpa></a></p>"
         "<section id=t>text first<a id=ta></a></section>";
-    static const struct { const char *sel, *want; } kCases[] = {
+    static const OracleMatch kCases[] = {
         {"div:has(> p ~ span)", "a"}, {"div:has(> p + span)", "a"}, {"div:has(> p span)", "e"},
         {"div:has(> div a)", "c d"}, {"div:has(> div ~ div a)", "d"}, {":has(> a)", "c1 d2 kd kp t"},
         {"h1:has(+ p span)", "h"}, {"h1:has(+ p ~ div)", "h"}, {"h1:has(+ div)", ""},
         {"h2:has(+ div)", "k"}, {"h2:has(~ p > a)", "k"}, {"h2:has(~ div a)", "k"},
     };
-    os64_html_document_t *doc = update_doc(kPage);
-    bool ok = true;
-    for (size_t i = 0; i < sizeof(kCases) / sizeof(*kCases); i++) {
-        garb_parsed_t r;
-        garb_parse_values(kCases[i].sel, strlen(kCases[i].sel), &r);
-        garb_selectors_t *sel = garb_selectors_parse(&r, r.values, r.nvalues, OS64_HTML_NO_QUIRKS, false);
-        char got[256] = "";
-        os64_html_node_t *els[64];
-        int n = oracle_elements(doc->document, els, 64);
-        for (int k = 0; sel != NULL && k < n; k++) {
-            const os64_html_attr_t *id = os64_html_attr(els[k], "id");
-            if (id == NULL || !garb_selector_matches(sel, 0, els[k])) continue;
-            if (got[0]) strcat(got, " ");
-            strcat(got, id->value);
-        }
-        if (sel == NULL || strcmp(got, kCases[i].want) != 0) {
-            fprintf(stderr, "FAIL oracle: %s matches '%s', not '%s'\n", kCases[i].sel, got, kCases[i].want);
-            ok = false;
-        }
-        garb_free(&r);
-    }
-    os64_html_document_free(doc);
-    return ok;
+    return oracle_matches(kPage, kCases, sizeof(kCases) / sizeof(*kCases));
 }
 
 // The compare itself says where two cascades differ, and nothing where
@@ -450,7 +471,7 @@ static bool oracle_compare_says(void)
 static int cascade_oracle(int argc, char **argv)
 {
     size_t baseline = live;
-    if (!oracle_compare_says() || !oracle_has_walks()) return 1;
+    if (!oracle_compare_says() || !oracle_has_walks() || !oracle_attribute_case()) return 1;
     uint64_t first = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
     int seeds = argc > 2 ? 1 : 8;
     int steps = argc > 3 ? atoi(argv[3]) : 400;

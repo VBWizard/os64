@@ -994,9 +994,10 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
 
 void d_members_made(const os64_html_node_t *made)
 {
-    for (const os64_html_node_t *at = made; at != NULL; at = d_clone_walk_next(made, at))
+    for (const os64_html_node_t *at = made; at != NULL; at = d_made_walk_next(made, at))
         if (html_is(at, OS64_HTML_TAG_SCRIPT))
-            os64_html_set_binding(at, (uint8_t)(at->binding | D_BINDING_FORCE_ASYNC));
+            os64_html_set_binding(at, (uint8_t)(at->binding | D_BINDING_FORCE_ASYNC |
+                                                (at->binding & OS64_HTML_BINDING_CUT ? D_BINDING_STARTED : 0)));
 }
 
 void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name)
@@ -1004,7 +1005,15 @@ void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const
     if (name == NULL || node->kind != OS64_HTML_ELEMENT) return;
     /* Most changes are to none of these: the first letter passes them by
      * before anything is looked up. */
-    if (name[0] != 'a' && name[0] != 'n') return;
+    if (name[0] != 'a' && name[0] != 'n' && name[0] != 's') return;
+    /* A connected script that has not started, given an address, is
+     * prepared. An empty one is not looked at, nor is a removal. No script
+     * runs here: the host takes a script that has a `src`. */
+    if (os64_strcmp(name, "src") == 0) {
+        const os64_html_attr_t *src = html_is(node, OS64_HTML_TAG_SCRIPT) ? os64_html_attr(node, "src") : NULL;
+        if (src != NULL && src->value[0] != '\0') (void)d_script_filled(dom, node);
+        return;
+    }
     if (os64_strcmp(name, "async") == 0) {
         if (html_is(node, OS64_HTML_TAG_SCRIPT))
             os64_html_set_binding(node, (uint8_t)(node->binding & ~D_BINDING_FORCE_ASYNC));

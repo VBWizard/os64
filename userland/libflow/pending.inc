@@ -7,7 +7,8 @@
 // reads from that version, and the verdict says what the changes since then
 // can have moved:
 // - NONE: nothing the tree was styled from has changed (no change at all,
-//   or inline styles written back to what the cascade parsed);
+//   inline styles written back to what the cascade parsed, or user action
+//   states moved that no rule reads);
 // - PAINT: only inline style writes, each of whose changed longhands is one
 //   placement and box generation never read (kPending), on the same side of
 //   `none` where the side makes a containing block. A border box, a padding
@@ -278,6 +279,8 @@ flow_pending_t flow_pending(flow_tree_t *tree, const os64_html_document_t *doc, 
             out.lost = true;
         }
         for (; n > 0 && e != NULL && tree->pending_verdict != FLOW_PENDING_RESTYLE; e = e->next) {
+            if (!garb_cascade_state_may_read(cascade, e))
+                continue;       // the pointer or the focus moved, and no rule asks
             flow_pending_verdict_t v = FLOW_PENDING_RESTYLE;
             bool style = e->kind == OS64_HTML_CHANGE_ATTR && e->attr_ns == NULL && e->attr_name != NULL &&
                          os64_streq(e->attr_name, "style") && e->target != NULL &&

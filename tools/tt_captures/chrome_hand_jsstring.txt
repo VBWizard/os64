@@ -1,0 +1,132 @@
+none|hand|jsstring|the frame none, the address given by the page: the string made a document||true
+none|hand|jsstring|the frame none, the address given by the page: the window is the old one||false
+none|hand|jsstring|the frame none, the address given by the page: trustedTypes is the one kept||false
+none|hand|jsstring|the frame none, the address given by the page: it has a default policy||false
+none|hand|jsstring|the frame none, the address given by the page: innerHTML given a string||<i>x</i>
+none|hand|jsstring|the frame none, the address given by the page: eval given a string||2
+none|hand|jsstring|the frame none, the address given by the page: createPolicy one, a name the old document took||one
+none|hand|jsstring|the frame none, the address given by the page: createPolicy three, a name no list has||three
+none|hand|jsstring|the frame none, the address given by the page: the default policy made again||default
+none|hand|jsstring|the frame none, the address given by the page: innerHTML given a string then||x
+none|hand|jsstring|the frame none, the address given by the page: violations heard||(none)
+none|hand|jsstring|the frame none, the address given by the frame: the string made a document||true
+none|hand|jsstring|the frame none, the address given by the frame: the window is the old one||false
+none|hand|jsstring|the frame none, the address given by the frame: trustedTypes is the one kept||false
+none|hand|jsstring|the frame none, the address given by the frame: it has a default policy||false
+none|hand|jsstring|the frame none, the address given by the frame: innerHTML given a string||<i>x</i>
+none|hand|jsstring|the frame none, the address given by the frame: eval given a string||2
+none|hand|jsstring|the frame none, the address given by the frame: createPolicy one, a name the old document took||one
+none|hand|jsstring|the frame none, the address given by the frame: createPolicy three, a name no list has||three
+none|hand|jsstring|the frame none, the address given by the frame: the default policy made again||default
+none|hand|jsstring|the frame none, the address given by the frame: innerHTML given a string then||x
+none|hand|jsstring|the frame none, the address given by the frame: violations heard||(none)
+none|hand|jsstring|the frame req, the address given by the page: the string made a document||true
+none|hand|jsstring|the frame req, the address given by the page: the window is the old one||false
+none|hand|jsstring|the frame req, the address given by the page: trustedTypes is the one kept||false
+none|hand|jsstring|the frame req, the address given by the page: it has a default policy||false
+none|hand|jsstring|the frame req, the address given by the page: innerHTML given a string||throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+none|hand|jsstring|the frame req, the address given by the page: eval given a string||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+none|hand|jsstring|the frame req, the address given by the page: createPolicy one, a name the old document took||one
+none|hand|jsstring|the frame req, the address given by the page: createPolicy three, a name no list has||three
+none|hand|jsstring|the frame req, the address given by the page: the default policy made again||default
+none|hand|jsstring|the frame req, the address given by the page: innerHTML given a string then||x!
+none|hand|jsstring|the frame req, the address given by the page: violations heard||require-trusted-types-for Element innerHTML|<i>x</i> "require-trusted-types-for 'script'" ; require-trusted-types-for eval|1 + 1 "require-trusted-types-for 'script'"
+none|hand|jsstring|the frame req, the address given by the frame: the string made a document||true
+none|hand|jsstring|the frame req, the address given by the frame: the window is the old one||false
+none|hand|jsstring|the frame req, the address given by the frame: trustedTypes is the one kept||false
+none|hand|jsstring|the frame req, the address given by the frame: it has a default policy||false
+none|hand|jsstring|the frame req, the address given by the frame: innerHTML given a string||throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+none|hand|jsstring|the frame req, the address given by the frame: eval given a string||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+none|hand|jsstring|the frame req, the address given by the frame: createPolicy one, a name the old document took||one
+none|hand|jsstring|the frame req, the address given by the frame: createPolicy three, a name no list has||three
+none|hand|jsstring|the frame req, the address given by the frame: the default policy made again||default
+none|hand|jsstring|the frame req, the address given by the frame: innerHTML given a string then||x!
+none|hand|jsstring|the frame req, the address given by the frame: violations heard||require-trusted-types-for Element innerHTML|<i>x</i> "require-trusted-types-for 'script'" ; require-trusted-types-for eval|1 + 1 "require-trusted-types-for 'script'"
+none|hand|jsstring|the frame list_req, the address given by the page: the string made a document||true
+none|hand|jsstring|the frame list_req, the address given by the page: the window is the old one||false
+none|hand|jsstring|the frame list_req, the address given by the page: trustedTypes is the one kept||false
+none|hand|jsstring|the frame list_req, the address given by the page: it has a default policy||false
+none|hand|jsstring|the frame list_req, the address given by the page: innerHTML given a string||throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+none|hand|jsstring|the frame list_req, the address given by the page: eval given a string||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+none|hand|jsstring|the frame list_req, the address given by the page: createPolicy one, a name the old document took||one
+none|hand|jsstring|the frame list_req, the address given by the page: createPolicy three, a name no list has||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy "three" disallowed.
+none|hand|jsstring|the frame list_req, the address given by the page: the default policy made again||default
+none|hand|jsstring|the frame list_req, the address given by the page: innerHTML given a string then||x!
+none|hand|jsstring|the frame list_req, the address given by the page: violations heard||require-trusted-types-for Element innerHTML|<i>x</i> "require-trusted-types-for 'script'; trusted-types one two default" ; require-trusted-types-for eval|1 + 1 "require-trusted-types-for 'script'; trusted-types one two default" ; trusted-types three "require-trusted-types-for 'script'; trusted-types one two default"
+none|hand|jsstring|the frame list_req, the address given by the frame: the string made a document||true
+none|hand|jsstring|the frame list_req, the address given by the frame: the window is the old one||false
+none|hand|jsstring|the frame list_req, the address given by the frame: trustedTypes is the one kept||false
+none|hand|jsstring|the frame list_req, the address given by the frame: it has a default policy||false
+none|hand|jsstring|the frame list_req, the address given by the frame: innerHTML given a string||throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+none|hand|jsstring|the frame list_req, the address given by the frame: eval given a string||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+none|hand|jsstring|the frame list_req, the address given by the frame: createPolicy one, a name the old document took||one
+none|hand|jsstring|the frame list_req, the address given by the frame: createPolicy three, a name no list has||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy "three" disallowed.
+none|hand|jsstring|the frame list_req, the address given by the frame: the default policy made again||default
+none|hand|jsstring|the frame list_req, the address given by the frame: innerHTML given a string then||x!
+none|hand|jsstring|the frame list_req, the address given by the frame: violations heard||require-trusted-types-for Element innerHTML|<i>x</i> "require-trusted-types-for 'script'; trusted-types one two default" ; require-trusted-types-for eval|1 + 1 "require-trusted-types-for 'script'; trusted-types one two default" ; trusted-types three "require-trusted-types-for 'script'; trusted-types one two default"
+req|hand|jsstring|the frame none, the address given by the page: the string made a document||true
+req|hand|jsstring|the frame none, the address given by the page: the window is the old one||false
+req|hand|jsstring|the frame none, the address given by the page: trustedTypes is the one kept||false
+req|hand|jsstring|the frame none, the address given by the page: it has a default policy||false
+req|hand|jsstring|the frame none, the address given by the page: innerHTML given a string||<i>x</i>
+req|hand|jsstring|the frame none, the address given by the page: eval given a string||2
+req|hand|jsstring|the frame none, the address given by the page: createPolicy one, a name the old document took||one
+req|hand|jsstring|the frame none, the address given by the page: createPolicy three, a name no list has||three
+req|hand|jsstring|the frame none, the address given by the page: the default policy made again||default
+req|hand|jsstring|the frame none, the address given by the page: innerHTML given a string then||x
+req|hand|jsstring|the frame none, the address given by the page: violations heard||(none)
+req|hand|jsstring|the frame none, the address given by the frame: the string made a document||true
+req|hand|jsstring|the frame none, the address given by the frame: the window is the old one||false
+req|hand|jsstring|the frame none, the address given by the frame: trustedTypes is the one kept||false
+req|hand|jsstring|the frame none, the address given by the frame: it has a default policy||false
+req|hand|jsstring|the frame none, the address given by the frame: innerHTML given a string||<i>x</i>
+req|hand|jsstring|the frame none, the address given by the frame: eval given a string||2
+req|hand|jsstring|the frame none, the address given by the frame: createPolicy one, a name the old document took||one
+req|hand|jsstring|the frame none, the address given by the frame: createPolicy three, a name no list has||three
+req|hand|jsstring|the frame none, the address given by the frame: the default policy made again||default
+req|hand|jsstring|the frame none, the address given by the frame: innerHTML given a string then||x
+req|hand|jsstring|the frame none, the address given by the frame: violations heard||(none)
+req|hand|jsstring|the frame req, the address given by the page: the string made a document||true
+req|hand|jsstring|the frame req, the address given by the page: the window is the old one||false
+req|hand|jsstring|the frame req, the address given by the page: trustedTypes is the one kept||false
+req|hand|jsstring|the frame req, the address given by the page: it has a default policy||false
+req|hand|jsstring|the frame req, the address given by the page: innerHTML given a string||throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+req|hand|jsstring|the frame req, the address given by the page: eval given a string||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|jsstring|the frame req, the address given by the page: createPolicy one, a name the old document took||one
+req|hand|jsstring|the frame req, the address given by the page: createPolicy three, a name no list has||three
+req|hand|jsstring|the frame req, the address given by the page: the default policy made again||default
+req|hand|jsstring|the frame req, the address given by the page: innerHTML given a string then||x!
+req|hand|jsstring|the frame req, the address given by the page: violations heard||require-trusted-types-for Element innerHTML|<i>x</i> "require-trusted-types-for 'script'" ; require-trusted-types-for eval|1 + 1 "require-trusted-types-for 'script'"
+req|hand|jsstring|the frame req, the address given by the frame: the string made a document||true
+req|hand|jsstring|the frame req, the address given by the frame: the window is the old one||false
+req|hand|jsstring|the frame req, the address given by the frame: trustedTypes is the one kept||false
+req|hand|jsstring|the frame req, the address given by the frame: it has a default policy||false
+req|hand|jsstring|the frame req, the address given by the frame: innerHTML given a string||throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+req|hand|jsstring|the frame req, the address given by the frame: eval given a string||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|jsstring|the frame req, the address given by the frame: createPolicy one, a name the old document took||one
+req|hand|jsstring|the frame req, the address given by the frame: createPolicy three, a name no list has||three
+req|hand|jsstring|the frame req, the address given by the frame: the default policy made again||default
+req|hand|jsstring|the frame req, the address given by the frame: innerHTML given a string then||x!
+req|hand|jsstring|the frame req, the address given by the frame: violations heard||require-trusted-types-for Element innerHTML|<i>x</i> "require-trusted-types-for 'script'" ; require-trusted-types-for eval|1 + 1 "require-trusted-types-for 'script'"
+req|hand|jsstring|the frame list_req, the address given by the page: the string made a document||true
+req|hand|jsstring|the frame list_req, the address given by the page: the window is the old one||false
+req|hand|jsstring|the frame list_req, the address given by the page: trustedTypes is the one kept||false
+req|hand|jsstring|the frame list_req, the address given by the page: it has a default policy||false
+req|hand|jsstring|the frame list_req, the address given by the page: innerHTML given a string||throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+req|hand|jsstring|the frame list_req, the address given by the page: eval given a string||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|jsstring|the frame list_req, the address given by the page: createPolicy one, a name the old document took||one
+req|hand|jsstring|the frame list_req, the address given by the page: createPolicy three, a name no list has||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy "three" disallowed.
+req|hand|jsstring|the frame list_req, the address given by the page: the default policy made again||default
+req|hand|jsstring|the frame list_req, the address given by the page: innerHTML given a string then||x!
+req|hand|jsstring|the frame list_req, the address given by the page: violations heard||require-trusted-types-for Element innerHTML|<i>x</i> "require-trusted-types-for 'script'; trusted-types one two default" ; require-trusted-types-for eval|1 + 1 "require-trusted-types-for 'script'; trusted-types one two default" ; trusted-types three "require-trusted-types-for 'script'; trusted-types one two default"
+req|hand|jsstring|the frame list_req, the address given by the frame: the string made a document||true
+req|hand|jsstring|the frame list_req, the address given by the frame: the window is the old one||false
+req|hand|jsstring|the frame list_req, the address given by the frame: trustedTypes is the one kept||false
+req|hand|jsstring|the frame list_req, the address given by the frame: it has a default policy||false
+req|hand|jsstring|the frame list_req, the address given by the frame: innerHTML given a string||throws TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+req|hand|jsstring|the frame list_req, the address given by the frame: eval given a string||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|jsstring|the frame list_req, the address given by the frame: createPolicy one, a name the old document took||one
+req|hand|jsstring|the frame list_req, the address given by the frame: createPolicy three, a name no list has||throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy "three" disallowed.
+req|hand|jsstring|the frame list_req, the address given by the frame: the default policy made again||default
+req|hand|jsstring|the frame list_req, the address given by the frame: innerHTML given a string then||x!
+req|hand|jsstring|the frame list_req, the address given by the frame: violations heard||require-trusted-types-for Element innerHTML|<i>x</i> "require-trusted-types-for 'script'; trusted-types one two default" ; require-trusted-types-for eval|1 + 1 "require-trusted-types-for 'script'; trusted-types one two default" ; trusted-types three "require-trusted-types-for 'script'; trusted-types one two default"

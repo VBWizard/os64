@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>a connected script prepared again capture</title></head>
+<body>
+<script src="tt_hand_steps.js"></script>
+<div id="stage"></div>
+<script id="parsed1"></script><script id="parsed2"></script><script id="parsed3"> </script>
+<script>
+// A connected script that has not started, and what prepares it (mode none):
+// "at once" is what had run when the change returned, then __ran what ran in
+// all. Each case makes a script of its own, connected and empty.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1], stage = document.getElementById('stage');
+    function el(t) { return document.createElement(t); }
+    function text(m) { return document.createTextNode('self.__ran+="' + m + ',";'); }
+    function door(name, f, build) {
+        S.step('door', name, function () {
+            stage.textContent = '';
+            var s = build ? build() : el('script'); if (!s.isConnected) stage.appendChild(s);
+            var before = self.__ran, r;
+            try { r = f(s); } catch (e) { r = 'throws ' + e.name + ': ' + e.message; }
+            return 'at once ' + (self.__ran || '-') + (r === undefined ? '' : ' answered ' + S.str(r)) + (before ? ' (before ' + before + ')' : '');
+        });
+    }
+    // children
+    door('appendChild(text)', function (s) { s.appendChild(text('a')); });
+    door('append(text, text)', function (s) { s.append('self.__ran+="1,";', 'self.__ran+="2,";'); });
+    door('appendChild twice', function (s) { s.appendChild(text('1')); s.appendChild(text('2')); });
+    door('a fragment of two texts', function (s) { var f = document.createDocumentFragment(); f.appendChild(text('1')); f.appendChild(text('2')); s.appendChild(f); });
+    door('insertBefore', function (s) { s.insertBefore(text('a'), null); });
+    door('prepend', function (s) { s.prepend(text('a')); });
+    door('replaceChildren', function (s) { s.replaceChildren(text('a')); });
+    door('textContent', function (s) { s.textContent = 'self.__ran+="a,"'; });
+    door('text', function (s) { s.text = 'self.__ran+="a,"'; });
+    door('innerText', function (s) { s.innerText = 'self.__ran+="a,"'; });
+    door('innerHTML', function (s) { s.innerHTML = 'self.__ran+="a,"'; });
+    door('insertAdjacentText', function (s) { s.insertAdjacentText('beforeend', 'self.__ran+="a,"'); });
+    door('insertAdjacentHTML', function (s) { s.insertAdjacentHTML('beforeend', 'self.__ran+="a,"'); });
+    door('setHTMLUnsafe', function (s) { s.setHTMLUnsafe('self.__ran+="a,"'); });
+    door('a comment, then text', function (s) { s.appendChild(document.createComment('c')); s.appendChild(text('a')); });
+    door('an empty text, then its data', function (s) { var t = s.appendChild(document.createTextNode('')); t.data = 'self.__ran+="data,"'; });
+    door('an empty text, appendData', function (s) { var t = s.appendChild(document.createTextNode('')); t.appendData('self.__ran+="data,"'); });
+    door('an empty text, its data, then a comment', function (s) { var t = s.appendChild(document.createTextNode('')); t.data = 'self.__ran+="data,"'; var a = self.__ran; s.appendChild(document.createComment('c')); return 'data alone ' + (a || '-'); });
+    door('an empty text, its data, then removing it', function (s) { var t = s.appendChild(document.createTextNode('')); t.data = 'self.__ran+="data,"'; t.remove(); });
+    door('an element whose text is not the script\'s', function (s) { var b = el('b'); b.appendChild(text('b')); s.appendChild(b); });
+    door('an element, then text into the element', function (s) { var b = s.appendChild(el('b')); b.appendChild(text('b')); });
+    door('text into a grandchild, then a child removed', function (s) { var b = s.appendChild(el('b')); s.appendChild(el('i')); b.appendChild(text('b')); s.lastChild.remove(); });
+    door('normalize', function (s) { var t = s.appendChild(document.createTextNode('')); t.data = ''; s.appendChild(document.createTextNode('')); s.normalize(); });
+    door('splitText of data set later', function (s) { var t = s.appendChild(document.createTextNode('')); t.data = 'self.__ran+="s,";;'; t.splitText(3); });
+    door('white space, then text', function (s) { s.appendChild(document.createTextNode(' ')); var a = s.appendChild(text('a')); });
+    door('its data, then a comment removed', function (s) { var t = s.appendChild(document.createTextNode('')); s.appendChild(document.createComment('c')); t.data = 'self.__ran+="data,"'; s.lastChild.remove(); });
+    door('its data, then textContent emptied', function (s) { var t = s.appendChild(document.createTextNode('')); t.data = 'self.__ran+="data,"'; s.textContent = ''; });
+    door('its data, then a comment replaced by one', function (s) { var t = s.appendChild(document.createTextNode('')); s.appendChild(document.createComment('c')); t.data = 'self.__ran+="data,"'; s.replaceChild(document.createComment('d'), s.lastChild); });
+    door('its data, then a child moved within', function (s) { var t = s.appendChild(document.createTextNode('')); s.appendChild(document.createComment('c')); t.data = 'self.__ran+="data,"'; s.moveBefore(s.lastChild, t); });
+    door('its data, then a range deleted', function (s) { var t = s.appendChild(document.createTextNode('')); s.appendChild(document.createComment('c')); t.data = 'self.__ran+="data,"'; var r = document.createRange(); r.setStart(s, 1); r.setEnd(s, 2); r.deleteContents(); });
+    door('its data, then outerHTML of a child', function (s) { var t = s.appendChild(document.createTextNode('')); s.appendChild(el('b')); t.data = 'self.__ran+="data,";'; s.lastChild.outerHTML = 'self.__ran+="more,"'; });
+    // src
+    door('src =', function (s) { s.src = 'tt_hand_mark.js'; });
+    door('setAttribute src', function (s) { s.setAttribute('src', 'tt_hand_mark.js'); });
+    door('setAttributeNS src', function (s) { s.setAttributeNS(null, 'src', 'tt_hand_mark.js'); });
+    door('setAttributeNode src', function (s) { var a = document.createAttribute('src'); a.value = 'tt_hand_mark.js'; s.setAttributeNode(a); });
+    door('src empty', function (s) { s.onerror = function () { S.log('error event'); }; s.src = ''; s.appendChild(text('after')); });
+    door('src empty, then a real src', function (s) { s.onerror = function () { S.log('error event'); }; s.src = ''; s.src = 'tt_hand_mark.js'; });
+    door('src twice', function (s) { s.src = 'tt_hand_mark.js'; s.src = 'tt_hand_mark.js?2'; });
+    door('src, then text', function (s) { s.src = 'tt_hand_mark.js'; s.appendChild(text('text')); });
+    door('text, then src', function (s) { s.appendChild(text('text')); s.src = 'tt_hand_mark.js'; });
+    door('src in a namespace', function (s) { s.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:src', 'tt_hand_mark.js'); });
+    door('toggleAttribute src', function (s) { s.onerror = function () { S.log('error event'); }; s.toggleAttribute('src'); });
+    door('src: load event', function (s) { s.onload = function () { S.log('load event'); }; s.src = 'tt_hand_mark.js'; });
+    door('an Attr held, its value', function (s) { s.setAttribute('type', 'text/plain'); s.setAttribute('src', 'tt_hand_mark.js'); s.removeAttribute('type'); var a = self.__ran; s.getAttributeNode('src').value = 'tt_hand_mark.js?3'; return 'before ' + (a || '-'); });
+    // type
+    function typed(t) { return function () { var s = el('script'); s.type = t; return s; }; }
+    door('type text/plain, text', function (s) { s.appendChild(text('a')); }, typed('text/plain'));
+    door('type text/plain, text, then the type removed', function (s) { s.appendChild(text('a')); s.removeAttribute('type'); }, typed('text/plain'));
+    door('type text/plain, text, the type removed, a comment', function (s) { s.appendChild(text('a')); s.removeAttribute('type'); s.appendChild(document.createComment('c')); }, typed('text/plain'));
+    door('type text/plain, src, the type removed, src again', function (s) { s.src = 'tt_hand_mark.js'; s.removeAttribute('type'); s.src = 'tt_hand_mark.js'; }, typed('text/plain'));
+    door('type text/plain, src, the type removed, text', function (s) { s.src = 'tt_hand_mark.js'; s.removeAttribute('type'); s.appendChild(text('a')); }, typed('text/plain'));
+    door('type module, text', function (s) { s.appendChild(text('m')); }, typed('module'));
+    door('type module, src', function (s) { s.src = 'tt_hand_mark.js'; }, typed('module'));
+    door('nomodule, text', function (s) { s.noModule = true; s.appendChild(text('n')); s.noModule = false; s.appendChild(document.createComment('c')); });
+    // where it stands
+    door('in a shadow tree', function (s) { s.appendChild(text('shadow')); }, function () { var h = stage.appendChild(el('div')), s = el('script'); h.attachShadow({mode: 'open'}).appendChild(s); return s; });
+    door('in a disconnected tree', function (s) { s.remove(); var d = el('div'); d.appendChild(s); s.appendChild(text('gone')); var a = self.__ran; stage.appendChild(d); return 'disconnected ' + (a || '-'); });
+    door('in a made document', function (s) { var d = document.implementation.createHTMLDocument('x'); d.body.appendChild(s); s.appendChild(text('made')); });
+    door('moved while empty, then text', function (s) { stage.insertBefore(s, null); s.appendChild(text('moved')); });
+    // where it came from
+    door('innerHTML\'s empty script', function (s) { s.appendChild(text('i')); }, function () { stage.innerHTML = '<script><\/script>'; return stage.firstChild; });
+    door('innerHTML\'s empty script, src', function (s) { s.src = 'tt_hand_mark.js'; }, function () { stage.innerHTML = '<script><\/script>'; return stage.firstChild; });
+    door('setHTMLUnsafe\'s empty script, runScripts true', function (s) { s.appendChild(text('u')); }, function () { stage.setHTMLUnsafe('<script><\/script>', {runScripts: true}); return stage.firstChild; });
+    door('createContextualFragment\'s empty script', function (s) { s.appendChild(text('c')); }, function () { return document.createRange().createContextualFragment('<script><\/script>').firstChild; });
+    door('the parser\'s empty script, text', function (s) { s.appendChild(text('p')); return 'async ' + s.async; }, function () { return document.getElementById('parsed1'); });
+    door('the parser\'s empty script, src', function (s) { s.src = 'tt_hand_mark.js'; return 'async ' + s.async; }, function () { return document.getElementById('parsed2'); });
+    door('the parser\'s white space script, text', function (s) { s.appendChild(text('w')); }, function () { return document.getElementById('parsed3'); });
+    door('an empty clone of a script that ran', function (s) { s.appendChild(text('clone')); }, function () { var s = el('script'); s.appendChild(text('ran')); stage.appendChild(s); var c = s.cloneNode(false); return c; });
+    door('a script that ran, emptied, then text', function (s) { s.textContent = ''; s.appendChild(text('again')); }, function () { var s = el('script'); s.appendChild(text('ran')); return s; });
+    door('insertAdjacentHTML of a script, runScripts absent', function (s) { stage.insertAdjacentHTML('beforeend', '<script><\/script>'); stage.lastChild.appendChild(text('i')); });
+    door('src set on innerHTML\'s script that has text', function (s) { s.src = 'tt_hand_mark.js'; }, function () { stage.innerHTML = '<script>self.__ran+="i,"<\/script>'; return stage.firstChild; });
+    door('an import map, given text', function (s) { s.type = 'importmap'; s.appendChild(document.createTextNode('{"imports":{}}')); S.log('type ' + s.type); s.type = ''; s.appendChild(text('later')); });
+    door('a sandboxed scheme: src that does not parse', function (s) { s.onerror = function () { S.log('error event'); }; s.src = 'http://['; s.src = 'tt_hand_mark.js'; });
+    // order
+    door('mutation records and microtasks', function (s) {
+        var o = new MutationObserver(function (r) { S.log('records ' + r.length); o.disconnect(); }); o.observe(s, {childList: true});
+        self.note = function (x) { S.log(x); };
+        Promise.resolve().then(function () { S.log('micro'); });
+        s.appendChild(document.createTextNode('note("script sees " + document.currentScript.childNodes.length)')); S.log('returned'); });
+    door('a script inside a script', function (s) { var k = el('script'); k.appendChild(text('inner')); s.appendChild(k); });
+    door('a script and text inside a script', function (s) { var k = el('script'); k.appendChild(text('inner')); s.append(k, text('outer')); });
+    door('a fragment: text for it, and a script', function (s) { var k = el('script'), f = document.createDocumentFragment(); k.appendChild(text('inner')); f.appendChild(text('outer')); f.appendChild(k); s.appendChild(f); });
+    door('two empty scripts, the first fills the second', function (s) { var t = stage.appendChild(el('script')); self.other = t; s.appendChild(document.createTextNode('self.__ran+="1,";other.appendChild(document.createTextNode("self.__ran+=\'2,\'"));self.__ran+="3,"')); });
+    door('its text removes it', function (s) { self.me = s; s.appendChild(document.createTextNode('me.remove();self.__ran+="r,"')); return s.isConnected; });
+    door('its text throws', function (s) { var h = function (e) { S.log('window heard ' + e.message); }; addEventListener('error', h); s.appendChild(document.createTextNode('throw 5')); removeEventListener('error', h); return 'returned'; });
+    door('its text appends more text to it', function (s) { self.me = s; s.appendChild(document.createTextNode('self.__ran+="1,";me.appendChild(document.createTextNode("self.__ran+=\'2,\'"))')); });
+    S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

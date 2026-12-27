@@ -14,6 +14,9 @@ static bool authority_bindings_open(CeFixture *f, int policy, unsigned mode)
 {
     *f=(CeFixture){0};
     os64_js_config_t config=fixture_config();config.limits.memory_bytes=64u<<20;
+    /* Mode 5's pages chain more promises in one turn than the other modes'
+     * cases do (test_dom_tt.inc, `handed`). */
+    if(mode==5)config.limits.jobs_per_turn=10000;
     os64_js_outcome_t out;
     if(os64_js_create_with_teardown(&config,policy,OS64_JS_ABI_ID,&ce_runtime,&out)!=OS64_JS_OK)return false;
     os64_dom_cluster_limits_t limits={64u<<20,16u<<20,8u<<20,256u<<20,128u<<20};

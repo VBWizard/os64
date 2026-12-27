@@ -2927,6 +2927,18 @@ bool flow_motion_pending_in(const flow_tree_t *tree, bool ticks)
     return false;
 }
 
+bool flow_transitions_shown(const flow_tree_t *tree, bool ticks)
+{
+    if (tree == NULL || tree->styles == NULL)
+        return false;
+    for (int32_t i = 0; i < tree->styles->nanimated; i++) {
+        const FStyled *st = f_style_of(tree->styles, tree->styles->animated[i]);
+        if (st != NULL && st->motion != NULL && st->motion->ntr > 0 && (!ticks || st->motion->ticks))
+            return true;
+    }
+    return false;
+}
+
 // Whether `n` or anything inside it has a box: what no box stands for
 // draws nothing, wherever the view is.
 static bool motion_drawn(const flow_tree_t *tree, const os64_html_node_t *n)

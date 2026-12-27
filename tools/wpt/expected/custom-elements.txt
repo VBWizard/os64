@@ -165,6 +165,9 @@ reactions/Element.html	insertAdjacentElement on Element must enqueue a connected
 reactions/Element.html	insertAdjacentElement on Element must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
 reactions/Element.html	insertAdjacentHTML on Element must enqueue a attributeChanged reaction for a newly constructed custom element
 reactions/Element.html	insertAdjacentHTML on Element must enqueue a connected reaction for a newly constructed custom element
+reactions/Element.html	outerHTML on Element must enqueue a attributeChanged reaction for a newly constructed custom element
+reactions/Element.html	outerHTML on Element must enqueue a connected reaction for a newly constructed custom element
+reactions/Element.html	outerHTML on Element must enqueue a disconnected reaction
 reactions/Element.html	removeAttribute on Element must enqueue an attributeChanged reaction when removing an existing attribute
 reactions/Element.html	removeAttribute on Element must not enqueue an attributeChanged reaction when removing an existing unobserved attribute
 reactions/Element.html	removeAttribute on Element must not enqueue an attributeChanged reaction when removing an unobserved attribute

@@ -412,8 +412,8 @@ mutants = [
      '    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, false,', WINDOW),
     ('motion-runs-without-a-frame', YONDER,
      '    if (!s_frames.open)\n        return;\n    bool was = motion_work_begin();\n    uint64_t now = yonder_now_ms();\n'
-     '    if (motion_next() <= now)',
-     '    bool was = motion_work_begin();\n    uint64_t now = yonder_now_ms();\n    if (motion_next() <= now)', WINDOW),
+     '    bool finish = ',
+     '    bool was = motion_work_begin();\n    uint64_t now = yonder_now_ms();\n    bool finish = ', WINDOW),
     ('a-layout-for-motion-is-not-quiet', YONDER,
      '    if (laid_for == LAID_FOR_PAGE)\n        say_laid_out(ms_between(&t0, &t1));',
      '    say_laid_out(ms_between(&t0, &t1));', WINDOW),

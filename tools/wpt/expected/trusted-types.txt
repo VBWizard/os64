@@ -44,6 +44,7 @@ Document-write.html	document.writeln(String, String)
 Document-write.html	document.writeln(TrustedHTML, String)
 Document-write.html	document.writeln(TrustedHTML, TrustedHTML)
 Element-insertAdjacentHTML.html	insertAdjacentHTML with html assigned via policy (successful HTML transformation).
+Element-outerHTML.html	outerHTML with html assigned via policy (successful HTML transformation).
 Element-setAttribute.html	a.rel accepts null
 Element-setAttribute.html	a.rel accepts strings
 Element-setAttribute.html	iframe.srcdoc assigned via policy (successful HTML transformation)
@@ -100,6 +101,13 @@ HTMLElement-generic.html	TT enabled: script.text\n            = TrustedScript on
 HTMLElement-generic.html	TT enabled: script.text\n            = TrustedScript on a\n            connected element\n            after removing the "require-trusted-types-for 'script' directive
 HTMLElement-generic.html	TT enabled: script.text\n            = TrustedScript on a\n            non-connected element\n            
 HTMLElement-generic.html	TT enabled: script.text\n            = TrustedScript on a\n            non-connected element\n            after removing the "require-trusted-types-for 'script' directive
+HTMLScriptElement-internal-slot.html	Script set via .innerText executes on a connected HTMLScriptElement.
+HTMLScriptElement-internal-slot.html	Script set via .innerText executes on an unconnected HTMLScriptElement.
+HTMLScriptElement-internal-slot.html	Script set via .textContent executes on a connected HTMLScriptElement.
+HTMLScriptElement-internal-slot.html	Script set via .textContent executes on an unconnected HTMLScriptElement.
+HTMLScriptElement-internal-slot.html	Setting .src to a TrustedScriptURL should work and should execute the referenced script instead of the script body, on a onnected script element.
+HTMLScriptElement-internal-slot.html	Setting .src to a TrustedScriptURL should work and should execute the referenced script instead of the script body, on an unconnected script element.
+HTMLScriptElement-internal-slot.html	Setting .src to a plain string should throw an exception and not modify the script state, on a connected script element.
 Node-multiple-arguments-tt-enforced.html	after('createScript #1';,'#2;') on <div> should pass
 Node-multiple-arguments-tt-enforced.html	after('createScript #1';,'#2;') on <script> should pass
 Node-multiple-arguments-tt-enforced.html	after('createScript';) on <div> should pass
@@ -615,7 +623,8 @@ block-string-assignment-to-Document-write.html	document.writeln with multiple tr
 block-string-assignment-to-Element-insertAdjacentHTML.html	`insertAdjacentHTML(null)` assigned via default policy does not throw.
 block-string-assignment-to-Element-insertAdjacentHTML.html	insertAdjacentHTML with html assigned via policy (successful HTML transformation).
 block-string-assignment-to-Element-insertAdjacentHTML.html	insertAdjacentHTML(TrustedHTML) throws SyntaxError DOMException when position invalid.
-block-string-assignment-to-Element-outerHTML.html	`outerHTML = null` assigned via default policy does not throw
+block-string-assignment-to-Element-outerHTML.html	`outerHTML = TrustedHTML` throws NoModificationAllowedError when parent is a document.
+block-string-assignment-to-Element-outerHTML.html	outerHTML with html assigned via policy (successful HTML transformation).
 block-string-assignment-to-Element-setAttribute.html	a.rel accepts a Trusted Type
 block-string-assignment-to-Element-setAttribute.html	a.rel accepts null
 block-string-assignment-to-Element-setAttribute.html	a.rel accepts strings
@@ -643,9 +652,6 @@ block-string-assignment-to-text-and-url-sinks.html	Setting HTMLDivElement.innerT
 block-string-assignment-to-text-and-url-sinks.html	Setting HTMLDivElement.textContent to a plain string
 block-string-assignment-to-text-and-url-sinks.html	Setting SVGScriptElement.innerText to a plain string
 block-string-assignment-to-text-and-url-sinks.html	Setting SVGScriptElement.textContent to a plain string
-block-text-node-insertion-into-script-element.html	Regression test: Bypass via appendChild into live script element.
-block-text-node-insertion-into-script-element.html	Regression test: Bypass via insertAdjacentText, initial comment.
-block-text-node-insertion-into-script-element.html	Regression test: Bypass via insertAdjacentText, textContent.
 block-text-node-insertion-into-svg-script-element.html	Regression test: Bypass via appendChild into live script element. svg:script
 block-text-node-insertion-into-svg-script-element.html	Regression test: Bypass via appendChild into off-document script element. svg:script
 block-text-node-insertion-into-svg-script-element.html	Regression test: Bypass via insertAdjacentText, textContent. svg:script

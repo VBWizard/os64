@@ -279,13 +279,14 @@ typedef struct {
     /* Notices, each on the owner thread from inside a script's task. The
      * host records them and acts after the task; it must not enter JS here.
      * script_connected: a verb connected a script element of a kind that
-     * runs (os64_dom_script_kind: classic, module or import map) that had
-     * not started and has a `src` or text, which the binding has now marked
+     * runs (os64_dom_script_kind: classic, module or import map), or filled
+     * a connected one (a child put into it, a `src` given it), that had not
+     * started and has a `src` or text, which the binding has now marked
      * started (NULL: nothing is marked and nothing is told). HTML returns
-     * before that mark for a script with neither, which waits unmarked for
-     * a later connection. The answer is RUN for a classic script with no
-     * `src` the host wants run: the binding runs its text in the realm of
-     * the document it was connected to, inside the verb, under the open
+     * before that mark for a script with neither, which waits unmarked to
+     * be filled or connected again. The answer is RUN for a classic script
+     * with no `src` the host wants run: the binding runs its text in the
+     * realm of the document it was connected to, inside the verb, under the open
      * turn's budget, with document.currentScript set to it, and reports
      * what it throws as the window's error event at once.
      * script_ran: after each RUN, how the script ended, while the binding
@@ -1696,7 +1697,7 @@ void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t
  * inert) is let go with its `blur` and `focusout`, and a removal no
  * script's verb answered is answered, as one task (`*ran`); one that stays
  * has :focus-within recorded again along the flat tree as it stands. It
- * judges again only when the document moved beyond its focus bits or the
+ * judges again only when the document moved beyond its state bits or the
  * style generation moved (os64_dom_set_style_generation). */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
 /* Whether the focus step has work for the next rendering update: a removal
@@ -2381,8 +2382,11 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * rules (type, else language, the sixteen JavaScript MIME essences, module,
  * importmap);
  * it reads attributes only and works without a binding. start marks a script
- * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for no binding or a
- * node its document does not own. A SCRIPT ELEMENT OF ANOTHER DOCUMENT of
+ * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for a node its
+ * document does not own. With no binding made yet (NULL) it is the mark
+ * alone, for a script element of the page's own: whether a sandbox refuses
+ * it is then the host's to ask. A host starts each script as it takes it, so
+ * nothing a script does to it before it runs prepares it again. A SCRIPT ELEMENT OF ANOTHER DOCUMENT of
  * the binding's lifetime group is for a parser of the binding's document
  * handing over the script it stopped at, which a script had moved there:
  * start marks it and answers 0 and does nothing else (no fetch, no run,
@@ -2399,6 +2403,14 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * it would have blocked goes on with the parse at once. */
 os64_dom_script_kind_t os64_dom_script_kind(const os64_html_node_t *node);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
+/* The first of HTML's prepare steps for a script a page's parser has read
+ * to its end, asked by the host before it does anything else with one:
+ * with no `async` attribute its `async` reads true from here, as in other
+ * browsers. False when it has no `src` and no text, or is of no script
+ * type: the host then does nothing with it and never marks it, and it runs
+ * if a script fills it, or connects it again, later. It needs no
+ * binding, so a host that has made none yet asks it too. */
+bool os64_dom_script_parsed(const os64_html_node_t *node);
 /* Whether a Content-Type value (`length` bytes) names JavaScript: its
  * essence, before any `;` and without the white space around it, in any
  * case, is one of the same sixteen essences a script's type is judged by.

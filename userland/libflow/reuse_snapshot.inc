@@ -199,6 +199,10 @@ static bool reuse_read(FReuseSnapshot *r, flow_reuse_stats_t *stats)
     }
     bool shadows = os64_html_has_shadow_roots(r->doc);
     for (; entry; entry = entry->next) {
+        // A user action's bits reach a box through its style alone, which
+        // every reuse compares, so where the pointer or the focus is dirties
+        // nothing: the elements above it are the page's largest boxes.
+        if (os64_html_change_user_action(entry)) continue;
         if (flow_change_structural(r->doc, entry)) {
             if (!r->structural) {
                 r->structural_at = reuse_told_at(r, entry->target);
