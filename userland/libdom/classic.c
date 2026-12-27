@@ -1024,9 +1024,12 @@ static int census_make(os64_dom_t *dom, JSContext *ctx)
      * page's question or listing is asked of it, and the engine hears
      * those on it as on any marked object. */
     const DValue *held[] = {dom->navigator, dom->screen, dom->performance, dom->history, dom->location};
-    for (size_t i = 0; fine && i < sizeof(held) / sizeof(held[0]); i++)
+    for (size_t i = 0; fine && i < sizeof(held) / sizeof(held[0]); i++) {
+        /* A worker's navigator is a WorkerNavigator. */
+        const char *name = i == 0 && d_is_worker(dom) ? "WorkerNavigator" : kObjects[i];
         if (held[i] != NULL && JS_IsObject(held[i]->value))
-            fine = census_add(dom, ctx, table, &n, held[i]->value, kObjects[i], false);
+            fine = census_add(dom, ctx, table, &n, held[i]->value, name, false);
+    }
     if (fine && dom->document != NULL) {
         JSValue document = d_wrap(dom, ctx, dom->document->document);
         if (JS_IsException(document)) {

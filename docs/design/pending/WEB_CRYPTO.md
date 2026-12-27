@@ -102,8 +102,8 @@ does not know.
 
 ## 3. What the spec asks (Web Cryptography Level 2, the editor's draft WPT tests)
 
-- **`crypto.subtle`** is `[SecureContext]`: present on a secure page, as
-  `randomUUID` already is (`d_secure_context`), absent on an insecure one.
+- **`crypto.subtle`** is `[SecureContext]`: present in a secure context, as
+  `randomUUID` already is (`d_secure_context`), absent outside one.
   `SubtleCrypto` has twelve methods: `encrypt`, `decrypt`, `sign`,
   `verify`, `digest`, `generateKey`, `deriveKey`, `deriveBits`,
   `importKey`, `exportKey`, `wrapKey`, `unwrapKey`. **Every one rejects;
@@ -382,13 +382,17 @@ does not know.
   already takes platform objects (Blob, File, DOMException, ImageData),
   so the row is small, a key's three slots and a byte copy; DEBTS, sized
   S. No corpus page posts a key.
-- **Window only.** `crypto` and `subtle` are
-  `[Exposed=(Window,Worker)]`, and a worker-based challenge calls
-  `crypto.subtle` first thing; WORKERS.md gives the rows table `[Exposed]`
-  bits, and the row is marked when they exist. BearSSL is safe across
-  threads as used here: every context is the caller's, and its fast-path
-  getters keep no state (in a build that has those paths, they probe the
-  CPU on each call).
+- **In a worker as in a window.** `crypto` and `subtle` are
+  `[Exposed=(Window,Worker)]`: a dedicated worker's global has the same
+  row by the same installer, and has `subtle`, `randomUUID` and the two
+  interfaces when it is a secure context, which is when its owner is one,
+  whatever its own address (WORKERS.md § Secure contexts, which also has
+  what becomes of an operation at each end a worker can have). The work is
+  done on the call there too, on the worker's thread, so it holds the
+  worker and not the page. BearSSL is safe across threads as used here:
+  every context is the caller's, and its fast-path getters keep no state
+  (in a build that has those paths, they probe the CPU on each call). A
+  PBKDF2 count a worker is stuck in holds the window's leave (DEBTS).
 
 ## 6. Proof
 

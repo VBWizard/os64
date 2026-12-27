@@ -136,7 +136,8 @@ on an http page (read in headless Chrome) has `window.chrome`, the
 plugins, `doNotTrack`, the `NavigatorUAData` interface and V8's printing,
 and lacks `deviceMemory`, `userAgentData` and `screen.isExtended`, which
 their specifications mark `[SecureContext]`. libdom places the same, by
-`d_secure_context`'s answer for the page.
+`d_secure_context`'s answer for the page, or for the worker, which is its
+owner's (WORKERS.md § Secure contexts).
 
 A member of Chrome's that a page kept hold of follows the same state.
 `window.chrome`'s functions, the Navigator getters, `screen.isExtended`'s
@@ -216,7 +217,7 @@ the preset's lines byte for byte.
 Two getters on Navigator.prototype under the Chrome agent, with the
 reference's descriptors (enumerable, configurable, `get deviceMemory` and
 `get doNotTrack`, length 0, no setter), absent under any other agent.
-`deviceMemory` is there on a secure page only, as Device Memory has it;
+`deviceMemory` is there in a secure context only, as Device Memory has it;
 `doNotTrack` is there on every page.
 
 `deviceMemory` approximates the machine's memory as Chrome does (checked
@@ -360,7 +361,7 @@ or the function's own has gone.
 (`third_party/blink/renderer/core/frame/navigator_ua_data.idl`,
 `navigator_ua.idl` and `navigator_ua_data.cc`). The interface is there
 under the Chrome agent on every page. The member is `[SecureContext]`, so
-it is there only on a secure page. The prototype holds the reference's
+it is there only in a secure context. The prototype holds the reference's
 members (`uaData.protoOwn`) and its tag.
 
 - `brands`: Chromium's list for the agent's major version

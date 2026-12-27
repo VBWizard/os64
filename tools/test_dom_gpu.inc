@@ -288,7 +288,7 @@ static void gpu_worker_cases(const char *capture, size_t capture_length, const c
 {
     os64_js_config_t config = fixture_config();
     os64_dom_options_t options = worker_options_for_test();
-    os64_dom_worker_settings_t settings = {&options, "w\0gpu", 5, OS64_DOM_NO_LINK};
+    os64_dom_worker_settings_t settings = {&options, "w\0gpu", 5, OS64_DOM_NO_LINK, true};
     os64_js_outcome_t out;
     DomFixture f = {.runtime = create_fixture(&config)};
     uint64_t before = d_families_made;

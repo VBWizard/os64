@@ -3772,8 +3772,11 @@ scripted-page host and reading the tree it left:
   rule, and yonder said "that control belongs to no form" on every press,
   which is wrong on a page whose scripts act on it (the shop's PDF button,
   whose handler fails on WebAssembly, which QuickJS does not have: the
-  failure is now the status line's last word). Without scripts the
-  sentence stays, since it is then the reason nothing happened.
+  failure is now the status line's last word). In a document that runs no
+  scripts, a sandboxed frame's inside a page that does among them, the
+  sentence stays, since it is then the reason nothing happened (all but a
+  click on a page its own response's sandbox stops the scripts of, under
+  the Modern Web's input: DEBTS.md).
 - **NodeList apart from HTMLCollection** (`collection.c`, `classic.c`):
   `childNodes` and `getElementsByName` are NodeLists over NodeList's
   prototype, and `NodeList`, `HTMLCollection`, `DOMTokenList`,

@@ -229,9 +229,11 @@ mutants = [
      '        result = element != NULL ? d_wrap_in(dom, ctx, element, document) : d_html_error(ctx, status);',
      '        result = element != NULL ? d_wrap(dom, ctx, element) : d_html_error(ctx, status);', (DOM_PAGE,)),
     ('formless-button-quiet-without-scripts', YONDER_C,
-     '    bool scripts_own_it = scripts_live() && (', '    bool scripts_own_it = true && (', (SCRIPTS,)),
+     '    bool scripts_own_it = scripts_live() && page_scripting(p) &&', '    bool scripts_own_it = true &&',
+     (SCRIPTS,)),
     ('formless-button-refused-with-scripts', YONDER_C,
-     '    bool scripts_own_it = scripts_live() && (', '    bool scripts_own_it = false && (', (SCRIPTS,)),
+     '    bool scripts_own_it = scripts_live() && page_scripting(p) &&', '    bool scripts_own_it = false &&',
+     (SCRIPTS,)),
     # P1b: EventTarget.prototype holds the methods, and every target reaches it
     ('target-methods-on-node', EVENT_C,
      '        if (d_method(dom, ctx, target, targets[i].name, target_method, targets[i].argc, targets[i].magic) < 0)',
