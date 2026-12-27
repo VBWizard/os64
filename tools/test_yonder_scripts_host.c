@@ -15070,6 +15070,7 @@ static void storage_cases(void) {
     storage_modern_off_cases();
 }
 
+#ifndef YONDER_HOST_FAKES_ONLY    /* frames_js is this suite's own */
 /* The file written on departure must include work done after arrival,
  * even when the next navigation retires the runtime before page_clear. */
 static void ledger_departure_cases(void)
@@ -15164,13 +15165,16 @@ static void wide_profile_case(void)
     s_started_us = started;
     s_started_cycles = cycles_at_start;
 }
+#endif
 
 static void diag_cases(void) {
     diag_unit_cases();
     diag_setting_cases();
     diag_page_cases();
+#ifndef YONDER_HOST_FAKES_ONLY
     ledger_departure_cases();
     wide_profile_case();
+#endif
     memory_census_cases();
     diag_bytes_case();
     diag_picture_case();
