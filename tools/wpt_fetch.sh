@@ -134,6 +134,7 @@ WPT_DIRS=(
     html/resources
     workers
     trusted-types
+    svg/types/scripted
 )
 
 top=$(git rev-parse --show-toplevel)

@@ -1000,10 +1000,12 @@ static void geometric_bounds(void)
     CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }
 #include "test_svg_hit.inc"
+#include "test_svg_measure.inc"
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     fill_hit_tests();
+    measures();
     geometric_bounds();
     shapes();
     grammar();

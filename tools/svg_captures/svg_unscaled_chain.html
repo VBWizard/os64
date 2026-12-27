@@ -1,0 +1,32 @@
+<!DOCTYPE html><meta charset="utf-8"><title>F37: a non-scaling stroke under hidden containers</title>
+<!-- Builder F37, SVG 3c+3d: moves, zero lengths, flat shapes; a non-scaling stroke's chain. Served by svgt_cap.sh. -->
+<body style="margin:0"><svg id="root" width="400" height="300" viewBox="0 0 200 150"></svg><script>
+var who=new URLSearchParams(location.search).get('c')||'x', out=[], NS='http://www.w3.org/2000/svg', root=document.getElementById('root');
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+function mk(n,a,p){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);(p||root).append(e);return e}
+function row(id,e,at,hits){ var s=[id,e.getTotalLength()]; s.push(at.map(function(d){try{var p=e.getPointAtLength(d);return p.x+','+p.y}catch(x){return 'T:'+x.name}}).join(' '));
+ s.push((hits||[]).map(function(q){return e.isPointInStroke({x:q[0],y:q[1]})}).join(' ')); out.push(s.join('|')); }
+function P(d,a){a=a||{};a.d=d;a['stroke-width']=a['stroke-width']||4;return mk('path',a)}
+function run(){
+ var inner=mk('svg',{x:10,y:10,width:100,height:100,viewBox:'0 0 25 25'}), g=mk('g',{transform:'scale(3)'},inner);
+ function half(e,x,y){if(!e.isPointInStroke({x:x,y:y}))return 'out';var a=0,b=64;for(var i=0;i<40;i++){var m=(a+b)/2;if(e.isPointInStroke({x:x,y:y+m}))a=m;else b=m}return a.toFixed(4)}
+ function N(p,a){a=a||{};a.d='M1 5 h6';a['stroke-width']=12;a['vector-effect']='non-scaling-stroke';return mk('path',a,p)}
+ out.push('nse.chain|'+half(N(g),3,5));
+ function U(kind,at,own){var h=mk(kind,at),i=mk('g',{transform:'scale(5)'},h);return half(N(i,own?{transform:'scale(3)'}:{}),3,5)}
+ out.push('g.in.defs|'+U('defs',{})+' own '+U('defs',{},1));
+ out.push('g.in.defs.scaled|'+U('defs',{transform:'scale(2)'})+' own '+U('defs',{transform:'scale(2)'},1));
+ out.push('g.in.gnone|'+U('g',{style:'display:none',transform:'scale(2)'})+' own '+U('g',{style:'display:none',transform:'scale(2)'},1));
+ out.push('g.in.symbol|'+U('symbol',{viewBox:'0 0 10 10'})+' own '+U('symbol',{viewBox:'0 0 10 10'},1));
+ out.push('g.in.clip|'+U('clipPath',{transform:'scale(2)'})+' own '+U('clipPath',{transform:'scale(2)'},1));
+ out.push('g.in.mask|'+U('mask',{})+' own '+U('mask',{},1)); out.push('g.in.marker|'+U('marker',{viewBox:'0 0 10 10'})); out.push('g.in.pattern|'+U('pattern',{patternTransform:'scale(2)',viewBox:'0 0 10 10'}));
+ out.push('svgnone.in|'+(function(){var h=mk('svg',{style:'display:none',viewBox:'0 0 10 10',width:50,height:50});return half(N(h),3,5)})());
+ out.push('gvis|'+U('g',{visibility:'hidden',transform:'scale(2)'}));
+ var G=mk('g',{transform:'scale(2)'}),K=mk('defs',{},G); out.push('defs.in.g|'+half(N(K),3,5));
+ var Q=mk('g',{transform:'scale(2)'}),R=mk('g',{style:'display:none'},Q); out.push('gnone.in.g|'+half(N(R),3,5));
+ var S=mk('svg',{width:100,height:100,viewBox:'0 0 25 25'}),T=mk('defs',{},S); out.push('defs.in.svg|'+half(N(T),3,5));
+ out.push('a|'+U('a',{transform:'scale(2)'})); out.push('switch|'+U('switch',{transform:'scale(2)'}));
+ out.push('END|'+out.length);
+ var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n');
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+</script>

@@ -1761,8 +1761,8 @@ typedef struct Page {
     // this subdivision. Document/cascade memory is accounted separately.
     size_t svg_bytes, svg_peak;
     yonder_svg_cache_t *svg_cache; // Created by window painting after page installation.
-    // getBBox's measure scenes (svg.h), made at the page's first measuring
-    // read, in this same subdivision.
+    // Its SVG measures (svg.h): the measure scenes and the kept geometry,
+    // made at the page's first measuring read, in this same subdivision.
     yonder_svg_measures_t *svg_measures;
     // Its SVG text's glyph outlines (svg.h), made at its first SVG paint,
     // in this same subdivision.
@@ -31501,6 +31501,8 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
     if(!tree)return read_unlaid_answers(doc)?OS64_GEOMETRY_OK:OS64_GEOMETRY_ENGINE_ERROR;
     svg_status_t status=yonder_svg_contains(doc,env.cascade,tree,node,env.zoom,
         memory,cancelled,cancel_context,x,y,inside);
+    // A shape outside the document has no style, and holds no point.
+    if(status==SVG_UNSUPPORTED && os64_html_shadow_including_root(node)->kind!=OS64_HTML_DOCUMENT)return OS64_GEOMETRY_OK;
     switch(status) {
     case SVG_OK:return OS64_GEOMETRY_OK;
     case SVG_LIMIT:return OS64_GEOMETRY_LIMIT;
@@ -31546,11 +31548,96 @@ static svg_status_t svg_screen(const Page *p, const flow_tree_t *tree, uint32_t 
     return SVG_OK;
 }
 
-// getBBox's, getComputedTextLength's, the per-character members' and
-// getCTM's and getScreenCTM's provider: the box, a text's length, its
-// characters and the matrices, from the page's
-// current layout, through the Page's measure scenes (svg.h), made at its
-// first measuring read and charged to its SVG ledger; a text is laid out
+// The Page's measures (svg.h), made at its first measuring read and charged
+// to its SVG ledger; NULL when there is no memory for them.
+static yonder_svg_measures_t *page_svg_measures(Page *p)
+{
+    if (p->svg_measures == NULL) {
+        os64_geometry_memory_t ledger = {p, svg_allocate, svg_free};
+        p->svg_measures = yonder_svg_measures_create(&ledger);
+    }
+    return p->svg_measures;
+}
+
+static os64_geometry_status_t svg_measure_status(svg_status_t status)
+{
+    switch (status) {
+    case SVG_OK:
+        return OS64_GEOMETRY_OK;
+    case SVG_LIMIT:
+        return OS64_GEOMETRY_LIMIT;
+    case SVG_NO_MEMORY:
+        return OS64_GEOMETRY_NO_MEMORY;
+    case SVG_CANCELLED:
+        return OS64_GEOMETRY_CANCELLED;
+    default:
+        return OS64_GEOMETRY_ENGINE_ERROR;
+    }
+}
+
+// The measuring provider's outline half: getTotalLength's,
+// getPointAtLength's and isPointInStroke's answers, from the geometry the
+// Page's measures keep (yonder_svg_geometry). A path's own `d` is all its
+// length asks of the page, so it is answered with no layout made; every
+// other question reads the current layout's cascade. A stroke this cannot
+// outline, or that passes a limit, covers no point; a shape's length and
+// points are refused for a size it cannot resolve. No memory, and a script
+// out of its budget, refuse any of them. A frame with nothing laid out has
+// no box to resolve a shape's percentages against, and answers a shape's
+// outline as empty.
+static os64_geometry_status_t svg_outline(const os64_html_document_t *doc, const os64_html_node_t *node,
+                                          const os64_dom_svg_query_t *query, const os64_geometry_memory_t *memory,
+                                          bool (*cancelled)(void *), void *cancel_context,
+                                          os64_dom_svg_answer_t *answer, os64_dom_geometry_stats_t *cost)
+{
+    bool stroke = query->ask == OS64_DOM_SVG_STROKE;
+    flow_env_t env = {0};
+    const flow_tree_t *tree = NULL;
+    if (stroke || !os64_streq(node->name, "path")) {
+        tree = layout_current(doc, &env, &cost->layouts, &cost->elapsed_us);
+        if (tree == NULL) {
+            if (!read_unlaid_answers(doc))
+                return OS64_GEOMETRY_ENGINE_ERROR;
+            answer->none = os64_html_shadow_including_root(node)->kind != OS64_HTML_DOCUMENT;
+            answer->empty = !answer->none;
+            return OS64_GEOMETRY_OK;
+        }
+    }
+    Page *p = page_of_doc(doc);
+    if (p == NULL)
+        return OS64_GEOMETRY_ENGINE_ERROR;
+    if (page_svg_measures(p) == NULL)
+        return OS64_GEOMETRY_NO_MEMORY;
+    yonder_svg_geometry_query_t q = {stroke                                 ? YONDER_SVG_IN_STROKE
+                                     : query->ask == OS64_DOM_SVG_POINT_AT ? YONDER_SVG_POINT_AT
+                                                                            : YONDER_SVG_LENGTH,
+                                     query->x, query->y};
+    yonder_svg_geometry_t got;
+    svg_status_t status =
+        yonder_svg_geometry(p->svg_measures, doc, tree != NULL ? env.cascade : NULL, tree, env.zoom, node, memory,
+                            os64_freetype_geometry_v1(), cancelled, cancel_context, &q, &got);
+    // A shape outside the document has no style to take its numbers from:
+    // the answer stands `none`. One inside it is refused by a size this
+    // cannot resolve, which is not that and is not said as that.
+    bool outside = os64_html_shadow_including_root(node)->kind != OS64_HTML_DOCUMENT;
+    if (stroke ? status == SVG_UNSUPPORTED || status == SVG_LIMIT || status == SVG_MALFORMED
+               : status == SVG_UNSUPPORTED && outside)
+        return OS64_GEOMETRY_OK;
+    if (status != SVG_OK)
+        return svg_measure_status(status);
+    answer->none = false;
+    answer->length = got.length;
+    answer->start[0] = got.point[0];
+    answer->start[1] = got.point[1];
+    answer->empty = got.empty;
+    answer->inside = got.inside;
+    return OS64_GEOMETRY_OK;
+}
+
+// The measuring members' provider (dom.h, os64_dom_svg_ask_t): the box, a
+// text's length, its characters and the matrices, from the page's current
+// layout, through the Page's measure scenes (svg.h), and the outline's
+// answers (svg_outline); a text is laid out
 // with the page's fonts, as its inline drawing is, and the glyph cache is
 // neither asked nor made, since a measure places no glyph. A frame with
 // nothing laid out draws nothing and answers zeros, no characters and
@@ -31565,6 +31652,8 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
     *box = (os64_dom_svg_answer_t){.none = true, .at = -1, .matrix = {1, 0, 0, 1, 0, 0}};
     if (!os64_html_owns_node(doc, node))
         return OS64_GEOMETRY_BAD_ARGUMENT;
+    if (query->ask == OS64_DOM_SVG_LENGTH || query->ask == OS64_DOM_SVG_POINT_AT || query->ask == OS64_DOM_SVG_STROKE)
+        return svg_outline(doc, node, query, memory, cancelled, cancel_context, box, cost);
     flow_env_t env;
     const flow_tree_t *tree = layout_current(doc, &env, &cost->layouts, &cost->elapsed_us);
     if (!tree)
@@ -31572,12 +31661,8 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
     Page *p = page_of_doc(doc);
     if (p == NULL)
         return OS64_GEOMETRY_ENGINE_ERROR;
-    if (p->svg_measures == NULL) {
-        os64_geometry_memory_t ledger = {p, svg_allocate, svg_free};
-        p->svg_measures = yonder_svg_measures_create(&ledger);
-        if (p->svg_measures == NULL)
-            return OS64_GEOMETRY_NO_MEMORY;
-    }
+    if (page_svg_measures(p) == NULL)
+        return OS64_GEOMETRY_NO_MEMORY;
     // The scenes are keyed on the given count of the tree read: a page not
     // on screen is read from the one measured beside it, whose count is the
     // measure's; a tree with neither keeps no scene.
@@ -31615,20 +31700,9 @@ static os64_geometry_status_t script_svg_measure(void *opaque, const os64_html_n
         if (status == SVG_OK)
             *box = (os64_dom_svg_answer_t){c.extent[0], c.extent[1], c.extent[2], c.extent[3], c.length,
                                            {c.start[0], c.start[1]}, {c.end[0], c.end[1]}, (uint32_t)c.count,
-                                           c.none, (int32_t)c.at, {1, 0, 0, 1, 0, 0}};
+                                           c.none, (int32_t)c.at, {1, 0, 0, 1, 0, 0}, false, false};
     }
-    switch (status) {
-    case SVG_OK:
-        return OS64_GEOMETRY_OK;
-    case SVG_LIMIT:
-        return OS64_GEOMETRY_LIMIT;
-    case SVG_NO_MEMORY:
-        return OS64_GEOMETRY_NO_MEMORY;
-    case SVG_CANCELLED:
-        return OS64_GEOMETRY_CANCELLED;
-    default:
-        return OS64_GEOMETRY_ENGINE_ERROR;
-    }
+    return svg_measure_status(status);
 }
 
 // getComputedStyle's provider: the element's resolved style read from the
@@ -34385,7 +34459,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     fresh.sheets_changed = found->sheets_changed;
     found->sheets = NULL;
     found->nsheets = found->sheets_waiting = found->sheets_ready = 0;
-    // The measure scenes a parse-time getBBox made, and any SVG glyphs, with
+    // The measures a parse-time read made (svg.h), and any SVG glyphs, with
     // what they are charged (the stream's page has no raster variants, and
     // a query's scratch is freed in the query).
     fresh.svg_measures = found->svg_measures;
@@ -35293,8 +35367,9 @@ static os64_geometry_status_t __attribute__((noinline)) svg_allocate(void *ctx, 
     const void *caller = __builtin_return_address(0);
     Page *p = ctx;
     *out = NULL;
-    // The raster variants go first, then the measure tables (none while a
-    // read answers from one, svg.h), then the glyphs no paint is using.
+    // The raster variants go first, then the measure tables and the kept
+    // geometry (neither while a read answers from one, svg.h), then the
+    // glyphs no paint is using.
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         yonder_svg_cache_trim(p->svg_cache);
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)

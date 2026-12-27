@@ -564,6 +564,7 @@ static void stroke_cases(const char *dir)
 #include "test_yonder_svg_cache.inc"
 #include "test_yonder_svg_partial.inc"
 #include "test_yonder_svg_text.inc"
+#include "test_yonder_svg_geometry.inc"
 
 int main(int argc, char **argv)
 {
@@ -575,6 +576,7 @@ int main(int argc, char **argv)
     kEnv.text = s_text;
     size_t base = live;
     text_cases(argv[1]);
+    geometry_cases();
     partial_element_cases();
     partial_element_contracts();
     svg_cache_adapter_contracts();

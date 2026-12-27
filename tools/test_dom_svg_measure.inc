@@ -6,7 +6,9 @@
 // data-box="refuse" answers the reason in data-why; getCTM's matrix is
 // data-ctm ("a b c d e f") and getScreenCTM's data-sctm, all zeros where
 // the attribute is absent (where the binding's own identity does not
-// reach). What a real layout
+// reach). Its outline is data-length long and runs along y = 0.1, its
+// stroke covers (2, 3) alone, and data-outline="none" or "empty" answers
+// that instead. What a real layout
 // answers is the scripted host's (test_yonder_svg_measure.inc) and the SVG
 // host's (test_yonder_svg_text_measure.inc).
 #include "../userland/libdom/internal.h"
@@ -33,6 +35,18 @@ static os64_geometry_status_t dom_measure_provider(void *opaque, const os64_html
         }
         return OS64_GEOMETRY_OK;
     }
+    if (query->ask == OS64_DOM_SVG_LENGTH || query->ask == OS64_DOM_SVG_POINT_AT ||
+        query->ask == OS64_DOM_SVG_STROKE) {
+        const os64_html_attr_t *outline = os64_html_attr(node, "data-outline");
+        const os64_html_attr_t *length = os64_html_attr(node, "data-length");
+        box->none = outline && strcmp(outline->value, "none") == 0;
+        box->empty = outline && strcmp(outline->value, "empty") == 0;
+        if (length) sscanf(length->value, "%lf", &box->length);
+        box->start[0] = query->x;
+        box->start[1] = 0.1;
+        box->inside = query->x == 2 && query->y == 3;
+        return OS64_GEOMETRY_OK;
+    }
     if (query->ask == OS64_DOM_SVG_BOX) {
         if (a && a->value) sscanf(a->value, "%lf %lf %lf %lf", &box->x, &box->y, &box->width, &box->height);
         const os64_html_attr_t *length = os64_html_attr(node, "data-length");
@@ -47,7 +61,7 @@ static os64_geometry_status_t dom_measure_provider(void *opaque, const os64_html
     if (query->ask == OS64_DOM_SVG_CHAR) {
         double x = 10.0 * query->index;
         *box = (os64_dom_svg_answer_t){x, 5, 10, 20, 0, {x, 20}, {x + 10, 20}, box->chars, false, -1,
-                                       {1, 0, 0, 1, 0, 0}};
+                                       {1, 0, 0, 1, 0, 0}, false, false};
     } else if (query->ask == OS64_DOM_SVG_SUBSTRING) {
         uint32_t left = box->chars - query->index;
         box->length = 10.0 * (query->count < left ? query->count : left);
@@ -182,6 +196,106 @@ static void dom_svg_measure_cases(void)
         "try{p.matrixTransform({})}catch(e){assert(e.message===\"Failed to execute 'matrixTransform' on 'SVGPoint': parameter 1 is not of type 'SVGMatrix'.\",e.message)}",
         "SVGPoint and createSVGPoint: members, floats, and matrixTransform refusing what is not an SVGMatrix");
     fixture_free(&f);
+}
+
+// getTotalLength, getPointAtLength, isPointInStroke, pathLength and
+// SVGAnimatedNumber: names, order, brands, conversions, words and refusals
+// as tools/svg_captures/svg_path_length_headless159.txt has them (the
+// plen., len., at. and stroke. rows).
+static void dom_svg_outline_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    int calls = 0;
+    os64_dom_set_svg_measure(f.binding, dom_measure_provider, &calls);
+#define OUTLINE_PRELUDE STORAGE_ASSERT \
+    "var NS='http://www.w3.org/2000/svg',G=SVGGeometryElement.prototype,A=SVGAnimatedNumber.prototype;" \
+    "function msg(f){try{f()}catch(e){return e.name+': '+e.message}return 'no throw'}" \
+    "function is(a,b){assert(a===b,'wanted '+b+' got '+a)}" \
+    "function make(n){return document.createElementNS(NS,n)}var p=make('path');" \
+    "var LEN=\"InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': \"," \
+    "AT=\"Failed to execute 'getPointAtLength' on 'SVGGeometryElement': \",ILL='TypeError: Illegal invocation';"
+    dom_script(&f, OUTLINE_PRELUDE
+        "is(Object.getOwnPropertyNames(G).filter(n=>n!=='constructor').join(),"
+        "  'pathLength,getPointAtLength,getTotalLength,isPointInFill,isPointInStroke');"
+        "is(Object.getOwnPropertyNames(A).filter(n=>n!=='constructor').join(),'baseVal,animVal');"
+        "is(G.getPointAtLength.length+','+G.getTotalLength.length+','+G.isPointInStroke.length,'1,0,0');"
+        "assert(!('getTotalLength' in make('g'))&&!('pathLength' in make('text')),'geometry elements alone');"
+        "p.setAttribute('data-length','0.1');is(p.getTotalLength(),Math.fround(0.1));"
+        "var q=p.getPointAtLength('7.1');assert(q instanceof SVGPoint&&!(q instanceof DOMPoint),'an SVGPoint');"
+        "is(q.x,Math.fround(7.1));is(q.y,Math.fround(0.1));assert(q!==p.getPointAtLength(7.1),'a fresh one each call');"
+        "is(msg(()=>G.getTotalLength.call(make('g'))),ILL);is(msg(()=>G.getPointAtLength.call(make('g'))),ILL);"
+        "is(msg(()=>G.isPointInStroke.call(make('text'),{})),ILL);throws('TypeError',()=>G.getTotalLength.call({}));"
+        "is(msg(()=>p.getPointAtLength()),'TypeError: '+AT+'1 argument required, but only 0 present.');"
+        "for(var bad of [NaN,Infinity,1e300,'x',undefined])is(msg(()=>p.getPointAtLength(bad)),'TypeError: '+AT+'The provided float value is non-finite.');"
+        "is(p.getPointAtLength(null).x,0);is(p.getPointAtLength(1e30).x,Math.fround(1e30));",
+        "getTotalLength and getPointAtLength: names, floats, brands and conversions");
+    check(calls == 5, "svg outline: a call that converts asks the provider once, and a refused one never");
+    calls = 0;
+    dom_script(&f, OUTLINE_PRELUDE
+        "p.setAttribute('data-outline','empty');is(p.getTotalLength(),0);"
+        "is(msg(()=>p.getPointAtLength(1)),'InvalidStateError: '+AT+\"The element's path is empty.\");"
+        "is(msg(()=>p.getPointAtLength(NaN)),'TypeError: '+AT+'The provided float value is non-finite.');"
+        "p.setAttribute('data-outline','none');is(msg(()=>p.getTotalLength()),LEN+'This element is non-rendered element.');"
+        "is(msg(()=>p.getPointAtLength(1)),'InvalidStateError: '+AT+'The element is in an inactive document.');"
+        "p.setAttribute('data-box','refuse');throws('InvalidStateError',()=>p.getTotalLength());"
+        "p.setAttribute('data-why','limit');throws('QuotaExceededError',()=>p.getPointAtLength(0));"
+        "throws('QuotaExceededError',()=>p.isPointInStroke());",
+        "getTotalLength and getPointAtLength: an empty outline, none, and the provider's refusals");
+    calls = 0;
+    dom_script(&f, OUTLINE_PRELUDE
+        "assert(p.isPointInStroke({x:2,y:3})===true&&p.isPointInStroke(new DOMPoint(2,3))===true,'covered');"
+        "assert(p.isPointInStroke({x:2,y:4})===false&&p.isPointInStroke()===false&&p.isPointInStroke(null)===false,'not covered');"
+        "p.isPointInStroke({get x(){p.setAttribute('data-outline','none');return 2},y:3});",
+        "isPointInStroke: a point dictionary");
+    check(calls == 6, "svg outline: each isPointInStroke asks the provider once");
+    calls = 0;
+    dom_script(&f, OUTLINE_PRELUDE
+        "assert(p.isPointInStroke({x:NaN,y:3})===false&&p.isPointInStroke({x:2,y:Infinity})===false,'nowhere');"
+        "throws('TypeError',()=>p.isPointInStroke(2));",
+        "isPointInStroke: a point that is nowhere and one that is no point");
+    check(calls == 0, "svg outline: a point that is nowhere asks the provider nothing");
+    os64_dom_set_svg_measure(f.binding, NULL, NULL);
+    dom_script(&f, OUTLINE_PRELUDE
+        "throws('InvalidStateError',()=>p.getTotalLength());"
+        "var n=p.pathLength;assert(n instanceof SVGAnimatedNumber&&String(n)==='[object SVGAnimatedNumber]','an SVGAnimatedNumber');"
+        "assert(n===p.pathLength,'the same object at each read');n.mine=4;is(p.pathLength.mine,4);"
+        "is(n.baseVal+','+n.animVal,'0,0');"
+        "for(var [t,v] of [['0.1',Math.fround(0.1)],['-5',-5],['1e3',1000],[' 7 ',7],['+4',4],['.5',.5],['abc',0],['',0],['NaN',0],['5px',0],"
+        "  ['1e40',0],['7 8',0],['5,',0],['0x10',0]]){p.setAttribute('pathLength',t);is(n.baseVal,v);is(n.animVal,v)}"
+        "function put(v){n.baseVal=v;return p.getAttribute('pathLength')+' '+n.baseVal}"
+        "is(put(0.1),'0.1 '+Math.fround(0.1));is(put(-3),'-3 -3');is(put(8),'8 8');is(put('9'),'9 9');is(put(100),'100 100');is(put(0),'0 0');"
+        "is(put(1e21),'1.00000e+21 '+Math.fround(1e21));is(put(1e-7),'1.00000e-7 '+Math.fround(1e-7));is(put(123456.789),'123457 123457');"
+        "for(var bad of [NaN,Infinity,1e40,'x',undefined])is(msg(()=>{n.baseVal=bad}),"
+        "  \"TypeError: Failed to set the 'baseVal' property on 'SVGAnimatedNumber': The provided float value is non-finite.\");"
+        "is(p.getAttribute('pathLength'),'123457');"
+        "p.removeAttribute('pathLength');is(n.baseVal,0);assert(!p.hasAttribute('pathLength'),'a read writes nothing');",
+        "pathLength: one object an element, both values its attribute's, and the text a write leaves");
+    dom_script(&f, "'use strict';" OUTLINE_PRELUDE
+        "var n=p.pathLength,b=Object.getOwnPropertyDescriptor(A,'baseVal'),d=Object.getOwnPropertyDescriptor(G,'pathLength');"
+        "throws('TypeError',()=>{n.animVal=3});throws('TypeError',()=>{p.pathLength=3});"
+        "assert(typeof d.get==='function'&&d.set===undefined&&d.enumerable&&d.configurable,'a getter alone');"
+        "is(msg(()=>b.get.call({})),ILL);is(msg(()=>b.set.call({},3)),ILL);is(msg(()=>d.get.call(make('g'))),ILL);"
+        "is(msg(()=>b.get.call(p)),ILL);throws('TypeError',()=>new SVGAnimatedNumber());"
+        "assert(make('rect').pathLength!==n&&make('rect').pathLength.baseVal===0,'one an element');"
+        /* A page's own toPrecision writes no attribute. */
+        "var was=Number.prototype.toPrecision;Number.prototype.toPrecision=()=>'evil';"
+        "try{n.baseVal=2.5;is(p.getAttribute('pathLength'),'2.5')}finally{Number.prototype.toPrecision=was}"
+        "var seen=0;new MutationObserver(r=>{seen+=r.length}).observe(p,{attributes:true});n.baseVal=6;"
+        "Promise.resolve().then(()=>{window.numberSeen=seen});"
+        "window.keptNumber=make('path').pathLength;window.keptPath=make('path');keptPath.pathLength.mine=1;",
+        "SVGAnimatedNumber: descriptors, brands, a page's toPrecision, and views kept alone");
+    dom_script(&f, STORAGE_ASSERT "assert(window.numberSeen===1,'a write is an attribute change, seen once: '+window.numberSeen);",
+        "pathLength: a write is heard as setAttribute's is");
+    JS_RunGC(f.binding->engine);
+    d_safe_point(f.binding);
+    dom_script(&f, STORAGE_ASSERT
+        "keptNumber.baseVal=12;assert(keptNumber.baseVal===12&&keptNumber.animVal===12,'the number held alone keeps its element');"
+        "assert(keptPath.pathLength.mine===1,'the element held alone keeps its number');"
+        "window.keptNumber=window.keptPath=null;",
+        "pathLength: after a collection");
+    fixture_free(&f);
+#undef OUTLINE_PRELUDE
 }
 
 // SVGMatrix, SVGTransform and the SVGSVGElement factories against Chrome

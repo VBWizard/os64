@@ -255,6 +255,80 @@ static bool interval(Cutter *c, const Segment *segments, size_t n, Span span, do
     }
     return true;
 }
+// Commands a stroke takes: each contour begins with a MOVE and ends at its
+// CLOSE, and every number is finite.
+static bool valid(Cutter *c, const Command *input, size_t count)
+{
+    bool contour=false, closed=false;
+    for (size_t i=0;i<count;++i) {
+        if (!spend(c, 1)) return false;
+        Command v=input[i];
+        bool bad=v.verb<OS64_GEOMETRY_MOVE || v.verb>OS64_GEOMETRY_CLOSE ||
+            (v.verb!=OS64_GEOMETRY_MOVE && (!contour || closed));
+        if (v.verb==OS64_GEOMETRY_MOVE) { contour=true; closed=false; }
+        if (v.verb==OS64_GEOMETRY_CLOSE) closed=true;
+        unsigned n=v.verb==OS64_GEOMETRY_CLOSE?0:v.verb==OS64_GEOMETRY_CUBIC?3:v.verb==OS64_GEOMETRY_QUADRATIC?2:1;
+        for(unsigned j=0;j<n;++j) bad=bad||!isfinite(v.p[j].x)||!isfinite(v.p[j].y);
+        if (bad) { c->why=OS64_GEOMETRY_BAD_ARGUMENT; return false; }
+    }
+    return true;
+}
+// How closely a contour is measured, so that its dashes land within `error`
+// of their places once mapped. Not above zero when the map is not finite.
+static double metric(const Map *map, double error)
+{
+    double norm = fmax(fabs(map->a) + fabs(map->c), fabs(map->b) + fabs(map->d));
+    return isfinite(norm) ? error / (8 * fmax(1, norm)) : 0;
+}
+// The segment `v` draws from `current` in a contour begun at `start`, and
+// its length, added to `length`.
+static bool drawn(Cutter *c, const Command *v, Point start, Point current, double precision,
+                  Segment *s, double *length)
+{
+    *s = (Segment){.p = {current},
+                   .degree = v->verb == OS64_GEOMETRY_CUBIC       ? 3
+                             : v->verb == OS64_GEOMETRY_QUADRATIC ? 2
+                                                                  : 1};
+    for (unsigned j = 0; j < s->degree; ++j)
+        s->p[j + 1] = v->verb == OS64_GEOMETRY_CLOSE ? start : v->p[j];
+    if (!measure(c, s, precision, 0, &s->length))
+        return false;
+    double next = *length + s->length;
+    if (!isfinite(next) || (s->length > 0 && next <= *length)) {
+        c->why = OS64_GEOMETRY_LIMIT;
+        return false;
+    }
+    *length = next;
+    return true;
+}
+os64_geometry_status_t draw2d_stroke_length(const draw2d_stroke_ops_t *ops, const Command *input,
+    size_t command_count, const Map *map, double error, double *length)
+{
+    if (!ops || !ops->spend || !map || !length || (command_count && !input) || !isfinite(error) || error <= 0)
+        return OS64_GEOMETRY_BAD_ARGUMENT;
+    *length = 0;
+    if (command_count > ops->command_limit) return OS64_GEOMETRY_LIMIT;
+    Cutter storage = {ops, OS64_GEOMETRY_OK}, *c = &storage;
+    double metric_error = metric(map, error), total = 0;
+    if (!valid(c, input, command_count)) return c->why;
+    if (!(metric_error > 0)) return OS64_GEOMETRY_LIMIT;
+    for (size_t first = 0, finish; first < command_count; first = finish) {
+        for (finish = first + 1; finish < command_count && input[finish].verb != OS64_GEOMETRY_MOVE;)
+            ++finish;
+        Point start = input[first].p[0], current = start;
+        double contour = 0;
+        for (size_t i = first + 1; i < finish; ++i) {
+            Segment s;
+            if (!drawn(c, &input[i], start, current, metric_error / (finish - first - 1), &s, &contour))
+                return c->why;
+            current = s.p[s.degree];
+        }
+        total += contour;
+    }
+    if (!isfinite(total)) return OS64_GEOMETRY_LIMIT;
+    *length = total;
+    return OS64_GEOMETRY_OK;
+}
 os64_geometry_status_t draw2d_stroke_cut(const draw2d_stroke_ops_t *ops,
     const Command *input, size_t command_count, const Map *map, double error, const Style *style)
 {
@@ -266,25 +340,14 @@ os64_geometry_status_t draw2d_stroke_cut(const draw2d_stroke_ops_t *ops,
     for (size_t i=0;i<style->dash.count;++i)
         if (!isfinite(style->dash.values[i]) || style->dash.values[i]<0) return OS64_GEOMETRY_BAD_ARGUMENT;
     Cutter storage = {ops, OS64_GEOMETRY_OK}, *c = &storage;
-    bool contour=false, closed=false;
-    for (size_t i=0;i<command_count;++i) {
-        if (!spend(c, 1)) return c->why;
-        Command v=input[i];
-        if (v.verb<OS64_GEOMETRY_MOVE || v.verb>OS64_GEOMETRY_CLOSE ||
-            (v.verb!=OS64_GEOMETRY_MOVE && (!contour || closed))) return OS64_GEOMETRY_BAD_ARGUMENT;
-        if (v.verb==OS64_GEOMETRY_MOVE) { contour=true; closed=false; }
-        if (v.verb==OS64_GEOMETRY_CLOSE) closed=true;
-        unsigned n=v.verb==OS64_GEOMETRY_CLOSE?0:v.verb==OS64_GEOMETRY_CUBIC?3:v.verb==OS64_GEOMETRY_QUADRATIC?2:1;
-        for(unsigned j=0;j<n;++j) if(!isfinite(v.p[j].x)||!isfinite(v.p[j].y)) return OS64_GEOMETRY_BAD_ARGUMENT;
-    }
+    if (!valid(c, input, command_count)) return c->why;
     double sum = 0;
     for (size_t i = 0; i < style->dash.count; ++i)
         sum += style->dash.values[i];
     if (style->dash.count % 2)
         sum *= 2;
-    double norm = fmax(fabs(map->a) + fabs(map->c), fabs(map->b) + fabs(map->d));
-    double metric_error = error / (8 * fmax(1, norm));
-    if (!isfinite(sum) || !isfinite(norm) || !(metric_error > 0))
+    double metric_error = metric(map, error);
+    if (!isfinite(sum) || !(metric_error > 0))
         return OS64_GEOMETRY_LIMIT;
     Output a = false, b = true; Output *center = &a, *caps = &b;
     Segment *segments = NULL;
@@ -315,20 +378,9 @@ os64_geometry_status_t draw2d_stroke_cut(const draw2d_stroke_ops_t *ops,
         size_t n = 0;
         double length = 0, precision = metric_error / (count - 1);
         for (size_t i = 1; i < count; ++i) {
-            Segment s = {.p = {current},
-                         .degree = commands[i].verb == OS64_GEOMETRY_CUBIC       ? 3
-                                   : commands[i].verb == OS64_GEOMETRY_QUADRATIC ? 2
-                                                                                 : 1};
-            for (unsigned j = 0; j < s.degree; ++j)
-                s.p[j + 1] = commands[i].verb == OS64_GEOMETRY_CLOSE ? start : commands[i].p[j];
-            if (!measure(c, &s, precision, 0, &s.length))
+            Segment s;
+            if (!drawn(c, &commands[i], start, current, precision, &s, &length))
                 goto done;
-            double next = length + s.length;
-            if (!isfinite(next) || (s.length > 0 && next <= length)) {
-                c->why = OS64_GEOMETRY_LIMIT;
-                goto done;
-            }
-            length = next;
             current = s.p[s.degree];
             segments = grow(c, segments, &segment_capacity, n, sizeof(*segments),
                                 c->ops->command_limit);
