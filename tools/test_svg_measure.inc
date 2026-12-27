@@ -628,7 +628,8 @@ static void number_attributes(void)
     } rows[] = {{"10", true, 10},   {"0", true, 0},    {"-10", true, -10}, {"abc", false, 0},
                 {"10px", false, 0}, {"", false, 0},    {" 10 ", true, 10}, {"1e1", true, 10},
                 {"1e40", false, 0}, {"0.5", true, .5}, {"50%", false, 0},  {"0.1", true, 0.1f},
-                {"10 10", false, 0}, {"1e999", false, 0}};
+                {"10 10", false, 0}, {"1e999", false, 0}, {"5.", false, 0}, {"-5. ", false, 0},
+                {"5.e1", false, 0}, {".5", true, .5}, {"+.5", true, .5},   {"1e1.", false, 0}};
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
         double v = 7;
         CHECK(svg_number_attribute((svg_string_t){rows[i].text, strlen(rows[i].text)}, &v) ==

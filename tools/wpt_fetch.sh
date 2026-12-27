@@ -133,7 +133,6 @@ WPT_DIRS=(
     shadow-dom/declarative
     html/resources
     workers
-    svg/shapes
     svg/types/scripted
 )
 

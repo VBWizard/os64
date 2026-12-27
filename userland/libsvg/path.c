@@ -493,6 +493,10 @@ bool svg_number_attribute(svg_string_t text, double *out)
     Parser p = {.context = &c, .text = text};
     double v;
     *out = 0;
+    /* The scanner takes a path's "5.", which is no number in an attribute. */
+    for (size_t i = 0; i < text.size; ++i)
+        if (text.data[i] == '.' && (i + 1 == text.size || !digit(text.data[i + 1])))
+            return false;
     if (!whitespace(&p) || !number(&p, &v) || !whitespace(&p) || p.at != text.size ||
         fabs(v) >= 0x1.ffffffp+127)
         return false;
