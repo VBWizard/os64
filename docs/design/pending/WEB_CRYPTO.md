@@ -377,11 +377,10 @@ does not know.
   recorder, and one sign-in library. If the P5 says it is too slow,
   that operation alone moves to yonder's worker pool, then; it is the one
   operation where "in parallel" would be felt.
-- **A CryptoKey cannot be cloned** (`postMessage`, structured clone):
-  DataCloneError, as for any object `clone.c` cannot clone. `clone.c`
-  already takes platform objects (Blob, File, DOMException, ImageData),
-  so the row is small, a key's three slots and a byte copy; DEBTS, sized
-  S. No corpus page posts a key.
+- **A CryptoKey is cloned** by everything that goes through the
+  structured clone (`structuredClone`, `postMessage` to a window, a frame,
+  a worker or a port, a performance mark's `detail`): § A key in a
+  message. `history.state` is JSON and holds none (DEBTS).
 - **In a worker as in a window.** `crypto` and `subtle` are
   `[Exposed=(Window,Worker)]`: a dedicated worker's global has the same
   row by the same installer, and has `subtle`, `randomUUID` and the two
@@ -393,6 +392,98 @@ does not know.
   every context is the caller's, and its fast-path getters keep no state
   (in a build that has those paths, they probe the CPU on each call). A
   PBKDF2 count a worker is stuck in holds the window's leave (DEBTS).
+
+### A key in a message
+
+CryptoKey is `[SecureContext, Exposed=(Window,Worker), Serializable]`
+(WPT's vendored `interfaces/webcrypto.idl`). The serialization and
+deserialization steps were built from knowledge and from what Chrome 159
+and Firefox did in a probe of our own; they were **not checked against the
+specification's text**, which was not at hand. WPT's `serialization/` files
+for the algorithms this browser has are required
+(`tools/wpt/expected/WebCryptoAPI.txt`).
+
+**What crosses** is the key's own slots: type, extractability, algorithm
+(with its hash or curve and its length in bits), usages and material. A key
+that cannot be exported crosses like any other, and its copy cannot be
+exported either. Nothing a page did to the key or to the objects its
+`algorithm` and `usages` answer is read, and no page code runs. The copy is
+a new object of the realm that reads it, its `algorithm` and `usages` made
+there; one key met twice in a message is one key in the copy, through the
+record and through the pack. A key in a transfer list, or a Proxy of one,
+is a DataCloneError. Both browsers do each of these.
+
+**Where the reader's context is not secure** there is no CryptoKey to make:
+the read is a DataCloneError, so a message is a `messageerror` whose data is
+null and whose ports are given up, at whatever depth the key was.
+
+**The record** (`clone.c`) holds a `DKeyShape` and a copy of the material;
+`subtle.c` alone knows what a key is, and gives the clone its verbs:
+`d_crypto_key_get`, `d_crypto_key_new`, `d_crypto_key_shape_ok`,
+`d_crypto_key_material_ok` and `d_crypto_key_wipe`.
+
+**The pack** (`clone_pack.c` § THE FORM, kind 0x1E) reaches the reader as
+bytes off a pipe, and every `crypto.subtle` method trusts the key it is
+handed, so the unpacker takes only a key an import or a generation here
+makes. The material's length is not on the wire; it follows from the shape.
+
+| Fact | Refused when |
+|---|---|
+| algorithm, hash, curve | not in the form's tables |
+| flags | a spare bit is set |
+| type | not secret for AES, HMAC, HKDF and PBKDF2; not public or private for ECDSA and ECDH |
+| usages | outside what that algorithm and type may carry; none, on a secret or a private key |
+| extractable | set on HKDF or PBKDF2 |
+| bits | not 128, 192 or 256 for AES; 0 for HMAC; not whole bytes for HKDF and PBKDF2 |
+| an HMAC key's last byte | a bit past the key's length is set (one spelling) |
+| a private key's scalar | 0, or not below the curve's order |
+| a point | not the uncompressed form (its first byte is not 4) |
+
+**A point is not checked to be on its curve there.** The check takes 56 us
+for P-256, 222 us for P-384 and 400 us for P-521 (the development machine,
+the core at `-O2`), and a full pack holds about 120,000 public P-521 keys,
+which would hold its receiver for the better part of a minute. Only a
+forged pack holds such a point, and what uses one stands up to it: ECDH
+refuses the other party's (OperationError), ECDSA's `verify` answers false,
+and an export or a wrap gives back the bytes the pack held. A private key's
+own point is used by nothing but its export, so a pair that disagrees
+harms only whoever forged it.
+
+**Whose copy ends when:**
+
+| Event | The sender's key | The record (engine memory) | The pack (libos64's heap) | The new key |
+|---|---|---|---|---|
+| posted within a runtime | untouched | a copy of the material | none | none |
+| waiting at a port that is sent on to a worker or another window's process | untouched | packed, then freed, wiped | the inbox's or the link's | none |
+| posted to a worker or another window's process | untouched | made, packed and freed before the post returns | the inbox's or the link's | none |
+| delivered | untouched | its material moves into the new key | unpacked into a record of the receiver's engine | the reader's engine's, wiped at its finalizer |
+| delivered where there is no CryptoKey | untouched | freed, wiped | freed | never made: `messageerror` |
+| its frame removed, its worker closed or itself collected after the post | wiped at its finalizer | the bytes are its own | unaffected | works |
+| the receiver gone, or never listening | untouched | freed with its queue, wiped | freed with its queue | none |
+| the write, the unpack or the read refused part way | untouched | freed, wiped | freed | those made are collected and wiped |
+
+**What is wiped** is what the engine owns: the key, and the record's copy. A
+transport's copy (the pack, the pipe, the buffer the other end reads it
+into) is not (DEBTS).
+
+**What a key costs its receiver.** From 684 to 970 bytes of its engine's
+memory (an empty HKDF key; a P-521 private key), record and copy, for 5
+bytes of the wire and its material, where a Map of one entry costs 491, or
+164 for each of its three items (1000 of each, the DOM probe's target
+profile, `--key-clone` prints them). So a pack counts a key as eight items
+(`D_CLONE_PACK_KEY_ITEMS`), which holds a message to 131,071 keys and to
+less than the 170 MB that a full message of Map entries costs; the sender
+is refused one more, as a DataCloneError.
+
+An HMAC key whose length is not whole bytes crosses whole here, where
+Chrome's whole message becomes null (DIVERGENCES).
+
+The proof: `tools/test_dom_host.sh --key-clone` (each algorithm, type, usage
+set and extractability through the record, the pack, a worker and back, a
+channel and another window's runtime, each copy doing what its original
+did; the frames' realms; points off their curves; the wipes; every
+allocation refused in turn), the forged keys of `--clone-pack`, and
+`/tests/pages/webcrypto-clone.html`.
 
 ## 6. Proof
 

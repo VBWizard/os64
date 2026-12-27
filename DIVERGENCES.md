@@ -498,6 +498,14 @@ page's script can see them.
   argument is read where it lies rather than copied, read after the last
   algorithm is normalized as the spec copies it, since no page code runs
   between the read and the answer (`subtle.c`; WEB_CRYPTO.md § 5).
+- **An HMAC key whose length is not whole bytes is cloned whole.** Import
+  takes a length in bits, so a key of 1, 9 or 255 bits exists. In Chrome
+  159 a message that holds one is lost: `structuredClone` answers `null`
+  for the whole value and a worker receives nothing, at each of 1, 7, 9,
+  15, 255, 257 and 513 bits, where 8, 16, 256 and 512 cross (frames-f3 kit
+  `cryptokey/chrome_ck_bits.txt`). Firefox rounds the length up at import
+  and clones what it has. Here the key crosses with its length and works
+  as its original does; we do not build a `null` on purpose.
 - **An offset inside a character above U+FFFF means the character's
   start.** CharacterData offsets count UTF-16 code units and such a
   character is two of them; the tree holds UTF-8, which cannot hold half of

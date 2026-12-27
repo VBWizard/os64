@@ -2296,8 +2296,10 @@ another. Across origins the method it calls is the cross-origin wrapper
 its own realm made, whose window is the retired one, so it refuses. The writer knows an object by its engine class, so another
 realm's Map or Blob is written as what it is. A message queued for a document that is replaced
 or discarded never runs and is freed at its departure. `messageerror`
-stays unreachable: yonder gives every binding one Modern Web switch, so
-every interface a record names exists where it is read. A host running a
+is what a CryptoKey becomes in a frame whose context is not secure, which
+has no such interface (WEB_CRYPTO.md § A key in a message); yonder gives
+every binding one Modern Web switch, so the other interfaces a record names
+exist where it is read. A host running a
 cluster fires each binding it hosts (`os64_dom_message_fire`).
 `tools/test_dom_frame_message.inc` (`--frame-message`) is the proof. The
 writer refusing only its own binding's Location, History, Navigator,

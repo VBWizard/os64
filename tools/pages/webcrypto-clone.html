@@ -1,0 +1,167 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A key in a message</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:920px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+.box{margin:10px 0;padding:8px 14px;background:#f7f5f0;border-left:4px solid #b9ab8f}
+#state{font-size:20px;font-weight:bold}
+li{margin:6px 0}.pass{color:#2f6b3a}.fail{color:#a4302a}.wait{color:#7a6f5c}
+</style>
+<main>
+<p class="eyebrow">YONDER / WEB CRYPTOGRAPHY / A KEY IN A MESSAGE</p>
+<h1>A key in a message</h1>
+<p>A page can make a key that nobody can read, not even the page. It can
+still use the key, and it can send the key to its own helpers: a worker, or
+a second window. This page sends one to each and checks that the key works
+there and still cannot be read.</p>
+
+<h2>How to open it</h2>
+<p class="box">In yonder's address bar, type
+<b>/tests/pages/webcrypto-clone.html</b> and press Enter, with scripts on in
+Settings. It has to be opened as a file, like that. A browser gives keys
+only to pages it can trust to be what they say, which is a file on this
+machine or an https address. Over plain http this page has no keys, and it
+says so below.</p>
+
+<h2>What to do</h2>
+<ol>
+<li>Wait a moment. Lines 1 to 6 below turn green by themselves.</li>
+<li>Press <button id="go" disabled>Open the second window</button>
+If yonder asks at the foot of this window whether the page may open one,
+answer Yes.</li>
+<li>The second window shows a sentence that this page locked with the key.
+Lines 7 and 8 below turn green. You can close the second window.</li>
+</ol>
+
+<p id="state" class="wait">Waiting for the page's script. If this line does
+not change, scripts are off: turn them on in Settings and open the page
+again.</p>
+<ol id="out"></ol>
+</main>
+<script>
+const state = document.getElementById('state'), go = document.getElementById('go'), out = document.getElementById('out');
+const names = [
+  'a copy made in this page locks as the first key does',
+  'the copy cannot be read out, as the first cannot',
+  'a key put twice in one message arrives as one key',
+  'a worker unlocked a sentence with the key it was sent',
+  'the worker could not read the key, and sent it back working',
+  'a key can be copied but not handed over: asking to is refused',
+  'the second window unlocked the sentence',
+  'the second window could not read the key, and sent it back working',
+];
+const items = [];
+let passed = 0, failed = 0;
+
+function show() {
+  document.title = 'A key in a message: ' + passed + ' of ' + names.length;
+  state.className = failed ? 'fail' : passed === names.length ? 'pass' : 'wait';
+  state.textContent = failed ? failed + ' of ' + names.length + ' went wrong. The red lines say how.' :
+    passed === names.length ? 'All ' + names.length + ' worked.' :
+    passed >= 6 ? passed + ' of ' + names.length + ' so far. Now press the button in step 2.' :
+    passed + ' of ' + names.length + ' so far.';
+}
+function line(n, ok, why) {
+  const li = items[n - 1];
+  if (li.className !== 'wait') return;
+  li.className = ok ? 'pass' : 'fail';
+  li.textContent = names[n - 1] + (ok ? ': yes' : ': NO' + (why ? ' (' + why + ')' : ''));
+  console.log((ok ? 'pass  ' : 'FAIL  ') + n + ' ' + li.textContent);
+  if (ok) passed++; else failed++;
+  show();
+}
+const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
+const iv = Uint8Array.from({length: 12}, (_, i) => i);
+const lock = (key, text) => crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, new TextEncoder().encode(text));
+const unreadable = key => crypto.subtle.exportKey('raw', key).then(() => false, e => e.name === 'InvalidAccessError');
+const same = async (a, b) => hex(await lock(a, 'one two three')) === hex(await lock(b, 'one two three'));
+
+// What a helper answers with: the sentence it unlocked, whether the key kept
+// to itself there, and the key. Each check is a line of its own, and a
+// throw anywhere is that line's failure.
+async function answered(first, key, sentence, said) {
+  line(first, said.text === sentence, said.text);
+  let ok = false, why = 'the key could be read there';
+  try {
+    ok = said.unreadable && await unreadable(said.key) && await same(said.key, key);
+    if (said.unreadable && !ok) why = 'the key that came back is not the one sent';
+  } catch (e) { why = e.name + ': ' + e.message; }
+  line(first + 1, ok, why);
+}
+
+// The worker's script. A secure page's worker has keys as the page does.
+const helper = `onmessage = async e => {
+  try {
+    const {key, iv, locked} = e.data;
+    const text = new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv}, key, locked));
+    const unreadable = await crypto.subtle.exportKey('raw', key).then(() => false, e => e.name === 'InvalidAccessError');
+    postMessage({text, unreadable, key});
+  } catch (x) { postMessage({text: x.name + ': ' + x.message, unreadable: false}); }
+};
+onmessageerror = () => postMessage({text: 'the message could not be read', unreadable: false});`;
+
+async function run() {
+  const key = await crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+  try {
+    const copy = structuredClone(key);
+    line(1, copy !== key && copy instanceof CryptoKey && await same(copy, key));
+    line(2, await unreadable(copy) && await unreadable(key));
+    const twice = structuredClone({a: key, b: [key]});
+    line(3, twice.a === twice.b[0]);
+  } catch (e) {
+    for (const n of [1, 2, 3]) line(n, false, e.name + ': ' + e.message);
+  }
+  try {
+    structuredClone(key, {transfer: [key]});
+    line(6, false, 'it was taken');
+  } catch (e) { line(6, e.name === 'DataCloneError', e.name); }
+
+  const toWorker = 'The worker has the lamp.';
+  try {
+    const worker = new Worker('data:text/javascript,' + encodeURIComponent(helper));
+    worker.onmessage = e => { worker.terminate(); answered(4, key, toWorker, e.data); };
+    worker.onerror = e => { for (const n of [4, 5]) line(n, false, 'the worker stopped: ' + e.message); };
+    worker.postMessage({key, iv, locked: await lock(key, toWorker)});
+  } catch (e) {
+    for (const n of [4, 5]) line(n, false, e.name + ': ' + e.message);
+  }
+
+  const toWindow = 'If you can read this, the key came with it.';
+  let second = null;
+  go.disabled = false;
+  addEventListener('message', async e => {
+    if (second === null || e.source !== second) return;
+    if (e.data === 'ready') {
+      try { second.postMessage({key, iv, locked: await lock(key, toWindow)}, '*'); }
+      catch (x) { for (const n of [7, 8]) line(n, false, x.name + ': ' + x.message); }
+    } else answered(7, key, toWindow, e.data);
+  });
+  // The button stays: a No on the bar opens nothing, and it can be pressed
+  // again.
+  go.addEventListener('click', () => { second = open('webcrypto-clone-child.html') || second; });
+}
+
+if (!globalThis.crypto || !crypto.subtle) {
+  state.className = 'fail';
+  state.textContent = 'This page has no keys here, because it was opened over plain http (' + location.origin +
+    '). Nothing is broken, and nothing was tested. Open it as a file instead: type ' +
+    '/tests/pages/webcrypto-clone.html in the address bar.';
+} else {
+  for (const name of names) {
+    const li = document.createElement('li');
+    li.className = 'wait';
+    li.textContent = name + ': waiting';
+    out.appendChild(li);
+    items.push(li);
+  }
+  show();
+  run().catch(e => {
+    failed++;
+    show();
+    state.textContent = 'The page could not make its key: ' + e.name + ', ' + e.message;
+  });
+}
+</script>

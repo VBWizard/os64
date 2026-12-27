@@ -678,9 +678,9 @@ DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, si
   `D_UNPACK_NONE`) is `messageerror`. NULL with `D_UNPACK_NONE` is the
   receiving engine failing, which is not a `messageerror`: the task ends
   as `message_make` ends one whose engine refused. And a record unpacked
-  can still make `d_clone_read` throw a catchable error (a RegExp source
-  its constructor refuses, which a forged pack can carry): that is
-  `messageerror` too.
+  can still make `d_clone_read` throw a catchable error (a CryptoKey
+  where the context is not secure; a RegExp source its constructor refuses,
+  which a forged pack can carry): that is `messageerror` too.
 - **Telling a catchable throw from the engine's failure** must be done
   inside the task's budgeted call, as `message_make` does.
   `d_exception_catchable` outside one answers true whenever a realm
@@ -693,7 +693,7 @@ sender can see it, so a legitimate value meets them there and not as a
 | Bound | Value | Why |
 |---|---|---|
 | a pack's length | `D_CLONE_PACK_MAX`, 16 MiB - 64 KiB | § 5's 16 MiB MESSAGE, with room for its two origins |
-| items | `D_CLONE_PACK_ITEMS`, 2^20 | the receiver pays about 150 bytes an item where the wire pays 1 to 4; 2^20 keeps a link from amplifying a small pack into an engine's sticky failure |
+| items | `D_CLONE_PACK_ITEMS`, 2^20 | the receiver pays about 150 bytes an item where the wire pays 1 to 4; 2^20 keeps a link from amplifying a small pack into an engine's sticky failure. A CryptoKey counts as 8 (`D_CLONE_PACK_KEY_ITEMS`; WEB_CRYPTO.md § A key in a message has the measure) |
 | BigInt digits beyond 64 bits, all of a pack's | `D_CLONE_PACK_BIG_DIGITS`, 2^20 | decimal conversion is quadratic in the digits; one BigInt is held to the engine's parse ceiling, 310,688 digits |
 | transfer slots | `D_SEQUENCE_MAX`, 65,536 | the sender's own transfer list bound |
 | the views past a resizable buffer's bytes, their ends summed | at most `D_CLONE_PACK_MAX` | clone.c's reader grows the buffer to each one's end and back; summed, so a pack of many such views cannot make the receiver grow a buffer over and over. The sender cannot see it, so only the receiver refuses it |
@@ -702,7 +702,7 @@ Depth has no bound of its own (§ 7). The suite's 200,000-deep list and
 200,000-long cause chain cross in both profiles.
 
 **What a pack costs.** Pack walks the record once into one buffer whose
-first size is 64 bytes, 16 an item and every buffer's and blob's bytes,
+first size is 64 bytes, 16 an item and every buffer's, blob's and key's bytes,
 so the common message is one allocation (the suite counts exactly one for
 a hundred numbers). It makes no engine allocation but a temporary for each
 string the engine does not hold as one piece of ASCII and for each BigInt
@@ -717,7 +717,10 @@ ImageData's array is a `Uint8ClampedArray` of exactly 4 x width x height
 elements over a buffer that is not resizable; a Blob's or File's type has
 only bytes some Blob's type can hold, every one an HTTP quoted-string
 token code point (`d_blob_type_holdable`), so no CR or LF reaches the
-header lines XHR and FormData write a type into; and an array's own
+header lines XHR and FormData write a type into; a CryptoKey is one an
+import or a generation here makes, a point's place on its curve apart
+(`d_crypto_key_shape_ok`, `d_crypto_key_material_ok`; WEB_CRYPTO.md § A key
+in a message); and an array's own
 `length` is never a key, as defining it would coerce the value. The other
 kinds are made by the engine's own constructors (wrappers, `Date` with its
 time clip, `RegExp`, `Map`, `Set`), or reach no consumer that relies on
