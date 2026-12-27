@@ -12342,9 +12342,9 @@ static void pointer_cancel_run(void);
 
 // `p`'s layout, `laid` or refused, took `ticks` of the counter: kept if it
 // is the least any has taken (Page.least_ticks), a page's cost to its
-// animations before one's frame has been measured. A page slow only to
-// load is let go by its first quick change, and since the least never
-// rises, nothing but a measured frame stops it again. What the layout was
+// animations before a layout for one has been its frame (motion_cost_us).
+// A page slow only to load is let go by its first quick layout, and since
+// the least never rises, no later one stops it again. What the layout was
 // for is not asked, a change of a script's being nearest to what an
 // animation's will cost; but it is no measure of one where it was not
 // finished, where the page was given no room to show anything, or where the

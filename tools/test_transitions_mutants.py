@@ -749,6 +749,8 @@ mutants = [
     ('least-takes-the-shown-tree-restyled', YONDER,
      ' || flow_incomplete(p->tree) || p->tree == shown)\n        return;\n    if (ticks == 0)',
      ' || flow_incomplete(p->tree) || (shown == NULL && false))\n        return;\n    if (ticks == 0)', STOPPED),
+    ('least-waits-for-the-rate', YONDER,
+     '    if (s_counter_per_ms == 0)\n        (void)counter_per_ms();\n}', '}', STOPPED),
     ('least-lost-at-a-pages-next-layout', YONDER,
      '        p->least_ticks = next.least_ticks;\n', '', STOPPED),
     ('least-outlives-a-frames-document', YONDER,

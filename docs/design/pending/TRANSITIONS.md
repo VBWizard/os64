@@ -1040,14 +1040,19 @@ for is a layout of what changed, and a hover's or a script's change is
 that too. It is a guess, and a hopeful one: a page let go whose animation
 frames are slow after all shows one slow frame, which stops it.
 
+An animation frame here is one of the layouts' half: a layout made for an
+animation. The ticks' half has no stand-in and is judged by its own frames
+alone, so a page whose animations have only ticked is still judged by its
+quickest layout for what would be laid out.
+
 | Before its first animation frame | The page |
 |---|---|
 | Its load was within the rule | moves |
 | Its load was over it, and nothing has been laid out since | stopped, the load's time named |
 | Then a layout within the rule: a hover's or a script's change, a resize, a zoom, a picture or a font that came, the one that finishes what a stopped page was moving | let go |
 | Then others, each over the rule | stopped, the quickest of them named |
-| Let go, or loaded within the rule, and then a slow layout | moves: the least never rises, so the page is let go once and nothing but a measured frame stops it |
-| Its first animation frame | judged by that frame, and by each after it |
+| Let go, or loaded within the rule, and then a slow layout | moves: the least never rises, so the page is let go once, and what stops it after that is an animation frame: one that is slow, or one that is refused |
+| Its first animation frame | judged by that frame, and by each after it; the page's refused is past every limit, and a frame's holds it still while the refusal stands |
 
 A layout is no measure of what an animation's will cost, and does not
 count, where:

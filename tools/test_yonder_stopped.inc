@@ -859,6 +859,24 @@ static void let_go_next_case(bool framed) {
     motion_rate_unpin();
 }
 
+/* The counter's rate found by nothing yet, as on a program's first page
+ * with no record kept: a slow layout finds it, and stops the page. */
+static void let_go_rate_case(void) {
+    StPage t;
+    st_open(&t,HV_OFF,false,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    motion_rate_pin();
+    t.p->least_ticks=0;
+    s_counter_per_ms=0;
+    cost_doc=page_doc(t.p);
+    cost_us=ST_OVER_MS*1000;
+    st_attr(&t,"log","style","width:11px");
+    st_check(&t,motion_stopped(t.p)==STOPPED_LAYOUTS && st_least_ms(&t)==ST_OVER_MS,
+             "slow before the counter's rate was known, it is stopped");
+    st_close();
+    motion_rate_unpin();
+}
+
 /* A frame shown at no size: laid out in that for a read, it is no measure,
  * and its first layout with room is. */
 static void let_go_unseen_case(void) {
@@ -930,6 +948,7 @@ static void stopped_cases(void) {
         let_go_next_case(framed!=0);
     }
     let_go_held_case(false,true);
+    let_go_rate_case();
     if (s_frames_switch) let_go_unseen_case();
     stopped_left_case(NAV_GO,"left for another page");
     stopped_left_case(NAV_RELOAD,"reloaded");
