@@ -33,7 +33,8 @@ static Status style_status(const svg_style_t *s)
         return SVG_PROVIDER_ERROR;
     if (s->dash.count > SVG_DASH_MAX)
         return SVG_LIMIT;
-    if ((s->dash.count && !s->dash.values) || !isfinite(s->dash.offset))
+    if ((s->dash.count && !s->dash.values) || !isfinite(s->dash.offset) ||
+        !isfinite(s->dash.path_length) || s->dash.path_length < 0)
         return SVG_PROVIDER_ERROR;
     for (size_t i = 0; i < s->dash.count; ++i)
         if (!isfinite(s->dash.values[i]) || s->dash.values[i] < 0)

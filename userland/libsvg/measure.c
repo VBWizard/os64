@@ -350,9 +350,8 @@ Status svg_measure_point(Context *c, const svg_measure_t *m, double along, bool 
  * It is worked out at 1024 to 2048 units across, on an engine whose grid is
  * 1/256 of one. A dash may begin and end DASH_ERROR from its place, which is
  * a sixteenth of what a dash cut to the grid would cost on a curve. A
- * contour that stays within DOT_REACH, four steps of the grid, is a dot. */
+ * contour that stays within SVG_DOT_REACH is a dot. */
 #define DASH_ERROR 0.25
-#define DOT_REACH (1.0 / 64)
 static Point mapped(const Map *m, Point p)
 {
     return (Point){m->a * p.x + m->c * p.y + m->tx, m->b * p.x + m->d * p.y + m->ty};
@@ -461,37 +460,24 @@ static void stroke_outline(Context *c, const svg_path_t *path, const svg_stroke_
      * an arc held closer than its own allowance is refused. */
     if (svg_lower(c, path, &map, 1.0 / 32, &path_geometry) != SVG_OK)
         return;
-    /* A part in 2^20 over: where whole periods fill the path, sums of rounded
-     * dashes come to its end or just past it, and a sliver of one more dash,
-     * with its caps, is not drawn beyond the end. */
-    double dash_scale = scale * (1 + 0x1p-20);
-    if (o->dash.count && o->path_length > 0) {
+    /* The path's length before map: under a map that squashes it the dashes
+     * are not parts of the length they are cut along. */
+    double dash_scale = scale;
+    if (o->dash.count && o->dash.path_length > 0) {
         double length, error = DASH_ERROR / fmin(1, scale); /* No finer than the cut, or the two lengths differ. */
         if (svg_stroke_length(c, path_geometry, &map, error, &length) == SVG_OK)
-            dash_scale *= length / o->path_length;
+            dash_scale *= length / o->dash.path_length;
     }
     for (size_t i = 0; i < path_geometry->count && svg_spend(c, 1); ++i)
         for (unsigned j = 0; j < 3; ++j)
             path_geometry->commands[i].p[j] = mapped(&map, path_geometry->commands[i].p[j]);
-    if (c->why == SVG_OK && o->dash.count) {
-        if (o->dash.count <= SIZE_MAX / sizeof(*dashes))
-            dashes = svg_alloc(c, o->dash.count * sizeof(*dashes));
-        else
-            c->why = SVG_LIMIT;
-        style.dash = (svg_dash_t){dashes, o->dash.count, o->dash.offset * dash_scale};
-        bool finite = isfinite(style.dash.offset);
-        for (size_t i = 0; dashes && i < o->dash.count; ++i) {
-            dashes[i] = o->dash.values[i] * dash_scale;
-            finite = finite && isfinite(dashes[i]);
-        }
-        if (c->why == SVG_OK && !finite)
-            c->why = SVG_LIMIT;
-    }
+    if (c->why == SVG_OK && o->dash.count && svg_scaled_dash(c, &o->dash, dash_scale, scale, &style.dash) == SVG_OK)
+        dashes = (double *)style.dash.values;
     style.stroke_style.width *= scale;
     if (c->why == SVG_OK)
         svg_stroke_geometry(c, path_geometry, &identity, DASH_ERROR, &style, &center, &caps);
     if (c->why == SVG_OK)
-        svg_stroke_dots(c, center, caps, &style, DOT_REACH, DASH_ERROR);
+        svg_stroke_dots(c, center, caps, &style, &identity, SVG_DOT_REACH, DASH_ERROR);
     if (c->why == SVG_OK && (center->count || caps->count)) {
         os64_geometry_options_t options = {c->options.memory, o->max_geometry_work, c,
                                            svg_engine_cancelled};
@@ -528,7 +514,8 @@ Status svg_stroke_outline(Context *c, const svg_path_t *path, const svg_stroke_o
     *out = NULL;
     if (!c || !path || path->owner != c || !o || !o->geometry || !svg_map_valid(&o->map) ||
         !isfinite(o->stroke.width) || o->stroke.width < 0 || !isfinite(o->stroke.miter_limit) ||
-        o->stroke.miter_limit < 1 || (o->dash.count && !o->dash.values))
+        o->stroke.miter_limit < 1 || (o->dash.count && !o->dash.values) ||
+        !isfinite(o->dash.path_length) || o->dash.path_length < 0)
         return SVG_BAD_ARGUMENT;
     if (o->geometry->revision != OS64_GEOMETRY_BACKEND_REVISION ||
         !OS64_GEOMETRY_HAS(o->geometry, outline_commands) || !o->geometry->stroke_with_caps)

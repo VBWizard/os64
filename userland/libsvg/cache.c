@@ -169,6 +169,7 @@ static void encode(Writer *w, const svg_scene_t *s, const svg_render_options_t *
         key_word(w, v->dash.count);
         if (v->dash.count) {
             number(w, v->dash.offset);
+            number(w, v->dash.path_length);
             for (size_t j = 0; j < v->dash.count && w->c->why == SVG_OK; ++j)
                 number(w, v->dash.values[j]);
         }

@@ -277,8 +277,8 @@ svg_status_t yonder_svg_ctm(yonder_svg_measures_t *, const os64_html_document_t 
 // STROKE tests (x, y), the element's own user space, against its stroke's
 // outline, the edge in: the outline the painter strokes, whatever paints it.
 // Dashes are scaled by the path's length over pathLength (none at 0, no
-// scale below it; svg_stroke_options_t), and a non-scaling stroke is
-// stroked, and the point taken, in the outermost svg's space. False for an
+// scale below it; svg_dash_t), and a non-scaling stroke is stroked, and
+// the point taken, in the outermost svg's space. False for an
 // element in the document that is not laid out: it or an svg above it
 // display: none, or no outermost svg with a box. A detached one is
 // SVG_UNSUPPORTED. The document's own transforms do not count, nor the zoom.

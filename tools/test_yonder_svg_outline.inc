@@ -225,6 +225,7 @@ static void svg_outline_cases(void)
     svg_outline_page("svg_unscaled_chain", 17);
     svg_outline_page("svg_loose_ends", 134);
     svg_outline_page("svg_ring_dashes", 88);
+    svg_outline_page("svg_number_text", 39);
     if (s_frames_switch)
         svg_outline_page("svg_measure_frames", 60);
     svg_outline_cost_cases();
