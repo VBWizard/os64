@@ -641,6 +641,7 @@ static void dom_tt_cases(void)
         tt_page_case("members", capture, capture_length);
         tt_frame_page_case("gone", capture, capture_length);
         tt_frame_page_case("unread", capture, capture_length);
+        tt_frame_page_case("borrowed", capture, capture_length);
         tt_written_case(capture);
         chrome_agent = agent;
     }

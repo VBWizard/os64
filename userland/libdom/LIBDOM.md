@@ -258,7 +258,8 @@ count) and acts on it. History, the Selection API's members,
 `crypto.subtle` and its methods, Navigator, Screen and the two plugin
 lists resolve this way. An object that keeps a record naming its window
 (Performance and its timing objects, a Range, a TreeWalker or
-NodeIterator, a MediaQueryList, a Storage) answers for that window, and
+NodeIterator, a MediaQueryList, a Storage, a Trusted Types factory or
+policy) answers for that window, and
 a document's makers (`createEvent`, `createRange`, `createTreeWalker`,
 `createNodeIterator`) make in the realm the document was made in, as
 `d_wrap` does. A receiver whose window is gone, its departure finished

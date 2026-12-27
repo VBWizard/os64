@@ -444,6 +444,40 @@ document.title call toString. A TrustedHTML is its toString at every one of
 these members. These rows are taken with no policy enforced; what append and
 its kin do on a script under one is a capture TT-2 owes.
 
+### 3.3b Whose window a member answers for
+
+A member can be taken from one window's interface and called on another
+window's factory or policy. LIBDOM.md § The receiver's window is the rule:
+what a member reads and makes is the window's of the object it was called
+on, and what it throws is made in the member's own. Chrome 159 follows it
+for every member, whichever of the two windows is the frame's and whether
+the frame is there or has been removed (`tools/tt_captures/tt_hand_borrowed.html`;
+`chrome_hand_pages.txt`'s `borrowed` lines, each a case of the `tt` part).
+A frame navigated rather than removed answers as a removed one.
+
+The factory's record and a policy's each name the binding they were made in
+(trusted_types.c), as a Range's and a Performance's do.
+
+| member | what it reads of a window | what it makes, and whose |
+|---|---|---|
+| createPolicy | the factory's: whether its window has gone, whether it has a default policy (TT-2: the names taken, the `trusted-types` lists) | the policy, the factory's |
+| defaultPolicy | the factory's own record | nothing |
+| emptyHTML, emptyScript | the factory's own record | the value at the first read, the factory's; the same object for every member after |
+| isHTML, isScript, isScriptURL | nothing: a value of any window is one | nothing |
+| getAttributeType, getPropertyType | nothing | nothing |
+| getTypeMapping | nothing | its objects, the member's |
+| a policy's createHTML, createScript, createScriptURL | the policy's own record | the value, the policy's |
+| a policy's createParserOptions | the policy's own record | the options, the policy's |
+| a policy's name | the policy's own record | nothing |
+| a value's toString, toJSON | the value's own record | nothing |
+
+So createPolicy taken from the page and called on a removed frame's factory
+throws the page's InvalidStateError, and the removed frame's own, called on
+the page's factory, makes a policy of the page's. Firefox 161 agrees on
+every realm it has the member for (it has no getTypeMapping and no
+createParserOptions); it still makes a policy in a removed frame, where
+yonder takes Chrome's answer.
+
 ### 3.4 The engine's hook for eval
 
 `eval(TrustedScript)` must evaluate the value's text, and
@@ -495,8 +529,8 @@ reviewed then.
 
 | thing | made | holds | lives until | freed by |
 |---|---|---|---|---|
-| factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
-| policy | createPolicy, after every option is read and every check has passed | its name and its callbacks (JS values, marked) | garbage; the default policy is also held by its factory | its class finalizer |
+| factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | its binding (not counted), the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
+| policy | createPolicy, after every option is read and every check has passed | its binding (not counted, § 3.3b), its name and its callbacks (JS values, marked) | garbage; the default policy is also held by its factory | its class finalizer |
 | trusted value | a policy's createX, or the factory's empty values | its kind and its text (a JS string, marked) | garbage | its class finalizer |
 | TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | nothing: of the dictionary's members yonder refuses `sanitizer` and does not read `runScripts` (DEBTS.md), so one that converts holds nothing | garbage | the garbage collector (no finalizer) |
 | the eval hook's registration | `d_trusted_types_install`, at each binding's install (`JS_SetHostCodeForEval`); every binding of a runtime sets the same callback, so a second setting changes nothing | the callback; no state of its own | the runtime | the runtime's teardown |

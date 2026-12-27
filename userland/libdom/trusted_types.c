@@ -18,20 +18,26 @@
  * holding a record in engine memory, so a value outlives the binding whose
  * policy made it: a value kept by another realm of the agent is accepted
  * there (TRUSTED_TYPES.md § 2, Realms), and its record names no binding.
+ * A factory's and a policy's name the one they were made in, whose window
+ * their members answer for (TRUSTED_TYPES.md § 3.3b).
  *
  * | object                   | record                         | made by                                 |
  * |--------------------------|--------------------------------|-----------------------------------------|
  * | a value                  | its kind and its text (string) | a policy's createX, the factory's empty |
  * |                          |                                | values                                  |
- * | a policy                 | its name and its four callbacks| createPolicy                            |
- * | the factory              | its default policy, its two    | the `trustedTypes` getter's first call  |
- * |                          | empty values once read         | in its realm                            |
+ * | a policy                 | its binding, its name and its  | createPolicy                            |
+ * |                          | four callbacks                 |                                         |
+ * | the factory              | its binding, its default       | the `trustedTypes` getter's first call  |
+ * |                          | policy, its two empty values   | in its realm                            |
+ * |                          | once read                      |                                         |
  * | TrustedHTMLParserOptions | none (see createParserOptions) | createParserOptions                     |
  *
  * A record's strings and callbacks are traced by its class's gc_mark and
- * freed by its finalizer. A value made by a member is made with the
- * prototype of the member's own realm, as Blink makes a wrapper in the
- * realm of the function called. */
+ * freed by its finalizer. What a member makes is made in the window of the
+ * object it was called on, whichever window's member it is, and what it
+ * throws in its own realm (LIBDOM.md § The receiver's window). The binding
+ * a record names is not counted: it is freed after the engine and its
+ * objects are, and it is read only once d_receiver_admit has passed it. */
 
 static JSClassID value_slot, policy_slot, factory_slot, options_slot;
 static int options_mark;
@@ -45,11 +51,13 @@ typedef struct {
 enum { CB_HTML, CB_PARSER_OPTIONS, CB_SCRIPT, CB_SCRIPT_URL, CB_COUNT };
 
 typedef struct {
+    os64_dom_t *owner;
     JSValue name;
     JSValue callbacks[CB_COUNT]; /* JS_UNDEFINED where the options named none */
 } DTrustedPolicy;
 
 typedef struct {
+    os64_dom_t *owner;
     JSValue default_policy;      /* JS_NULL until a policy named "default" is made */
     JSValue empty[2];            /* emptyHTML, emptyScript: JS_UNDEFINED until read */
 } DTrustedFactory;
@@ -145,11 +153,12 @@ static int classes_register(os64_dom_t *dom)
 }
 
 
-/* An object of `slot`'s class over the family's prototype `name` in
+/* An object of `slot`'s class over the family's prototype `name`, made in
  * `dom`'s realm, holding `record`. On a failure the record is the
  * caller's still. */
 static JSValue object_new(os64_dom_t *dom, JSContext *ctx, const char *name, JSClassID *slot, void *record)
 {
+    ctx = d_receiver_realm(dom, ctx);
     JSValue prototype = d_family_prototype(dom, ctx, name);
     JSValue object = JS_IsException(prototype) ? JS_EXCEPTION
         : JS_NewObjectProtoClass(ctx, prototype, os64_js_class_id(slot));
@@ -158,7 +167,7 @@ static JSValue object_new(os64_dom_t *dom, JSContext *ctx, const char *name, JSC
     return object;
 }
 
-/* A value of `kind` holding `text` (taken). */
+/* A value of `kind` holding `text` (taken), made in `dom`'s realm. */
 static JSValue value_new(os64_dom_t *dom, JSContext *ctx, DTrustedKind kind, JSValue text)
 {
     DTrustedValue *value = js_mallocz(ctx, sizeof(*value));
@@ -344,7 +353,8 @@ static void policy_discard(JSContext *ctx, DTrustedPolicy *policy)
  * or absent; then the policy is made; only then is the name taken, so a
  * refusal anywhere before takes nothing. A window that has gone (its
  * iframe removed) makes no policy, whatever its name (the capture's `gone`
- * rows); a second policy named "default" is refused. */
+ * rows); a second policy named "default" is refused. `dom` is the
+ * factory's binding. */
 static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFactory *factory, int argc,
                                      JSValueConst *argv)
 {
@@ -352,6 +362,7 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
     if (argc < 1) return too_few(ctx, op, interface, 1, argc);
     DTrustedPolicy *policy = js_mallocz(ctx, sizeof(*policy));
     if (policy == NULL) return JS_EXCEPTION;
+    policy->owner = dom;
     for (int i = 0; i < CB_COUNT; i++) policy->callbacks[i] = JS_UNDEFINED;
     policy->name = JS_ToString(ctx, argv[0]);
     bool failed = JS_IsException(policy->name);
@@ -628,6 +639,7 @@ JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
         DTrustedPolicy *policy = policy_of(self);
         if (policy == NULL) return d_throw_receiver(ctx, "Illegal invocation");
         if (member == D_TRUSTED_M_NAME) return JS_DupValue(ctx, policy->name);
+        if ((dom = d_receiver_admit(dom, ctx, policy->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;
         if (member == D_TRUSTED_M_CREATE_HTML)
             return policy_create(dom, ctx, policy, D_TRUSTED_HTML, CB_HTML, argc, argv);
         if (member == D_TRUSTED_M_CREATE_SCRIPT)
@@ -645,6 +657,7 @@ JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     case D_TRUSTED_M_EMPTY_HTML:
     case D_TRUSTED_M_EMPTY_SCRIPT: {
         int which = member == D_TRUSTED_M_EMPTY_HTML ? 0 : 1;
+        if ((dom = d_receiver_admit(dom, ctx, factory->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;
         if (JS_IsUndefined(factory->empty[which])) {
             JSValue text = JS_NewString(ctx, "");
             JSValue made = JS_IsException(text) ? text
@@ -655,7 +668,9 @@ JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
         return JS_DupValue(ctx, factory->empty[which]);
     }
     case D_TRUSTED_M_DEFAULT_POLICY: return JS_DupValue(ctx, factory->default_policy);
-    case D_TRUSTED_M_CREATE_POLICY: return factory_create_policy(dom, ctx, factory, argc, argv);
+    case D_TRUSTED_M_CREATE_POLICY:
+        if ((dom = d_receiver_admit(dom, ctx, factory->owner, "Illegal invocation")) == NULL) return JS_EXCEPTION;
+        return factory_create_policy(dom, ctx, factory, argc, argv);
     case D_TRUSTED_M_GET_ATTRIBUTE_TYPE: return get_attribute_type(ctx, argc, argv);
     case D_TRUSTED_M_GET_PROPERTY_TYPE: return get_property_type(ctx, argc, argv);
     case D_TRUSTED_M_GET_TYPE_MAPPING: return get_type_mapping(ctx, argc, argv);
@@ -698,6 +713,7 @@ static JSValue trusted_types_get(JSContext *ctx, JSValueConst self, int argc, JS
     if (d_family_make(dom, own, D_FAMILY_TRUSTED_TYPES) < 0) return JS_EXCEPTION;
     DTrustedFactory *factory = js_mallocz(own, sizeof(*factory));
     if (factory == NULL) return JS_EXCEPTION;
+    factory->owner = dom;
     factory->default_policy = JS_NULL;
     factory->empty[0] = factory->empty[1] = JS_UNDEFINED;
     JSValue object = object_new(dom, own, "TrustedTypePolicyFactory", &factory_slot, factory);
