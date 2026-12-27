@@ -109,6 +109,24 @@ static void dom_navigation_authority_cases(void)
               "navigation: admitted request dispatches once");
         check(!d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&n.deliveries==1,
               "navigation: successful request is consumed");
+        /* A javascript: address may not be asked of another origin's
+         * document, by href or replace(), whatever the scheme's case: a
+         * SecurityError before the host's policy hears of it, nothing
+         * queued (Chrome 159). One of the same origin is asked as any
+         * other address is, by assign() too. */
+        unsigned js_snapshots=n.snapshots,js_authorizations=n.authorizations;
+        realm_script(ce_realms[0],"denied(()=>B.loc.href='javascript:1');denied(()=>B.loc.href='JavaScript:void 0');"
+            "denied(()=>B.loc.replace('javascript:1'))","navigation: a javascript: address across origins throws");
+        check(n.snapshots==js_snapshots&&n.authorizations==js_authorizations&&
+              !d_navigation_dispatch(c[1],navigation_consume,&n,&out),
+              "navigation: a javascript: address across origins queues nothing, the policy unasked");
+        realm_script(ce_realms[0],"C.loc.href='javascript:1'","navigation: a javascript: address of the same origin");
+        check(n.snapshots==js_snapshots+1&&d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&
+              !strcmp(n.seen.url,"javascript:1"),
+              "navigation: a same-origin javascript: address is asked and dispatched as any other");
+        realm_script(ce_realms[0],"C.loc.assign('javascript:2')","navigation: a same-origin assign to javascript:");
+        check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&!strcmp(n.seen.url,"javascript:2"),
+              "navigation: a same-origin assign() to a javascript: address is untouched");
         check(os64_js_realm_task_begin(ce_realms[0],OS64_JS_ABI_ID,"navigation roles",&out)==OS64_JS_OK,
               "navigation: outer accounting task A");
         JSValue result=JS_UNDEFINED;

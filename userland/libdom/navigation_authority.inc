@@ -80,6 +80,18 @@ static JSValue navigation_denied(JSContext *ctx)
     return d_error(ctx, "SecurityError", "Navigation settings or host policy refuse this request");
 }
 
+/* Whether `url` is a javascript: address, its scheme in any case. */
+static bool javascript_address(const char *url)
+{
+    static const char scheme[] = "javascript:";
+    for (size_t i = 0; i + 1 < sizeof(scheme); i++) {
+        char c = url[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != scheme[i]) return false;
+    }
+    return true;
+}
+
 static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst value,
     DNavigationAction action)
 {
@@ -124,6 +136,13 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     } else resolved = os64_dom_resolve(entry->document, page_base(entry), text.data, request.url, sizeof(request.url));
     d_string_free(target, &text);
     if (!resolved) return d_error(ctx, "SyntaxError", "The address cannot be resolved against the entry document");
+    /* A javascript: address runs in the target's document, so a source of
+     * another origin may not ask for one by href or replace() either (an
+     * assign across origins is refused above): Chrome 159 throws here
+     * before anything is queued, whatever the scheme's case. */
+    if ((action == D_NAV_HREF || action == D_NAV_REPLACE) && javascript_address(request.url) &&
+        !way_origin_same(source->binding_origin, target->binding_origin))
+        return navigation_denied(ctx);
     authority->busy = true;
     navigation_hold(&request);
     bool permitted = authority->policy.snapshot(authority->policy.opaque, source, target, &request.snapshot);
