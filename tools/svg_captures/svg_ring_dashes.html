@@ -1,0 +1,32 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: a ring's dashes by pathLength, and zero dashes at a path's end</title>
+<!-- Builder F37, SVG 3c+3d: the start of a circle, an ellipse, a rounded rectangle and an arc whose pathLength holds
+     a whole number of dash periods, as a stroke's membership sees it; and zero dashes that would land on the end.
+     Served by svgt_cap.sh. -->
+<body>
+<div id="host"></div>
+<script>
+var out=[], who=new URLSearchParams(location.search).get('c')||'x';
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+function run(){
+var host=document.getElementById('host');
+function near(t,at,r){ /* degrees either side of 3 o'clock, each half degree */
+ var s=''; for(var a=-6;a<=6;a+=.5)s+=t.isPointInStroke({x:at[0]+r*Math.cos(a*Math.PI/180),y:at[1]+r*Math.sin(a*Math.PI/180)})?'#':'.'; return s}
+[10,16,50,100,200].forEach(function(r){ ['butt','round'].forEach(function(cap){ [['100','25 75'],['100','0 25'],['1','.1 .1'],['1','.5 .5'],['100','75 25']].forEach(function(p){
+ host.innerHTML='<svg width="500" height="500"><circle id="t" cx="220" cy="220" r="'+r+'" stroke-width="'+r/50+'" stroke-linecap="'+cap+'" pathLength="'+p[0]+'" stroke-dasharray="'+p[1]+'"/><path id="a" d="M'+(220+r)+' 220A'+r+' '+r+' 0 0 1 '+(220-r)+' 220A'+r+' '+r+' 0 0 1 '+(220+r)+' 220" stroke-width="'+r/50+'" stroke-linecap="'+cap+'" pathLength="'+p[0]+'" stroke-dasharray="'+p[1]+'"/></svg>';
+ var t=document.getElementById('t'),a=document.getElementById('a');
+ out.push('ring.'+r+'.'+cap+'.'+p[1]+'|'+near(t,[220,220],r)+'|'+near(a,[220,220],r)+'|'+t.getTotalLength().toFixed(3)); }); }); });
+[['h11','M0 20h11',1,'0 .1'],['h1','M0 20h1',1,'0 .1'],['h7','M0 20h7',1,'0 .1'],['h100','M0 20h100',1,'0 .1'],['h100a','M0 20h100',null,'0 10'],['h7a','M0 20h7',null,'0 .7'],['c','M0 20c10 20 30 -20 41 0',1,'0 .1'],['h11w','M0 20h11',1,'0 .5'],['h11q','M0 20h11',1,'0 .25'],['h13','M0 20h13',1,'0 1']].forEach(function(c){
+ ['round','square'].forEach(function(cap){
+  host.innerHTML='<svg width="200" height="60"><path id="t" d="'+c[1]+'" stroke-width=".4" stroke-linecap="'+cap+'"'+(c[2]===null?'':' pathLength="'+c[2]+'"')+' stroke-dasharray="'+c[3]+'"/></svg>';
+  var t=document.getElementById('t'), L=t.getBBox().width, r='';
+  for(var i=0;i<=20;i++)r+=t.isPointInStroke({x:L*i/20,y:20})?'#':'.';
+  out.push('zero.'+c[0]+'.'+cap+'|'+r); }); });
+/* pathLength under a stroke that does not scale with its svg. */
+[['one','width="200" height="60"'],['two','width="200" height="60" viewBox="0 0 100 30"'],['flat','width="200" height="60" viewBox="0 0 100 60" preserveAspectRatio="none"']].forEach(function(c){ ['','non-scaling-stroke'].forEach(function(v){ [['h','M0 10h80'],['v','M10 0v24'],['c','M0 10h30a10 10 0 0 1 20 0h30']].forEach(function(d){
+ host.innerHTML='<svg '+c[1]+'><path id="t" d="'+d[1]+'" stroke-width="2" pathLength="8" stroke-dasharray="1 1" vector-effect="'+v+'"/></svg>';
+ var t=document.getElementById('t'), L=t.getTotalLength(), r=''; for(var i=0;i<64;i++)r+=t.isPointInStroke(t.getPointAtLength(L*(i+.5)/64))?'#':'.';
+ out.push('fixed.'+c[0]+'.'+d[0]+(v?'.fixed':'')+'|'+r); }); }); });
+var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n');
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+</script>

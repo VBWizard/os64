@@ -1,0 +1,134 @@
+end.h11.butt|........####.....####.....####....#####....#####............
+end.h11.round|....################################################........
+end.h11.square|....################################################........
+end.h1.butt|........................#.##.#.#..#.........................
+end.h1.round|............###################################.............
+end.h1.square|............###################################.............
+end.h7.butt|...........####....###....####....####...####...............
+end.h7.round|.....##################################################.....
+end.h7.square|.....##################################################.....
+end.h100.butt|.######......#####......######......######.....######.......
+end.h100.round|.#######....#######.....#######....#######.....#######......
+end.h100.square|.#######....#######.....#######....#######.....#######......
+end.h33.butt|...##....#....##...##....#....##...##....#....##...##.......
+end.h33.round|..###############.###############.###############.#####.....
+end.h33.square|..###############.###############.###############.#####.....
+end.third.butt|.........####.....#####.....####.....#####.....####.........
+end.third.round|....####################################################....
+end.third.square|....####################################################....
+end.exact.butt|.######......#####......######......######.....######.......
+end.exact.round|.#######....#######.....#######....#######.....#######......
+end.exact.square|.#######....#######.....#######....#######.....#######......
+end.z.butt|.........###############...............################.....
+end.z.round|.....########################.....#####################.....
+end.z.square|.....########################.....#####################.....
+end.curve.butt|...#.......................###..............................
+end.curve.round|.###.......................####.............................
+end.curve.square|.###.......................#####............................
+end.two.butt|....###....###....###......................###....###.......
+end.two.round|..#########################..............##############.....
+end.two.square|..#########################..............##############.....
+tiny.dash.butt|....................................|................|00
+tiny.dash.round|....########............########....|................|00
+tiny.dash.square|....########............########....|................|00
+tiny.dash0.butt|....................................|................|00
+tiny.dash0.round|....########............########....|................|00
+tiny.dash0.square|....########............########....|................|00
+tiny.dash5.butt|....................................|................|00
+tiny.dash5.round|....########............########....|................|00
+tiny.dash5.square|....########............########....|................|00
+tiny.dash3.butt|....................................|................|00
+tiny.dash3.round|....########............########....|................|00
+tiny.dash3.square|....########............########....|................|00
+tiny.sub.butt|####################################|................|00
+tiny.sub.round|####################################|....########....|01
+tiny.sub.square|####################################|....########....|11
+tiny.sub5.butt|####################################|................|00
+tiny.sub5.round|####################################|....########....|01
+tiny.sub5.square|####################################|....########....|11
+tiny.sub3.butt|####################################|................|00
+tiny.sub3.round|####################################|....########....|01
+tiny.sub3.square|####################################|....########....|11
+tiny.sub0.butt|####################################|................|00
+tiny.sub0.round|####################################|....########....|01
+tiny.sub0.square|####################################|....########....|11
+tiny.subz.butt|####################################|................|00
+tiny.subz.round|####################################|....########....|01
+tiny.subz.square|####################################|....########....|11
+tiny.subv.butt|####################################|................|00
+tiny.subv.round|####################################|....########....|01
+tiny.subv.square|####################################|....########....|11
+tiny.subc.butt|####################################|....########....|01
+tiny.subc.round|####################################|....########....|01
+tiny.subc.square|####################################|....########....|11
+vb.none|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.nonen|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.px|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.pxn|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.three|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.threen|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.word|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.wordn|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.neg|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.negn|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.five|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.fiven|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.comma|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.comman|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.empty|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.emptyn|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.nan|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.nann|60|true|true|true|111111110|11110|1,1,0,0|20,10
+vb.good|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.goodn|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pword|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pwordn|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.plong|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.plongn|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pextra|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pextran|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pcase|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pcasen|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pempty|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pemptyn|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pdefer|20|true|false|true|111000000|11000|2,2,50,0|5,5
+vb.pdefern|20|true|false|true|111000000|11000|2,2,50,0|5,5
+unit.num.in|30|1,0|true|true
+unit.num.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.num.bare|30|1,0|false|false
+unit.in.in|202|1,0|true|true
+unit.in.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.in.bare|202|1,0|false|false
+unit.mm.in|202|1,0|true|true
+unit.mm.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.mm.bare|202|1,0|false|false
+unit.em.in|90|1,0|true|true
+unit.em.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.em.bare|74|1,0|false|false
+unit.ex.in|54|1,0|true|true
+unit.ex.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.ex.bare|46|1,0|false|false
+unit.rem.in|74|1,0|true|true
+unit.rem.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.rem.bare|74|1,0|false|false
+unit.ch.in|60.898|1,0|true|true
+unit.ch.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.ch.bare|50.719|1,0|false|false
+unit.vw.in|30|1,0|true|true
+unit.vw.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.vw.bare|30|1,0|false|false
+unit.calc.in|30|1,0|true|true
+unit.calc.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.calc.bare|30|1,0|false|false
+unit.calcp.in|40|1,0|true|true
+unit.calcp.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.calcp.bare|20|1,0|false|false
+unit.pct.in|50|1,0|true|true
+unit.pct.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.pct.bare|10|0,1|false|false
+unit.bad.in|10|0,1|false|false
+unit.bad.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.bad.bare|10|0,1|false|false
+unit.neg.in|10|0,1|false|false
+unit.neg.out|T:InvalidStateError:Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.|T:InvalidStateError:Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.|false|false
+unit.neg.bare|10|0,1|false|false

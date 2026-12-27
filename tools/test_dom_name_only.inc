@@ -167,6 +167,9 @@ static void dom_name_only_frame_cases(void)
             "'its getBBox is the frame\\'s');"
             "var made=kid.document.body.firstChild.createSVGRect();"
             "assert(made instanceof kid.SVGRect&&!(made instanceof SVGRect),'and an SVGRect it makes is the frame\\'s');"
+            "var number=Object.getOwnPropertyDescriptor(SVGGeometryElement.prototype,'pathLength').get.call(r);"
+            "assert(number instanceof kid.SVGAnimatedNumber&&number===r.pathLength,"
+            "'its pathLength is the frame\\'s through the top window\\'s getter');"
             "delete window.kid;",
             "name-only: a frame's binding has its own interfaces, and a node of each is an instance of its own");
     }

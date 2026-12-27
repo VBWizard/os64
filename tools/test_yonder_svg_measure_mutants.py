@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to SVG's measure (svg.c's measure
-scenes and measure_refuses, svg.h says the rules; yonder.c's provider and
-the Page's scenes; libdom's door for a frame's element), against the
-scripted-page host's SVG cases with the frames switch on
+scenes, measure_refuses and kept geometry, svg.h says the rules; yonder.c's
+provider and the Page's scenes; libdom's door for a frame's element;
+libsvg's stroked outline, where a dash's scale is),
+against the scripted-page host's SVG cases with the frames switch on
 (YONDER_SVG_ONLY=1: the shapes, the refusal table, the scenes made while a
-page streams, and a frame's element, the sanitized build's leak check
-among them); a row marked 'text' (a text's box, length and characters)
-runs the SVG host instead, whose cases lay text out with real faces,
-which the scripted host has none of. A mutant is CAUGHT when its cases
+page streams, the outline's captured pages, and a frame's element, the
+sanitized build's leak check among them); a row marked 'text' (a text's
+box, length and characters, and the kept geometry) runs the SVG host
+instead, whose cases lay text out with real faces, which the scripted host
+has none of, and count what the kept geometry was made from. A mutant is CAUGHT when its cases
 fail, MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither. The DOM members, SVGRect and
 SVGPoint are the DOM host's (test_dom_mutants.py's `measure` set).
@@ -52,6 +54,7 @@ SVG = 'userland/apps/yonder/svg.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 GEOMETRY = 'userland/libdom/svg_geometry.c'
+OUTLINE = 'userland/libsvg/measure.c'
 CASES = 'YONDER_SVG_ONLY=1 YONDER_FRAMES=on bash tools/test_yonder_scripts_host.sh'
 # The SVG host's run for a 'text' row, its builds under the tree's own tmp/
 # (ignored by git; a mutants_parallel worker's TMPDIR). Spelled whole and
@@ -180,13 +183,48 @@ mutants = [
     ('table-text-first-zero', SVG, [('            entries[made].first = l->base;', '            entries[made].first = 0;')], 'text'),
     ('table-span-first-unbased', SVG, [('.first = base + inner_first,', '.first = inner_first,')], 'text'),
     ('table-span-first-last', SVG, [('if (inner_chars && !*nchars)', 'if (inner_chars)')], 'text'),
+    # The kept geometry: what it is compared by, and the stroke it is made from.
+    ('kept-text-unread', SVG, [('(!text.size || !os64_memcmp(k->text, text.data, text.size)))', 'true)')], 'text'),
+    ('kept-shape-unread', SVG, [('(!shape || shape_same(&k->shape, shape)) && ',
+                                  '(!shape || shape_same(&k->shape, shape) || true) && ')], 'text'),
+    ('kept-shape-for-a-path', SVG, [('k->shaped == (shape != NULL) && ', '')], 'text'),
+    ('kept-outline-uncompared', SVG, [('if (k->outline && !stroke_same(&k->stroke, s)) {',
+                                        'if (false && !stroke_same(&k->stroke, s)) {')], 'text'),
+    ('kept-outline-made-each-read', SVG, [('if (k->outline && !stroke_same(&k->stroke, s)) {',
+                                            'if (k->outline && (true || !stroke_same(&k->stroke, s))) {')], 'text'),
+    ('kept-stays-after-a-refusal', SVG, [('    if (status != SVG_OK) {\n        kept_drop(m);\n        *out',
+                                          '    if (status != SVG_OK) {\n        *out')], 'text'),
+    ('kept-length-uncompared', SVG, [(' &&\n                a->path_length == b->path_length;', ';')], 'text'),
+    ('stroke-length-unpassed', SVG, [('                                  .path_length = s->path_length,\n', '')], 'text'),
+    ('stroke-zero-length-dashed', SVG, [('if (!s->path_length)', 'if (false)')], 'text'),
+    ('outline-dash-unscaled', OUTLINE, [('dash_scale *= length / o->path_length;', '(void)length;')]),
+    ('outline-offset-unscaled', OUTLINE, [('o->dash.offset * dash_scale', 'o->dash.offset * scale')], 'text'),
+    ('outline-dash-sliver', OUTLINE, [('scale * (1 + 0x1p-20)', 'scale')]),
+    ('outline-dots-refused', OUTLINE, [('        svg_stroke_dots(c, center, caps, &style, DOT_REACH, DASH_ERROR);',
+                                        '        (void)DOT_REACH;')]),
+    ('chain-unreadable-view-refuses', SVG, [('if(status==SVG_PENDING||status==SVG_MALFORMED)status=SVG_OK;',
+                                             'if(status==SVG_PENDING)status=SVG_OK;')]),
+    ('chain-viewport-without-an-svg', SVG, [('.memory=*memory,\n        .cancelled',
+                                             '.memory=*memory,.width=300,.height=150,\n        .cancelled')]),
+    ('stroke-hidden-answers', SVG, [('stroke && !stroke_laid_out(&l, last, tree);',
+                                      'false && !stroke_laid_out(&l, last, tree);')], 'text'),
+    ('stroke-unscaled-in-hidden-containers', SVG, [('if (!hidden_container(n) && !(svg_named(n, "g") && !c.s.display))',
+                                                    'if (true || hidden_container(n))')], 'text'),
+    ('outline-path-lays-out', YONDER, [('if (stroke || !os64_streq(node->name, "path")) {', 'if (true) {')]),
+    ('outline-refusal-throws', YONDER, [('if (stroke ? status == SVG_UNSUPPORTED || status == SVG_LIMIT || status == SVG_MALFORMED',
+                                         'if (stroke ? false')]),
+    ('outline-unresolved-is-detached', YONDER, [(': status == SVG_UNSUPPORTED && outside)', ': status == SVG_UNSUPPORTED && (outside || true))')]),
+    ('fill-of-a-detached-throws', YONDER, [('    if(status==SVG_UNSUPPORTED && os64_html_shadow_including_root(node)->kind!=OS64_HTML_DOCUMENT)'
+                                            'return OS64_GEOMETRY_OK;\n', '')]),
+    ('outline-scenes-stay-behind', YONDER, [('    fresh.svg_measures = found->svg_measures;\n', '')]),
+    ('fill-of-a-gone-frame', GEOMETRY, [('    if(!dom||d_window_gone(dom))return JS_FALSE;\n', '')]),
 ]
 
 caught, missed, unbuilt = [], [], []
 for name, rel, edits, *suite in mutants:
     if args.only and args.only not in name:
         continue
-    # A text row runs the SVG host, whose cases lay text out with real faces.
+    # A text row runs the SVG host (the docstring says which rows and why).
     cases = 'python3 ' + TEXT_CASES if suite == ['text'] else CASES
     path = root / rel
     original = path.read_bytes()

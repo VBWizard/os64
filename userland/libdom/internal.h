@@ -353,6 +353,9 @@ typedef struct DValueMore {
     /* A control's, fieldset's or output's ValidityState, made once
      * ([SameObject], validity.c). */
     DValue *validity;
+    /* An SVGGeometryElement's pathLength, its SVGAnimatedNumber, made once
+     * ([SameObject], svg_geometry.c). */
+    DValue *path_length;
     /* A file input's FileList (controls.c): made at the first read of
      * `files`, or the one a script set, and every read until it is set
      * again answers it. */
@@ -979,9 +982,12 @@ struct os64_dom {
     void *geometry_opaque;
     os64_dom_svg_hit_provider_t svg_hit;
     void *svg_hit_opaque;
-    /* getBBox's measure provider (svg_geometry.c). */
+    /* The measuring members' provider (svg_geometry.c, `measured`). */
     os64_dom_svg_measure_provider_t svg_measure;
     void *svg_measure_opaque;
+    /* Number.prototype.toPrecision, taken before any page ran: the text an
+     * SVGAnimatedNumber's baseVal is written as (svg_geometry.c). */
+    DValue *number_to_precision;
     /* elementFromPoint's hit provider (hit.c). */
     os64_dom_hit_provider_t hit;
     void *hit_opaque;

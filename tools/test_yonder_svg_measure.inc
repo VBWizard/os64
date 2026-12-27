@@ -187,7 +187,7 @@ static const struct {
     {34, "s:350,130,20,20 g:350,130,60,20", "an unreadable transform is measured as none"},
     {35, "s:R g:400,160,10,10", "a transform in em refuses the rect alone"},
     {36, "s:R g:400,190,10,10", "a use of another document refuses the use alone"},
-    {37, "s:R i:R g:400,220,10,10", "an unreadable viewBox refuses the svg and its own content alone"},
+    {37, "s:R i:0,0,10,10 g:400,220,10,10", "an unreadable viewBox refuses the svg alone, its rect answering its own"},
     {38, "s:R g:400,250,10,10", "transform-origin refuses the rect alone"},
     {40, "s:R g:260,200,10,10", "a var() inside a use's instance refuses the use"},
     {41, "s:R i:R r:200,230,10,10 g:260,230,10,10", "a group under a refused group refuses with it, a rect answers its own"},

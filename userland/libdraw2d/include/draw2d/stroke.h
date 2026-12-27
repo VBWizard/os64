@@ -22,5 +22,11 @@ typedef struct {
 #pragma GCC visibility push(default)
 os64_geometry_status_t draw2d_stroke_cut(const draw2d_stroke_ops_t *, const os64_geometry_command_t *,
     size_t, const os64_geometry_map_t *, double error, const draw2d_stroke_style_t *);
+/* How long the commands are, every contour together, as draw2d_stroke_cut
+ * measures them under the same map and error: dashes scaled by a number the
+ * page gave for the whole length end where the cutter's contour does. Only
+ * spend and command_limit are asked of the ops. */
+os64_geometry_status_t draw2d_stroke_length(const draw2d_stroke_ops_t *, const os64_geometry_command_t *,
+    size_t, const os64_geometry_map_t *, double error, double *length);
 #pragma GCC visibility pop
 #endif

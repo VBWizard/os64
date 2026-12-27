@@ -20,6 +20,9 @@ struct svg_path {
     svg_command_t *commands;
     size_t count, capacity;
     bool in_scene;
+    /* The path was built from a basic shape: its arcs are quarter turns
+     * about an axis-aligned box, each command's p[1] that box's corner. */
+    bool quarters;
 };
 struct svg_geometry {
     Context *owner;
@@ -47,6 +50,11 @@ struct svg_raster_key {
 size_t svg_allocation_cost(size_t);
 Status svg_render_validate(const svg_render_options_t *, const svg_render_target_t *);
 bool svg_spend(Context *, uint64_t);
+/* What a geometry engine's answer means here. The context's own refusal is
+ * the reason when it has one: the engine allocates and polls through it. */
+Status svg_engine_status(const Context *, os64_geometry_status_t);
+/* The engine's `cancelled`: it stops when the context's budget does. */
+bool svg_engine_cancelled(void *context);
 Status svg_enter(Context *);
 Status svg_leave(Context *, Status);
 void *svg_alloc(Context *, size_t);
@@ -70,7 +78,17 @@ Status svg_object_bounds(Context *, const svg_scene_t *, size_t, svg_bounds_t *)
 Status svg_lower(Context *, const svg_path_t *, const Map *, double, svg_geometry_t **);
 Status svg_glyph_lower(Context *, const svg_glyphs_t *, size_t first, size_t budget, size_t *next,
                        svg_geometry_t **);
+/* An empty geometry, counted; NULL with context->why set. */
+svg_geometry_t *svg_new_geometry(Context *);
 void svg_free_geometry(Context *, svg_geometry_t *);
 Status svg_stroke_geometry(Context *, const svg_geometry_t *, const Map *, double,
                            const svg_style_t *, svg_geometry_t **centerline, svg_geometry_t **caps);
+/* The geometry's length as svg_stroke_geometry measures it to place dashes
+ * under the same map and error. */
+Status svg_stroke_length(Context *, const svg_geometry_t *, const Map *, double error, double *length);
+/* Under round and square caps, each centreline contour that stays within
+ * `near` of its first point moves to `caps` as the dot a zero-length one is:
+ * an engine whose grid cannot hold the contour refuses the whole stroke. */
+Status svg_stroke_dots(Context *, svg_geometry_t *centerline, svg_geometry_t *caps, const svg_style_t *,
+                       double near, double error);
 #endif
