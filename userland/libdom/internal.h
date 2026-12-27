@@ -3460,6 +3460,37 @@ int d_idl_members(JSContext *ctx, JSValueConst prototype);
 /* crypto.subtle, SubtleCrypto and CryptoKey on `crypto_prototype`
  * (subtle.c); crypto.c calls it in a secure context only. */
 int d_subtle_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSValueConst crypto_prototype);
+/* What a CryptoKey is besides its material, as the structured clone carries
+ * it (clone.c, clone_pack.c). `alg`, `hash` and `curve` are subtle_core.h's
+ * numbers, `usages` a bit for each KeyUsage in the IDL's order. A field its
+ * algorithm does not have is 0 when read, and not looked at when a key is
+ * made or judged. */
+typedef enum { D_KEY_NONE, D_KEY_SECRET, D_KEY_PUBLIC, D_KEY_PRIVATE } DKeyType;
+typedef struct {
+    uint8_t type;                  /* a DKeyType; D_KEY_NONE for no key */
+    uint8_t alg, hash, curve;      /* hash: HMAC's; curve: an elliptic curve key's */
+    bool extractable;
+    uint32_t bits;                 /* a secret key's length */
+    uint32_t usages;
+} DKeyShape;
+/* Whether `value` is a CryptoKey: its shape and its material, borrowed for
+ * as long as the key lives. Read off the key's own slots: no page code
+ * runs. The material is the key itself, exportable or not, so it goes
+ * nowhere a page can see it. */
+bool d_crypto_key_get(JSValueConst value, DKeyShape *shape, const uint8_t **material, size_t *length);
+/* A new CryptoKey of `ctx`'s realm, whose context must be secure. It takes
+ * `material` (js_malloc'd), whatever happens. The shape and the material
+ * are a key's: d_crypto_key_get's, or judged by the two below. */
+JSValue d_crypto_key_new(JSContext *ctx, const DKeyShape *shape, uint8_t *material, size_t length);
+/* Whether a key of this shape is one this browser makes, and then how many
+ * bytes its material is. `alg`, `hash` and `curve` are numbers of the
+ * enumerations; everything else is judged. */
+bool d_crypto_key_shape_ok(const DKeyShape *shape, size_t *length);
+/* Whether bytes of that length are the material of a key of that shape. An
+ * elliptic curve key's point is NOT checked to be on its curve. */
+bool d_crypto_key_material_ok(const DKeyShape *shape, const uint8_t *material);
+/* Key material (engine memory, NULL for none) overwritten and freed. */
+void d_crypto_key_wipe(JSRuntime *rt, uint8_t *material, size_t length);
 /* DOCUMENTS OF THEIR OWN (implementation.c). document.implementation and
  * DOMImplementation's prototype, which every page has (classic), and the
  * DocumentType members. */
@@ -4311,12 +4342,14 @@ void d_clone_free(JSRuntime *rt, DClone *clone);
 /* THE PACKED CLONE (clone_pack.c): a record as bytes another runtime can
  * read. A pack is at most D_CLONE_PACK_MAX bytes (a link's message is at
  * most 16 MiB and carries two origins beside it, WINDOW_OPEN.md § 5), holds
- * at most D_CLONE_PACK_ITEMS values and D_CLONE_PACK_BIG_DIGITS digits of
+ * at most D_CLONE_PACK_ITEMS values, a CryptoKey counted as
+ * D_CLONE_PACK_KEY_ITEMS of them, and D_CLONE_PACK_BIG_DIGITS digits of
  * BigInts beyond 64 bits, and its views past their buffers' bytes end at
- * most D_CLONE_PACK_MAX bytes in all: the receiver's cost is the record's,
- * and these bound what a small pack can make it pay. */
+ * most D_CLONE_PACK_MAX bytes in all: the receiver's cost is the record's
+ * and the copy's, and these bound what a small pack can make it pay. */
 #define D_CLONE_PACK_MAX (16u * 1024 * 1024 - 64 * 1024)
 #define D_CLONE_PACK_ITEMS (1u << 20)
+#define D_CLONE_PACK_KEY_ITEMS 8u
 #define D_CLONE_PACK_BIG_DIGITS (1u << 20)
 /* Which rule a pack broke (D_UNPACK_NONE: none, the receiving engine
  * threw), and the offset of the field that broke it. */
@@ -4341,6 +4374,7 @@ typedef enum {
     D_UNPACK_SHAPE,            /* the value incomplete, ended early, or followed by bytes */
     D_UNPACK_LANE,             /* a port's lane 0, not of the sender's giving (its low bit), already
                                 * live on the link, or a port in a pack that came by no link */
+    D_UNPACK_CRYPTO_KEY,       /* a CryptoKey no import or generation here makes */
 } DUnpackRule;
 typedef struct {
     DUnpackRule rule;

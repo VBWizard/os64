@@ -2555,7 +2555,10 @@ message, and an own `cause` and `stack`), arrays (length, holes and
 non-index properties) and ordinary objects (each own enumerable
 string-keyed property read with [[Get]], so getters run, in
 [[OwnPropertyKeys]] order, a key a getter deleted first skipped), Blob,
-File and DOMException. A value met twice is one value in the copy. Anything
+File, DOMException, ImageData, and CryptoKey with its material, whether or
+not it can be exported (WEB_CRYPTO.md § A key in a message; a reader whose
+context is not secure has no CryptoKey and refuses it, a `messageerror`
+for a message). A value met twice is one value in the copy. Anything
 else is a DataCloneError: a Symbol, a function, a Proxy, a
 SharedArrayBuffer (no page here is cross-origin isolated), a detached
 buffer, a view out of bounds, a Promise and the other objects with
@@ -2605,9 +2608,8 @@ poster's origin, the poster's WindowProxy as `source`, `lastEventId` ""
 and a frozen `ports`: the MessagePorts its transfer list carried, in list
 order, empty when it carried none (A port moves, below, and IFRAME.md
 § As built (F.18)); a copy the reader refuses with a catchable
-exception fires `messageerror` instead, which no page reaches today (every
-interface a record names exists where it is read, and the reader's other
-refusals, memory and the deadline, end the task; `message.c` says so). A
+exception fires `messageerror` instead (a CryptoKey read where the context
+is not secure; memory refused and the deadline end the task instead). A
 message a message's task posts is a later task. The queue's
 nodes are the binding's memory; the poster's window each message holds is
 the registry's sixth list. **MessageEvent**'s constructor reads its init's
