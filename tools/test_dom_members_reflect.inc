@@ -126,7 +126,7 @@ static void dom_members_link_as_cases(void)
         char *at = capture, *line, value[64], answer[64];
         unsigned rows = 0;
         while ((line = members_line(&at)) != NULL) {
-            char source[512], name[160];
+            char source[768], name[192];
             bool read = members_field(line, 0, value, sizeof(value)) && members_field(line, 1, answer, sizeof(answer));
             check(read, "members: a line of the link as capture reads");
             if (!read) continue;
