@@ -1,0 +1,47 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: dashes that end with the path; unreadable viewBox; sizes in units</title>
+<!-- Builder F37, SVG 3c+3d: a dash pattern whose last period ends with the path, dashes and subpaths shorter than a
+     pixel can show, a viewBox or preserveAspectRatio that cannot be read, and a shape's size in font units.
+     Served by svgt_cap.sh. -->
+<body>
+<div id="host"></div>
+<script>
+var out=[], who=new URLSearchParams(location.search).get('c')||'x';
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+function run(){
+var host=document.getElementById('host');
+function ask(f){try{return f()}catch(e){return 'T:'+e.name+':'+e.message}}
+function row(t,x0,x1,n,y){var r='';for(var i=0;i<n;i++)r+=ask(function(){return t.isPointInStroke({x:x0+(x1-x0)*(i+.5)/n,y:y})?'#':'.'});return r}
+/* A whole number of periods in the path: no dash begins at its end. */
+[['h11','M0 20h11',1,'.1 .1'],['h1','M0 20h1',1,'.1 .1'],['h7','M0 20h7',1,'.1 .1'],['h100','M0 20h100',1,'.1 .1'],['h33','M0 20h33.3',3,'.1 .2'],
+ ['third','M0 20h10',null,'1.1111111 1.1111111'],['exact','M0 20h100',null,'10 10'],['z','M0 20h9v7h-9z',1,'.1 .1'],
+ ['curve','M0 20c10 20 30 -20 41 0',1,'.1 .1'],['two','M0 20h11M20 20h7',1,'.1 .1']].forEach(function(c){
+ ['butt','round','square'].forEach(function(cap){
+  host.innerHTML='<svg width="200" height="60"><path id="t" d="'+c[1]+'" stroke-width="2" stroke-linecap="'+cap+'"'+(c[2]===null?'':' pathLength="'+c[2]+'"')+' stroke-dasharray="'+c[3]+'"/></svg>';
+  var t=document.getElementById('t'), L=t.getBBox().width;
+  out.push('end.'+c[0]+'.'+cap+'|'+row(t,-2,L+2,60,20)); }); });
+/* Dashes and subpaths of almost no length. */
+[['dash','M0 20h100','stroke-dasharray="1e-7 10"'],['dash0','M0 20h100','stroke-dasharray="0 10"'],['dash5','M0 20h100','stroke-dasharray="1e-5 10"'],['dash3','M0 20h100','stroke-dasharray="1e-3 10"'],
+ ['sub','M0 20h100M50 40h1e-7',''],['sub5','M0 20h100M50 40h1e-5',''],['sub3','M0 20h100M50 40h1e-3',''],['sub0','M0 20h100M50 40h0',''],['subz','M0 20h100M50 40z',''],['subv','M0 20h100M50 40v1e-5',''],['subc','M0 20h100M50 40c1e-5 0 1e-5 1e-5 0 1e-5','']].forEach(function(c){
+ ['butt','round','square'].forEach(function(cap){
+  host.innerHTML='<svg width="200" height="60"><path id="t" d="'+c[1]+'" stroke-width="4" stroke-linecap="'+cap+'" '+c[2]+'/></svg>';
+  var t=document.getElementById('t');
+  out.push('tiny.'+c[0]+'.'+cap+'|'+row(t,46,64,36,20)+'|'+row(t,46,54,16,40)+'|'+(t.isPointInStroke({x:48.4,y:38.4})?1:0)+(t.isPointInStroke({x:48.8,y:38.8})?1:0)); }); });
+/* A viewBox or a preserveAspectRatio that cannot be read. */
+[['none',''],['px','viewBox="0 0 100px 100px"'],['three','viewBox="0 0 24"'],['word','viewBox="none"'],['neg','viewBox="0 0 -24 24"'],['five','viewBox="0 0 50 50 9"'],['comma','viewBox="0,0,50,50"'],['empty','viewBox=""'],['nan','viewBox="0 0 NaN 24"'],['good','viewBox="0 0 50 50"'],
+ ['pword','viewBox="0 0 50 50" preserveAspectRatio="yes"'],['plong','viewBox="0 0 50 50" preserveAspectRatio="xMidYMidAndMore"'],['pextra','viewBox="0 0 50 50" preserveAspectRatio="none fill"'],['pcase','viewBox="0 0 50 50" preserveAspectRatio="xmidymid"'],['pempty','viewBox="0 0 50 50" preserveAspectRatio=""'],['pdefer','viewBox="0 0 50 50" preserveAspectRatio="defer xMinYMin"']].forEach(function(c){
+ ['','n'].forEach(function(nest){
+  host.innerHTML=(nest?'<svg width="400" height="300">':'')+'<svg width="200" height="100" '+c[1]+'><rect id="t" width="10%" height="10%" stroke-width="2"/><path id="u" d="M0 40h30" stroke-width="10%"/><path id="v" d="M0 40h30" stroke-width="4" vector-effect="non-scaling-stroke"/></svg>'+(nest?'</svg>':'');
+  var t=document.getElementById('t'),u=document.getElementById('u'),v=document.getElementById('v');
+  out.push('vb.'+c[0]+nest+'|'+ask(function(){return +t.getTotalLength().toFixed(3)})+'|'+ask(function(){return t.isPointInFill({x:4,y:4})})+'|'+ask(function(){return t.isPointInFill({x:15,y:8})})+'|'+ask(function(){return t.isPointInStroke({x:5,y:0})})+'|'+
+   [1,2,3,4,5,6,7,8,9].map(function(y){return ask(function(){return u.isPointInStroke({x:5,y:40+y-.5})?1:0})}).join('')+'|'+[.5,.8,1.2,1.8,2.2].map(function(y){return ask(function(){return v.isPointInStroke({x:5,y:40+y})?1:0})}).join('')+'|'+ask(function(){var m=t.getCTM();return +m.a.toFixed(3)+','+ +m.d.toFixed(3)+','+ +m.e.toFixed(3)+','+ +m.f.toFixed(3)})+'|'+ask(function(){var b=t.getBBox();return +b.width.toFixed(3)+','+ +b.height.toFixed(3)})); }); });
+/* A size in other units, in the page and out of it, and with no svg above. */
+[['num','10'],['in','1in'],['mm','25.4mm'],['em','2em'],['ex','2ex'],['rem','2rem'],['ch','2ch'],['vw','1vw'],['calc','calc(5px + 5px)'],['calcp','calc(5px + 5%)'],['pct','10%'],['bad','ten'],['neg','-5']].forEach(function(c){
+ host.innerHTML='<svg width="200" height="100" style="font:20px sans-serif"><rect id="t" width="'+c[1]+'" height="5" stroke-width="2"/></svg>';
+ var t=document.getElementById('t'), d=t.cloneNode(true);
+ var s=document.createElement('section'); s.innerHTML='<svg></svg>'; var bare=t.cloneNode(true); host.append(bare);
+ [['in',t],['out',d],['bare',bare]].forEach(function(e){
+  out.push('unit.'+c[0]+'.'+e[0]+'|'+ask(function(){return +e[1].getTotalLength().toFixed(3)})+'|'+ask(function(){var p=e[1].getPointAtLength(1);return +p.x.toFixed(3)+','+ +p.y.toFixed(3)})+'|'+ask(function(){return e[1].isPointInFill({x:4,y:2})})+'|'+ask(function(){return e[1].isPointInStroke({x:4,y:0})})); }); });
+var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n');
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+</script>

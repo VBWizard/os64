@@ -750,10 +750,10 @@ void paging_hhdm_map_range(uintptr_t phys_start, uint64_t length)
 	                 (end_page - first_page) / PAGE_SIZE, PAGE_PRESENT | PAGE_WRITE);
 }
 
-void paging_hhdm_unmap_range(uintptr_t phys_start, uint64_t length)
+bool paging_hhdm_unmap_range_local(uintptr_t phys_start, uint64_t length)
 {
 	if (!kHHDMMaintenanceEnabled || length == 0)
-		return;
+		return false;
 
 	// Only pages FULLY CONTAINED in the extent (round the start up, the end
 	// down): a partial boundary page may host live neighbouring allocations
@@ -761,17 +761,22 @@ void paging_hhdm_unmap_range(uintptr_t phys_start, uint64_t length)
 	uintptr_t first_page = (phys_start + PAGE_SIZE - 1) & PAGE_ADDRESS_MASK;
 	uintptr_t end_page = (phys_start + length) & PAGE_ADDRESS_MASK;
 	if (end_page <= first_page)
-		return;  // extent smaller than a page, or only partial pages — nothing we own outright
+		return false;  // extent smaller than a page, or only partial pages — nothing we own outright
 
 	for (uintptr_t page = first_page; page < end_page; page += PAGE_SIZE)
 		paging_unmap_page((pt_entry_t *)kKernelPML4v, page | kHHDMOffset);  // invlpg's locally
+	return true;
+}
 
+void paging_hhdm_unmap_range(uintptr_t phys_start, uint64_t length)
+{
 	// Cross-core shootdown so the other cores' TLBs drop the stale entries
 	// too. Fire-and-forget is safe here: HHDM virt<->phys is a fixed 1:1
 	// relation, so a stale entry that survives a beat can never produce a
 	// WRONG translation (remapping recreates the identical PTE) — it can
 	// only let that core miss the use-after-free tripwire for that beat.
-	mpSendInvTLB();
+	if (paging_hhdm_unmap_range_local(phys_start, length))
+		mpSendInvTLB();
 }
 
 void paging_map_pages(pt_entry_t* pml4v,uint64_t virtual_address,uint64_t physical_address,uint64_t page_count,uint64_t flags)

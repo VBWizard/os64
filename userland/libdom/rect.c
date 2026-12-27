@@ -80,7 +80,7 @@ static int rect_dictionary(JSContext *ctx, int argc, JSValueConst *argv, double 
     static const int kOrder[] = {R_HEIGHT, R_WIDTH, R_X, R_Y};
     for (int j = 0; j < 4; j++) {
         int i = kOrder[j];
-        JSValue v = JS_GetPropertyStr(ctx, argv[0], kNames[i]);
+        JSValue v = d_dictionary_get(ctx, argv[0], kNames[i]);
         if (JS_IsException(v)) return -1;
         int status = JS_IsUndefined(v) ? 0 : JS_ToFloat64(ctx, &out[i], v);
         JS_FreeValue(ctx, v);

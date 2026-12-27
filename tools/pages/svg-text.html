@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SVG: words in the picture</title>
+<style>
+body { margin:24px; background:#eef1f7; color:#26304a; font:16px sans-serif; }
+h1 { margin-bottom:8px; } h2 { font-size:20px; margin:0 0 10px; }
+p { max-width:720px; line-height:1.5; }
+.card { display:inline-block; vertical-align:top; width:300px; margin:0 16px 20px 0; padding:18px; background:white; border:1px solid #bcc6dc; border-radius:12px; }
+.card > svg { display:block; width:280px; height:168px; background:#f4f6fb; }
+.wide { width:620px; } .wide > svg { width:600px; height:auto; }
+.html-line { margin:2px 0 10px 4px; font-family:"DejaVu Sans", sans-serif; }
+</style></head><body>
+<h1>SVG: words in the picture</h1>
+<p>Drawings can carry their own words now. Every card says what you should see. Try them at 25%, 100% and 400% zoom: the words should grow and shrink with the drawing and stay sharp.</p>
+
+<div class="card"><h2>1. Three ways to line up</h2>
+<svg viewBox="0 0 140 84">
+<line x1="70" y1="6" x2="70" y2="78" stroke="#9aa7c4" stroke-dasharray="2 2"/>
+<text x="70" y="24" font-size="11" font-family="DejaVu Sans">starts here</text>
+<text x="70" y="46" font-size="11" font-family="DejaVu Sans" text-anchor="middle">centred</text>
+<text x="70" y="68" font-size="11" font-family="DejaVu Sans" text-anchor="end">ends here</text>
+</svg><p>The first line starts at the dashed line, the second is centred on it, the third ends at it.</p></div>
+
+<div class="card"><h2>2. Words in colour</h2>
+<svg viewBox="0 0 140 84">
+<text x="8" y="34" font-size="11" font-family="DejaVu Sans" fill="#2f5bb7">Plain, then <tspan fill="#c8402b" font-weight="bold">bold red</tspan></text>
+<text x="8" y="62" font-size="13" font-family="DejaVu Sans" fill="none" stroke="#2a7a4b" stroke-width=".6">Outlined only</text>
+</svg><p>Blue words with two bold red ones in the same line, then a line drawn as green outlines with nothing inside.</p></div>
+
+<div class="card"><h2>3. On the line</h2>
+<svg viewBox="0 0 140 84">
+<line x1="0" y1="42" x2="140" y2="42" stroke="#9aa7c4" stroke-dasharray="2 2"/>
+<text x="4" y="42" font-size="12" font-family="DejaVu Sans">Hxg</text>
+<text x="50" y="42" font-size="12" font-family="DejaVu Sans" dominant-baseline="middle">Hxg</text>
+<text x="96" y="42" font-size="12" font-family="DejaVu Sans" dominant-baseline="central">Hxg</text>
+</svg><p>The first word sits on the dashed line. The second is centred on it by its small letters, the third by its whole height, so both straddle it.</p></div>
+
+<div class="card"><h2>4. Tiny and huge</h2>
+<svg viewBox="0 0 14 8.4">
+<text x="1" y="3.6" font-size="2" font-family="DejaVu Sans">Size two</text>
+</svg>
+<svg viewBox="0 0 1400 840" style="margin-top:8px">
+<text x="100" y="500" font-size="200" font-family="DejaVu Sans">Size 200</text>
+</svg><p>One drawing is a hundred times smaller inside than the other, but both words come out the same size and equally sharp.</p></div>
+
+<div class="card"><h2>5. Spaced and placed</h2>
+<svg viewBox="0 0 140 84">
+<text x="10" y="28" font-size="12" font-family="DejaVu Sans" letter-spacing="3">wide apart</text>
+<text x="10 40 70 100" y="60" font-size="12" font-family="DejaVu Sans">ABCD</text>
+</svg><p>The first word's letters are spread out evenly. The four capitals below sit on their own posts, evenly spaced across the card.</p></div>
+
+<div class="card"><h2>6. Faces</h2>
+<svg viewBox="0 0 140 84">
+<text x="10" y="24" font-size="13" font-family="DejaVu Serif">Serif face</text>
+<text x="10" y="46" font-size="13" font-family="DejaVu Sans Mono">Mono face</text>
+<text x="10" y="68" font-size="13" font-family="NoSuchFace">An unknown face</text>
+</svg><p>Three different letter shapes: serif, typewriter, and the plain sans face the drawing falls back to when it names a face nobody has.</p></div>
+
+<div class="card wide"><h2>7. A chart's labels</h2>
+<svg viewBox="0 0 300 150">
+<line x1="40" y1="120" x2="290" y2="120" stroke="#26304a"/>
+<line x1="40" y1="10" x2="40" y2="120" stroke="#26304a"/>
+<rect x="60" y="70" width="30" height="50" fill="#5b8fd8"/><rect x="110" y="40" width="30" height="80" fill="#5b8fd8"/>
+<rect x="160" y="55" width="30" height="65" fill="#5b8fd8"/><rect x="210" y="25" width="30" height="95" fill="#5b8fd8"/>
+<g font-family="DejaVu Sans" font-size="9" text-anchor="middle">
+<text x="75" y="132">Spring</text><text x="125" y="132">Summer</text><text x="175" y="132">Autumn</text><text x="225" y="132">Winter</text>
+</g>
+<g font-family="DejaVu Sans" font-size="8" text-anchor="end" dominant-baseline="central">
+<text x="36" y="120">0</text><text x="36" y="70">50</text><text x="36" y="20">100</text>
+</g>
+<text x="165" y="12" font-family="DejaVu Sans" font-size="10" font-weight="bold" text-anchor="middle">Visitors by season</text>
+</svg><p>Each season's name is centred under its bar, the numbers line up beside the ticks at the left, and the title is centred above.</p></div>
+
+<div class="card wide" id="reading"><h2>8. Reading sizes</h2>
+<svg width="600" height="18"><text x="4" y="13" font-size="11" font-family="DejaVu Sans" fill="#26304a">The quick brown fox jumps over the lazy dog, 11px, in a drawing</text></svg>
+<div class="html-line" style="font-size:11px">The quick brown fox jumps over the lazy dog, 11px, as page text</div>
+<svg width="600" height="22"><text x="4" y="16" font-size="13" font-family="DejaVu Sans" fill="#26304a">The quick brown fox jumps over the lazy dog, 13px, in a drawing</text></svg>
+<div class="html-line" style="font-size:13px">The quick brown fox jumps over the lazy dog, 13px, as page text</div>
+<svg width="600" height="24"><text x="4" y="18" font-size="16" font-family="DejaVu Sans" fill="#26304a">The quick brown fox jumps over the lazy dog, 16px, in a drawing</text></svg>
+<div class="html-line" style="font-size:16px">The quick brown fox jumps over the lazy dog, 16px, as page text</div>
+<p>Each line drawn in a picture, then the same words as ordinary page text. They should be about the same length and equally easy to read.</p></div>
+
+<div class="card"><h2>9. Not yet</h2>
+<svg viewBox="0 0 140 84">
+<rect x="8" y="8" width="124" height="68" fill="none" stroke="#9aa7c4" stroke-dasharray="2 2"/>
+<text x="20" y="46" font-size="12" font-family="DejaVu Sans" rotate="20">Turned letters</text>
+</svg><p>Each letter turned on its own is not drawn yet, so the dashed box is empty. Nothing else on this page should be missing.</p></div>
+
+<div class="card wide" id="measured"><h2>10. Measured by a script</h2>
+<svg viewBox="0 0 300 150">
+<g font-family="DejaVu Sans" fill="#26304a">
+<text class="m" x="10" y="24" font-size="11">Eleven, from the start</text>
+<text class="m" x="150" y="50" font-size="13" text-anchor="middle">Thirteen, centred</text>
+<text class="m" x="290" y="80" font-size="16" text-anchor="end">Sixteen, to the end</text>
+<text class="m" x="10" y="108" font-size="13" letter-spacing="3">Spaced <tspan class="m" fill="#c8402b">and red</tspan></text>
+<text class="m" x="230" y="136" font-size="20" letter-spacing="-20">H</text>
+</g>
+<g id="drawn" fill="none"></g>
+</svg>
+<p id="measure-note">The script has not run: turn scripts on to see this card.</p>
+<p>A script asked each line for its box and its length. Each line sits inside a thin blue box that just holds it, from the top of its tallest letter to the bottom of its lowest, with a green rule under it as long as the line itself; the red words have a box and a rule of their own. At 150% zoom the boxes and rules stay on their words. The lone H at the bottom right steps back: it has no length, so no rule, and its box covers the letter and the step back, where other browsers box the letter alone.</p></div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', drawn = document.getElementById('drawn');
+  var lines = document.querySelectorAll('#measured .m'), said = [];
+  function add(name, attrs) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    drawn.appendChild(e);
+  }
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i], b = t.getBBox(), n = t.getComputedTextLength();
+    var start = t.localName === 'tspan' ? b.x : b.x + (b.width - n) * (t.getAttribute('text-anchor') === 'end' ? 1 : t.getAttribute('text-anchor') === 'middle' ? 0.5 : 0);
+    add('rect', {x: b.x, y: b.y, width: b.width, height: b.height, stroke: '#2f5bb7', 'stroke-width': 0.4});
+    if (n > 0) add('line', {x1: start, y1: b.y + b.height + 1.5, x2: start + n, y2: b.y + b.height + 1.5, stroke: '#2a7a4b', 'stroke-width': 1});
+    said.push(t.textContent.slice(0, 8) + ' ' + n.toFixed(2));
+  }
+  document.getElementById('measure-note').textContent = 'Lengths: ' + said.join(', ') + '.';
+})();
+</script>
+
+<div class="card wide" id="letters"><h2>11. Each letter measured</h2>
+<svg viewBox="0 0 300 150">
+<g font-family="DejaVu Sans" fill="#26304a">
+<text class="c" x="10" y="30" font-size="20">Hello, world</text>
+<text class="c" x="10" y="62" font-size="16" letter-spacing="4">Spaced <tspan fill="#c8402b">red</tspan></text>
+<text class="c" x="290" y="92" font-size="16" text-anchor="end">To the end</text>
+<text class="c" x="10" y="124" font-size="18" dx="0 6 6 6 6">Steps</text>
+<text class="c" x="180" y="124" font-size="18">cafe&#x301; menu</text>
+</g>
+<g id="letter-boxes" fill="none"></g>
+</svg>
+<p id="letters-note">The script has not run: turn scripts on to see this card.</p>
+<p>A script asked every letter for its own box. Each letter sits in a thin box of its own, the boxes taking turns blue and orange, all as tall as the line's letters can reach, and touching end to end along the line. In "Spaced red" each box includes the space after its letter. In "Steps" the boxes step apart with the letters. The accent on "cafe&#x301;" shares the box of its e. A small green dot marks where each letter starts on the line. If a letter's box were found to belong to another letter, it is drawn red: there should be no red box. At 150% zoom the boxes stay on their letters.</p></div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', drawn = document.getElementById('letter-boxes');
+  var lines = document.querySelectorAll('#letters .c'), counts = [], wrong = 0;
+  var svg = document.querySelector('#letters svg'), p = svg.createSVGPoint();
+  function add(name, attrs) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    drawn.appendChild(e);
+  }
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i], n = t.getNumberOfChars();
+    for (var k = 0; k < n; k++) {
+      var b = t.getExtentOfChar(k), s = t.getStartPositionOfChar(k);
+      p.x = b.x + b.width / 2; p.y = b.y + b.height / 2;
+      var found = b.width > 0 ? t.getCharNumAtPosition(p) : k;
+      // A cluster's units share one box, and the hit finds its first.
+      var same = found === k || (found >= 0 && t.getStartPositionOfChar(found).x === s.x);
+      if (!same) wrong++;
+      add('rect', {x: b.x, y: b.y, width: b.width, height: b.height, 'stroke-width': 0.5,
+                   stroke: same ? (k % 2 ? '#d9822b' : '#2f5bb7') : '#d0242b'});
+      add('circle', {cx: s.x, cy: s.y, r: 0.9, fill: '#2a7a4b'});
+    }
+    counts.push(n);
+  }
+  document.getElementById('letters-note').textContent = 'Letters counted: ' + counts.join(', ') +
+      (wrong ? '; ' + wrong + ' box(es) found another letter.' : '; every box found its own letter.');
+})();
+</script>
+</body></html>

@@ -172,7 +172,7 @@ Status svg_object_bounds(Context *c, const svg_scene_t *scene, size_t index, svg
             break; // Scene order is preorder, so this leaves the requested subtree.
         if (!svg_spend(c, 1))
             return c->why;
-        if (!s->path)
+        if (!s->path && (s->kind != SVG_NODE_GLYPHS || s->glyphs.box.empty))
             continue;
         Map map = identity;
         for (size_t j = i; j != index; j = scene->items[j].parent) {
@@ -186,6 +186,15 @@ Status svg_object_bounds(Context *c, const svg_scene_t *scene, size_t index, svg
         }
         if (!svg_map_valid(&map))
             return SVG_LIMIT;
+        if (!s->path) {
+            const svg_bounds_t *box = &s->glyphs.box;
+            Point corners[] = {{box->min_x, box->min_y}, {box->max_x, box->min_y},
+                               {box->max_x, box->max_y}, {box->min_x, box->max_y}};
+            for (unsigned k = 0; k < 4; ++k)
+                if (!include(c, &b, mapped(&map, corners[k])))
+                    return c->why;
+            continue;
+        }
         /* Evaluate curves in the requested space. Transforming an already
          * axis-aligned child box would overestimate rotated/sheared curves. */
         svg_bounds_t child = {.empty = true};

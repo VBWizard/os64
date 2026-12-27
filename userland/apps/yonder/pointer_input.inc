@@ -72,6 +72,26 @@ static const FormWidget *frame_widget_held(const Page *c)
     return NULL;
 }
 
+// Whether a press at `node` of `p`'s document is at a disabled form control
+// or inside one (HTML § 4.10.18.5), as the document stands at the press: the
+// binding's answer, the one its dispatch withholds the mouse events by, which
+// counts a control its fieldset turns off and never the fieldset itself. A
+// page with no live binding goes by its page model's controls, whose
+// `disabled` is the same rule as of the model's last rebuild.
+static bool pointer_disabled_at(Page *p, const os64_html_node_t *node)
+{
+    bool disabled = false;
+    if (yonder_scripts_press_disabled(page_host(p), node, &disabled)) return disabled;
+    const os64_page_t *model = page_model(p);
+    const os64_html_document_t *doc = page_doc(p);
+    if (model == NULL || doc == NULL) return false;
+    for (const os64_html_node_t *n = node; n != NULL; n = os64_html_flat_parent(doc, n)) {
+        int32_t i = os64_page_control_for(model, n);
+        if (i >= 0 && os64_page_control(model, i)->disabled) return true;
+    }
+    return false;
+}
+
 // The widget of frame `c`'s a primary press on `node` at window point (x,
 // y) lands on: the widget of the nearest control holding `node` (a span in
 // a button is the button's), when it is showing, its control enabled, and
@@ -89,7 +109,7 @@ static const FormWidget *frame_widget_pressed(Page *c, const os64_html_node_t *n
             const FormWidget *fw = g.fw[i];
             if (fw->node != n || fw->page != c)
                 continue;
-            if (fw->w->hidden || os64_html_attr(n, "disabled") || element_at_in(c, x, y) != node)
+            if (fw->w->hidden || pointer_disabled_at(c, n) || element_at_in(c, x, y) != node)
                 return NULL;
             return fw;
         }
@@ -188,8 +208,18 @@ static bool pointer_default(void *opaque, const os64_html_node_t *node,
         // The hit is compared as the sample made it (pointer_hit_in), so a
         // press over no element, the root element's, still replays and
         // still lets the focus go (FOCUS.md m10).
-        if (node != pointer_hit_in(&g.page, element_at(p->native.mouse.x, p->native.mouse.y, NULL), false) ||
-            (node && os64_html_attr(node, "disabled"))) return true;
+        if (node != pointer_hit_in(&g.page, element_at(p->native.mouse.x, p->native.mouse.y, NULL), false))
+            return true;
+        // A disabled control's widget takes no press, and a press at one or
+        // inside one still lets the focused element go, as other browsers do
+        // (libdom sends the press no mousedown but runs this default).
+        if (node && pointer_disabled_at(&g.page, node)) {
+            if (!press_on_bar(p->native.mouse.x, p->native.mouse.y)) {
+                os64_ui_set_focus(&g.ui, &g.view);
+                focus_press(&g.page, node);
+            }
+            return true;
+        }
     }
     s_pointer_replay = true;
     ui_dispatch(&p->native);
@@ -228,6 +258,7 @@ static void pointer_packet(const os64_dom_pointer_sample_t *sample, PointerDefau
     yonder_scripts_t *host = g.page.scripts;
     const os64_html_document_t *doc = page_doc(&g.page);
     if (!g.modern || !scripts_live() || !doc) return;
+    pointer_bare_drop(&g.page);
     if (sample->hit) os64_html_hold(doc, sample->hit);
     forms_flush();
     os64_js_outcome_t out;
@@ -352,6 +383,7 @@ static void pointer_packet_in(Page *p, const os64_dom_pointer_sample_t *sample, 
         return;
     }
     const os64_html_document_t *doc = page_doc(p);
+    pointer_bare_drop(p);
     if (sample->hit) os64_html_hold(doc, sample->hit);
     forms_flush();
     os64_js_outcome_t out;
@@ -467,6 +499,10 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
         sample.event.button = button;
         pointer_route_to(action, in);
         pointer_out_owed(in, &sample.event);
+        if (pointer_still(serial) && act == OS64_DOM_POINTER_DOWN) {
+            press_states_end();     // a press whose release was lost
+            press_states(h, sample.hit);
+        }
         if (pointer_still(serial))
             pointer_packet_in(in, &sample, action);
     }
@@ -521,6 +557,8 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
         .hit = pointer_hit_in(gesture, element_cut(&h, gesture, inner), false)};
     sample.event.button = button;
     pointer_route_to(action, gesture);
+    if (act == OS64_DOM_POINTER_UP && s_pointer_buttons == 0)
+        press_states_end();
     pointer_packet_in(gesture, &sample, action);
     if (act != OS64_DOM_POINTER_UP || s_pointer_buttons != 0 || !pointer_still(serial)) return;
     s_gesture = NULL;
@@ -535,6 +573,7 @@ static void pointer_cancel_run(void)
 {
     if (!s_pointer_cancel_owed) return;
     s_pointer_cancel_owed = false;
+    press_states_end();
     Page *gesture = gesture_end();
     if (!g.modern || !scripts_live()) return;
     os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_CANCEL};
@@ -610,11 +649,7 @@ static bool pointer_route(const os64_gui_event_t *ev)
     // Chrome owns a gesture it began. Presence still reconciles the page's
     // boundary when the cursor leaves the viewport.
     if (!active && !inside && !motion && !presence) return false;
-    if (!active && g.ui.grab && g.ui.grab != &g.view) {
-        bool form = false;
-        for (int32_t i = 0; i < g.nfw; i++) if (g.fw[i]->w == g.ui.grab) form = true;
-        if (!form) return false;
-    }
+    if (!active && pointer_grabbed_off_page()) return false;
     if (!script_rebuild()) {
         yonder_scripts_pointer_cancel(g.page.scripts);
         s_pointer_cancel_owed = true;

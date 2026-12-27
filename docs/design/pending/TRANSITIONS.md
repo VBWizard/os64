@@ -54,7 +54,7 @@ a 127.0.0.1 page (§ 11). The architect's review and rulings are in § 14.
 | Which layouts are style change events, animations on or off | yonder: `page_lay_out`'s caller sets `flow_env_t.transitions_from` and `flow_env_t.animations_off` (§ 6) | T2 |
 | A read between writes | `pending.inc` (N2) and `restyle.inc` (N1) (§ 6) | T2 |
 | The start time a frame gives | yonder's frame work calls `flow_timeline_ready` before the frame's layout or tick (§ 7) | T2 |
-| Finishing at once (born finished, a zoom) | `motion.c` (`f_timeline_transitions_put`, `tr_finish`), one rule for both (§ 6) | T2 |
+| Finishing at once (born finished, a zoom, a half the cost rule has stopped) | `motion.c` (`f_timeline_transitions_put`, `tr_finish`), one rule for all (§ 6); yonder's `motion_stopped` and `motion_finish_due` say when for the last (§ 10) | T2 |
 | The reading's `transitions:` line | yonder's reading (Ctrl+Shift+D) from the timeline's counts (§ 10) | T2 |
 | The events, `TransitionEvent`, the handler properties | `libdom/webanimation.c` (the transitions' seen table, beside the CSS animations'), `libdom/event.c` (the kinds, the handler slots) | T3 |
 | The legacy types | `libdom/event.c`'s inner invoke (§ 8) | T3 |
@@ -337,12 +337,13 @@ sent before anything that replaced it.
 | The element leaves the document | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel, at the removed element (Chrome c19) | superseded: its end if unsent, no cancel | its cancel is still sent |
 | `display: none` on it or an ancestor | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel (Chrome c06) | superseded: its end if unsent, no cancel | sent |
 | `display: none` to shown, with a change | nothing starts (Chrome c07) | — | — | — | — | — |
-| A script cancels its `CSSTransition` (T4) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel, at the local time it held (Chrome t7 g05) | one its clock took past its end, either way, is CANCELLED there: its cancel at the local time it held, unless a step saw it end, then nothing more (§ 7, Chrome t7 g06, t15 s05 to s07); one the host finished (born finished, the zoom, the switch) stays FINISHED | — |
+| A script cancels its `CSSTransition` (T4) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel, at the local time it held (Chrome t7 g05) | one its clock took past its end, either way, is CANCELLED there: its cancel at the local time it held, unless a step saw it end, then nothing more (§ 7, Chrome t7 g06, t15 s05 to s07); one the host finished (born finished, the zoom, the switch, a stopped half) stays FINISHED | — |
 | The zoom changes | nothing starts | FINISHED at once: run, start, end (full duration) | FINISHED: start, end | FINISHED: end (full duration) | — | — |
 | The document goes away (navigation, a frame's document replaced) | — | the timeline goes with the page: no events | no events | no events | — | unsent events are dropped |
 | The window is covered, then shown | — | stays PENDING: no frame, no start | the clock runs on | the clock runs on; the first frame after shows its value now, and its update sends what was crossed, in order (for one finished while covered: start, end) | — | sent at the first frame |
 | yonder's animations are off when it would start | born FINISHED (§ 6): run, start, end (full duration) at the next frame | — | — | — | — | — |
 | yonder's animations are turned off while it runs | — | FINISHED at once: run, start, end | FINISHED: start, end | FINISHED: end | — | — |
+| The cost rule has stopped the half that would move it (§ 10) | born FINISHED: run, start, end (full duration) at the next frame | FINISHED: run, start, end | FINISHED: start, end | FINISHED: end | — | — |
 
 yonder keeps no page to bring back: going back loads the document anew,
 whose first layout starts nothing. The covered window is the nearest case
@@ -448,9 +449,10 @@ says, and a new `flow_env_t.animations_off` carries the switch:
   yonder's: nothing moves, and every event a page could wait for is sent.
 - **The switch turned off while transitions run** (`motion_use`'s
   relayout) finishes them at once, the same way.
-- **One rule, three doors**: a transition finished at once (born finished,
-  the switch turned off, a zoom changed, ruled § 14 Q1) is one function of
-  `transition.c`; its record's end is the layout's time, and the frame
+- **One rule, whatever asks**: a transition finished at once (born
+  finished, the switch turned off, a zoom changed, ruled § 14 Q1, a half
+  the cost rule has stopped, § 10) is one function of `motion.c`
+  (`tr_finish`); its record's end is the layout's time, and the frame
   update's table (§ 7) sends what a record seen idle, or last seen before
   or active, crosses into after.
 - **A frame comes for the events**: yonder's `animation_next` is not gated
@@ -758,9 +760,10 @@ transition of 1 s, linear unless said).
   finished leaves its object `finished`. The object's end follows the
   record, at the step's look (and at `getAnimations()`), which keeps the
   state each listing gives (`tr_listed`): a record the host finishes by
-  itself (a zoom, the animations turned off) finishes its object, running
-  or held, as `finish()` would, its finished promise resolved and nothing
-  cancelled (`tr_settle`); a record that goes, or is listed cancelled,
+  itself (a zoom, the animations turned off, a half the cost rule has
+  stopped, § 10) finishes its object, running or held, as `finish()`
+  would, its finished promise resolved and nothing cancelled
+  (`tr_settle`); a record that goes, or is listed cancelled,
   cancels its object unless the record was last listed ended, by its
   state or its clock (`css_vanish`). An object that had finished when the
   style cancelled its record stays `finished` (t13 r07: a transition
@@ -956,12 +959,142 @@ costs, because it is one in `FMotion`:
   height, a margin, a padding, a font size): on a page where one layout is
   tens of ms, that is one such layout every frame for the transition's
   duration, held to yonder's motion cost rule (`MOTION_COST_MS`,
-  `frame_plan_half_due`) as an animation's is: past it the motion
-  pauses, and the value catches up at the next layout that is made.
+  `frame_plan_half_due`) as an animation's is: past it the transition is
+  over, its end shown (When the cost rule has stopped it, below).
 - **The update step reads every record's id** when it runs, listening or
   not (§ 8's seeding): one look a record through the host's loan, beside
   the CSS animations' own walk in the same step. While nobody listens and
   nothing else is due, no step runs.
+
+### When the cost rule has stopped it
+
+**A page may be too slow to animate; it may never be too slow to show its
+style.** The cost rule (`MOTION_COST_MS`) stops a page's or a frame's
+layouts for its animations, or its ticks, once one costs too much. A
+paused CSS animation stands where it is, which is a picture its author
+drew. A transition paused at its start stands at the BEFORE-change value:
+a hover that shows nothing, a menu that never opens. So a transition a
+stopped half would have moved is finished at once, by the rule that
+finishes one for a zoom or the switch (§ 6), with the same events.
+
+Which half a transition is of:
+
+- **The layouts have stopped** (`motion_stopped`, `STOPPED_LAYOUTS`):
+  every transition. One that ticks between needs a layout too, to leave
+  its start value and to reach its end: a start and an end are phase
+  edges, and a tick moves no element across one.
+- **The ticks alone have stopped** (`STOPPED_TICKS`): those of an element
+  whose motion ticks, all its longhands together, since an element ticks
+  or lays out as a whole. The others go on by layouts. A layout finds
+  these by their longhands (`flow_env_t.ticks_stopped`), before the
+  values that can also keep an element from ticking are worked, so an
+  element of a background sized by its picture or cut to its text
+  finishes with them.
+
+| The transition is | The page is within the rule | The half had stopped before | The rule stops the half now |
+|---|---|---|---|
+| Not started: the change is made | PENDING, the start value shown; the next frame starts it | Born FINISHED: the end shown by the layout the change makes; run, start, end at the next frame's update | — |
+| PENDING, its frame not come | the start value; run, start (with no positive delay) at that frame | — (it would have been born finished) | FINISHED: the end shown; run, start, end |
+| In its DELAY | the start value until its end; start | — | FINISHED: the end shown; start, end |
+| RUNNING | the value of the moment, by a tick or a layout; end when its time comes | — | FINISHED: the end shown; end |
+| FINISHED or CANCELLED | the style's own value | the same | the same |
+
+Each end's `elapsedTime` is the full duration, as § 5's rows for the zoom
+and the switch have it. Without scripts, or with nobody listening, the
+values are the same and nothing is sent.
+
+- **When "now" is.** What a frame costs is whole once it is painted, so
+  the rule stops a half after that paint, and the layout that finishes its
+  transitions (`motion_finish_due`, `LAID_FOR_FINISH`) is made in the
+  display's next frame, waiting for no pace. One layout finishes them all.
+  A covered window's, and those of a frame scrolled out of view, are
+  finished when they can be seen.
+- **That layout is no frame of the rule's**: its cost is charged to
+  neither half, so the half stays stopped by what stopped it. A frame's
+  own last layout, which stands for its cost before its first motion
+  frame, is this one as it is any other. It brings the page's CSS
+  animations to its time, as every layout does, and they stand there.
+- **One that is refused** (no memory) is not asked for again for the tree
+  on screen; the page's next layout finishes them, whatever it is for.
+- **A read in a script** (`getComputedStyle` after the write) answers the
+  end value on such a page, where one within the rule answers the start.
+- **A transition a script paused** (§ 9) is finished with the rest, as the
+  zoom finishes it; in a frame with nothing else moving, which the display's
+  frames do not ask, at the frame's next layout. A script's own animations
+  (`element.animate`) stay paused with the CSS animations.
+- **A page that starts a transition at each `transitionend`** has nothing
+  to pace it once its layouts have stopped: the end is sent at the next
+  frame, and each new start is a layout of the page. DEBTS.md has the row.
+
+Chrome has no such rule, so there is nothing of its to match but the
+events, which are the born-finished ones.
+
+#### What a stopped page says
+
+A page that shows every end at once looks broken to a person who expects a
+fade, so it says why, where a pause is said: a mode of the status row
+before every message (PILE3.md § Animations), and the record's
+`animations:` line. The page keeps a mark for each half
+(`Motion.ended_by`), set when a layout made while that half was stopped
+ended a transition the half's stop ends by itself
+(`flow_transitions_ended`).
+
+**Whose ending it is**, the same whether the transition was under way and
+finished by the stop or was born finished:
+
+| The transition's element | The layouts alone stopped | The ticks alone stopped | Both stopped |
+|---|---|---|---|
+| Its motion ticks (a colour, an opacity: Which half, above) | the layouts': `TOO SLOW TO ANIMATE: a layout's frame …` | the ticks': `TOO SLOW FOR SOME ANIMATIONS: a tick's frame …` | both halves': `TOO SLOW TO ANIMATE: a layout's frame …` |
+| It is laid out (a width; a width and an opacity on one element, which lays out as a whole) | the layouts', the same words | neither: it goes on by layouts, and nothing is said | the layouts' alone, the same words |
+
+One that ticks is both halves' when both are stopped, because either stop
+alone would have ended it: a tick shows it moving, and a layout shows its
+start and its end. So with the layouts let go, a page that ended a colour
+still says what its ticks do to one, and a page that ended only widths
+says nothing.
+
+`motion_says` is the rule:
+
+| The page | The status row | The record's `animations:` |
+|---|---|---|
+| Within the rule | nothing | nothing new |
+| Stopped, no transition ended by it | nothing | nothing new |
+| Stopped, the layout that ends its transitions still to come (`motion_finish_owed`), a covered window's among them | what it said before | the same |
+| Stopped, one ended by the stop, or born finished since (by a script's read too) | `TOO SLOW TO ANIMATE: a layout's frame took 412 ms, over 200` | `too slow: …` |
+| The same, the ticks alone stopped, or the layouts alone while a CSS animation still ticks | `TOO SLOW FOR SOME ANIMATIONS: a tick's frame took …` | `some too slow: …` |
+| The same, stopped by a frame that FAILED (no memory) and not by what one cost | nothing: there is no time to name | `stopped: a frame failed` (`some stopped: …`), beside the failure's own entry, which says what failed and not that nothing will fade |
+| Also holding something still, a CSS or script animation, or a transition whose ending layout was refused | `ANIMATIONS PAUSED: …` alone: a picture stands part of the way in front of the person | `paused: …` |
+| That gone, the half still stopped | `TOO SLOW TO ANIMATE: …` again | `too slow: …` |
+| A frame of the page, any of these | nothing: the row is the page's | its own line, `animations in frame <address>: …` |
+
+What the line names is what stopped the page:
+
+| What stopped it | The words after the colon |
+|---|---|
+| Its cost before its first animation frame, which is its last layout as a page: its load, a resize, a zoom, a picture or a font that came. A hover's or a script's change does not renew it (`say_laid_out`), so a page slow to load says this from its first hover on | `the layout took 300 ms, over 200` |
+| A frame's cost before its first animation frame: its last layout, whatever that was for | the same, on the record |
+| An animation frame whose layout was measured | `a layout's frame took 412 ms, over 200` |
+| An animation frame that ticked, with the layouts ending none, or stopped by one that failed | `a tick's frame took 412 ms, over 200` |
+
+Each half is let go by itself, and its mark counts while it is stopped and
+no longer: the next layout made with the half running forgets it, so one
+stopped again says nothing until it has ended another.
+
+| It ends by | The layouts' half | The ticks' half | What the page says after |
+|---|---|---|---|
+| A quick layout, before a first animation frame, of those that stand for its cost (the table above): of a frame any, of the page on screen one of its own | let go | stays stopped, if it was | what the ticks' half ended, or nothing |
+| A quick layout after an animation frame that cost too much | stays stopped | stays stopped | the same as before it: the page is stopped until it is left |
+| A quick tick's frame | — | there is none: stopped ticks make no frame (`ticks_run`), so it is stopped until the page is left | the same |
+| A reload, a navigation, Back, a frame's next document | starts over | starts over | nothing (`Motion`) |
+| Animations turned off | as it was | as it was | nothing; `off` on the record |
+| Animations turned on again | said again if it has been stopped throughout; one let go meanwhile has forgotten | the same | what the marks still say |
+| A zoom | judged by its layout, as by any of the page itself | stays stopped, if it was | as after any such layout. What it ends it ends on any page (§ 6), so that is not the stop's and is not kept |
+
+- **An ended transition nobody could see**, of an element scrolled away or
+  hidden, is said too: telling those apart is a walk of the page at each
+  layout, and the next hover in view ends the same way.
+- **It costs nothing between layouts**: the halves are kept where a
+  layout's tree is taken, and read where a pause's costs are already compared.
 
 **yonder's reading** (Ctrl+Shift+D) gains a `transitions:` line beside
 the motion lines: transitions started, finished, cancelled and born

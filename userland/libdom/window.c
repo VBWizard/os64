@@ -48,7 +48,7 @@ static bool asks_for_itself(os64_dom_t *dom, os64_dom_navigation_kind_t kind)
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
                 const os64_html_node_t *submitter, const char *url, int32_t delta)
 {
-    /* Clearing an owed ask releases its node holds even after departure. */
+    /* Clearing an owed ask lets go of all it holds even after departure. */
     if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom, kind))) return;
     /* An ask of a root's own replaces the request waiting on its context
      * (context_navigate's), as it replaces an earlier ask of its own
@@ -67,23 +67,22 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_htm
     /* A blob: address's entry is taken now, inside the call that asked
      * (BLOB_URLS.md § 1.3): a link followed or a URL assigned, which the
      * host acts on only after the task, when the page may have revoked
-     * it. */
+     * it. All else a link says is read here for the same reason
+     * (os64_dom_navigation_t.link), and the ask holds what was read in the
+     * link's place. */
     os64_dom_blob_t *blob = NULL;
-    char resolved[OS64_DOM_URL_MAX];
+    os64_page_link_ask_t *link = NULL;
     if ((kind == OS64_DOM_NAVIGATE_URL || kind == OS64_DOM_NAVIGATE_REPLACE) && url != NULL) {
         blob = d_blob_url_take(dom, url);
-    } else if (kind == OS64_DOM_NAVIGATE_FOLLOW && node != NULL) {
-        /* The address the entry was taken for goes with it, so a script
-         * that changes the href before the host acts cannot pair the
-         * entry with another address. */
-        const os64_html_attr_t *href = os64_html_attr_ns(node, NULL, "href");
-        if (href != NULL &&
-            os64_dom_resolve(dom->document, d_fallback_base(dom), href->value, resolved, sizeof(resolved)))
-            blob = d_blob_url_take(dom, resolved);
-        if (blob != NULL) url = resolved;
+    } else if (kind == OS64_DOM_NAVIGATE_FOLLOW) {
+        link = os64_page_link_ask(dom->document, d_fallback_base(dom), page_url(dom), node);
+        if (link != NULL && link->href.url != NULL) blob = d_blob_url_take(dom, link->href.url);
+        node = NULL;
     }
     os64_dom_blob_release(dom->navigation.blob);
     dom->navigation.blob = blob;
+    os64_page_link_ask_free(dom->navigation.link);
+    dom->navigation.link = link;
     if (node != NULL) os64_html_hold(dom->document, node);
     if (submitter != NULL) os64_html_hold(dom->document, submitter);
     if (dom->navigation.node != NULL) os64_html_release(dom->document, dom->navigation.node);
@@ -112,7 +111,8 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask)
     ask->submitter = dom->navigation.submitter;
     ask->delta = dom->navigation.delta;
     os64_strcopy(ask->url, sizeof(ask->url), dom->navigation.url);
-    ask->blob = dom->navigation.blob;   /* the hold passes to the taker */
+    ask->link = dom->navigation.link;   /* the taker's now, as the hold on the entry is */
+    ask->blob = dom->navigation.blob;
     os64_memset(&dom->navigation, 0, sizeof(dom->navigation));
     return true;
 }
@@ -447,7 +447,7 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
     DBrowsingContext *context = window->browsing_context;
     if (context && context->parent) {
         d_navigation_cancel(context);
-        if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);
+        d_frame_unmark(context);
     }
     d_handlers_erase(window, document);
     d_window_handlers_erase(window);
@@ -1372,11 +1372,11 @@ JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
     int visible = D_FOCUS_SCRIPT;
     if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
         if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");
-        JSValue member = JS_GetPropertyStr(ctx, argv[0], "focusVisible");
+        JSValue member = d_dictionary_get(ctx, argv[0], "focusVisible");
         if (JS_IsException(member)) return JS_EXCEPTION;
         if (!JS_IsUndefined(member)) visible = JS_ToBool(ctx, member) ? D_FOCUS_SHOWN : D_FOCUS_HIDDEN;
         JS_FreeValue(ctx, member);
-        member = JS_GetPropertyStr(ctx, argv[0], "preventScroll");
+        member = d_dictionary_get(ctx, argv[0], "preventScroll");
         if (JS_IsException(member)) return JS_EXCEPTION;
         if (!JS_IsUndefined(member)) (void)JS_ToBool(ctx, member);
         JS_FreeValue(ctx, member);
@@ -1972,7 +1972,7 @@ static JSValue history_event_construct(JSContext *ctx, JSValueConst new_target, 
     static const char *const kPop[] = {"hasUAVisualTransition", "state"};
     const char *const *names = hashchange ? kHash : kPop;
     for (int i = 0; i < 2; i++) {
-        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], names[i]) : JS_UNDEFINED;
         if (!JS_IsException(value)) {
             if (hashchange) {
                 JSValue text = JS_IsUndefined(value) ? JS_NewString(ctx, "") : JS_ToString(ctx, value);
@@ -2326,6 +2326,78 @@ int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     return result;
 }
 
+/* NAVIGATOR.USERACTIVATION (HTML § 6.4.3, the UserActivation interface):
+ * one object a window, [SameObject], whose two getters ask the host's
+ * provider at every read, since the answer moves with time and with other
+ * windows' input. The getters answer for the window the object belongs
+ * to, and navigator's for the window of the navigator it is called on,
+ * whichever window's prototype a page took them from (internal.h § THE
+ * RECEIVER'S BINDING). A window that has departed (a removed frame's, a page that has
+ * left) answers false and false, as Chrome 159's kept object does (kit
+ * frames-f3/click CLICK3_STATE.md, U14): its departure detached the
+ * provider, and a binding that no longer delivers is not asked. So does a
+ * window with no provider, or one whose provider declines to answer. A
+ * worker has the interface object and no navigator member (U1). */
+static JSClassID activation_slot;
+
+static JSValue activation_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    (void)argc, (void)argv;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_USER_ACTIVATION);
+    if (dom == NULL) return JS_EXCEPTION;
+    bool active = false, been = false;
+    if (dom->user_activation.state != NULL && d_provider_enter(dom)) {
+        if (!dom->user_activation.state(dom->user_activation.opaque, &active, &been)) active = been = false;
+        d_provider_leave(dom);
+    }
+    return JS_NewBool(ctx, magic == 1 ? active : been);
+}
+
+static JSValue navigator_activation(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                    JSValue *data)
+{
+    (void)argc, (void)argv, (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
+    if (dom == NULL) return JS_EXCEPTION;
+    return dom->user_activation_object != NULL ? JS_DupValue(ctx, dom->user_activation_object->value)
+                                               : JS_UNDEFINED;
+}
+
+int d_user_activation_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    static const JSClassDef kClass = {.class_name = "UserActivation"};
+    JSClassID id = os64_js_class_id(&activation_slot);
+    JSValue prototype;
+    if (d_interface_class(dom, ctx, global, id, &kClass, &prototype) < 0 ||
+        d_accessor(dom, ctx, prototype, "hasBeenActive", activation_member, 0, false) < 0 ||
+        d_accessor(dom, ctx, prototype, "isActive", activation_member, 1, false) < 0)
+        return -1;
+    if (d_is_worker(dom) || dom->navigator == NULL) return 0;
+    dom->user_activation_object = d_retain(dom, ctx, JS_NewObjectClass(ctx, (int)id));
+    if (dom->user_activation_object == NULL) return -1;
+    /* A member of Navigator.prototype, which the window objects' row made
+     * navigator's own prototype level. */
+    JSValue navigator_prototype = JS_GetPrototype(ctx, dom->navigator->value);
+    if (JS_IsException(navigator_prototype)) return -1;
+    int done = d_accessor(dom, ctx, navigator_prototype, "userActivation", navigator_activation, 0, false);
+    JS_FreeValue(ctx, navigator_prototype);
+    return done;
+}
+
+void os64_dom_set_user_activation(os64_dom_t *dom, const os64_dom_user_activation_t *provider)
+{
+    if (dom == NULL || dom->closed || dom->departure_finishing || dom->departure_finished) return;
+    if (provider != NULL)
+        dom->user_activation = *provider;
+    else
+        os64_memset(&dom->user_activation, 0, sizeof(dom->user_activation));
+}
+
 /* SCRIPT ELEMENTS. */
 
 static bool ascii_space(unsigned char c)
@@ -2421,9 +2493,27 @@ int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node)
     return 1;
 }
 
+static bool script_empty(const os64_html_node_t *script, bool src);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
 {
-    if (dom == NULL || node == NULL || !os64_html_owns_node(dom->document, node)) return -1;
+    if (dom == NULL || node == NULL) return -1;
+    bool owned = os64_html_owns_node(dom->document, node);
+    /* A script element a parser of this document stopped at after a script
+     * moved it into another document of the group. HTML's prepare steps
+     * mark it started once it has a `src` or text, is connected and is of a
+     * script type, and then end at "the parser document is not the
+     * element's node document", before they ask whether scripting is on,
+     * so no sandbox refuses it. One that fails those tests is left
+     * unmarked, as prepare leaves it (script_empty's rule), and answers -1. */
+    if (html_element(node, OS64_HTML_TAG_SCRIPT) && os64_html_node_document(node) != dom->document->document &&
+        (owned || (dom->cluster != NULL && d_owner(dom, node) != NULL))) {
+        if (os64_dom_script_kind(node) == OS64_DOM_SCRIPT_NONE || !d_connected(node) ||
+            script_empty(node, os64_html_attr(node, "src") != NULL))
+            return -1;
+        (void)d_script_mark(dom, node);
+        return 0;
+    }
+    if (!owned) return -1;
     int marked = d_script_mark(dom, node);
     if (marked != 1 || !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return marked;
     d_sandbox_refused(dom, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");

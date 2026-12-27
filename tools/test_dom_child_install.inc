@@ -112,8 +112,47 @@ static void child_install_publish(ChildInstallFixture *f, os64_dom_child_t child
     check(JS_SetPropertyStr(ctx,global,name,JS_GetGlobalObject(other))>=0,"child install: explicitly publish after commit");
     JS_FreeValue(ctx,global);
 }
+/* A removed frame's navigator.userActivation, kept by its parent, answers
+ * false for both once the frame has departed, and its provider is asked no
+ * more (kit frames-f3/click CLICK3_STATE.md, U14). */
+static void child_activation_case(void)
+{
+    ChildInstallFixture f;
+    if (!child_install_open(&f,OS64_JS_TEARDOWN_FATAL,true)) { child_install_close(&f,OS64_JS_TEARDOWN_FATAL); return; }
+    os64_js_outcome_t out;
+    f.pending=child_install_document();
+    os64_dom_child_t child=child_install_attempt(&f,&out);
+    child_install_unconsumed(&f.pending,child);
+    if (child.state==OS64_DOM_CHILD_ACTIVE) {
+        child_install_publish(&f,child,"C");
+        os64_dom_user_activation_t provider={.opaque=NULL,.state=activation_state_of};
+        activation_host=(__typeof__(activation_host)){.answer=true,.active=true,.been=true};
+        os64_dom_set_user_activation(child.binding,&provider);
+        realm_script(f.parent,STORAGE_ASSERT "globalThis.k=C.navigator.userActivation;"
+            "assert(k!==navigator.userActivation&&k instanceof C.UserActivation,'the frame\\'s own object');"
+            "assert(k.isActive===true&&k.hasBeenActive===true,'the frame\\'s provider answers');"
+            "assert(navigator.userActivation.isActive===false,'the parent has no provider');"
+            "var pg=Object.getOwnPropertyDescriptor(UserActivation.prototype,'isActive').get;"
+            "assert(pg.call(k)===true,'the parent\\'s getter answers for the frame\\'s object');"
+            "var cg=Object.getOwnPropertyDescriptor(C.UserActivation.prototype,'isActive').get;"
+            "assert(cg.call(navigator.userActivation)===false,'the frame\\'s getter answers for the parent\\'s object');"
+            "var nv=Object.getOwnPropertyDescriptor(C.Navigator.prototype,'userActivation').get;"
+            "assert(nv.call(navigator)===navigator.userActivation,'the frame\\'s member answers for the parent\\'s navigator');",
+            "child install: a frame's userActivation, read from its parent");
+        check(os64_dom_depart(child.binding,&out)==OS64_JS_OK && os64_dom_depart_finish(child.binding,&out)==OS64_JS_OK,
+              "child install: the frame departs");
+        unsigned asked=activation_host.asked;
+        realm_script(f.parent,STORAGE_ASSERT
+            "assert(k.isActive===false&&k.hasBeenActive===false,'a departed frame\\'s kept object: false');",
+            "child install: a departed frame's userActivation answers false (U14)");
+        check(activation_host.asked==asked,"child install: a departed frame's provider is not asked");
+    } else check(false,"child install: the activation case's frame installed");
+    child_install_close(&f,OS64_JS_TEARDOWN_FATAL);
+}
+
 static void dom_child_install_cases(void)
 {
+    child_activation_case();
     for (int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;++policy) {
         ChildInstallFixture f;
         if (!child_install_open(&f,policy,true)) { child_install_close(&f,policy); continue; }
@@ -155,6 +194,22 @@ static void dom_child_install_cases(void)
                 "assert(performance.now()===mine+2,'the parent keeps its own: '+performance.now()+' '+mine);"
                 "assert(new Event('y').timeStamp===mine+2,'the parent constructor stamps on its own');",
                 "child install: a time read through another realm is on the callee's origin");
+            /* Each window's events carry its own InputDeviceCapabilities,
+             * of its own realm (kit frames-f3/click ITEM8_STATE.md, S8). */
+            const char *listen="globalThis.caps=[];addEventListener('keydown',e=>caps.push(e.sourceCapabilities));";
+            realm_script(f.parent,listen,"child install: the parent hears keys");
+            realm_script(child.realm,listen,"child install: the child hears keys");
+            os64_dom_event_t key={.type="keydown",.bubbles=true,.cancelable=true,.kind=OS64_DOM_EVENT_KEY,
+                                  .key="a",.key_code=65};
+            for (int i=0;i<2;i++)
+                check(os64_dom_dispatch(f.binding,NULL,&key,NULL,&out)==OS64_JS_OK &&
+                      os64_dom_dispatch(child.binding,NULL,&key,NULL,&out)==OS64_JS_OK,
+                      "child install: a key in each window");
+            realm_script(f.parent,STORAGE_ASSERT
+                "assert(caps.length===2&&caps[0]===caps[1]&&caps[0] instanceof InputDeviceCapabilities,'the parent: one');"
+                "assert(C.caps.length===2&&C.caps[0]===C.caps[1]&&C.caps[0] instanceof C.InputDeviceCapabilities,'the child: one');"
+                "assert(caps[0]!==C.caps[0]&&!(C.caps[0] instanceof InputDeviceCapabilities),'two windows, two objects');",
+                "child install: one InputDeviceCapabilities a window, of its own realm (S8)");
             realm_script(f.parent,STORAGE_ASSERT "globalThis.order=[];globalThis.adopted=C.document.createElement('i');"
                 "document.body.appendChild(document.adoptNode(adopted));"
                 "new MutationObserver(()=>order.push('observer')).observe(adopted,{attributes:true});",

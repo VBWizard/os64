@@ -184,6 +184,13 @@ typedef enum {
     OS64_DOM_INSERTION_POINT,
     OS64_DOM_INSERTION_NONE_IGNORED
 } os64_dom_insertion_t;
+/* Whether a frame's document is held by a secure context
+ * (os64_dom_options_t's `holder`). */
+typedef enum {
+    OS64_DOM_HOLDER_NONE = 0,       /* no frame holds the document */
+    OS64_DOM_HOLDER_SECURE,
+    OS64_DOM_HOLDER_INSECURE
+} os64_dom_holder_t;
 enum {
     OS64_DOM_WRITTEN_ENDED = 1,
     OS64_DOM_WRITTEN_DOM_LOADED = 2,
@@ -422,6 +429,15 @@ typedef struct {
      * one that does), and a word with WAY_SANDBOX_ORIGIN set is refused
      * with a tuple origin or none (BAD_ARGUMENT). A worker is made with 0. */
     uint32_t sandbox;
+    /* For a frame's document: whether the document that holds the frame is
+     * a secure context (os64_dom_secure_context). Said before the binding
+     * is made, since what a secure context has is installed once; read for
+     * an about: document of an opaque origin (a sandboxed srcdoc frame's),
+     * whose own address and origin cannot say whose page it is in. NONE,
+     * the default, is a document no frame holds, judged by its address,
+     * which counts about:blank and about:srcdoc secure: a host that makes
+     * a frame's binding says one of the other two. */
+    os64_dom_holder_t holder;
 } os64_dom_options_t;
 
 static inline os64_dom_options_t os64_dom_default_options(void)
@@ -470,6 +486,15 @@ typedef struct {
     // Optional CSS-page coordinates captured with the event, before callbacks.
     bool page_coordinates;
     double page_x, page_y;
+    /* MOUSE and POINTER: a click no pointer placed (a key's), whose
+     * offsetX and offsetY read 0, as Chrome's do. Its client, screen and
+     * page coordinates are the host's to give: Chrome's are 0, 0 and the
+     * view's scroll. */
+    bool positionless;
+    /* KEY: the key is held and this down is its repeat. */
+    bool repeat;
+    /* INPUT: the edit's inputType (Input Events § 4.1); NULL reads "". */
+    const char *input_type;
     /* POINTER adds identity and pressure to the mouse coordinate record. */
     int32_t pointer_id;
     const char *pointer_type;
@@ -488,27 +513,33 @@ typedef enum {
     OS64_DOM_NAVIGATE_REPLACE,   /* location.replace() */
     OS64_DOM_NAVIGATE_RELOAD,
     OS64_DOM_NAVIGATE_HISTORY,   /* history.back/forward/go: delta */
-    OS64_DOM_NAVIGATE_FOLLOW,    /* an uncanceled link activation: node */
+    OS64_DOM_NAVIGATE_FOLLOW,    /* an uncanceled link activation: link */
     OS64_DOM_NAVIGATE_SUBMIT     /* form.submit(), or a submit button's click()
                                   * and submit event not cancelled: node is the
                                   * form, submitter the button or NULL */
 } os64_dom_navigation_kind_t;
 
 /* The last script navigation request or native activation. Nodes arrive HELD: the taker
- * releases them with os64_html_release when it is done with them. `blob`
- * is the entry a blob: address named when the ask was made — the URL
+ * releases them with os64_html_release when it is done with them. `link` is
+ * a FOLLOW's whole answer: what the link said (its address, target, rel and
+ * download) once its click's listeners had run, as HTML reads it there and
+ * as Chrome 159 follows it whatever the page then does to the link, or with
+ * it. No node is carried, so a link taken out and collected is still
+ * followed. The taker owns it, os64_page_link_ask_free; NULL in a FOLLOW
+ * when there was no memory to read it, and then nothing is to be followed.
+ * `blob` is the entry a blob: address named when the ask was made — the URL
  * assigned, or the followed link's href — taken there, inside the call,
  * as the standard parses it (BLOB_URLS.md § 1.3), so a download clicked
  * and revoked on the next line still has its bytes; it arrives held too,
  * released with os64_dom_blob_release, and is NULL for any other ask.
- * `url` is the address assigned, or for a followed link the blob: address
- * its entry was taken for (empty when no entry was). */
+ * `url` is the address assigned; empty for a FOLLOW. */
 typedef struct {
     os64_dom_navigation_kind_t kind;
     const os64_html_node_t *node, *submitter;
     int32_t delta;
     bool user_activated; /* the default of a trusted native click, not a script request */
     char url[OS64_DOM_URL_MAX];
+    os64_page_link_ask_t *link;
     struct os64_dom_blob *blob;
 } os64_dom_navigation_t;
 
@@ -864,6 +895,20 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *, os64_js_outcome_t *);
  * that follows the agent changes with it. NULL restores the native Yonder
  * identity; install/replace outside callbacks. */
 void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *opaque), void *opaque);
+
+/* Owner-thread provider for navigator.userActivation (HTML § 6.4.3):
+ * `state` writes the window's transient activation (`active`) and its
+ * sticky one (`been`) and returns true, or returns false to answer false
+ * for both. It is asked at every read of isActive or hasBeenActive, from
+ * inside a script, so it answers from what the host already holds. No
+ * provider, a NULL `state`, or a window whose document no longer delivers
+ * answers false for both. The struct is copied; NULL removes the
+ * provider; install/replace outside callbacks. */
+typedef struct {
+    void *opaque;
+    bool (*state)(void *opaque, bool *active, bool *been);
+} os64_dom_user_activation_t;
+void os64_dom_set_user_activation(os64_dom_t *dom, const os64_dom_user_activation_t *provider);
 
 /* Owner-thread cookie provider for document.cookie (HTML § Cookies): `get`
  * writes the cookie-string the page's script may read into `out`, at most
@@ -1295,11 +1340,79 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * frame removed, even in the task that removed it). Memory, cancellation,
  * cost, borrowing and refusals as the fill query's; the binding throws
  * QuotaExceededError for LIMIT and NO_MEMORY, InvalidStateError for the
- * rest. */
-typedef struct { double x, y, width, height; } os64_dom_svg_box_t;
+ * rest. getComputedTextLength (SVG 2 § 11.10.2) is the same answer's
+ * `length`: a text's, tspan's or link-in-text's advance with letter-spacing
+ * and without positions, 0 for anything else and wherever the box is
+ * zeros. The per-character members (SVG 2 § 11.10.2) are the same
+ * provider asked another `ask`: an element's characters are the UTF-16
+ * units of what its text's white space leaves, counted under it and
+ * placed in its text's user space, every unit of a cluster answering the
+ * cluster's place; `chars` is their count, 0 for anything else and for a
+ * text the provider does not lay out. For CHAR and SUBSTRING
+ * an `index` at or past `chars` is answered `none`, and nothing else; the
+ * binding throws IndexSizeError for it. getCTM and getScreenCTM (SVG 2
+ * § 5.4.1) are `matrix`, a, b, c, d, e, f, as Chrome composes them: CTM the
+ * transforms from the element's own up to its nearest svg, which counts
+ * its own placement (transform, x and y, viewBox mapping), the outermost
+ * svg its viewBox mapping alone, or up to a symbol not instanced, which
+ * counts nothing; SCREEN the same taken through every svg to the
+ * outermost one's content box and placed in the document's viewport, CSS
+ * pixels, the outermost svg's own CSS transform, its HTML ancestors' and
+ * every scroll in. A use's x and y count in
+ * neither, a tspan or link inside a text answers its text's, an element
+ * Chrome does not lay out (display: none, which a g and a marker are laid
+ * out through, or under one not laid out) counts no transform or viewBox
+ * of its own (an svg still its x and y), and what is detached or under no
+ * laid-out outermost svg is identity. `matrix` is identity in every
+ * answer that is not a matrix's, and the binding answers identity where it
+ * answers zeros (a retired window).
+ *
+ * getTotalLength, getPointAtLength and isPointInStroke (SVG 2's
+ * SVGGeometryElement) are asked of a shape or a path, in its own user
+ * space. LENGTH and POINT_AT need no box: a path answers them from its `d`
+ * whether or not it is drawn, laid out or in the document, so a page that
+ * asks them of a path it is building makes no layout. A shape outside the
+ * document is answered `none` for both, and the binding throws
+ * InvalidStateError for it as it does for either element of a retired
+ * window; one with a size the provider cannot resolve is an ENGINE_ERROR,
+ * an InvalidStateError in other words. POINT_AT's distance is
+ * the query's `x` and its point `start`, held to the outline's two ends;
+ * an outline with nothing in it is `empty`, which the binding throws
+ * InvalidStateError for, and its LENGTH is 0. STROKE is whether the stroke
+ * the element's style describes covers (x, y), painted or not (`stroke:
+ * none` answers the same): dashes, caps, joins and vector-effect in, and
+ * `inside` false for an element with no style to read and for a stroke
+ * the provider cannot outline (DEBTS.md names them). */
+typedef enum {
+    OS64_DOM_SVG_BOX,       // the box and `length`
+    OS64_DOM_SVG_COUNT,     // `chars` alone
+    OS64_DOM_SVG_CHAR,      // character `index`: `start`, `end` and the box as its extent
+    OS64_DOM_SVG_SUBSTRING, // `length`: the advances of `count` characters from `index`, clamped at
+                            // the end, a cluster counted once and an advance that goes back as 0
+    OS64_DOM_SVG_AT,        // `at`: the first character whose extent holds (x, y), -1 for none
+    OS64_DOM_SVG_CTM,       // `matrix`: getCTM's
+    OS64_DOM_SVG_SCREEN,    // `matrix`: getScreenCTM's
+    OS64_DOM_SVG_LENGTH,    // `length`: the outline's; `none` for a shape outside the document
+    OS64_DOM_SVG_POINT_AT,  // `start`: the point `x` along the outline; `none` as LENGTH's, or `empty`
+    OS64_DOM_SVG_STROKE,    // `inside`: whether the stroke covers (x, y)
+} os64_dom_svg_ask_t;
+typedef struct {
+    os64_dom_svg_ask_t ask;
+    uint32_t index, count;
+    double x, y;
+} os64_dom_svg_query_t;
+typedef struct {
+    double x, y, width, height, length;
+    double start[2], end[2];
+    uint32_t chars;
+    bool none;
+    int32_t at;
+    double matrix[6];
+    bool empty, inside;
+} os64_dom_svg_answer_t;
 typedef os64_geometry_status_t (*os64_dom_svg_measure_provider_t)(void *, const os64_html_node_t *,
-    const os64_geometry_memory_t *, bool (*cancelled)(void *), void *, os64_dom_svg_box_t *box,
-    os64_dom_geometry_stats_t *cost);
+    const os64_dom_svg_query_t *, const os64_geometry_memory_t *, bool (*cancelled)(void *), void *,
+    os64_dom_svg_answer_t *, os64_dom_geometry_stats_t *cost);
 void os64_dom_set_svg_measure(os64_dom_t *, os64_dom_svg_measure_provider_t, void *);
 /* elementFromPoint's and elementsFromPoint's (CSSOM View § 5.1; RANGE.md
  * § 8): the elements under (x, y), CSS pixels in the viewport of the page's
@@ -1629,7 +1742,7 @@ void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t
  * inert) is let go with its `blur` and `focusout`, and a removal no
  * script's verb answered is answered, as one task (`*ran`); one that stays
  * has :focus-within recorded again along the flat tree as it stands. It
- * judges again only when the document moved beyond its focus bits or the
+ * judges again only when the document moved beyond its state bits or the
  * style generation moved (os64_dom_set_style_generation). */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
 /* Whether the focus step has work for the next rendering update: a removal
@@ -2315,8 +2428,16 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
  * importmap);
  * it reads attributes only and works without a binding. start marks a script
  * ALREADY STARTED: 1 when it was not, 0 when it was, -1 for no binding or a
- * node not of its document. A script parsed by innerHTML, or copied from a started
- * one, is born started; a started script never runs again wherever it moves.
+ * node its document does not own. A SCRIPT ELEMENT OF ANOTHER DOCUMENT of
+ * the binding's lifetime group is for a parser of the binding's document
+ * handing over the script it stopped at, which a script had moved there:
+ * start marks it and answers 0 and does nothing else (no fetch, no run,
+ * no event, no sandbox question), as HTML's prepare steps end there. The
+ * mark is the node's, so that script never runs wherever it is moved
+ * next. One HTML's prepare leaves unmarked (no `src` and no text, not
+ * connected, or of no script type) is left unmarked and answers -1. A
+ * script parsed by innerHTML, or copied from a started one, is born
+ * started; a started script never runs again wherever it moves.
  * In a document whose sandbox refuses it scripts (options.sandbox has
  * WAY_SANDBOX_SCRIPTS) start marks the script, answers 0 and tells the
  * host's sandbox_refused once. A host MUST NOT run a script it was answered

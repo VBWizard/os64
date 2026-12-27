@@ -151,13 +151,10 @@ int64_t d_replace_content(os64_dom_t *dom, os64_html_node_t *parent,
                            os64_html_node_t *replacement)
 {
     dom = d_owner(dom, parent);
-    DMoved moved;
-    d_documents_moved(dom, parent, replacement, NULL, &moved);
-    DAdopting scope;
-    d_adopting_begin(dom, &scope, replacement, parent);
+    DNativeVerb verb;
+    d_verb_begin(dom, &verb);
     int64_t status = os64_page_node_replace_children(dom->state, parent, replacement);
-    d_documents_committed(&moved, status);
-    d_adopting_end(dom, &scope);
+    d_verb_end(dom, &verb);
     return status;
 }
 
@@ -248,7 +245,7 @@ int d_html_options(JSContext *ctx, int argc, JSValueConst *argv)
         JS_ThrowTypeError(ctx, "The options are not a SetHTMLUnsafeOptions dictionary");
         return -1;
     }
-    JSValue sanitizer = JS_GetPropertyStr(ctx, options, "sanitizer");
+    JSValue sanitizer = d_dictionary_get(ctx, options, "sanitizer");
     if (JS_IsException(sanitizer)) return -1;
     bool given = !JS_IsUndefined(sanitizer);
     JS_FreeValue(ctx, sanitizer);
@@ -298,12 +295,12 @@ static JSValue get_html(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
     const os64_html_node_t **roots = NULL;
     if (!JS_IsUndefined(options) && !JS_IsNull(options)) {
         if (!JS_IsObject(options)) return JS_ThrowTypeError(ctx, "The options are not a GetHTMLOptions dictionary");
-        JSValue v = JS_GetPropertyStr(ctx, options, "serializableShadowRoots");
+        JSValue v = d_dictionary_get(ctx, options, "serializableShadowRoots");
         int serializable = JS_IsException(v) ? -1 : JS_ToBool(ctx, v);
         JS_FreeValue(ctx, v);
         if (serializable < 0) return JS_EXCEPTION;
         pick.serializable = serializable != 0;
-        v = JS_GetPropertyStr(ctx, options, "shadowRoots");
+        v = d_dictionary_get(ctx, options, "shadowRoots");
         if (JS_IsException(v)) return JS_EXCEPTION;
         if (!JS_IsUndefined(v)) {
             JSValue *items = NULL;
@@ -494,7 +491,7 @@ static int visibility_options(JSContext *ctx, int argc, JSValueConst *argv, bool
     JSValueConst arg = argv[0];
     bool on[sizeof(kVisibilityOptions) / sizeof(kVisibilityOptions[0])];
     for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++) {
-        JSValue value = JS_GetPropertyStr(ctx, arg, kVisibilityOptions[i]);
+        JSValue value = d_dictionary_get(ctx, arg, kVisibilityOptions[i]);
         if (JS_IsException(value)) return -1;
         int b = JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);

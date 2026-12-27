@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>svgt curve probe</title></head>
+<body style="margin:0">
+<!-- builder F37, SVG slice 3's curve experiment: each curve's getTotalLength
+     and getPointAtLength at eight distances along, printed in full (the
+     float Chrome returns), for the shapes of chrome_slice3.txt's len rows
+     and more of each kind. -->
+<svg id="root" xmlns="http://www.w3.org/2000/svg" width="400" height="400">
+  <path id="pq" d="M0 0 Q50 100 100 0" fill="none"/>
+  <path id="pc" d="M0 0 C0 100 100 100 100 0" fill="none"/>
+  <path id="pa" d="M0 0 A50 50 0 0 1 100 0" fill="none"/>
+  <path id="pcirc" d="M0 0 A50 50 0 1 1 0 0.001" fill="none"/>
+  <rect id="rrx" width="30" height="40" rx="5"/>
+  <circle id="cc" r="10"/>
+  <ellipse id="ee" rx="20" ry="10"/>
+  <path id="q2" d="M0 0 Q10 30 40 5" fill="none"/>
+  <path id="q3" d="M0 0 Q300 0 300 300" fill="none"/>
+  <path id="q4" d="M0 0 Q1 2 3 0" fill="none"/>
+  <path id="c2" d="M0 0 C30 -40 60 80 100 10" fill="none"/>
+  <path id="c3" d="M0 0 C200 0 0 200 200 200" fill="none"/>
+  <path id="c4" d="M0 0 C1 3 2 -3 3 0" fill="none"/>
+  <path id="a2" d="M0 0 A5 5 0 0 1 10 0" fill="none"/>
+  <path id="a3" d="M0 0 A100 100 0 0 1 200 0" fill="none"/>
+  <path id="a4" d="M0 0 A30 10 0 0 1 60 0" fill="none"/>
+  <path id="a5" d="M0 0 A20 20 0 0 0 20 20" fill="none"/>
+  <path id="a6" d="M0 0 A50 50 0 0 1 50 50" fill="none"/>
+  <path id="a7" d="M0 0 A50 50 30 1 0 40 10" fill="none"/>
+  <circle id="c1" r="1"/>
+  <circle id="c5" r="5"/>
+  <circle id="c50" r="50"/>
+  <circle id="c100" r="100"/>
+  <ellipse id="e2" rx="100" ry="30"/>
+  <ellipse id="e3" rx="3" ry="8"/>
+  <rect id="r2" width="100" height="60" rx="20"/>
+  <rect id="r3" width="10" height="10" rx="5"/>
+  <rect id="r4" width="200" height="100" rx="50" ry="20"/>
+  <path id="mix" d="M0 0 Q20 40 40 0 T80 0 S120 -40 140 0 A10 10 0 0 0 160 0" fill="none"/>
+</svg>
+<script>
+var C = (location.search.match(/c=(\w+)/) || [0, '?'])[1], lines = [];
+function el(id) { return document.getElementById(id); }
+function run() {
+  ['pq','pc','pa','pcirc','rrx','cc','ee','q2','q3','q4','c2','c3','c4','a2','a3','a4','a5','a6','a7','c1','c5','c50','c100',
+   'e2','e3','r2','r3','r4','mix'].forEach(function (id) {
+    var e = el(id), L = e.getTotalLength();
+    lines.push('len.' + id + '|' + String(L));
+    var at = [];
+    for (var i = 0; i <= 8; i++) {
+      var d = L * i / 8;
+      if (i === 8) d = L;
+      var p = e.getPointAtLength(d);
+      at.push(String(d) + ':' + String(p.x) + ',' + String(p.y));
+    }
+    // and odd distances, the same for every curve
+    [0.37, 1.5, 7.3, 20.25].forEach(function (d) { var p = e.getPointAtLength(d); at.push(String(d) + ':' + String(p.x) + ',' + String(p.y)); });
+    lines.push('at.' + id + '|' + at.join(' '));
+  });
+  lines.push('END|' + lines.length);
+  var body = lines.join('\n') + '\nDONE\n';
+  try { var x = new XMLHttpRequest(); x.open('POST', '/report?c=' + C, true); x.send(body); } catch (e) {}
+}
+var hold = new Image(); hold.style.display = 'none'; hold.src = '/hold?c=' + C; document.body.appendChild(hold);
+window.addEventListener('DOMContentLoaded', function () { setTimeout(run, 300); });
+</script>
+</body></html>

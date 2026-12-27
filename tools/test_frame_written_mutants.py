@@ -189,7 +189,7 @@ mutants = [
      '    c->frame_load_muted = c->frame_load_unheard = false;\n', '    c->frame_load_unheard = false;\n', WRITTEN),
     # yonder: a reopened about:blank a script asked for is the opener's.
     ('reopen-ends-the-asked-blank', YONDER,
-     '    os64_free(c->frame_base);\n    c->frame_base = NULL;\n    c->frame_asked = false;\n', '', BLANK),
+     '    os64_free(c->frame_base);\n    c->frame_base = NULL;\n    c->frame_asked = c->frame_holders_cookies = false;\n', '', BLANK),
     # An end held inside the window's own load owes a load nobody hears
     # (os64_dom_written_t.window_loading, Page.frame_load_unheard): libdom
     # tells it, yonder marks it on both holding paths, and the load step
@@ -230,7 +230,8 @@ mutants = [
      '    os64_free(s->requester);\n    s->requester = NULL;\n    s->options.reopen->commit(',
      '    s->options.reopen->commit(', WRITTEN),
     ('reopen-is-no-srcdoc-document', YONDER,
-     '    c->frame_inherits = c->frame_srcdoc = false;', '    c->frame_inherits = false;', WRITTEN),
+     '    c->frame_inherits = c->frame_srcdoc = c->frame_memory = false;',
+     '    c->frame_inherits = c->frame_memory = false;', WRITTEN),
     ('reopen-keeps-its-inherited-encryption', YONDER,
      '    c->encrypted = page_encrypted(c);\n    os64_free(c->frame_base);', '    os64_free(c->frame_base);', WRITTEN),
 ]

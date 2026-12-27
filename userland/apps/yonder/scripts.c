@@ -72,6 +72,11 @@ typedef struct {
     // normalized against; freed with the host.
     bool importmap;
     char *base;
+    // HTML is done with it when it is prepared: an import map registers
+    // there, and a `src` that is no address has its `error` queued there.
+    // Its turn here comes later, and is had whatever document its element
+    // belongs to by then (run_item).
+    bool settled;
     // MODE_INSIDE, while libdom runs it: when connected answered RUN, and
     // the item opened before it (Scripts.inside_top), or -1. `written`: a
     // script a written parse stopped at (Scripts.written_inside), which
@@ -80,6 +85,10 @@ typedef struct {
     int64_t began;
     int32_t inside_below;
     bool written, writing_before;
+    // MODE_ADDRESS asked by a frame's navigation (yonder_scripts_address_string):
+    // its completion value is kept when it is a string and handed to the
+    // host (options.address_string) once it has run.
+    bool string_wanted;
 } Item;
 
 // A sheet's `load` or `error`, owed to its element (yonder_scripts_owe).
@@ -194,11 +203,12 @@ struct yonder_scripts {
     // that has not moved since has no iframe placed to look for.
     uint64_t births_placed;
     // HTML's sticky activation: a person's key, press or click has reached
-    // the page (yonder_scripts_activated).
+    // this window, or a window whose notification reaches it
+    // (activation_notify; yonder_scripts_activated).
     bool activated;
     // When the last of those arrived (yonder_now_us), for the transient
     // activation the Fullscreen API uses up and a navigation reads; -1 for
-    // none since the last use.
+    // none since the last use in any window of the page.
     int64_t activated_us;
     // A root's: the person said No to a window it asked for
     // (yonder_scripts_say_no).
@@ -230,19 +240,20 @@ struct yonder_scripts {
     os64_dom_readiness_t readiness;
     char *referrer;
     // A member whose document inherits its creator's base (about:blank or
-    // about:srcdoc), or is an about:blank a script asked for (the asker's
-    // document base at the ask, Page.frame_base): that fallback base, a
-    // copy (yonder_frame_document_t.base), which its scripts' addresses
-    // and its binding resolve against (fallback_base);
-    // NULL for any other host, whose fallback base is its own address, for
-    // a member whose document was reopened (reopen_commit), whose base is
-    // its new address, and for an inheriting member whose creator's base
-    // could not be read or kept, which then resolves only absolute
-    // references.
+    // about:srcdoc), or was given one (Page.frame_base: an about:blank a
+    // script asked for, the asker's document base at the ask; the document
+    // of a javascript: address's string, that of the document it
+    // replaced): that fallback base, a copy (yonder_frame_document_t.base),
+    // which its scripts' addresses and its binding resolve against
+    // (fallback_base); NULL for any other host, whose fallback base is its
+    // own address, for a member whose document was reopened
+    // (reopen_commit), whose base is its new address, and for an
+    // inheriting member whose creator's base could not be read or kept,
+    // which then resolves only absolute references.
     char *base;
-    // A member whose document inherits its origin (about:blank or
-    // about:srcdoc), or is an about:blank a script asked for: the address
-    // its holder's cookies are of, or the root's, a copy, which its
+    // A member whose document's cookies are its holder's
+    // (yonder_frame_document_t.cookies_of_holder): the address its holder's
+    // cookies are of, or the root's, a copy, which its
     // document.cookie is of (requester_address, member_asks_as); NULL for
     // any other host, whose cookies are its own address's, and for a member
     // whose document was reopened (reopen_commit), whose cookies are its
@@ -1634,9 +1645,20 @@ static bool frame_media_activated(void *opaque)
     return yonder_scripts_activated(opaque);
 }
 
+// navigator.userActivation's answers: this host's own activation, which
+// the page-wide notification and consumption keep (activation_notify,
+// yonder_scripts_activation_consume).
+static bool user_activation_state(void *opaque, bool *active, bool *been)
+{
+    const yonder_scripts_t *s = opaque;
+    *been = yonder_scripts_activated(s);
+    *active = yonder_scripts_activation_transient(s);
+    return true;
+}
+
 // The providers of the document's presentation: its layout's answers, its
-// canvases' sources, CSS animations and Web Audio, plus a root's media
-// elements, full screen and history.
+// canvases' sources, CSS animations, Web Audio and its activation, plus a
+// root's media elements, full screen and history.
 static void binding_presenters(yonder_scripts_t *s)
 {
     bool root = s->frame == NULL;
@@ -1674,6 +1696,9 @@ static void binding_presenters(yonder_scripts_t *s)
             .opaque=s, .activated=frame_media_activated
         });
     }
+    os64_dom_set_user_activation(s->dom, &(os64_dom_user_activation_t){
+        .opaque = s, .state = user_activation_state
+    });
     os64_dom_set_text(s->dom,&s->options.canvas_text);
     if (root && s->options.history.update != NULL)
         os64_dom_set_history(s->dom, &s->options.history);
@@ -2109,6 +2134,37 @@ static yonder_scripts_t *host_of_binding(yonder_scripts_t *s, const os64_dom_t *
     return NULL;
 }
 
+// One window's sticky and transient activation, from `now`.
+static void activation_mark(yonder_scripts_t *h, int64_t now)
+{
+    h->activated = true;
+    h->activated_us = now;
+}
+
+// The activation notification, for the person's input that reached `s`'s
+// window now, as Chrome 159 spreads it (HTML's reaches the same-origin
+// windows below the document alone): that window, each window above it
+// whatever its origin, and every window of the page whose origin is the
+// same as its own (compared as origins, so an opaque origin matches only
+// itself and two sandboxed siblings never activate each other). Only LIVE frames' hosts
+// are marked: a removed or departing frame's window is no longer the
+// page's, and its kept navigator.userActivation reads false through its
+// detached binding.
+static void activation_notify(yonder_scripts_t *s)
+{
+    int64_t now = (int64_t)yonder_now_us();
+    activation_mark(s, now);
+    yonder_scripts_t *t = top(s);
+    if (s->context != NULL)
+        for (os64_dom_context_t *c = os64_dom_context_parent(s->context); c != NULL;
+             c = os64_dom_context_parent(c)) {
+            yonder_scripts_t *h = host_of_binding(t, os64_dom_context_active(c, os64_dom_context_generation(c)));
+            if (h != NULL)
+                activation_mark(h, now);
+        }
+    yonder_scripts_activation_notify_origin(t, &s->origin);
+}
+
 bool yonder_scripts_activation_transient(const yonder_scripts_t *s)
 {
     return s != NULL && s->activated_us >= 0 && yonder_now_us() - s->activated_us <= YONDER_ACTIVATION_US;
@@ -2287,6 +2343,7 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     out->origin = r->snapshot.source_origin;
     out->asked_us = r->asked_us;
     out->encrypted = r->snapshot.source_encrypted;
+    out->blob = os64_dom_blob_hold(r->blob);    // the request's is lent for this call only
     take->taken = true;
 }
 
@@ -2357,8 +2414,7 @@ static const char *requester_address(const yonder_scripts_t *s)
 
 // Member `m` of root `s`'s page asks as its frame's origin `bound`
 // (frame_origin's): its requests are made from it, and a document whose
-// cookies are its holder's (`holders`: one that inherits its origin,
-// about:blank or about:srcdoc, or an about:blank a script asked for,
+// cookies are its holder's (`holders`:
 // yonder_frame_document_t.cookies_of_holder) has them of the address
 // `holder`'s are of, or the root's. False on no memory for that address.
 static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const yonder_frame_t *holder,
@@ -2373,16 +2429,20 @@ static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const
 
 // A binding for member `m`'s document, a frame of root `s`'s page, bound
 // with `origin` (frame_origin's), made with the member's options
-// (binding_options), its clocks the window's and its navigation timing the
-// member's, its realm born as the page's (realm_birth). CHILD_ACTIVE, shown
+// (binding_options), whether the document that holds the frame (`holder`'s,
+// NULL for the root's) is a secure context, its clocks the window's and its
+// navigation timing the member's, its realm born as the page's
+// (realm_birth). CHILD_ACTIVE, shown
 // in no context yet and with none of the providers set after a binding is
 // made (member_bound gives them once it is shown); `why` says what a
 // refusal was.
-static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, const way_origin_t *origin,
-                                      yonder_frame_why_t *why)
+static os64_dom_child_t frame_binding(yonder_scripts_t *s, const yonder_frame_t *holder, yonder_scripts_t *m,
+                                      const way_origin_t *origin, yonder_frame_why_t *why)
 {
     os64_dom_options_t options;
     binding_options(m, &options);
+    options.holder = os64_dom_secure_context(holder != NULL ? holder->binding : s->dom) ? OS64_DOM_HOLDER_SECURE
+                                                                                         : OS64_DOM_HOLDER_INSECURE;
     os64_dom_installation_t installation = {.engine_headroom = OS64_DOM_CHILD_ENGINE_HEADROOM,
                                             .now_ms = now_ms(m), .now_us = yonder_now_us(), .timing = m->timing,
                                             .birth = realm_birth(s)};
@@ -2571,7 +2631,7 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
         os64_free(f);
         return result;
     }
-    os64_dom_child_t child = frame_binding(s, f->own, &f->origin, &result.why);
+    os64_dom_child_t child = frame_binding(s, holder, f->own, &f->origin, &result.why);
     result.consumed = child.consumed;
     if (child.state != OS64_DOM_CHILD_ACTIVE) {
         member_free(f->own);
@@ -2634,7 +2694,7 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
     yonder_scripts_t *next = member_new(s, f, doc, state, url, document);
     bool holders = origin == NULL || (document != NULL && document->cookies_of_holder);
     if (next != NULL && frame_origin(s, holder, origin, &bound) && member_asks_as(next, s, holder, holders, &bound))
-        child = frame_binding(s, next, &bound, &result.why);
+        child = frame_binding(s, holder, next, &bound, &result.why);
     result.consumed = child.consumed;
     os64_js_outcome_t out;
     os64_dom_t *old = f->binding;
@@ -3236,8 +3296,10 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
     // The base as the tree stands at preparation: a script before this one
     // may have added or moved it.
     if (src == NULL || src->value[0] == '\0' ||
-        !os64_dom_resolve(s->doc, fallback_base(s), src->value, url, sizeof(url)))
+        !os64_dom_resolve(s->doc, fallback_base(s), src->value, url, sizeof(url))) {
+        it->settled = true;
         return false;
+    }
     os64_strcopy(it->name, sizeof(it->name), url);
     os64_free(it->address);
     it->address = keep(url);
@@ -3427,6 +3489,7 @@ static void module_prepare(yonder_scripts_t *s, const os64_html_node_t *script, 
         char *url = src->value[0] != '\0' ? os64_page_resolve_in_alloc(s->doc, fallback_base(s), src->value) : NULL;
         os64_strcopy(it->name, sizeof(it->name), url != NULL ? url : src->value);
         if (url == NULL) {
+            it->settled = true;
             fail_item(s, it, "the script's address cannot be fetched");
             return;
         }
@@ -3461,7 +3524,7 @@ static Item *import_map_prepare(yonder_scripts_t *s, const os64_html_node_t *scr
     Item *it = item_new(s, script, parser ? MODE_BLOCKING : MODE_INLINE);
     if (it == NULL)
         return NULL;
-    it->importmap = true;
+    it->importmap = it->settled = true;
     it->external = os64_html_attr(script, "src") != NULL;
     // The item is named by its index from here, as a module's is. The
     // runtime and its binding are made now, as a module script makes them,
@@ -3651,7 +3714,18 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
     // An import map does, until it is registered, as HTML executes one at
     // once, so the modules after it resolve through it.
     Item *map;
-    if (s == NULL || s->dead || sandbox_refuses_script(s, script))
+    if (s == NULL || s->dead)
+        return YONDER_STOP_RESUME;
+    // One a script moved into another document's tree before the parser
+    // finished it is over (HTML's prepare: the parser's document is not the
+    // element's): marked started, so it never runs wherever it goes next,
+    // and nothing is fetched or waited for.
+    if (os64_html_node_document(script) != s->doc->document) {
+        if (s->dom != NULL)
+            (void)os64_dom_script_start(s->dom, script);
+        return YONDER_STOP_RESUME;
+    }
+    if (sandbox_refuses_script(s, script))
         return YONDER_STOP_RESUME;
     if (not_classic(s, script, true, &map) || nomodule(s, script)) {
         if (map == NULL || s->dead)
@@ -3772,27 +3846,28 @@ static bool destructive_end(yonder_scripts_t *s, bool holds)
 }
 
 // One script, as one task, its element's own event in it (script_event).
-// A script a mutation took out of the document before its turn is skipped,
-// and fires nothing; HTML runs a removed external script all the same
-// (DEBTS.md). Its kind is asked again for a like reason, a language can
-// change, and a ready script no longer its kind is skipped as silently. A
-// failed script fires its `error` wherever its element is and whatever its
-// type has become. The item is named by
-// its index: a script that connects another grows the table under this
-// call.
+// What counts at its turn is HTML's "execute the script element": the
+// element still belongs to this document. One taken out of the tree, moved
+// or given another type since it was prepared runs all the same, as the
+// kind it was prepared as, and one whose fetch failed fires its `error`;
+// one that belongs to another document runs nothing and fires nothing, as
+// in Chrome 159, unless HTML was done with it before that (Item.settled).
+// The item is named by its index: a script that connects another grows the
+// table under this call.
 static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
     s->written = 0;
     Item *it = &s->items[index];
-    // A link's script has no element to be connected or typed: it is the
-    // page's own code, and runs while the page does. An element's is
-    // connected when its shadow-including root is the page's document.
-    const os64_html_node_t *root = it->node != NULL ? os64_html_shadow_including_root(it->node) : NULL;
-    os64_dom_script_kind_t kind = it->importmap ? OS64_DOM_SCRIPT_IMPORTMAP
-                                : it->module ? OS64_DOM_SCRIPT_MODULE : OS64_DOM_SCRIPT_CLASSIC;
-    bool runs = it->state == STATE_READY &&
-                (it->mode == MODE_ADDRESS || (root == s->doc->document && os64_dom_script_kind(it->node) == kind));
+    // A frame's javascript: address hears what its run left, whatever it
+    // was, once the task is over (Item.string_wanted); one that never ran
+    // (skipped, failed) hears NONE.
+    bool answers = it->string_wanted;
+    os64_js_string_result_t answer = {.cap = SCRIPT_SOURCE_MAX};
+    // A link's script has no element: it is the page's own code, and runs
+    // while the page does.
+    bool ours = it->mode == MODE_ADDRESS || it->settled || os64_html_node_document(it->node) == s->doc->document;
+    bool runs = it->state == STATE_READY && ours;
     char name[OS64_JS_SOURCE_NAME_CAP];
     os64_strcopy(name, sizeof(name), it->name);
     s->task_address = it->address;
@@ -3804,7 +3879,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         os64_strcopy(out->source_name, sizeof(out->source_name), name);
         // A failure nobody heard ran nothing, and is not counted as a task;
         // a runtime its handler could not have made is retired already.
-        if ((script_event(s, it, true, out) || sticky(out->status)) && !s->dead)
+        if (ours && (script_event(s, it, true, out) || sticky(out->status)) && !s->dead)
             judged(s, out);
     }
     // HTML's ignore-destructive-writes counter for a script from an
@@ -3873,6 +3948,11 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
                 os64_js_realm_run_bytecode(s->realm, source, length, engine_name, &bc, out);
             else
                 os64_js_run_bytecode(runtime_of(s), source, length, engine_name, &bc, out);
+        } else if (it->string_wanted) {
+            os64_js_outcome_t found;
+            os64_js_realm_t *realm =
+                s->realm != NULL ? s->realm : os64_js_primary_realm(runtime_of(s), OS64_JS_ABI_ID, &found);
+            os64_js_realm_run_string(realm, source, length, engine_name, &answer, out);
         } else if (s->realm != NULL) {
             os64_js_realm_run(s->realm, source, length, engine_name, out);
         } else {
@@ -3905,6 +3985,12 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
     (void)destructive_end(s, holds);
     if (!s->dead)
         release_item(s, &s->items[index]);
+    if (answers) {
+        s->items[index].string_wanted = false;
+        if (s->options.address_string != NULL)
+            s->options.address_string(s->options.opaque, s, index + 1, &answer);
+        os64_free(answer.text);
+    }
     return true;
 }
 
@@ -4076,31 +4162,34 @@ static int hex_value(char c)
 
 // HTML's "navigate to a javascript: URL": the address after its scheme,
 // its fragment joined, percent-decoded, then read as UTF-8, each byte that
-// is not UTF-8 becoming U+FFFD.
-bool yonder_scripts_address(yonder_scripts_t *s, const char *url, const char *fragment)
+// is not UTF-8 becoming U+FFFD, queued as one MODE_ADDRESS item, which
+// keeps its completion value for the host when `string` says so; its token
+// (its index, from 1) in `*token`.
+static yonder_address_queue_t address_queue(yonder_scripts_t *s, const char *url, const char *fragment, bool string,
+                                            uint32_t *token)
 {
     if (s == NULL || s->dead || url == NULL)
-        return false;
+        return YONDER_ADDRESS_FAILED;
     // A document whose sandbox refuses scripts runs none from an address
     // either: its host can exist (a page's scripts setting makes one) while
     // its word stops every script it holds.
     if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {
         sandbox_refused(s, "a javascript: address (the sandbox has no allow-scripts)");
-        return true;
+        return YONDER_ADDRESS_REFUSED;
     }
     const char *rest = os64_strchr(url, ':');
     rest = rest != NULL ? rest + 1 : url;
     size_t length = os64_strlen(rest), extra = fragment != NULL ? os64_strlen(fragment) + 1 : 0;
     size_t cap = SCRIPT_SOURCE_MAX;
     if (length > cap || extra > cap - length)
-        return false;
+        return YONDER_ADDRESS_FAILED;
     // What the percent-decoding leaves, then the same as UTF-8: no byte
     // grows past three, the replacement character's.
     char *bytes = os64_malloc(length + extra + 1);
     char *source = bytes != NULL ? os64_malloc(3 * (length + extra) + 1) : NULL;
     if (source == NULL) {
         os64_free(bytes);
-        return false;
+        return YONDER_ADDRESS_FAILED;
     }
     // The address and its fragment, each decoded by the same rule; an
     // escape never spans the '#' between them.
@@ -4133,13 +4222,46 @@ bool yonder_scripts_address(yonder_scripts_t *s, const char *url, const char *fr
     Item *it = item_new(s, NULL, MODE_ADDRESS);
     if (it == NULL) {
         os64_free(source);
-        return false;
+        return YONDER_ADDRESS_FAILED;
     }
     os64_snprintf(it->name, sizeof(it->name), "javascript:#inline-%u", ++s->address_count);
     it->source = source;
     it->length = at;
+    it->string_wanted = string;
+    *token = (uint32_t)(it - s->items) + 1;
     make_ready(s, it);
-    return true;
+    return YONDER_ADDRESS_QUEUED;
+}
+
+bool yonder_scripts_address(yonder_scripts_t *s, const char *url, const char *fragment)
+{
+    uint32_t token = 0;
+    return address_queue(s, url, fragment, false, &token) != YONDER_ADDRESS_FAILED;
+}
+
+yonder_address_queue_t yonder_scripts_address_string(yonder_scripts_t *s, const char *url, uint32_t *token)
+{
+    *token = 0;
+    return address_queue(s, url, NULL, true, token);
+}
+
+bool yonder_scripts_address_waiting(const yonder_scripts_t *s, uint32_t token)
+{
+    return s != NULL && !s->dead && token != 0 && token <= s->count && s->items[token - 1].string_wanted &&
+           s->items[token - 1].state == STATE_READY;
+}
+
+bool yonder_scripts_address_running(const yonder_scripts_t *s, uint32_t token)
+{
+    return s != NULL && !s->dead && token != 0 && s->running == (int32_t)(token - 1);
+}
+
+void yonder_scripts_address_cancel(yonder_scripts_t *s, uint32_t token)
+{
+    if (!yonder_scripts_address_waiting(s, token))
+        return;
+    s->items[token - 1].string_wanted = false;
+    release_item(s, &s->items[token - 1]);
 }
 
 void yonder_scripts_fetched(yonder_scripts_t *s, uint32_t token, const char *source, size_t length,
@@ -4206,10 +4328,8 @@ os64_js_status_t yonder_scripts_pointer(yonder_scripts_t *s, const os64_dom_poin
     // A press is the mousedown and the mouse's pointerdown HTML counts as
     // activation, whether or not the page listens. The sample carries only
     // where and which button: the event types are libdom's to give.
-    if (s != NULL && sample->action == OS64_DOM_POINTER_DOWN) {
-        s->activated = true;
-        s->activated_us = yonder_now_us();
-    }
+    if (s != NULL && sample->action == OS64_DOM_POINTER_DOWN)
+        activation_notify(s);
     if (!s || s->dead || !s->options.modern) return OS64_JS_OK;
     s->task_address = NULL; s->task_us = -1; s->written = 0;
     if (!ensure_runtime(s, out)) { retire(s); return out->status; }
@@ -4224,6 +4344,16 @@ void yonder_scripts_pointer_cancel(yonder_scripts_t *s)
 bool yonder_scripts_pointer_active(const yonder_scripts_t *s)
 {
     return s && !s->dead && os64_dom_pointer_active(s->dom);
+}
+void yonder_scripts_frame_press(yonder_scripts_t *s, const os64_html_node_t *frame, bool down)
+{
+    if (s && !s->dead && s->dom) os64_dom_pointer_frame_press(s->dom, frame, down);
+}
+bool yonder_scripts_press_disabled(const yonder_scripts_t *s, const os64_html_node_t *node, bool *disabled)
+{
+    if (!s || s->dead || !s->dom) return false;
+    *disabled = os64_dom_pointer_press_disabled(s->dom, node);
+    return true;
 }
 
 // One event, dispatched within whatever task the caller is running, which
@@ -5674,10 +5804,26 @@ bool yonder_scripts_activated(const yonder_scripts_t *s)
 
 void yonder_scripts_activate(yonder_scripts_t *s)
 {
-    if (s != NULL) {
-        s->activated = true;
-        s->activated_us = yonder_now_us();
-    }
+    if (s != NULL)
+        activation_mark(s, (int64_t)yonder_now_us());
+}
+
+void yonder_scripts_activation_notify(yonder_scripts_t *s)
+{
+    if (s != NULL)
+        activation_notify(s);
+}
+
+void yonder_scripts_activation_notify_origin(yonder_scripts_t *t, const way_origin_t *origin)
+{
+    if (t == NULL || origin == NULL)
+        return;
+    int64_t now = (int64_t)yonder_now_us();
+    if (way_origin_same(&t->origin, origin))
+        activation_mark(t, now);
+    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)
+        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))
+            activation_mark(f->own, now);
 }
 
 void yonder_scripts_activate_since(yonder_scripts_t *s, int64_t at_us)
@@ -5693,7 +5839,14 @@ bool yonder_scripts_activation_consume(yonder_scripts_t *s, int64_t now_us)
 {
     if (s == NULL || s->activated_us < 0 || now_us - s->activated_us > YONDER_ACTIVATION_US)
         return false;
+    // HTML's consume user activation: every window of the page loses its
+    // transient activation, whichever one used it up.
+    yonder_scripts_t *t = top(s);
     s->activated_us = -1;
+    t->activated_us = -1;
+    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)
+        if (f->own != NULL)
+            f->own->activated_us = -1;
     return true;
 }
 
@@ -5733,23 +5886,35 @@ bool yonder_scripts_fullscreen_allowed(const yonder_scripts_t *s, const os64_htm
     return s != NULL && !s->dead && s->dom != NULL && os64_dom_fullscreen_allowed(s->dom, node);
 }
 
-// HTML's activation-triggering input events: a key other than Escape
-// pressed, a button pressed, a click. Each one is also the moment of the
-// transient activation (activated_us).
+// A key whose press is no activation: Escape, and a modifier pressed alone
+// (Chrome 159; kit frames-f3/click CLICK3_STATE.md, U3). A key pressed
+// with a modifier held is the key's own press and counts.
+static bool key_activates(const char *key)
+{
+    static const char *const kNot[] = {"Escape", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"};
+    if (key == NULL)
+        return true;
+    for (size_t i = 0; i < sizeof kNot / sizeof kNot[0]; i++)
+        if (os64_streq(key, kNot[i]))
+            return false;
+    return true;
+}
+
+// HTML's activation-triggering input events: a key's press (key_activates),
+// a button pressed, a click. Each one notifies the page (activation_notify)
+// and is the moment of the transient activation (activated_us).
 static void activation_note(yonder_scripts_t *s, const os64_dom_event_t *event)
 {
     if (event->type == NULL)
         return;
     bool now = false;
     if (event->kind == OS64_DOM_EVENT_KEY)
-        now = os64_streq(event->type, "keydown") && !(event->key != NULL && os64_streq(event->key, "Escape"));
+        now = os64_streq(event->type, "keydown") && key_activates(event->key);
     else if (event->kind == OS64_DOM_EVENT_MOUSE || event->kind == OS64_DOM_EVENT_POINTER)
         now = os64_streq(event->type, "mousedown") || os64_streq(event->type, "pointerdown") ||
               os64_streq(event->type, "click");
-    if (now) {
-        s->activated = true;
-        s->activated_us = yonder_now_us();
-    }
+    if (now)
+        activation_notify(s);
 }
 
 bool yonder_scripts_images_pending(const yonder_scripts_t *s)

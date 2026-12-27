@@ -3,7 +3,8 @@
 F.10.1's and F.10.2's as-built paragraphs; yonder's frames_input.inc, the
 frame paths of pointer_input.inc and yonder.c, a frame's controls'
 widgets in yonder.c's forms section, and the counters libpage and libhtml
-keep of states and documents moved, which gate the frames' compare), against the scripted-page host's frames
+keep of states and documents moved, which gate the frames' compare, and
+the page's activation across its windows in scripts.c), against the scripted-page host's frames
 input cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 Each verdict names the first case that failed, so a catch says which rule's
@@ -34,6 +35,7 @@ POINTER = 'userland/apps/yonder/pointer_input.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
 LIBPAGE_STATE = 'userland/libpage/state.c'
 LIBHTML_CORE = 'userland/libhtml/core.c'
+SCRIPTS = 'userland/apps/yonder/scripts.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule input in a frame
@@ -74,8 +76,8 @@ mutants = [
      '    Page *gesture = s_gesture != NULL ? s_gesture : yonder_scripts_pointer_active(g.page.scripts) ? &g.page : NULL;',
      '    Page *gesture = yonder_scripts_pointer_active(g.page.scripts) ? &g.page : NULL;', CASES),
     ('frame-gesture-hit-not-cut', POINTER,
-     '        .hit = element_cut(&h, gesture, inner)};',
-     '        .hit = inner};', CASES),
+     '        .hit = pointer_hit_in(gesture, element_cut(&h, gesture, inner), false)};',
+     '        .hit = pointer_hit_in(gesture, inner, false)};', CASES),
     ('frame-release-hit-not-cut', YONDER,
      '    const os64_html_node_t *at = element_cut(&h, target, element);',
      '    const os64_html_node_t *at = element;', CASES),
@@ -186,7 +188,7 @@ mutants = [
     # A press's activation is the frame Page's, so a host born after it is
     # born activated.
     ('frame-activation-not-seeded', YONDER,
-     '    else if (c->touched)\n        yonder_scripts_activate_since(yonder_frame_member(a.frame), c->touched_us);\n',
+     '    if (c->frame_host != NULL && c->touched)\n        yonder_scripts_activate_since(yonder_frame_member(c->frame_host), c->touched_us);\n',
      '', CASES),
     # A scroll key with the focus in a frame scrolls the frame, on the axes
     # a person may scroll it, and never the page round it.
@@ -208,7 +210,7 @@ mutants = [
     # A frame's widget is placed up the climb of the frames above it, each
     # level's view scroll taken off.
     ('forms-frame-no-climb', YONDER,
-     '        if (in)\n            place = frame_climb_place(&k, place);\n', '', CASES),
+     '        if (climbed)\n            place = frame_climb_place(&k, place);\n', '', CASES),
     ('forms-climb-skips-scroll', YONDER,
      '        flow_point_t s = page_scroll(c);\n        os64_gui_rect_t local = {clamp32(',
      '        flow_point_t s = {0, 0};\n        os64_gui_rect_t local = {clamp32(', CASES),
@@ -295,15 +297,16 @@ mutants = [
      '    if (g.ui.grab == fw->w)\n        os64_ui_cancel_gestures(&g.ui);\n    else if (g.ui.hover == fw->w)',
      '    if (g.ui.grab != NULL)\n        os64_ui_cancel_gestures(&g.ui);\n    else if (g.ui.hover == fw->w)', CASES),
     # What follows a frame's dispatch asks whether the frame is still the
-    # input's (frame_input_still): Enter's steps after its change handler,
-    # and the click's record after the click's task.
+    # input's (input_holds, frame_input_still): Enter's steps after its
+    # change handler, its invalid events and its submit, and the click's
+    # record after the click's task.
     ('frame-still-implicit', YONDER,
-     ('        change_if_edited(p, in->node);\n        if (!frame_input_still(p, id, doc))\n            break;\n'
-      '        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
-      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||\n                !frame_input_still(p, id, doc))',
-      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||\n                !frame_input_still(p, id, doc))'),
-     ('        change_if_edited(p, in->node);\n'
-      '        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
+     ('    change_if_edited(p, in->node);\n    if (!input_holds(&hold))\n        return;\n'
+      '    int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
+      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||\n            !input_holds(&hold))',
+      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) || !input_holds(&hold))'),
+     ('    change_if_edited(p, in->node);\n'
+      '    int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
       '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))',
       'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT))'), CASES),
     ('frame-still-click-record', POINTER,
@@ -324,11 +327,12 @@ mutants = [
      '            (void)0;\n        }\n        if (sample->event.button != 0) return;', CASES),
     # A submit control's keyboard activation and Enter validate first.
     ('frame-button-unvalidated', YONDER,
-     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||',
-     '            if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))',
+     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', CASES),
     ('frame-implicit-unvalidated', YONDER,
-     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '            if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
     # A frame's form has the root's door: what the model refuses is said
     # in the frame and recorded nowhere, with scripts and without, and
     # every start reaches it.
@@ -345,27 +349,88 @@ mutants = [
      '    form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_IMPLICIT);\n}',
      '    if (fw->page == &g.page)\n        form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_IMPLICIT);\n}', CASES),
     ('frame-implicit-blocked-silent', YONDER,
-     '        if (os64_page_submitter(page_model(p), what, &submitter)) {',
-     '        if (!os64_page_submitter(page_model(p), what, &submitter))\n            break;\n        {', CASES),
+     '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {',
+     '    if (control < 0 || !os64_page_submitter(page_model(p), what, &submitter))\n        return;\n    {', CASES),
     # A person's submission in a sandbox without allow-forms (F3.3b's
     # review): refused at the door, and before the frame's validation and
     # submit event, said once; a document that runs no scripts of its own
     # admits no frame's input to its binding.
     ('form-door-sandbox-ignored', YONDER,
-     '    if (form_sandbox_refuses(p, quiet))\n        return;',
-     '    if (form_sandbox_refuses(p, quiet) && false)\n        return;', CASES),
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet))\n        return;',
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet) && false)\n        return;', CASES),
+    # A control with no form: its submission is not one the sandbox
+    # refuses, at the door and before a button's activation, and its reset
+    # button resets no control, with scripts and without.
+    ('form-door-sandbox-says-formless', YONDER,
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet))\n        return;',
+     '    if ((c == NULL || true) && form_sandbox_refuses(p, quiet))\n        return;', CASES),
+    ('button-activates-formless', YONDER,
+     '    if (control_form_in(p, control) == NULL) {\n        if (c->submits)',
+     '    if (false) {\n        if (c->submits)', CASES),
+    ('button-clicked-resets-formless', YONDER,
+     '        if (c->form >= 0)\n            form_reset(fw->page, c->form);',
+     '        form_reset(fw->page, c->form);', CASES),
     ('form-door-sandbox-said-twice', YONDER,
      '    if (!quiet)\n        yonder_diag_failed(frames_diag(p), "sandbox",',
      '    if ((void)quiet, true)\n        yonder_diag_failed(frames_diag(p), "sandbox",', CASES),
     ('frame-button-sandbox-late', YONDER,
-     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL,',
-     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL,', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))', CASES),
     ('frame-implicit-sandbox-late', YONDER,
-     '            if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT,',
-     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT,', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||', CASES),
+    # Enter in a frame: the default button's keyed click, which a cancel
+    # ends, then the clicked button's own activation (fi_enter's row t3: a
+    # click listener puts a submit button before it, and it still submits),
+    # and the beforeinput, which a cancel ends.
+    ('frame-implicit-no-default-click', YONDER, '        if (button != NULL) {\n            // From the click on,',
+     '        if (false) {\n            // From the click on,', CASES),
+    ('frame-default-found-again', YONDER,
+     '                button_activate(p, node, &hold);\n            activating_let_go(NULL);\n            return;\n        }',
+     '                control = os64_page_control_for(page_model(p), in->node);\n            else {\n'
+     '                activating_let_go(NULL);\n                return;\n            }\n'
+     '            activating_let_go(NULL);\n        }', CASES),
+    ('frame-beforeinput-cancel-ignored', YONDER,
+     '        if (page_event_in(p, &input, focused, control_types()) || !input_holds(&hold))\n            return true;',
+     '        if ((page_event_in(p, &input, focused, control_types()) && false) || !input_holds(&hold))\n'
+     '            return true;', CASES),
     ('frame-door-scripting-only', FRAMES,
      '        if (names == 0 || !frame_runs_own_scripts(c, c->sandbox) || c->load != NULL',
      '        if (names == 0 || !c->scripting || c->load != NULL', CASES),
+    # The activation notification and consumption across the page's
+    # windows, as Chrome 159 has them (CLICK-3, fi_user_activation): the
+    # windows above the one the input reached, the same-origin ones and no
+    # others, a frame with no host notifying its same-origin windows, every window's
+    # transient activation used up together, a modifier alone activating
+    # nothing, and each binding asking its own host.
+    ('ua-notify-no-ancestors', SCRIPTS,
+     '    if (s->context != NULL)\n        for (os64_dom_context_t *c = os64_dom_context_parent(s->context);',
+     '    if (false)\n        for (os64_dom_context_t *c = os64_dom_context_parent(s->context);', CASES),
+    ('ua-notify-no-same-origin', SCRIPTS,
+     '        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))',
+     '        if (f->state == FRAME_LIVE && f->own != NULL && false)', CASES),
+    ('ua-notify-any-origin', SCRIPTS,
+     '        if (f->state == FRAME_LIVE && f->own != NULL && way_origin_same(&f->own->origin, origin))',
+     '        if (f->state == FRAME_LIVE && f->own != NULL)', CASES),
+    ('ua-hostless-frame-alone', FRAMES,
+     '    if (c->frame_host == NULL || !yonder_frame_serves(c->frame_host)) {\n        way_origin_t origin;',
+     '    if (false) {\n        way_origin_t origin;', CASES),
+    ('ua-consume-one-host', SCRIPTS,
+     '    t->activated_us = -1;\n    for (struct yonder_frame *f = t->frames; f != NULL; f = f->next)\n'
+     '        if (f->own != NULL)\n            f->own->activated_us = -1;',
+     '    (void)t;', CASES),
+    ('ua-modifiers-activate', SCRIPTS,
+     '{"Escape", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"}', '{"Escape"}', CASES),
+    ('ua-no-provider', SCRIPTS,
+     '    os64_dom_set_user_activation(s->dom, &(os64_dom_user_activation_t){',
+     '    if (false) os64_dom_set_user_activation(s->dom, &(os64_dom_user_activation_t){', CASES),
+    # A press at a frame's control its fieldset disables is a disabled
+    # press, with the frame's scripts and without (fi_fieldset_press).
+    ('frame-press-attribute-only', POINTER,
+     '            if (fw->w->hidden || pointer_disabled_at(c, n) || element_at_in(c, x, y) != node)',
+     '            if (fw->w->hidden || os64_html_attr(n, "disabled") || element_at_in(c, x, y) != node)', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

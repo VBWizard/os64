@@ -73,6 +73,14 @@ typedef struct {
      * or one that would ask for quirks or limited quirks, leaves it in no
      * quirks mode, and a missing doctype is no parse error. */
     bool srcdoc;
+    /* The encoding a document takes when no byte order mark, `charset`
+     * nor `<meta>` names one, ahead of the default (HTML § 13.2.3.2,
+     * determining the character encoding, step 8: its container
+     * document's, when that is of its origin; the caller judges that). A
+     * label os64_html_encoding_for_label reads; UTF-16, or one it does
+     * not read, is passed over. NULL: windows-1252. Borrowed, and read
+     * when the encoding is chosen. */
+    const char *inherited_charset;
 } os64_html_options_t;
 
 typedef struct os64_html_attr {
@@ -399,8 +407,9 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  *
  * `os64_html_parser_for_arrival` makes a new DOCUMENT node in `doc`'s
  * arena and a parser that builds it with the page parser's behaviour:
- * `options`' charset label (copied), scripting and declarative policy
- * (borrowed, as the page parser's is), the sniff, the prescan
+ * every one of `options`' fields but the limits, as the page parser takes
+ * them (the charset label copied; the declarative policy and the
+ * inherited charset borrowed), the sniff, the prescan
  * and a late meta, and stops at a script; its limits are the arena's own
  * parser's, counted from zero, and its nodes are charged to the arena's
  * budget. OS64_HTML_BAD_ARGUMENT for an XML arena, a fragment's staging
@@ -611,6 +620,16 @@ uint32_t os64_html_decode_windows_1252(uint8_t byte);
  * document while one is held, or releasing what is not held (a pin let go
  * already, or one taken on another document), ends the program
  * (OS64_HTML_FATAL_EXIT): the holder is about to read freed memory.
+ * A pin keeps what its document's tree held when it was taken: replaced
+ * strings and attribute records, and removed subtrees, stay until no pin
+ * that may be reading them is left. In a lifetime group a replaced block is
+ * held by the pins of the document it was retired from, and a removed
+ * subtree by the pins of the document that owns it when it is let go; both
+ * are also held by the pins of any member a node has left for another
+ * member since that pin was taken, unless that node was alone and could
+ * not have been read: never linked, hanging off no host, no landmark,
+ * carrying nothing, a template's empty contents counting as nothing (a
+ * node made in one member and put in another).
  * `os64_html_retired_bytes` counts individually owned blocks kept by pins,
  * including unheld retired subtrees. Permanent chunks remain charged.
  *
@@ -676,11 +695,11 @@ void os64_html_holders(const os64_html_document_t *doc, const os64_html_node_t *
                        os64_html_holders_t *out);
 void os64_html_release(const os64_html_document_t *doc, const os64_html_node_t *node);
 uint64_t os64_html_version(const os64_html_document_t *doc);
-/* The version less the moves a STATE change of the focus bits alone made
- * (FOCUS, FOCUS_VISIBLE, FOCUS_WITHIN): it moves with every other change,
+/* The version less the moves a STATE change of bits in
+ * OS64_HTML_STATE_USER_ACTION alone made: it moves with every other change,
  * so a reader that never reads those bits keeps what it derived while it
  * stands still. NULL answers zero. */
-uint64_t os64_html_version_beyond_focus(const os64_html_document_t *doc);
+uint64_t os64_html_version_beyond_state(const os64_html_document_t *doc);
 /* How many times any document of this program has been made or has moved
  * its version: one compare tells a reader holding many documents that none
  * of them has a version it has not seen. */
@@ -779,14 +798,20 @@ bool os64_html_iframe_addressed(const os64_html_node_t *node);
  * owed none (the verbs that mark it,
  * os64_html_iframe_navigate_marked), after which the frame navigates and
  * its load is that navigation's. It never reads the attributes of a later
- * moment. Owed, take and born test the element's tag first and allocate
- * nothing; NULL and a node that is no HTML iframe answer false, and taking
- * them does nothing. Drop takes every debt of the document's tree, shadow
- * trees included, as a turn would, for a host whose document nobody could
- * hear; it walks nothing while the document owns no iframe. */
+ * moment. Loaded is what the turn answered, kept until the iframe is
+ * connected again: whether this connection's birth load was the iframe's,
+ * whatever its attributes became since, false until the turn. A host asks
+ * it of a frame sent somewhere before the host saw it, which has or has
+ * not had that load. Owed, take, born and loaded test the element's tag
+ * first and allocate nothing; NULL and a node that is no HTML iframe
+ * answer false, and taking them does nothing. Drop takes every debt of the
+ * document's tree, shadow trees included, as a turn would, for a host
+ * whose document nobody could hear; it walks nothing while the document
+ * owns no iframe. */
 bool os64_html_iframe_birth_owed(const os64_html_node_t *node);
 bool os64_html_iframe_birth_take(const os64_html_node_t *node);
 bool os64_html_iframe_born(const os64_html_node_t *node);
+bool os64_html_iframe_birth_loaded(const os64_html_node_t *node);
 void os64_html_iframe_births_drop(os64_html_document_t *doc);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.
@@ -972,6 +997,13 @@ typedef struct {
     const os64_html_node_t *added, *removed;
     size_t nadded, nremoved;
     const os64_html_node_t *previous_sibling, *next_sibling;
+    /* CHILDREN: the document the added nodes belonged to before this
+     * insertion adopted them into the parent's (DOM § 4.2.3, insert adopts
+     * a node of another document), and NULL when they were the parent's
+     * document's already or nothing was added. A node a parser makes for
+     * the parent is the parent's document's from the start, as HTML makes
+     * it there. */
+    const os64_html_node_t *adopted_from;
     /* ATTR: the qualified name, the namespace URI (NULL for none), the
      * local name, and the value before the change: NULL when it was
      * absent, and not NUL-terminated. */
@@ -1059,7 +1091,9 @@ int64_t os64_html_set_ce(os64_html_document_t *doc, os64_html_node_t *element, o
  * as bits: FULLSCREEN is the element the Fullscreen API put in the top
  * layer (`:fullscreen`); FOCUS, FOCUS_VISIBLE and FOCUS_WITHIN are what
  * `:focus`, `:focus-visible` and `:focus-within` match, which libdom
- * writes as its focus moves (docs/design/pending/FOCUS.md § 6).
+ * writes as its focus moves (docs/design/pending/FOCUS.md § 6); HOVER and
+ * ACTIVE are `:hover`'s and `:active`'s, which it writes as the pointer
+ * moves and presses (docs/design/pending/HOVER.md).
  * `set_state` replaces the bits, moves the version when they change, logs
  * a STATE change whose `state_moved` names the bits that moved (the
  * cascade restyles what reads them) and tells no listener. An element
@@ -1069,9 +1103,21 @@ int64_t os64_html_set_ce(os64_html_document_t *doc, os64_html_node_t *element, o
 #define OS64_HTML_STATE_FOCUS         (1u << 1)
 #define OS64_HTML_STATE_FOCUS_VISIBLE (1u << 2)
 #define OS64_HTML_STATE_FOCUS_WITHIN  (1u << 3)
-#define OS64_HTML_STATE_ALL                                                                        \
-    (OS64_HTML_STATE_FULLSCREEN | OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE |          \
-     OS64_HTML_STATE_FOCUS_WITHIN)
+#define OS64_HTML_STATE_HOVER         (1u << 4)
+#define OS64_HTML_STATE_ACTIVE        (1u << 5)
+/* What a person's input moves (Selectors 4's user action pseudo-classes).
+ * An element's style is all that is made from them, so a move of these
+ * alone (os64_html_change_user_action) can change a page only through the
+ * styles that read them. */
+#define OS64_HTML_STATE_USER_ACTION                                                                \
+    (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN |        \
+     OS64_HTML_STATE_HOVER | OS64_HTML_STATE_ACTIVE)
+#define OS64_HTML_STATE_ALL (OS64_HTML_STATE_FULLSCREEN | OS64_HTML_STATE_USER_ACTION)
+static inline bool os64_html_change_user_action(const os64_html_change_entry_t *e)
+{
+    return e->kind == OS64_HTML_CHANGE_STATE && e->state_moved != 0 &&
+           (e->state_moved & ~OS64_HTML_STATE_USER_ACTION) == 0;
+}
 int64_t os64_html_set_state(os64_html_document_t *doc, os64_html_node_t *element, uint8_t state);
 bool os64_html_custom_name(const char *name);
 

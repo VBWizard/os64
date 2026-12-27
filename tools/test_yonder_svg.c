@@ -113,7 +113,8 @@ static svg_status_t draw_fixture(Fixture *f, SvgLedger *l, yonder_svg_pixels_t *
 {
     os64_geometry_memory_t m = {l, svg_alloc_test, svg_free_test};
     return yonder_svg_render(f->doc, f->cascade, f->box, f->box->rect, clip, (uint32_t)f->env.zoom,
-                             f->env.ink ^ 0xff000000u, &m, os64_freetype_geometry_v1(), NULL, pixels);
+                             f->env.ink ^ 0xff000000u, &m, os64_freetype_geometry_v1(), NULL, NULL,
+                             pixels);
 }
 static void pixels_free(SvgLedger *l, yonder_svg_pixels_t *p)
 {
@@ -152,6 +153,8 @@ static void svg_dimension_cases(void)
         {"height='99bogus' viewBox='0 0 100 200'", 75, 150},
         {"width='-5' height='-9'", 300, 150},
         {"width='320px' viewBox='0 0 400 100'", 320, 80},
+        {"width='320px' viewBox='0 0 400. 100'", 320, 150},
+        {"width='320px' viewBox='0 0 400 1e39'", 320, 150},
         {"width='100%' height='40' viewBox='0 0 400 100'", 160, 40},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -287,7 +290,6 @@ static void svg_cases(const char *dir)
     const char *bad[] = {
         "<use href='external.svg#unknown'/>",
         "<rect width=20 height=20 style='x:calc(2px)'/>",
-        "<rect width=20 height=20 stroke=red stroke-dasharray='2 2' pathLength='100'/>",
         "<path style='transform:translateX(20px)' d='M0 0H20V20Z'/>",
         "<pattern id='gradient'/><path fill='url(#gradient)' d='M0 0H20V20Z'/>",
         "<path fill=none stroke=red stroke-dasharray='2em 2em' d='M0 0L20 20'/>"};
@@ -413,6 +415,8 @@ static void shape_cases(const char *dir)
            sizeof(cases) / sizeof(cases[0]), count);
 }
 
+#define SVG_4(x) x x x x
+#define SVG_24(x) SVG_4(x) SVG_4(x) SVG_4(x) SVG_4(x) SVG_4(x) SVG_4(x)
 static void stroke_cases(const char *dir)
 {
     /* Explicit solid paths independently specify dash boundaries and joins.
@@ -488,6 +492,35 @@ static void stroke_cases(const char *dir)
          "<path d='M18 16H32M46 16H60' stroke-linecap='round'/>", true},
         {"<path d='M16 16h0' stroke-dasharray='8 0 8 4' stroke-dashoffset='8' stroke-linecap='round'/>",
          "<path d='M16 16h0' stroke-linecap='round'/>", true},
+        // The path is 56 long and says 28, so a dash is drawn twice its size.
+        {"<path d='M4 16H60' stroke-dasharray='4 2' pathLength='28'/>",
+         "<path d='M4 16H12M16 16H24M28 16H36M40 16H48M52 16H60'/>", true},
+        {"<path d='M4 16H60' stroke-dasharray='4 2' stroke-dashoffset='2' pathLength='28'/>",
+         "<path d='M4 16H8M12 16H20M24 16H32M36 16H44M48 16H56'/>", true},
+        {"<path d='M4 16H60' stroke-dasharray='3.125% 1.5625%' stroke-dashoffset='-1.5625%' pathLength='28'/>",
+         "<path d='M8 16H16M20 16H28M32 16H40M44 16H52M56 16H60'/>", true},
+        {"<path transform='scale(2 1)' d='M2 16H30' stroke-dasharray='1' pathLength='7'/>",
+         "<path transform='scale(2 1)' d='M2 16H6M10 16H14M18 16H22M26 16H30'/>", true},
+        // Two subpaths are measured as one length, and each starts the pattern.
+        {"<path d='M4 16H28M4 40H36' stroke-dasharray='1 1' pathLength='7'/>",
+         "<path d='M4 16H12M20 16H28M4 40H12M20 40H28'/>", true},
+        {"<path d='M4 16H60' stroke-dasharray='8 4' pathLength='0'/>", "<path d='M4 16H60'/>", true},
+        {"<path d='M4 16H60' stroke-dasharray='8 4' pathLength=''/>", "<path d='M4 16H60'/>", true},
+        {"<path d='M4 16H60' stroke-dasharray='8 4' pathLength='28px'/>", "<path d='M4 16H60'/>", true},
+        {"<path d='M4 16H60' stroke-dasharray='8 4' pathLength='-28'/>",
+         "<path d='M4 16H12M16 16H24M28 16H36M40 16H48M52 16H60'/>", true},
+        // Too many dashes to draw: that stroke is missing, its shape's fill
+        // and what is beside it are not.
+        {"<path d='M8 8H56V32H8Z' fill='red' stroke-dasharray='8 4' stroke-dashoffset='500' pathLength='1e6'/>"
+         "<path d='M4 48H60'/>",
+         "<path d='M8 8H56V32H8Z' fill='red' stroke='none'/><path d='M4 48H60'/>", true},
+        // Dashes a geometry holds, past the engine's work once the svg's
+        // other paints have their share of it.
+        {"<path d='M8 8H56V32H8Z' fill='red' stroke-dasharray='1' stroke-linecap='round' pathLength='1500'/>"
+         SVG_24("<path d='M4 48H60'/>"),
+         "<path d='M8 8H56V32H8Z' fill='red' stroke='none'/>" SVG_24("<path d='M4 48H60'/>"), true},
+        {"<g pathLength='28'><path d='M4 16H60' stroke-dasharray='8 4'/></g>",
+         "<path d='M4 16H12M16 16H24M28 16H36M40 16H48M52 16H60'/>", true},
     };
     SvgLedger l = {.cap = 32u << 20};
     size_t exact = 0;
@@ -546,6 +579,21 @@ static void stroke_cases(const char *dir)
             assert(!p.pixels && !l.live);
             l.fail = 0;
         }
+    // What a script writes to pathLength is what is drawn next.
+    os64_html_node_t *n = named(f.doc->document, "dash");
+    assert(os64_html_set_attr(f.doc, n, "d", "M0 64H128", 9) == 0 &&
+           os64_html_set_attr(f.doc, n, "stroke-dasharray", "1", 1) == 0 &&
+           os64_html_set_attr(f.doc, n, "stroke-linecap", "butt", 4) == 0);
+    static const struct { const char *length; bool near, far; } drawn[] = {
+        {"2", true, false}, {"4", true, true}, {"0", true, true}, {"1", true, true}, {"2", true, false}};
+    for (size_t i = 0; i < sizeof(drawn) / sizeof(drawn[0]); ++i) {
+        assert(os64_html_set_attr(f.doc, n, "pathLength", drawn[i].length, 1) == 0);
+        layout_fixture(&f, 256, 1000, true);
+        assert(draw_fixture(&f, &l, &p, f.box->rect) == SVG_OK);
+        assert((pixel(&p, 20, 64) != 0) == drawn[i].near && (pixel(&p, 80, 64) != 0) == drawn[i].far);
+        assert((pixel(&p, 40, 64) != 0) == (i != 1));
+        pixels_free(&l, &p);
+    }
     fixture_free(&f);
     printf(
         "SVG strokes: %zu cases, %zu exact solid references, %zu allocation cuts in both modes\n",
@@ -562,6 +610,10 @@ static void stroke_cases(const char *dir)
 #include "test_yonder_svg_radial.inc"
 #include "test_yonder_svg_cache.inc"
 #include "test_yonder_svg_partial.inc"
+#include "test_yonder_svg_text.inc"
+#include "test_yonder_svg_geometry.inc"
+#include "test_yonder_svg_dash_draw.inc"
+#include "test_yonder_svg_view_draw.inc"
 
 int main(int argc, char **argv)
 {
@@ -572,6 +624,10 @@ int main(int argc, char **argv)
     assert(os64_text_create(&o, &s_text) == OS64_FONT_OK);
     kEnv.text = s_text;
     size_t base = live;
+    text_cases(argv[1]);
+    geometry_cases();
+    dash_draw_cases();
+    view_draw_cases();
     partial_element_cases();
     partial_element_contracts();
     svg_cache_adapter_contracts();

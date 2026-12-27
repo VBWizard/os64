@@ -601,6 +601,36 @@ os64_js_status_t os64_js_realm_run_bytecode(os64_js_realm_t *realm,
     os64_js_bytecode_t *bytecode,
     os64_js_outcome_t *outcome);
 
+/* A classic script's completion value when it is a string, which HTML's
+ * "navigate to a javascript: URL" makes a document of. `cap` is the
+ * caller's: the most bytes it takes. `kind` says what the run left: GIVEN,
+ * the value as UTF-8 in `text` (os64_malloc'd, NUL-terminated after
+ * `length` bytes, the caller's to free), each lone surrogate U+FFFD; NONE,
+ * no string (the value is another type, or the run threw or failed);
+ * TOO_LONG, a string of more than `cap` bytes; NO_MEMORY, a string the
+ * engine's memory or os64_malloc could not copy, which fails nothing else
+ * (the engine's refusal is taken back off its sticky flags). */
+typedef enum {
+    OS64_JS_STRING_NONE = 0,
+    OS64_JS_STRING_GIVEN,
+    OS64_JS_STRING_TOO_LONG,
+    OS64_JS_STRING_NO_MEMORY
+} os64_js_string_kind_t;
+typedef struct {
+    size_t cap;                 /* in */
+    os64_js_string_kind_t kind; /* out, and the rest */
+    char *text;
+    size_t length;
+} os64_js_string_result_t;
+/* os64_js_realm_run, keeping the completion value as `result` says. It is
+ * read when the evaluation returns, before the turn's jobs drain, so what a
+ * job does later cannot change it. A NULL `result` is BAD_ARGUMENT. */
+os64_js_status_t os64_js_realm_run_string(os64_js_realm_t *realm,
+    const void *source, size_t length,
+    const char *source_name,
+    os64_js_string_result_t *result,
+    os64_js_outcome_t *outcome);
+
 os64_js_status_t os64_js_realm_task_begin(os64_js_realm_t *realm, const char *caller_abi,
     const char *source_name, os64_js_outcome_t *outcome);
 

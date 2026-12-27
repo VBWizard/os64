@@ -128,7 +128,10 @@ cannot fail. Two rules read the stamps:
 - *Reclaim.* A block retired at version V is freed when no live pin is
   below V. A snapshot built at V or later was built after the swap and
   never saw the old bytes. With no pins at all, retiring frees at once,
-  which is what the parser's buffers do today.
+  which is what the parser's buffers do today. In a lifetime group V is
+  the group's epoch, and the pins that count are those of the document
+  whose tree held the block, plus another member's taken before a node
+  last left that member for another one (IFRAME_F2_OWNERSHIP.md § Pins).
 - *Grow in place* (with D2, when a tree can be read mid-parse). The
   parser may append to a text buffer in place only when every live pin is
   older than the buffer. Otherwise a layout built mid-parse could be

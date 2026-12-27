@@ -11,7 +11,8 @@
  * checkbox and submit control under each input;
  * a frame's controls' widgets: their order and place, Tab and Shift+Tab
  * across a frame's edge and over a frame with none, in a frame inside a
- * frame, the events at the edge, a key, Enter and reset in a frame, and
+ * frame, the events at the edge, a key, Enter at each kind of control and
+ * reset in a frame, and
  * what they cost;
  * the frame element's border opening nothing, and a stand-in at the top
  * opening its source; the states let go when a frame goes, by script
@@ -161,6 +162,7 @@ static void fi_treeless(bool modern);
 static void fi_out_place(bool modern);
 static void fi_lost(bool modern);
 static void fi_activation(bool modern);
+static void fi_user_activation(bool modern);
 static void fi_going(bool modern);
 static void fi_removed_in_task(bool modern);
 static void fi_focus_rule(bool modern);
@@ -169,6 +171,7 @@ static void fi_gesture_end(bool modern);
 static void fi_controls(bool modern);
 static void fi_widgets(bool modern);
 static void fi_widget_forms(bool modern);
+static void fi_enter(bool modern);
 static void fi_widget_cost(bool modern);
 static void fi_still(bool modern);
 static void fi_span_button(bool modern);
@@ -176,12 +179,15 @@ static void fi_scriptless(bool modern);
 static void fi_late_change(bool modern);
 static void fi_commit_going(bool modern);
 static void fi_press_in_focused(bool modern);
+static void fi_fieldset_press(bool modern);
 static void fi_script_takes(bool modern);
 static void fi_tab_admits(bool modern);
 static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
 static void fi_form_door(bool modern);
 static void fi_sandbox_forms(bool modern);
+static void fi_sandbox_no_form(bool modern);
+static void fi_reset_no_form(bool modern);
 static void fi_bars(bool modern);
 static void fi_chain(bool modern);
 static void fi_drag(bool modern);
@@ -200,6 +206,7 @@ static void fi_round(bool modern) {
     fi_out_place(modern);
     fi_lost(modern);
     fi_activation(modern);
+    fi_user_activation(modern);
     fi_going(modern);
     fi_removed_in_task(modern);
     fi_focus_rule(modern);
@@ -208,6 +215,7 @@ static void fi_round(bool modern) {
     fi_controls(modern);
     fi_widgets(modern);
     fi_widget_forms(modern);
+    fi_enter(modern);
     fi_widget_cost(modern);
     fi_still(modern);
     fi_span_button(modern);
@@ -215,12 +223,15 @@ static void fi_round(bool modern) {
     fi_late_change(modern);
     fi_commit_going(modern);
     fi_press_in_focused(modern);
+    fi_fieldset_press(modern);
     fi_script_takes(modern);
     fi_tab_admits(modern);
     fi_door_gesture(modern);
     fi_validate(modern);
     fi_form_door(modern);
     fi_sandbox_forms(modern);
+    fi_sandbox_no_form(modern);
+    fi_reset_no_form(modern);
     fi_bars(modern);
     fi_chain(modern);
     fi_drag(modern);
@@ -343,6 +354,23 @@ static void fi_hover(bool modern) {
           fi_name(name,sizeof(name),"out of a frame: the frame hears it left, the parent its element left"));
     if (!fi_log_is(a,"mouseover:t|mouseout:t")) fi_report("hover out",a);
     frames_load_drop();
+
+    if (modern) {
+        /* A frame's document is entered and left as a page's is: from and
+         * to nothing, the document too (kit frames-f3/click
+         * CLICK2_STATE.md §§ B1, B2, B12). */
+        child=FI_CHILD_HEAD "<script>for(const t of ['pointerenter','mouseenter','pointerleave','mouseleave'])"
+            "document.addEventListener(t,e=>{if(e.target===document)L(t+':doc')},true)</script>";
+        a=fi_page("","https://fixture.test/f.html",child,modern);
+        fi_move(50,20,0);
+        fi_move(150,80,0);
+        fi_move(160,85,0);
+        fi_move(500,400,0);
+        check(fi_log_is(a,"pointerenter:doc|mouseenter:doc|pointerleave:doc|mouseleave:doc"),
+              fi_name(name,sizeof(name),"a frame's document is entered from nothing and left for nothing"));
+        if (!fi_log_is(a,"pointerenter:doc|mouseenter:doc|pointerleave:doc|mouseleave:doc")) fi_report("frame document",a);
+        frames_load_drop();
+    }
 
     /* Two deep: the frame round the inner frame hears its frame element
      * entered at its own point, never at the inner frame's. */
@@ -848,6 +876,141 @@ static void fi_activation(bool modern) {
     check(gp!=NULL && yonder_scripts_activated(page_host(a)) && yonder_scripts_activated(page_host(gp)),
           fi_name(name,sizeof(name),"the hosts the press made are born with its activation, the parent's realm too"));
     frames_load_drop();
+}
+
+/* The activation notification and consumption across a page's windows,
+ * as Chrome 159 has them (kit frames-f3/click CLICK3_STATE.md, the rows
+ * each check names): the top, two same-origin frames, a cross-origin one
+ * and two sandboxed ones from one address, each with a script so each has
+ * a host from its load; then a same-origin frame with no script beside
+ * one with a script. */
+#define FI_UA_CHILD "<style>html,body{margin:0}</style><div id=t style=height:50px>t</div><script>0</script>"
+#define FI_UA_FRAME(id, extra, src, left) "<iframe id=" id extra " src=" src \
+    " style=left:" left "px;top:300px;width:100px;height:50px;border:0></iframe>"
+static const char *const kUaFrames[] = {"same", "same2", "cross", "sb1", "sb2"};
+static bool fi_out_ends(const char *tail);
+static bool s_ua_loaded;
+static void fi_ua_page(void) {
+    if (s_ua_loaded) frames_load_drop();
+    s_ua_loaded=true;
+    fake_answer(NULL,"https://fixture.test/ua.html",200,FI_HTML_TYPE,FI_UA_CHILD);
+    fake_answer(NULL,"https://other.test/ua.html",200,FI_HTML_TYPE,FI_UA_CHILD);
+    frames_load_page(FI_PARENT FI_UA_FRAME("same","","ua.html","0") FI_UA_FRAME("same2","","ua.html","120")
+                     FI_UA_FRAME("cross","","https://other.test/ua.html","240")
+                     FI_UA_FRAME("sb1"," sandbox=allow-scripts","ua.html","360")
+                     FI_UA_FRAME("sb2"," sandbox=allow-scripts","ua.html","480"),
+                     "https://fixture.test/page",true);
+    fi_settle();
+}
+/* Each window's activation, top first then kUaFrames: A transient, H
+ * sticky, `-` for neither; `??` for a frame with no host. */
+static const char *fi_ua_state(void) {
+    static char out[64];
+    size_t n=0;
+    for (int i=-1;i<5;i++) {
+        const Page *p=i<0 ? &g.page : frames_of(&g.page,kUaFrames[i]);
+        yonder_scripts_t *h=p!=NULL ? page_host(p) : NULL;
+        n+=(size_t)snprintf(out+n,sizeof(out)-n,"%s%s",i<0 ? "" : " ",
+                            h==NULL ? "??" : yonder_scripts_activation_transient(h) ?
+                            (yonder_scripts_activated(h) ? "AH" : "A-") : (yonder_scripts_activated(h) ? "-H" : "--"));
+    }
+    return out;
+}
+/* A key pressed at frame `id`'s block, as its input reaches the frame. */
+static void fi_ua_key(const char *id, const char *key) {
+    Page *p=frames_of(&g.page,id);
+    os64_dom_event_t ev={.type="keydown",.bubbles=true,.cancelable=true,.kind=OS64_DOM_EVENT_KEY,.key=key};
+    os64_js_outcome_t out;
+    bool prevented=false;
+    if (p!=NULL && p->frame_host!=NULL)
+        (void)yonder_frame_input_fire(p->frame_host,probe_id_in(p->way.doc,"t"),&ev,&prevented,&out);
+}
+static void fi_ua_check(const char *want, const char *what) {
+    char name[240];
+    const char *got=fi_ua_state();
+    check(os64_streq(got,want),fi_name(name,sizeof(name),what));
+    if (!os64_streq(got,want)) fprintf(stderr,"%s: [%s], want [%s]\n",what,got,want);
+}
+static void fi_user_activation(bool modern) {
+    char name[240];
+    if (!modern) return;
+    fi_ua_page();
+    fi_ua_check("-- -- -- -- -- --","userActivation: nobody has touched the page (U1)");
+    check(frames_js("L(navigator.userActivation.isActive+' '+navigator.userActivation.hasBeenActive+' '+"
+                    "document.getElementById('same').contentWindow.navigator.userActivation.hasBeenActive)") &&
+          fi_out_is("false false false"),
+          fi_name(name,sizeof(name),"userActivation: the top and a frame read false before any input"));
+    fi_click(50,325);
+    fi_ua_check("AH AH AH -- -- --","userActivation: a press in a same-origin frame reaches it, the top and its "
+                "same-origin sibling (U5)");
+    check(frames_js("var u=document.getElementById('same2').contentWindow.navigator.userActivation;"
+                    "L(navigator.userActivation.isActive+' '+u.isActive+' '+u.hasBeenActive)") &&
+          fi_out_ends("true true true"),
+          fi_name(name,sizeof(name),"userActivation: the windows' own objects read what their hosts hold"));
+    check(yonder_scripts_activation_consume(page_host(frames_of(&g.page,"same2")),(int64_t)yonder_now_us()),
+          fi_name(name,sizeof(name),"userActivation: a frame uses its activation up"));
+    fi_ua_check("-H -H -H -- -- --","userActivation: using it up clears every window's transient activation (U10)");
+    check(!yonder_scripts_activation_consume(g.page.scripts,(int64_t)yonder_now_us()),
+          fi_name(name,sizeof(name),"userActivation: the top has none left to use"));
+
+    fi_ua_page();
+    fi_click(290,325);
+    fi_ua_check("AH -- -- AH -- --","userActivation: a press in a cross-origin frame reaches it and the top (U6)");
+    fi_ua_page();
+    fi_click(700,100);
+    fi_ua_check("AH AH AH -- -- --","userActivation: a press in the top reaches its same-origin frames (U7)");
+    fi_ua_page();
+    fi_click(410,325);
+    fi_ua_check("AH -- -- -- AH --","userActivation: a press in a sandboxed frame reaches it and the top, not its "
+                "sandboxed sibling from the same address (U13)");
+    (void)yonder_scripts_activation_consume(g.page.scripts,(int64_t)yonder_now_us());
+    fi_click(700,100);
+    fi_ua_check("AH AH AH -- -H --","userActivation: a press in the top reaches no sandboxed frame (U13)");
+
+    /* U3: which keys. */
+    fi_ua_page();
+    const char *const nots[]={"Shift","Control","Alt","AltGraph","Meta","CapsLock","Escape"};
+    for (size_t i=0;i<sizeof nots/sizeof nots[0];i++)
+        fi_ua_key("same",nots[i]);
+    fi_ua_check("-- -- -- -- -- --","userActivation: Escape and a modifier pressed alone activate nothing (U3)");
+    fi_ua_key("same","c");
+    fi_ua_check("AH AH AH -- -- --","userActivation: a key in a frame notifies as a press does (U3, U8)");
+    fi_ua_page();
+    fi_ua_key("cross","Tab");
+    fi_ua_check("AH -- -- AH -- --","userActivation: Tab is an activating key (U3)");
+
+    /* U5 for a frame no script hears: no door dispatches its press, and its
+     * same-origin sibling and the top are notified all the same. */
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/ua.html",200,FI_HTML_TYPE,FI_UA_CHILD);
+    fake_answer(NULL,"https://fixture.test/bare.html",200,FI_HTML_TYPE,
+                "<style>html,body{margin:0}</style><div id=t style=height:50px>t</div>");
+    frames_load_page(FI_PARENT FI_UA_FRAME("same","","ua.html","0") FI_UA_FRAME("bare","","bare.html","120"),
+                     "https://fixture.test/page",true);
+    fi_settle();
+    fi_click(170,325);
+    {
+        Page *bare=frames_of(&g.page,"bare"), *same=frames_of(&g.page,"same");
+        check(bare!=NULL && bare->frame_host==NULL && same!=NULL && page_host(same)!=NULL &&
+              yonder_scripts_activation_transient(page_host(same)) && yonder_scripts_activated(page_host(same)) &&
+              yonder_scripts_activation_transient(g.page.scripts),
+              fi_name(name,sizeof(name),"userActivation: a press in a frame with no script reaches its same-origin "
+                      "sibling and the top (U5)"));
+    }
+    s_ua_loaded=true;
+
+    /* U14: a removed frame's kept object reads false. */
+    fi_ua_page();
+    fi_click(50,325);
+    check(frames_js("var f=document.getElementById('same');window.k=f.contentWindow.navigator.userActivation;f.remove()"),
+          fi_name(name,sizeof(name),"userActivation: the top keeps a frame's object and removes the frame"));
+    fi_settle();
+    (void)yonder_scripts_activation_consume(g.page.scripts,(int64_t)yonder_now_us());
+    fi_click(700,100);
+    check(frames_js("L(k.isActive+' '+k.hasBeenActive)") && fi_out_ends("false false"),
+          fi_name(name,sizeof(name),"userActivation: a removed frame's kept object reads false (U14)"));
+    frames_load_drop();
+    s_ua_loaded=false;
 }
 
 /* Whether the root's log ends with `tail`. */
@@ -1419,6 +1582,111 @@ static void fi_widgets(bool modern) {
     fi_tab(true);
     check(g1!=NULL && g.ui.focus==g1->w && fi_log_ends(gf,"w:focus|g1:focus:-"),
           fi_name(name,sizeof(name),"Shift+Tab goes back into the inner frame"));
+    frames_load_drop();
+}
+
+/* ENTER'S DOOR IN A FRAME (kit frames-f3/click T5_STATE.md § 3a): the
+ * frame's document hears what the root's does (input_enter_door), through
+ * the one door and the one implicit submission: beforeinput at a text
+ * field, the default button's keyed click, positionless in the frame,
+ * then submit; a held Enter a whole Enter each repeat; a textarea nothing;
+ * a box a submission; a button clicked before its keyup; a link no
+ * keypress; a cancelled beforeinput or click stopping what follows; a
+ * submit button the click's listener puts first changing no submitter
+ * (input_enter_mutations has the rest of that table). Under
+ * the Modern Web, whose events carry what is read here. The keypress
+ * entries are dropped from what is compared: the root's case reads them. */
+static void fi_enter_key(bool down) {
+    g.root.bounds=g.view.bounds; g.view.cls=&kViewClass; g.running=true;
+    os64_gui_event_t ev={.type=down ? OS64_GUI_EVENT_KEY_DOWN : OS64_GUI_EVENT_KEY_UP,.key={.ascii='\r',.scancode=0x1c}};
+    window_event(NULL,&ev);
+    inputs_run();
+}
+static size_t fi_enter_focus(Page *a, const char *id) {
+    page_focus_in(a,probe_id_in(page_doc(a),id),OS64_DOM_FOCUS_KEY);
+    inputs_run();
+    return strlen(frames_text_in(a,"log"));
+}
+static const char *fi_enter_said(const Page *a, size_t from) {
+    const char *all=frames_text_in(a,"log");
+    size_t n=strlen(all);
+    return from<n ? all+from+(all[from]=='|') : "";
+}
+static void fi_enter(bool modern) {
+    if (!modern) return;
+    char name[240];
+    Page *a=fi_page("","https://fixture.test/f.html",
+        "<style>html,body{margin:0}input,button,textarea{display:block;height:8px;font-size:4px;padding:0;border:0;"
+        "margin:0}</style><form action=/s><input id=t name=t><textarea id=ta name=ta></textarea>"
+        "<input id=ck type=checkbox name=ck><input id=cbi name=cbi data-cancel=beforeinput>"
+        "<input id=pl type=button value=p><button id=go>g</button></form>"
+        "<form action=/s><input id=t2 name=t2><button id=go2 data-cancel=click>g</button></form>"
+        "<form action=/s><input id=t3 name=t3><button id=go3>g</button></form>"
+        "<form action=/s><input id=t4 name=t4 data-disable=keydown><button id=go4>g</button></form>"
+        "<a id=ln href=#x>l</a><p id=log></p>"
+        "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "document.getElementById('go3').addEventListener('click',e=>{var b=document.createElement('button');"
+        "b.id='in3';e.target.form.insertBefore(b,e.target)});"
+        "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',click:'ck',submit:'sb',keyup:'ku'};"
+        "for(const t in short)document.addEventListener(t,e=>{"
+        "var s=short[t]+' '+(t==='submit'?(e.submitter?e.submitter.id:null):e.target.id);"
+        "if(t==='keydown')s+=' '+e.repeat;if(t==='beforeinput')s+=' '+e.inputType;"
+        "if(t==='click')s+=' '+e.isTrusted+' '+e.detail+' '+e.clientX+','+e.clientY+' '+(e.pageY===scrollY)+' '+"
+        "e.offsetX+' '+e.pointerId;"
+        "if(t==='submit')e.preventDefault();"
+        "if(e.target.dataset&&e.target.dataset.cancel===t){e.preventDefault();s+=' X'}"
+        "if(e.target.dataset&&e.target.dataset.disable===t)e.target.disabled=true;L(s)},true)</script>",modern);
+    check(a!=NULL && a->tree!=NULL,fi_name(name,sizeof(name),"Enter's fixture lays out"));
+    if (a==NULL || a->tree==NULL) { frames_load_drop(); return; }
+    static const struct { const char *id, *said; int downs; } rows[]={
+        {"t","kd t false|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|ku t",1},
+        {"t","kd t false|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|"
+             "kd t true|bi t insertLineBreak|ck go true 0 0,0 true 0 -1|sb go|ku t",2},
+        {"ta","kd ta false|bi ta insertLineBreak|ku ta",1},
+        {"ck","kd ck false|ck go true 0 0,0 true 0 -1|sb go|ku ck",1},
+        {"cbi","kd cbi false|bi cbi insertLineBreak X|ku cbi",1},
+        {"pl","kd pl false|ck pl true 0 0,0 true 0 -1|ku pl",1},
+        {"go","kd go false|ck go true 0 0,0 true 0 -1|sb go|ku go",1},
+        {"t2","kd t2 false|bi t2 insertLineBreak|ck go2 true 0 0,0 true 0 -1 X|ku t2",1},
+        /* The default button's click put another submit button before it:
+         * the submission is still the clicked one's (button_activate). */
+        {"t3","kd t3 false|bi t3 insertLineBreak|ck go3 true 0 0,0 true 0 -1|sb go3|ku t3",1},
+        {"ln","kd ln false|ku ln",1},
+    };
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        char what[120];
+        size_t at=fi_enter_focus(a,rows[i].id);
+        for (int k=0;k<rows[i].downs;k++) fi_enter_key(true);
+        fi_enter_key(false);
+        snprintf(what,sizeof(what),"Enter at the frame's #%s%s does what Chrome's does",rows[i].id,
+                 rows[i].downs>1 ? ", held" : "");
+        const char *got=fi_enter_said(a,at);
+        char plain[1024];
+        size_t n=0;
+        for (const char *s=got;*s;) {
+            const char *bar=strchr(s,'|');
+            size_t len=bar!=NULL ? (size_t)(bar-s) : strlen(s);
+            if (strncmp(s,"kp ",3)!=0 && n+len+2<sizeof(plain)) {
+                if (n>0) plain[n++]='|';
+                memcpy(plain+n,s,len); n+=len;
+            }
+            s+=len+(bar!=NULL);
+        }
+        plain[n]='\0';
+        check(os64_streq(plain,rows[i].said),fi_name(name,sizeof(name),what));
+        if (!os64_streq(plain,rows[i].said)) fprintf(stderr,"  got [%s]\n  want [%s]\n",got,rows[i].said);
+    }
+    check(!g.stream.active,fi_name(name,sizeof(name),"Enter in the frame sent nothing its listeners cancelled"));
+    /* A field its own keydown listener disables: the key's default finds
+     * a disabled control, which neither edits nor submits. */
+    size_t at=fi_enter_focus(a,"t4");
+    fi_enter_key(true);
+    fi_enter_key(false);
+    const char *said=fi_enter_said(a,at);
+    check(strstr(said,"kd t4")!=NULL && strstr(said,"bi t4")==NULL && strstr(said,"sb ")==NULL,
+          fi_name(name,sizeof(name),"Enter at a field its keydown disabled neither edits nor submits"));
+    if (strstr(said,"kd t4")==NULL || strstr(said,"bi t4")!=NULL || strstr(said,"sb ")!=NULL)
+        fprintf(stderr,"  got [%s]\n",said);
     frames_load_drop();
 }
 
@@ -2320,6 +2588,59 @@ static void fi_press_in_focused(bool modern) {
     frames_load_drop();
 }
 
+/* A press on a frame's button its fieldset disables, the frame's field
+ * focused: the button's widget takes no press and the field lets go of the
+ * focus, as the root's does (kit frames-f3/click CLICK2_STATE.md § B13),
+ * in a frame with a binding, which answers, and in one without, whose page
+ * model answers (its document holds no handler attribute, which would
+ * admit a binding at the press); and a press on a button in a disabled
+ * fieldset's first legend, which is no disabled control, taken by its
+ * widget. */
+static void fi_fieldset_press(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char head[]="<style>html,body{margin:0}input,button{display:block;width:100px;height:25px;margin:0;"
+        "border:0;padding:0}fieldset,legend{margin:0;padding:0;border:0}</style><input id=f>"
+        "<fieldset disabled><button id=b>b</button></fieldset>"
+        "<fieldset disabled><legend><button id=lb>l</button></legend></fieldset><p id=log></p>";
+    static const char script[]="<script>"
+        "function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "const f=document.getElementById('f');f.addEventListener('focus',()=>L('focus f'));"
+        "f.addEventListener('blur',()=>L('blur f'));"
+        "document.getElementById('b').addEventListener('click',()=>L('click'))</script>";
+    for (int scripted=1;scripted>=0;scripted--) {
+        char child[1024];
+        snprintf(child,sizeof(child),"%s%s",head,scripted ? script : "");
+        Page *a=fi_page_around("","","https://fixture.test/f.html",child,modern);
+        fi_ui_click(110,60);
+        check(a!=NULL && fi_focused(a,"f"),fi_name(name,sizeof(name),"a press focuses the frame's field"));
+        FormWidget *b=fi_widget(a,"b");
+        fi_ui_button(true,110,90);
+        check(b!=NULL && g.ui.grab!=b->w && g.ui.focus!=b->w && !fi_focused(a,"f"),
+              fi_name(name,sizeof(name),scripted ? "a press on a frame's fieldset-disabled button lets its field go"
+                                                 : "a press on a scriptless frame's fieldset-disabled button lets its field go"));
+        fi_ui_button(false,110,90);
+        fi_settle();
+        if (scripted) {
+            check(a!=NULL && fi_log_is(a,"focus f|blur f"),
+                  fi_name(name,sizeof(name),"the field hears its blur, and the button no click"));
+            if (!fi_log_is(a,"focus f|blur f")) fi_report("fieldset-disabled press in a frame",a);
+        }
+        /* A button in a disabled fieldset's first legend is no disabled
+         * control: its widget takes the press, the fieldset's attribute
+         * notwithstanding. */
+        FormWidget *lb=fi_widget(a,"lb");
+        fi_ui_button(true,110,115);
+        check(lb!=NULL && (g.ui.grab==lb->w || g.ui.focus==lb->w),
+              fi_name(name,sizeof(name),scripted ? "a frame's button in a disabled fieldset's first legend takes the press"
+                                                 : "a scriptless frame's button in a disabled fieldset's first legend "
+                                                   "takes the press"));
+        fi_ui_button(false,110,115);
+        fi_settle();
+        frames_load_drop();
+    }
+}
+
 /* A script's focus() in the parent while a frame's field holds the focus:
  * the field is let go in its own document (it hears its blur) before the
  * parent's field takes the keyboard. */
@@ -2448,12 +2769,14 @@ static void fi_door_gesture(bool modern) {
  * and no submit, and no record line; with novalidate each fires submit and
  * is recorded. The classic DOM has no constraint validation (libdom
  * validates only in the Modern Web's): there submit fires, and the model's
- * validation sends nothing and records nothing, as at the root. */
+ * validation sends nothing and records nothing, as at the root. Enter's
+ * submission here is its default button's activation, clicked by the key
+ * (button_activate), so it is recorded as that control's. */
 static void fi_validate(bool modern) {
     char name[240];
     static const char *const by[]={"Enter in its empty required field","a key on its submit control",
                                    "a click on its submit control"};
-    static const char *const line[]={"form sent by Enter in a frame's field","submit control clicked in a frame",
+    static const char *const line[]={"submit control clicked in a frame","submit control clicked in a frame",
                                      "submit control clicked in a frame"};
     for (int nv=0;nv<2;nv++)
         for (int how=0;how<3;how++) {
@@ -2532,7 +2855,8 @@ static const char *fd_form(int kind, const char *pre) {
     return o;
 }
 /* A PERSON'S SUBMISSION IN A SANDBOX WITHOUT allow-forms (yonder.c
- * form_sandbox_refuses): the submit button, Enter in the field, an image
+ * form_sandbox_refuses): the submit button, Enter in the field with and
+ * without a submit button in the form, an image
  * button and a button aimed at _blank in a sandboxed frame each submit
  * nothing, fire no submit event, never reach the blank door and say one
  * line on the record; with allow-forms each goes to the door as before
@@ -2541,12 +2865,12 @@ static const char *fd_form(int kind, const char *pre) {
  * hear). */
 static void fi_sandbox_forms(bool modern) {
     static const char *const kinds[]={"the submit button","Enter in the field","an image button",
-                                      "a button aimed at _blank"};
+                                      "a button aimed at _blank","Enter in a field with a submit button"};
     static const char *const refused_line="FAILED sandbox: a form's submission (the sandbox has no allow-forms)";
     char name[240], what[240];
     for (int scripted=0;scripted<2;scripted++)
         for (int forms=0;forms<2;forms++)
-            for (int kind=0;kind<4;kind++) {
+            for (int kind=0;kind<5;kind++) {
                 static char child[1024], html[1024];
                 snprintf(child,sizeof(child),"<style>html,body{margin:0}input{display:block;width:100px;height:25px;"
                          "margin:0;border:0}</style><p id=log style=position:absolute;left:300px;top:0></p>"
@@ -2554,7 +2878,7 @@ static void fi_sandbox_forms(bool modern) {
                          "o.textContent+='submit'})</script>"
                          "<form action=/send%s><input id=f name=q value=v>%s</form>",
                          kind==3 ? " target=_blank" : "",
-                         kind==0 || kind==3 ? "<input type=submit id=s>" : kind==2 ? "<input type=image alt=go id=s>" : "");
+                         kind==0 || kind>=3 ? "<input type=submit id=s>" : kind==2 ? "<input type=image alt=go id=s>" : "");
                 fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
                 snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-same-origin%s%s' src=f.html></iframe>",
                          scripted ? " allow-scripts allow-popups allow-popups-to-escape-sandbox" : "",
@@ -2574,7 +2898,7 @@ static void fi_sandbox_forms(bool modern) {
                 if (kind==3) s_popups=LINKS_POPUPS_OFF;
                 uint64_t in_place=s_blank_in_place;
                 fi_ui_click(110,60);
-                if (kind==1) fi_key('\r'); else fi_ui_click(110,85);
+                if (kind==1 || kind==4) fi_key('\r'); else fi_ui_click(110,85);
                 fi_settle();
                 bool heard=a!=NULL && fi_log_is(a,"submit");
                 unsigned long now_refused=frames_record_times(refused_line);
@@ -2601,6 +2925,86 @@ static void fi_sandbox_forms(bool modern) {
                 if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
                 frames_load_drop();
             }
+}
+
+/* A submit button and a field in no form have no submission for that
+ * sandbox to refuse: the button's click and Enter in the field send nothing
+ * and put no such line on the record, in a frame whose scripts run and in
+ * one whose sandbox refuses them, where the submission's door is asked. */
+static void fi_sandbox_no_form(bool modern) {
+    static const char *const child="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;"
+                                   "border:0}</style><input id=f name=q value=v><input type=submit id=s>";
+    char name[240], what[240], html[1024];
+    for (int scripted=0;scripted<2;scripted++)
+        for (int enter=0;enter<2;enter++) {
+            fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
+            snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-same-origin%s' src=f.html></iframe>",
+                     scripted ? " allow-scripts" : "");
+            probe_modern_off=!modern;
+            frames_load_page(html,"https://fixture.test/page",true);
+            probe_modern_off=false;
+            fi_settle();
+            fi_settle();
+            Page *a=frames_of(&g.page,"a");
+            fi_ui_click(110,60);
+            if (enter) fi_key('\r'); else fi_ui_click(110,85);
+            fi_settle();
+            unsigned long refused=frames_record_times("FAILED sandbox: a form's submission (the sandbox has no allow-forms)");
+            unsigned long sent=frames_record_times(enter ? "form sent by Enter in a frame's field"
+                                                         : "submit control clicked in a frame");
+            snprintf(what,sizeof(what),"%s in no form, in a sandboxed frame %s, without allow-forms: sends nothing, and "
+                     "no refused submission is on the record",enter ? "Enter in a field" : "a submit button",
+                     scripted ? "that runs scripts" : "that runs none");
+            check(a!=NULL && refused==0 && sent==0,fi_name(name,sizeof(name),what));
+            if (refused!=0 || sent!=0) fprintf(stderr,"%s: refused %lu sent %lu\n",name,refused,sent);
+            frames_load_drop();
+        }
+}
+
+/* A reset button in no form resets nothing and fires no reset event, in a
+ * frame and at the root, with scripts and without: the edit typed into the
+ * field beside it, in no form either, stays. */
+static void fi_reset_no_form(bool modern) {
+    static const char *const fields="<input id=%sf value=v><input type=reset id=%ss>";
+    static const char *const style="input{display:block;width:100px;height:25px;margin:0;border:0}";
+    static const char *const heard="<script>addEventListener('reset',()=>{document.getElementById('%s').textContent"
+                                   "+='reset'})</script>";
+    char name[240], what[240], child[1024], html[2048], own[256], root[256], said[256];
+    for (int on=0;on<2;on++) {
+        snprintf(own,sizeof(own),fields,"","");
+        snprintf(said,sizeof(said),heard,"log");
+        snprintf(child,sizeof(child),"<style>html,body{margin:0}%s</style>%s<p id=log></p>%s",style,own,said);
+        fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
+        snprintf(root,sizeof(root),fields,"r","r");
+        snprintf(said,sizeof(said),heard,"out");
+        snprintf(html,sizeof(html),FI_PARENT "<style>%s</style><div style=position:absolute;left:400px;top:20px>%s</div>"
+                 "<iframe id=a src=f.html></iframe>%s",style,root,said);
+        probe_modern_off=!modern;
+        frames_load_page(html,"https://fixture.test/page",on);
+        probe_modern_off=false;
+        fi_settle();
+        fi_settle();
+        Page *a=frames_of(&g.page,"a");
+        for (int at_root=0;at_root<2;at_root++) {
+            Page *p=at_root ? &g.page : a;
+            int32_t x=at_root ? 410 : 110, y=at_root ? 25 : 60;
+            fi_view();
+            fi_ui_click(x,y);
+            fi_key('x');
+            FormWidget *f=fi_widget(p,at_root ? "rf" : "f");
+            char typed[64]="";
+            if (f!=NULL) os64_strcopy(typed,sizeof(typed),f->text);
+            fi_ui_click(x,y+25);
+            fi_settle();
+            f=fi_widget(p,at_root ? "rf" : "f");
+            bool ok=f!=NULL && strlen(typed)==2 && os64_streq(f->text,typed) && (at_root ? fi_out_is("") : fi_log_is(a,""));
+            snprintf(what,sizeof(what),"a reset button in no form, %s, scripts %s: resets nothing and fires no reset",
+                     at_root ? "at the root" : "in a frame",on ? "on" : "off");
+            check(ok,fi_name(name,sizeof(name),what));
+            if (!ok) fprintf(stderr,"%s: typed [%s] left [%s]\n",what,typed,f!=NULL ? f->text : "(no widget)");
+        }
+        frames_load_drop();
+    }
 }
 
 static void fi_form_door(bool modern) {

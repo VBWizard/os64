@@ -106,6 +106,32 @@ static void normal(void)
     CHECK(!os64_text_run_view(retained,&rv));
     os64_text_run_release(retained); CHECK(!os64_text_destroy(text)); CHECK(!live);
 }
+/* One family and size at both hintings is two entries, each opened at its
+ * own hinting, and each found again; the builtin closing the list has no
+ * hinting to take. */
+static void hinting(void)
+{
+    os64_text_context_t *text = context(128u*1024u*1024u);
+    os64_font_family_cache_t *cache = NULL;
+    CHECK(!os64_font_family_cache_create(text,specs,&cache,NULL,NULL));
+    os64_font_family_list_t list = {NULL,0,OS64_FONT_FAMILY_SANS};
+    os64_font_role_view_t v;
+    CHECK(!os64_font_family_open(cache,&list,false,false,64,&v));
+    uint64_t normal_id = v.identity;
+    CHECK(v.fonts[0]->options.hint==OS64_FONT_HINT_NORMAL);
+    CHECK(!os64_font_family_open_hinted(cache,&list,false,false,64,OS64_FONT_HINT_NONE,&v));
+    uint64_t none_id = v.identity;
+    CHECK(none_id!=normal_id && v.fonts[0]->options.hint==OS64_FONT_HINT_NONE);
+    CHECK(v.fonts[0]->options.pixel_height==64 && v.fonts[v.font_count-1]->face==NULL);
+    CHECK(!os64_font_family_open_hinted(cache,&list,false,false,64,OS64_FONT_HINT_NONE,&v) &&
+          v.identity==none_id);
+    CHECK(!os64_font_family_open_hinted(cache,&list,false,false,64,OS64_FONT_HINT_NORMAL,&v) &&
+          v.identity==normal_id);
+    CHECK(os64_font_family_open_hinted(cache,&list,false,false,64,(os64_font_hint_t)2,&v)==
+          OS64_FONT_BAD_ARGUMENT && !v.fonts && !v.font_count);
+    os64_font_family_cache_destroy(cache);
+    CHECK(!os64_text_destroy(text)); CHECK(!live);
+}
 static void pinned_limit(void)
 {
     os64_text_context_t *text=context(128u*1024u*1024u);
@@ -240,7 +266,7 @@ int main(int argc,char **argv)
         os64_text_font_t *volatile invalid=stale[0]; (void)invalid;
         return 99;
     }
-    normal(); pinned_limit(); fallbacks(); names();
+    normal(); hinting(); pinned_limit(); fallbacks(); names();
 #ifndef FAMILY_REAL
     failures();
 #endif

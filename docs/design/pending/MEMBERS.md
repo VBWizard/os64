@@ -126,7 +126,8 @@ under yonder's own agent they are those and the 46 Chrome-keyed names.
 |---|---|
 | `onbeforecopy`, `onbeforecut`, `onbeforepaste`, `onsearch`, `onwebkitfullscreenchange`, `onwebkitfullscreenerror` (Element); `onmousewheel`, `onbeforexrselect`, `oninstallresult`, `onscrollsnapchange`, `onscrollsnapchanging` (HTMLElement) | Handler properties of the uncounted range (§ Handler types beyond the mask), exactly as an H row: a slot, a content attribute, `dispatchEvent` runs it |
 | `MouseEvent.fromElement`, `toElement` | Real, from the event's target and relatedTarget, read when asked. For `mouseout`, `mouseleave` and the pointer pair's out and leave, `fromElement` is the target and `toElement` the relatedTarget; for every other type the other way round. Before a dispatch the target is null, so one of the two is null; `initMouseEvent`'s relatedTarget counts as a dictionary's does (Chrome: `mouseover` with a relatedTarget reads `inner/null` before dispatch and `inner/box` during and after) |
-| `UIEvent.sourceCapabilities`, `UIEvent.pseudoTarget` | null, read-only, on every event (Chrome: null on UIEvent, MouseEvent, PointerEvent, FocusEvent and a created event). TRANSITION_NAMES.md's DEBTS row books `pseudoTarget` on TransitionEvent and AnimationEvent; this one is UIEvent's, installed here, and that row's text says so when both land |
+| `UIEvent.sourceCapabilities` | Real (item 8): the window's one `InputDeviceCapabilities` (`firesTouchEvents` false) on a person's mouse events, clicks, keys and focus moves; null on the pointer family, a key's click, a script's `click()`, `focus()` and `blur()`, a label's activation, and every event a page makes, which keeps its init's own value. `initUIEvent`, `initMouseEvent` and `initKeyboardEvent` reset it to null. The rows are Chrome 159's two captures (kit `frames-f3/click/ITEM8_STATE.md`) |
+| `UIEvent.pseudoTarget` | null, read-only, on every event (Chrome: null on UIEvent, MouseEvent, PointerEvent, FocusEvent and a created event). TRANSITION_NAMES.md's DEBTS row books `pseudoTarget` on TransitionEvent and AnimationEvent; this one is UIEvent's, installed here, and that row's text says so when both land |
 | `Element.scrollIntoViewIfNeeded` | Real: `scrollIntoView`'s seam (§ The numbers a mouse event carries, and scrolling) with the if-needed test, centring when it scrolls (its argument defaults to true); length 0 |
 | `HTMLElement.focusGroupStart` | A boolean reflection of `focusgroupstart` (Chrome: false, a set writes the attribute empty, `"no"` reads true) |
 | `HTMLElement.focusGroup` | A DOMTokenList over `focusgroup`, set by its value (Chrome: `{0: "toolbar", 1: "wrap"}` after a set of `"toolbar wrap"`); not in the experiment's lists |
@@ -436,8 +437,12 @@ tree, the parser, or state yonder already keeps, in one function. The 53:
 - `decode` (HTMLImageElement, SVGImageElement): resolves when the image is
   decoded, rejects EncodingError when it cannot be (both browsers do so for
   an image with no source, `calls.html`).
-- `getCoalescedEvents`, `getPredictedEvents` (an empty list, which both
-  browsers answer for a constructed event).
+- `getCoalescedEvents`, `getPredictedEvents`: the init's lists, a fresh
+  array each call, and an empty list without one, which both browsers
+  answer for a constructed event. Since item 8 a person's `pointermove` and
+  `pointerrawupdate` coalesce to one trusted copy of themselves for each
+  target they are asked under, made when a page first asks there
+  (POINTER_EVENTS.md). `getCoalescedEvents` is a secure context's only.
 - `Selection.getComposedRanges` (yonder's ranges).
 - `ShadowRoot.getAnimations` (Web Animations' walk, scoped).
 - `hasStorageAccess` and `requestStorageAccess`: yonder has no storage
@@ -490,7 +495,7 @@ Each family's reason:
 | The seven `aria...Element(s)` element reflections | Moved by R3: built for real in slice 2, for every agent (§ The aria element reflections); they are attribute reflection, which needs no accessibility tree |
 | `evaluate`, `createExpression`, `createNSResolver` | XPath. Nothing in the specification fails: a page calls `evaluate` and uses its result. An XPath engine is its own arc |
 | `caretPositionFromPoint`, `caretRangeFromPoint` | Hit testing to a text position, which yonder's layout does not answer |
-| `getBBox`, `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, the nine SVGTextContentElement methods, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SVG text metrics, SMIL and the SVG value types (SVGMatrix, SVGPoint and the rest are name-only interfaces in yonder). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
+| `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories but `createSVGRect`, `createSVGPoint`, `createSVGMatrix`, `createSVGTransform` and `createSVGTransformFromMatrix`, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | Boxes of what is drawn, SMIL and the SVG value types (SVGLength and the rest are name-only interfaces in yonder; SVGRect, SVGPoint, SVGMatrix, SVGTransform and SVGAnimatedNumber have their members). Each returns numbers a page draws with; there is no failure to give |
 | `attachInternals` | Form-associated custom elements: ElementInternals does not exist |
 | `computedStyleMap` | CSS Typed OM |
 | `setHTML` (Element, ShadowRoot), and the safe partial updates off the sampled set | The safe form needs a sanitizer (R6, question 4); Element's throw NotSupportedError under a Chrome agent (§ The sampled set) |
@@ -1219,7 +1224,7 @@ This ends difference 5's first half for the handlers.
 counts in `hplace-chrome159.txt`, yonder's in `hplace-yonder-members.txt`,
 all in the kit's `members/` folder):
 
-| Holder | Chrome 159 `on…` | yonder today |
+| Holder | Chrome 159 `on…` | yonder on 2026-12-21 |
 |---|---:|---:|
 | Element.prototype | 8 (`onbeforecopy`, `onbeforecut`, `onbeforepaste`, `onfullscreenchange`, `onfullscreenerror`, `onsearch`, `onwebkitfullscreenchange`, `onwebkitfullscreenerror`) | 68 |
 | HTMLElement.prototype | 103 | 0 |
@@ -1494,9 +1499,11 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
 #### As built: the rest of the slice
 
 - **The uncounted range** is § Handler types beyond the mask as written:
-  event.c's `kUncounted` names 50 types past `D_EVENT_COUNT` (the 31
-  standard names, Pointer Lock's two, the body's nine, window's four, the
-  media elements' four), each with two flags, whether an `on<type>`
+  event.c's `kUncounted` names 49 types past `D_EVENT_COUNT` (the 31
+  standard names but `pointerrawupdate`, which the pointer raises and so
+  is a counted kind, `D_EVENT_POINTERRAWUPDATE`, since CLICK-2; Pointer
+  Lock's two, the body's nine, window's four, the media elements' four),
+  each with two flags, whether an `on<type>`
   content attribute is a handler for it and whether it is a
   WindowEventHandlers name and no GlobalEventHandlers one (window's and a
   body's, below). A record's kind is `type_kind`'s, found once a dispatch
@@ -1515,8 +1522,9 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
   Chrome lists them, and reflect window's as HTML says
   (`document.body.onload = f` sets window's), beside the WindowEventHandlers
   run and the gamepad pair. That ends the body's part of difference 5.
-  yonder has no HTMLFrameSetElement interface, so a frameset's names are
-  not built; its content attributes reflect window's, as a body's do.
+  `HTMLFrameSetElement.prototype` has the body's names (Modern Web M2a-2a,
+  `frames.c` § THE FRAMESET ROW), each its own accessor and branded to a
+  frameset, reflecting window's as a body's do.
 - **A window-only name's content attribute is a handler on a body-like
   element alone** (`window_handler`, `attribute_holder`), counted or not:
   `<div onpageshow>` or `<div onpopstate>` is an ordinary attribute, as a
@@ -1650,12 +1658,13 @@ what follows is what the code does.
   the page's verbs act on a host the parser still holds open: removed or
   moved, the parse goes on into it where it is; adopted into a document of
   the page's own arena, the same. Adopted into another frame's document,
-  the later links are left out (DEBTS.md, a parser does not build into
-  another frame's arena); adopted there before its template's start tag,
-  the host is no declarative host, as `attachShadow`'s rule for another
-  arena's host has it, so the template is an ordinary one and is left out
-  too. The page's first script may be the root's: the script binding made
-  then associates the page's inert template document, which takes ordinary
+  the same too: each later link is that document's insert (libhtml tree.c,
+  attach). Adopted there before its template's start tag, the host is no
+  declarative host, as `attachShadow`'s rule for another arena's host has
+  it, so the template is an ordinary one, linked under the host there
+  (DEBTS.md books the root other browsers make). The page's first script
+  may be the root's: the script binding made then associates the page's
+  inert template document, which takes ordinary
   templates' contents and leaves the open root, and what is parsed into
   it, in the page's document. `attachShadow` on the open host hands back the
   root emptied, and the parse goes on into it. `document.write` inside

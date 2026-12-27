@@ -392,6 +392,55 @@ static os64_font_status_t outline_probe(void *opaque,const os64_geometry_command
     else {CHECK(p->open);if(cmd->verb==OS64_GEOMETRY_CLOSE)p->open=false;}
     return OS64_FONT_OK;
 }
+#endif
+typedef struct {os64_geometry_command_t cmd[4096];size_t count;} OutlineRecord;
+static os64_font_status_t outline_record(void *opaque,const os64_geometry_command_t *cmd)
+{
+    OutlineRecord *r=opaque;
+    if(r->count==sizeof(r->cmd)/sizeof(r->cmd[0]))return OS64_FONT_NO_MEMORY;
+    r->cmd[r->count++]=*cmd;return OS64_FONT_OK;
+}
+/* Each glyph's own contours, moved to the glyph's place, are the run's
+ * contours command for command, and the glyphs' bounds so moved unite to
+ * the run's. */
+static void glyph_outlines_match_run(const os64_text_run_t *run)
+{
+    static OutlineRecord whole,one;
+    whole.count=0;os64_geometry_bounds_t run_bounds,united={.empty=true};
+    CHECK(os64_text_run_outline(run,4096,outline_record,&whole,&run_bounds)==OS64_FONT_OK);
+    size_t at=0;
+    for(size_t i=0;i<run->view.glyph_count;++i) {
+        one.count=0;os64_geometry_bounds_t b;
+        CHECK(os64_text_glyph_outline(run,i,4096,outline_record,&one,&b)==OS64_FONT_OK);
+        double dx=run->view.glyphs[i].x/64.0,dy=run->view.glyphs[i].y/64.0;
+        for(size_t k=0;k<one.count;++k,++at) {
+            CHECK(at<whole.count&&whole.cmd[at].verb==one.cmd[k].verb);
+            unsigned n=one.cmd[k].verb==OS64_GEOMETRY_CLOSE?0:one.cmd[k].verb==OS64_GEOMETRY_CUBIC?3:one.cmd[k].verb==OS64_GEOMETRY_QUADRATIC?2:1;
+            for(unsigned p=0;p<n;++p)CHECK(whole.cmd[at].p[p].x==one.cmd[k].p[p].x+dx&&whole.cmd[at].p[p].y==one.cmd[k].p[p].y+dy);
+        }
+        if(!b.empty) {
+            b.x_min+=dx;b.x_max+=dx;b.y_min+=dy;b.y_max+=dy;
+            if(united.empty)united=b;
+            else {
+                if(b.x_min<united.x_min)united.x_min=b.x_min;
+                if(b.y_min<united.y_min)united.y_min=b.y_min;
+                if(b.x_max>united.x_max)united.x_max=b.x_max;
+                if(b.y_max>united.y_max)united.y_max=b.y_max;
+            }
+        }
+        if(one.count) {
+            CHECK(os64_text_glyph_outline(run,i,one.count-1,NULL,NULL,&b)==OS64_FONT_LIMIT&&b.empty);
+            CHECK(os64_text_glyph_outline(run,i,one.count,NULL,NULL,&b)==OS64_FONT_OK);
+        }
+    }
+    CHECK(at==whole.count&&united.empty==run_bounds.empty);
+    CHECK(united.x_min==run_bounds.x_min&&united.y_min==run_bounds.y_min&&united.x_max==run_bounds.x_max&&united.y_max==run_bounds.y_max);
+    os64_geometry_bounds_t b={.empty=false};
+    CHECK(os64_text_glyph_outline(run,run->view.glyph_count,4096,NULL,NULL,&b)==OS64_FONT_BAD_ARGUMENT&&b.empty);
+    CHECK(os64_text_glyph_outline(NULL,0,4096,NULL,NULL,&b)==OS64_FONT_BAD_ARGUMENT&&b.empty);
+    CHECK(os64_text_glyph_outline(run,0,4096,NULL,NULL,NULL)==OS64_FONT_BAD_ARGUMENT);
+}
+#ifdef TEXT_REAL
 static void real_fonts(const char *dir)
 {
     current="real FreeType integration";
@@ -435,6 +484,9 @@ static void real_fonts(const char *dir)
             CHECK(os64_text_run_outline(a,4096,outline_probe,&probe,&measured)==OS64_FONT_NO_MEMORY&&measured.empty);
         }
         CHECK(os64_text_run_outline(a,commands,NULL,NULL,&measured)==OS64_FONT_OK);
+        glyph_outlines_match_run(a);
+        probe=(OutlineProbe){.stop=1};
+        CHECK(os64_text_glyph_outline(a,1,4096,outline_probe,&probe,&measured)==OS64_FONT_NO_MEMORY&&measured.empty);
 
         CHECK(os64_text_draw(a,&ps,(os64_gui_rect_t){0,0,128,64},4,40,0xffffff)==OS64_FONT_OK);
         os64_text_run_release(a);CHECK(os64_text_destroy(c)==OS64_FONT_OK && live==0);
@@ -560,9 +612,11 @@ static void outline_compatibility(void)
     os64_geometry_bounds_t bounds;
     CHECK(os64_text_run_outline(run,4096,NULL,NULL,&bounds)==OS64_FONT_OK&&!bounds.empty&&bounds.x_max>8);
     CHECK(os64_text_run_outline(run,1,NULL,NULL,&bounds)==OS64_FONT_LIMIT&&bounds.empty);
+    glyph_outlines_match_run(run);
     os64_text_run_release(run);os64_text_font_release(font);
     font=open_font(c,'P');run=layout(c,font,(const uint8_t *)"A",1,0,0);
     CHECK(os64_text_run_outline(run,4096,NULL,NULL,&bounds)==OS64_FONT_UNSUPPORTED&&bounds.empty);
+    CHECK(os64_text_glyph_outline(run,0,4096,NULL,NULL,&bounds)==OS64_FONT_UNSUPPORTED&&bounds.empty);
     os64_text_run_release(run);os64_text_font_release(font);
     CHECK(os64_text_destroy(c)==OS64_FONT_OK&&live==0);
     size_t short_size=prefix-1;memcpy((char *)old+offsetof(os64_font_backend_t,struct_size),&short_size,sizeof(short_size));CHECK(os64_text_create(&options,&c)==OS64_FONT_BAD_ARGUMENT);free(old);

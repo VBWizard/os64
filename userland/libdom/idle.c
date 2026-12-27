@@ -275,7 +275,7 @@ static JSValue idle_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     int init = d_dictionary(ctx, argc, argv, 1);
     if (init < 0) goto fail;
     if (init > 0) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], "timeout");
+        JSValue value = d_dictionary_get(ctx, argv[1], "timeout");
         int converted = JS_IsException(value) ? -1 : JS_IsUndefined(value) ? 0 : JS_ToUint32(ctx, &timeout, value);
         JS_FreeValue(ctx, value);
         if (converted < 0) goto fail;

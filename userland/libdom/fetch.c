@@ -1558,7 +1558,7 @@ static void init_free(JSContext *ctx, Init *init)
 
 static int init_member(JSContext *ctx, JSValueConst init, const char *name, JSValue *out)
 {
-    *out = JS_GetPropertyStr(ctx, init, name);
+    *out = d_dictionary_get(ctx, init, name);
     if (JS_IsException(*out)) return -1;
     return JS_IsUndefined(*out) ? 0 : 1;
 }

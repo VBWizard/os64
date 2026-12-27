@@ -754,6 +754,37 @@ static void encoding_exports(void)
               "document charset %s", doc->charset ? doc->charset : "(none)");
     }
     os64_html_document_free(doc);
+
+    /* An inherited encoding (a same-origin container's) is taken where
+     * nothing else names one, after a <meta> and before the default, and
+     * UTF-16 or an unknown label is passed over. */
+    static const struct {
+        const char *markup, *inherited, *want;
+        size_t text;
+    } inherit[] = {
+        {"<p>\xc3\xa9", "utf-8", "utf-8", 2},
+        {"<p>\xc3\xa9", "windows-1252", "windows-1252", 4},
+        {"<meta charset=windows-1252><p>\xc3\xa9", "utf-8", "windows-1252", 4},
+        {"\xef\xbb\xbf<p>\xc3\xa9", "windows-1252", "utf-8", 2},
+        {"<p>\xc3\xa9", "utf-16le", "windows-1252", 4},
+        {"<p>\xc3\xa9", "no-such-label", "windows-1252", 4},
+        {"<p>\xc3\xa9", NULL, "windows-1252", 4},
+    };
+    for (size_t i = 0; i < H_ARRAY(inherit); i++) {
+        os64_html_options_t io = os64_html_options_default();
+        io.inherited_charset = inherit[i].inherited;
+        allocations = 0;
+        fail_at = 0;
+        os64_html_document_t *d = parse_raw((const unsigned char *)inherit[i].markup, strlen(inherit[i].markup), 0, &io);
+        char got[16];
+        size_t got_len = 0;
+        if (d && !d->refusal)
+            collect_text(d->document, got, sizeof(got), &got_len);
+        check(d && !d->refusal && d->charset && strcmp(d->charset, inherit[i].want) == 0 && got_len == inherit[i].text,
+              "inherited %s over %s: charset %s, %zu text bytes", inherit[i].inherited ? inherit[i].inherited : "(none)",
+              inherit[i].markup, d && d->charset ? d->charset : "(none)", got_len);
+        os64_html_document_free(d);
+    }
 }
 /* These small ownership fixtures include template fragments in their walk. */
 static HNode *node_with_id(HNode *n, const char *id)

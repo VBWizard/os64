@@ -328,7 +328,11 @@ def main():
             obj = work / (str(index) + ".o")
             built, excerpt = compile_source(ROOT / source, obj, source, work / "compile.log")
             if not built:
-                print("compile failed: " + source + "\n" + excerpt, file=sys.stderr)
+                # Every mutant needs this object, so none can have a verdict:
+                # the last lines of the compiler's log excerpt say why, and the status
+                # is not 1.
+                tail = "\n".join(excerpt.splitlines()[-20:])
+                print("BASE BUILD FAILED, no mutant run: " + source + "\n" + tail, file=sys.stderr, flush=True)
                 return 2
             objects[source] = obj
 

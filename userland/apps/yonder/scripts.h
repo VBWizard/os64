@@ -4,6 +4,7 @@
 #include <dom/media.h>
 #include <dom/fullscreen.h>
 #include <dom/pointer.h>
+#include <os64/js_engine.h>
 
 // A page's SCRIPT HOST (DOM_D7.md § The script host of a page): its runtime
 // and binding, made at the page's first need of script (with `frames` on,
@@ -67,31 +68,50 @@ bool yonder_scripts_media_session(yonder_scripts_t *scripts, os64_dom_media_sess
 os64_js_status_t yonder_scripts_media_session_action(yonder_scripts_t *scripts,
                                                      os64_dom_media_session_action_t action,
                                                      os64_js_outcome_t *out);
-// Whether the person has interacted with the page (HTML's sticky
-// activation: a key, a press or a click that reached it), which a media
-// element needs before it may make sound (AUDIO_YONDER.md § Autoplay).
+// Whether the person has interacted with this document's window (HTML's
+// sticky activation: a key, a press or a click that reached it, or a
+// window whose notification reaches it), which a media element needs
+// before it may make sound (AUDIO_YONDER.md § Autoplay) and
+// navigator.userActivation's hasBeenActive answers.
 bool yonder_scripts_activated(const yonder_scripts_t *scripts);
-// The page counts as interacted with from now on, as if the person's
-// activating input had reached it now: for a page the person's input
-// reached by way of something else, as a press in a frame reaches the
-// frame's ancestors (HTML's activation notification), or a sound's own
-// page, which the person navigated to (AUDIO_YONDER.md § The media
-// document).
+// This document's window counts as interacted with from now on, and no
+// other window: for a window the person's input reached by way of
+// something else, as a press in a frame reaches the frame's ancestors.
 void yonder_scripts_activate(yonder_scripts_t *scripts);
-// The page counts as interacted with since `at_us` (yonder_now_us's clock),
-// as if the person's activating input had reached it then: for a host made
+// The activation notification for input that reached this document's
+// window now, as Chrome 159 spreads it: the window, every window above it,
+// and every live window of the page whose origin is the same as its own
+// (an opaque origin matches only itself) count as interacted with from now
+// on. HTML's own notification reaches the same-origin windows below the
+// document alone, not its siblings or theirs. For the person's
+// input that reaches the page by way of yonder rather than an event: a
+// media key the page acts on, or a sound's own page, which the person
+// navigated to (AUDIO_YONDER.md § The media document).
+void yonder_scripts_activation_notify(yonder_scripts_t *scripts);
+// The same-origin half of the notification, for input that reached a
+// window with no host of its own (a frame whose document has no script to
+// hear it): `top`, the page's root host, and every live frame host of the
+// page whose origin is `origin` count as interacted with from now on.
+// The windows above the one the input reached are the caller's to mark.
+void yonder_scripts_activation_notify_origin(yonder_scripts_t *top, const way_origin_t *origin);
+// This document's window counts as interacted with since `at_us`
+// (yonder_now_us's clock), as if the person's activating input had
+// reached it then, and no other window: for a host made
 // after that input reached its page, a frame's member made by the press
 // that touched its frame, or later.
 void yonder_scripts_activate_since(yonder_scripts_t *scripts, int64_t at_us);
 // HTML's transient activation, which the Fullscreen API needs: true once
-// when the person's last activating input reached the page within
-// YONDER_ACTIVATION_US of `now_us`, which it then uses up (the next ask
-// needs another input). The sticky activation above is untouched.
+// when the person's last activating input reached this document's window,
+// itself or by notification, within YONDER_ACTIVATION_US of `now_us`,
+// which it then uses up in every window
+// of the page (HTML's consume user activation: the next ask, from any of
+// them, needs another input). The sticky activation above is untouched.
 #define YONDER_ACTIVATION_US 5000000
 bool yonder_scripts_activation_consume(yonder_scripts_t *scripts, int64_t now_us);
 // The same question asked without using the activation up, as HTML's
-// navigation asks it: true when the person's last activating input reached
-// the page within YONDER_ACTIVATION_US. The clock is read only when an
+// navigation and navigator.userActivation's isActive ask it: true when the
+// person's last activating input reached this document's window, itself or
+// by notification, within YONDER_ACTIVATION_US. The clock is read only when an
 // input has reached it since the last use.
 bool yonder_scripts_activation_transient(const yonder_scripts_t *scripts);
 // The person answered No to a window this top document asked for
@@ -392,6 +412,16 @@ typedef struct {
     // (os64_dom_window_focus), so it lights no :focus and sends no focus
     // events until the word comes. NULL: born holding it.
     bool (*window_word)(void *opaque);
+    // A frame's javascript: address (yonder_scripts_address_string) ran,
+    // or was skipped in its turn: `host` is the document's host that ran
+    // it, `token` the one its queueing gave, `result` what the run left
+    // (os64_js_string_result_t; NONE for a run that threw, failed, or never
+    // began). Called with `opaque` once the task is over, script off the
+    // stack; it may only store: a GIVEN text it keeps is taken by setting
+    // `result->text` to NULL, and whatever is left there is freed after.
+    // NULL hears nothing.
+    void (*address_string)(void *opaque, const yonder_scripts_t *host, uint32_t token,
+                           os64_js_string_result_t *result);
 } yonder_scripts_options_t;
 
 // Where every realm's console writes (os64_js_install_output's handle),
@@ -460,14 +490,16 @@ typedef struct {
     const char *referrer;   // document.referrer, copied, as the host judged it; NULL for none
     // HTML's fallback base URL when the document takes its creator's (an
     // about:blank document of its parent's origin, or the base a script
-    // that asked for an about:blank had at its ask), copied: what its
+    // that asked for an about:blank had at its ask), or the replaced
+    // document's when a javascript: address made it, copied: what its
     // scripts and its binding resolve relative references against before
     // its own `<base href>`, as the host read it now. NULL: its address.
     const char *base;
     // Its cookies are of the address its holder's are of, though it is
     // bound with an origin of its own rather than inheriting its holder's:
     // an about:blank a script asked for, of the asker's origin, which may
-    // be the holder's (the holder's own ask) or another. The host's cookie
+    // be the holder's (the holder's own ask) or another, or the document a
+    // javascript: address made of a srcdoc one. The host's cookie
     // door gives such a document none while its origin is not that
     // address's.
     bool cookies_of_holder;
@@ -674,9 +706,11 @@ void yonder_frame_free(yonder_frame_t *frame);
 // origin (the initiator), document base URL (`base`) and encryption as
 // they were at the ask, which an about:blank it asks for is made of, and
 // when the ask was made on yonder's clock (`asked_us`, where its
-// navigation's time origin is). It names no window of the source's: a
-// request outlives its source (frames.h § NAVIGATION), which may have been
-// removed, replaced or navigated since.
+// navigation's time origin is), and the blob: entry libdom took at the ask
+// for a blob: address (`blob`, frames.h's request.blob), a hold of this
+// copy's own that its taker releases (NULL for none). It names no window
+// of the source's: a request outlives its source (frames.h § NAVIGATION),
+// which may have been removed, replaced or navigated since.
 typedef struct {
     os64_dom_frame_nav_action_t action;
     bool replace, activated, encrypted;
@@ -685,6 +719,7 @@ typedef struct {
     char base[OS64_DOM_URL_MAX];
     way_origin_t origin;
     uint64_t asked_us;
+    os64_dom_blob_t *blob;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
 // last cleared, which the frames' turn does before it takes them: a field
@@ -822,6 +857,25 @@ void yonder_scripts_preload(yonder_scripts_t *scripts);
 // with nothing queued when the document's sandbox refuses scripts
 // (WAY_SANDBOX_SCRIPTS), which a FAILED "sandbox" line says.
 bool yonder_scripts_address(yonder_scripts_t *scripts, const char *url, const char *fragment);
+// A FRAME navigated to a `javascript:` address (HTML's "navigate to a
+// javascript: URL"): `url` whole, its fragment in it, decoded and queued
+// as a link's code is, in this host's document, its completion value
+// handed to options.address_string once it has run. QUEUED with
+// `*token` (from 1); REFUSED, nothing queued, when the document's sandbox
+// refuses scripts (a FAILED "sandbox" line says so); FAILED, nothing
+// queued, when the host is retired, the code is longer than a script may
+// be, the page has run out of scripts, or memory ran out.
+typedef enum { YONDER_ADDRESS_QUEUED, YONDER_ADDRESS_REFUSED, YONDER_ADDRESS_FAILED } yonder_address_queue_t;
+yonder_address_queue_t yonder_scripts_address_string(yonder_scripts_t *scripts, const char *url, uint32_t *token);
+// Whether the address queued as `token` waits to run: false once it has
+// run, been cancelled, or gone with a retired host.
+bool yonder_scripts_address_waiting(const yonder_scripts_t *scripts, uint32_t token);
+// Whether the address queued as `token` is the task running now: asked by
+// what its own code calls.
+bool yonder_scripts_address_running(const yonder_scripts_t *scripts, uint32_t token);
+// The address queued as `token` never runs, if it waits: a navigation of
+// its frame began first. It hears nothing (options.address_string).
+void yonder_scripts_address_cancel(yonder_scripts_t *scripts, uint32_t token);
 // A fetch came back: `source` is UTF-8 and borrowed, NULL when it failed;
 // `final_url` the response's address after its redirects (NULL or empty:
 // the address asked for), which the script is named and muted by from
@@ -840,6 +894,14 @@ os64_js_status_t yonder_scripts_pointer(yonder_scripts_t *, const os64_dom_point
                                         os64_dom_pointer_default_t, void *, bool *ran, os64_js_outcome_t *);
 void yonder_scripts_pointer_cancel(yonder_scripts_t *);
 bool yonder_scripts_pointer_active(const yonder_scripts_t *);
+// The press in the document inside `frame`, an <iframe> of the page's, as
+// `:active` in the page (os64_dom_pointer_frame_press): `down` false ends
+// it, whatever `frame` is. No task, since no script runs.
+void yonder_scripts_frame_press(yonder_scripts_t *, const os64_html_node_t *frame, bool down);
+// libdom's answer to whether a press at `node` is a disabled form control's
+// or inside one (os64_dom_pointer_press_disabled), in *disabled; false when
+// the page has no live binding to ask.
+bool yonder_scripts_press_disabled(const yonder_scripts_t *, const os64_html_node_t *node, bool *disabled);
 
 os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *scripts, const os64_html_node_t *node,
                                          const os64_dom_event_t *event, bool *prevented,
@@ -1025,7 +1087,8 @@ bool yonder_scripts_head(yonder_scripts_t *scripts, uint32_t token, const os64_d
 bool yonder_scripts_piece(yonder_scripts_t *scripts, uint32_t token, const uint8_t *bytes, size_t length,
                           os64_js_outcome_t *outcome);
 bool yonder_scripts_end(yonder_scripts_t *scripts, uint32_t token, bool ok, os64_js_outcome_t *outcome);
-// The navigation the last task asked for; nodes arrive held.
+// The navigation the last task asked for; what it holds is the taker's to
+// give back (os64_dom_navigation_t).
 bool yonder_scripts_take_navigation(yonder_scripts_t *scripts, os64_dom_navigation_t *ask);
 // The page's blob URL store (BLOB_URLS.md): what its doors take a blob:
 // address's entry from; NULL for none (no scripts host, or no memory).

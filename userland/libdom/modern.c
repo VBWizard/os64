@@ -71,6 +71,8 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"HTMLIFrameElement", NULL}, d_frames_install, NULL},
     /* HTML § 4.8's object and embed, after the interfaces row likewise. */
     {(const char *const[]){"HTMLObjectElement", "HTMLEmbedElement", NULL}, d_embedded_install, NULL},
+    /* HTML § 16.3's frame and frameset, after the interfaces row likewise. */
+    {(const char *const[]){"HTMLFrameElement", "HTMLFrameSetElement", NULL}, d_frameset_install, NULL},
     /* AUDIO_YONDER.md: the media element, after the interfaces row, whose
      * HTMLElement its interface inherits; the media events' handlers on
      * window with it; HTMLVideoElement, which plays sound and no picture
@@ -107,6 +109,9 @@ static const DModernRow kModern[] = {
     /* AUDIO_YONDER.md § Y.6: navigator.mediaSession, after the row above,
      * whose Navigator.prototype it joins. */
     {(const char *const[]){"MediaSession", "MediaMetadata", NULL}, d_media_session_install, NULL},
+    /* HTML § 6.4.3: UserActivation, after the window objects' row too; a
+     * worker has the interface and no navigator member. */
+    {(const char *const[]){"UserActivation", NULL}, d_user_activation_install, kSame},
     /* VIDEO.md § 9: the Fullscreen API, members of Element's and Document's
      * prototypes and none of window's, so the row lists no name (as P1-Da's
      * document row). */
@@ -140,6 +145,10 @@ static const DModernRow kModern[] = {
     /* After the blob row, whose Blobs it reads; its events are the XHR
      * row's ProgressEvents. */
     {(const char *const[]){"FileReader", NULL}, d_file_reader_install, kSame},
+    /* After the blob row, whose FileList a DataTransfer's files is; a
+     * window's alone, as Chrome's workers have none. */
+    {(const char *const[]){"DataTransfer", "DataTransferItemList", "DataTransferItem", NULL}, d_data_transfer_install,
+     NULL},
     {(const char *const[]){"opener", "closed", "clientInformation", "isSecureContext", "frameElement", "origin",
                            "crossOriginIsolated", "originAgentCluster", "close", "moveTo", "moveBy", "resizeTo",
                            "resizeBy", "captureEvents", "releaseEvents", "queueMicrotask", "open", "ononline",
@@ -155,7 +164,7 @@ static const DModernRow kModern[] = {
      d_bars_install, NULL},
     {(const char *const[]){"external", "External", NULL}, d_external_install, NULL},
     /* After the encoding row, whose DataView it tells a view by. The two
-     * interfaces are [SecureContext], installed on a secure page only. */
+     * interfaces are [SecureContext], installed in a secure context only. */
     {(const char *const[]){"crypto", "Crypto", "SubtleCrypto", "CryptoKey", NULL}, d_crypto_install, kSame},
     {(const char *const[]){"DOMPointReadOnly", "DOMPoint", NULL}, d_point_install, kSame},
     /* DOMRectList is an element's getClientRects, a window's. */
@@ -295,13 +304,14 @@ static const DModernRow kModern[] = {
     /* Import maps: HTMLScriptElement.supports, a member of the interfaces
      * row's HTMLScriptElement and none of window's (as P1-Da's row). */
     {(const char *const[]){NULL}, d_import_map_install, NULL},
-    /* 0f's P8: the UI event interfaces, which inherit Event. */
+    /* 0f's P8: the UI event interfaces, which inherit Event, and the
+     * InputDeviceCapabilities their sourceCapabilities carry. */
     {(const char *const[]){"UIEvent", "MouseEvent", "KeyboardEvent", "FocusEvent", "InputEvent", "CompositionEvent",
-                           "SubmitEvent", "PointerEvent", "WheelEvent", NULL},
+                           "SubmitEvent", "PointerEvent", "WheelEvent", "InputDeviceCapabilities", NULL},
      d_ui_events_install, NULL},
     {(const char *const[]){"onpointerdown", "onpointerup", "onpointermove", "onpointerover", "onpointerout",
         "onpointerenter", "onpointerleave", "onpointercancel", "ongotpointercapture", "onlostpointercapture",
-        "onmouseenter", "onmouseleave", "onauxclick", NULL}, d_pointer_install, NULL},
+        "onmouseenter", "onmouseleave", "onauxclick", "onpointerrawupdate", NULL}, d_pointer_install, NULL},
     /* MEMBERS.md's slice 3: window's handlers for the uncounted types
      * (event.c's kUncounted), whose events no feature of yonder's raises
      * but a script's, or whose feature has no row. event.c installs them,
@@ -310,7 +320,7 @@ static const DModernRow kModern[] = {
         "oncontentvisibilityautostatechange", "oncontextlost", "oncontextmenu", "oncontextrestored", "oncuechange",
         "ondblclick", "ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop",
         "onformdata", "onscrollend", "onsecuritypolicyviolation", "onselectstart", "onselectionchange",
-        "ontoggle", "onwheel", "onpointerrawupdate", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
+        "ontoggle", "onwheel", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
         "onpageshow", "onunload", "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
         "onpageswap", "ondevicemotion", "ondeviceorientation", NULL}, NULL, NULL},
     /* The members other browsers have (members.c, MEMBERS.md): members of
@@ -332,6 +342,13 @@ static const DModernRow kModern[] = {
      * EventTarget.prototype is made to inherit EventTarget. */
     {(const char *const[]){"EventTarget", "Window", NULL}, d_targets_install,
      (const char *const[]){"EventTarget", NULL}},
+    /* The families (families.c), after the targets row, which reads every
+     * global's value and so would make each family; a family's parents
+     * come from its own table. */
+    {(const char *const[]){"WebGLObject", "WebGLBuffer", "WebGLFramebuffer", "WebGLProgram", "WebGLQuery",
+                           "WebGLRenderbuffer", "WebGLSampler", "WebGLShader", "WebGLSync", "WebGLTexture",
+                           "WebGLTransformFeedback", "WebGLVertexArrayObject", "WebGLContextEvent", NULL},
+     d_families_install, kSame},
     /* MutationObserver and MutationRecord (CUSTOM_ELEMENTS.md, the third
      * cut), fed by the document's listener the custom elements row installs. */
     {(const char *const[]){"MutationObserver", "MutationRecord", NULL}, d_observers_install, NULL},
@@ -346,9 +363,9 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     if (!dom->options.modern) return 0;
     bool worker = d_is_worker(dom);
-    /* A row that leaves an exception pending failed, whatever it answered:
-     * the engine's function constructors define `length` and `name`
-     * without saying when that ran out of memory. */
+    /* A row that leaves an exception pending failed, whatever it answered
+     * (d_step_failed). */
+    bool entry = JS_HasException(ctx);
     for (size_t i = 0; i < sizeof(kModern) / sizeof(kModern[0]); i++) {
         if ((worker ? kModern[i].worker : kModern[i].names) == NULL) continue;
         /* Shadow trees' surface has a switch of its own beside this one
@@ -358,18 +375,18 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
          * runs: Element's slot, a slot's name and a root's innerHTML are
          * among them. */
         if (kModern[i].install == d_custom_install && dom->options.shadow_trees &&
-            (d_shadow_install(dom, ctx, global) < 0 || JS_HasException(ctx)))
+            d_step_failed(ctx, entry, d_shadow_install(dom, ctx, global)))
             return -1;
         /* DOM Range has its switch too (options.ranges, range.c). */
         if (kModern[i].install == d_custom_install && dom->options.ranges &&
-            (d_ranges_install(dom, ctx, global) < 0 || JS_HasException(ctx)))
+            d_step_failed(ctx, entry, d_ranges_install(dom, ctx, global)))
             return -1;
-        if (kModern[i].install != NULL && (kModern[i].install(dom, ctx, global) < 0 || JS_HasException(ctx)))
+        if (kModern[i].install != NULL && d_step_failed(ctx, entry, kModern[i].install(dom, ctx, global)))
             return -1;
     }
     if (dom->web_audio.reserve_samples &&
-        (d_audio_buffer_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
-    if (dom->web_audio.reserve_samples && (d_audio_context_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
+        d_step_failed(ctx, entry, d_audio_buffer_install(dom, ctx, global))) return -1;
+    if (dom->web_audio.reserve_samples && d_step_failed(ctx, entry, d_audio_context_install(dom, ctx, global))) return -1;
     return 0;
 }
 

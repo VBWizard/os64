@@ -1,0 +1,91 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: what is DRAWN of a dash under pathLength</title>
+<!-- Builder F37. Each case is a small svg of our own, drawn as an image into a canvas and its pixels read back:
+     three rows of 120 characters (y = 10, 20, 30), '#' at three quarters of full ink or more, '.' at a quarter or
+     less, '?' between; then the same three rows asked of isPointInStroke at each pixel's centre;
+     then the markup, which is what tools/test_yonder_svg_dash_draw.inc draws and asks.
+     Served by svgt_cap.sh. -->
+<body><div id="host"></div>
+<script>
+var out=[], who=new URLSearchParams(location.search).get('c')||'x';
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+var L='d="M10 20h100"', A='id="t" fill="none" stroke="black" stroke-width="10"', C=[];
+function add(name,markup){ C.push([name,markup]); }
+add('solid','<path '+L+' '+A+'/>');
+add('plain','<path '+L+' '+A+' stroke-dasharray="1 1"/>');
+add('plain10','<path '+L+' '+A+' stroke-dasharray="10 10"/>');
+['10','0','-10','abc','','10px',' 10 ','1e1','50%','0.5','100','1000','1e5','1e7','1e40','1e-40','NaN','+10','10,','5.'].forEach(function(v){
+ add('pl.'+v,'<path '+L+' '+A+' stroke-dasharray="1 1" pathLength="'+v+'"/>'); });
+['2000','5000','1e4','5e4'].forEach(function(v){
+ add('many.'+v,'<path '+L+' '+A+' stroke-dasharray="1 1" pathLength="'+v+'"/>');
+ add('manydots.'+v,'<path '+L+' '+A+' stroke-dasharray="0 1" stroke-linecap="round" pathLength="'+v+'"/>');
+ add('manylong.'+v,'<path '+L+' '+A+' stroke-dasharray="3 1" pathLength="'+v+'"/>'); });
+add('pl.css','<path '+L+' '+A+' style="stroke-dasharray:1 1" pathLength="10"/>');
+add('pct','<path '+L+' '+A+' stroke-dasharray="10%" pathLength="100"/>');
+add('pct.plain','<path '+L+' '+A+' stroke-dasharray="10%"/>');
+add('off','<path '+L+' '+A+' stroke-dasharray="1 1" stroke-dashoffset="0.5" pathLength="10"/>');
+add('offneg','<path '+L+' '+A+' stroke-dasharray="1 1" stroke-dashoffset="-0.5" pathLength="10"/>');
+add('offpct','<path '+L+' '+A+' stroke-dasharray="10 10" stroke-dashoffset="5%" pathLength="100"/>');
+add('odd','<path '+L+' '+A+' stroke-dasharray="1 2 3" pathLength="10"/>');
+add('zeros','<path '+L+' '+A+' stroke-dasharray="0 0" pathLength="10"/>');
+add('none','<path '+L+' '+A+' stroke-dasharray="none" pathLength="10"/>');
+add('one','<path '+L+' '+A+' stroke-dasharray="1" stroke-dashoffset="0.4" pathLength="1"/>');
+add('reveal0','<path '+L+' '+A+' stroke-dasharray="1" stroke-dashoffset="1" pathLength="1"/>');
+add('dots','<path '+L+' '+A+' stroke-dasharray="0 2" stroke-linecap="round" pathLength="10"/>');
+add('squares','<path '+L+' '+A+' stroke-dasharray="0 2" stroke-linecap="square" pathLength="10"/>');
+add('ends','<path '+L+' '+A+' stroke-dasharray="1 1" stroke-linecap="square" pathLength="7"/>');
+add('line','<line x1="10" y1="20" x2="110" y2="20" '+A+' stroke-dasharray="1 1" pathLength="10"/>');
+add('rect','<rect x="20" y="10" width="80" height="20" id="t" fill="none" stroke="black" stroke-width="4" stroke-dasharray="1 1" pathLength="20"/>');
+add('rectr','<rect x="20" y="10" width="80" height="20" rx="6" id="t" fill="none" stroke="black" stroke-width="4" stroke-dasharray="1 1" pathLength="20"/>');
+add('circle','<circle cx="60" cy="20" r="14" id="t" fill="none" stroke="black" stroke-width="8" stroke-dasharray="25 25" pathLength="100"/>');
+add('circle75','<circle cx="60" cy="20" r="14" id="t" fill="none" stroke="black" stroke-width="8" stroke-dasharray="75 100" pathLength="100"/>');
+add('ellipse','<ellipse cx="60" cy="20" rx="40" ry="10" id="t" fill="none" stroke="black" stroke-width="6" stroke-dasharray="1 1" pathLength="12"/>');
+add('polyline','<polyline points="10,20 60,20 60,30 110,30" id="t" fill="none" stroke="black" stroke-width="6" stroke-dasharray="1 1" pathLength="16"/>');
+add('polygon','<polygon points="10,10 110,10 110,30 10,30" id="t" fill="none" stroke="black" stroke-width="6" stroke-dasharray="1 1" pathLength="24"/>');
+add('curve','<path d="M10 30C30 -10 90 -10 110 30" id="t" fill="none" stroke="black" stroke-width="8" stroke-dasharray="1 1" pathLength="9"/>');
+add('two','<path d="M10 10h100M10 30h50" '+A+' stroke-dasharray="1 1" pathLength="15"/>');
+add('scaled','<g transform="scale(2)"><path d="M5 10h50" id="t" fill="none" stroke="black" stroke-width="5" stroke-dasharray="1 1" pathLength="10"/></g>');
+add('skewed','<g transform="scale(2 1)"><path d="M5 20h50v10" id="t" fill="none" stroke="black" stroke-width="5" stroke-dasharray="1 1" pathLength="12"/></g>');
+add('inuse','<defs><path '+L+' '+A+' stroke-dasharray="1 1" pathLength="10"/></defs><use href="#t"/>');
+add('onuse','<defs><path '+L+' '+A+' stroke-dasharray="1 1"/></defs><use href="#t" pathLength="10"/>');
+add('ong','<g pathLength="10"><path '+L+' '+A+' stroke-dasharray="1 1"/></g>');
+add('dotzero','<path d="M20 20h0" '+A+' stroke-dasharray="1 1" stroke-linecap="round" pathLength="10"/>');
+add('dotzerooff','<path d="M20 20h0" '+A+' stroke-dasharray="1 1" stroke-dashoffset="1" stroke-linecap="square" pathLength="10"/>');
+add('dotmix','<path d="M20 20h0M40 20h60" '+A+' stroke-dasharray="1 1" stroke-linecap="square" pathLength="5"/>');
+add('dotmixoff','<path d="M20 20h0M40 20h60" '+A+' stroke-dasharray="1 1" stroke-dashoffset="1" stroke-linecap="square" pathLength="5"/>');
+add('dotmix.plain','<path d="M20 20h0M40 20h60" '+A+' stroke-dasharray="12 12" stroke-linecap="square"/>');
+['0.00001','0.0001','0.001'].forEach(function(v){ ['butt','round','square'].forEach(function(c){
+ add('tiny.'+c+'.'+v,'<path '+L+' '+A+' stroke-dasharray="'+v+' 0.25" stroke-linecap="'+c+'" pathLength="1"/>'); }); });
+add('tiny.curve','<path d="M10 20C40 5 80 35 110 20" '+A+' stroke-dasharray="0.00001 0.25" stroke-linecap="round" pathLength="1"/>');
+add('tiny.scaled','<path transform="scale(4)" d="M2.5 5h25" id="t" fill="none" stroke="black" stroke-width="2.5" stroke-dasharray="0.00001 0.25" stroke-linecap="square" pathLength="1"/>');
+add('tiny.slant','<path d="M20 6L44 30" '+A+' stroke-dasharray="0.00001 2" stroke-linecap="square" pathLength="1"/>');
+add('tiny.slant.0','<path d="M20 6L44 30" '+A+' stroke-dasharray="0 2" stroke-linecap="square" pathLength="1"/>');
+add('dense.round','<path '+L+' '+A+' stroke-dasharray="1" stroke-linecap="round" pathLength="2000"/>');
+// Dashes that are 0 once read or once scaled (a float holds nothing below 1e-45), and steps too small to move along by: [name, dashes, pathLength, cap].
+[['both','1e-300 1e-300','1e38'],['both.round','1e-300 1e-300','1e38','round'],['scaled','1e-10 1e-10','1e38'],['scaled.round','1e-10 1e-10','1e38','round'],
+ ['scaled.less','1e-20 1e-20','1e30'],['long','1e-10 1e-10','1e6'],['length','1 1','1e38'],['read','1e-300 1e-300','10'],['zeros','0 0','1e38'],['zeros.round','0 0','10','round'],
+ ['dash','1e-300 1','10'],['dash.round','1e-300 1','10','round'],['gap','1 1e-300','10'],['noise','1 1e-20','4'],['noise.16','1 1.1102230246251565e-16','4'],['noise.round','1 1e-20','4','round'],['noise.dash','1e-20 1','4','round']].forEach(function(v){
+ add('gone.'+v[0],'<path '+L+' '+A+' stroke-dasharray="'+v[1]+'"'+(v[3]?' stroke-linecap="'+v[3]+'"':'')+' pathLength="'+v[2]+'"/>'); });
+add('empty','<path d="M10 20" '+A+' stroke-dasharray="1 1" pathLength="10"/><rect width="5" height="4"/>');
+// The same points asked of the element's isPointInStroke, each pixel's centre taken into its own space.
+function asked(markup){
+ var h=document.getElementById('host'); h.innerHTML='<svg width="120" height="40" viewBox="0 0 120 40">'+markup+'</svg>';
+ var t=document.getElementById('t');
+ var m=t.getCTM().inverse();
+ return [10,20,30].map(function(y){ var s='';
+  for(var x=0;x<120;x++) s+=t.isPointInStroke(new DOMPoint(x+.5,y+.5).matrixTransform(m))?'#':'.'; return s; });
+}
+function one(i){
+ if(i==C.length){ var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n'); return; }
+ var im=new Image();
+ im.onerror=function(){ out.push(C[i][0]+'|no image'); one(i+1); };
+ im.onload=function(){
+  var c=document.createElement('canvas'); c.width=120; c.height=40; var g=c.getContext('2d'); g.drawImage(im,0,0);
+  var rows=[10,20,30].map(function(y){ var d=g.getImageData(0,y,120,1).data, s='';
+   for(var x=0;x<120;x++){ var a=d[x*4+3]; s+=a>=192?'#':a<=63?'.':'?'; } return s; });
+  out.push(C[i][0]+'|'+rows.join('|')+'|'+asked(C[i][1]).join('|')+'|'+C[i][1]);
+  if(!i||C[i][0]=='curve') document.body.append(c);
+  one(i+1); };
+ im.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40">'+C[i][1]+'</svg>');
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(function(){one(0)},300)});
+</script>

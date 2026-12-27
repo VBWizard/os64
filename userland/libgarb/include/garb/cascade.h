@@ -283,12 +283,13 @@ bool garb_cascade_retain(garb_cascade_t *cascade);
 bool garb_cascade_update(garb_cascade_t *c);
 // The cascade brought to the document's version with nothing restyled, for
 // a caller that has judged every change since garb_cascade_version to leave
-// what it styled as it is: each one a write of an element's style attribute
-// whose winners are unchanged (garb_cascade_inline_changes lists none) and
-// which no selector can read (garb_cascade_style_may_read false). The
-// cascade keeps its parse of those attributes, whose winners are the same.
-// This checks only that each change is a style write on an element the
-// cascade styled; the judging is the caller's. The change log is read
+// what it styled as it is: a move of an element's state that nothing reads
+// (garb_cascade_state_may_read false), or a write of an element's style
+// attribute whose winners are unchanged (garb_cascade_inline_changes lists
+// none) and which no selector can read (garb_cascade_style_may_read false).
+// The cascade keeps its parse of those attributes, whose winners are the
+// same. This asks of a style write only that the cascade styled its
+// element; judging the write is the caller's. The change log is read
 // whatever the answer, so false leaves a fresh cascade owed, as a failed
 // update does, and garb_cascade_update_refusal says why until the next
 // update, which answers GARB_UPDATE_FAILED_BEFORE. Its generation and
@@ -312,7 +313,7 @@ typedef enum {
     GARB_UPDATE_BROAD,          // the changes reached more than half the elements
     GARB_UPDATE_SHORT,          // a recompute came up short
     GARB_UPDATE_NO_MEMORY,      // a record, the dirty list or the document's pin had none
-    GARB_UPDATE_ADVANCE,        // garb_cascade_advance met a change that is no style write
+    GARB_UPDATE_ADVANCE,        // garb_cascade_advance met a change it does not take
     GARB_UPDATE_REASONS
 } garb_update_refusal_t;
 garb_update_refusal_t garb_cascade_update_refusal(const garb_cascade_t *c);
@@ -374,11 +375,13 @@ garb_has_subject_work_t garb_cascade_has_subject_work(const garb_cascade_t *c);
 // turned, one whose back index turned, the siblings an unbounded front
 // form's walk and an unbounded back form's walk passed over, an :empty that
 // turned, an element brought or taken (`~` and the `+` chains), a pair of
-// siblings broken or made (`+`), and a change of an attribute by its keys
+// siblings broken or made (`+`), a change of an attribute by its keys
 // (an attribute other than these three, `class`, `id`, `style`: select.h
-// § A READER's keys). For each, the readers asked, those
+// § A READER's keys), and a change of the state bits a selector reads left
+// of a combinator (`state`). For each, the readers asked, those
 // whose filters passed, and the asks that marked a reach (one reader or
-// more passed). With the bounded front indexes counted again as
+// more passed, or for a state bit, more readers than are worth asking
+// were marked unasked). With the bounded front indexes counted again as
 // garb_cascade_back_work counts the back ones (`front_walks`,
 // `front_walked`, `front_turned`), the unbounded walks made and the
 // siblings they passed over; and, of the rules, the readers and the bare
@@ -386,7 +389,7 @@ garb_has_subject_work_t garb_cascade_has_subject_work(const garb_cascade_t *c);
 typedef enum {
     GARB_ASKED_FRONT, GARB_ASKED_BACK, GARB_ASKED_FRONT_WALK, GARB_ASKED_BACK_WALK, GARB_ASKED_EMPTY,
     GARB_ASKED_ADDED_REMOVED, GARB_ASKED_PAIRS, GARB_ASKED_ATTRIBUTE, GARB_ASKED_CLASS, GARB_ASKED_ID,
-    GARB_ASKED_STYLE, GARB_ASKERS
+    GARB_ASKED_STYLE, GARB_ASKED_STATE, GARB_ASKERS
 } garb_asker_t;
 typedef struct {
     uint64_t asked[GARB_ASKERS], passed[GARB_ASKERS], reached[GARB_ASKERS];
@@ -410,19 +413,21 @@ typedef struct {
 garb_build_cost_t garb_cascade_build_cost(const garb_cascade_t *c);
 // Which mark an update made the elements it marked by: for a change, the
 // changed element's own mark and what its readers reach for a change of an
-// attribute other than `class` and `style`, its subtree for a change of a
-// state (and of an attribute whose keys are past naming or read at an
-// ancestor), an added subtree, the siblings a changed or turned element moves (those
-// after a changed element for `+`/`~`, all of them for an `of S`; those
-// the readers of an :empty that turned reach), every child of a parent
-// whose children changed under an `of S`, or with more types of children
-// than an index walk's table keeps (the children's siblings), a
-// :has() asked again (its anchors and their reach), the parent's own state
-// (:empty where its answer turned, a <details> or <fieldset>'s first
-// child), a shadow tree's assignments; restyling itself marks nothing (an
-// element restyled alone whose custom property map came out different has
-// what inherits from it recomputed, THE RECOMPUTE), so `inherited` counts
-// none; for a change of an
+// attribute other than `class` and `style`, what the places a selector
+// reads a moved state bit from say (cascade.c mark_state: nothing, itself,
+// its readers' reach), its subtree for a state change that names no such
+// bit and for an attribute whose keys are past naming or read at an
+// ancestor, an added subtree,
+// the siblings a changed or turned element moves (those after a changed
+// element for `+`/`~`, all of them for an `of S`; those the readers of an
+// :empty that turned reach), every child of a parent whose children
+// changed under an `of S`, or with more types of children than an index
+// walk's table keeps (the children's siblings), a :has() asked again (its
+// anchors and their reach), the parent's own state (:empty where its
+// answer turned, a <details> or <fieldset>'s first child), a shadow tree's
+// assignments; restyling itself marks nothing (an element restyled alone
+// whose custom property map came out different has what inherits from it
+// recomputed, THE RECOMPUTE), so `inherited` counts none; for a change of an
 // attribute, its element and the reach of the readers of its keys, under
 // `class`, `style`, or for any other attribute the kind of an attribute or
 // a state; and, at a change
@@ -570,6 +575,12 @@ void garb_cascade_declares_transitions_from(garb_cascade_t *c, const garb_cascad
 // counted whatever their scope, which only widens the answer.
 #define GARB_STYLE_READERS 64
 bool garb_cascade_style_may_read(const garb_cascade_t *c, const os64_html_node_t *element);
+// Whether the change `e` may change what matches or what the host's own
+// styles read: false for a move of an element's user action bits
+// (OS64_HTML_STATE_USER_ACTION) when no rule of the sheets reads a bit that
+// moved, whatever the element, and true of every other change. It is what
+// makes the pointer's moves over a page with no :hover rule cost no layout.
+bool garb_cascade_state_may_read(const garb_cascade_t *c, const os64_html_change_entry_t *e);
 bool garb_cascade_style_readers_bare(const garb_cascade_t *c);
 
 // The viewport the cascade was judged against: what a `vw` or `vh` in its

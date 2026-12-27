@@ -774,6 +774,7 @@ static const DValue *receiver_object(const os64_dom_t *dom, DReceiver kind)
     case D_RECEIVER_SELECTION: return dom->selection;
     case D_RECEIVER_CRYPTO: return dom->crypto;
     case D_RECEIVER_SUBTLE: return dom->subtle;
+    case D_RECEIVER_USER_ACTIVATION: return dom->user_activation_object;
     default: return dom->navigator;
     }
 }
@@ -829,7 +830,8 @@ os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst sel
         [D_RECEIVER_NAVIGATOR] = "Expected a Navigator", [D_RECEIVER_SCREEN] = "Expected a Screen",
         [D_RECEIVER_PLUGINS] = "Expected a PluginArray", [D_RECEIVER_MIME_TYPES] = "Expected a MimeTypeArray",
         [D_RECEIVER_HISTORY] = "Illegal invocation", [D_RECEIVER_SELECTION] = "Expected a Selection",
-        [D_RECEIVER_CRYPTO] = "Expected a Crypto", [D_RECEIVER_SUBTLE] = "Expected a SubtleCrypto"};
+        [D_RECEIVER_CRYPTO] = "Expected a Crypto", [D_RECEIVER_SUBTLE] = "Expected a SubtleCrypto",
+        [D_RECEIVER_USER_ACTIVATION] = "Expected a UserActivation"};
     if (d_same_object(self, receiver_object(dom, kind))) return dom;
     os64_dom_t *owner = NULL;
     for (size_t i = 0; dom->cluster && i < dom->cluster->count; ++i) {
@@ -1833,6 +1835,9 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
         outcome->status = OS64_JS_HOST_FAILURE;
         return NULL;
     }
+    dom->focus_chain = (DStateChain)D_FOCUS_CHAIN;
+    dom->pointer.hover = (DStateChain)D_HOVER_CHAIN;
+    dom->pointer.active = (DStateChain)D_ACTIVE_CHAIN;
     dom->bytes = sizeof(*dom);
     dom->memory[OS64_DOM_MEM_OTHER] = (os64_dom_mem_t){sizeof(*dom), 1, 1};
     dom->anchor_class = os64_js_class_id(&anchor_slot);
@@ -1897,7 +1902,10 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
     os64_dom_t *dom = allocate_binding(runtime, realm, ctx, document, state, selected, cluster, outcome);
     if (!dom) return NULL;
     dom->kind = worker != NULL ? D_KIND_WORKER : D_KIND_WINDOW;
-    if (worker != NULL) dom->worker_link = worker->link;
+    if (worker != NULL) {
+        dom->worker_link = worker->link;
+        dom->worker_secure = worker->secure;
+    }
     if (worker != NULL && worker->name_length != 0) {
         dom->worker_name = d_alloc(dom, worker->name_length);
         if (dom->worker_name == NULL) {
@@ -2040,6 +2048,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->hit = NULL; dom->hit_opaque = NULL;
     dom->text_rects = NULL; dom->text_rects_opaque = NULL;
     dom->user_agent = NULL; dom->user_agent_opaque = NULL;
+    os64_memset(&dom->user_activation, 0, sizeof(dom->user_activation));
     os64_memset(&dom->cookies, 0, sizeof(dom->cookies));
     os64_memset(&dom->view, 0, sizeof(dom->view));
     dom->computed = NULL; dom->computed_opaque = NULL;
@@ -2317,8 +2326,10 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outc
     departure_detach(dom);
     /* The frames this document held: script stopped seeing them at the
      * departure mark (frames.c's read gate); their node holds go here, the
-     * first quiescent call libdom is given. */
+     * first quiescent call libdom is given. Their held blob entries too: a
+     * departed document's frames are never loaded. */
     if (dom->cluster) d_context_release_frames(dom->cluster, dom);
+    d_frame_blobs_release(dom);
     dom->departure_finished = true;
     d_observers_member_gone(dom);
 done:
@@ -2371,6 +2382,7 @@ static void binding_drain(os64_dom_t *dom)
     d_walkers_drain(dom);
     d_ranges_drain(dom);
     d_performance_drain(dom);
+    d_families_drain(dom);
     /* The media sessions are closed with the host, as the requests below. */
     d_audio_contexts_close(dom);
     d_media_elements_drain(dom);
@@ -2437,6 +2449,7 @@ static void binding_free(os64_dom_t *dom)
     d_ranges_free(dom);
     d_window_index_free(dom);
     d_frame_list_free(dom);
+    d_frame_blobs_release(dom);
     d_window_name_free(dom);
     if (dom->body_context != NULL) os64_html_release(dom->document, dom->body_context);
     d_performance_free(dom);
@@ -2464,6 +2477,7 @@ static void binding_free(os64_dom_t *dom)
     d_rules_free_all(dom);
     d_free(dom, dom->images);
     d_free(dom, dom->canvases);
+    d_free(dom, dom->canvas_colors);
     d_free(dom, dom->sweeps);
     os64_js_query_close(&dom->query);
     if (dom->cluster) dom->cluster->bytes -= sizeof(*dom);
@@ -2520,6 +2534,7 @@ void os64_dom_cluster_free(os64_dom_cluster_t *cluster)
          * handle from reaching the record freed below. */
         d_handles_drain(&context->handles);
         if (context->navigation) {
+            d_navigation_cancel(context);   /* lets go of a waiting request's entry */
             cluster->bytes -= sizeof(*context->navigation);
             os64_free(context->navigation);
         }

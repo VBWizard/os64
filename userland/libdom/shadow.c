@@ -81,7 +81,7 @@ static const DReflection kNameAttribute = {.property = "name", .attribute = "nam
  * when absent. JS_EXCEPTION when the read threw. */
 static JSValue member(JSContext *ctx, JSValueConst init, const char *name)
 {
-    return JS_IsObject(init) ? JS_GetPropertyStr(ctx, init, name) : JS_UNDEFINED;
+    return JS_IsObject(init) ? d_dictionary_get(ctx, init, name) : JS_UNDEFINED;
 }
 static int boolean_member(JSContext *ctx, JSValueConst init, const char *name)
 {

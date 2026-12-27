@@ -1100,6 +1100,16 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
         way_script_cookies(jar, "https://s.test/", true, got, sizeof(got), &whole);
         expect("cookies: a page's script sees and sets Secure cookies only over its own encrypted arrival",
                hidden && seen && strcmp(got, "token=secret") == 0, got);
+        // A document at an address of no web scheme (a blob: one of the
+        // site's origin, Chrome 159's row C1 in the frames-f3 kit's
+        // chrome_f316b.txt) reads none and its write reaches no jar.
+        way_jar_hear(jar, &site, true, "plain=1", 7, 100);
+        way_script_cookies(jar, "blob:https://s.test/0b", true, got, sizeof(got), &whole);
+        bool none = strcmp(got, "") == 0;
+        way_script_cookie(jar, "blob:https://s.test/0b", true, "w=blob", 6);
+        way_script_cookies(jar, "https://s.test/", true, got, sizeof(got), &whole);
+        expect("cookies: a blob: document's script reads none and sets none",
+               none && strstr(got, "w=blob") == NULL && strstr(got, "plain=1") != NULL, got);
         way_jar_free(jar);
     }
     {

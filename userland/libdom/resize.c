@@ -669,7 +669,7 @@ static int read_box(JSContext *ctx, int argc, JSValueConst *argv, uint8_t *box)
     *box = BOX_CONTENT;
     int present = d_dictionary(ctx, argc, argv, 1);
     if (present <= 0) return present;
-    JSValue v = JS_GetPropertyStr(ctx, argv[1], "box");
+    JSValue v = d_dictionary_get(ctx, argv[1], "box");
     if (JS_IsException(v)) return -1;
     if (JS_IsUndefined(v)) return 0;
     const char *word = JS_ToCString(ctx, v);

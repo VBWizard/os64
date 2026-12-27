@@ -285,16 +285,6 @@ static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t 
 
 #define FOCUS_BITS (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN)
 
-/* Turns `on` on and `off` off at an element, through the door that logs the
- * change for the cascade; one whose bits stand already writes nothing. */
-static void bits_write(const os64_html_node_t *node, uint8_t on, uint8_t off)
-{
-    if (node == NULL || node->kind != OS64_HTML_ELEMENT) return;
-    uint8_t state = (uint8_t)((node->state & ~off) | on);
-    if (state != node->state)
-        (void)os64_html_set_state(os64_html_node_owner(node), (os64_html_node_t *)node, state);
-}
-
 /* The shadow host whose tree holds `node`, or NULL in a document's tree. */
 static const os64_html_node_t *host_of(const os64_html_node_t *node)
 {
@@ -325,9 +315,9 @@ static void own_bits(const os64_html_node_t *node, bool on, bool away, bool visi
     if (node == NULL) return;
     bool lit = on && !away && !html_named(node, OS64_HTML_TAG_IFRAME);
     uint8_t own = lit ? (uint8_t)(OS64_HTML_STATE_FOCUS | (visible ? OS64_HTML_STATE_FOCUS_VISIBLE : 0)) : 0;
-    bits_write(node, own, (uint8_t)((OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE) & ~own));
+    d_state_write(node, own, (uint8_t)((OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE) & ~own));
     for (const os64_html_node_t *h = host_of(node); h != NULL; h = host_of(h))
-        bits_write(h, lit ? OS64_HTML_STATE_FOCUS : 0, lit ? 0 : OS64_HTML_STATE_FOCUS);
+        d_state_write(h, lit ? OS64_HTML_STATE_FOCUS : 0, lit ? 0 : OS64_HTML_STATE_FOCUS);
 }
 
 static void focus_bits(os64_dom_t *dom, const os64_html_node_t *node, bool on)
@@ -357,7 +347,7 @@ static void bits_sweep(const os64_html_document_t *doc, const os64_html_node_t *
 {
     const os64_html_node_t *root = doc->document, *at = root;
     while (at != NULL) {
-        bits_write(at, 0, (uint8_t)(FOCUS_BITS & ~bits_wanted(doc, at, node, own)));
+        d_state_write(at, 0, (uint8_t)(FOCUS_BITS & ~bits_wanted(doc, at, node, own)));
         const os64_html_node_t *next = os64_html_flat_first_child(doc, at);
         while (next != NULL && (next->kind != OS64_HTML_ELEMENT || (next->state & FOCUS_BITS) == 0))
             next = os64_html_flat_next_sibling(doc, next);
@@ -369,54 +359,6 @@ static void bits_sweep(const os64_html_document_t *doc, const os64_html_node_t *
         }
         at = next;
     }
-}
-
-/* FOCUS_WITHIN's chain as recorded (dom->focus_chain): every node on it
- * cleared and let go. */
-static void chain_clear(os64_dom_t *dom)
-{
-    for (size_t k = 0; k < dom->focus_chain_n; k++) bits_write(dom->focus_chain[k], 0, OS64_HTML_STATE_FOCUS_WITHIN);
-    for (size_t k = 0; k < dom->focus_chain_n; k++) os64_html_release(dom->document, dom->focus_chain[k]);
-    dom->focus_chain_n = 0;
-    dom->focus_within = NULL;
-}
-
-/* Both chain buffers twice as long (16 entries the first time), the chain
- * and the spare's first `spare_n` entries kept; false, nothing changed,
- * when the memory is refused. */
-static bool chain_grow(os64_dom_t *dom, size_t spare_n)
-{
-    size_t cap = dom->focus_chain_cap != 0 ? dom->focus_chain_cap * 2 : 16;
-    const os64_html_node_t **chain = d_alloc(dom, cap * sizeof(*chain));
-    const os64_html_node_t **spare = d_alloc(dom, cap * sizeof(*spare));
-    if (chain == NULL || spare == NULL) {
-        d_free(dom, chain);
-        d_free(dom, spare);
-        return false;
-    }
-    if (dom->focus_chain_n != 0)
-        os64_memcpy(chain, dom->focus_chain, dom->focus_chain_n * sizeof(*chain));
-    if (spare_n != 0)
-        os64_memcpy(spare, dom->focus_spare, spare_n * sizeof(*spare));
-    d_free(dom, dom->focus_chain);
-    d_free(dom, dom->focus_spare);
-    dom->focus_chain = chain;
-    dom->focus_spare = spare;
-    dom->focus_chain_cap = cap;
-    return true;
-}
-
-/* The flat-tree inclusive ancestors of `to` that are elements, foot first,
- * into the spare buffer; false when it could not grow to hold them. */
-static bool chain_build(os64_dom_t *dom, const os64_html_node_t *to, size_t *n)
-{
-    *n = 0;
-    for (const os64_html_node_t *at = to; at != NULL; at = os64_html_flat_parent(dom->document, at)) {
-        if (at->kind != OS64_HTML_ELEMENT) continue;
-        if (*n == dom->focus_chain_cap && !chain_grow(dom, *n)) return false;
-        dom->focus_spare[(*n)++] = at;
-    }
-    return true;
 }
 
 /* Every focus bit at `node` and up from it while the climb finds them,
@@ -432,47 +374,28 @@ static void bits_clear_all(os64_dom_t *dom, const os64_html_node_t *node)
     const os64_html_document_t *doc = dom->document;
     for (const os64_html_node_t *at = node; at != NULL;) {
         if (at->kind == OS64_HTML_ELEMENT && (at->state & FOCUS_BITS) == 0) break;
-        bits_write(at, 0, FOCUS_BITS);
+        d_state_write(at, 0, FOCUS_BITS);
         const os64_html_node_t *up = os64_html_flat_parent(doc, at);
         at = up != NULL ? up : os64_html_shadow_including_parent(at);
     }
     bits_sweep(doc, NULL, 0);
-    chain_clear(dom);
+    d_state_chain_clear(doc, &dom->focus_chain);
+}
+
+/* The element FOCUS_WITHIN's recorded chain stands at, or NULL. */
+static const os64_html_node_t *within(const os64_dom_t *dom)
+{
+    return d_state_chain_foot(&dom->focus_chain);
 }
 
 /* FOCUS_WITHIN moved to the flat-tree inclusive ancestors of `to`, as the
- * tree stands: set on the new chain, and cleared on the nodes of the
- * RECORDED chain the new one does not hold, so a node the flat tree no
- * longer reaches (a removed slot's wrapper, an ancestor a new shadow root
- * cut off) is cleared all the same. The tail the two chains share keeps
- * its bit untouched (Chrome's e02: the common wrapper matches through the
- * blur), and a node on both is written once. A chain that cannot be
- * recorded for want of memory is not written: no bit stands that the
- * record does not hold. A foot that left the tree takes bits_clear_all
- * first. */
+ * tree stands (d_state_chain_move: the tail the two chains share keeps its
+ * bit untouched, Chrome's e02, where the common wrapper matches through the
+ * blur). A foot that left the tree takes bits_clear_all first. */
 static void within_move(os64_dom_t *dom, const os64_html_node_t *to)
 {
-    const os64_html_document_t *doc = dom->document;
-    if (dom->focus_within != NULL && !d_in_window_tree(dom, dom->focus_within)) bits_clear_all(dom, dom->focus_within);
-    size_t n = 0;
-    if (to != NULL && !chain_build(dom, to, &n)) n = 0;
-    const os64_html_node_t **old = dom->focus_chain, **now = dom->focus_spare;
-    size_t i = dom->focus_chain_n, j = n;
-    while (i > 0 && j > 0 && old[i - 1] == now[j - 1]) { i--; j--; }
-    for (size_t k = 0; k < j; k++) {
-        bits_write(now[k], OS64_HTML_STATE_FOCUS_WITHIN, 0);
-        os64_html_hold(doc, now[k]);
-    }
-    for (size_t k = 0; k < i; k++) {
-        bool kept = false;
-        for (size_t m = 0; m < j && !kept; m++) kept = now[m] == old[k];
-        if (!kept) bits_write(old[k], 0, OS64_HTML_STATE_FOCUS_WITHIN);
-    }
-    for (size_t k = 0; k < i; k++) os64_html_release(doc, old[k]);
-    dom->focus_chain = now;
-    dom->focus_spare = old;
-    dom->focus_chain_n = n;
-    dom->focus_within = n > 0 ? now[0] : NULL;
+    if (within(dom) != NULL && !d_in_window_tree(dom, within(dom))) bits_clear_all(dom, within(dom));
+    d_state_chain_move(dom, dom->document, &dom->focus_chain, to);
 }
 
 /* The bits for the focused element as it stands, after bits_clear_all
@@ -618,9 +541,22 @@ static int steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target
     if (result == 0 && !moved && target != NULL) result = steps_to(dom, ctx, old, target, visible, outcome);
     /* A listener's throw ends the steps with the focus nowhere: the chain
      * the move left behind goes with it. */
-    if (d_focus_now(dom) == NULL && dom->focus_within != NULL) within_move(dom, NULL);
+    if (d_focus_now(dom) == NULL && within(dom) != NULL) within_move(dom, NULL);
     if (target != NULL) os64_html_release(dom->document, target);
     if (old != NULL) os64_html_release(dom->document, old);
+    return result;
+}
+
+/* The steps for a script's focus() or blur(), or a label's activation,
+ * which no person's input made: their focus events carry no
+ * sourceCapabilities, even inside a person's move (a listener's focus()),
+ * as Chrome 159's carry none (kit frames-f3/click ITEM8_STATE.md, S15). */
+static int steps_unprompted(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target, bool visible)
+{
+    bool person = dom->focus_person;
+    dom->focus_person = false;
+    int result = steps(dom, ctx, target, visible, NULL);
+    dom->focus_person = person;
     return result;
 }
 
@@ -652,7 +588,7 @@ int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *nod
     if (target == NULL) return 0;
     bool shown = visible == D_FOCUS_SHOWN || (visible == D_FOCUS_LABEL && takes_typing(target)) ||
                  ((visible == D_FOCUS_SCRIPT || visible == D_FOCUS_LABEL) && !dom->focus_pointer);
-    return steps(dom, ctx, target, shown, NULL);
+    return steps_unprompted(dom, ctx, target, shown);
 }
 
 /* blur() lets the focus go when it stands at `node` or inside its shadow
@@ -664,7 +600,7 @@ int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node
     dom = d_owner(dom, node);
     const os64_html_node_t *now = d_focus_now(dom);
     if (!d_delivery_active(dom) || now == NULL || os64_html_retarget(now, node) != node) return 0;
-    return steps(dom, ctx, NULL, false, NULL);
+    return steps_unprompted(dom, ctx, NULL, false);
 }
 
 const os64_html_node_t *os64_dom_focused(os64_dom_t *dom)
@@ -725,7 +661,11 @@ typedef struct {
 static int person_move(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js_outcome_t *outcome)
 {
     const PersonMove *m = arg;
-    return steps(dom, ctx, m->target, m->visible, outcome);
+    bool person = dom->focus_person;
+    dom->focus_person = true;
+    int result = steps(dom, ctx, m->target, m->visible, outcome);
+    dom->focus_person = person;
+    return result;
 }
 
 /* A press that focuses an element marks the document's press flag and a
@@ -776,7 +716,7 @@ bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node)
     if (dom == NULL || dom->closed) return false;
     /* What os64_dom_focus_bare wrote before the binding was made goes at
      * its first word, so no bit stands that the binding did not write. */
-    if (dom->focused == NULL && dom->focus_within == NULL) bits_clear_all(dom, NULL);
+    if (dom->focused == NULL && within(dom) == NULL) bits_clear_all(dom, NULL);
     if (node == NULL || !d_delivery_active(dom) || !os64_html_owns_node(dom->document, node) ||
         !d_focusable(dom, node, true))
         return false;
@@ -811,7 +751,7 @@ void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t
     uint8_t own = 0;
     if (node != NULL) {
         for (const os64_html_node_t *at = node; at != NULL; at = os64_html_flat_parent(doc, at))
-            bits_write(at, OS64_HTML_STATE_FOCUS_WITHIN, 0);
+            d_state_write(at, OS64_HTML_STATE_FOCUS_WITHIN, 0);
         own_bits(node, true, !window, visible);
         own = (uint8_t)(node->state & (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE));
     }
@@ -1005,7 +945,7 @@ void d_focus_changed(os64_dom_t *dom, const os64_html_change_t *change)
         os64_html_hold(dom->document, dom->focused);
         dom->focus_taken = dom->focused;
         dom->focus_removed = true;
-    } else if (!dom->focus_removed && taken(dom, dom->focus_within, change)) {
+    } else if (!dom->focus_removed && taken(dom, within(dom), change)) {
         dom->focus_removed = true;
     }
 }
@@ -1035,8 +975,12 @@ void d_focus_fixup(os64_dom_t *dom, JSContext *ctx)
     bool threw = JS_HasException(ctx);
     if (!threw || d_exception_catchable(ctx)) {
         JSValue pending = threw ? JS_GetException(ctx) : JS_UNDEFINED;
+        /* No person's input lets this focus go, whatever task runs it. */
+        bool person = dom->focus_person;
+        dom->focus_person = false;
         int result = fire_focus(dom, ctx, gone, "blur", false, NULL, NULL);
         if (result == 0) (void)fire_focus(dom, ctx, gone, "focusout", true, NULL, NULL);
+        dom->focus_person = person;
         if (dom->focused == NULL) ask(dom, gone, OS64_DOM_ACTIVATE_BLUR);
         if (threw) {
             if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -1084,8 +1028,8 @@ static bool style_now(os64_dom_t *dom, uint64_t *generation)
  * recorded again along the flat tree as it stands, which a slot, a slot's
  * name or an ancestor's new shadow root may have changed with no removal
  * of it (within_move: an unchanged chain writes nothing). All of it is
- * judged again only when the document moved beyond its focus bits or the
- * style moved (style_now), so a still page, or one whose focus alone
+ * judged again only when the document moved beyond its state bits or the
+ * style moved (style_now), so a still page, or one where only those bits
  * moved, costs a compare and the host's one number. */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome)
 {
@@ -1094,13 +1038,13 @@ os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome
     if (dom->focus_removed) return in_task(dom, "blur", (FocusTask){fixup_task, NULL}, ran, outcome);
     uint64_t style;
     bool keyed = style_now(dom, &style);
-    if (dom->focus_step_judged && os64_html_version_beyond_focus(dom->document) == dom->focus_step_version &&
+    if (dom->focus_step_judged && os64_html_version_beyond_state(dom->document) == dom->focus_step_version &&
         style == dom->focus_step_style)
         return outcome->status;
     const os64_html_node_t *now = d_focus_now(dom);
     bool keep = now == NULL || d_focusable(dom, now, false);
     /* Read after the asking, which may have made the style current. */
-    dom->focus_step_version = os64_html_version_beyond_focus(dom->document);
+    dom->focus_step_version = os64_html_version_beyond_state(dom->document);
     dom->focus_step_judged = keyed && style_now(dom, &dom->focus_step_style);
     if (keep && now != NULL) within_move(dom, now);
     if (keep) return outcome->status;
@@ -1119,7 +1063,7 @@ bool os64_dom_focus_step_owed(os64_dom_t *dom)
     if (dom == NULL || !d_delivery_active(dom)) return false;
     if (dom->focus_removed) return true;
     if (dom->focused == NULL) return false;
-    if (os64_html_version_beyond_focus(dom->document) != dom->focus_step_version) return true;
+    if (os64_html_version_beyond_state(dom->document) != dom->focus_step_version) return true;
     uint64_t style;
     return style_now(dom, &style) && (!dom->focus_step_judged || style != dom->focus_step_style);
 }
@@ -1129,12 +1073,8 @@ void d_focus_drain(os64_dom_t *dom)
     if (dom->focused != NULL) os64_html_release(dom->document, dom->focused);
     if (dom->focus_gone != NULL) os64_html_release(dom->document, dom->focus_gone);
     if (dom->focus_taken != NULL) os64_html_release(dom->document, dom->focus_taken);
-    for (size_t k = 0; k < dom->focus_chain_n; k++) os64_html_release(dom->document, dom->focus_chain[k]);
-    d_free(dom, dom->focus_chain);
-    d_free(dom, dom->focus_spare);
-    dom->focus_chain = dom->focus_spare = NULL;
-    dom->focus_chain_n = dom->focus_chain_cap = 0;
-    dom->focused = dom->focus_gone = dom->focus_within = dom->focus_taken = NULL;
+    d_state_chain_free(dom, dom->document, &dom->focus_chain);
+    dom->focused = dom->focus_gone = dom->focus_taken = NULL;
     dom->focus_removed = false;
     os64_dom_autofocus_close(dom);
 }

@@ -194,6 +194,7 @@
 #include "scheduler.h"              // mp_inScheduler, mp_lastIretqRIP
 #include "smp.h"                    // core_local_storage_t, kCPUCount
 #include "smp_core.h"               // get_core_local_storage_for_core, mpAcctSettleAll
+#include "memory/frame_batch.h"      // the release batches /sys/memory/shootdown counts
 #include "user_copy.h"              // user_copy_counts_read — /sys/memory/usercopy
 #include "user_refusal.h"           // the refusals /sys/memory/usercopy lists
 #include "nmi_probe.h"              // the probe trigger behind cpu/<n>/probe
@@ -1358,6 +1359,14 @@ static void sys_gen_memory_shootdown(synth_text_t *t)
 	                c.wait_most_us, c.wait_most_cpu, c.wait_most_thread, c.wait_most_task,
 	                c.window_wait_most_us, c.window_wait_most_cpu, c.window_wait_most_thread,
 	                c.window_wait_most_task);
+	// The unwaited side: a region released a batch of frames at a time
+	// (frame_batch.h), one broadcast a batch and one to close the region.
+	frame_batch_counts_t b;
+	frame_batch_read(&kFrameBatchBooks, &b);
+	synth_text_addf(t, "release batches: %lu broadcasts, %lu frames in %lu batches, largest %lu\n",
+	                b.broadcasts, b.frames, b.batches, b.most);
+	synth_text_addf(t, "release batches since last read: %lu broadcasts, %lu frames in %lu batches, largest %lu\n",
+	                b.window_broadcasts, b.window_frames, b.window_batches, b.window_most);
 }
 
 static void sys_gen_memory_ledger(synth_text_t *t)

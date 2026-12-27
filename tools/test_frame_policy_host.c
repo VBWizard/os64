@@ -464,8 +464,24 @@ static const row_t kRows[] = {
     {"N6 https", ADDRESS, .chain = {A}, .url = "https://b.test/f", .want = OK},
     {"N6 http (mixed is judged at the hop)", ADDRESS, .chain = {A}, .url = "http://b.test/f", .want = OK},
     {"N6 http from a local page", ADDRESS, .chain = {"file:///a.html"}, .url = "http://b.test/", .want = OK},
-    {"N7 data:", ADDRESS, .chain = {A}, .url = "data:text/html,<p>x", .want = WAY_FRAME_UNSUPPORTED},
-    {"N7 blob:", ADDRESS, .chain = {A}, .url = "blob:https://a.test/0f6e", .want = WAY_FRAME_UNSUPPORTED},
+    {"N7 data:", ADDRESS, .chain = {A}, .url = "data:text/html,<p>x", .want = WAY_FRAME_DATA},
+    {"N7 data: in any case", ADDRESS, .chain = {A}, .url = "DATA:text/plain,x", .want = WAY_FRAME_DATA},
+    {"N7 data: under http", ADDRESS, .chain = {"http://a.test/"}, .url = "data:,x", .want = WAY_FRAME_DATA},
+    {"N7 data: under a local page", ADDRESS, .chain = {"file:///a.html"}, .url = "data:,x", .want = WAY_FRAME_DATA},
+    {"N7 data: under an opaque (sandboxed) document", ADDRESS, .chain = {"https://a.test/s"}, .url = "data:,x",
+     .want = WAY_FRAME_DATA, .origins = {"data:text/html,x"}},
+    {"N7 data: under a data: document", ADDRESS, .chain = {"data:text/html,a", A}, .url = "data:,x",
+     .want = WAY_FRAME_DATA},
+    {"N7 data: equal to its parent's address", ADDRESS, .chain = {"data:text/html,a", A}, .url = "data:text/html,a",
+     .want = WAY_FRAME_RECURSION},
+    {"N7 blob:", ADDRESS, .chain = {A}, .url = "blob:https://a.test/0f6e", .want = WAY_FRAME_BLOB},
+    {"N7 blob: in any case", ADDRESS, .chain = {A}, .url = "Blob:https://a.test/0f6e", .want = WAY_FRAME_BLOB},
+    {"N7 blob: of another origin (the take judges it)", ADDRESS, .chain = {A}, .url = "blob:https://b.test/1",
+     .want = WAY_FRAME_BLOB},
+    {"N7 blob: under an opaque (sandboxed) document", ADDRESS, .chain = {"https://a.test/s"},
+     .url = "blob:null/0f6e", .want = WAY_FRAME_BLOB, .origins = {"data:text/html,x"}},
+    {"N7 blob: equal to its parent's address", ADDRESS, .chain = {"blob:https://a.test/0f6e", A},
+     .url = "blob:https://a.test/0f6e#x", .want = WAY_FRAME_RECURSION},
     {"N7 gopher:", ADDRESS, .chain = {A}, .url = "gopher://a.test/1", .want = WAY_FRAME_UNSUPPORTED},
     {"N7 not an address", ADDRESS, .chain = {A}, .url = "no scheme here", .want = WAY_FRAME_UNSUPPORTED},
     {"N8 no chain", ADDRESS, .chain = {NULL}, .url = "file:///x", .want = WAY_FRAME_LOCAL},
@@ -521,7 +537,7 @@ static void names(void)
 {
     const char *seen[32];
     size_t count = 0;
-    for (int32_t v = WAY_FRAME_ALLOWED; v <= WAY_FRAME_UNSUPPORTED; v++) {
+    for (int32_t v = WAY_FRAME_ALLOWED; v <= WAY_FRAME_BLOB; v++) {
         const char *name = way_frame_verdict_name((way_frame_verdict_t)v);
         bool printable = name[0] != '\0';
         for (const char *p = name; *p != '\0'; p++)
@@ -533,6 +549,8 @@ static void names(void)
     }
     expect("names: too-many", strcmp(way_frame_verdict_name(WAY_FRAME_TOO_MANY), "too-many") == 0, NULL);
     expect("names: about-srcdoc", strcmp(way_frame_verdict_name(WAY_FRAME_SRCDOC), "about-srcdoc") == 0, NULL);
+    expect("names: data-address", strcmp(way_frame_verdict_name(WAY_FRAME_DATA), "data-address") == 0, NULL);
+    expect("names: blob-address", strcmp(way_frame_verdict_name(WAY_FRAME_BLOB), "blob-address") == 0, NULL);
     expect("names: unknown", strcmp(way_frame_verdict_name((way_frame_verdict_t)99), "unknown") == 0, NULL);
 }
 

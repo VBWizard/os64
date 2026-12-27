@@ -22,6 +22,12 @@
 
   Tab goes to the button and the fields only, which is yonder's order
   (FOCUS.md § 11).
+
+  The card under the frame is :focus-within read left of a combinator,
+  one row a reach (descendant, +, ~, a :not() and a shadow host's
+  :host()); its steps are on the page. In each row, while the focus is in
+  the row's field the box after it is green and says IN, and otherwise it
+  says out, as Chrome 159 shows.
 -->
 <style>
 body{margin:12px;font:16px sans-serif}
@@ -38,6 +44,20 @@ body{margin:12px;font:16px sans-serif}
 .field:focus-within{background:rgba(255,200,0,.25)}
 .field:focus-within label{color:rgb(200,0,0)}
 iframe{width:360px;height:90px;border:1px solid #999}
+.card{margin:14px 0 0;padding:8px 10px;border:1px solid #999;max-width:620px}
+.card p{margin:0 0 8px}
+.card .line{display:flex;gap:10px;align-items:center;margin:0 0 6px}
+.card .what{width:150px;font-size:13px}
+.card input{width:110px}
+.st{display:inline-block;min-width:3em;padding:2px 6px;border:1px solid #999;text-align:center}
+.st b{display:none}
+.c1:focus-within .st, .c2:focus-within + .st, .c3:focus-within ~ .st, .rev{background:rgb(0,150,0);color:#fff}
+.c1:focus-within .st b, .c2:focus-within + .st b, .c3:focus-within ~ .st b, .rev b{display:inline}
+.c1:focus-within .st i, .c2:focus-within + .st i, .c3:focus-within ~ .st i, .rev i{display:none}
+.c4:not(:focus-within) .rev{background:none;color:inherit}
+.c4:not(:focus-within) .rev b{display:none}
+.c4:not(:focus-within) .rev i{display:inline}
+.st i{font-style:normal}
 </style>
 <div class=row>
   <div id=lw><a id=l href="#x">a link that wraps</a></div>
@@ -55,6 +75,26 @@ iframe{width:360px;height:90px;border:1px solid #999}
   <div class=field><label for=fl2>within</label> <input id=fl2></div>
 </div>
 <iframe id=fr src="focus-styles-frame.html"></iframe>
+<div class=card>
+  <p>Press Tab until the focus is in a field on one of these lines: the box
+  after that field turns green and says IN. Press Tab again to leave it:
+  the box says out again. Each line should do this.</p>
+  <div class="line c1"><span class=what>inside the line</span><input id=h1>
+    <span class=st><i>out</i><b>IN</b></span></div>
+  <div class=line><span class=what>the next box</span><span class=c2><input id=h2></span><span class=st><i>out</i><b>IN</b></span></div>
+  <div class=line><span class=what>a later box</span><span class=c3><input id=h3></span><span>(between)</span><span class=st><i>out</i><b>IN</b></span></div>
+  <div class="line c4"><span class=what>green unless outside</span><input id=h4>
+    <span class="st rev"><i>out</i><b>IN</b></span></div>
+  <div class=line><span class=what>a shadow host</span><x-card><template shadowrootmode=open><style>
+    :host{display:flex;gap:10px;align-items:center}
+    .st{display:inline-block;min-width:3em;padding:2px 6px;border:1px solid #999;text-align:center}
+    .st b{display:none}
+    .st i{font-style:normal}
+    :host(:focus-within) .st{background:rgb(0,150,0);color:#fff}
+    :host(:focus-within) .st b{display:inline}
+    :host(:focus-within) .st i{display:none}
+  </style><slot></slot><span class=st><i>out</i><b>IN</b></span></template><input id=h5></x-card></div>
+</div>
 <script>
 // A file: page is an origin of its own, so the frame is asked by message.
 const keys={'1':'l','2':'b','3':'t','4':'f','5':'q','6':'n','7':'fl1','8':'fl2','9':'cb'};

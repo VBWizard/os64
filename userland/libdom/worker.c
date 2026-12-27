@@ -510,18 +510,18 @@ static bool worker_options_read(os64_dom_t *dom, JSContext *ctx, JSValueConst op
 {
     static const char *const kCredentials[] = {"same-origin", "omit", "include"};
     static const char *const kTypes[] = {"classic", "module"};
-    JSValue value = JS_GetPropertyStr(ctx, options, "credentials");
+    JSValue value = d_dictionary_get(ctx, options, "credentials");
     int index = JS_IsException(value) ? -2 : JS_IsUndefined(value) ? 0
               : enum_value(dom, ctx, value, kCredentials, 3, "RequestCredentials");
     JS_FreeValue(ctx, value);
     if (index < 0) return false;
     *credentials = index == 1 ? OS64_DOM_CREDENTIALS_OMIT
                  : index == 2 ? OS64_DOM_CREDENTIALS_INCLUDE : OS64_DOM_CREDENTIALS_SAME_ORIGIN;
-    value = JS_GetPropertyStr(ctx, options, "name");
+    value = d_dictionary_get(ctx, options, "name");
     bool named = !JS_IsException(value) && (JS_IsUndefined(value) || d_string_text(dom, ctx, value, name, false));
     JS_FreeValue(ctx, value);
     if (!named) return false;
-    value = JS_GetPropertyStr(ctx, options, "type");
+    value = d_dictionary_get(ctx, options, "type");
     index = JS_IsException(value) ? -2 : JS_IsUndefined(value) ? 0 : enum_value(dom, ctx, value, kTypes, 2, "WorkerType");
     JS_FreeValue(ctx, value);
     *module = index == 1;

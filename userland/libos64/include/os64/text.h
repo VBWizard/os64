@@ -127,6 +127,13 @@ void os64_text_run_release(os64_text_run_t *);
  * A failure clears bounds; discard any commands already emitted. */
 os64_font_status_t os64_text_run_outline(const os64_text_run_t *,size_t max_commands,
     os64_font_outline_emit_t emit,void *,os64_geometry_bounds_t *);
+/* One glyph of a run, its contours and bounds at the glyph's own origin
+ * rather than its place in the run, so a consumer may keep the contours
+ * and place them again. The contours, budget and failure rules are
+ * os64_text_run_outline's for that glyph alone; an index past the run's
+ * glyphs is BAD_ARGUMENT. */
+os64_font_status_t os64_text_glyph_outline(const os64_text_run_t *,size_t glyph,
+    size_t max_commands,os64_font_outline_emit_t emit,void *,os64_geometry_bounds_t *);
 
 
 typedef enum {

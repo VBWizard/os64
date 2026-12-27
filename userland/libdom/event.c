@@ -24,7 +24,7 @@ static const char *const kinds[D_EVENT_COUNT] = {
     "pause", "ratechange", "volumechange", "fullscreenchange", "fullscreenerror",
     "transitionrun", "transitionstart", "transitionend", "transitioncancel",
     "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd",
-    "focusin", "focusout", "storage"
+    "focusin", "focusout", "storage", "pointerrawupdate"
 };
 /* A page's handler attributes are a bit per kind in an
  * os64_dom_handler_mask_t (os64_dom_handler_attributes, attribute_mask). */
@@ -51,7 +51,7 @@ enum {
     T_CONTENTVISIBILITYAUTOSTATECHANGE, T_CONTEXTLOST, T_CONTEXTMENU, T_CONTEXTRESTORED, T_CUECHANGE,
     T_DBLCLICK, T_DRAG, T_DRAGEND, T_DRAGENTER, T_DRAGLEAVE, T_DRAGOVER, T_DRAGSTART, T_DROP, T_FORMDATA,
     T_SCROLLEND, T_SECURITYPOLICYVIOLATION, T_SELECT, T_SELECTSTART, T_SELECTIONCHANGE, T_TOGGLE, T_WHEEL,
-    T_COPY, T_CUT, T_PASTE, T_POINTERRAWUPDATE,
+    T_COPY, T_CUT, T_PASTE,
     T_POINTERLOCKCHANGE, T_POINTERLOCKERROR,
     T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, T_PAGEHIDE, T_PAGESHOW, T_UNLOAD,
     T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED,
@@ -79,7 +79,7 @@ static const struct { const char *type; uint8_t flags; } kUncounted[HANDLER_KIND
     U(T_SELECT) = {"select", T_ATTRIBUTE}, U(T_SELECTSTART) = {"selectstart", T_ATTRIBUTE},
     U(T_SELECTIONCHANGE) = {"selectionchange", T_ATTRIBUTE}, U(T_TOGGLE) = {"toggle", T_ATTRIBUTE},
     U(T_WHEEL) = {"wheel", T_ATTRIBUTE}, U(T_COPY) = {"copy", T_ATTRIBUTE}, U(T_CUT) = {"cut", T_ATTRIBUTE},
-    U(T_PASTE) = {"paste", T_ATTRIBUTE}, U(T_POINTERRAWUPDATE) = {"pointerrawupdate", T_ATTRIBUTE},
+    U(T_PASTE) = {"paste", T_ATTRIBUTE},
     /* Pointer Lock's, Document's own: no content attribute. */
     U(T_POINTERLOCKCHANGE) = {"pointerlockchange", 0}, U(T_POINTERLOCKERROR) = {"pointerlockerror", 0},
     /* WindowEventHandlers', window's and a body's. Chrome compiles no
@@ -113,7 +113,7 @@ static const char *kind_type(int kind)
 enum { PHASE_NONE, PHASE_CAPTURING, PHASE_AT_TARGET, PHASE_BUBBLING };
 
 /* Where a UI event keeps its values in the record's detail[]. */
-enum { U_VIEW, U_RELATED, U_TEXT, U_TEXT2 };
+enum { U_VIEW, U_RELATED, U_TEXT, U_TEXT2, U_CAPS };
 
 /* The most values an Event interface keeps in its record (a MessageEvent's
  * five, a StorageEvent's five). */
@@ -166,8 +166,9 @@ typedef struct {
      * lastEventId strings, ports a frozen array); a StorageEvent's (HTML
      * § 12.2.4): its key, oldValue, newValue, url and storageArea as
      * detail[0] to [4] (the first three a string or null, url a string,
-     * storageArea a Storage or null). Traced with the event. */
-    bool error_event, rejection_event, message_event, storage_event;
+     * storageArea a Storage or null); a WebGLContextEvent's: its
+     * statusMessage as detail[0], a string. Traced with the event. */
+    bool error_event, rejection_event, message_event, storage_event, webgl_context_event;
     uint32_t lineno, colno;
     JSValue detail[D_EVENT_DETAILS];
     /* A CustomEvent's (DOM § 2.4): its detail, null until set. Traced with
@@ -176,20 +177,25 @@ typedef struct {
     JSValue custom_detail;
     /* A UI event's (UI Events; HTML § 4.10.21.3's SubmitEvent): which
      * interface it is (D_UI_*), and its attributes. Its view, its
-     * relatedTarget (a SubmitEvent's submitter) and two strings (a
+     * relatedTarget (a SubmitEvent's submitter, an InputEvent's
+     * dataTransfer, null or a DataTransfer) and two strings (a
      * KeyboardEvent's key and code, an InputEvent's data, null or a string,
      * and inputType, a CompositionEvent's data) are detail[0] to [3]
-     * (U_VIEW on), traced with the event; the rest are here. `which` is
-     * UIEventInit's, or a key's code (a mouse family event reads its
-     * button instead: ui_member); `modifiers` a bit each in
-     * EventModifierInit's member order (kModifiers). A PointerEvent uses
-     * U_TEXT for pointerType. */
+     * (U_VIEW on), and its sourceCapabilities, null or an
+     * InputDeviceCapabilities, detail[4] (U_CAPS), all traced with the
+     * event; the rest are here. `which` is
+     * none of them: ui_member answers it from the button or the keyCode.
+     * `modifiers` is a bit each in EventModifierInit's member order
+     * (kModifiers). A PointerEvent uses U_TEXT for pointerType.
+     * `positionless` marks a click no pointer placed (element.click()'s, a
+     * key's from the host), whose offsetX and offsetY read 0
+     * (d_mouse_member); it is the event's own and never copied to another. */
     uint8_t ui;
     int32_t ui_detail;
-    uint32_t which, location, char_code, key_code;
+    uint32_t location, char_code, key_code;
     uint16_t modifiers, buttons;
     int16_t button;
-    bool repeat, composing, native_activation;
+    bool repeat, composing, native_activation, positionless;
     double screen_x, screen_y, client_x, client_y, page_x, page_y;
     /* A MouseEvent's movementX and movementY (Pointer Lock § 7.1): its
      * dictionary's, or for a move made from a host sample the sample's
@@ -207,6 +213,16 @@ typedef struct {
      * (DOM_DELTA_*). */
     double delta_x, delta_y, delta_z;
     uint32_t delta_mode;
+    /* A PointerEvent's coalesced and predicted lists (Pointer Events
+     * § 4.1.3, 4.1.4): an array of PointerEvents, its dictionary's or, for a
+     * move the host made, the samples getCoalescedEvents made, one per
+     * target it was asked under (an empty array on a sample itself);
+     * undefined for none. Each call answers a new array, and no page holds
+     * these. Traced with the event. `coalesce_owed`: the host made this
+     * event a move, so getCoalescedEvents answers the sample for the
+     * event's target (pointer_coalesced, ui_host_event). */
+    JSValue coalesced, predicted;
+    bool coalesce_owed;
 } DEvent;
 
 int d_event_kind(const char *type)
@@ -281,11 +297,14 @@ static bool content_attribute(int kind)
 /* Whether on<type> is a handler on this page: the arc's types (SCROLL on,
  * the uncounted ones among them) only with the Modern Web switch on, so a
  * content attribute for one is an ordinary attribute with it off, as it
- * was before the arc; slotchange only with shadow trees' too. */
+ * was before the arc; slotchange only with shadow trees' too; and
+ * pointerrawupdate, [SecureContext] in Pointer Events, only on a secure
+ * page, where the pointer sends it (pointer.c). */
 static bool handler_on(const os64_dom_t *dom, int kind)
 {
     return has_handler_name(kind) && (kind < D_EVENT_SCROLL || dom->options.modern) &&
-        (kind != D_EVENT_SLOTCHANGE || dom->options.shadow_trees);
+        (kind != D_EVENT_SLOTCHANGE || dom->options.shadow_trees) &&
+        (kind != D_EVENT_POINTERRAWUPDATE || d_secure_context(dom));
 }
 
 /* A WindowEventHandlers name that is no GlobalEventHandlers one: window's
@@ -335,7 +354,8 @@ static bool handler_element(const os64_html_node_t *node)
  * design state). GlobalEventHandlers' names are on HTMLElement's,
  * SVGElement's and MathMLElement's prototypes, Document's and window,
  * DocumentAndElementEventHandlers' on the same but window,
- * WindowEventHandlers' on window and HTMLBodyElement's prototype, and each
+ * WindowEventHandlers' on window and the prototypes of HTMLBodyElement and
+ * HTMLFrameSetElement, and each
  * holder's own beside them: an accessor pair on each holder, installed in
  * the order Chrome 159 lists that holder's names (the runs below). A
  * handler accessor's magic carries its kind in the low eight bits and its
@@ -351,6 +371,7 @@ static const struct { int kind; const char *miss; } kHolderKinds[] = {
     {D_PROTO_ELEMENT, "Expected an Element"}, {D_PROTO_HTML_ELEMENT, "Expected an HTMLElement"},
     {D_PROTO_SVG, "Expected an SVGElement"}, {D_PROTO_MATHML, "Expected a MathMLElement"},
     {D_PROTO_DOCUMENT, "Expected a Document"}, {D_PROTO_BODY, "Expected an HTMLBodyElement"},
+    {D_PROTO_FRAMESET, "Expected an HTMLFrameSetElement"},
     {D_PROTO_MEDIA, "Expected an HTMLMediaElement"}, {D_PROTO_VIDEO, "Expected an HTMLVideoElement"},
 };
 #define HANDLER_KIND_MASK 0xff
@@ -392,8 +413,8 @@ static const int kGlobalHandlers[] = {
 /* DocumentAndElementEventHandlers', on the element holders and Document. */
 static const int kClipboardHandlers[] = {T_COPY, T_CUT, T_PASTE};
 /* The GlobalEventHandlers name each holder lists later than the rest. */
-static const int kGlobalLate[] = {T_POINTERRAWUPDATE};
-/* WindowEventHandlers' names, window's and a body's. */
+static const int kGlobalLate[] = {D_EVENT_POINTERRAWUPDATE};
+/* WindowEventHandlers' names, window's, a body's and a frameset's. */
 static const int kWindowHandlers[] = {
     T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE,
     D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE, D_EVENT_ONLINE, T_PAGEHIDE, T_PAGESHOW, D_EVENT_POPSTATE,
@@ -404,8 +425,8 @@ static const int kGamepadHandlers[] = {T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED
 static const int kWindowFirst[] = {T_PAGEREVEAL};
 static const int kWindowDevice[] = {T_DEVICEMOTION, T_DEVICEORIENTATION};
 static const int kWindowLate[] = {T_PAGESWAP};
-/* HTMLBodyElement's GlobalEventHandlers names, redeclared as its own and
- * window's (window_reflecting). */
+/* HTMLBodyElement's and HTMLFrameSetElement's GlobalEventHandlers names,
+ * redeclared as each one's own and window's (window_reflecting). */
 static const int kBodyHandlers[] = {
     D_EVENT_BLUR, D_EVENT_ERROR, D_EVENT_FOCUS, D_EVENT_LOAD, D_EVENT_RESIZE, D_EVENT_SCROLL,
 };
@@ -439,6 +460,8 @@ static void event_finalizer(JSRuntime *rt, JSValue value)
     JS_FreeValueRT(rt, event->current);
     for (int i = 0; i < D_EVENT_DETAILS; i++) JS_FreeValueRT(rt, event->detail[i]);
     JS_FreeValueRT(rt, event->custom_detail);
+    JS_FreeValueRT(rt, event->coalesced);
+    JS_FreeValueRT(rt, event->predicted);
     js_free_rt(rt, event->type);
     js_free_rt(rt, event);
 }
@@ -451,6 +474,8 @@ static void event_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
     JS_MarkValue(rt, event->current, mark);
     for (int i = 0; i < D_EVENT_DETAILS; i++) JS_MarkValue(rt, event->detail[i], mark);
     JS_MarkValue(rt, event->custom_detail, mark);
+    JS_MarkValue(rt, event->coalesced, mark);
+    JS_MarkValue(rt, event->predicted, mark);
 }
 
 JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubbles,
@@ -485,7 +510,7 @@ JSValue d_event_new_at(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, 
                       .time = time, .bubbles = bubbles,
                       .cancelable = cancelable, .initialized = true, .trusted = trusted,
                       .detail = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED},
-                      .custom_detail = JS_NULL};
+                      .custom_detail = JS_NULL, .coalesced = JS_UNDEFINED, .predicted = JS_UNDEFINED};
     JS_SetOpaque(object, event);
     /* isTrusted is [LegacyUnforgeable] (DOM § 2.2), so Web IDL puts it on
      * the event itself: an own accessor, enumerable and not configurable,
@@ -1689,8 +1714,8 @@ static bool activates(const Dispatch *d)
         ui_is_mouse(d->event->ui) && os64_strcmp(d->event->type, "click") == 0;
 }
 
-/* The events whose detail[U_RELATED] is a relatedTarget, which retargets
- * (a SubmitEvent's submitter there does not). */
+/* The events whose detail[U_RELATED] is a relatedTarget, which retargets:
+ * a mouse or focus event's. Another kind's value there never does. */
 static bool has_related(const DEvent *event)
 {
     return ui_is_mouse(event->ui) || event->ui == D_UI_FOCUS;
@@ -2422,7 +2447,7 @@ static int listener_options(JSContext *ctx, int argc, JSValueConst *argv, bool *
     const char *names[] = {"capture", "once"};
     bool *flags[] = {capture, once};
     for (int i = 0; i < 2; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[2], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[2], names[i]);
         if (JS_IsException(value)) return -1;
         int flag = JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);
@@ -2746,7 +2771,7 @@ JSValue d_event_construct(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCons
     int members = dom->options.shadow_trees ? 3 : 2;
     for (int i = 0; init > 0 && i < members; i++) {
         static const char *const names[] = {"bubbles", "cancelable", "composed"};
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[1], names[i]);
         int flag = JS_IsException(value) ? -1 : JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);
         if (flag < 0) init = -1;
@@ -3044,12 +3069,13 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
      * d_event_document_install's. */
     JSValueConst elements[] = {dom->prototypes[D_PROTO_HTML_ELEMENT]->value, dom->prototypes[D_PROTO_SVG]->value,
                                dom->prototypes[D_PROTO_MATHML]->value};
-    JSValueConst body = dom->prototypes[D_PROTO_BODY]->value, media = dom->prototypes[D_PROTO_MEDIA]->value,
-                 video = dom->prototypes[D_PROTO_VIDEO]->value;
+    JSValueConst bodies[] = {dom->prototypes[D_PROTO_BODY]->value, dom->prototypes[D_PROTO_FRAMESET]->value};
+    JSValueConst media = dom->prototypes[D_PROTO_MEDIA]->value, video = dom->prototypes[D_PROTO_VIDEO]->value;
     if (handler_set(dom, ctx, kElementRuns, sizeof(kElementRuns) / sizeof(kElementRuns[0]), elements,
                     sizeof(elements) / sizeof(elements[0])) < 0 ||
         handler_set(dom, ctx, kWindowRuns, sizeof(kWindowRuns) / sizeof(kWindowRuns[0]), &global, 1) < 0 ||
-        handler_set(dom, ctx, kBodyRuns, sizeof(kBodyRuns) / sizeof(kBodyRuns[0]), &body, 1) < 0 ||
+        handler_set(dom, ctx, kBodyRuns, sizeof(kBodyRuns) / sizeof(kBodyRuns[0]), bodies,
+                    sizeof(bodies) / sizeof(bodies[0])) < 0 ||
         handler_set(dom, ctx, kMediaRuns, sizeof(kMediaRuns) / sizeof(kMediaRuns[0]), &media, 1) < 0 ||
         handler_set(dom, ctx, kVideoRuns, sizeof(kVideoRuns) / sizeof(kVideoRuns[0]), &video, 1) < 0)
         return -1;
@@ -3071,7 +3097,7 @@ static JSValue custom_constructor(JSContext *ctx, JSValueConst new_target, int a
                                        JS_IsObject(prototype) ? (JSValueConst)prototype : dom->custom_prototype->value);
     JS_FreeValue(ctx, prototype);
     if (JS_IsException(object)) return object;
-    JSValue detail = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "detail") : JS_UNDEFINED;
+    JSValue detail = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "detail") : JS_UNDEFINED;
     if (JS_IsException(detail)) {
         JS_FreeValue(ctx, object);
         return detail;
@@ -3454,7 +3480,7 @@ static JSValue progress_constructor(JSContext *ctx, JSValueConst new_target, int
     if (JS_IsObject(init)) {
         static const char *const names[] = {"bubbles", "cancelable", "composed", "lengthComputable", "loaded", "total"};
         for (int i = 0; i < 6; i++) {
-            JSValue value = JS_GetPropertyStr(ctx, init, names[i]);
+            JSValue value = d_dictionary_get(ctx, init, names[i]);
             double n = 0;
             int got = JS_IsException(value) ? -1
                     : i < 4 ? JS_ToBool(ctx, value)
@@ -3661,7 +3687,7 @@ static JSValue error_event_constructor(JSContext *ctx, JSValueConst new_target, 
     bool failed = JS_IsException(event->detail[1]) || JS_IsException(event->detail[2]);
     static const char *const names[] = {"colno", "error", "filename", "lineno", "message"};
     for (int i = 0; !failed && argc > 1 && JS_IsObject(argv[1]) && i < 5; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], names[i]);
+        JSValue value = d_dictionary_get(ctx, argv[1], names[i]);
         if (JS_IsException(value)) { failed = true; break; }
         if (JS_IsUndefined(value)) continue;
         if (i == 0 || i == 3) {
@@ -3710,12 +3736,12 @@ static JSValue rejection_event_constructor(JSContext *ctx, JSValueConst new_targ
     if (argc < 2) return JS_ThrowTypeError(ctx, "PromiseRejectionEvent needs a type and a dictionary");
     JSValue object = constructed_event(dom, ctx, new_target, argc, argv, dom->rejection_event_prototype->value);
     if (JS_IsException(object)) return object;
-    JSValue promise = JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "promise") : JS_UNDEFINED;
+    JSValue promise = JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "promise") : JS_UNDEFINED;
     if (!JS_IsException(promise) && !JS_IsObject(promise)) {
         JS_FreeValue(ctx, promise);
         promise = JS_ThrowTypeError(ctx, "PromiseRejectionEventInit's promise is a required object");
     }
-    JSValue reason = JS_IsException(promise) ? JS_EXCEPTION : JS_GetPropertyStr(ctx, argv[1], "reason");
+    JSValue reason = JS_IsException(promise) ? JS_EXCEPTION : d_dictionary_get(ctx, argv[1], "reason");
     if (JS_IsException(reason)) {
         JS_FreeValue(ctx, promise);
         JS_FreeValue(ctx, object);
@@ -3957,7 +3983,7 @@ static JSValue message_event_constructor(JSContext *ctx, JSValueConst new_target
     JSValue got[5] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
     bool failed = false;
     for (int i = 0; !failed && i < 5; i++) {
-        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], names[i]) : JS_UNDEFINED;
         if (JS_IsException(value)) { failed = true; break; }
         got[i] = i == 0 ? (JS_IsUndefined(value) ? JS_NULL : JS_DupValue(ctx, value))
                : i == 1 ? message_text(dom, ctx, value, false)
@@ -4098,7 +4124,7 @@ static JSValue storage_event_constructor(JSContext *ctx, JSValueConst new_target
     JSValue fields[D_EVENT_DETAILS] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
     /* Each member is read and converted before the next is read. */
     for (int i = 0; i < D_EVENT_DETAILS; i++) {
-        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? JS_GetPropertyStr(ctx, argv[1], names[i]) : JS_UNDEFINED;
+        JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], names[i]) : JS_UNDEFINED;
         JSValue got = JS_IsException(value) ? JS_EXCEPTION : storage_member_value(dom, ctx, members[i], value);
         JS_FreeValue(ctx, value);
         if (JS_IsException(got)) {
@@ -4130,6 +4156,49 @@ int d_storage_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
     JS_FreeValue(ctx, event_interface);
     if (JS_IsException(interface)) return -1;
     return JS_DefinePropertyValueStr(ctx, global, "StorageEvent", interface, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+}
+
+/* WEBGLCONTEXTEVENT (WebGL 1.0 § 5.15): an Event with a statusMessage, a
+ * family's interface (families.c), which makes its prototype and calls
+ * these for its constructor and its member. Nothing of yonder's fires one,
+ * as there is no WebGL context; a page may make one. */
+
+JSValue d_webgl_context_event_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                     JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    DEvent *event = JS_GetOpaque(self, dom->event_class);
+    if (event == NULL || !event->webgl_context_event) return d_throw_receiver(ctx, "Expected a WebGLContextEvent");
+    return JS_DupValue(ctx, event->detail[0]);
+}
+
+/* new WebGLContextEvent(type, init): WebGLContextEventInit's statusMessage
+ * after EventInit's members, a DOMString, "" by default. */
+JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    os64_dom_t *dom = d_binding(ctx);
+    if (dom == NULL) return JS_EXCEPTION;
+    JSValue own = d_family_prototype(dom, ctx, "WebGLContextEvent");
+    if (JS_IsException(own)) return own;
+    JSValue object = constructed_event(dom, ctx, new_target, argc, argv, own);
+    JS_FreeValue(ctx, own);
+    if (JS_IsException(object)) return object;
+    JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "statusMessage") : JS_UNDEFINED;
+    JSValue message = JS_IsException(value) ? JS_EXCEPTION
+                    : JS_IsUndefined(value) ? JS_NewString(ctx, "")
+                                            : JS_ToString(ctx, value);
+    JS_FreeValue(ctx, value);
+    if (JS_IsException(message)) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    DEvent *event = JS_GetOpaque(object, dom->event_class);
+    event->webgl_context_event = true;
+    JS_FreeValue(ctx, event->detail[0]);
+    event->detail[0] = message;
+    return object;
 }
 
 /* UI EVENTS (UI Events § 3 to 5 and its legacy § 8; HTML § 4.10.21.3's
@@ -4174,37 +4243,42 @@ enum {
     UM_DATA, UM_INPUT_TYPE, UM_DATA_TRANSFER, UM_TARGET_RANGES, UM_INIT_COMPOSITION,
     UM_POINTER_ID, UM_POINTER_TYPE, UM_PRIMARY, UM_WIDTH, UM_HEIGHT, UM_PRESSURE,
     UM_TANGENTIAL_PRESSURE, UM_TILT_X, UM_TILT_Y, UM_TWIST, UM_ALTITUDE, UM_AZIMUTH,
-    UM_DELTA_X, UM_DELTA_Y, UM_DELTA_Z, UM_DELTA_MODE
+    UM_DELTA_X, UM_DELTA_Y, UM_DELTA_Z, UM_DELTA_MODE, UM_SOURCE_CAPS, UM_COALESCED, UM_PREDICTED
 };
 
 /* What a dictionary member or an init method's argument sets, each
  * converted as its IDL type says. The _LONG coordinates are
  * initMouseEvent's, longs where the dictionary's are doubles. */
 enum {
-    F_DETAIL, F_VIEW, F_WHICH, F_MODIFIER, F_BUTTON, F_BUTTONS, F_CLIENT_X, F_CLIENT_Y, F_MOVEMENT_X,
+    F_DETAIL, F_VIEW, F_MODIFIER, F_BUTTON, F_BUTTONS, F_CLIENT_X, F_CLIENT_Y, F_MOVEMENT_X,
     F_MOVEMENT_Y, F_RELATED, F_SCREEN_X, F_SCREEN_Y, F_SCREEN_X_LONG, F_SCREEN_Y_LONG, F_CLIENT_X_LONG, F_CLIENT_Y_LONG,
     F_CHAR_CODE, F_CODE, F_COMPOSING, F_KEY, F_KEY_CODE, F_LOCATION, F_REPEAT,
     F_INPUT_DATA, F_DATA_TRANSFER, F_INPUT_TYPE, F_TARGET_RANGES, F_DATA, F_SUBMITTER,
     F_POINTER_ID, F_POINTER_TYPE, F_PRIMARY, F_WIDTH, F_HEIGHT, F_PRESSURE,
     F_TANGENTIAL_PRESSURE, F_TILT_X, F_TILT_Y, F_TWIST, F_ALTITUDE, F_AZIMUTH,
-    F_DELTA_X, F_DELTA_Y, F_DELTA_Z, F_DELTA_MODE
+    F_DELTA_X, F_DELTA_Y, F_DELTA_Z, F_DELTA_MODE, F_SOURCE_CAPS, F_COALESCED, F_PREDICTED
 };
 typedef struct { const char *name; uint8_t field, bit; } DUIMember;
 
 /* Each init dictionary's own members, in WebIDL's reading order (by name;
  * a legacy partial dictionary's members join theirs). UIEventInit's come
  * before an inheriting one's, and EventModifierInit's (kModifiers) between
- * them for a MouseEventInit or a KeyboardEventInit. */
-static const DUIMember kUIInit[] = {{"detail", F_DETAIL, 0}, {"view", F_VIEW, 0}, {"which", F_WHICH, 0}};
+ * them for a MouseEventInit or a KeyboardEventInit. UIEventInit's legacy
+ * `which` is not read: Chrome 159 never reads it, and a constructed
+ * event's which is its button's or keyCode's or 0 whatever the dictionary
+ * says (kit frames-f3/click T5_STATE.md § 1d). */
+static const DUIMember kUIInit[] = {
+    {"detail", F_DETAIL, 0}, {"sourceCapabilities", F_SOURCE_CAPS, 0}, {"view", F_VIEW, 0}
+};
 static const DUIMember kMouseInit[] = {
     {"button", F_BUTTON, 0}, {"buttons", F_BUTTONS, 0}, {"clientX", F_CLIENT_X, 0}, {"clientY", F_CLIENT_Y, 0},
     {"movementX", F_MOVEMENT_X, 0}, {"movementY", F_MOVEMENT_Y, 0},
     {"relatedTarget", F_RELATED, 0}, {"screenX", F_SCREEN_X, 0}, {"screenY", F_SCREEN_Y, 0}
 };
 static const DUIMember kPointerInit[] = {
-    {"altitudeAngle", F_ALTITUDE, 0}, {"azimuthAngle", F_AZIMUTH, 0},
+    {"altitudeAngle", F_ALTITUDE, 0}, {"azimuthAngle", F_AZIMUTH, 0}, {"coalescedEvents", F_COALESCED, 0},
     {"height", F_HEIGHT, 0}, {"isPrimary", F_PRIMARY, 0}, {"pointerId", F_POINTER_ID, 0},
-    {"pointerType", F_POINTER_TYPE, 0}, {"pressure", F_PRESSURE, 0},
+    {"pointerType", F_POINTER_TYPE, 0}, {"predictedEvents", F_PREDICTED, 0}, {"pressure", F_PRESSURE, 0},
     {"tangentialPressure", F_TANGENTIAL_PRESSURE, 0}, {"tiltX", F_TILT_X, 0},
     {"tiltY", F_TILT_Y, 0}, {"twist", F_TWIST, 0}, {"width", F_WIDTH, 0}
 };
@@ -4260,9 +4334,9 @@ static void ui_set(JSContext *ctx, DEvent *event, int slot, JSValue value)
     event->detail[slot] = value;
 }
 
-/* A UI event's record as `kind`'s defaults leave it: its view and
- * relatedTarget null, its strings "" (an InputEvent's data null). -1 with
- * an exception pending. */
+/* A UI event's record as `kind`'s defaults leave it: its view,
+ * relatedTarget and sourceCapabilities null, its strings "" (an
+ * InputEvent's data null). -1 with an exception pending. */
 static int ui_defaults(os64_dom_t *dom, JSContext *ctx, DEvent *event, int kind)
 {
     (void)dom;
@@ -4280,7 +4354,97 @@ static int ui_defaults(os64_dom_t *dom, JSContext *ctx, DEvent *event, int kind)
     ui_set(ctx, event, U_RELATED, JS_NULL);
     ui_set(ctx, event, U_TEXT, first);
     ui_set(ctx, event, U_TEXT2, second);
+    ui_set(ctx, event, U_CAPS, JS_NULL);
     return 0;
+}
+
+/* ── InputDeviceCapabilities (the WICG's Input Device Capabilities) ──────
+ * One instance a window: Chrome 159 gives every event of a person's
+ * mouse and keyboard in a window the same object, and a frame's events
+ * another, of its own realm (kit frames-f3/click ITEM8_STATE.md, S8). The
+ * instance's one fact, firesTouchEvents, is its opaque word: 1 for false,
+ * 2 for true, so no instance owns storage. */
+static JSClassID caps_slot;
+
+static const JSClassDef kCapsClass = {.class_name = "InputDeviceCapabilities"};
+
+/* `value`'s firesTouchEvents word (1 or 2), or 0 when it is no
+ * InputDeviceCapabilities. */
+static uintptr_t caps_word(JSValueConst value)
+{
+    return (uintptr_t)JS_GetOpaque(value, os64_js_class_id(&caps_slot));
+}
+
+static JSValue caps_new(JSContext *ctx, JSValueConst prototype, bool touch)
+{
+    JSClassID id = os64_js_class_id(&caps_slot);
+    JSValue object = JS_IsObject(prototype) ? JS_NewObjectProtoClass(ctx, prototype, id)
+                                            : JS_NewObjectClass(ctx, (int)id);
+    if (!JS_IsException(object)) JS_SetOpaque(object, (void *)(uintptr_t)(touch ? 2 : 1));
+    return object;
+}
+
+/* The window's own instance, made at its first use (firesTouchEvents
+ * false: yonder's pointer is a mouse). JS_NULL while no realm of the
+ * runtime has registered the class; JS_EXCEPTION when making it failed.
+ * Its prototype is the one this realm installed for the class, so it is
+ * asked for only in a realm whose UI interfaces are installed. */
+static JSValue caps_window(os64_dom_t *dom, JSContext *ctx)
+{
+    if (dom->input_caps == NULL) {
+        if (!JS_IsRegisteredClass(dom->engine, os64_js_class_id(&caps_slot))) return JS_NULL;
+        dom->input_caps = d_retain(dom, ctx, caps_new(ctx, JS_UNDEFINED, false));
+        if (dom->input_caps == NULL) return JS_EXCEPTION;
+    }
+    return JS_DupValue(ctx, dom->input_caps->value);
+}
+
+/* new InputDeviceCapabilities(init): an InputDeviceCapabilitiesInit, whose
+ * one member is read as a boolean; undefined and null are an empty
+ * dictionary, anything else that is no object a TypeError. */
+static JSValue caps_constructor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    bool touch = false;
+    if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "An InputDeviceCapabilitiesInit is a dictionary");
+        JSValue member = d_dictionary_get(ctx, argv[0], "firesTouchEvents");
+        if (JS_IsException(member)) return member;
+        int flag = JS_IsUndefined(member) ? 0 : JS_ToBool(ctx, member);
+        JS_FreeValue(ctx, member);
+        if (flag < 0) return JS_EXCEPTION;
+        touch = flag != 0;
+    }
+    JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
+    if (JS_IsException(prototype)) return prototype;
+    JSValue object = caps_new(ctx, prototype, touch);
+    JS_FreeValue(ctx, prototype);
+    return object;
+}
+
+static JSValue caps_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    (void)argc, (void)argv, (void)magic;
+    if (d_callback(ctx, data, OS64_JS_ABI_ID) == NULL) return JS_EXCEPTION;
+    uintptr_t word = caps_word(self);
+    if (word == 0) return JS_ThrowTypeError(ctx, "Expected an InputDeviceCapabilities");
+    return JS_NewBool(ctx, word == 2);
+}
+
+/* The interface and its prototype on `global`: called with the UI event
+ * interfaces, which are what carry an instance. */
+static int caps_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    JSClassID id = os64_js_class_id(&caps_slot);
+    if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &kCapsClass) < 0) return -1;
+    DValue *prototype = d_retain(dom, ctx, JS_NewObject(ctx));
+    if (prototype == NULL) return -1;
+    JS_SetClassProto(ctx, id, JS_DupValue(ctx, prototype->value));
+    if (d_accessor(dom, ctx, prototype->value, "firesTouchEvents", caps_member, 0, false) < 0) return -1;
+    JSValue interface = d_interface_new(ctx, "InputDeviceCapabilities", 0, caps_constructor, prototype->value,
+                                        JS_UNDEFINED);
+    if (JS_IsException(interface)) return -1;
+    return JS_DefinePropertyValueStr(ctx, global, "InputDeviceCapabilities", interface,
+                                     JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ? -1 : 0;
 }
 
 /* Window? (a view): a Window identity, or null for undefined and null. */
@@ -4330,6 +4494,27 @@ static int ui_double(JSContext *ctx, JSValueConst value, double *out)
     return 0;
 }
 
+/* A sequence<PointerEvent> being made: WebIDL converts each value as the
+ * iterator yields it, so the first that is no PointerEvent throws before
+ * the next is asked for. Elements are defined on the array, never [[Set]],
+ * so no setter a page put on Array.prototype runs. */
+typedef struct { os64_dom_t *dom; JSValue list; uint32_t count; } PointerList;
+static int pointer_list_add(void *opaque, JSContext *ctx, JSValueConst item)
+{
+    PointerList *adding = opaque;
+    const DEvent *event = JS_GetOpaque(item, adding->dom->event_class);
+    if (event == NULL || event->ui != D_UI_POINTER) {
+        JS_ThrowTypeError(ctx, "A coalesced or predicted event is a PointerEvent");
+        return -1;
+    }
+    if (adding->count == D_SEQUENCE_MAX) {
+        JS_ThrowTypeError(ctx, "The sequence is longer than this browser takes");
+        return -1;
+    }
+    return JS_DefinePropertyValueUint32(ctx, adding->list, adding->count++, JS_DupValue(ctx, item),
+                                        JS_PROP_C_W_E) < 0 ? -1 : 0;
+}
+
 /* One member or argument, `value`, converted as `field`'s IDL type says
  * and set on `event` (`bit`: F_MODIFIER's row). -1 with an exception
  * pending, the member perhaps half-written (a number's conversion writes
@@ -4364,7 +4549,6 @@ static int ui_field(os64_dom_t *dom, JSContext *ctx, DEvent *event, int field, i
     }
     case F_PRIMARY: event->is_primary = JS_ToBool(ctx, value) != 0; return 0;
     case F_DETAIL: return JS_ToInt32(ctx, &event->ui_detail, value);
-    case F_WHICH: return JS_ToUint32(ctx, &event->which, value);
     case F_CHAR_CODE: return JS_ToUint32(ctx, &event->char_code, value);
     case F_KEY_CODE: return JS_ToUint32(ctx, &event->key_code, value);
     case F_LOCATION: return JS_ToUint32(ctx, &event->location, value);
@@ -4393,9 +4577,12 @@ static int ui_field(os64_dom_t *dom, JSContext *ctx, DEvent *event, int field, i
         return 0;
     }
     case F_DATA_TRANSFER:
-        if (JS_IsNull(value)) return 0;
-        JS_ThrowTypeError(ctx, "An InputEvent's dataTransfer is a DataTransfer, which this browser does not have");
-        return -1;
+        if (!JS_IsNull(value) && !d_data_transfer_is(value)) {
+            JS_ThrowTypeError(ctx, "An InputEvent's dataTransfer is a DataTransfer or null");
+            return -1;
+        }
+        ui_set(ctx, event, U_RELATED, JS_DupValue(ctx, value));
+        return 0;
     case F_TARGET_RANGES: {
         JSValue *items;
         size_t count;
@@ -4405,6 +4592,29 @@ static int ui_field(os64_dom_t *dom, JSContext *ctx, DEvent *event, int field, i
         JS_ThrowTypeError(ctx, "An InputEvent's targetRanges are not kept by this browser");
         return -1;
     }
+    case F_COALESCED: case F_PREDICTED: {
+        /* sequence<PointerEvent>: kept as an array of the elements given,
+         * each converted as the iterator yields it (pointer_list_add). */
+        PointerList adding = {dom, JS_NewArray(ctx), 0};
+        if (JS_IsException(adding.list)) return -1;
+        if (d_sequence_each(dom, ctx, value, JS_UNDEFINED, pointer_list_add, &adding) < 0) {
+            JS_FreeValue(ctx, adding.list);
+            return -1;
+        }
+        JSValue list = adding.list;
+        JSValue *keep = field == F_COALESCED ? &event->coalesced : &event->predicted;
+        JS_FreeValue(ctx, *keep);
+        *keep = list;
+        return 0;
+    }
+    case F_SOURCE_CAPS:
+        if (!JS_IsNull(value) && caps_word(value) == 0) {
+            JS_ThrowTypeError(ctx, "A sourceCapabilities is an InputDeviceCapabilities or null");
+            return -1;
+        }
+        string = JS_DupValue(ctx, value);
+        slot = U_CAPS;
+        break;
     case F_VIEW: string = ui_view(dom, ctx, value); slot = U_VIEW; break;
     case F_RELATED: string = ui_target(dom, ctx, value); slot = U_RELATED; break;
     case F_SUBMITTER: string = ui_submitter(dom, ctx, value); slot = U_RELATED; break;
@@ -4423,7 +4633,7 @@ static int ui_read(os64_dom_t *dom, JSContext *ctx, DEvent *event, JSValueConst 
                    size_t count)
 {
     for (size_t i = 0; i < count; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, init, members[i].name);
+        JSValue value = d_dictionary_get(ctx, init, members[i].name);
         if (JS_IsException(value)) return -1;
         int result = JS_IsUndefined(value) ? 0 : ui_field(dom, ctx, event, members[i].field, members[i].bit, value);
         JS_FreeValue(ctx, value);
@@ -4589,8 +4799,9 @@ static void ui_take(JSContext *ctx, DEvent *to, DEvent *from, int field, int bit
  * out taking its default (a view and relatedTarget null, a string "",
  * zero, false), before the event changes, so one that throws leaves it as
  * it was; during a dispatch it then does nothing. Each sets what its
- * arguments name and nothing else, initMouseEvent's pageX and pageY being
- * its clientX and clientY. */
+ * arguments name, initMouseEvent's pageX and pageY being its clientX and
+ * clientY, and puts sourceCapabilities back to null, as Chrome 159's do
+ * (kit frames-f3/click ITEM8_STATE.md, S17); nothing else changes. */
 static JSValue ui_init(os64_dom_t *dom, JSContext *ctx, DEvent *event, int argc, JSValueConst *argv, int member)
 {
     const DUIMember *args = member == UM_INIT_MOUSE ? kMouseArgs
@@ -4617,6 +4828,7 @@ static JSValue ui_init(os64_dom_t *dom, JSContext *ctx, DEvent *event, int argc,
     if (!failed && !event->dispatching) {
         event_init_set(ctx, event, &init);
         for (size_t i = 0; i < count; i++) ui_take(ctx, event, &next, args[i].field, args[i].bit);
+        ui_set(ctx, event, U_CAPS, JS_NULL);
         if (member == UM_INIT_MOUSE) {
             event->page_x = event->client_x;
             event->page_y = event->client_y;
@@ -4654,10 +4866,12 @@ bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value)
  * from that box's padding edge (its client rectangle's corner plus its own
  * border: one geometry read) and layer from the layer origin the provider
  * finds (one read whatever the depth); any other, never dispatched, or
- * read with no provider, answers its page position, as Chrome does. So
- * does a target outside the HTML namespace, an svg element or one inside
- * it, which the geometry answer gives no box: there Chrome measures from
- * the outer svg element's box (a DEBTS.md row). */
+ * read with no provider, answers its page position, as Chrome does. A
+ * target outside the HTML namespace, an svg element or one inside it,
+ * answers its page position too, as the geometry answer gives it no box:
+ * there Chrome measures from the outer svg element's box (a DEBTS.md row).
+ * A positionless event (DEvent) answers offset 0 wherever its target is,
+ * and measures layer as any other. */
 JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
                        int argc, JSValueConst *argv)
 {
@@ -4668,6 +4882,9 @@ JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const
     bool x = magic == D_MOUSE_OFFSET_X || magic == D_MOUSE_LAYER_X;
     bool layer = magic == D_MOUSE_LAYER_X || magic == D_MOUSE_LAYER_Y;
     double page = x ? event->page_x : event->page_y;
+    // A click no pointer placed has no point to measure: Blink answers its
+    // offset 0 wherever its target is, and asks for no box to do it.
+    if (!layer && event->positionless) return JS_NewFloat64(ctx, 0);
     DValue *entry = JS_GetOpaque(event->target, dom->node_class);
     const os64_html_node_t *target = entry != NULL ? entry->node : NULL;
     bool ours = target != NULL && (entry->dom == dom || (dom->cluster != NULL && entry->dom->cluster == dom->cluster));
@@ -4682,6 +4899,128 @@ JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const
     // origin, so the view's scroll counts against it.
     if (layer) return JS_NewFloat64(ctx, client - (x ? box.layer_x : box.layer_y));
     return JS_NewFloat64(ctx, client - (x ? box.x + box.border_left : box.y + box.border_top));
+}
+
+/* A new array of `list`'s elements (an event's coalesced or predicted
+ * list, which no page holds), or an empty one for none. Defined, never
+ * [[Set]], as pointer_list_add's. */
+static JSValue pointer_list(JSContext *ctx, JSValueConst list)
+{
+    JSValue copy = JS_NewArray(ctx);
+    if (JS_IsException(copy) || JS_IsUndefined(list)) return copy;
+    uint32_t length = 0;
+    JSValue count = JS_GetPropertyStr(ctx, list, "length");
+    int read = JS_IsException(count) ? -1 : JS_ToUint32(ctx, &length, count);
+    JS_FreeValue(ctx, count);
+    if (read < 0) {
+        JS_FreeValue(ctx, copy);
+        return JS_EXCEPTION;
+    }
+    for (uint32_t i = 0; i < length; i++)
+        if (JS_DefinePropertyValueUint32(ctx, copy, i, JS_GetPropertyUint32(ctx, list, i), JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, copy);
+            return JS_EXCEPTION;
+        }
+    return copy;
+}
+
+/* A host pointermove's or pointerrawupdate's coalesced sample for the
+ * event's target now, made at the first call under that target and added
+ * to event->coalesced: one trusted event copied from it, as Chrome 159
+ * answers for a mouse (ITEM8_STATE.md, S10 and S18). The copy has the
+ * event's type, time, view, coordinates, movement, buttons, modifiers and
+ * pointer fields, and the event's target, which it keeps; it neither
+ * bubbles nor can be canceled, is not composed, was never dispatched, its
+ * detail is 0, its relatedTarget and sourceCapabilities null, and its own
+ * lists empty (so a call on it makes no copy of its own). The sample, or
+ * JS_EXCEPTION. */
+static JSValue pointer_coalesce(os64_dom_t *dom, JSContext *ctx, DEvent *event)
+{
+    JSValue list = JS_IsUndefined(event->coalesced) ? JS_NewArray(ctx) : JS_DupValue(ctx, event->coalesced);
+    if (JS_IsException(list)) return list;
+    JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[D_UI_POINTER]->value, event->type, false, false,
+                                       true);
+    DEvent *copy = JS_IsException(object) ? NULL : JS_GetOpaque(object, dom->event_class);
+    JSValue empty = copy == NULL || ui_defaults(dom, ctx, copy, D_UI_POINTER) < 0 ? JS_EXCEPTION : JS_NewArray(ctx);
+    uint32_t at = 0;
+    JSValue count = JS_IsException(empty) ? JS_EXCEPTION : JS_GetPropertyStr(ctx, list, "length");
+    int read = JS_IsException(count) ? -1 : JS_ToUint32(ctx, &at, count);
+    JS_FreeValue(ctx, count);
+    if (read < 0 || JS_DefinePropertyValueUint32(ctx, list, at, JS_DupValue(ctx, object), JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, empty);
+        JS_FreeValue(ctx, list);
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, copy->target);
+    copy->target = JS_DupValue(ctx, event->target);
+    copy->time = event->time;
+    ui_set(ctx, copy, U_VIEW, JS_DupValue(ctx, event->detail[U_VIEW]));
+    ui_set(ctx, copy, U_TEXT, JS_DupValue(ctx, event->detail[U_TEXT]));
+    copy->modifiers = event->modifiers;
+    copy->screen_x = event->screen_x;
+    copy->screen_y = event->screen_y;
+    copy->client_x = event->client_x;
+    copy->client_y = event->client_y;
+    copy->page_x = event->page_x;
+    copy->page_y = event->page_y;
+    copy->movement_x = event->movement_x;
+    copy->movement_y = event->movement_y;
+    copy->button = event->button;
+    copy->buttons = event->buttons;
+    copy->positionless = event->positionless;
+    copy->pointer_id = event->pointer_id;
+    copy->is_primary = event->is_primary;
+    copy->width = event->width;
+    copy->height = event->height;
+    copy->pressure = event->pressure;
+    copy->tangential_pressure = event->tangential_pressure;
+    copy->tilt_x = event->tilt_x;
+    copy->tilt_y = event->tilt_y;
+    copy->twist = event->twist;
+    copy->altitude = event->altitude;
+    copy->azimuth = event->azimuth;
+    copy->coalesced = empty;
+    JS_FreeValue(ctx, event->coalesced);
+    event->coalesced = list;
+    return object;
+}
+
+/* getCoalescedEvents (Pointer Events § 4.1.3): the dictionary's list, or
+ * for a host move a list of one sample, or none. A host move keeps one
+ * sample per target it is asked under, and a sample's target never
+ * changes: inside a shadow tree the call answers a sample targeting the
+ * inner node, outside it and after the dispatch the one targeting the
+ * host, so a sample a listener kept still names the target it was made
+ * for (Chrome 159, kit frames-f3/click c3_r1.html's capture). */
+static JSValue pointer_coalesced(os64_dom_t *dom, JSContext *ctx, DEvent *event)
+{
+    if (!event->coalesce_owed) return pointer_list(ctx, event->coalesced);
+    JSValue sample = JS_UNDEFINED;
+    uint32_t length = 0;
+    if (!JS_IsUndefined(event->coalesced)) {
+        JSValue count = JS_GetPropertyStr(ctx, event->coalesced, "length");
+        int read = JS_IsException(count) ? -1 : JS_ToUint32(ctx, &length, count);
+        JS_FreeValue(ctx, count);
+        if (read < 0) return JS_EXCEPTION;
+    }
+    for (uint32_t i = 0; i < length && JS_IsUndefined(sample); i++) {
+        JSValue item = JS_GetPropertyUint32(ctx, event->coalesced, i);
+        DEvent *copy = JS_GetOpaque(item, dom->event_class);
+        if (copy != NULL && JS_StrictEq(ctx, copy->target, event->target))
+            sample = item;
+        else
+            JS_FreeValue(ctx, item);
+    }
+    if (JS_IsUndefined(sample)) sample = pointer_coalesce(dom, ctx, event);
+    if (JS_IsException(sample)) return sample;
+    JSValue list = JS_NewArray(ctx);
+    if (JS_IsException(list) || JS_DefinePropertyValueUint32(ctx, list, 0, sample, JS_PROP_C_W_E) < 0) {
+        if (JS_IsException(list)) JS_FreeValue(ctx, sample);
+        JS_FreeValue(ctx, list);
+        return JS_EXCEPTION;
+    }
+    return list;
 }
 
 static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
@@ -4710,12 +5049,14 @@ static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     case UM_DELTA_MODE: return JS_NewUint32(ctx, event->delta_mode);
     case UM_VIEW: return JS_DupValue(ctx, event->detail[U_VIEW]);
     case UM_DETAIL: return JS_NewInt32(ctx, event->ui_detail);
-    /* Blink's rule (kit frames-f3/click DESIGN_STATE.md § C1.D): a mouse
-     * family event's which is its stored button plus one, trusted or
-     * constructed, and MouseEvent's button reads a stored -1 (none) as 0,
-     * where PointerEvent's reads it as it is. */
+    /* Blink's rule (kit frames-f3/click DESIGN_STATE.md § C1.D, T5_STATE.md
+     * § 1d): a mouse family event's which is its stored button plus one, a
+     * KeyboardEvent's its keyCode, any other's 0, trusted or constructed.
+     * MouseEvent's button reads a stored -1 (none) as 0, where
+     * PointerEvent's reads it as it is. */
     case UM_WHICH:
-        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1) : event->which);
+        return JS_NewUint32(ctx, ui_is_mouse(event->ui) ? (uint32_t)(event->button + 1)
+                                 : ui_implements(event, D_UI_KEYBOARD) ? event->key_code : 0);
     case UM_SCREEN_X: return JS_NewFloat64(ctx, event->screen_x);
     case UM_SCREEN_Y: return JS_NewFloat64(ctx, event->screen_y);
     case UM_CLIENT_X: return JS_NewFloat64(ctx, event->client_x);
@@ -4737,7 +5078,11 @@ static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     case UM_COMPOSING: return JS_NewBool(ctx, event->composing);
     case UM_CHAR_CODE: return JS_NewUint32(ctx, event->char_code);
     case UM_KEY_CODE: return JS_NewUint32(ctx, event->key_code);
-    case UM_DATA_TRANSFER: return JS_NULL;
+    case UM_SOURCE_CAPS:
+        return JS_IsUndefined(event->detail[U_CAPS]) ? JS_NULL : JS_DupValue(ctx, event->detail[U_CAPS]);
+    case UM_COALESCED: return pointer_coalesced(dom, ctx, event);
+    case UM_PREDICTED: return pointer_list(ctx, event->predicted);
+    case UM_DATA_TRANSFER: return JS_DupValue(ctx, event->detail[U_RELATED]);
     case UM_TARGET_RANGES: return JS_NewArray(ctx);
     case UM_INIT_UI: case UM_INIT_MOUSE: case UM_INIT_KEYBOARD: case UM_INIT_COMPOSITION:
         return ui_init(dom, ctx, event, argc, argv, member);
@@ -4758,30 +5103,71 @@ static int ui_kind_of(os64_dom_event_kind_t kind)
     }
 }
 
+/* Whether a host event of `kind` carries the window's
+ * InputDeviceCapabilities as its sourceCapabilities, as Chrome 159's do
+ * (kit frames-f3/click ITEM8_STATE.md, S1 to S6 and S14 to S16): a mouse
+ * event, a click, auxclick or contextmenu, and a key's events do; the
+ * pointer family (the pointer* types and the capture events) does not, nor
+ * a click no pointer placed (a key's); the focus events do when a person's
+ * press or key moved the focus. The host sends no wheel event (S7). */
+static bool ui_host_caps(const os64_dom_t *dom, const os64_dom_event_t *ev, int kind)
+{
+    static const char *const kCaptureEvents[] = {"gotpointercapture", "lostpointercapture"};
+    switch (kind) {
+    case D_UI_KEYBOARD: case D_UI_MOUSE: return true;
+    case D_UI_FOCUS: return dom->focus_person;
+    case D_UI_POINTER:
+        if (ev->positionless || ev->type == NULL ||
+            (os64_strlen(ev->type) >= 7 && os64_memcmp(ev->type, "pointer", 7) == 0))
+            return false;
+        for (size_t i = 0; i < sizeof(kCaptureEvents) / sizeof(kCaptureEvents[0]); i++)
+            if (os64_strcmp(ev->type, kCaptureEvents[i]) == 0) return false;
+        return true;
+    default: return false;
+    }
+}
+
 /* A host event as the UI event its kind names, trusted: its view the
  * window (a SubmitEvent has none), its other node its relatedTarget or
- * submitter. A mouse event's `which` is its button's, one up, and a key
- * event's its keyCode, as Blink answers (UI Events § 8.3 leaves both to
- * the browser). An InputEvent's data is null and its inputType "": the
- * host does not say what the edit was (DEBTS.md), and a KeyboardEvent's
- * code is "" for the same reason. */
+ * submitter (`which` is ui_member's to answer), its sourceCapabilities as
+ * ui_host_caps says, and a pointermove or pointerrawupdate owing the samples
+ * getCoalescedEvents answers (pointer_coalesced). An InputEvent's inputType
+ * is the host's, "" when it names none, its dataTransfer null (that slot is
+ * no node's: no drag or paste reaches a page), and its data null: the host does
+ * not say what an edit inserted (DEBTS.md), and a KeyboardEvent's code is
+ * "" for the same reason. */
 static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_event_t *ev, int kind)
 {
     JSValue object = d_event_new_at(dom, ctx, dom->ui_prototypes[kind]->value, ev->type, ev->bubbles,
                                     ev->cancelable, true, ev->at_us);
     if (JS_IsException(object)) return object;
     DEvent *event = JS_GetOpaque(object, dom->event_class);
-    JSValue related = JS_NULL, key = JS_UNDEFINED;
+    JSValue related = JS_NULL, key = JS_UNDEFINED, input_type = JS_UNDEFINED;
     bool failed = ui_defaults(dom, ctx, event, kind) < 0;
-    if (!failed && ev->related != NULL) related = d_wrap(dom, ctx, ev->related);
+    if (!failed && ev->related != NULL && kind != D_UI_INPUT) related = d_wrap(dom, ctx, ev->related);
     if (!failed && kind == D_UI_KEYBOARD) key = JS_NewString(ctx, ev->key != NULL ? ev->key : "");
-    if (failed || JS_IsException(related) || JS_IsException(key)) {
+    if (!failed && kind == D_UI_INPUT && ev->input_type != NULL) input_type = JS_NewString(ctx, ev->input_type);
+    if (failed || JS_IsException(related) || JS_IsException(key) || JS_IsException(input_type)) {
         JS_FreeValue(ctx, related);
         JS_FreeValue(ctx, key);
+        JS_FreeValue(ctx, input_type);
         JS_FreeValue(ctx, object);
         return JS_EXCEPTION;
     }
+    if (!JS_IsUndefined(input_type)) ui_set(ctx, event, U_TEXT2, input_type);
+    if (ui_host_caps(dom, ev, kind)) {
+        JSValue caps = caps_window(dom, ctx);
+        if (JS_IsException(caps)) {
+            JS_FreeValue(ctx, related);
+            JS_FreeValue(ctx, key);
+            JS_FreeValue(ctx, object);
+            return JS_EXCEPTION;
+        }
+        ui_set(ctx, event, U_CAPS, caps);
+    }
     if (kind != D_UI_SUBMIT) ui_set(ctx, event, U_VIEW, d_window_identity(dom, ctx));
+    event->coalesce_owed = kind == D_UI_POINTER && ev->type != NULL &&
+        (os64_strcmp(ev->type, "pointermove") == 0 || os64_strcmp(ev->type, "pointerrawupdate") == 0);
     ui_set(ctx, event, U_RELATED, related);
     event->ui_detail = ev->detail;
     if (ui_is_mouse(kind) || kind == D_UI_KEYBOARD)
@@ -4798,6 +5184,7 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
          * read from it (ui_member's UM_WHICH). */
         event->button = (int16_t)ev->button;
         event->buttons = ev->buttons;
+        event->positionless = ev->positionless;
         /* Movement is a move's alone, and the sample's being dispatched
          * (pointer.c): a click or a boundary event at the same sample has
          * none. */
@@ -4819,7 +5206,7 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
         ui_set(ctx, event, U_TEXT, key);
         event->key_code = ev->key_code;
         event->char_code = ev->char_code;
-        event->which = ev->key_code;
+        event->repeat = ev->repeat;
     }
     return object;
 }
@@ -4843,7 +5230,9 @@ JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
     if (d_window_document(dom, node)) ui_set(ctx, event, U_VIEW, d_window_identity(dom, ctx));
     if (from != NULL) {
         /* Chrome 159 (FOCUS.md p10): a label's control hears the click the
-         * label heard, its trust, its detail and its pointer's place. */
+         * label heard, its trust, its detail, its pointer's place and its
+         * sourceCapabilities (ITEM8_STATE.md, S14). */
+        ui_set(ctx, event, U_CAPS, JS_DupValue(ctx, from->detail[U_CAPS]));
         event->native_activation = from->native_activation;
         event->ui_detail = from->ui_detail;
         event->modifiers = from->modifiers;
@@ -4860,6 +5249,17 @@ JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
             event->pointer_id = from->pointer_id;
             event->is_primary = from->is_primary;
             event->pressure = from->pressure;
+        }
+    } else {
+        /* element.click(): no pointer placed it, so Chrome 159 gives it
+         * client and screen 0, page the window's scroll and offset 0
+         * (kit frames-f3/click T5_STATE.md § 1f). A label's forwarded click
+         * above keeps its origin's place and is measured. */
+        event->positionless = true;
+        if (d_window_document(dom, node)) {
+            os64_dom_view_t view = d_view_now(dom);
+            event->page_x = view.scroll_x;
+            event->page_y = view.scroll_y;
         }
     }
     return object;
@@ -4895,7 +5295,8 @@ int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     static const struct { uint8_t kind, member; const char *name; int8_t argc; } kMembers[] = {
         /* argc -1: an attribute. */
         {D_UI_EVENT, UM_VIEW, "view", -1}, {D_UI_EVENT, UM_DETAIL, "detail", -1},
-        {D_UI_EVENT, UM_WHICH, "which", -1}, {D_UI_EVENT, UM_INIT_UI, "initUIEvent", 1},
+        {D_UI_EVENT, UM_SOURCE_CAPS, "sourceCapabilities", -1}, {D_UI_EVENT, UM_WHICH, "which", -1},
+        {D_UI_EVENT, UM_INIT_UI, "initUIEvent", 1},
         {D_UI_MOUSE, UM_SCREEN_X, "screenX", -1}, {D_UI_MOUSE, UM_SCREEN_Y, "screenY", -1},
         {D_UI_MOUSE, UM_CLIENT_X, "clientX", -1}, {D_UI_MOUSE, UM_CLIENT_Y, "clientY", -1},
         {D_UI_MOUSE, UM_CLIENT_X, "x", -1}, {D_UI_MOUSE, UM_CLIENT_Y, "y", -1},
@@ -4924,7 +5325,8 @@ int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {D_UI_POINTER, UM_HEIGHT, "height", -1}, {D_UI_POINTER, UM_PRESSURE, "pressure", -1},
         {D_UI_POINTER, UM_TANGENTIAL_PRESSURE, "tangentialPressure", -1},
         {D_UI_POINTER, UM_TILT_X, "tiltX", -1}, {D_UI_POINTER, UM_TILT_Y, "tiltY", -1},
-        {D_UI_POINTER, UM_TWIST, "twist", -1},
+        {D_UI_POINTER, UM_TWIST, "twist", -1}, {D_UI_POINTER, UM_COALESCED, "getCoalescedEvents", 0},
+        {D_UI_POINTER, UM_PREDICTED, "getPredictedEvents", 0},
         {D_UI_WHEEL, UM_DELTA_X, "deltaX", -1}, {D_UI_WHEEL, UM_DELTA_Y, "deltaY", -1},
         {D_UI_WHEEL, UM_DELTA_Z, "deltaZ", -1}, {D_UI_WHEEL, UM_DELTA_MODE, "deltaMode", -1},
     };
@@ -4946,7 +5348,17 @@ int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         }
     }
     JS_FreeValue(ctx, event_prototype);
+    /* The members marked [SecureContext] in their IDL, absent from an
+     * insecure page's prototypes as in Chrome 159 (kit frames-f3/click
+     * c3_r1.html's capture: getCoalescedEvents is, getPredictedEvents and
+     * sourceCapabilities are not). */
+    static const int kSecureOnly[] = {UM_COALESCED};
+    bool secure = d_secure_context(dom);
     for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++) {
+        bool absent = false;
+        for (size_t s = 0; !secure && s < sizeof(kSecureOnly) / sizeof(kSecureOnly[0]); s++)
+            absent = absent || kMembers[i].member == kSecureOnly[s];
+        if (absent) continue;
         JSValueConst prototype = dom->ui_prototypes[kMembers[i].kind]->value;
         int magic = kMembers[i].kind << 8 | kMembers[i].member;
         int result = kMembers[i].argc < 0
@@ -4987,7 +5399,7 @@ int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                                           JS_PROP_ENUMERABLE) < 0)
                 result = -1;
     for (int kind = 0; kind < D_UI_KINDS; kind++) JS_FreeValue(ctx, interfaces[kind]);
-    return result;
+    return result < 0 ? -1 : caps_install(dom, ctx, global);
 }
 
 /* ── EventTarget and Window, their names (0f's P1b) ─────────────────────

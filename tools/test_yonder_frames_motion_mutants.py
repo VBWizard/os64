@@ -139,8 +139,8 @@ mutants = [
      '        if (put_off != NULL || !frame_place(c) || c->place.came_in)\n            continue;\n',
      '        if (put_off != NULL || !frame_place(c))\n            continue;\n', CASES),
     ('hidden-frame-asks', YONDER,
-     '        if (!frame_place(c))\n            continue;\n        if ((next = motion_next_of(c)) < due)',
-     '        if ((next = motion_next_of(c)) < due)', CASES),
+     '        if (!frame_place(c))\n            continue;\n        if (motion_finish_due(c))\n            return 0;',
+     '        if (motion_finish_due(c))\n            return 0;', CASES),
     # A moving frame's place is judged again only when the stamp moved, and
     # the stamp moves with the boxes' moves and the scrolls.
     ('place-judged-every-time', YONDER,
@@ -203,20 +203,20 @@ mutants = [
      '', CASES),
     # A frame's pause is said on the root's record.
     ('frames-pause-not-said', YONDER,
-     '    frames_pause_said();\n    char why[64]',
-     '    (void)frames_pause_said;\n    char why[64]', CASES),
+     '    frames_pause_said();\n    if (motion_finish_owed',
+     '    (void)frames_pause_said;\n    if (motion_finish_owed', CASES),
     # A frame's layout for its animations is the walk's, and their frame.
     ('motion-layout-not-owed', YONDER,
      'c->frame_owed || c->motion_owed || c->frame_laid_at',
      'c->frame_owed || c->frame_laid_at', CASES),
     ('motion-layout-unrecorded', YONDER,
-     '    bool for_motion = c->motion_owed;',
+     '    bool for_motion = c->motion_owed && !c->motion_owed_finish;',
      '    bool for_motion = false;', CASES),
     ('motion-owed-still-due', YONDER,
      '|| motion_unpainted(p) ||\n        p->motion_owed)\n        return YONDER_NEVER;\n    // The rule first',
      '|| motion_unpainted(p))\n        return YONDER_NEVER;\n    // The rule first', CASES),
     ('frame-tick-refused-not-laid', YONDER,
-     '        frame_motion_owe(c, true, now);\n        return own;\n    }\n    if (moved) {\n        frame_forms_moved(c);',
+     '        frame_motion_owe(c, LAID_FOR_TICK, now);\n        return own;\n    }\n    if (moved) {\n        frame_forms_moved(c);',
      '        return own;\n    }\n    if (moved) {\n        frame_forms_moved(c);', CASES),
     # A frame come into view is brought to now before the paint.
     ('frames-came-in-not-ticked', YONDER,
@@ -239,8 +239,8 @@ mutants = [
     # A tick not taken is charged to the layout standing in for it
     # (motion_carried), the page's and a frame's.
     ('frame-tick-not-carried', YONDER,
-     '        c->motion_carried = own;\n        frame_motion_owe(c, true, now);',
-     '        frame_motion_owe(c, true, now);', CASES),
+     '        c->motion_carried = own;\n        frame_motion_owe(c, LAID_FOR_TICK, now);',
+     '        frame_motion_owe(c, LAID_FOR_TICK, now);', CASES),
     ('root-tick-not-carried', YONDER,
      '        g.page.motion_carried = cost_so_far(PS_TICKS) - own_from;',
      '        g.page.motion_carried = 0;', CASES),
@@ -277,7 +277,7 @@ mutants = [
     # Backstop: nothing owes a layout while a refusal holds, so this is
     # expected to be equivalent.
     ('refusal-return-keeps-owed', YONDER,
-     '        c->motion_owed = c->motion_owed_tick = false;\n        c->motion_carried = 0;\n        return;\n    }',
+     '        c->motion_owed = c->motion_owed_tick = c->motion_owed_finish = false;\n        c->motion_carried = 0;\n        return;\n    }',
      '        c->motion_carried = 0;\n        return;\n    }', CASES),
     ('owed-layout-keeps-its-old-time', YONDER,
      '        if (c->motion_owed) {\n            c->motion_owed_at = now;\n            continue;\n        }\n',
@@ -285,9 +285,9 @@ mutants = [
     # The costs are compared before a tree is walked, and the frames are
     # asked once each.
     ('pause-walks-before-the-compare', YONDER,
-     '    if (!lay_may && !tick_may)\n        return false;\n    bool lay_owed',
-     '    bool walked = flow_motion_pending_in(p->tree, false);\n    if (!walked && !lay_may && !tick_may)\n'
-     '        return false;\n    bool lay_owed', CASES),
+     '    if (!lay_may && !tick_may && !ended)\n        return MOTION_SAYS_NOTHING;\n    bool lay_owed',
+     '    bool walked = flow_motion_pending_in(p->tree, false);\n    if (!walked && !lay_may && !tick_may && !ended)\n'
+     '        return MOTION_SAYS_NOTHING;\n    bool lay_owed', CASES),
     ('loop-asks-each-frame-twice', YONDER,
      '        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &stepped);\n        if (asked < due)',
      '        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &stepped);\n'
@@ -351,7 +351,7 @@ mutants = [
     ('came-in-refused-owes', YONDER,
      '            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved) {\n',
      '            !flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved))\n'
-     '            frame_motion_owe(c, true, now);\n        else if (moved) {\n', CASES),
+     '            frame_motion_owe(c, LAID_FOR_TICK, now);\n        else if (moved) {\n', CASES),
     # The scrolls that move a place.
     ('frame-scroll-moves-no-scroll', YONDER,
      '    c->frame_scroll = to;\n    s_scrolls_moved++;\n',
@@ -385,7 +385,7 @@ mutants = [
      '    c->motion = (Motion){0};\n    c->motion_pause[0]',
      '    c->motion_pause[0]', CASES),
     ('list-leave-keeps-the-ask', YONDER,
-     '        c->motion_owed = c->motion_owed_tick = false;\n        c->motion_carried = 0;\n        c->motion.layout.painting',
+     '        c->motion_owed = c->motion_owed_tick = c->motion_owed_finish = false;\n        c->motion_carried = 0;\n        c->motion.layout.painting',
      '        c->motion_carried = 0;\n        c->motion.layout.painting', CASES),
     # Expected to be equivalent: a new document's first layout sets it
     # before anything reads it.

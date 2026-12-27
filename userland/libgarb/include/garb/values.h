@@ -219,6 +219,12 @@ typedef enum {
     // Backgrounds 3 § 3.5: a KEYWORD a layer, scroll, fixed or local.
     // `fixed` and `local` are approximated (garb_set_approximated).
     GARB_BACKGROUND_ATTACHMENT,
+    // SVG 2 § 11.10.1.1 and CSS Inline 3 §§ 4.1 and 4.2, a KEYWORD each:
+    // where a text chunk sits against its position (inherited, start,
+    // middle or end), the baseline a text's characters sit on (inherited)
+    // and the one an inline aligns to its parent's (not inherited). The
+    // last two take Chrome 159's words, `auto` the initial of both.
+    GARB_TEXT_ANCHOR, GARB_DOMINANT_BASELINE, GARB_ALIGNMENT_BASELINE,
     GARB_NPROPS
 } garb_prop_t;
 

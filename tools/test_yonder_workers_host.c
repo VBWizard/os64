@@ -126,6 +126,7 @@ struct os64_dom {
 };
 
 static int s_runtimes, s_doms, s_stores, s_spinning;
+static int s_echoed;    // echoes an "echo" worker has posted back
 static int s_runtime_refuse, s_binding_refuse;
 static size_t s_runtime_memory, s_runtime_stack;
 
@@ -509,6 +510,8 @@ os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t work
         os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_POST, .pack = copy, .pack_length = pack_length};
         if (dom->provider.link(dom->provider.opaque, dom->token, &ask) != OS64_DOM_LINK_OK)
             free(copy);
+        else
+            __atomic_add_fetch(&s_echoed, 1, __ATOMIC_ACQ_REL);
     }
     return (os64_dom_arrival_t)0;
 }
@@ -1135,7 +1138,10 @@ static void case_bound(yonder_workers_t *w)
 }
 
 // An owner gone: its workers stop, nothing more of theirs is heard, and the
-// turn frees their records once their threads are done.
+// turn frees their records once their threads are done. Both workers are
+// running and the echo has answered once before the owner goes, and a
+// second echo waits unheard in the owner's inbox: every step runs on every
+// run, so the count is one number, and what is dropped is a real message.
 static void case_owner_gone(yonder_workers_t *w)
 {
     os64_dom_link_t a = start(w, kOther, "http://test/gone-a.js");
@@ -1146,16 +1152,29 @@ static void case_owner_gone(yonder_workers_t *w)
         (void)yonder_workers_turn(w);
     check(wait_spinning(w, 1), "the gone owner's spinner runs");
     check(post(w, b, pack_of(1), 4) == OS64_DOM_LINK_OK, "a post before the owner goes");
+    yonder_worker_item_t item;
+    uint32_t n = 0;
+    bool got = next_item(w, kOther, &item);
+    if (got && item.kind == YONDER_WORKER_ITEM_MESSAGE && item.length == 4)
+        memcpy(&n, item.pack, 4);
+    yonder_workers_item_free(&item);
+    check(got && n == 1, "the owner hears the echo before it goes");
+    int echoed = __atomic_load_n(&s_echoed, __ATOMIC_ACQUIRE);
+    check(post(w, b, pack_of(2), 4) == OS64_DOM_LINK_OK, "a second post before the owner goes");
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (__atomic_load_n(&s_echoed, __ATOMIC_ACQUIRE) == echoed && now_us() < deadline)
+        usleep(200);
+    check(__atomic_load_n(&s_echoed, __ATOMIC_ACQUIRE) == echoed + 1, "its echo waits for the owner");
     yonder_workers_owner_gone(w, a);
     yonder_workers_owner_gone(w, b);
-    yonder_worker_item_t item;
     check(!yonder_workers_take(w, kOther, &item), "a gone owner hears nothing");
-    uint64_t deadline = now_us() + 10u * 1000000u;
+    deadline = now_us() + 10u * 1000000u;
     while (yonder_workers_counts(w).live != 0 && now_us() < deadline) {
         (void)yonder_workers_turn(w);
         usleep(200);
     }
     check(yonder_workers_counts(w).live == 0, "the gone owner's workers end");
+    check(!yonder_workers_take(w, kOther, &item), "nor once they have ended");
     check(yonder_workers_next(w, kOther) == UINT64_MAX, "and their records are freed");
 }
 

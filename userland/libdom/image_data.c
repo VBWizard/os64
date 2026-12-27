@@ -35,7 +35,7 @@ int d_image_data_settings(JSContext *ctx, JSValueConst settings)
     const char *supported[] = {"srgb", "rgba-unorm8"};
     const char *other[] = {"display-p3", "rgba-float16"};
     for (unsigned i = 0; i < 2; ++i) {
-        JSValue value = JS_GetPropertyStr(ctx, settings, names[i]);
+        JSValue value = d_dictionary_get(ctx, settings, names[i]);
         if (JS_IsException(value)) return -1;
         if (!JS_IsUndefined(value)) {
             size_t length;

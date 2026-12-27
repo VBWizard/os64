@@ -158,30 +158,39 @@ JSValue d_canvas_result(JSContext *ctx, canvas_status_t status)
     return d_error(ctx, status == CANVAS_LIMIT || status == CANVAS_NO_MEMORY ?
         "QuotaExceededError" : status == CANVAS_UNSUPPORTED ? "NotSupportedError" : "InvalidStateError", "Canvas operation refused");
 }
-/* The unsupported creation profiles are refused, so callers do not mistake
- * a transparent sRGB bitmap for an opaque or wide-gamut one. */
-static int settings(JSContext *ctx, JSValueConst object)
+/* CanvasRenderingContext2DSettings, read in WebIDL's order. The
+ * unsupported creation profiles are refused (0), so callers do not mistake
+ * a transparent sRGB bitmap for an opaque or wide-gamut one; a value no
+ * member's type takes throws. willReadFrequently is the enum Chrome 159
+ * converts it to (CanvasWillReadFrequently: "true", "false", "undefined"),
+ * so `true` is "true" and "yes" a TypeError (kit missing_probe/m2a2):
+ * *read_frequently says whether it was "true", the one member
+ * getContextAttributes gives back as asked. */
+static int settings(JSContext *ctx, JSValueConst object, bool *read_frequently)
 {
+    *read_frequently = false;
     if (JS_IsUndefined(object) || JS_IsNull(object)) return 1;
     if (!JS_IsObject(object)) return 1;
     const char *names[] = {"alpha", "colorSpace", "colorType", "desynchronized", "willReadFrequently"};
     bool supported = true;
     for (unsigned i = 0; i < 5; ++i) {
-        JSValue v = JS_GetPropertyStr(ctx, object, names[i]);
+        JSValue v = d_dictionary_get(ctx, object, names[i]);
         if (JS_IsException(v)) return -1;
         if (!JS_IsUndefined(v)) {
-            if (i == 1 || i == 2) {
+            if (i == 1 || i == 2 || i == 4) {
                 size_t n; const char *s = JS_ToCStringLen(ctx, &n, v);
                 if (!s) { JS_FreeValue(ctx, v); return -1; }
-                const char *yes = i == 1 ? "srgb" : "unorm8";
-                const char *no = i == 1 ? "display-p3" : "float16";
+                const char *yes = i == 1 ? "srgb" : i == 2 ? "unorm8" : "true";
+                const char *no = i == 1 ? "display-p3" : i == 2 ? "float16" : "false";
                 bool primary = n == os64_strlen(yes) && !os64_memcmp(s, yes, n);
                 bool secondary = n == os64_strlen(no) && !os64_memcmp(s, no, n);
+                bool unset = i == 4 && n == 9 && !os64_memcmp(s, "undefined", 9);
                 JS_FreeCString(ctx, s);
-                if (!primary && !secondary) {
+                if (!primary && !secondary && !unset) {
                     JS_FreeValue(ctx, v); JS_ThrowTypeError(ctx, "Invalid Canvas %s", names[i]); return -1;
                 }
-                supported &= primary;
+                if (i == 4) *read_frequently = primary;
+                else supported &= primary;
             } else if (i == 0) supported &= JS_ToBool(ctx, v) != 0;
         }
         JS_FreeValue(ctx, v);
@@ -205,7 +214,8 @@ static JSValue get_context(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (!two) return JS_NULL;
     DValue *e = d_find(dom, node);
     if (d_more_peek(e)->canvas_object) return JS_DupValue(ctx, d_more_peek(e)->canvas_object->value);
-    int supported = settings(ctx, argc > 1 ? argv[1] : JS_UNDEFINED);
+    bool read_frequently;
+    int supported = settings(ctx, argc > 1 ? argv[1] : JS_UNDEFINED, &read_frequently);
     if (supported < 0) return JS_EXCEPTION;
     /* A dictionary getter may itself have created the context. */
     if (d_more_peek(e)->canvas_object) return JS_DupValue(ctx, d_more_peek(e)->canvas_object->value);
@@ -222,10 +232,50 @@ static JSValue get_context(JSContext *ctx, JSValueConst self, int argc, JSValueC
     d_view_keep(e, held);
     /* d_canvas_prepare's success made the DValueMore. */
     e->more->canvas_object = held;
+    e->more->canvas_read_frequently = read_frequently;
     storage->contexts++;
     JS_SetOpaque(object, e);
     d_canvas_touch(e);
     return JS_DupValue(ctx, object);
+}
+/* `text` defined as `object`'s `name`, -1 with an exception pending when
+ * the string could not be made: made and checked first, as
+ * JS_DefinePropertyValueStr would keep an exception as the value. */
+static int define_text(JSContext *ctx, JSValueConst object, const char *name, const char *text)
+{
+    JSValue value = JS_NewString(ctx, text);
+    if (JS_IsException(value)) return -1;
+    return JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E);
+}
+
+/* getContextAttributes(): what the context really is, a new dictionary
+ * at each call, its members in WebIDL's order. A context is made only for
+ * the profile libcanvas keeps (settings), a transparent 8-bit sRGB store
+ * that presents nothing early, so all but willReadFrequently are that
+ * store's, and willReadFrequently is what getContext was asked. */
+static JSValue context_attributes(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                  JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (!dom) return JS_EXCEPTION;
+    DValue *e = JS_GetOpaque(self, dom->canvas_class);
+    if (!e || !d_same_cluster(e->dom, dom)) return JS_ThrowTypeError(ctx, "Expected a CanvasRenderingContext2D");
+    JSValue object = JS_NewObject(ctx), tone = JS_NewObject(ctx);
+    if (JS_IsException(object) || JS_IsException(tone) ||
+        define_text(ctx, tone, "mode", "standard") < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "alpha", JS_TRUE, JS_PROP_C_W_E) < 0 ||
+        define_text(ctx, object, "colorSpace", "srgb") < 0 || define_text(ctx, object, "colorType", "unorm8") < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "desynchronized", JS_FALSE, JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "toneMapping", JS_DupValue(ctx, tone), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, object, "willReadFrequently",
+                                  JS_NewBool(ctx, d_more_peek(e)->canvas_read_frequently), JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, tone);
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, tone);
+    return object;
 }
 static int integer(JSContext *ctx, JSValueConst v, int64_t *out)
 {
@@ -239,20 +289,64 @@ static int integer(JSContext *ctx, JSValueConst v, int64_t *out)
     return 0;
 }
 static uint8_t byte(double v) { return (uint8_t)(v <= 0 ? 0 : v >= 255 ? 255 : floor(v + .5)); }
-static int color(JSContext *ctx, JSValueConst value, uint32_t *out, bool *current, double *alpha)
+/* Repeated palette assignments can avoid setting up a CSS parser. Keep
+ * short literals by value, including the unrounded alpha used by getters.
+ * Entries belong to the binding and hold no engine or drawing state. */
+enum { COLOR_SLOTS = 32, COLOR_BYTES = 64 };
+typedef struct {
+    double alpha;
+    uint32_t argb;
+    uint8_t length;
+    char text[COLOR_BYTES];
+} DCanvasColor;
+struct DCanvasColors {
+    DCanvasColor entries[COLOR_SLOTS];
+    unsigned next;
+};
+
+static int color(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
+                 uint32_t *out, bool *current, double *alpha)
 {
+    /* Conversion may run script, even for a familiar color. */
     size_t n; const char *s = JS_ToCStringLen(ctx, &n, value);
     if (!s) return -1;
+    bool cacheable = n && n <= COLOR_BYTES;
+    struct DCanvasColors *colors = dom->canvas_colors;
+    if (cacheable && colors) {
+        for (unsigned i = 0; i < COLOR_SLOTS; ++i) {
+            const DCanvasColor *entry = &colors->entries[i];
+            if (!entry->length) break;
+            if (entry->length != n || os64_memcmp(entry->text, s, n)) continue;
+            *current = false;
+            *alpha = entry->alpha;
+            *out = entry->argb;
+            JS_FreeCString(ctx, s);
+            return 1;
+        }
+    }
     garb_parsed_t parsed = {0}; garb_color_t c;
     garb_status_t status = n <= 65536 ? garb_parse_values_limited(s, n, 2u * 1024 * 1024, &parsed) : GARB_TOO_BIG;
     bool valid = status == GARB_OK && !parsed.incomplete && garb_read_color(parsed.values, parsed.nvalues, &c);
-    JS_FreeCString(ctx, s);
     *current = valid && c.current;
     if (valid) *alpha = c.current ? 1 : c.a;
     if (valid) *out = c.current ? 0xff000000 : ((uint32_t)byte(c.a * 255) << 24) |
         ((uint32_t)byte(c.r) << 16) | ((uint32_t)byte(c.g) << 8) | byte(c.b);
     bool refused = status == GARB_NO_MEMORY || status == GARB_TOO_BIG || parsed.incomplete;
     garb_free(&parsed);
+    /* currentColor must consult the element at assignment time. A missed
+     * cache allocation leaves the successful parse usable. */
+    if (valid && !c.current && cacheable) {
+        if (!colors) dom->canvas_colors = colors = d_alloc(dom, sizeof(*colors));
+        if (colors) {
+            DCanvasColor *entry = &colors->entries[colors->next];
+            colors->next = (colors->next + 1) % COLOR_SLOTS;
+            entry->alpha = *alpha;
+            entry->argb = *out;
+            entry->length = (uint8_t)n;
+            os64_memcpy(entry->text, s, n);
+        }
+    }
+    JS_FreeCString(ctx, s);
     if (refused) { d_error(ctx, "QuotaExceededError", "Canvas color parse refused"); return -1; }
     return valid;
 }
@@ -271,7 +365,7 @@ static JSValue gradient_method(JSContext *ctx,JSValueConst self,int argc,JSValue
         JSValue value=JS_NewStringLen(ctx,string,n);JS_FreeCString(ctx,string);
         if(JS_IsException(value))return value;
         if(offset<0||offset>1){JS_FreeValue(ctx,value);return d_error(ctx,"IndexSizeError","Gradient offset is outside [0,1]");}
-        uint32_t argb;bool current;double alpha;int valid=color(ctx,value,&argb,&current,&alpha);JS_FreeValue(ctx,value);
+        uint32_t argb;bool current;double alpha;int valid=color(g->dom,ctx,value,&argb,&current,&alpha);JS_FreeValue(ctx,value);
         if(valid<0)return JS_EXCEPTION;
         if(!valid)return d_error(ctx,"SyntaxError","Invalid gradient color");
         return d_canvas_result(ctx,canvas_gradient_add_stop(d_more_peek(g)->canvas_gradient,offset,argb));
@@ -330,11 +424,11 @@ static JSValue member_on(JSContext *ctx, os64_dom_t *dom, DValue *e, int argc, J
                     return d_more_peek(e)->canvas?d_canvas_result(ctx,canvas_set_gradient(d_more_peek(e)->canvas,d_more_peek(gradient)->canvas_gradient,magic==C_STROKE)):JS_UNDEFINED;
                 }
                 bool current = false;
-                int ok = color(ctx, argc ? argv[0] : JS_UNDEFINED, &fill, &current, &alpha);
+                int ok = color(dom, ctx, argc ? argv[0] : JS_UNDEFINED, &fill, &current, &alpha);
                 if (ok > 0 && current) {
                     JSValue resolved = d_computed_color(dom, ctx, e->node);
                     if (JS_IsException(resolved)) return JS_EXCEPTION;
-                    ok = color(ctx, resolved, &fill, &current, &alpha);
+                    ok = color(dom, ctx, resolved, &fill, &current, &alpha);
                     JS_FreeValue(ctx, resolved);
                 }
                 if (ok < 0) return JS_EXCEPTION;
@@ -493,7 +587,8 @@ int d_canvas_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     for (unsigned i = 0; i < sizeof(methods)/sizeof(*methods); ++i)
         if (d_method(dom, ctx, prototype, methods[i].name, member, methods[i].length, methods[i].magic) < 0)
             return -1;
-    if (d_method(dom, ctx, dom->prototypes[D_PROTO_CANVAS]->value, "getContext", get_context, 1, 0) < 0)
+    if (d_method(dom, ctx, prototype, "getContextAttributes", context_attributes, 0, 0) < 0 ||
+        d_method(dom, ctx, dom->prototypes[D_PROTO_CANVAS]->value, "getContext", get_context, 1, 0) < 0)
         return -1;
     d_mutation_register(dom, &dom->canvas_mutations, changed);
     return 0;

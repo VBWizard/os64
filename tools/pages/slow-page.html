@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A page too slow to animate still shows its style</title>
+<!--
+  A transition on a page whose animation frames cost more than yonder allows
+  (TRANSITIONS.md section 10): it shows its end at once, and never stays at
+  its start or part of the way. Judged by eye with a real mouse. The page
+  makes itself slow when asked: it fills the widening box with rows until
+  laying it out at another width takes SLOW_MS on the machine it is on, which
+  is past yonder's 200 with room to spare.
+-->
+<style>
+body{margin:0 0 60px 40px;font:16px sans-serif;color:#222;background:#fff;max-width:900px}
+h1{font-size:24px;margin:18px 0 4px}
+h2{font-size:18px;margin:26px 0 4px}
+p{margin:0 0 10px}
+.do{font-weight:bold}
+.fade{width:300px;height:36px;line-height:36px;text-align:center;background:#dde;transition:background-color 2s linear}
+.fade:hover{background:#e04040}
+.menu{width:300px;height:110px}
+.menu b{display:block;background:#ddd;padding:6px 10px}
+.menu div{height:0;overflow:hidden;background:#cfe8ff;transition:height 2s linear}
+.menu:hover div{height:80px}
+.menu span{display:block;height:26px;line-height:26px;padding:0 10px}
+button{font:16px sans-serif}
+#track{width:800px;border:2px solid #999}
+#wide{width:200px;height:90px;overflow:hidden;background:#cfe8ff;font-size:12px;transition:width 10s linear}
+#wide.on{width:800px;background:#bfe3bf}
+#said{font-weight:bold;min-height:20px}
+</style>
+<h1>A page too slow to animate</h1>
+<p>Do the parts in order. This page wants <code>scripts = on</code>. If the
+bottom line of the window says it was laid out in more than 200 ms, reload
+it first.</p>
+
+<h2>1. First, as it should look on a quick page</h2>
+<p><span class="do">Move onto the bar, wait three seconds, move off.</span>
+It fades to red over two seconds, and back.</p>
+<p>If it turns red at once instead, and the bottom line of the window now
+says <b>TOO SLOW TO ANIMATE</b> and what took too long, the machine was busy
+when it laid the page out. That is no fault: reload it and start again.</p>
+<div class="fade">fades</div>
+
+<h2>2. Make the page slow</h2>
+<p><span class="do">Press the button and wait. It takes a few seconds, and
+the page does not answer meanwhile.</span> The box below turns green and
+starts to widen, a journey of ten seconds. The page is now too slow for
+that, so within a second or two the box should <b>jump to the full width of
+its frame</b>. It is wrong if it stops part of the way.</p>
+<p><button id="go">Make this page slow</button></p>
+<div id="track"><div id="wide"></div></div>
+<p id="said"></p>
+
+<h2>3. The bar again, now that the page is slow</h2>
+<p><span class="do">Move onto the bar, wait, move off.</span> It turns red
+<b>at once</b>, with no fade, and back at once. It is wrong if it stays
+pale while you are on it.</p>
+<p>The bottom line of the window says <b>TOO SLOW TO ANIMATE</b> and how
+long a layout took. It has said so since the box jumped, and it is wrong if
+it says nothing of it.</p>
+<div class="fade">turns</div>
+
+<h2>4. A menu that slides open</h2>
+<p><span class="do">Rest the pointer on Fruit, then move away.</span> The
+three rows under it are there <b>at once</b>, and gone at once when you
+leave.</p>
+<div class="menu"><b>Fruit</b><div><span>Apple</span><span>Pear</span><span>Plum</span></div></div>
+<p>The bottom line still says TOO SLOW TO ANIMATE. <span class="do">Now
+reload the page.</span> It must be gone.</p>
+
+<script>
+var SLOW_MS = 350, MOST_ROWS = 40000;
+var wide = document.getElementById('wide'), said = document.getElementById('said'), pressed = 0;
+function rows(n) {
+    var all = document.createDocumentFragment();
+    for (var i = 0; i < n; i++) {
+        var row = document.createElement('div');
+        row.textContent = 'a row of words to be wrapped again whenever its box is another width';
+        all.appendChild(row);
+    }
+    wide.appendChild(all);
+}
+// What laying the box out at another width takes, its transition off.
+function cost() {
+    wide.style.transition = 'none';
+    wide.style.width = '300px';
+    var from = performance.now();
+    void wide.offsetHeight;
+    var took = performance.now() - from;
+    wide.style.width = '';
+    void wide.offsetHeight;
+    wide.style.transition = '';
+    void wide.offsetHeight;
+    return took;
+}
+wide.addEventListener('transitionend', function() {
+    said.textContent += ' The box reached the end ' + ((performance.now() - pressed) / 1000).toFixed(1) +
+                        ' seconds after it started.';
+});
+document.getElementById('go').addEventListener('click', function() {
+    this.disabled = true;
+    var n = 250, took = 0;
+    rows(n);
+    while ((took = cost()) < SLOW_MS && n < MOST_ROWS) {
+        rows(n);
+        n *= 2;
+    }
+    said.textContent = took < SLOW_MS ? 'This machine is too quick for this page: ' + n + ' rows took ' +
+                                        Math.round(took) + ' ms. Parts 2 to 4 prove nothing here.'
+                                      : 'Slow now: ' + n + ' rows, ' + Math.round(took) + ' ms to lay out.';
+    pressed = performance.now();
+    wide.className = 'on';
+});
+</script>

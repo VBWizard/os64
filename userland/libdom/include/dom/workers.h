@@ -29,18 +29,27 @@
  * worker's thread, as a page's are. `name` is the worker's (`new Worker`'s option),
  * `name_length` bytes, copied. `link` is the worker's token, which its
  * posts and its reports name to the provider (os64_dom_set_workers on
- * this binding). */
+ * this binding). `secure` is whether the worker is a secure context, which
+ * is its owner's answer (os64_dom_secure_context) when `new Worker` made
+ * it, whatever its own address says: a blob: or data: script's says
+ * nothing of who made it. */
 typedef struct {
     const os64_dom_options_t *options;
     const char *name;
     size_t name_length;
     os64_dom_link_t link;
+    bool secure;
 } os64_dom_worker_settings_t;
 os64_dom_t *os64_dom_create_worker(os64_js_runtime_t *, const os64_dom_worker_settings_t *, os64_js_outcome_t *);
 
 /* Whether the worker's script has called close(): the host runs no task
  * of it after the one that called. False for a window's binding. */
 bool os64_dom_worker_closed(const os64_dom_t *);
+
+/* Whether the binding's global is a secure context, as its script's
+ * isSecureContext answers: what a host asks of the owner for the worker's
+ * settings, on the owner's thread. */
+bool os64_dom_secure_context(const os64_dom_t *);
 
 /* `new Worker`'s credentials option (HTML's RequestCredentials), for the
  * fetch of the script. */

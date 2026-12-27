@@ -27,6 +27,7 @@
 #include "elf_loader.h"
 #include "shared_object.h"
 #include "memory/vma.h"
+#include "memory/frame_batch.h"   // burial releases its frames a batch at a time
 #include "handle.h"
 #include "sprintf.h"
 #include "allocator.h"
@@ -703,6 +704,11 @@ static uint64_t task_release_vmas(task_t *t, uint64_t *shared_bytes_out)
 	// is counted and said.
 	uint64_t held = 0;
 	vma_t *vma = vma_take_all(t, &held);
+	// The frames go back a batch at a time (frame_batch.h), as unmap's do:
+	// no thread of the task is left to hold a translation, so a batch's
+	// broadcast is for the frames' HHDM aliases on the other CPUs.
+	frame_batch_t batch;
+	frame_batch_begin(&batch, &kFrameBatchOps);
 	if (held != 0)
 		printd(DEBUG_TASK, "task_release_vmas: %s buried with %lu mapping holds outstanding\n",
 		       t->exename, held);
@@ -738,12 +744,12 @@ static uint64_t task_release_vmas(task_t *t, uint64_t *shared_bytes_out)
 				// kmalloc_aligned — kfree is the same call with the HHDM
 				// offset subtracted), and every fault allocated exactly one
 				// PAGE_SIZE extent, so `phys` is an extent base and the
-				// allocator's exact-base tripwire agrees. Same call, same
-				// walk-then-free shape as syscall_unmap's reclaim loop. No
-				// task-VA unmap needed: no core can ever load this CR3
-				// again, and arena_destroy takes the tables whole, right
-				// after this walk.
-				free_memory(phys);
+				// allocator's exact-base tripwire agrees. The batch frees
+				// it through free_memory's quiet twin, as syscall_unmap's
+				// reclaim loop does. No task-VA unmap needed: no core can
+				// ever load this CR3 again, and arena_destroy takes the
+				// tables whole, right after this walk.
+				frame_batch_add(&batch, phys);
 				reclaimed_bytes += PAGE_SIZE;
 				kTaskVmaReclaimedPages++;
 			}
@@ -756,6 +762,7 @@ static uint64_t task_release_vmas(task_t *t, uint64_t *shared_bytes_out)
 		vma_destroy(vma);
 		vma = next;
 	}
+	frame_batch_end(&batch);
 
 	kTaskVmaReclaimedBytes += reclaimed_bytes;
 	*shared_bytes_out = shared_bytes;

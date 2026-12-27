@@ -38,7 +38,18 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 /* The paint scratch's end of a paint, hosted (host_scratch_paint_end,
  * below): a case may have it take time on the fixture's counter. */
 #define yonder_scratch_paint_end host_scratch_paint_end
+/* How many times yonder has asked for the sentence of a refusal, any of
+ * them: the status row shows one said twice as it shows it said once. */
+#include <page/page.h>
+static unsigned long probe_reasons_said;
+static const char *probe_reason_name(os64_page_reason_t reason)
+{
+    probe_reasons_said++;
+    return os64_page_reason_name(reason);
+}
+#define os64_page_reason_name probe_reason_name
 #include "../userland/apps/yonder/yonder.c"
+#undef os64_page_reason_name
 #undef yonder_scratch_paint_end
 #include "paint_cache.h"
 #include <png/png.h>
@@ -1342,6 +1353,7 @@ static const way_identity_t s_window_identity={.hints="sec-ch-ua: \"Window\";v=\
  * first script makes, was reached; `probe_start_cut` while the cut is armed
  * for that start alone. */
 static const char *probe_url;
+static const char *probe_agent;     /* the window's agent for a page; NULL: yonder's own */
 static bool probe_diag;
 static bool probe_host_cut_reached;
 static bool probe_start_cut;
@@ -1352,7 +1364,7 @@ static void probe_page(const char *html, bool scripts) {
      * between pages, which a real clock never does, so the frames start
      * afresh too (frame_plan_sample never hands an earlier time). */
     os64_memset(&s_frames,0,sizeof(s_frames));
-    g.scripts_on=scripts; g.way.agent=YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
+    g.scripts_on=scripts; g.way.agent=probe_agent!=NULL ? probe_agent : YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
     g.modern=g.page.modern=!probe_modern_off;
     g.page.sandbox=probe_sandbox;
     /* The opaque identity stream_take_word mints with a word that refuses
@@ -1388,7 +1400,7 @@ static void probe_page(const char *html, bool scripts) {
     sheets_start(&g.page);
     check(page_lay_out(&g.page,800,600,g.zoom,&g.page),"fixture layout builds");
     g.page.model_version=g.page.rendered_version=os64_html_version(g.page.way.doc);
-    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_state(g.page.way.doc);
     g.page.state_version=os64_page_state_version(os64_page_shared_state(g.page.way.model));
     forms_build();
     g.script_ms=5000;
@@ -1493,7 +1505,7 @@ static void script_types(void) {
     probe_page("<p id=result>before</p><script>document.getElementById('next').setAttribute('language','VBScript');</script>"
         "<script id=next language=JavaScript>document.getElementById('result').textContent='ran';</script>",true);
     script_turn();script_turn();
-    check(probe_text_is("result","before"),"queued script rechecks changed language before execution");
+    check(probe_text_is("result","ran"),"a queued script whose language changed runs as the kind it was prepared as");
     probe_drop();
 }
 static void identity_and_edit(void) {
@@ -3256,10 +3268,10 @@ static void reclaim_browser_holders(void) {
         "<script>document.getElementById('heading').textContent='removed script ran';</script>",true);
     script_turn();
     check(probe_text_is("heading","replacement") && yonder_scripts_pending(g.page.scripts),
-        "replacement drops queued script after publishing a fresh layout");
+        "a queued script waits its turn after the replacement publishes a fresh layout");
     script_turn();
-    check(probe_text_is("heading","replacement") && !yonder_scripts_pending(g.page.scripts),
-        "queue hold permits safely skipping detached script after old layout release");
+    check(probe_text_is("heading","removed script ran") && !yonder_scripts_pending(g.page.scripts),
+        "queue hold keeps a detached script for its turn after old layout release");
     probe_drop();
 
     probe_page("<div id=scroll style='overflow:auto;width:50px;height:30px'><p>content</p></div>",false);
@@ -3325,7 +3337,7 @@ static void snapshot_actions(void) {
     os64_page_t *model=os64_page_rebuild(page_model(&g.page));
     os64_page_free(g.page.way.model); g.page.way.model=model;
     g.page.model_version=os64_html_version(g.page.way.doc);
-    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_state(g.page.way.doc);
     os64_html_pin_t pins[512]; size_t n=0;
     while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
     check(n<512 && !script_rebuild(),"layout pin exhaustion retains old snapshot with current model");
@@ -3339,7 +3351,7 @@ static void snapshot_actions(void) {
     model=os64_page_rebuild(page_model(&g.page));
     os64_page_free(g.page.way.model); g.page.way.model=model;
     g.page.model_version=os64_html_version(g.page.way.doc);
-    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_state(g.page.way.doc);
     check(link_at(x,y)==-1,"detached old box does not activate another current link");
     probe_drop();
 }
@@ -3613,22 +3625,31 @@ static void reading_chord_case(void) {
     probe_drop();
 }
 static bool status_says(const char *text) { return strstr(g.status_text,text)!=NULL; }
-static void input_links(void) {
+/* A click comes to a page by one of two doors: the pointer events', or with
+ * the Modern Web off (`classic`) the window's own queue of inputs. */
+static void input_links(bool classic) {
+    probe_modern_off=classic;
     probe_page("<p><a id=stay href=/away>stay</a> <a id=go href=/gone>go</a></p><p id=log>-</p>"
         "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
         "document.getElementById('stay').onclick=function(){note('stay');return false};"
         "document.getElementById('go').addEventListener('mousedown',function(){note('down')});"
         "document.getElementById('go').addEventListener('mouseup',function(){note('up')});"
         "document.getElementById('go').addEventListener('click',function(e){note('go '+e.clientX+' '+e.isTrusted)});</script>",true);
+    probe_modern_off=false;
     script_turn();
     input_click_at("stay");
     check(probe_text_is("log","stay") && !status_says("background workers"),
-        "input: a click a handler cancels follows no link");
+        classic ? "input: with the Modern Web off too, a click a handler cancels follows no link"
+                : "input: a click a handler cancels follows no link");
     input_click_at("go");
     const flow_box_t *b=flow_box_for(g.page.tree,probe_id("go"));
     char want[64]; snprintf(want,sizeof(want),"stay|down|up|go %d true",b->rect.x+2);
-    check(probe_text_is("log",want),"input: mousedown, mouseup and click reach the element, with clientX and isTrusted");
-    check(status_says("background workers"),"input: an uncancelled click follows its link after its listeners");
+    check(probe_text_is("log",want),
+        classic ? "input: with the Modern Web off too, mousedown, mouseup and click reach the element"
+                : "input: mousedown, mouseup and click reach the element, with clientX and isTrusted");
+    check(status_says("background workers"),
+        classic ? "input: with the Modern Web off too, an uncancelled click follows its link after its listeners"
+                : "input: an uncancelled click follows its link after its listeners");
     probe_drop();
 }
 static os64_dom_media_control_t s_player_ask[8];
@@ -4467,6 +4488,46 @@ static void input_hid_arrows(void)
     probe_drop();
 }
 
+/* An uncanceled arrow reaches the view on each repeat. The listener keeps
+ * the count in JS so the page itself needs no paint during the hold. */
+static void input_scroll_edges(void)
+{
+    probe_page("<body style='margin:0'><div id=log style='height:605px'>-</div><script>"
+        "var rights=0;document.addEventListener('keydown',function(e){if(e.key==='ArrowRight')rights++});"
+        "document.addEventListener('keyup',function(e){if(e.key==='ArrowRight')"
+        "document.getElementById('log').textContent='released '+rights});</script>", true);
+    script_turn();
+    g.running = true;
+    g.root.bounds = g.view.bounds;
+    g.view.cls = &kViewClass;
+    os64_ui_set_focus(&g.ui, &g.view);
+    inputs_run();
+    uint32_t marks = s_damage_since.whole[WHOLE_SCROLL];
+    for (int i = 0; i < 16; i++)
+        hid_arrow_press(0x4f, 'C');
+    check(g.sx == 0 && g.sy == 0 && s_damage_since.whole[WHOLE_SCROLL] == marks,
+          "HID arrows: holding right on a page that fits across requests no scroll paints");
+    hid_arrow_release(0x4f);
+    check(probe_text_is("log","released 16") && g.seq == 0,
+          "HID arrows: the page sees the repeats and release at the scroll limit");
+    marks = s_damage_since.whole[WHOLE_SCROLL];
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_release(0x51);
+    check(g.sy == 5 && s_damage_since.whole[WHOLE_SCROLL] == marks + 1,
+          "HID arrows: the short step to the bottom repaints once, the repeat stays put");
+    os64_gui_event_t wheel = {.type=OS64_GUI_EVENT_MOUSE_WHEEL, .mouse={.x=10,.y=10,.dy=1}};
+    window_event(NULL, &wheel);
+    check(g.sy == 5 && s_damage_since.whole[WHOLE_SCROLL] == marks + 1,
+          "wheel: the bottom edge needs no further scroll paint");
+    wheel.mouse.dy = -1;
+    window_event(NULL, &wheel);
+    check(g.sy == 0 && s_damage_since.whole[WHOLE_SCROLL] == marks + 2,
+          "wheel: the first step away from the edge repaints");
+    g.running = false;
+    probe_drop();
+}
+
 static void input_forms(void) {
     probe_page("<form id=f action=/send><input id=field name=q><input id=tick type=checkbox name=t>"
         "<button id=send>send</button><button id=undo type=reset>undo</button></form><p id=log>-</p>"
@@ -4513,6 +4574,204 @@ static void input_forms(void) {
     button_clicked(send->w,send); inputs_run();
     check(status_says("background workers"),"input: an uncancelled submit sends the form after its listeners");
     probe_drop();
+}
+/* ENTER'S DOOR (kit frames-f3/click T5_STATE.md § 3a, Chrome 159's rows):
+ * a key sent as the window sends it, down or up, its scancode Enter's for
+ * '\r' and Space's for anything else. */
+static void door_key(char ascii, bool down) {
+    os64_gui_event_t ev={.type=down ? OS64_GUI_EVENT_KEY_DOWN : OS64_GUI_EVENT_KEY_UP,
+                         .key={.ascii=ascii,.scancode=ascii=='\r' ? 0x1c : 0x39}};
+    if(!key_event(&ev) && !password_key(&ev)) os64_ui_dispatch(&g.ui,&ev);
+    inputs_run();
+}
+static void door_enter(void) { door_key('\r',true); door_key('\r',false); }
+/* The control `id` focused as a key would focus it, from the view, the
+ * window's widget following (a read-only or file control's is disabled, so
+ * the view keeps the window's focus); what the page logs from here is the
+ * tail door_said returns. */
+static size_t door_focus(const char *id) {
+    os64_ui_set_focus(&g.ui,&g.view); inputs_run();
+    page_focus_in(&g.page,probe_id(id),OS64_DOM_FOCUS_KEY);
+    inputs_run();
+    return strlen(probe_text_of("log"));
+}
+static const char *door_said(size_t from) {
+    const char *all=probe_text_of("log");
+    size_t n=strlen(all);
+    return from<n ? all+from+(all[from]=='|') : "";
+}
+/* Enter at each kind of control, as the door's reach table says (§ 3a
+ * step 3): what Chrome fires, and its default action. A text field
+ * edited as text hears beforeinput; a field, a box or a list box submits
+ * its form implicitly with the default button's click first, trusted and
+ * positionless; a textarea, a color field and a one-line select submit
+ * nothing; a button is clicked by the key before its keyup; a link hears
+ * no keypress. A held Enter is a whole Enter each repeat. A cancel at each
+ * step stops what follows; a disabled default button, or two fields and no
+ * button, submit nothing; one field and no button submits with no click. */
+static void input_enter_door(void) {
+    probe_page("<form id=f action=/send><input id=t name=t value=v><input id=ro name=ro readonly value=r>"
+        "<textarea id=ta name=ta></textarea><input id=ck type=checkbox name=ck><input id=dt type=date name=dt>"
+        "<input id=co type=color name=co><select id=lb name=lb size=3><option>a</option></select>"
+        "<select id=dd name=dd><option>a</option></select><input id=pl type=button value=plain>"
+        "<input id=ckp name=ckp data-cancel=keypress><input id=cbi name=cbi data-cancel=beforeinput>"
+        "<input id=pw name=pw type=password><button id=go>go</button></form>"
+        "<form id=f2 action=/send><input id=t2 name=t2><button id=go2 data-cancel=click>go</button></form>"
+        "<form id=f3 action=/send><input id=t3 name=t3><button id=go3 disabled>go</button></form>"
+        "<form id=f4 action=/send><input id=t4 name=t4></form>"
+        "<form id=f5 action=/send><input id=t5 name=t5><input id=t6 name=t6></form>"
+        "<a id=ln href=#x>link</a><p id=log></p>"
+        "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+        "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',click:'ck',submit:'sb',keyup:'ku'};"
+        "for(const t in short)document.addEventListener(t,e=>{"
+        "var s=short[t]+' '+(t==='submit'?(e.submitter?e.submitter.id:null):e.target.id);"
+        "if(t==='keydown')s+=' '+e.repeat;"
+        "if(t==='keypress')s+=' '+e.charCode+','+e.keyCode+','+e.which+' '+e.repeat;"
+        "if(t==='beforeinput')s+=' '+e.inputType+' '+e.constructor.name+' '+e.cancelable;"
+        "if(t==='click')s+=' '+e.isTrusted+' '+e.detail+' '+e.clientX+','+e.clientY+','+e.screenX+','+e.screenY+"
+        "' '+(e.pageY===scrollY)+' '+e.offsetX+','+e.offsetY+' '+e.pointerId+' '+e.constructor.name;"
+        "if(t==='submit')e.preventDefault();"
+        "if(e.target.dataset&&e.target.dataset.cancel===t){e.preventDefault();s+=' X'}"
+        "note(s)},true);</script>",true);
+    script_turn();
+    const char *keyed=" true 0 0,0,0,0 true 0,0 -1 PointerEvent";
+    static char want[512];
+    size_t at=door_focus("t"); door_enter();
+    snprintf(want,sizeof(want),"kd t false|kp t 13,13,13 false|bi t insertLineBreak InputEvent true|ck go%s|sb go|ku t",keyed);
+    check(os64_streq(door_said(at),want),"enter door: a text field, beforeinput, then the default button's keyed click and submit");
+    if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    /* Held: each repeat is a whole Enter, one submit a repeat. */
+    at=door_focus("t");
+    door_key('\r',true); door_key('\r',true); door_key('\r',true); door_key('\r',false);
+    snprintf(want,sizeof(want),"kd t false|kp t 13,13,13 false|bi t insertLineBreak InputEvent true|ck go%s|sb go|"
+        "kd t true|kp t 13,13,13 true|bi t insertLineBreak InputEvent true|ck go%s|sb go|"
+        "kd t true|kp t 13,13,13 true|bi t insertLineBreak InputEvent true|ck go%s|sb go|ku t",keyed,keyed,keyed);
+    check(os64_streq(door_said(at),want),"enter door: a held Enter submits once a repeat, the repeats marked");
+    if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    static const struct { const char *id, *said; } rows[]={
+        {"ro","kd ro false|kp ro 13,13,13 false|ck go%s|sb go|ku ro"},
+        {"ta","kd ta false|kp ta 13,13,13 false|bi ta insertLineBreak InputEvent true|ku ta"},
+        {"ck","kd ck false|kp ck 13,13,13 false|ck go%s|sb go|ku ck"},
+        {"dt","kd dt false|kp dt 13,13,13 false|ck go%s|sb go|ku dt"},
+        {"co","kd co false|kp co 13,13,13 false|ku co"},
+        {"lb","kd lb false|kp lb 13,13,13 false|ck go%s|sb go|ku lb"},
+        {"dd","kd dd false|kp dd 13,13,13 false|ku dd"},
+        {"pl","kd pl false|kp pl 13,13,13 false|ck pl%s|ku pl"},
+        {"go","kd go false|kp go 13,13,13 false|ck go%s|sb go|ku go"},
+        {"pw","kd pw false|kp pw 13,13,13 false|bi pw insertLineBreak InputEvent true|ck go%s|sb go|ku pw"},
+        {"ckp","kd ckp false|kp ckp 13,13,13 false X|ku ckp"},
+        {"cbi","kd cbi false|kp cbi 13,13,13 false|bi cbi insertLineBreak InputEvent true X|ku cbi"},
+        {"t2","kd t2 false|kp t2 13,13,13 false|bi t2 insertLineBreak InputEvent true|ck go2%s X|ku t2"},
+        {"t3","kd t3 false|kp t3 13,13,13 false|bi t3 insertLineBreak InputEvent true|ku t3"},
+        {"t4","kd t4 false|kp t4 13,13,13 false|bi t4 insertLineBreak InputEvent true|sb null|ku t4"},
+        {"t5","kd t5 false|kp t5 13,13,13 false|bi t5 insertLineBreak InputEvent true|ku t5"},
+        {"ln","kd ln false|ku ln"},
+    };
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        char name[160];
+        at=door_focus(rows[i].id); door_enter();
+        snprintf(want,sizeof(want),rows[i].said,keyed);
+        snprintf(name,sizeof(name),"enter door: Enter at #%s does what Chrome's does",rows[i].id);
+        check(os64_streq(door_said(at),want),name);
+        if(!os64_streq(door_said(at),want)) fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),want);
+    }
+    check(!status_says("background workers"),"enter door: every submission here was its listener's to cancel");
+    /* A person's click after a key's is placed again: the flag is the
+     * event's, never the window's. */
+    at=door_focus("pl");
+    input_click_at("pl");
+    const char *got=door_said(at);
+    check(strstr(got,"ck pl true 1 ")!=NULL && strstr(got,keyed)==NULL,"enter door: a person's click after a key's has its place");
+    probe_drop();
+}
+/* ENTER WITH THE TREE CHANGED UNDER IT (#988 round 1; kit frames-f3/click
+ * reports/chrome-t5-20261225-100432.json, Chrome 159): a listener at the
+ * first event of `at` changes the tree one way, `row`, and what follows is
+ * Chrome's. After keydown the key goes to whatever holds the focus then;
+ * after keypress, beforeinput or change the field is kept and its form and
+ * default button are read again (beforeinput going where the focus is);
+ * after the default button's click that button is kept, and its activation
+ * judges it as the tree has it then. The submit names its form, its
+ * submitter, the action and the entries FormData with that submitter would
+ * carry. The change cells type an x first, which lands where each
+ * browser's focus put the caret: before the value in Chrome's capture,
+ * after it here. */
+static void input_enter_mutations(void) {
+    static const struct { const char *row, *at, *said; } cells[]={
+        {"insert","keydown","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","keypress","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","beforeinput","kd t|kp t|bi t|ck ins|sb f ins /ia t=typed&b=ins|ku t"},
+        {"insert","change","kd t|kp t|bi t|ch t|ck ins|sb f ins /ia t=typedx&b=ins|ku t"},
+        {"insert","click","kd t|kp t|bi t|ck sub|sb f sub /sa t=typed&b=sub|ku t"},
+        {"rmfield","keydown","kd t|kp BODY|ku BODY"},
+        {"rmfield","keypress","kd t|kp t|ku BODY"},
+        {"rmfield","beforeinput","kd t|kp t|bi t|ku BODY"},
+        {"rmfield","change","kd t|kp t|bi t|ch t|ku BODY"},
+        {"rmfield","click","kd t|kp t|bi t|ck sub|sb f sub /sa b=sub|ku BODY"},
+        {"rmbutton","keydown","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","keypress","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","beforeinput","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"rmbutton","change","kd t|kp t|bi t|ch t|sb f null /fa t=typedx|ku t"},
+        {"rmbutton","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"disable","keydown","kd t|kp t|bi t|ku t"},
+        {"disable","keypress","kd t|kp t|bi t|ku t"},
+        {"disable","beforeinput","kd t|kp t|bi t|ku t"},
+        {"disable","change","kd t|kp t|bi t|ch t|ku t"},
+        {"disable","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"typebutton","keydown","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","keypress","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","beforeinput","kd t|kp t|bi t|sb f null /fa t=typed|ku t"},
+        {"typebutton","change","kd t|kp t|bi t|ch t|sb f null /fa t=typedx|ku t"},
+        {"typebutton","click","kd t|kp t|bi t|ck sub|ku t"},
+        {"movefield","keydown","kd t|kp BODY|ku BODY"},
+        {"movefield","keypress","kd t|kp t|bi BODY|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typed|ku BODY"},
+        {"movefield","beforeinput","kd t|kp t|bi t|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typed|ku BODY"},
+        {"movefield","change","kd t|kp t|bi t|ch t|ck gsub|sb g gsub /ga gx=g&b=gsub&t=typedx|ku BODY"},
+        {"movefield","click","kd t|kp t|bi t|ck sub|sb f sub /sa b=sub|ku BODY"},
+        {"rmform","keydown","kd t|kp BODY|ku BODY"},
+        {"rmform","keypress","kd t|kp t|ku BODY"},
+        {"rmform","beforeinput","kd t|kp t|bi t|ku BODY"},
+        {"rmform","change","kd t|kp t|bi t|ch t|ku BODY"},
+        {"rmform","click","kd t|kp t|bi t|ck sub|ku BODY"},
+    };
+    for (size_t i=0;i<sizeof(cells)/sizeof(cells[0]);i++) {
+        static char html[3072];
+        snprintf(html,sizeof(html),
+            "<form id=f action=/fa><input id=t name=t value=typed> <button id=sub name=b value=sub formaction=/sa>s"
+            "</button></form><form id=g action=/ga><input name=gx value=g> <button id=gsub name=b value=gsub>g</button>"
+            "</form><p id=log></p>"
+            "<script>var log=[],done=false,armed=false,ROW='%s',AT='%s';"
+            "function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+            "function mut(){var f=document.getElementById('f'),t=document.getElementById('t'),"
+            "sub=document.getElementById('sub');"
+            "if(ROW==='insert'){var b=document.createElement('button');b.id='ins';b.name='b';b.value='ins';"
+            "b.setAttribute('formaction','/ia');b.textContent='i';f.insertBefore(b,sub);}"
+            "else if(ROW==='rmfield')t.remove();else if(ROW==='rmbutton')sub.remove();"
+            "else if(ROW==='disable')sub.disabled=true;else if(ROW==='typebutton')sub.type='button';"
+            "else if(ROW==='movefield')document.getElementById('g').appendChild(t);else if(ROW==='rmform')f.remove();}"
+            "var short={keydown:'kd',keypress:'kp',beforeinput:'bi',change:'ch',click:'ck',submit:'sb',keyup:'ku'};"
+            "for(const ty in short)window.addEventListener(ty,e=>{"
+            "if(ty==='keydown'&&e.key==='Enter')armed=true;"
+            "if(ty===AT&&armed&&!done){done=true;mut();}"
+            "var s=short[ty]+' '+(e.target.id||e.target.nodeName);"
+            "if(ty==='submit'){var by=e.submitter;"
+            "s+=' '+(by?by.id:null)+' '+((by&&by.getAttribute('formaction'))||e.target.getAttribute('action'))+' '+"
+            "Array.from(e.target.elements).filter(x=>x.name&&(x.tagName!=='BUTTON'||x===by))"
+            ".map(x=>x.name+'='+x.value).join('&');e.preventDefault();}"
+            "note(s)},true);</script>",cells[i].row,cells[i].at);
+        probe_page(html,true);
+        script_turn();
+        door_focus("t");
+        if (os64_streq(cells[i].at,"change")) { door_key('x',true); door_key('x',false); }
+        size_t at=strlen(probe_text_of("log"));
+        door_enter();
+        char name[160];
+        snprintf(name,sizeof(name),"enter mutations: %s at %s does what Chrome's does",cells[i].row,cells[i].at);
+        check(os64_streq(door_said(at),cells[i].said),name);
+        if(!os64_streq(door_said(at),cells[i].said))
+            fprintf(stderr,"  got [%s]\n  want [%s]\n",door_said(at),cells[i].said);
+        probe_drop();
+    }
 }
 /* 0f's P8: what the window tells the binding of each input, read back as
  * the UI event's members: a click's detail and the button held, the key's
@@ -4634,6 +4893,17 @@ static void input_validation(void) {
     os64_ui_set_focus(&g.ui,code->w); inputs_run();
     input_key('\r');
     check(probe_text_is("log","invalid m|submit|invalid c|submit|invalid m"),"validation: Enter is validated too");
+    probe_drop();
+    /* With no submit button Enter's form submits itself, validated the
+     * same; the default button's case above is that button's activation. */
+    probe_page("<form action=/send><input id=need name=n required></form><p id=log>-</p>"
+        "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
+        "document.forms[0].addEventListener('invalid',function(e){note('invalid '+e.target.name)},true);"
+        "document.forms[0].addEventListener('submit',function(e){note('submit');e.preventDefault()});</script>",true);
+    script_turn();
+    os64_ui_set_focus(&g.ui,probe_field("need")->w); inputs_run();
+    input_key('\r');
+    check(probe_text_is("log","invalid n"),"validation: Enter in a form with no submit button is validated too");
     probe_drop();
     /* Validated once, before submit: a submit listener that empties a
      * required field (the hash-then-clear login) is still sent. */
@@ -4901,7 +5171,8 @@ static void input_cases(void) {
           "loss: later release cannot answer an old question press");
     yonder_bar_lower(&g.bar);
 
-    input_links();
+    input_links(false);
+    input_links(true);
     reading_chord_case();
     input_activation();
     player_cases();
@@ -4909,8 +5180,11 @@ static void input_cases(void) {
     input_attribute_backstop();
     input_hover();
     input_forms();
+    input_enter_door();
+    input_enter_mutations();
     input_window_keys();
     input_hid_arrows();
+    input_scroll_edges();
     input_ui_events();
     focus_cases();
     input_script_buttons();
@@ -6490,12 +6764,12 @@ static void loop_view_focus_style(void) {
     check(probe_text_is("out","|i"),"focus style: the field focused");
     /* The step judges the shown field after the show's write. */
     focus_style_update();
-    uint64_t beyond=os64_html_version_beyond_focus(g.page.way.doc);
+    uint64_t beyond=os64_html_version_beyond_state(g.page.way.doc);
     /* A resize as the window's does it: the view, and its layout owed. */
     g.view.bounds.w=600;
     g.relayout_due=true;
     focus_style_update();
-    check(os64_html_version_beyond_focus(g.page.way.doc)==beyond,"focus style: a resize leaves the document still");
+    check(os64_html_version_beyond_state(g.page.way.doc)==beyond,"focus style: a resize leaves the document still");
     focus_style_show();
     check(probe_text_is("out","blur i null,focusout i null|"),
         "focus style: a media query that hides the focused field blurs it at the rendering update");
@@ -6532,7 +6806,7 @@ static void loop_view_focus_style(void) {
     focus_style_update();
     check(os64_dom_focused(yonder_scripts_binding(g.page.scripts))==probe_id("k"),
           "focus style: the field stays focused while the animation runs");
-    uint64_t version=os64_html_version_beyond_focus(g.page.way.doc);
+    uint64_t version=os64_html_version_beyond_state(g.page.way.doc);
     /* Display frames as the window's loop runs them: the animation's step,
      * the turns, whose rendering update holds the focus step, and the
      * paint the next animation frame waits for. */
@@ -6545,7 +6819,7 @@ static void loop_view_focus_style(void) {
         motion_painted();
         frame_close();
     }
-    check(os64_html_version_beyond_focus(g.page.way.doc)==version,"focus style: the animation's end leaves the document still");
+    check(os64_html_version_beyond_state(g.page.way.doc)==version,"focus style: the animation's end leaves the document still");
     focus_style_show();
     check(probe_text_is("out","blur k null|"),"focus style: the animation's end blurs the field at a rendering update");
     frame_close();
@@ -8514,6 +8788,14 @@ static void sheets_wait_cases(void) {
           flow_box_for(g.page.tree,probe_id("box"))->rect.w==300,
         "sheets: a style split by a slice is parsed whole, for the script and on the shown page");
     loop_drop();
+    /* One the page never closes is open until the input ends, so the look
+     * at the end is the one that takes it, before DOMContentLoaded. */
+    loop_page("<div id=box style='height:10px'></div><script>document.addEventListener('DOMContentLoaded',function(){"
+        "var b=document.getElementById('box');b.setAttribute('data-w',String(b.offsetWidth))})</script>"
+        "<style>#box{width:300px}");
+    check(loop_settle() && g.page.tree!=NULL && os64_streq(box_width(),"300"),
+        "sheets: a style the page never closes is in force at DOMContentLoaded");
+    loop_drop();
     /* A sheet that never lands holds one wait, not one per script: at
      * expiry it lapses, and neither a later script nor the first paint
      * waits for it again. */
@@ -8926,6 +9208,12 @@ static uint32_t *stand_in_shot(void) {
 }
 #include "test_yonder_cover.inc"
 #include "test_yonder_planes.inc"
+/* What a page's SVG ledger holds between paints: its raster cache and its
+ * glyph outline cache. */
+static size_t svg_owned(const Page *p)
+{
+    return yonder_svg_cache_stats(p->svg_cache).owned_bytes + yonder_svg_glyphs_stats(p->svg_glyphs).owned_bytes;
+}
 #include "test_yonder_svg_images.inc"
 #include "test_yonder_canvas.inc"
 #include "test_yonder_animation.inc"
@@ -9015,7 +9303,7 @@ static void svg_cache_window_cases(void)
           "SVG cache: mutation resolves fresh values before reuse");
     os64_free(cold); os64_free(warm);
     stats = yonder_svg_cache_stats(g.page.svg_cache);
-    check(g.page.svg_bytes == stats.owned_bytes && stats.raster.entries == 2,
+    check(g.page.svg_bytes == svg_owned(&g.page) && stats.raster.entries == 2,
           "SVG cache: old and new variants remain inside the shared ledger");
     void *scratch=NULL;
     size_t needed=YONDER_SVG_MEMORY_MAX-g.page.svg_bytes+1;
@@ -9023,7 +9311,7 @@ static void svg_cache_window_cases(void)
           "SVG cache: raster scratch can reclaim retained variants at the shared cap");
     stats=yonder_svg_cache_stats(g.page.svg_cache);
     check(stats.raster.entries==0 && stats.raster.evictions==2 &&
-          g.page.svg_bytes==stats.owned_bytes+needed,
+          g.page.svg_bytes==svg_owned(&g.page)+needed,
           "SVG cache: pressure evicts entries without losing memory accounting");
     svg_free(&g.page,scratch,needed);
     warm=stand_in_shot();
@@ -9081,7 +9369,7 @@ static void svg_gradient_window_cases(void)
     check((px[16 * 800 + 16] & 0xffffff) == 0x4242ff && (px[48 * 800 + 16] & 0xffffff) == 0x4242ff,
           "SVG gradient: stop mutation repaints both consumers");
     os64_free(px);
-    check(g.page.svg_bytes == yonder_svg_cache_stats(g.page.svg_cache).owned_bytes, "SVG gradients retain only the accounted raster cache");
+    check(g.page.svg_bytes == svg_owned(&g.page), "SVG gradients retain only the accounted raster cache");
     probe_drop();
     const char *xml = "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='32'>"
                       "<linearGradient id='g'><stop stop-color='red'/><stop offset='1' "
@@ -9117,7 +9405,7 @@ static void svg_radial_window_cases(void)
     check(px[16 * 800 + 16] == px[48 * 800 + 16] && px[16 * 800 + 16] != original,
           "SVG radial: focal-point mutation repaints both consumers");
     os64_free(px);
-    check(g.page.svg_bytes == yonder_svg_cache_stats(g.page.svg_cache).owned_bytes, "SVG radial retains only the accounted raster cache");
+    check(g.page.svg_bytes == svg_owned(&g.page), "SVG radial retains only the accounted raster cache");
     probe_drop();
     const char *xml = "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='32'>"
                       "<radialGradient id='g' fx='.25' fy='.5'><stop stop-color='red'/>"
@@ -9146,7 +9434,7 @@ static void svg_window_cases(void)
     dash_pixels=stand_in_shot();
     check((dash_pixels[16*800+10]&0xffffffu)==0xffffff &&
         (dash_pixels[16*800+14]&0xffffffu)==0xff0000,"SVG dashes: script offset mutation moves the gaps");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG dashes: repaint releases temporary geometry and pixels");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG dashes: repaint releases temporary geometry and pixels");
     os64_free(dash_pixels);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9156,7 +9444,7 @@ static void svg_window_cases(void)
     uint32_t edge=px[8*800+8]&0xffffffu,overlap=px[24*800+24]&0xffffffu;
     check(edge==overlap && (edge>>16)==255 && (edge&255)>=126 && (edge&255)<=129,
         "SVG window: root opacity applies once after children overlap");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes && g.page.svg_peak>0,"SVG window: transient render allocations return to the cache baseline");
+    check(g.page.svg_bytes==svg_owned(&g.page) && g.page.svg_peak>0,"SVG window: transient render allocations return to the cache baseline");
     os64_free(px);probe_drop();
 
     const struct { const char *wrapper, *root, *child; unsigned channel; } opacity_cases[]={
@@ -9238,7 +9526,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+48]&0xffffffu)==0xe87925 && (px[16*800+10]&0xffffffu)==0xffffff,
         "SVG shapes: script changes geometry and paint through the live cascade");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG shapes: mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG shapes: mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9255,7 +9543,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[8*800+24]&0xffffffu)==0x2091de && (px[72*800+24]&0xffffffu)==0x338363,
         "SVG use: source mutation repaints both roots and host mutation stays local");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG use: cross-root mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG use: cross-root mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9270,7 +9558,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+40]&0xffffffu)==0x2091de && (px[16*800+52]&0xffffffu)==0xffffff,
         "SVG viewports: width mutation changes the frame and its clip together");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG viewports: resized symbol retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG viewports: resized symbol retains only the accounted cache");
     os64_free(px);probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0;background:white}svg{display:block}</style>"
@@ -9286,7 +9574,7 @@ static void svg_window_cases(void)
     px=stand_in_shot();
     check((px[16*800+40]&0xffffffu)==0x2091de && (px[80*800+40]&0xffffffu)==0x338363,
         "SVG clips: source geometry mutation repaints both clipped roots");
-    check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG clips: shared clip mutation retains only the accounted cache");
+    check(g.page.svg_bytes==svg_owned(&g.page),"SVG clips: shared clip mutation retains only the accounted cache");
     os64_free(px);probe_drop();
 
 
@@ -12979,9 +13267,9 @@ static void webfont_cases(void) {
     {
         const garb_font_face_t *faces; bool room;
         check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1,"web fonts: lru: one face");
-        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,&room);
+        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,OS64_FONT_HINT_NORMAL,&room);
         font_like_refuse_full=true;
-        check(webfonts_handle(&s_web,0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
+        check(webfonts_handle(&s_web,0,&faces[0],999,OS64_FONT_HINT_NORMAL,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
               "web fonts: a full table lets its least lately used go before the open");
         font_like_refuse_full=false;
     }
@@ -13009,7 +13297,7 @@ static void webfont_cases(void) {
         os64_page_t *model=os64_page_rebuild(page_model(&g.page));
         os64_page_free(g.page.way.model); g.page.way.model=model;
         g.page.model_version=os64_html_version(g.page.way.doc);
-        g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
+        g.page.model_beyond=os64_html_version_beyond_state(g.page.way.doc);
         os64_html_pin_t pins[512]; size_t n=0;
         while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
         check(n<512 && !script_rebuild() && late>=0 && s_web.files[late].state==WF_WAITING,
@@ -13623,7 +13911,7 @@ static void webfont_cases(void) {
         {
             const garb_font_face_t *faces; bool room;
             check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1 &&
-                  webfonts_handle(&s_web,0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
+                  webfonts_handle(&s_web,0,&faces[0],77,OS64_FONT_HINT_NORMAL,&room)==NULL && room,"web fonts: a second size is refused for room");
             s_web.moved=false;
             webfonts_feed(&g.page,&s_web,true);
             check(s_web.moved,"web fonts: a second size refused in one geometry gets its own retry");
@@ -15421,6 +15709,88 @@ static void file_reader_case(void)
     loop_drop();
 }
 
+#ifndef YONDER_HOST_FAKES_ONLY
+/* A burst straddles the boundary between two groups of 30 frames, then
+ * scrolls out of the ring. Each blank is 10 ms apart. */
+static void frame_pacing_case(Page *p)
+{
+    char dir[sizeof(s_diag.dir)];
+    memcpy(dir, s_diag.dir, sizeof(dir));
+    snprintf(s_diag.dir, sizeof(s_diag.dir), "/tmp/diag");
+    frame_plan_t saved = s_frames;
+    uint64_t clock_was = now_ms;
+    unsigned requests = host_frame_requests;
+    s_frames = (frame_plan_t){0};
+    cost_reset();
+    s_cost.from_us = 1000000;
+    unsigned number = 1, blank = 1000;
+    for (int i = 0; i <= 75; ++i) {
+        bool gap = i >= 31 && i <= 40;
+        /* The first smooth span gets one lookup, the slow one three.
+         * Later work must not change either span. */
+        if (i == 5 || i == 35 || i == 70)
+            check(frames_js(i == 35 ? "for(var j=0;j<3;j++)document.getElementById('out')" :
+                                      "document.getElementById('out')"), "frame pacing: host call ran");
+        now_ms = blank + (gap && i <= 35 ? 10 : 9);
+        s_frames.asked = true;
+        s_frames.chained = i > 0;
+        frame_ask();
+        if (i > 0) {
+            unsigned steps = i == 40 ? 3 : gap ? 2 : 1;
+            number += steps;
+            blank += 10 * steps;
+            unsigned gaps = i < 31 ? 0 : i <= 40 ? i - 30 : 10;
+            s_tr.call_ticks[YONDER_TR_FRAMES] = 4 * (i + gaps);
+            s_tr.call_ticks[YONDER_TR_PAINT] = 3 * i;
+            s_tr.call_ticks[YONDER_TR_WAIT] = 2 * i;
+        }
+        os64_gui_event_t ev = {.type=OS64_GUI_EVENT_FRAME,
+            .frame={.number_lo=number, .blank_lo=blank*1000, .period_ns=10000000}};
+        frame_answered(&ev);
+        frame_close();
+    }
+    diag_paint_reading(p, 3);
+    const char *line = yonder_diag_fact_value(p->diag, "frame pacing reading 3");
+    check(line && has(line, "75 chained intervals, 10 with skips (5 asked at least a period after blank)") &&
+          has(line, "most skipped in one interval 2") &&
+          has(line, "worst 30 intervals skipped 11 refreshes in 10 gaps (5 asked late) from 100 to 510 ms"),
+          "frame pacing: a rolling span retains the burst and separates late requests");
+    check(s_cadence.end.animations - s_cadence.start.animations == 160 &&
+          s_cadence.end.paint - s_cadence.start.paint == 90 && s_cadence.end.wait - s_cadence.start.wait == 60,
+          "frame pacing: the costs cover the same intervals as the skips");
+    const char *smooth = line ? strstr(line, " | first 30 intervals without skips from 0 to 300 ms") : NULL;
+    const char *calls = line ? strstr(line, "getElementById 3 calls") : NULL;
+    check(smooth && calls && calls < smooth && has(smooth,"getElementById 1 calls") &&
+          has(line,"mean blank to request 9166 us") && has(smooth,"mean blank to request 9000 us"),
+          "frame pacing: the slow and smooth spans each keep their own calls and request times");
+    DiagText report = {0};
+    s_cadence.end.overflow = true;
+    frame_calls_text(&report, &s_cadence.start, &s_cadence.end, 1000);
+    check(has(report.s,"call breakdown omitted") && !has(report.s,"getElementById"),
+          "frame pacing: a full table reports totals without misleading per-call deltas");
+    os64_free(report.s);
+    report = (DiagText){0};
+    s_cadence.end.ledger.resets++;
+    frame_calls_text(&report, &s_cadence.start, &s_cadence.end, 1000);
+    check(has(report.s,"no matching script ledger"),
+          "frame pacing: a ledger reset across a span suppresses subtraction");
+    os64_free(report.s);
+    cost_reset();
+    for (unsigned i = 0; i < 40; ++i) {
+        s_frames.blank_us += 10000;
+        s_cost.frame_skipped++;
+        frame_interval(i != 20, 1);
+    }
+    check(s_cadence.intervals == 38 && s_cadence.end.skipped == 0,
+          "frame pacing: a reading boundary and a break in requests each start a fresh run");
+    cost_reset();
+    s_frames = saved;
+    now_ms = clock_was;
+    host_frame_requests = requests;
+    memcpy(s_diag.dir, dir, sizeof(dir));
+    tr_restart();
+}
+
 /* The JS ledger in yonder (`ledger` in yonder.conf): each run of a page's
  * script is a frame on its runtime's ledger and all of them close; a size
  * script reads after changing the page forces a layout, which the ledger
@@ -15486,6 +15856,7 @@ static void ledger_case(void)
         check(second != NULL && !strncmp(second, "0 samples", 9),
               "ledger profile: a reading after the reset is its own span, here with nothing sampled");
         printf("  profile reading 1: %.200s\n", first ? first : "(none)");
+        frame_pacing_case(p);
     }
     loop_drop();
     s_ledger = YONDER_LEDGER_OFF;
@@ -15496,6 +15867,7 @@ static void ledger_case(void)
     check(yonder_scripts_ledger(host) == NULL, "ledger: off, a page's runtime keeps none");
     loop_drop();
 }
+#endif
 
 /* The one download job blob_download_case hands the pool. */
 static yonder_download_job_t *door_download;
@@ -16075,7 +16447,7 @@ static void schedule_late_animation_cases(void)
     relayout(true);
     check(motion_next() == YONDER_NEVER && tick_next() == YONDER_NEVER, "late animation: at rest, nothing is due");
     g.page.model_version = g.page.rendered_version = os64_html_version(g.page.way.doc);
-    g.page.model_beyond = os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond = os64_html_version_beyond_state(g.page.way.doc);
     os64_html_set_attr(g.page.way.doc, probe_id("far"), "class", "on", 2);
     script_rebuild();
     motion_painted();
@@ -16395,7 +16767,7 @@ static void node_census_cases(void)
     probe_page(html, false);
     relayout(true);
     g.page.model_version = g.page.rendered_version = os64_html_version(g.page.way.doc);
-    g.page.model_beyond = os64_html_version_beyond_focus(g.page.way.doc);
+    g.page.model_beyond = os64_html_version_beyond_state(g.page.way.doc);
     os64_html_census_t c;
     flow_census_t f;
     os64_html_census(g.page.way.doc, &c);
@@ -20418,10 +20790,12 @@ static void frames_load_event_cases(void) {
     /* AN IFRAME'S LOAD NOBODY CAN HEAR RUNS NO TASK: a root with no `load`
      * listener hands the pass on, so its timers run one a pass as with no
      * frame. A javascript: src at the birth owes its iframe a load of the
-     * frame's turn (a born blank's is libdom's, at its insertion). */
+     * frames' turn once its code has run (a born blank's is libdom's, at
+     * its insertion). */
     probe_page("<p id=out>-</p><iframe id=p src=\"javascript:void 0\"></iframe><script>var log=[];function note(n){log.push(n);"
                "document.getElementById('out').textContent=log.join('|')}"
                "for(var i=0;i<3;i++)setTimeout(function(){note('r')},10)</script>",true);
+    script_turn(); frames_turn();
     script_turn(); frames_turn();
     now_ms+=10;
     Page *p=frames_of(&g.page,"p");
@@ -20695,8 +21069,9 @@ static void frames_load_event_cases(void) {
           "frame load owed: a load and a refusal before its delivery each give the iframe its own load");
     load_drop();
 
-    /* A javascript: src at birth is the no-src case: one load, a task of
-     * the page's; set on a frame that has loaded, nothing and no load. */
+    /* A javascript: src at birth gives '', an empty document whose load is
+     * the frame's one, a task of the page's; a number set on a frame that
+     * has loaded navigates nothing, and no load follows. */
     load_open(FLOAD_LOG "<iframe id=j src=\"javascript:''\"></iframe><script>hear('j')</script>");
     fload_settle();
     Page *j=frames_of(load_root(),"j");
@@ -20705,7 +21080,7 @@ static void frames_load_event_cases(void) {
     check(frames_js("document.getElementById('j').src='javascript:1'"),"frame load javascript: set again");
     fload_settle();
     check(os64_streq(load_log(),"j,page") && load_count_true(load_root()),
-          "frame load javascript: a javascript: src on a loaded frame does nothing, and no load follows");
+          "frame load javascript: a number from a javascript: src on a loaded frame navigates nothing, and no load follows");
     load_drop();
 
     /* A DEADLINE EXISTS ONLY WHILE ITS WAIT IS ON (raw 3B): a frame whose
@@ -21066,14 +21441,17 @@ static void frames_navigation_cases(void) {
     a=frames_of(&g.page,"a");
     check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-"),"frame navigation: and the new document hears none");
 
-    /* javascript: IN A FRAME runs nothing, and says so (DIVERGENCES). */
-    check(frames_js("document.getElementById('a').contentWindow.location.href='javascript:void 0'"),
+    /* javascript: IN A FRAME runs in its document (test_yonder_frames_
+     * javascript.inc has the rest): void 0 leaves it as it is. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href="
+                    "'javascript:void(document.getElementById(\\'x\\').textContent=\\'js\\')'"),
           "frame navigation: the page sends frame a to a javascript: address");
     fnav_rounds();
+    frames_scripts_settle();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && nframe_jobs==0 &&
-          frames_record_has("FAILED navigation: not run: a script asked a frame to go to a javascript: address"),
-          "frame navigation: a javascript: address in a frame runs nothing and is said on the record");
+    check(a!=NULL && a->load==NULL && nframe_jobs==0 && os64_streq(frames_text_in(a,"x"),"js") &&
+          os64_streq(a->way.url,"https://fixture.test/a3.html") && !frames_record_has("javascript: address"),
+          "frame navigation: a javascript: address runs in the frame's document, and void navigates nothing");
 
     /* c SENDS ITS SIBLING a ON, both of the page's origin: the document a
      * shows then reads c's address as its referrer. */
@@ -23841,13 +24219,16 @@ static void frames_navigation_review_cases(void) {
 }
 
 #include "test_yonder_frames_input.inc"
+#include "test_yonder_hover.inc"
 #include "test_yonder_forms_paint.inc"
 #include "test_yonder_focus_frames.inc"
 #include "test_yonder_focus_frame_ring.inc"
 #include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
+#include "test_yonder_stopped.inc"
 #include "test_yonder_sheet_rules.inc"
 #include "test_yonder_workers_page.inc"
+#include "test_yonder_workers_secure.inc"
 
 #include "test_yonder_windows.inc"
 #include "test_yonder_window_name.inc"
@@ -23855,8 +24236,14 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_no_content.inc"
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
+#include "test_yonder_link_asks.inc"
+#include "test_yonder_script_asks.inc"
 #include "test_yonder_frames_blob.inc"
+#include "test_yonder_frames_local.inc"
 #include "test_yonder_svg_measure.inc"
+#include "test_yonder_svg_outline.inc"
+#include "test_yonder_frames_into.inc"
+#include "test_yonder_frames_javascript.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -23883,8 +24270,10 @@ int main(void)
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
          * load, its modules, its navigations, its srcdoc documents, the
-         * about:blank a script asks for, its sandbox and the abort of its
-         * document at a navigation's start alone; =abort that abort alone;
+         * about:blank a script asks for, its sandbox, its blob URLs, its
+         * data: and blob: documents, the abort of its document at a
+         * navigation's start and the page's parser building into it, and
+         * getBBox answered from the layout, alone; =abort that abort alone;
          * =input the input a frame takes alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
@@ -23897,16 +24286,22 @@ int main(void)
          * srcdoc document, =blank an about:blank a script asks a frame
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
-         * tree of frames, =events a frame's load and its
+         * tree of frames, =local a frame given a data: or blob: address,
+         * =svg getBBox answered from the layout, =javascript a frame's
+         * javascript: address and the document its string makes, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
-         * the pages read by eye that show them, =reveal
+         * the pages read by eye that show them, =into the page's parser
+         * building into a frame's document a script moved its element
+         * into, =reveal
          * scrollIntoView through frames and the page read by eye, =all
          * a frame's document.all read from its parent, and =fragments an
          * address's fragment at every door, a frame's among them. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
-        if (os64_streq(only,"fragments")) {
+        if (os64_streq(only,"into")) {
+            frames_into_cases();
+        } else if (os64_streq(only,"fragments")) {
             fragment_door_cases();
         } else if (os64_streq(only,"input")) {
             frames_input_cases();
@@ -23933,6 +24328,8 @@ int main(void)
             csp_sandbox_cases();
         } else if (os64_streq(only,"blob")) {
             frames_blob_cases();
+        } else if (os64_streq(only,"local")) {
+            frames_local_cases();
         } else if (os64_streq(only,"svg")) {
             frames_svg_measure_cases();
         } else if (os64_streq(only,"events")) {
@@ -23987,8 +24384,13 @@ int main(void)
             frames_sandbox_cases();
             csp_sandbox_cases();
             frames_blob_cases();
+            frames_local_cases();
             frames_svg_measure_cases();
             frames_abort_cases();
+            frames_into_cases();
+            frames_javascript_cases();
+        } else if (os64_streq(only,"javascript")) {
+            frames_javascript_cases();
         } else if (os64_streq(only,"abort")) {
             frames_abort_cases();
         } else if (os64_streq(only,"load")) {
@@ -24022,12 +24424,16 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_SVG_ONLY")) {
-        /* The SVG queries alone (isPointInFill, getBBox); with
-         * YONDER_FRAMES=on, a frame's too. */
+        /* The SVG queries alone; with YONDER_FRAMES=on, a frame's too. */
         svg_fill_hit_cases();
         svg_measure_cases();
         svg_measure_refusal_cases();
+        svg_measure_limit_cases();
+        svg_measure_key_cases();
         svg_measure_stream_cases();
+        svg_ctm_cases();
+        svg_out_cases();
+        svg_outline_cases();
         frames_svg_measure_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"SVG: released text context");
@@ -24054,6 +24460,37 @@ int main(void)
         printf("Yonder focus (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
+    if (getenv("YONDER_HOVER_ONLY")) {
+        /* :hover and :active in the window (HOVER.md), alone; over a frame
+         * too with YONDER_FRAMES=on. */
+        hover_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"hover: text released");
+        check(live==0,"hover: heap empty");
+        printf("Yonder hover (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_STOPPED_ONLY")) {
+        /* A transition where the cost rule has stopped the motion
+         * (TRANSITIONS.md § 10), alone; in a frame too with
+         * YONDER_FRAMES=on. */
+        stopped_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"stopped: text released");
+        check(live==0,"stopped: heap empty");
+        printf("Yonder stopped (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_ASKS_ONLY")) {
+        /* What a script has asked for and then taken away, alone. */
+        link_ask_yonder_cases();
+        script_ask_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"asks: text released");
+        check(live==0,"asks: heap empty");
+        printf("Yonder asks (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("YONDER_INSIDE_ONLY")) {
         /* A script a script connects, run inside the verb, alone
          * (SCRIPT_INSIDE.md); with YONDER_FRAMES=on, its frame cases too. */
@@ -24065,8 +24502,10 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_WORKERS_ONLY")) {
-        /* A page's dedicated workers alone (test_yonder_workers_page.inc). */
+        /* A page's dedicated workers alone (test_yonder_workers_page.inc,
+         * test_yonder_workers_secure.inc). */
         worker_page_cases();
+        workers_secure_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"workers: text released");
         if(live!=0) fprintf(stderr,"workers: %zu blocks still live\n",(size_t)live);
@@ -24164,11 +24603,37 @@ int main(void)
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_POINTER_ONLY")) {
-        pointer_window_cases(); input_links(); input_activation(); player_cases(); input_hover(); input_ui_events(); hover_batch_cases();
+        pointer_window_cases(); input_links(false); input_activation(); player_cases(); input_hover(); input_ui_events(); hover_batch_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"pointer: text released");
         check(live==0,"pointer: heap empty");
         printf("yonder pointer: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_ENTER_ONLY")) {
+        /* Enter's door and the forms and keys it reaches. */
+        input_forms(); input_enter_door(); input_enter_mutations(); input_ui_events(); input_script_buttons();
+        input_validation();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"enter: text released");
+        check(live==0,"enter: heap empty");
+        printf("yonder enter: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_LOOP_ONLY")) {
+        /* The loop (DOM_D7.md): a page's scripts from their start to their
+         * end, its modules and import maps among them, the window's inputs,
+         * the stream's turns, and the layouts and sheets a script waits
+         * for. */
+        script_lifecycle(); native_refusals(); input_cases(); stream_cases(); module_cases(); reporting_teardown();
+        join_cases();
+        load_event_cases(); window_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"loop: text released");
+        yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+        unseen_canvases_release();
+        check(live==0,"loop: heap empty");
+        printf("yonder loop: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_CANVAS_ONLY")) {
@@ -24352,7 +24817,12 @@ int main(void)
     svg_fill_hit_cases();
     svg_measure_cases();
     svg_measure_refusal_cases();
+    svg_measure_limit_cases();
+    svg_measure_key_cases();
     svg_measure_stream_cases();
+    svg_ctm_cases();
+    svg_out_cases();
+    svg_outline_cases();
     geometry_pseudo_cases();
     geometry_body_cases();
     geometry_shadow_cases();
@@ -24361,6 +24831,7 @@ int main(void)
     adopted_refused_join_cases();
     sheet_rules_cases();
     worker_page_cases();
+    workers_secure_cases();
     geometry_publish_cases();
     geometry_scroll_cases();
     geometry_fragment_cases();
@@ -24445,11 +24916,15 @@ int main(void)
     dsd_document_cases();
     frames_navigation_review_cases();
     frames_input_cases();
+    hover_cases();
     forms_paint_cases();
     focus_frames_cases();
     focus_frame_ring_cases();
     forms_cost_cases();
     frames_motion_cases();
+    stopped_cases();
+    link_ask_yonder_cases();
+    script_ask_cases();
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();
@@ -24459,8 +24934,11 @@ int main(void)
     frames_sandbox_cases();
     csp_sandbox_cases();
     frames_blob_cases();
+    frames_local_cases();
     frames_svg_measure_cases();
     frames_abort_cases();
+    frames_into_cases();
+    frames_javascript_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

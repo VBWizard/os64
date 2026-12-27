@@ -371,7 +371,7 @@ int d_root_options(JSContext *ctx, int argc, JSValueConst *argv)
         JS_ThrowTypeError(ctx, "GetRootNodeOptions must be an object");
         return -1;
     }
-    JSValue composed = JS_GetPropertyStr(ctx, argv[0], "composed");
+    JSValue composed = d_dictionary_get(ctx, argv[0], "composed");
     if (JS_IsException(composed)) return -1;
     int truth = JS_ToBool(ctx, composed);
     JS_FreeValue(ctx, composed);

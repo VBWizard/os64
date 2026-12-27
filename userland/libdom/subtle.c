@@ -3,10 +3,11 @@
 #include "subtle_core.h"
 
 /* `crypto.subtle` (Web Cryptography's SubtleCrypto and CryptoKey;
- * WEB_CRYPTO.md). [SecureContext]: crypto.c installs it only on a secure
- * page. Every one of the twelve methods is here whole; what an algorithm
- * can do is subtle_core.c's registry, and an algorithm it does not hold is
- * NotSupportedError, which is a browser's answer for one it does not know.
+ * WEB_CRYPTO.md). [SecureContext]: crypto.c installs it only in a secure
+ * context, a window's or a worker's. Every one of the twelve methods is
+ * here whole; what an algorithm can do is subtle_core.c's registry, and an
+ * algorithm it does not hold is NotSupportedError, which is a browser's
+ * answer for one it does not know.
  *
  * EVERY METHOD REJECTS; NONE THROWS. WebIDL makes an exception raised
  * while converting a promise-returning operation's arguments a rejected
@@ -322,7 +323,7 @@ static int text_of(JSContext *ctx, JSValueConst value, DText *out, bool parsed)
 /* A dictionary member: [[Get]], or for a parsed JWK the own property. */
 static JSValue jwk_member(JSContext *ctx, JSValueConst object, const char *name, bool parsed)
 {
-    if (!parsed) return JS_GetPropertyStr(ctx, object, name);
+    if (!parsed) return d_dictionary_get(ctx, object, name);
     JSAtom atom = JS_NewAtom(ctx, name);
     if (atom == JS_ATOM_NULL) return JS_EXCEPTION;
     JSPropertyDescriptor desc;
@@ -579,12 +580,12 @@ static void params_free(JSContext *ctx, SubtleParams *p)
  * is a dictionary with only its name). */
 static JSValue member(JSContext *ctx, JSValueConst object, const char *name)
 {
-    return JS_IsObject(object) ? JS_GetPropertyStr(ctx, object, name) : JS_UNDEFINED;
+    return JS_IsObject(object) ? d_dictionary_get(ctx, object, name) : JS_UNDEFINED;
 }
 
 static int name_of(JSContext *ctx, JSValueConst algorithm, char **text, size_t *length)
 {
-    JSValue name = JS_GetPropertyStr(ctx, algorithm, "name");
+    JSValue name = d_dictionary_get(ctx, algorithm, "name");
     if (JS_IsException(name)) return -1;
     if (JS_IsUndefined(name)) {
         JS_ThrowTypeError(ctx, "An algorithm needs a name");
@@ -2126,9 +2127,8 @@ static JSValue key_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (magic == W_SUBTLE) {
-        /* The receiver's window's SubtleCrypto (d_receiver_binding);
-         * undefined for a window that is no secure context, which makes
-         * none. */
+        /* The receiver's own global's SubtleCrypto (d_receiver_binding);
+         * undefined for one that is no secure context, which makes none. */
         if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_CRYPTO)) == NULL) return JS_EXCEPTION;
         return dom->subtle != NULL ? JS_DupValue(ctx, dom->subtle->value) : JS_UNDEFINED;
     }

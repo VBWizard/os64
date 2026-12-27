@@ -497,3 +497,20 @@ os64_page_verdict_t os64_page_activate_validated(const os64_page_t *page, os64_p
 {
     return activate(page, what, true, out);
 }
+
+os64_page_verdict_t os64_page_activate_link_ask(const os64_page_t *page, const os64_page_link_ask_t *ask,
+                                                os64_page_request_t *out)
+{
+    if (out == NULL)
+        return OS64_PAGE_REFUSED;
+    request_start(out);
+    if (page == NULL)
+        return refuse(out, OS64_PAGE_REASON_NO_CONTROL);
+    if (p_stale(page))
+        return refuse(out, OS64_PAGE_REASON_STALE);
+    if (ask == NULL)
+        return refuse(out, OS64_PAGE_REASON_NO_MEMORY);
+    // As the click had it, whatever address history.pushState has given the
+    // page since: a place in this document is never a fetch of its old one.
+    return navigate_ref(page, &ask->href, ask->same_document, out);
+}

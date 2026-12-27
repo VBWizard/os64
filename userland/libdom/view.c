@@ -52,7 +52,7 @@ static int expose(JSContext *ctx, JSValueConst global, const char *name, int len
 
 // ── The view ────────────────────────────────────────────────────────────
 
-static os64_dom_view_t view_now(os64_dom_t *dom)
+os64_dom_view_t d_view_now(os64_dom_t *dom)
 {
     os64_dom_view_t v;
     os64_memset(&v, 0, sizeof(v));
@@ -80,7 +80,7 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view)
         dom->media_judged = dom->view_seen;
         return;
     }
-    dom->view_seen = view_now(dom);
+    dom->view_seen = d_view_now(dom);
     dom->media_judged = dom->view_seen;
 }
 
@@ -123,7 +123,7 @@ static int scroll_options(JSContext *ctx, JSValueConst options, bool *has_left, 
         JS_ThrowTypeError(ctx, "ScrollToOptions must be an object");
         return -1;
     }
-    JSValue behavior = JS_GetPropertyStr(ctx, options, "behavior");
+    JSValue behavior = d_dictionary_get(ctx, options, "behavior");
     if (JS_IsException(behavior)) return -1;
     if (!JS_IsUndefined(behavior)) {
         const char *word = JS_ToCString(ctx, behavior);
@@ -141,7 +141,7 @@ static int scroll_options(JSContext *ctx, JSValueConst options, bool *has_left, 
     bool *has[2] = {has_left, has_top};
     double *at[2] = {left, top};
     for (int i = 0; i < 2; i++) {
-        JSValue value = JS_GetPropertyStr(ctx, options, names[i]);
+        JSValue value = d_dictionary_get(ctx, options, names[i]);
         if (JS_IsException(value)) return -1;
         if (!JS_IsUndefined(value)) {
             int read = finite_number(ctx, value, at[i]);
@@ -183,7 +183,7 @@ static d_owner_t view_scroll_to(os64_dom_t *dom, JSContext *ctx, double x, doubl
 // scroll is made at once. `row` is the member's inert answer.
 static JSValue scroll_method(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, bool by, unsigned row)
 {
-    os64_dom_view_t now = view_now(dom);
+    os64_dom_view_t now = d_view_now(dom);
     double x = by ? 0 : now.scroll_x, y = by ? 0 : now.scroll_y;
     if (argc >= 2) {
         if (finite_number(ctx, argv[0], &x) < 0 || finite_number(ctx, argv[1], &y) < 0)
@@ -1275,7 +1275,7 @@ static JSValue element_scroll_member(JSContext *ctx, JSValueConst self, int argc
         if (!has_y) y = NAN;
         door = element_scroll_to(dom, ctx, element, owner, x, y, by);
     } else {
-        os64_dom_view_t now = view_now(dom);
+        os64_dom_view_t now = d_view_now(dom);
         x = !has_x ? now.scroll_x : by ? x + now.scroll_x : x;
         y = !has_y ? now.scroll_y : by ? y + now.scroll_y : y;
         door = element_scroll_to(dom, ctx, element, owner, x, y, false);
@@ -1338,7 +1338,7 @@ static const char *const kBehaviors[] = {"auto", "instant", "smooth"};
 static int enum_member(JSContext *ctx, JSValueConst options, const char *name, const char *const *words, int n,
                        int fallback)
 {
-    JSValue value = JS_GetPropertyStr(ctx, options, name);
+    JSValue value = d_dictionary_get(ctx, options, name);
     if (JS_IsException(value)) return -1;
     if (JS_IsUndefined(value)) return fallback;
     const char *word = JS_ToCString(ctx, value);
@@ -1398,7 +1398,7 @@ static d_owner_t reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
         os64_dom_geometry_t g;
         if ((owner = d_geometry_read(dom, ctx, element, OS64_DOM_NEED_ALL, &g)).is != D_OWNER_LIVE) return owner;
         if (!g.boxed) return owner;
-        os64_dom_view_t now = view_now(dom);
+        os64_dom_view_t now = d_view_now(dom);
         double x = align_axis(now.scroll_x, now.width, now.scroll_x + g.x, now.scroll_x + g.x + g.width,
                               how->inline_axis);
         double y = align_axis(now.scroll_y, now.height, now.scroll_y + g.y, now.scroll_y + g.y + g.height,
@@ -1632,7 +1632,7 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (owner.is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, kViewInert[magic]);
     if (magic >= V_SCREEN_X && magic <= V_SCREEN_TOP) {
         // The window's place, asked of the host at each read: it is not
-        // part of the view (view_now), which a page may read many times a
+        // part of the view (d_view_now), which a page may read many times a
         // frame, and it costs the host a question of its own.
         int32_t x = 0, y = 0;
         if (dom->view.position != NULL && d_provider_enter(dom)) {
@@ -1642,7 +1642,7 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, kViewInert[magic]);
         return JS_NewInt32(ctx, magic <= V_SCREEN_LEFT ? x : y);
     }
-    os64_dom_view_t v = view_now(dom);
+    os64_dom_view_t v = d_view_now(dom);
     if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, kViewInert[magic]);
     switch (magic) {
     case V_SCROLL_X: case V_PAGE_X_OFFSET: return JS_NewFloat64(ctx, v.scroll_x);
@@ -1877,7 +1877,7 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         m->dom = dom;
         m->query = query.data;         // the DString's storage is the binding's, and moves here
         m->media = media;
-        os64_dom_view_t v = view_now(dom);
+        os64_dom_view_t v = d_view_now(dom);
         m->matches = media_matches(dom, m, &v);
         if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
             JS_FreeValue(ctx, object);
@@ -1898,7 +1898,7 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     case M_MATCHES: {
         d_owner_t owner = d_owner_live(dom, ctx);
         if (owner.is == D_OWNER_LIVE) {
-            os64_dom_view_t v = view_now(dom);
+            os64_dom_view_t v = d_view_now(dom);
             if ((owner = d_owner_live(dom, ctx)).is == D_OWNER_LIVE) {
                 bool matches = media_matches(dom, m, &v);
                 if ((owner = d_owner_live(dom, ctx)).is == D_OWNER_LIVE) return JS_NewBool(ctx, matches);
@@ -1933,12 +1933,12 @@ static JSValue media_event_construct(JSContext *ctx, JSValueConst new_target, in
     if (JS_IsException(event)) return event;
     JSValue matches = JS_FALSE, media = JS_UNDEFINED;
     if (argc > 1 && JS_IsObject(argv[1])) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], "matches");
+        JSValue value = d_dictionary_get(ctx, argv[1], "matches");
         int flag = JS_IsException(value) ? -1 : JS_ToBool(ctx, value);
         JS_FreeValue(ctx, value);
         if (flag < 0) goto fail;
         matches = JS_NewBool(ctx, flag != 0);
-        value = JS_GetPropertyStr(ctx, argv[1], "media");
+        value = d_dictionary_get(ctx, argv[1], "media");
         if (JS_IsException(value)) goto fail;
         if (!JS_IsUndefined(value)) {
             media = JS_ToString(ctx, value);
@@ -2023,7 +2023,7 @@ bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
     if (!d_delivery_active(dom) || outcome == NULL || !dom->options.modern || dom->view.read == NULL)
         return false;
-    os64_dom_view_t now = view_now(dom), *seen = &dom->view_seen;
+    os64_dom_view_t now = d_view_now(dom), *seen = &dom->view_seen;
     if (!d_delivery_active(dom)) return false;
     // From the first step on, what it compares with is its own last run,
     // never a read (told_by_reads).

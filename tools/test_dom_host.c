@@ -12,6 +12,15 @@
 #include <page/page.h>
 #include <math.h>
 #include <garb/timing.h>
+#include <garb/garb.h>
+
+/* Count the binding's CSS parses independently of host timing. */
+static size_t dom_value_parses;
+garb_status_t dom_host_parse_values_limited(const char *s, size_t n, size_t limit, garb_parsed_t *out)
+{
+    dom_value_parses++;
+    return garb_parse_values_limited(s, n, limit, out);
+}
 
 /* Internal allocator seam: a retained record can be released by a sibling. */
 void *dom_host_private_alloc(os64_dom_t *, size_t);
@@ -320,6 +329,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_storage.inc"
 #include "test_dom_text.inc"
 #include "test_dom_canvas.inc"
+#include "test_dom_shapes.inc"
 #include "test_dom_canvas_images.inc"
 #include "test_dom_turn_checks.inc"
 #include "test_dom_canvas_paints.inc"
@@ -349,6 +359,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_focus.inc"
 #include "test_dom_walker.inc"
 #include "test_dom_pointer.inc"
+#include "test_dom_hover.inc"
 #include "test_dom_importmap.inc"
 #include "test_dom_shadow.inc"
 #include "test_dom_ranges.inc"
@@ -382,6 +393,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
 #include "test_dom_chrome_frame.inc"
+#include "test_dom_script_elsewhere.inc"
 #include "test_dom_frame_write.inc"
 #include "test_dom_members.inc"
 #include "test_dom_name_only.inc"
@@ -422,6 +434,8 @@ static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_made_write.inc"
 #include "test_dom_sheet_rules.inc"
 #include "test_dom_script_inside.inc"
+#include "test_dom_gpu.inc"
+#include "test_dom_link_ask.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
 
@@ -829,6 +843,66 @@ static void dom_member_miss_cases(void)
               "h[t]=function(...a){traps.push(t);return Reflect[t](...a)};"
               "assert(new Proxy(c,h).noSuchG===undefined&&traps.join()==='get','the page\\'s own trap alone: '+traps);",
               "","member miss: the language's instances, a page's subclass and a page's Proxy are not heard");
+    /* A platform object handed as a dictionary is read for what it holds
+     * (libjs patch 0069, d_dictionary_get): the members it lacks are not
+     * heard, whoever reads it (DOMPointInit, DOMRectInit, DOMMatrixInit,
+     * DOMMatrix2DInit, an event's init), and the page's own lookups around
+     * it are heard as ever. */
+    miss_form(&f,&m,"var r=new DOMRect(1,2,3,4),q=new DOMPoint(5,6);"
+              "assert(DOMPoint.fromPoint(r).x===1&&DOMRect.fromRect(q).x===5);"
+              "assert(new DOMPoint(1,2).matrixTransform(r).x===1);"
+              "document.createElement('canvas').getContext('2d').setTransform(q);"
+              "assert(new CustomEvent('x',new URL('https://a.test/')).detail===null);"
+              "assert(r.noSuchH===undefined);",
+              "DOMRect.noSuchH|","member miss: a platform object handed as a dictionary is not heard for its members");
+    /* Only the dictionary's own lookup goes unheard: a getter on that object
+     * is the page's code, and its reach for another platform object's
+     * missing member is heard, as is a read after a getter that threw. */
+    miss_form(&f,&m,"var p=new DOMPoint(7,8);"
+              "Object.defineProperty(p,'x',{get(){return navigator.noSuchI===undefined?9:0;}});"
+              "assert(DOMRect.fromRect(p).x===9);"
+              "try{DOMRect.fromRect({get height(){throw Error('h')}});}catch(e){}"
+              "assert(screen.noSuchJ===undefined);",
+              "Navigator.noSuchI|Screen.noSuchJ|",
+              "member miss: a getter on a dictionary reaching for another object's missing member is heard");
+    /* A dictionary read that throws partway leaves the next one as it was:
+     * the next platform object handed as a dictionary is still read unheard,
+     * and the page's own miss after it is heard. */
+    miss_form(&f,&m,"var t=new DOMPoint(1,2);"
+              "Object.defineProperty(t,'x',{get(){throw Error('x')}});"
+              "var threw=false;try{DOMRect.fromRect(t);}catch(e){threw=e.message==='x';}"
+              "assert(threw,'the getter\\'s error reaches the page');"
+              "assert(DOMRect.fromRect(new DOMPoint(3,4)).x===3);"
+              "assert(screen.noSuchK===undefined);",
+              "Screen.noSuchK|","member miss: a dictionary read that throws changes nothing for the next");
+    /* A Proxy's own lookup, flag or none, answers through its hook and is
+     * never heard; what it forwards is heard as the same forward is for the
+     * page's own read. A trap's Reflect.get reads the DOMPoint behind it as
+     * its own receiver, so its misses of DOMRectInit's height and width are
+     * heard. With no trap the forward keeps the Proxy as its receiver, which
+     * no census names, so neither the page's own miss through it nor the
+     * dictionary's is heard. That target, an object over DOMPoint's
+     * prototype holding its own x and y (a DOMPoint's accessors refuse the
+     * Proxy as their receiver), is a DOMPoint instance to the census, so
+     * handed as a dictionary itself it is read unheard. */
+    miss_form(&f,&m,"var trapped=new Proxy(new DOMPoint(5,6),{get(t,k){return Reflect.get(t,k);}});"
+              "assert(DOMRect.fromRect(trapped).y===6);"
+              "var o=Object.create(DOMPoint.prototype,{x:{value:7},y:{value:8}}),bare=new Proxy(o,{});"
+              "assert(bare.noSuchP===undefined);"
+              "assert(DOMRect.fromRect(bare).y===8);"
+              "assert(DOMRect.fromRect(o).x===7);",
+              "DOMPoint.height|DOMPoint.width|",
+              "member miss: a Proxy's forward is heard as the page's own read through it is");
+    /* The window itself, its location and its document handed as an event's
+     * init are read unheard: the window's misses go unheard by the global
+     * census as the others' do by the member census, and the page's own read
+     * of the window after them is heard. (Another window's proxy is not
+     * this: DEBTS.md books it.) */
+    os64_dom_set_global_miss(f.binding,heard_miss,&m);
+    miss_form(&f,&m,"new Event('x',window);new Event('x',location);new Event('x',document);"
+              "assert(window.noSuchQ===undefined);",
+              "noSuchQ|","member miss: the window, its location and its document handed as a dictionary");
+    os64_dom_set_global_miss(f.binding,ignore_global,NULL);
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     miss_form(&f,&m,"assert(screen.anotherMember===undefined);","","member miss: nobody asked, nothing is heard");
     os64_dom_set_global_miss(f.binding,NULL,NULL);
@@ -1272,6 +1346,7 @@ int main(int argc, char **argv)
 {
     if(argc==2&&!strcmp(argv[1],"--core")){dom_identity_cases();dom_control_cases();dom_clone_control_cases();dom_clone_character_data_cases();dom_refusal_cases();dom_budget_cases();printf("DOM core probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--canvas")){dom_image_data_cases();dom_canvas_cases();dom_canvas_image_cases();dom_turn_check_cases();dom_canvas_paint_cases();dom_canvas_refusals();printf("DOM canvas probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--shapes")){dom_shapes_cases();printf("DOM shapes probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--reclaim")){dom_reclaim_cases();printf("DOM reclaim probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--clone")){dom_clone_control_cases();dom_clone_native_cases();dom_clone_state_cap_cases();dom_clone_character_data_cases();dom_clone_allocation_cases();printf("DOM clone probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--implementation")){dom_implementation_cases();implementation_allocation_cases();printf("DOM implementation probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1297,7 +1372,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--inner-text")){dom_inner_text_cases();printf("DOM inner text probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--blob")){dom_blob_cases();printf("DOM blob probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--file-reader")){dom_file_reader_cases();printf("DOM file reader probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_fetch_cases();printf("DOM worker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_secure_cases();dom_worker_fetch_cases();printf("DOM worker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if (argc == 2 && !strcmp(argv[1], "--web-audio")) {
         dom_audio_buffer_cases();
         printf("DOM Web Audio probe: %u checks, %u failed\n", checks, failures);
@@ -1308,13 +1383,16 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--p2b")){dom_p2b_cases();dom_p2b_sweep_cases();printf("DOM P2b probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--clone-pack")){dom_clone_pack_cases();dom_clone_pack_sweep_cases();printf("DOM clone pack probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--name-only")){dom_name_only_cases();dom_member_miss_cases();dom_census_asks_cases();printf("DOM name-only probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--gpu")){dom_gpu_cases();printf("DOM gpu probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--document-all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);printf("DOM document.all probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--members")){dom_members_cases();printf("DOM members probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--observer")){dom_observer_cases();printf("DOM observer probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--script-elsewhere")){dom_script_elsewhere_cases();printf("DOM script elsewhere probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom")){dom_custom_cases();printf("DOM custom probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--events")){dom_event_cases();printf("DOM events probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--modern")){dom_modern_cases();dom_storage_cases();dom_base64_cases();dom_encoding_cases();dom_image_data_cases();dom_canvas_cases();dom_canvas_image_cases();dom_turn_check_cases();dom_canvas_paint_cases();dom_canvas_refusals();dom_screen_cases();dom_performance_cases();dom_performance_observer_cases();dom_url_cases();dom_storage_engine_cases();dom_fetch_cases();printf("DOM modern probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--storage-quota")){dom_storage_quota_cases();printf("DOM storage quota: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--hover")){dom_hover_cases();printf("DOM hover: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--pointer")){dom_pointer_cases();printf("DOM pointer: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--focus")){dom_focus_cases();printf("DOM focus: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--cluster-failures")){dom_cluster_failure_cases();printf("DOM cluster failures: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1438,15 +1516,18 @@ int main(int argc, char **argv)
     if(dom_part("frame-birth")){dom_frame_birth_cases();dom_frame_birth_cost();}
     if(dom_part("frame-birth-engine-sweep")){dom_frame_birth_engine_sweep();}
     if(dom_part("classic")){dom_classic_cases();dom_classic_statics_sweep();}
-    if(dom_part("modern")){dom_modern_cases();}
+    if(dom_part("modern")){dom_modern_cases();dom_user_activation_cases();}
     if(dom_part("chrome")){dom_chrome_cases();dom_chrome_frame_cases();}
     if(dom_part("frame-write")){dom_frame_write_cases();}
     if(dom_part("members")){dom_members_cases();}
     if(dom_part("name-only")){dom_name_only_cases();}
+    if(dom_part("gpu")){dom_gpu_cases();}
     if(dom_part("names")){dom_names_cases();}
     if(dom_part("all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);}
     if(dom_part("pointer")){dom_pointer_cases();}
+    if(dom_part("hover")){dom_hover_cases();}
     if(dom_part("custom")){dom_custom_cases();}
+    if(dom_part("script-elsewhere")){dom_script_elsewhere_cases();}
     if(dom_part("observer")){dom_observer_cases();}
     if(dom_part("view")){dom_view_cases();}
     if(dom_part("inner-text")){dom_inner_text_cases();}
@@ -1459,6 +1540,7 @@ int main(int argc, char **argv)
     if(dom_part("turn-check")){dom_turn_check_cases();}
     if(dom_part("canvas-paint")){dom_canvas_paint_cases();}
     if(dom_part("canvas-refusals")){dom_canvas_refusals();}
+    if(dom_part("shapes")){dom_shapes_cases();}
     if(dom_part("screen")){dom_screen_cases();}
     if(dom_part("performance")){dom_performance_cases();}
     if(dom_part("performance-observer")){dom_performance_observer_cases();}
@@ -1486,7 +1568,7 @@ int main(int argc, char **argv)
     if(dom_part("own-realm")){dom_own_realm_cases();}
     if(dom_part("blob")){dom_blob_cases();}
     if(dom_part("file-reader")){dom_file_reader_cases();}
-    if(dom_part("worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_fetch_cases();}
+    if(dom_part("worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_secure_cases();dom_worker_fetch_cases();}
     if(dom_part("walker")){dom_walker_cases();}
     if(dom_part("importmap")){dom_import_map_cases();}
     if(dom_part("geometry")){dom_geometry_cases();}
@@ -1513,6 +1595,7 @@ int main(int argc, char **argv)
     if(dom_part("fragment-mode")){dom_fragment_mode_cases();}
     if(dom_part("budget")){dom_budget_cases();}
     if(dom_part("events")){dom_event_cases();}
+    if(dom_part("link-ask")){dom_link_ask_cases();}
     if(dom_part("implementation")){dom_implementation_cases();}
     if(dom_part("attributes")){dom_attributes_cases();}
     if(dom_part("shadow")){dom_shadow_cases();}

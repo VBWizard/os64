@@ -370,12 +370,24 @@ Status svg_path_release(Context *c, svg_path_t *p)
 }
 
 static bool shape_command(Context *c, svg_path_t *path, svg_verb_t verb, double x, double y,
-                          double rx, double ry)
+                          Point corner, double rx, double ry)
 {
-    return svg_spend(c, 1) &&
-           append(c, path,
-                  (svg_command_t){
-                      .verb = verb, .p = {{x, y}}, .rx = rx, .ry = ry, .sweep = verb == SVG_ARC});
+    return svg_spend(c, 1) && append(c, path,
+                                     (svg_command_t){.verb = verb,
+                                                     .p = {{x, y}, corner},
+                                                     .rx = rx,
+                                                     .ry = ry,
+                                                     .sweep = verb == SVG_ARC});
+}
+static bool shape_line(Context *c, svg_path_t *path, svg_verb_t verb, double x, double y)
+{
+    return shape_command(c, path, verb, x, y, (Point){0}, 0, 0);
+}
+/* A quarter turn from the current point to x,y about the corner's box. */
+static bool shape_quarter(Context *c, svg_path_t *path, Point corner, double x, double y, double rx,
+                          double ry)
+{
+    return shape_command(c, path, SVG_ARC, x, y, corner, rx, ry);
 }
 
 static Status shape_points(Context *c, const svg_shape_t *shape, svg_path_t *path,
@@ -393,13 +405,13 @@ static Status shape_points(Context *c, const svg_shape_t *shape, svg_path_t *pat
             malformed = true;
             break;
         }
-        if (!shape_command(c, path, path->count ? SVG_LINE : SVG_MOVE, x, y, 0, 0))
+        if (!shape_line(c, path, path->count ? SVG_LINE : SVG_MOVE, x, y))
             break;
         if (!separator(&p, false))
             break;
     }
     if (c->why == SVG_OK && path->count && shape->kind == SVG_SHAPE_POLYGON)
-        shape_command(c, path, SVG_CLOSE, 0, 0, 0, 0);
+        shape_line(c, path, SVG_CLOSE, 0, 0);
     result->offset = p.at;
     return c->why != SVG_OK ? c->why : malformed ? SVG_MALFORMED : SVG_OK;
 }
@@ -428,37 +440,39 @@ Status svg_make_shape(Context *c, const svg_shape_t *shape, svg_path_t **out,
         return status;
     double x = shape->x, y = shape->y;
     double w = shape->width, h = shape->height, rx = shape->rx, ry = shape->ry;
-    if (shape->kind == SVG_SHAPE_RECT && w && h) {
+    path->quarters = true;
+    if (shape->kind == SVG_SHAPE_RECT && ((w && h) || (shape->flat && (w || h)))) {
         rx = fmin(rx, w / 2);
         ry = fmin(ry, h / 2);
+        double right = x + w, bottom = y + h;
         if (!rx || !ry) {
-            shape_command(c, path, SVG_MOVE, x, y, 0, 0);
-            shape_command(c, path, SVG_LINE, x + w, y, 0, 0);
-            shape_command(c, path, SVG_LINE, x + w, y + h, 0, 0);
-            shape_command(c, path, SVG_LINE, x, y + h, 0, 0);
-            shape_command(c, path, SVG_CLOSE, 0, 0, 0, 0);
+            shape_line(c, path, SVG_MOVE, x, y);
+            shape_line(c, path, SVG_LINE, right, y);
+            shape_line(c, path, SVG_LINE, right, bottom);
+            shape_line(c, path, SVG_LINE, x, bottom);
+            shape_line(c, path, SVG_CLOSE, 0, 0);
         } else {
-            shape_command(c, path, SVG_MOVE, x + rx, y, 0, 0);
-            shape_command(c, path, SVG_LINE, x + w - rx, y, 0, 0);
-            shape_command(c, path, SVG_ARC, x + w, y + ry, rx, ry);
-            shape_command(c, path, SVG_LINE, x + w, y + h - ry, 0, 0);
-            shape_command(c, path, SVG_ARC, x + w - rx, y + h, rx, ry);
-            shape_command(c, path, SVG_LINE, x + rx, y + h, 0, 0);
-            shape_command(c, path, SVG_ARC, x, y + h - ry, rx, ry);
-            shape_command(c, path, SVG_LINE, x, y + ry, 0, 0);
-            shape_command(c, path, SVG_ARC, x + rx, y, rx, ry);
-            shape_command(c, path, SVG_CLOSE, 0, 0, 0, 0);
+            shape_line(c, path, SVG_MOVE, x + rx, y);
+            shape_line(c, path, SVG_LINE, x + w - rx, y);
+            shape_quarter(c, path, (Point){right, y}, right, y + ry, rx, ry);
+            shape_line(c, path, SVG_LINE, right, y + h - ry);
+            shape_quarter(c, path, (Point){right, bottom}, x + w - rx, bottom, rx, ry);
+            shape_line(c, path, SVG_LINE, x + rx, bottom);
+            shape_quarter(c, path, (Point){x, bottom}, x, y + h - ry, rx, ry);
+            shape_line(c, path, SVG_LINE, x, y + ry);
+            shape_quarter(c, path, (Point){x, y}, x + rx, y, rx, ry);
+            shape_line(c, path, SVG_CLOSE, 0, 0);
         }
-    } else if (shape->kind == SVG_SHAPE_ELLIPSE && rx && ry) {
-        shape_command(c, path, SVG_MOVE, x + rx, y, 0, 0);
-        shape_command(c, path, SVG_ARC, x, y + ry, rx, ry);
-        shape_command(c, path, SVG_ARC, x - rx, y, rx, ry);
-        shape_command(c, path, SVG_ARC, x, y - ry, rx, ry);
-        shape_command(c, path, SVG_ARC, x + rx, y, rx, ry);
-        shape_command(c, path, SVG_CLOSE, 0, 0, 0, 0);
+    } else if (shape->kind == SVG_SHAPE_ELLIPSE && ((rx && ry) || (shape->flat && (rx || ry)))) {
+        shape_line(c, path, SVG_MOVE, x + rx, y);
+        shape_quarter(c, path, (Point){x + rx, y + ry}, x, y + ry, rx, ry);
+        shape_quarter(c, path, (Point){x - rx, y + ry}, x - rx, y, rx, ry);
+        shape_quarter(c, path, (Point){x - rx, y - ry}, x, y - ry, rx, ry);
+        shape_quarter(c, path, (Point){x + rx, y - ry}, x + rx, y, rx, ry);
+        shape_line(c, path, SVG_CLOSE, 0, 0);
     } else if (shape->kind == SVG_SHAPE_LINE) {
-        shape_command(c, path, SVG_MOVE, x, y, 0, 0);
-        shape_command(c, path, SVG_LINE, shape->x2, shape->y2, 0, 0);
+        shape_line(c, path, SVG_MOVE, x, y);
+        shape_line(c, path, SVG_LINE, shape->x2, shape->y2);
     } else if (shape->kind == SVG_SHAPE_POLYLINE || shape->kind == SVG_SHAPE_POLYGON) {
         status = shape_points(c, shape, path, result);
     }
@@ -472,6 +486,28 @@ Status svg_make_shape(Context *c, const svg_shape_t *shape, svg_path_t **out,
     return status;
 }
 
+bool svg_number_attribute(svg_string_t text, double *out)
+{
+    /* The scanner charges its work to a context; this one allocates nothing. */
+    Context c = {.work_limit = UINT64_MAX};
+    Parser p = {.context = &c, .text = text};
+    double v;
+    *out = 0;
+    /* The scanner takes a path's "5.", which is no number in an attribute. */
+    for (size_t i = 0; i < text.size; ++i)
+        if (text.data[i] == '.' && (i + 1 == text.size || !digit(text.data[i + 1])))
+            return false;
+    if (!whitespace(&p) || !number(&p, &v) || !whitespace(&p))
+        return false;
+    if (p.at < text.size && text.data[p.at] == ',') {
+        ++p.at;
+        whitespace(&p);
+    }
+    if (p.at != text.size || fabs(v) >= 0x1.ffffffp+127)
+        return false;
+    *out = (float)v;
+    return true;
+}
 Status svg_path_from_shape(Context *c, const svg_shape_t *shape, svg_path_t **out,
                            svg_parse_result_t *result)
 {

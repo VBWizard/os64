@@ -397,9 +397,9 @@ static void node_free(HDoc *d, HNode *n)
     HMeta *m = h_meta(n);
     /* The owner of the node's document keeps three counts, and is found
      * through the document node, which is read only for a node one of them
-     * counts. A node can be freed after its document node: an abandoned
-     * arrival's html element, never linked, is a unit of its own beside
-     * its document's (core.c, release), and counts in none of them. */
+     * counts. That node is still live: d_collect frees a round's other
+     * units before its document units, and keeps a document unit that a
+     * waiting unit names. */
     HDoc *document = n->form_owner || d_form_input(n) || d_iframe(n) ? d_node_document_owner(n) : NULL;
     if (n->form_owner) {
         if (!document->records)
@@ -472,32 +472,76 @@ static void subtree_free(HDoc *d, HNode *root)
         n = up;
     }
 }
+/* Whether a waiting unit names `document` as its document node. */
+static bool names_waiting(const HDoc *d, const HNode *document)
+{
+    for (const HNode *w = d->waiting_nodes; w; w = h_meta(w)->pending_next)
+        if (h_meta(w)->document == document)
+            return true;
+    return false;
+}
+/* A ready unit is judged by the document that owns it (d_retirement_held),
+ * which is found through its document node, and that node can be a unit of
+ * its own (an abandoned arrival's html element beside its document, core.c,
+ * release). So every unit of a round is judged before any is freed; a
+ * round's other units are freed before its document units, since freeing a
+ * node can read its document node (node_free); and a document unit that a
+ * waiting unit names waits too: a unit that waits is judged again at every
+ * release. */
 void d_collect(HDoc *d)
 {
     d = d_lifetime(d);
     while (d->pending_nodes) {
-        RECLAIM_VISIT();
-        HNode *n = d->pending_nodes;
-        HMeta *m = h_meta(n);
-        unqueue(d, n);
-        if (above(n) || m->unit_holds)
-            d_fatal("libhtml: invalid ready unit\n");
-        if (!(m->flags & H_NODE_RETIRED)) {
-            /* Pins acquired while held may borrow this unit's current bytes.
-             * Protect them without changing the visible content version. */
-            if (!(m->flags & H_NODE_FRESH)) {
-                if (d_epoch(d) == UINT64_MAX)
-                    d_fatal("libhtml: subtree retirement version overflow\n");
-                m->stamp = d_epoch(d) + 1;
+        HNode *doomed = NULL;
+        while (d->pending_nodes) {
+            RECLAIM_VISIT();
+            HNode *n = d->pending_nodes;
+            HMeta *m = h_meta(n);
+            unqueue(d, n);
+            if (above(n) || m->unit_holds)
+                d_fatal("libhtml: invalid ready unit\n");
+            if (!(m->flags & H_NODE_RETIRED)) {
+                /* Pins acquired while held may borrow this unit's current bytes.
+                 * Protect them without changing the visible content version. */
+                if (!(m->flags & H_NODE_FRESH)) {
+                    if (d_epoch(d) == UINT64_MAX)
+                        d_fatal("libhtml: subtree retirement version overflow\n");
+                    m->stamp = d_epoch(d) + 1;
+                }
+                m->flags = (m->flags & ~H_NODE_FRESH) | H_NODE_RETIRED;
             }
-            m->flags = (m->flags & ~H_NODE_FRESH) | H_NODE_RETIRED;
+            if (d_retirement_held(d_node_document_owner(n), m->stamp))
+                queue(d, n, true);
+            else {
+                m->flags &= ~(H_NODE_PENDING | H_NODE_FRESH | H_NODE_RETIRED);
+                d->pending_units--;
+                m->pending_next = doomed;
+                doomed = n;
+            }
         }
-        if (d_pinned_below(d, m->stamp))
-            queue(d, n, true);
-        else {
-            m->flags &= ~(H_NODE_PENDING | H_NODE_FRESH | H_NODE_RETIRED);
-            d->pending_units--;
-            subtree_free(d, n);
+        HNode *documents = NULL;
+        while (doomed) {
+            HNode *n = doomed;
+            HMeta *m = h_meta(n);
+            doomed = m->pending_next;
+            m->pending_next = NULL;
+            if (n->kind == DOCUMENT) {
+                m->pending_next = documents;
+                documents = n;
+            } else
+                subtree_free(d, n);
+        }
+        while (documents) {
+            HNode *n = documents;
+            HMeta *m = h_meta(n);
+            documents = m->pending_next;
+            m->pending_next = NULL;
+            if (names_waiting(d, n)) {
+                m->flags |= H_NODE_PENDING | H_NODE_RETIRED;
+                d->pending_units++;
+                queue(d, n, true);
+            } else
+                subtree_free(d, n);
         }
     }
 }
@@ -506,7 +550,7 @@ void d_unpin_collect(HDoc *d)
     d = d_lifetime(d);
     for (HNode *n = d->waiting_nodes, *next; n; n = next) {
         next = h_meta(n)->pending_next;
-        if (!d_pinned_below(d, h_meta(n)->stamp))
+        if (!d_retirement_held(d_node_document_owner(n), h_meta(n)->stamp))
             queue(d, n, false);
     }
     d_collect(d);
@@ -1031,12 +1075,13 @@ static char *log_string(char **at, const char *s)
     *at += n;
     return result;
 }
-/* MERGING. An attribute set again, or a text replaced again, says nothing a
- * reader of invalidations needs the first entry for: the entry already in
- * the log for the same target (and, for an attribute, the same name) is
+/* MERGING. An attribute set again, a text replaced again, or the same state
+ * bits moved again, says nothing a reader of invalidations needs the first
+ * entry for: the entry already in the log for the same target (and, for an
+ * attribute, the same name; for a state, the same `state_moved`) is
  * superseded by an entry at the tail with the new version. It is
- * sound because an entry carries no value (the log keeps no old value or
- * text), so no reader of the log can see an intermediate one: the newest
+ * sound because an entry carries no value (the log keeps no old value, text
+ * or state), so no reader of the log can see an intermediate one: the newest
  * entry says everything the earlier one did. What must hear every change
  * in order (mutation records) hears it from the synchronous listener
  * (os64_html_observe), which merging never touches. A
@@ -1045,16 +1090,22 @@ static char *log_string(char **at, const char *s)
  * in order, which is what os64_html_changes walks by. An entry at or before
  * the newest CHILDREN entry keeps its place, so that a change to a node
  * and the move of that node are read in the order they were made. So a
- * page that writes one attribute sixty times a second with nobody reading
- * holds one entry for it, and only structural changes can grow the log to
- * its cap, where it is lost for the whole document (log_lost), as before.
- * The entry is found through an index of the entries after the barrier
- * (HDoc.log_index) and unlinked through its `prev`, so a merge costs a probe
- * and not a walk of the log. */
+ * page that writes one attribute sixty times a second, or that the pointer
+ * crosses back and forth, with nobody reading, holds one entry for each
+ * thing that changed, and what grows the log to its cap is structural
+ * changes, or as many elements changed as fill it. The entry is found
+ * through an index of the entries after the barrier (HDoc.log_index) and
+ * unlinked through its `prev`, so a merge costs a probe and not a walk of
+ * the log. */
+static bool log_merges(os64_html_change_kind_t kind)
+{
+    return kind == OS64_HTML_CHANGE_ATTR || kind == OS64_HTML_CHANGE_TEXT || kind == OS64_HTML_CHANGE_STATE;
+}
 static bool log_same(const os64_html_change_entry_t *e, const os64_html_change_t *c)
 {
     if (e->kind != c->kind || e->target != c->target) return false;
     if (c->kind == OS64_HTML_CHANGE_TEXT) return true;
+    if (c->kind == OS64_HTML_CHANGE_STATE) return e->state_moved == c->state_moved;
     const char *a[] = {e->attr_name, e->attr_ns, e->attr_local}, *b[] = {c->attr_name, c->attr_ns, c->attr_local};
     for (size_t i = 0; i < H_ARRAY(a); ++i) {
         if ((a[i] == NULL) != (b[i] == NULL)) return false;
@@ -1077,8 +1128,7 @@ static size_t log_entry_key(const HChange *c)
 }
 static void log_index_drop(HDoc *d, const HChange *c)
 {
-    if (d->log_index_used == 0 || (c->entry.kind != OS64_HTML_CHANGE_ATTR && c->entry.kind != OS64_HTML_CHANGE_TEXT))
-        return;
+    if (d->log_index_used == 0 || !log_merges(c->entry.kind)) return;
     size_t mask = d->log_index_cap - 1;
     for (size_t i = log_entry_key(c) & mask; d->log_index[i] != NULL; i = (i + 1) & mask)
         if (d->log_index[i] == c) { d->log_index[i] = LOG_GONE; return; }
@@ -1141,7 +1191,7 @@ static HChange *log_find(HDoc *d, const os64_html_change_t *c)
 }
 static void log_merge(HDoc *d, const os64_html_change_t *c)
 {
-    if (c->kind != OS64_HTML_CHANGE_ATTR && c->kind != OS64_HTML_CHANGE_TEXT) return;
+    if (!log_merges(c->kind)) return;
     HChange *at = log_find(d, c);
     if (!at) return;
     log_index_drop(d, at);
@@ -1218,7 +1268,7 @@ static void log_change(HDoc *d, const os64_html_change_t *c)
     if (c->kind == OS64_HTML_CHANGE_CHILDREN) {
         d->log_barrier = copy;
         log_index_clear(d);
-    } else if (c->kind == OS64_HTML_CHANGE_ATTR || c->kind == OS64_HTML_CHANGE_TEXT) {
+    } else if (log_merges(c->kind)) {
         log_index_put(d, copy);
     }
 }
@@ -1298,8 +1348,13 @@ void d_tell_placed(HDoc *d, HNode *parent, HNode *node, HNode *before, HNode *re
     os64_html_change_t c = {.kind = OS64_HTML_CHANGE_CHILDREN, .target = parent,
                             .added = nadded ? added : NULL, .nadded = nadded,
                             .removed = replaced, .nremoved = replaced != NULL,
-                            .previous_sibling = seen->previous, .next_sibling = before};
+                            .previous_sibling = seen->previous, .next_sibling = before,
+                            .adopted_from = nadded ? seen->adopted_from : NULL};
     tell(d, &c, log);
+}
+HNode *d_adopted_from(const HNode *was, const HNode *parent)
+{
+    return was != os64_html_node_document(parent) ? (HNode *)was : NULL;
 }
 void d_tell_text(HDoc *d, HNode *node, const char *old, size_t old_len, bool log)
 {
@@ -1379,6 +1434,7 @@ int64_t os64_html_insert(os64_html_document_t *doc, HNode *parent, HNode *node, 
     int64_t verdict = may_insert(d, parent, node, before, false, NULL);
     if (verdict)
         return verdict;
+    const HNode *was = os64_html_node_document(node);
     /* Within one arena, place keeps removal/insertion notifications at one
      * revision; h_link updates the node document while preserving identity.
      * A foreign arena needs its source services before destination insertion. */
@@ -1405,6 +1461,7 @@ int64_t os64_html_insert(os64_html_document_t *doc, HNode *parent, HNode *node, 
     size_t records = d->records;
     HSeen seen;
     d_seen(d, parent, node, before, &seen);
+    seen.adopted_from = d_adopted_from(was, parent);
     place(d, parent, node, before);
     if (!stays || d->records != records)
         moved(d);
@@ -1422,6 +1479,7 @@ int64_t os64_html_replace(os64_html_document_t *doc, HNode *parent, HNode *node,
     int64_t verdict = may_insert(d, parent, node, old, true, NULL);
     if (verdict)
         return verdict;
+    const HNode *was = os64_html_node_document(node);
     /* Within one arena, place keeps removal/insertion notifications at one
      * revision; h_link updates the node document while preserving identity.
      * A foreign arena needs its source services before destination insertion. */
@@ -1458,6 +1516,7 @@ int64_t os64_html_replace(os64_html_document_t *doc, HNode *parent, HNode *node,
     HSeen seen;
     d_seen(d, parent, node, before, &seen);
     seen.previous = old->prev;
+    seen.adopted_from = d_adopted_from(was, parent);
     moved(d);
     /* The node out first, then `old`, as the comment above says: place()
      * then finds the node parentless, so its old parent's landmarks are
@@ -1554,11 +1613,39 @@ int64_t os64_html_may_adopt(const os64_html_document_t *destination, const HNode
     return OS64_HTML_OK;
 }
 
+/* Whether a pin of `from` may be borrowing something `node` takes with it
+ * when it leaves: a pin reads its document's tree, shadow trees included,
+ * and its landmarks, whose html element a document with no element can
+ * name while it is unlinked. So a lone node that never had a parent, hangs off no host,
+ * is no landmark and carries nothing was never anything a pin could read:
+ * the node a parser makes for a parent in another member, or one a script
+ * makes and appends there. Anything that carries a child may carry one that
+ * was in the tree, whatever its own past, and is a departure (DEBTS § the
+ * script-built subtree). A template's contents are such a carrier only when
+ * they hold a child: no pin reads template contents, and a template is born
+ * with its contents empty, so empty ones are nothing a pin can name, while
+ * full ones may hold a node moved there out of the tree. A shadow root is
+ * a departure whatever it holds: only a script attaches one, after the host
+ * exists, so it is on none of the paths a lone node takes. Asked before
+ * the node leaves its place, or once it has left a fragment, whose
+ * children carry H_NODE_LINKED. */
+static bool may_be_borrowed(const HDoc *from, const HNode *node)
+{
+    return node->parent || host(node) || node == from->pub.html || node == from->pub.head ||
+           node == from->pub.body || node->first_child || node->shadow_root ||
+           (node->template_contents && node->template_contents->first_child) ||
+           (h_meta(node)->flags & H_NODE_LINKED);
+}
 int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNode *node)
 {
     int64_t verdict = os64_html_may_adopt(destination, document, node);
     if (verdict) return verdict;
     HDoc *to = (HDoc *)destination, *from = d_node_document_owner(node);
+    /* Every pin `from` holds may be borrowing what is now `to`'s: they hold
+     * every member's retirements from here on (d_left, d_retirement_held).
+     * Recorded before the removal below, so a removal it refuses leaves it
+     * recorded, which holds more and never less. */
+    if (from != to && h_meta(node)->document != document && may_be_borrowed(from, node)) d_left(from);
     /* The transaction's hold protects an unwrapped subtree through removal
      * and observer log cleanup; it is not a new wrapper reference. */
     os64_html_hold(&from->pub, node);
@@ -1606,6 +1693,10 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
 static bool is_landmark(const HDoc *d, const HNode *parent, const HNode *node)
 {
     return node->kind == ELEMENT && is_landmark_parent(d, parent);
+}
+int64_t d_may_insert(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps)
+{
+    return may_insert(d, parent, node, before, false, steps);
 }
 int64_t d_place(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps)
 {
@@ -2729,8 +2820,7 @@ int64_t os64_html_set_state(os64_html_document_t *doc, HNode *e, uint8_t state)
     if (e->state != state) {
         d_version_advance(d);
         uint8_t moved = (uint8_t)(e->state ^ state);
-        if ((moved & ~(OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_VISIBLE | OS64_HTML_STATE_FOCUS_WITHIN)) == 0)
-            d->focus_moves++;
+        if ((moved & ~OS64_HTML_STATE_USER_ACTION) == 0) d->state_moves++;
         e->state = state;
         os64_html_change_t change = {.kind = OS64_HTML_CHANGE_STATE, .target = e, .state_moved = moved};
         log_change(d, &change);

@@ -3,6 +3,9 @@
 # [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/dom --update
 # rewrites [passing].
 [required]
+# reflection-metadata.html's link.as fails on purpose for the destinations
+# HTML lists and Chrome 159 does not answer (worker, sharedworker, audio,
+# document and others): HTMLLinkElement.as reads "" for them (DIVERGENCES.md).
 # P1-W: window.origin. It fails with the switch off.
 self-origin.any.html	self.origin should be correct
 # P1-Da: the document's state reads. Each fails with the switch off; title's
@@ -8278,6 +8281,7 @@ documents/dom-tree-accessors/Document.body.html	Setting document.body to a frame
 documents/dom-tree-accessors/Document.body.html	Setting document.body to a frameset will replace the first existing body/frameset.
 documents/dom-tree-accessors/Document.body.html	Setting document.body to a new body element when the root element is a test element.
 documents/dom-tree-accessors/Document.body.html	Setting document.body to a new body element.
+documents/dom-tree-accessors/Document.body.html	Setting document.body to a new frameset element.
 documents/dom-tree-accessors/Document.body.html	Setting document.body to a string.
 documents/dom-tree-accessors/Document.body.html	Setting document.body when there's no root element.
 documents/dom-tree-accessors/Document.body.html	existing document's body
@@ -9840,6 +9844,7 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D 
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: document.createElement("canvas").getContext("2d") must inherit property "fillStyle" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: document.createElement("canvas").getContext("2d") must inherit property "fillText(DOMString, unrestricted double, unrestricted double, optional unrestricted double)" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: document.createElement("canvas").getContext("2d") must inherit property "font" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: document.createElement("canvas").getContext("2d") must inherit property "getContextAttributes()" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: document.createElement("canvas").getContext("2d") must inherit property "getImageData(long, long, long, long, optional ImageDataSettings)" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: document.createElement("canvas").getContext("2d") must inherit property "getLineDash()" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: document.createElement("canvas").getContext("2d") must inherit property "globalAlpha" with the proper type
@@ -9906,6 +9911,7 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D 
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: operation fill(optional CanvasFillRule)
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: operation fillRect(unrestricted double, unrestricted double, unrestricted double, unrestricted double)
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: operation fillText(DOMString, unrestricted double, unrestricted double, optional unrestricted double)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: operation getContextAttributes()
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: operation getImageData(long, long, long, long, optional ImageDataSettings)
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: operation getLineDash()
 idlharness.https.html?exclude=(Document|Window|HTML.+)	CanvasRenderingContext2D interface: operation isContextLost()
@@ -9964,6 +9970,42 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	DOMStringMap interface: e
 idlharness.https.html?exclude=(Document|Window|HTML.+)	DOMStringMap interface: existence and properties of interface prototype object's "constructor" property
 idlharness.https.html?exclude=(Document|Window|HTML.+)	DOMStringMap interface: existence and properties of interface prototype object's @@unscopables property
 idlharness.https.html?exclude=(Document|Window|HTML.+)	DOMStringMap must be primary interface of document.head.dataset
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface object length
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface object name
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: attribute dropEffect
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: attribute effectAllowed
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: attribute files
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: attribute items
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: attribute types
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: existence and properties of interface object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: existence and properties of interface prototype object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: operation clearData(optional DOMString)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: operation getData(DOMString)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: operation setData(DOMString, DOMString)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransfer interface: operation setDragImage(Element, long, long)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface object length
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface object name
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface: attribute kind
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface: attribute type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface: existence and properties of interface object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface: existence and properties of interface prototype object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface: operation getAsFile()
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItem interface: operation getAsString(FunctionStringCallback?)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface object length
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface object name
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: attribute length
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: existence and properties of interface object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: existence and properties of interface prototype object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: operation add(DOMString, DOMString)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: operation add(File)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: operation clear()
+idlharness.https.html?exclude=(Document|Window|HTML.+)	DataTransferItemList interface: operation remove(unsigned long)
 idlharness.https.html?exclude=(Document|Window|HTML.+)	DedicatedWorkerGlobalScope includes AnimationFrameProvider: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	DedicatedWorkerGlobalScope includes MessageEventTarget: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	DedicatedWorkerGlobalScope interface: existence and properties of interface object
@@ -10296,6 +10338,7 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: attr
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: attribute plugins
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: attribute product
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: attribute productSub
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: attribute userActivation
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: attribute userAgent
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: attribute vendor
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: attribute vendorSub
@@ -10319,6 +10362,7 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: wind
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: window.navigator must inherit property "plugins" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: window.navigator must inherit property "product" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: window.navigator must inherit property "productSub" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: window.navigator must inherit property "userActivation" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: window.navigator must inherit property "userAgent" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: window.navigator must inherit property "vendor" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Navigator interface: window.navigator must inherit property "vendorSub" with the proper type
@@ -10551,7 +10595,26 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	Storage interface: sessio
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Storage interface: sessionStorage must inherit property "setItem(DOMString, DOMString)" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Storage must be primary interface of localStorage
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Storage must be primary interface of sessionStorage
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface object length
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface object name
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: attribute key
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: attribute newValue
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: attribute oldValue
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: attribute storageArea
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: attribute url
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: calling initStorageEvent(DOMString, optional boolean, optional boolean, optional DOMString?, optional DOMString?, optional DOMString?, optional USVString, optional Storage?) on new StorageEvent("storage") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: existence and properties of interface object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: existence and properties of interface prototype object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: new StorageEvent("storage") must inherit property "initStorageEvent(DOMString, optional boolean, optional boolean, optional DOMString?, optional DOMString?, optional DOMString?, optional USVString, optional Storage?)" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: new StorageEvent("storage") must inherit property "key" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: new StorageEvent("storage") must inherit property "newValue" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: new StorageEvent("storage") must inherit property "oldValue" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: new StorageEvent("storage") must inherit property "storageArea" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: new StorageEvent("storage") must inherit property "url" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent interface: operation initStorageEvent(DOMString, optional boolean, optional boolean, optional DOMString?, optional DOMString?, optional DOMString?, optional USVString, optional Storage?)
+idlharness.https.html?exclude=(Document|Window|HTML.+)	StorageEvent must be primary interface of new StorageEvent("storage")
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of document.createElement("canvas").getContext("2d")
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of document.createElement("input").validity
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of document.createElement("video").buffered
@@ -10562,6 +10625,7 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of new DO
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of new ImageData(10, 10)
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of new MessageEvent("message", { data: 5 })
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of new PopStateEvent("popstate", { data: {} })
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of new StorageEvent("storage")
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of new XMLSerializer()
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of sessionStorage
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of window.external
@@ -10624,6 +10688,14 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: exi
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: operation end(unsigned long)
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: operation start(unsigned long)
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges must be primary interface of document.createElement("video").buffered
+idlharness.https.html?exclude=(Document|Window|HTML.+)	UserActivation interface object length
+idlharness.https.html?exclude=(Document|Window|HTML.+)	UserActivation interface object name
+idlharness.https.html?exclude=(Document|Window|HTML.+)	UserActivation interface: attribute hasBeenActive
+idlharness.https.html?exclude=(Document|Window|HTML.+)	UserActivation interface: attribute isActive
+idlharness.https.html?exclude=(Document|Window|HTML.+)	UserActivation interface: existence and properties of interface object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	UserActivation interface: existence and properties of interface prototype object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	UserActivation interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	UserActivation interface: existence and properties of interface prototype object's @@unscopables property
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ValidityState interface object length
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ValidityState interface object name
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ValidityState interface: attribute badInput
@@ -12738,6 +12810,40 @@ reflection-embedded.html	embed.dir: setAttribute() to object "test-valueOf"
 reflection-embedded.html	embed.dir: setAttribute() to true
 reflection-embedded.html	embed.dir: setAttribute() to undefined
 reflection-embedded.html	embed.dir: typeof IDL attribute
+reflection-embedded.html	embed.height: IDL get with DOM attribute unset
+reflection-embedded.html	embed.height: IDL set to ""
+reflection-embedded.html	embed.height: IDL set to "+100"
+reflection-embedded.html	embed.height: IDL set to ".5"
+reflection-embedded.html	embed.height: IDL set to "5%"
+reflection-embedded.html	embed.height: IDL set to -Infinity
+reflection-embedded.html	embed.height: IDL set to 1.5
+reflection-embedded.html	embed.height: IDL set to 7
+reflection-embedded.html	embed.height: IDL set to Infinity
+reflection-embedded.html	embed.height: IDL set to NaN
+reflection-embedded.html	embed.height: IDL set to false
+reflection-embedded.html	embed.height: IDL set to null
+reflection-embedded.html	embed.height: IDL set to object "[object Object]"
+reflection-embedded.html	embed.height: IDL set to object "test-toString"
+reflection-embedded.html	embed.height: IDL set to object "test-valueOf"
+reflection-embedded.html	embed.height: IDL set to true
+reflection-embedded.html	embed.height: IDL set to undefined
+reflection-embedded.html	embed.height: setAttribute() to ""
+reflection-embedded.html	embed.height: setAttribute() to "+100"
+reflection-embedded.html	embed.height: setAttribute() to ".5"
+reflection-embedded.html	embed.height: setAttribute() to "5%"
+reflection-embedded.html	embed.height: setAttribute() to -Infinity
+reflection-embedded.html	embed.height: setAttribute() to 1.5
+reflection-embedded.html	embed.height: setAttribute() to 7
+reflection-embedded.html	embed.height: setAttribute() to Infinity
+reflection-embedded.html	embed.height: setAttribute() to NaN
+reflection-embedded.html	embed.height: setAttribute() to false
+reflection-embedded.html	embed.height: setAttribute() to null
+reflection-embedded.html	embed.height: setAttribute() to object "[object Object]"
+reflection-embedded.html	embed.height: setAttribute() to object "test-toString"
+reflection-embedded.html	embed.height: setAttribute() to object "test-valueOf"
+reflection-embedded.html	embed.height: setAttribute() to true
+reflection-embedded.html	embed.height: setAttribute() to undefined
+reflection-embedded.html	embed.height: typeof IDL attribute
 reflection-embedded.html	embed.hidden: IDL get with DOM attribute unset
 reflection-embedded.html	embed.hidden: IDL set to " foo "
 reflection-embedded.html	embed.hidden: IDL set to ""
@@ -12811,6 +12917,46 @@ reflection-embedded.html	embed.lang: setAttribute() to object "test-valueOf"
 reflection-embedded.html	embed.lang: setAttribute() to true
 reflection-embedded.html	embed.lang: setAttribute() to undefined
 reflection-embedded.html	embed.lang: typeof IDL attribute
+reflection-embedded.html	embed.src: IDL get with DOM attribute unset
+reflection-embedded.html	embed.src: IDL set to " foo "
+reflection-embedded.html	embed.src: IDL set to ""
+reflection-embedded.html	embed.src: IDL set to "+100"
+reflection-embedded.html	embed.src: IDL set to ".5"
+reflection-embedded.html	embed.src: IDL set to "//site.example/path???@#l"
+reflection-embedded.html	embed.src: IDL set to "5%"
+reflection-embedded.html	embed.src: IDL set to "http://site.example/"
+reflection-embedded.html	embed.src: IDL set to -Infinity
+reflection-embedded.html	embed.src: IDL set to 1.5
+reflection-embedded.html	embed.src: IDL set to 7
+reflection-embedded.html	embed.src: IDL set to Infinity
+reflection-embedded.html	embed.src: IDL set to NaN
+reflection-embedded.html	embed.src: IDL set to false
+reflection-embedded.html	embed.src: IDL set to null
+reflection-embedded.html	embed.src: IDL set to object "[object Object]"
+reflection-embedded.html	embed.src: IDL set to object "test-toString"
+reflection-embedded.html	embed.src: IDL set to object "test-valueOf"
+reflection-embedded.html	embed.src: IDL set to true
+reflection-embedded.html	embed.src: IDL set to undefined
+reflection-embedded.html	embed.src: setAttribute() to " foo "
+reflection-embedded.html	embed.src: setAttribute() to ""
+reflection-embedded.html	embed.src: setAttribute() to "+100"
+reflection-embedded.html	embed.src: setAttribute() to ".5"
+reflection-embedded.html	embed.src: setAttribute() to "//site.example/path???@#l"
+reflection-embedded.html	embed.src: setAttribute() to "5%"
+reflection-embedded.html	embed.src: setAttribute() to "http://site.example/"
+reflection-embedded.html	embed.src: setAttribute() to -Infinity
+reflection-embedded.html	embed.src: setAttribute() to 1.5
+reflection-embedded.html	embed.src: setAttribute() to 7
+reflection-embedded.html	embed.src: setAttribute() to Infinity
+reflection-embedded.html	embed.src: setAttribute() to NaN
+reflection-embedded.html	embed.src: setAttribute() to false
+reflection-embedded.html	embed.src: setAttribute() to null
+reflection-embedded.html	embed.src: setAttribute() to object "[object Object]"
+reflection-embedded.html	embed.src: setAttribute() to object "test-toString"
+reflection-embedded.html	embed.src: setAttribute() to object "test-valueOf"
+reflection-embedded.html	embed.src: setAttribute() to true
+reflection-embedded.html	embed.src: setAttribute() to undefined
+reflection-embedded.html	embed.src: typeof IDL attribute
 reflection-embedded.html	embed.tabIndex: IDL set to -1
 reflection-embedded.html	embed.tabIndex: IDL set to -2147483648
 reflection-embedded.html	embed.tabIndex: IDL set to -36
@@ -12873,6 +13019,74 @@ reflection-embedded.html	embed.title: setAttribute() to object "test-valueOf"
 reflection-embedded.html	embed.title: setAttribute() to true
 reflection-embedded.html	embed.title: setAttribute() to undefined
 reflection-embedded.html	embed.title: typeof IDL attribute
+reflection-embedded.html	embed.type: IDL get with DOM attribute unset
+reflection-embedded.html	embed.type: IDL set to ""
+reflection-embedded.html	embed.type: IDL set to "+100"
+reflection-embedded.html	embed.type: IDL set to ".5"
+reflection-embedded.html	embed.type: IDL set to "5%"
+reflection-embedded.html	embed.type: IDL set to -Infinity
+reflection-embedded.html	embed.type: IDL set to 1.5
+reflection-embedded.html	embed.type: IDL set to 7
+reflection-embedded.html	embed.type: IDL set to Infinity
+reflection-embedded.html	embed.type: IDL set to NaN
+reflection-embedded.html	embed.type: IDL set to false
+reflection-embedded.html	embed.type: IDL set to null
+reflection-embedded.html	embed.type: IDL set to object "[object Object]"
+reflection-embedded.html	embed.type: IDL set to object "test-toString"
+reflection-embedded.html	embed.type: IDL set to object "test-valueOf"
+reflection-embedded.html	embed.type: IDL set to true
+reflection-embedded.html	embed.type: IDL set to undefined
+reflection-embedded.html	embed.type: setAttribute() to ""
+reflection-embedded.html	embed.type: setAttribute() to "+100"
+reflection-embedded.html	embed.type: setAttribute() to ".5"
+reflection-embedded.html	embed.type: setAttribute() to "5%"
+reflection-embedded.html	embed.type: setAttribute() to -Infinity
+reflection-embedded.html	embed.type: setAttribute() to 1.5
+reflection-embedded.html	embed.type: setAttribute() to 7
+reflection-embedded.html	embed.type: setAttribute() to Infinity
+reflection-embedded.html	embed.type: setAttribute() to NaN
+reflection-embedded.html	embed.type: setAttribute() to false
+reflection-embedded.html	embed.type: setAttribute() to null
+reflection-embedded.html	embed.type: setAttribute() to object "[object Object]"
+reflection-embedded.html	embed.type: setAttribute() to object "test-toString"
+reflection-embedded.html	embed.type: setAttribute() to object "test-valueOf"
+reflection-embedded.html	embed.type: setAttribute() to true
+reflection-embedded.html	embed.type: setAttribute() to undefined
+reflection-embedded.html	embed.type: typeof IDL attribute
+reflection-embedded.html	embed.width: IDL get with DOM attribute unset
+reflection-embedded.html	embed.width: IDL set to ""
+reflection-embedded.html	embed.width: IDL set to "+100"
+reflection-embedded.html	embed.width: IDL set to ".5"
+reflection-embedded.html	embed.width: IDL set to "5%"
+reflection-embedded.html	embed.width: IDL set to -Infinity
+reflection-embedded.html	embed.width: IDL set to 1.5
+reflection-embedded.html	embed.width: IDL set to 7
+reflection-embedded.html	embed.width: IDL set to Infinity
+reflection-embedded.html	embed.width: IDL set to NaN
+reflection-embedded.html	embed.width: IDL set to false
+reflection-embedded.html	embed.width: IDL set to null
+reflection-embedded.html	embed.width: IDL set to object "[object Object]"
+reflection-embedded.html	embed.width: IDL set to object "test-toString"
+reflection-embedded.html	embed.width: IDL set to object "test-valueOf"
+reflection-embedded.html	embed.width: IDL set to true
+reflection-embedded.html	embed.width: IDL set to undefined
+reflection-embedded.html	embed.width: setAttribute() to ""
+reflection-embedded.html	embed.width: setAttribute() to "+100"
+reflection-embedded.html	embed.width: setAttribute() to ".5"
+reflection-embedded.html	embed.width: setAttribute() to "5%"
+reflection-embedded.html	embed.width: setAttribute() to -Infinity
+reflection-embedded.html	embed.width: setAttribute() to 1.5
+reflection-embedded.html	embed.width: setAttribute() to 7
+reflection-embedded.html	embed.width: setAttribute() to Infinity
+reflection-embedded.html	embed.width: setAttribute() to NaN
+reflection-embedded.html	embed.width: setAttribute() to false
+reflection-embedded.html	embed.width: setAttribute() to null
+reflection-embedded.html	embed.width: setAttribute() to object "[object Object]"
+reflection-embedded.html	embed.width: setAttribute() to object "test-toString"
+reflection-embedded.html	embed.width: setAttribute() to object "test-valueOf"
+reflection-embedded.html	embed.width: setAttribute() to true
+reflection-embedded.html	embed.width: setAttribute() to undefined
+reflection-embedded.html	embed.width: typeof IDL attribute
 reflection-embedded.html	iframe.accessKey: IDL get with DOM attribute unset
 reflection-embedded.html	iframe.accessKey: IDL set to ""
 reflection-embedded.html	iframe.accessKey: IDL set to "+100"
@@ -15180,6 +15394,46 @@ reflection-embedded.html	object.className (<object class>): setAttribute() to ob
 reflection-embedded.html	object.className (<object class>): setAttribute() to true
 reflection-embedded.html	object.className (<object class>): setAttribute() to undefined
 reflection-embedded.html	object.className (<object class>): typeof IDL attribute
+reflection-embedded.html	object.data: IDL get with DOM attribute unset
+reflection-embedded.html	object.data: IDL set to " foo "
+reflection-embedded.html	object.data: IDL set to ""
+reflection-embedded.html	object.data: IDL set to "+100"
+reflection-embedded.html	object.data: IDL set to ".5"
+reflection-embedded.html	object.data: IDL set to "//site.example/path???@#l"
+reflection-embedded.html	object.data: IDL set to "5%"
+reflection-embedded.html	object.data: IDL set to "http://site.example/"
+reflection-embedded.html	object.data: IDL set to -Infinity
+reflection-embedded.html	object.data: IDL set to 1.5
+reflection-embedded.html	object.data: IDL set to 7
+reflection-embedded.html	object.data: IDL set to Infinity
+reflection-embedded.html	object.data: IDL set to NaN
+reflection-embedded.html	object.data: IDL set to false
+reflection-embedded.html	object.data: IDL set to null
+reflection-embedded.html	object.data: IDL set to object "[object Object]"
+reflection-embedded.html	object.data: IDL set to object "test-toString"
+reflection-embedded.html	object.data: IDL set to object "test-valueOf"
+reflection-embedded.html	object.data: IDL set to true
+reflection-embedded.html	object.data: IDL set to undefined
+reflection-embedded.html	object.data: setAttribute() to " foo "
+reflection-embedded.html	object.data: setAttribute() to ""
+reflection-embedded.html	object.data: setAttribute() to "+100"
+reflection-embedded.html	object.data: setAttribute() to ".5"
+reflection-embedded.html	object.data: setAttribute() to "//site.example/path???@#l"
+reflection-embedded.html	object.data: setAttribute() to "5%"
+reflection-embedded.html	object.data: setAttribute() to "http://site.example/"
+reflection-embedded.html	object.data: setAttribute() to -Infinity
+reflection-embedded.html	object.data: setAttribute() to 1.5
+reflection-embedded.html	object.data: setAttribute() to 7
+reflection-embedded.html	object.data: setAttribute() to Infinity
+reflection-embedded.html	object.data: setAttribute() to NaN
+reflection-embedded.html	object.data: setAttribute() to false
+reflection-embedded.html	object.data: setAttribute() to null
+reflection-embedded.html	object.data: setAttribute() to object "[object Object]"
+reflection-embedded.html	object.data: setAttribute() to object "test-toString"
+reflection-embedded.html	object.data: setAttribute() to object "test-valueOf"
+reflection-embedded.html	object.data: setAttribute() to true
+reflection-embedded.html	object.data: setAttribute() to undefined
+reflection-embedded.html	object.data: typeof IDL attribute
 reflection-embedded.html	object.declare: IDL set to true
 reflection-embedded.html	object.dir: IDL get with DOM attribute unset
 reflection-embedded.html	object.dir: IDL set to ""
@@ -15239,6 +15493,40 @@ reflection-embedded.html	object.dir: setAttribute() to object "test-valueOf"
 reflection-embedded.html	object.dir: setAttribute() to true
 reflection-embedded.html	object.dir: setAttribute() to undefined
 reflection-embedded.html	object.dir: typeof IDL attribute
+reflection-embedded.html	object.height: IDL get with DOM attribute unset
+reflection-embedded.html	object.height: IDL set to ""
+reflection-embedded.html	object.height: IDL set to "+100"
+reflection-embedded.html	object.height: IDL set to ".5"
+reflection-embedded.html	object.height: IDL set to "5%"
+reflection-embedded.html	object.height: IDL set to -Infinity
+reflection-embedded.html	object.height: IDL set to 1.5
+reflection-embedded.html	object.height: IDL set to 7
+reflection-embedded.html	object.height: IDL set to Infinity
+reflection-embedded.html	object.height: IDL set to NaN
+reflection-embedded.html	object.height: IDL set to false
+reflection-embedded.html	object.height: IDL set to null
+reflection-embedded.html	object.height: IDL set to object "[object Object]"
+reflection-embedded.html	object.height: IDL set to object "test-toString"
+reflection-embedded.html	object.height: IDL set to object "test-valueOf"
+reflection-embedded.html	object.height: IDL set to true
+reflection-embedded.html	object.height: IDL set to undefined
+reflection-embedded.html	object.height: setAttribute() to ""
+reflection-embedded.html	object.height: setAttribute() to "+100"
+reflection-embedded.html	object.height: setAttribute() to ".5"
+reflection-embedded.html	object.height: setAttribute() to "5%"
+reflection-embedded.html	object.height: setAttribute() to -Infinity
+reflection-embedded.html	object.height: setAttribute() to 1.5
+reflection-embedded.html	object.height: setAttribute() to 7
+reflection-embedded.html	object.height: setAttribute() to Infinity
+reflection-embedded.html	object.height: setAttribute() to NaN
+reflection-embedded.html	object.height: setAttribute() to false
+reflection-embedded.html	object.height: setAttribute() to null
+reflection-embedded.html	object.height: setAttribute() to object "[object Object]"
+reflection-embedded.html	object.height: setAttribute() to object "test-toString"
+reflection-embedded.html	object.height: setAttribute() to object "test-valueOf"
+reflection-embedded.html	object.height: setAttribute() to true
+reflection-embedded.html	object.height: setAttribute() to undefined
+reflection-embedded.html	object.height: typeof IDL attribute
 reflection-embedded.html	object.hidden: IDL get with DOM attribute unset
 reflection-embedded.html	object.hidden: IDL set to " foo "
 reflection-embedded.html	object.hidden: IDL set to ""
@@ -15312,6 +15600,40 @@ reflection-embedded.html	object.lang: setAttribute() to object "test-valueOf"
 reflection-embedded.html	object.lang: setAttribute() to true
 reflection-embedded.html	object.lang: setAttribute() to undefined
 reflection-embedded.html	object.lang: typeof IDL attribute
+reflection-embedded.html	object.name: IDL get with DOM attribute unset
+reflection-embedded.html	object.name: IDL set to ""
+reflection-embedded.html	object.name: IDL set to "+100"
+reflection-embedded.html	object.name: IDL set to ".5"
+reflection-embedded.html	object.name: IDL set to "5%"
+reflection-embedded.html	object.name: IDL set to -Infinity
+reflection-embedded.html	object.name: IDL set to 1.5
+reflection-embedded.html	object.name: IDL set to 7
+reflection-embedded.html	object.name: IDL set to Infinity
+reflection-embedded.html	object.name: IDL set to NaN
+reflection-embedded.html	object.name: IDL set to false
+reflection-embedded.html	object.name: IDL set to null
+reflection-embedded.html	object.name: IDL set to object "[object Object]"
+reflection-embedded.html	object.name: IDL set to object "test-toString"
+reflection-embedded.html	object.name: IDL set to object "test-valueOf"
+reflection-embedded.html	object.name: IDL set to true
+reflection-embedded.html	object.name: IDL set to undefined
+reflection-embedded.html	object.name: setAttribute() to ""
+reflection-embedded.html	object.name: setAttribute() to "+100"
+reflection-embedded.html	object.name: setAttribute() to ".5"
+reflection-embedded.html	object.name: setAttribute() to "5%"
+reflection-embedded.html	object.name: setAttribute() to -Infinity
+reflection-embedded.html	object.name: setAttribute() to 1.5
+reflection-embedded.html	object.name: setAttribute() to 7
+reflection-embedded.html	object.name: setAttribute() to Infinity
+reflection-embedded.html	object.name: setAttribute() to NaN
+reflection-embedded.html	object.name: setAttribute() to false
+reflection-embedded.html	object.name: setAttribute() to null
+reflection-embedded.html	object.name: setAttribute() to object "[object Object]"
+reflection-embedded.html	object.name: setAttribute() to object "test-toString"
+reflection-embedded.html	object.name: setAttribute() to object "test-valueOf"
+reflection-embedded.html	object.name: setAttribute() to true
+reflection-embedded.html	object.name: setAttribute() to undefined
+reflection-embedded.html	object.name: typeof IDL attribute
 reflection-embedded.html	object.tabIndex: IDL set to -1
 reflection-embedded.html	object.tabIndex: IDL set to -2147483648
 reflection-embedded.html	object.tabIndex: IDL set to -36
@@ -15374,6 +15696,108 @@ reflection-embedded.html	object.title: setAttribute() to object "test-valueOf"
 reflection-embedded.html	object.title: setAttribute() to true
 reflection-embedded.html	object.title: setAttribute() to undefined
 reflection-embedded.html	object.title: typeof IDL attribute
+reflection-embedded.html	object.type: IDL get with DOM attribute unset
+reflection-embedded.html	object.type: IDL set to ""
+reflection-embedded.html	object.type: IDL set to "+100"
+reflection-embedded.html	object.type: IDL set to ".5"
+reflection-embedded.html	object.type: IDL set to "5%"
+reflection-embedded.html	object.type: IDL set to -Infinity
+reflection-embedded.html	object.type: IDL set to 1.5
+reflection-embedded.html	object.type: IDL set to 7
+reflection-embedded.html	object.type: IDL set to Infinity
+reflection-embedded.html	object.type: IDL set to NaN
+reflection-embedded.html	object.type: IDL set to false
+reflection-embedded.html	object.type: IDL set to null
+reflection-embedded.html	object.type: IDL set to object "[object Object]"
+reflection-embedded.html	object.type: IDL set to object "test-toString"
+reflection-embedded.html	object.type: IDL set to object "test-valueOf"
+reflection-embedded.html	object.type: IDL set to true
+reflection-embedded.html	object.type: IDL set to undefined
+reflection-embedded.html	object.type: setAttribute() to ""
+reflection-embedded.html	object.type: setAttribute() to "+100"
+reflection-embedded.html	object.type: setAttribute() to ".5"
+reflection-embedded.html	object.type: setAttribute() to "5%"
+reflection-embedded.html	object.type: setAttribute() to -Infinity
+reflection-embedded.html	object.type: setAttribute() to 1.5
+reflection-embedded.html	object.type: setAttribute() to 7
+reflection-embedded.html	object.type: setAttribute() to Infinity
+reflection-embedded.html	object.type: setAttribute() to NaN
+reflection-embedded.html	object.type: setAttribute() to false
+reflection-embedded.html	object.type: setAttribute() to null
+reflection-embedded.html	object.type: setAttribute() to object "[object Object]"
+reflection-embedded.html	object.type: setAttribute() to object "test-toString"
+reflection-embedded.html	object.type: setAttribute() to object "test-valueOf"
+reflection-embedded.html	object.type: setAttribute() to true
+reflection-embedded.html	object.type: setAttribute() to undefined
+reflection-embedded.html	object.type: typeof IDL attribute
+reflection-embedded.html	object.useMap: IDL get with DOM attribute unset
+reflection-embedded.html	object.useMap: IDL set to ""
+reflection-embedded.html	object.useMap: IDL set to "+100"
+reflection-embedded.html	object.useMap: IDL set to ".5"
+reflection-embedded.html	object.useMap: IDL set to "5%"
+reflection-embedded.html	object.useMap: IDL set to -Infinity
+reflection-embedded.html	object.useMap: IDL set to 1.5
+reflection-embedded.html	object.useMap: IDL set to 7
+reflection-embedded.html	object.useMap: IDL set to Infinity
+reflection-embedded.html	object.useMap: IDL set to NaN
+reflection-embedded.html	object.useMap: IDL set to false
+reflection-embedded.html	object.useMap: IDL set to null
+reflection-embedded.html	object.useMap: IDL set to object "[object Object]"
+reflection-embedded.html	object.useMap: IDL set to object "test-toString"
+reflection-embedded.html	object.useMap: IDL set to object "test-valueOf"
+reflection-embedded.html	object.useMap: IDL set to true
+reflection-embedded.html	object.useMap: IDL set to undefined
+reflection-embedded.html	object.useMap: setAttribute() to ""
+reflection-embedded.html	object.useMap: setAttribute() to "+100"
+reflection-embedded.html	object.useMap: setAttribute() to ".5"
+reflection-embedded.html	object.useMap: setAttribute() to "5%"
+reflection-embedded.html	object.useMap: setAttribute() to -Infinity
+reflection-embedded.html	object.useMap: setAttribute() to 1.5
+reflection-embedded.html	object.useMap: setAttribute() to 7
+reflection-embedded.html	object.useMap: setAttribute() to Infinity
+reflection-embedded.html	object.useMap: setAttribute() to NaN
+reflection-embedded.html	object.useMap: setAttribute() to false
+reflection-embedded.html	object.useMap: setAttribute() to null
+reflection-embedded.html	object.useMap: setAttribute() to object "[object Object]"
+reflection-embedded.html	object.useMap: setAttribute() to object "test-toString"
+reflection-embedded.html	object.useMap: setAttribute() to object "test-valueOf"
+reflection-embedded.html	object.useMap: setAttribute() to true
+reflection-embedded.html	object.useMap: setAttribute() to undefined
+reflection-embedded.html	object.useMap: typeof IDL attribute
+reflection-embedded.html	object.width: IDL get with DOM attribute unset
+reflection-embedded.html	object.width: IDL set to ""
+reflection-embedded.html	object.width: IDL set to "+100"
+reflection-embedded.html	object.width: IDL set to ".5"
+reflection-embedded.html	object.width: IDL set to "5%"
+reflection-embedded.html	object.width: IDL set to -Infinity
+reflection-embedded.html	object.width: IDL set to 1.5
+reflection-embedded.html	object.width: IDL set to 7
+reflection-embedded.html	object.width: IDL set to Infinity
+reflection-embedded.html	object.width: IDL set to NaN
+reflection-embedded.html	object.width: IDL set to false
+reflection-embedded.html	object.width: IDL set to null
+reflection-embedded.html	object.width: IDL set to object "[object Object]"
+reflection-embedded.html	object.width: IDL set to object "test-toString"
+reflection-embedded.html	object.width: IDL set to object "test-valueOf"
+reflection-embedded.html	object.width: IDL set to true
+reflection-embedded.html	object.width: IDL set to undefined
+reflection-embedded.html	object.width: setAttribute() to ""
+reflection-embedded.html	object.width: setAttribute() to "+100"
+reflection-embedded.html	object.width: setAttribute() to ".5"
+reflection-embedded.html	object.width: setAttribute() to "5%"
+reflection-embedded.html	object.width: setAttribute() to -Infinity
+reflection-embedded.html	object.width: setAttribute() to 1.5
+reflection-embedded.html	object.width: setAttribute() to 7
+reflection-embedded.html	object.width: setAttribute() to Infinity
+reflection-embedded.html	object.width: setAttribute() to NaN
+reflection-embedded.html	object.width: setAttribute() to false
+reflection-embedded.html	object.width: setAttribute() to null
+reflection-embedded.html	object.width: setAttribute() to object "[object Object]"
+reflection-embedded.html	object.width: setAttribute() to object "test-toString"
+reflection-embedded.html	object.width: setAttribute() to object "test-valueOf"
+reflection-embedded.html	object.width: setAttribute() to true
+reflection-embedded.html	object.width: setAttribute() to undefined
+reflection-embedded.html	object.width: typeof IDL attribute
 reflection-embedded.html	param.accessKey: IDL get with DOM attribute unset
 reflection-embedded.html	param.accessKey: IDL set to ""
 reflection-embedded.html	param.accessKey: IDL set to "+100"
@@ -30674,10 +31098,8 @@ reflection-metadata.html	link.as: IDL set to "FETCH"
 reflection-metadata.html	link.as: IDL set to "FONT"
 reflection-metadata.html	link.as: IDL set to "IMAGE"
 reflection-metadata.html	link.as: IDL set to "SCRIPT"
-reflection-metadata.html	link.as: IDL set to "SHAREDWORKER"
 reflection-metadata.html	link.as: IDL set to "STYLE"
 reflection-metadata.html	link.as: IDL set to "TRACK"
-reflection-metadata.html	link.as: IDL set to "WORKER"
 reflection-metadata.html	link.as: IDL set to "anifest"
 reflection-metadata.html	link.as: IDL set to "bject"
 reflection-metadata.html	link.as: IDL set to "cript"
@@ -30696,7 +31118,6 @@ reflection-metadata.html	link.as: IDL set to "ont"
 reflection-metadata.html	link.as: IDL set to "orker"
 reflection-metadata.html	link.as: IDL set to "rack"
 reflection-metadata.html	link.as: IDL set to "script"
-reflection-metadata.html	link.as: IDL set to "sharedworker"
 reflection-metadata.html	link.as: IDL set to "sharedworKer"
 reflection-metadata.html	link.as: IDL set to "slt"
 reflection-metadata.html	link.as: IDL set to "style"
@@ -30704,7 +31125,6 @@ reflection-metadata.html	link.as: IDL set to "track"
 reflection-metadata.html	link.as: IDL set to "tracK"
 reflection-metadata.html	link.as: IDL set to "tyle"
 reflection-metadata.html	link.as: IDL set to "udio"
-reflection-metadata.html	link.as: IDL set to "worker"
 reflection-metadata.html	link.as: IDL set to "worKer"
 reflection-metadata.html	link.as: IDL set to "xaudio"
 reflection-metadata.html	link.as: IDL set to "xdocument"
@@ -30746,10 +31166,8 @@ reflection-metadata.html	link.as: setAttribute() to "FETCH"
 reflection-metadata.html	link.as: setAttribute() to "FONT"
 reflection-metadata.html	link.as: setAttribute() to "IMAGE"
 reflection-metadata.html	link.as: setAttribute() to "SCRIPT"
-reflection-metadata.html	link.as: setAttribute() to "SHAREDWORKER"
 reflection-metadata.html	link.as: setAttribute() to "STYLE"
 reflection-metadata.html	link.as: setAttribute() to "TRACK"
-reflection-metadata.html	link.as: setAttribute() to "WORKER"
 reflection-metadata.html	link.as: setAttribute() to "anifest"
 reflection-metadata.html	link.as: setAttribute() to "bject"
 reflection-metadata.html	link.as: setAttribute() to "cript"
@@ -30768,7 +31186,6 @@ reflection-metadata.html	link.as: setAttribute() to "ont"
 reflection-metadata.html	link.as: setAttribute() to "orker"
 reflection-metadata.html	link.as: setAttribute() to "rack"
 reflection-metadata.html	link.as: setAttribute() to "script"
-reflection-metadata.html	link.as: setAttribute() to "sharedworker"
 reflection-metadata.html	link.as: setAttribute() to "sharedworKer"
 reflection-metadata.html	link.as: setAttribute() to "slt"
 reflection-metadata.html	link.as: setAttribute() to "style"
@@ -30776,7 +31193,6 @@ reflection-metadata.html	link.as: setAttribute() to "track"
 reflection-metadata.html	link.as: setAttribute() to "tracK"
 reflection-metadata.html	link.as: setAttribute() to "tyle"
 reflection-metadata.html	link.as: setAttribute() to "udio"
-reflection-metadata.html	link.as: setAttribute() to "worker"
 reflection-metadata.html	link.as: setAttribute() to "worKer"
 reflection-metadata.html	link.as: setAttribute() to "xaudio"
 reflection-metadata.html	link.as: setAttribute() to "xdocument"
@@ -38039,6 +38455,40 @@ reflection-obsolete.html	frame.dir: setAttribute() to object "test-valueOf"
 reflection-obsolete.html	frame.dir: setAttribute() to true
 reflection-obsolete.html	frame.dir: setAttribute() to undefined
 reflection-obsolete.html	frame.dir: typeof IDL attribute
+reflection-obsolete.html	frame.frameBorder: IDL get with DOM attribute unset
+reflection-obsolete.html	frame.frameBorder: IDL set to ""
+reflection-obsolete.html	frame.frameBorder: IDL set to "+100"
+reflection-obsolete.html	frame.frameBorder: IDL set to ".5"
+reflection-obsolete.html	frame.frameBorder: IDL set to "5%"
+reflection-obsolete.html	frame.frameBorder: IDL set to -Infinity
+reflection-obsolete.html	frame.frameBorder: IDL set to 1.5
+reflection-obsolete.html	frame.frameBorder: IDL set to 7
+reflection-obsolete.html	frame.frameBorder: IDL set to Infinity
+reflection-obsolete.html	frame.frameBorder: IDL set to NaN
+reflection-obsolete.html	frame.frameBorder: IDL set to false
+reflection-obsolete.html	frame.frameBorder: IDL set to null
+reflection-obsolete.html	frame.frameBorder: IDL set to object "[object Object]"
+reflection-obsolete.html	frame.frameBorder: IDL set to object "test-toString"
+reflection-obsolete.html	frame.frameBorder: IDL set to object "test-valueOf"
+reflection-obsolete.html	frame.frameBorder: IDL set to true
+reflection-obsolete.html	frame.frameBorder: IDL set to undefined
+reflection-obsolete.html	frame.frameBorder: setAttribute() to ""
+reflection-obsolete.html	frame.frameBorder: setAttribute() to "+100"
+reflection-obsolete.html	frame.frameBorder: setAttribute() to ".5"
+reflection-obsolete.html	frame.frameBorder: setAttribute() to "5%"
+reflection-obsolete.html	frame.frameBorder: setAttribute() to -Infinity
+reflection-obsolete.html	frame.frameBorder: setAttribute() to 1.5
+reflection-obsolete.html	frame.frameBorder: setAttribute() to 7
+reflection-obsolete.html	frame.frameBorder: setAttribute() to Infinity
+reflection-obsolete.html	frame.frameBorder: setAttribute() to NaN
+reflection-obsolete.html	frame.frameBorder: setAttribute() to false
+reflection-obsolete.html	frame.frameBorder: setAttribute() to null
+reflection-obsolete.html	frame.frameBorder: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frame.frameBorder: setAttribute() to object "test-toString"
+reflection-obsolete.html	frame.frameBorder: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frame.frameBorder: setAttribute() to true
+reflection-obsolete.html	frame.frameBorder: setAttribute() to undefined
+reflection-obsolete.html	frame.frameBorder: typeof IDL attribute
 reflection-obsolete.html	frame.hidden: IDL get with DOM attribute unset
 reflection-obsolete.html	frame.hidden: IDL set to " foo "
 reflection-obsolete.html	frame.hidden: IDL set to ""
@@ -38112,7 +38562,260 @@ reflection-obsolete.html	frame.lang: setAttribute() to object "test-valueOf"
 reflection-obsolete.html	frame.lang: setAttribute() to true
 reflection-obsolete.html	frame.lang: setAttribute() to undefined
 reflection-obsolete.html	frame.lang: typeof IDL attribute
+reflection-obsolete.html	frame.longDesc: IDL get with DOM attribute unset
+reflection-obsolete.html	frame.longDesc: IDL set to " foo "
+reflection-obsolete.html	frame.longDesc: IDL set to ""
+reflection-obsolete.html	frame.longDesc: IDL set to "+100"
+reflection-obsolete.html	frame.longDesc: IDL set to ".5"
+reflection-obsolete.html	frame.longDesc: IDL set to "//site.example/path???@#l"
+reflection-obsolete.html	frame.longDesc: IDL set to "5%"
+reflection-obsolete.html	frame.longDesc: IDL set to "http://site.example/"
+reflection-obsolete.html	frame.longDesc: IDL set to -Infinity
+reflection-obsolete.html	frame.longDesc: IDL set to 1.5
+reflection-obsolete.html	frame.longDesc: IDL set to 7
+reflection-obsolete.html	frame.longDesc: IDL set to Infinity
+reflection-obsolete.html	frame.longDesc: IDL set to NaN
+reflection-obsolete.html	frame.longDesc: IDL set to false
+reflection-obsolete.html	frame.longDesc: IDL set to null
+reflection-obsolete.html	frame.longDesc: IDL set to object "[object Object]"
+reflection-obsolete.html	frame.longDesc: IDL set to object "test-toString"
+reflection-obsolete.html	frame.longDesc: IDL set to object "test-valueOf"
+reflection-obsolete.html	frame.longDesc: IDL set to true
+reflection-obsolete.html	frame.longDesc: IDL set to undefined
+reflection-obsolete.html	frame.longDesc: setAttribute() to " foo "
+reflection-obsolete.html	frame.longDesc: setAttribute() to ""
+reflection-obsolete.html	frame.longDesc: setAttribute() to "+100"
+reflection-obsolete.html	frame.longDesc: setAttribute() to ".5"
+reflection-obsolete.html	frame.longDesc: setAttribute() to "//site.example/path???@#l"
+reflection-obsolete.html	frame.longDesc: setAttribute() to "5%"
+reflection-obsolete.html	frame.longDesc: setAttribute() to "http://site.example/"
+reflection-obsolete.html	frame.longDesc: setAttribute() to -Infinity
+reflection-obsolete.html	frame.longDesc: setAttribute() to 1.5
+reflection-obsolete.html	frame.longDesc: setAttribute() to 7
+reflection-obsolete.html	frame.longDesc: setAttribute() to Infinity
+reflection-obsolete.html	frame.longDesc: setAttribute() to NaN
+reflection-obsolete.html	frame.longDesc: setAttribute() to false
+reflection-obsolete.html	frame.longDesc: setAttribute() to null
+reflection-obsolete.html	frame.longDesc: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frame.longDesc: setAttribute() to object "test-toString"
+reflection-obsolete.html	frame.longDesc: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frame.longDesc: setAttribute() to true
+reflection-obsolete.html	frame.longDesc: setAttribute() to undefined
+reflection-obsolete.html	frame.longDesc: typeof IDL attribute
+reflection-obsolete.html	frame.marginHeight: IDL get with DOM attribute unset
+reflection-obsolete.html	frame.marginHeight: IDL set to ""
+reflection-obsolete.html	frame.marginHeight: IDL set to "+100"
+reflection-obsolete.html	frame.marginHeight: IDL set to ".5"
+reflection-obsolete.html	frame.marginHeight: IDL set to "5%"
+reflection-obsolete.html	frame.marginHeight: IDL set to -Infinity
+reflection-obsolete.html	frame.marginHeight: IDL set to 1.5
+reflection-obsolete.html	frame.marginHeight: IDL set to 7
+reflection-obsolete.html	frame.marginHeight: IDL set to Infinity
+reflection-obsolete.html	frame.marginHeight: IDL set to NaN
+reflection-obsolete.html	frame.marginHeight: IDL set to false
+reflection-obsolete.html	frame.marginHeight: IDL set to null
+reflection-obsolete.html	frame.marginHeight: IDL set to object "[object Object]"
+reflection-obsolete.html	frame.marginHeight: IDL set to object "test-toString"
+reflection-obsolete.html	frame.marginHeight: IDL set to object "test-valueOf"
+reflection-obsolete.html	frame.marginHeight: IDL set to true
+reflection-obsolete.html	frame.marginHeight: IDL set to undefined
+reflection-obsolete.html	frame.marginHeight: setAttribute() to ""
+reflection-obsolete.html	frame.marginHeight: setAttribute() to "+100"
+reflection-obsolete.html	frame.marginHeight: setAttribute() to ".5"
+reflection-obsolete.html	frame.marginHeight: setAttribute() to "5%"
+reflection-obsolete.html	frame.marginHeight: setAttribute() to -Infinity
+reflection-obsolete.html	frame.marginHeight: setAttribute() to 1.5
+reflection-obsolete.html	frame.marginHeight: setAttribute() to 7
+reflection-obsolete.html	frame.marginHeight: setAttribute() to Infinity
+reflection-obsolete.html	frame.marginHeight: setAttribute() to NaN
+reflection-obsolete.html	frame.marginHeight: setAttribute() to false
+reflection-obsolete.html	frame.marginHeight: setAttribute() to null
+reflection-obsolete.html	frame.marginHeight: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frame.marginHeight: setAttribute() to object "test-toString"
+reflection-obsolete.html	frame.marginHeight: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frame.marginHeight: setAttribute() to true
+reflection-obsolete.html	frame.marginHeight: setAttribute() to undefined
+reflection-obsolete.html	frame.marginHeight: typeof IDL attribute
+reflection-obsolete.html	frame.marginWidth: IDL get with DOM attribute unset
+reflection-obsolete.html	frame.marginWidth: IDL set to ""
+reflection-obsolete.html	frame.marginWidth: IDL set to "+100"
+reflection-obsolete.html	frame.marginWidth: IDL set to ".5"
+reflection-obsolete.html	frame.marginWidth: IDL set to "5%"
+reflection-obsolete.html	frame.marginWidth: IDL set to -Infinity
+reflection-obsolete.html	frame.marginWidth: IDL set to 1.5
+reflection-obsolete.html	frame.marginWidth: IDL set to 7
+reflection-obsolete.html	frame.marginWidth: IDL set to Infinity
+reflection-obsolete.html	frame.marginWidth: IDL set to NaN
+reflection-obsolete.html	frame.marginWidth: IDL set to false
+reflection-obsolete.html	frame.marginWidth: IDL set to null
+reflection-obsolete.html	frame.marginWidth: IDL set to object "[object Object]"
+reflection-obsolete.html	frame.marginWidth: IDL set to object "test-toString"
+reflection-obsolete.html	frame.marginWidth: IDL set to object "test-valueOf"
+reflection-obsolete.html	frame.marginWidth: IDL set to true
+reflection-obsolete.html	frame.marginWidth: IDL set to undefined
+reflection-obsolete.html	frame.marginWidth: setAttribute() to ""
+reflection-obsolete.html	frame.marginWidth: setAttribute() to "+100"
+reflection-obsolete.html	frame.marginWidth: setAttribute() to ".5"
+reflection-obsolete.html	frame.marginWidth: setAttribute() to "5%"
+reflection-obsolete.html	frame.marginWidth: setAttribute() to -Infinity
+reflection-obsolete.html	frame.marginWidth: setAttribute() to 1.5
+reflection-obsolete.html	frame.marginWidth: setAttribute() to 7
+reflection-obsolete.html	frame.marginWidth: setAttribute() to Infinity
+reflection-obsolete.html	frame.marginWidth: setAttribute() to NaN
+reflection-obsolete.html	frame.marginWidth: setAttribute() to false
+reflection-obsolete.html	frame.marginWidth: setAttribute() to null
+reflection-obsolete.html	frame.marginWidth: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frame.marginWidth: setAttribute() to object "test-toString"
+reflection-obsolete.html	frame.marginWidth: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frame.marginWidth: setAttribute() to true
+reflection-obsolete.html	frame.marginWidth: setAttribute() to undefined
+reflection-obsolete.html	frame.marginWidth: typeof IDL attribute
+reflection-obsolete.html	frame.name: IDL get with DOM attribute unset
+reflection-obsolete.html	frame.name: IDL set to ""
+reflection-obsolete.html	frame.name: IDL set to "+100"
+reflection-obsolete.html	frame.name: IDL set to ".5"
+reflection-obsolete.html	frame.name: IDL set to "5%"
+reflection-obsolete.html	frame.name: IDL set to -Infinity
+reflection-obsolete.html	frame.name: IDL set to 1.5
+reflection-obsolete.html	frame.name: IDL set to 7
+reflection-obsolete.html	frame.name: IDL set to Infinity
+reflection-obsolete.html	frame.name: IDL set to NaN
+reflection-obsolete.html	frame.name: IDL set to false
+reflection-obsolete.html	frame.name: IDL set to null
+reflection-obsolete.html	frame.name: IDL set to object "[object Object]"
+reflection-obsolete.html	frame.name: IDL set to object "test-toString"
+reflection-obsolete.html	frame.name: IDL set to object "test-valueOf"
+reflection-obsolete.html	frame.name: IDL set to true
+reflection-obsolete.html	frame.name: IDL set to undefined
+reflection-obsolete.html	frame.name: setAttribute() to ""
+reflection-obsolete.html	frame.name: setAttribute() to "+100"
+reflection-obsolete.html	frame.name: setAttribute() to ".5"
+reflection-obsolete.html	frame.name: setAttribute() to "5%"
+reflection-obsolete.html	frame.name: setAttribute() to -Infinity
+reflection-obsolete.html	frame.name: setAttribute() to 1.5
+reflection-obsolete.html	frame.name: setAttribute() to 7
+reflection-obsolete.html	frame.name: setAttribute() to Infinity
+reflection-obsolete.html	frame.name: setAttribute() to NaN
+reflection-obsolete.html	frame.name: setAttribute() to false
+reflection-obsolete.html	frame.name: setAttribute() to null
+reflection-obsolete.html	frame.name: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frame.name: setAttribute() to object "test-toString"
+reflection-obsolete.html	frame.name: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frame.name: setAttribute() to true
+reflection-obsolete.html	frame.name: setAttribute() to undefined
+reflection-obsolete.html	frame.name: typeof IDL attribute
+reflection-obsolete.html	frame.noResize: IDL get with DOM attribute unset
+reflection-obsolete.html	frame.noResize: IDL set to " foo "
+reflection-obsolete.html	frame.noResize: IDL set to ""
+reflection-obsolete.html	frame.noResize: IDL set to "+100"
+reflection-obsolete.html	frame.noResize: IDL set to ".5"
+reflection-obsolete.html	frame.noResize: IDL set to "5%"
+reflection-obsolete.html	frame.noResize: IDL set to "\\0"
+reflection-obsolete.html	frame.noResize: IDL set to -Infinity
+reflection-obsolete.html	frame.noResize: IDL set to 1.5
+reflection-obsolete.html	frame.noResize: IDL set to 7
+reflection-obsolete.html	frame.noResize: IDL set to Infinity
+reflection-obsolete.html	frame.noResize: IDL set to NaN
+reflection-obsolete.html	frame.noResize: IDL set to false
+reflection-obsolete.html	frame.noResize: IDL set to null
+reflection-obsolete.html	frame.noResize: IDL set to object "[object Object]"
+reflection-obsolete.html	frame.noResize: IDL set to object "test-toString"
+reflection-obsolete.html	frame.noResize: IDL set to object "test-valueOf"
 reflection-obsolete.html	frame.noResize: IDL set to true
+reflection-obsolete.html	frame.noResize: IDL set to undefined
+reflection-obsolete.html	frame.noResize: setAttribute() to " foo "
+reflection-obsolete.html	frame.noResize: setAttribute() to ""
+reflection-obsolete.html	frame.noResize: setAttribute() to "+100"
+reflection-obsolete.html	frame.noResize: setAttribute() to ".5"
+reflection-obsolete.html	frame.noResize: setAttribute() to "5%"
+reflection-obsolete.html	frame.noResize: setAttribute() to "noResize"
+reflection-obsolete.html	frame.noResize: setAttribute() to -Infinity
+reflection-obsolete.html	frame.noResize: setAttribute() to 1.5
+reflection-obsolete.html	frame.noResize: setAttribute() to 7
+reflection-obsolete.html	frame.noResize: setAttribute() to Infinity
+reflection-obsolete.html	frame.noResize: setAttribute() to NaN
+reflection-obsolete.html	frame.noResize: setAttribute() to false
+reflection-obsolete.html	frame.noResize: setAttribute() to null
+reflection-obsolete.html	frame.noResize: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frame.noResize: setAttribute() to object "test-toString"
+reflection-obsolete.html	frame.noResize: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frame.noResize: setAttribute() to true
+reflection-obsolete.html	frame.noResize: setAttribute() to undefined
+reflection-obsolete.html	frame.noResize: typeof IDL attribute
+reflection-obsolete.html	frame.scrolling: IDL get with DOM attribute unset
+reflection-obsolete.html	frame.scrolling: IDL set to ""
+reflection-obsolete.html	frame.scrolling: IDL set to "+100"
+reflection-obsolete.html	frame.scrolling: IDL set to ".5"
+reflection-obsolete.html	frame.scrolling: IDL set to "5%"
+reflection-obsolete.html	frame.scrolling: IDL set to -Infinity
+reflection-obsolete.html	frame.scrolling: IDL set to 1.5
+reflection-obsolete.html	frame.scrolling: IDL set to 7
+reflection-obsolete.html	frame.scrolling: IDL set to Infinity
+reflection-obsolete.html	frame.scrolling: IDL set to NaN
+reflection-obsolete.html	frame.scrolling: IDL set to false
+reflection-obsolete.html	frame.scrolling: IDL set to null
+reflection-obsolete.html	frame.scrolling: IDL set to object "[object Object]"
+reflection-obsolete.html	frame.scrolling: IDL set to object "test-toString"
+reflection-obsolete.html	frame.scrolling: IDL set to object "test-valueOf"
+reflection-obsolete.html	frame.scrolling: IDL set to true
+reflection-obsolete.html	frame.scrolling: IDL set to undefined
+reflection-obsolete.html	frame.scrolling: setAttribute() to ""
+reflection-obsolete.html	frame.scrolling: setAttribute() to "+100"
+reflection-obsolete.html	frame.scrolling: setAttribute() to ".5"
+reflection-obsolete.html	frame.scrolling: setAttribute() to "5%"
+reflection-obsolete.html	frame.scrolling: setAttribute() to -Infinity
+reflection-obsolete.html	frame.scrolling: setAttribute() to 1.5
+reflection-obsolete.html	frame.scrolling: setAttribute() to 7
+reflection-obsolete.html	frame.scrolling: setAttribute() to Infinity
+reflection-obsolete.html	frame.scrolling: setAttribute() to NaN
+reflection-obsolete.html	frame.scrolling: setAttribute() to false
+reflection-obsolete.html	frame.scrolling: setAttribute() to null
+reflection-obsolete.html	frame.scrolling: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frame.scrolling: setAttribute() to object "test-toString"
+reflection-obsolete.html	frame.scrolling: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frame.scrolling: setAttribute() to true
+reflection-obsolete.html	frame.scrolling: setAttribute() to undefined
+reflection-obsolete.html	frame.scrolling: typeof IDL attribute
+reflection-obsolete.html	frame.src: IDL get with DOM attribute unset
+reflection-obsolete.html	frame.src: IDL set to " foo "
+reflection-obsolete.html	frame.src: IDL set to ""
+reflection-obsolete.html	frame.src: IDL set to "+100"
+reflection-obsolete.html	frame.src: IDL set to ".5"
+reflection-obsolete.html	frame.src: IDL set to "//site.example/path???@#l"
+reflection-obsolete.html	frame.src: IDL set to "5%"
+reflection-obsolete.html	frame.src: IDL set to "http://site.example/"
+reflection-obsolete.html	frame.src: IDL set to -Infinity
+reflection-obsolete.html	frame.src: IDL set to 1.5
+reflection-obsolete.html	frame.src: IDL set to 7
+reflection-obsolete.html	frame.src: IDL set to Infinity
+reflection-obsolete.html	frame.src: IDL set to NaN
+reflection-obsolete.html	frame.src: IDL set to false
+reflection-obsolete.html	frame.src: IDL set to null
+reflection-obsolete.html	frame.src: IDL set to object "[object Object]"
+reflection-obsolete.html	frame.src: IDL set to object "test-toString"
+reflection-obsolete.html	frame.src: IDL set to object "test-valueOf"
+reflection-obsolete.html	frame.src: IDL set to true
+reflection-obsolete.html	frame.src: IDL set to undefined
+reflection-obsolete.html	frame.src: setAttribute() to " foo "
+reflection-obsolete.html	frame.src: setAttribute() to ""
+reflection-obsolete.html	frame.src: setAttribute() to "+100"
+reflection-obsolete.html	frame.src: setAttribute() to ".5"
+reflection-obsolete.html	frame.src: setAttribute() to "//site.example/path???@#l"
+reflection-obsolete.html	frame.src: setAttribute() to "5%"
+reflection-obsolete.html	frame.src: setAttribute() to "http://site.example/"
+reflection-obsolete.html	frame.src: setAttribute() to -Infinity
+reflection-obsolete.html	frame.src: setAttribute() to 1.5
+reflection-obsolete.html	frame.src: setAttribute() to 7
+reflection-obsolete.html	frame.src: setAttribute() to Infinity
+reflection-obsolete.html	frame.src: setAttribute() to NaN
+reflection-obsolete.html	frame.src: setAttribute() to false
+reflection-obsolete.html	frame.src: setAttribute() to null
+reflection-obsolete.html	frame.src: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frame.src: setAttribute() to object "test-toString"
+reflection-obsolete.html	frame.src: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frame.src: setAttribute() to true
+reflection-obsolete.html	frame.src: setAttribute() to undefined
+reflection-obsolete.html	frame.src: typeof IDL attribute
 reflection-obsolete.html	frame.tabIndex: IDL set to -1
 reflection-obsolete.html	frame.tabIndex: IDL set to -2147483648
 reflection-obsolete.html	frame.tabIndex: IDL set to -36
@@ -38281,6 +38984,40 @@ reflection-obsolete.html	frameset.className (<frameset class>): setAttribute() t
 reflection-obsolete.html	frameset.className (<frameset class>): setAttribute() to true
 reflection-obsolete.html	frameset.className (<frameset class>): setAttribute() to undefined
 reflection-obsolete.html	frameset.className (<frameset class>): typeof IDL attribute
+reflection-obsolete.html	frameset.cols: IDL get with DOM attribute unset
+reflection-obsolete.html	frameset.cols: IDL set to ""
+reflection-obsolete.html	frameset.cols: IDL set to "+100"
+reflection-obsolete.html	frameset.cols: IDL set to ".5"
+reflection-obsolete.html	frameset.cols: IDL set to "5%"
+reflection-obsolete.html	frameset.cols: IDL set to -Infinity
+reflection-obsolete.html	frameset.cols: IDL set to 1.5
+reflection-obsolete.html	frameset.cols: IDL set to 7
+reflection-obsolete.html	frameset.cols: IDL set to Infinity
+reflection-obsolete.html	frameset.cols: IDL set to NaN
+reflection-obsolete.html	frameset.cols: IDL set to false
+reflection-obsolete.html	frameset.cols: IDL set to null
+reflection-obsolete.html	frameset.cols: IDL set to object "[object Object]"
+reflection-obsolete.html	frameset.cols: IDL set to object "test-toString"
+reflection-obsolete.html	frameset.cols: IDL set to object "test-valueOf"
+reflection-obsolete.html	frameset.cols: IDL set to true
+reflection-obsolete.html	frameset.cols: IDL set to undefined
+reflection-obsolete.html	frameset.cols: setAttribute() to ""
+reflection-obsolete.html	frameset.cols: setAttribute() to "+100"
+reflection-obsolete.html	frameset.cols: setAttribute() to ".5"
+reflection-obsolete.html	frameset.cols: setAttribute() to "5%"
+reflection-obsolete.html	frameset.cols: setAttribute() to -Infinity
+reflection-obsolete.html	frameset.cols: setAttribute() to 1.5
+reflection-obsolete.html	frameset.cols: setAttribute() to 7
+reflection-obsolete.html	frameset.cols: setAttribute() to Infinity
+reflection-obsolete.html	frameset.cols: setAttribute() to NaN
+reflection-obsolete.html	frameset.cols: setAttribute() to false
+reflection-obsolete.html	frameset.cols: setAttribute() to null
+reflection-obsolete.html	frameset.cols: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frameset.cols: setAttribute() to object "test-toString"
+reflection-obsolete.html	frameset.cols: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frameset.cols: setAttribute() to true
+reflection-obsolete.html	frameset.cols: setAttribute() to undefined
+reflection-obsolete.html	frameset.cols: typeof IDL attribute
 reflection-obsolete.html	frameset.dir: IDL get with DOM attribute unset
 reflection-obsolete.html	frameset.dir: IDL set to ""
 reflection-obsolete.html	frameset.dir: IDL set to "+100"
@@ -38412,6 +39149,40 @@ reflection-obsolete.html	frameset.lang: setAttribute() to object "test-valueOf"
 reflection-obsolete.html	frameset.lang: setAttribute() to true
 reflection-obsolete.html	frameset.lang: setAttribute() to undefined
 reflection-obsolete.html	frameset.lang: typeof IDL attribute
+reflection-obsolete.html	frameset.rows: IDL get with DOM attribute unset
+reflection-obsolete.html	frameset.rows: IDL set to ""
+reflection-obsolete.html	frameset.rows: IDL set to "+100"
+reflection-obsolete.html	frameset.rows: IDL set to ".5"
+reflection-obsolete.html	frameset.rows: IDL set to "5%"
+reflection-obsolete.html	frameset.rows: IDL set to -Infinity
+reflection-obsolete.html	frameset.rows: IDL set to 1.5
+reflection-obsolete.html	frameset.rows: IDL set to 7
+reflection-obsolete.html	frameset.rows: IDL set to Infinity
+reflection-obsolete.html	frameset.rows: IDL set to NaN
+reflection-obsolete.html	frameset.rows: IDL set to false
+reflection-obsolete.html	frameset.rows: IDL set to null
+reflection-obsolete.html	frameset.rows: IDL set to object "[object Object]"
+reflection-obsolete.html	frameset.rows: IDL set to object "test-toString"
+reflection-obsolete.html	frameset.rows: IDL set to object "test-valueOf"
+reflection-obsolete.html	frameset.rows: IDL set to true
+reflection-obsolete.html	frameset.rows: IDL set to undefined
+reflection-obsolete.html	frameset.rows: setAttribute() to ""
+reflection-obsolete.html	frameset.rows: setAttribute() to "+100"
+reflection-obsolete.html	frameset.rows: setAttribute() to ".5"
+reflection-obsolete.html	frameset.rows: setAttribute() to "5%"
+reflection-obsolete.html	frameset.rows: setAttribute() to -Infinity
+reflection-obsolete.html	frameset.rows: setAttribute() to 1.5
+reflection-obsolete.html	frameset.rows: setAttribute() to 7
+reflection-obsolete.html	frameset.rows: setAttribute() to Infinity
+reflection-obsolete.html	frameset.rows: setAttribute() to NaN
+reflection-obsolete.html	frameset.rows: setAttribute() to false
+reflection-obsolete.html	frameset.rows: setAttribute() to null
+reflection-obsolete.html	frameset.rows: setAttribute() to object "[object Object]"
+reflection-obsolete.html	frameset.rows: setAttribute() to object "test-toString"
+reflection-obsolete.html	frameset.rows: setAttribute() to object "test-valueOf"
+reflection-obsolete.html	frameset.rows: setAttribute() to true
+reflection-obsolete.html	frameset.rows: setAttribute() to undefined
+reflection-obsolete.html	frameset.rows: typeof IDL attribute
 reflection-obsolete.html	frameset.tabIndex: IDL set to -1
 reflection-obsolete.html	frameset.tabIndex: IDL set to -2147483648
 reflection-obsolete.html	frameset.tabIndex: IDL set to -36

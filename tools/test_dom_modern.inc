@@ -79,19 +79,19 @@ static char *modern_chain_shape(DomFixture *f)
         "document.createElement('a'),document.createElement('script'),holder.firstChild,holder.firstChild.firstChild,"
         "document.createTextNode('t'),document.createComment('c'),document.createDocumentFragment(),"
         "document.doctype,document.implementation,document.implementation.createHTMLDocument('')];"
-        "var row=/(^constructor$|^(isPointInFill|getBBox|createSVGRect)$|^SVG_ZOOMANDPAN_|^getClientRects$|_NODE$|^DOCUMENT_POSITION_|^onscroll$|^onresize$|^oninvalid$|^scrollingElement$"
+        "var row=/(^constructor$|^(isPointInFill|pathLength|getPointAtLength|getTotalLength|isPointInStroke|getBBox|createSVGRect|createSVGPoint|createSVGMatrix|createSVGTransform|createSVGTransformFromMatrix|getCTM|getScreenCTM)$|^SVG_ZOOMANDPAN_|^getClientRects$|_NODE$|^DOCUMENT_POSITION_|^onscroll$|^onresize$|^oninvalid$|^scrollingElement$"
         "|^defaultView$|^(willValidate|validity|validationMessage|checkValidity|reportValidity|setCustomValidity)$"
         "|^(valueAsNumber|valueAsDate|stepUp|stepDown)$"
         "|^(text|link|vLink|aLink|bgColor|background|onpopstate|onhashchange|ononline|onoffline|onlanguagechange"
         "|onmessage|onmessageerror|onunhandledrejection|onrejectionhandled)$"
-        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|animationstart|animationend|animationiteration|animationcancel"
+        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|pointerrawupdate|animationstart|animationend|animationiteration|animationcancel"
         "|transitionrun|transitionstart|transitionend|transitioncancel"
         "|webkitanimationstart|webkitanimationend|webkitanimationiteration|webkittransitionend)$"
         /* MEMBERS.md's slice 3: the uncounted handler types (event.c's kUncounted) */
         "|^on(beforeinput|beforematch|beforetoggle|cancel|close|command|contentvisibilityautostatechange|contextlost"
         "|contextmenu|contextrestored|cuechange|dblclick|drag|dragend|dragenter|dragleave|dragover|dragstart|drop"
         "|formdata|scrollend|securitypolicyviolation|select|selectstart|selectionchange|toggle|wheel|copy|cut|paste"
-        "|pointerrawupdate|pointerlockchange|pointerlockerror|afterprint|beforeprint|beforeunload|pagehide|pageshow"
+        "|pointerlockchange|pointerlockerror|afterprint|beforeprint|beforeunload|pagehide|pageshow"
         "|storage|unload|gamepadconnected|gamepaddisconnected|pagereveal|pageswap|devicemotion|deviceorientation"
         "|encrypted|waitingforkey|enterpictureinpicture|leavepictureinpicture)$"
         "|^on(loadstart|progress|suspend|abort|emptied|stalled|loadedmetadata|loadeddata|canplay|canplaythrough|playing|waiting|seeking|seeked|ended|durationchange|timeupdate|play|pause|ratechange|volumechange)$"
@@ -138,6 +138,73 @@ static char *modern_chain_shape(DomFixture *f)
     JS_FreeValue(ctx, shape);
     JS_FreeValue(ctx, global);
     return copy;
+}
+
+/* navigator.userActivation (window.c), its shape as Chrome 159's (kit
+ * frames-f3/click CLICK3_STATE.md, U1) and its answers the provider's, asked
+ * at every read. */
+static struct { bool answer, active, been; unsigned asked; } activation_host;
+static bool activation_state_of(void *opaque, bool *active, bool *been)
+{
+    (void)opaque;
+    activation_host.asked++;
+    *active = activation_host.active;
+    *been = activation_host.been;
+    return activation_host.answer;
+}
+static void dom_user_activation_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MODERN_ASSERT
+        "assert(typeof UserActivation==='function'&&UserActivation.length===0,'the interface');"
+        "var g=Object.getOwnPropertyDescriptor(globalThis,'UserActivation');"
+        "assert(g.writable&&!g.enumerable&&g.configurable,'its global');"
+        "var t1=false,t2=false;try{new UserActivation()}catch(x){t1=x instanceof TypeError}"
+        "try{UserActivation()}catch(x){t2=x instanceof TypeError}assert(t1&&t2,'not constructible');"
+        "var P=UserActivation.prototype;"
+        "assert(Object.getOwnPropertyNames(P).sort().join()==='constructor,hasBeenActive,isActive',"
+        "Object.getOwnPropertyNames(P).join());"
+        "['hasBeenActive','isActive'].forEach(function(n){var d=Object.getOwnPropertyDescriptor(P,n);"
+        "assert(typeof d.get==='function'&&d.set===undefined&&d.enumerable&&d.configurable,n+': a getter');"
+        "assert(d.get.name==='get '+n,n+': its name '+d.get.name);"
+        "var t=false;try{d.get.call({})}catch(x){t=x instanceof TypeError}assert(t,n+': a plain this');"
+        "t=false;try{d.get.call(navigator)}catch(x){t=x instanceof TypeError}assert(t,n+': another object');});"
+        "var n=Object.getOwnPropertyDescriptor(Navigator.prototype,'userActivation');"
+        "assert(n&&typeof n.get==='function'&&n.set===undefined&&n.enumerable&&n.configurable,'the member');"
+        "var t3=false;try{n.get.call({})}catch(x){t3=x instanceof TypeError}assert(t3,'the member: a plain this');"
+        "assert(!Object.getOwnPropertyDescriptor(navigator,'userActivation'),'on the prototype');"
+        "var u=navigator.userActivation;"
+        "assert(u===navigator.userActivation&&u instanceof UserActivation,'one object');"
+        "assert(Object.getPrototypeOf(u)===P&&Object.getOwnPropertyNames(u).length===0,'no own names');"
+        "assert(Object.prototype.toString.call(u)==='[object UserActivation]'&&JSON.stringify(u)==='{}','its tag');"
+        "assert(u.isActive===false&&u.hasBeenActive===false,'no provider: false');",
+        "user activation: the interface and the member");
+
+    os64_dom_user_activation_t provider = {.opaque = NULL, .state = activation_state_of};
+    activation_host = (__typeof__(activation_host)){.answer = true, .active = true, .been = true};
+    os64_dom_set_user_activation(f.binding, &provider);
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===true&&u.hasBeenActive===true,'the provider answers');",
+        "user activation: the provider's answer");
+    check(activation_host.asked == 2, "user activation: the provider asked at each read");
+    activation_host.active = false;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===true,'transient gone');",
+        "user activation: nothing kept between reads");
+    activation_host.active = true;
+    activation_host.answer = false;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===false,'declined');",
+        "user activation: a provider that declines answers false");
+    activation_host.answer = true;
+    os64_dom_set_user_activation(f.binding, NULL);
+    unsigned asked = activation_host.asked;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===false,'removed');",
+        "user activation: no provider after removal");
+    check(activation_host.asked == asked, "user activation: a removed provider is not asked");
+    fixture_free(&f);
 }
 
 static void dom_modern_cases(void)
@@ -368,7 +435,14 @@ static void dom_modern_cases(void)
         "assert(String(new MouseEvent('x'))==='[object MouseEvent]');"
         "var u=new UIEvent('u');assert(u.view===null&&u.detail===0&&u.which===0&&!u.bubbles,'UIEvent defaults');"
         "u=new UIEvent('u',{bubbles:true,view:window,detail:2**32+5,which:7});"
-        "assert(u.bubbles&&u.view===window&&u.detail===5&&u.which===7,'UIEventInit');"
+        /* UIEventInit's which is never read: which is a mouse event's
+         * button plus one, a KeyboardEvent's keyCode, any other's 0 (Chrome
+         * 159: kit frames-f3/click T5_STATE.md § 1d). */
+        "assert(u.bubbles&&u.view===window&&u.detail===5&&u.which===0,'UIEventInit');"
+        "assert(new KeyboardEvent('k',{which:7}).which===0&&new KeyboardEvent('k',{keyCode:9,which:7}).which===9&&"
+        "new KeyboardEvent('k',{charCode:5}).which===0&&new FocusEvent('f',{which:7}).which===0&&"
+        "new InputEvent('i',{which:7}).which===0&&new CompositionEvent('c',{which:7}).which===0,"
+        "'which: the keyCode, else 0');"
         "throws(()=>new UIEvent('u',{view:{}}),'a view is a window');throws(()=>new UIEvent('u',{view:document}));"
         "throws(()=>new UIEvent(),'a type');"
         "var m=new MouseEvent('m');"
@@ -391,7 +465,7 @@ static void dom_modern_cases(void)
         "var at=document.createAttribute('a');assert(new FocusEvent('f',{relatedTarget:at}).relatedTarget===at);"
         "var et=new EventTarget();assert(new FocusEvent('f',{relatedTarget:et}).relatedTarget===et,'a plain target');"
         "var order=[],init=new Proxy({},{get(t,k){if(typeof k==='string')order.push(k)}});new MouseEvent('m',init);"
-        "assert(order.join()==='bubbles,cancelable,detail,view,which,altKey,ctrlKey,metaKey,modifierAltGraph,"
+        "assert(order.join()==='bubbles,cancelable,detail,sourceCapabilities,view,altKey,ctrlKey,metaKey,modifierAltGraph,"
         "modifierCapsLock,modifierFn,modifierFnLock,modifierHyper,modifierNumLock,modifierScrollLock,modifierSuper,"
         "modifierSymbol,modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,movementX,movementY,relatedTarget,"
         "screenX,screenY',"
@@ -400,7 +474,8 @@ static void dom_modern_cases(void)
         "assert(order.slice(order.indexOf('shiftKey')).join()==='shiftKey,charCode,code,isComposing,key,keyCode,location,"
         "repeat','KeyboardEventInit\\'s own, in order: '+order.join());"
         "order.length=0;new InputEvent('i',init);"
-        "assert(order.join()==='bubbles,cancelable,detail,view,which,data,dataTransfer,inputType,isComposing,targetRanges',"
+        "assert(order.join()==='bubbles,cancelable,detail,sourceCapabilities,view,data,dataTransfer,inputType,isComposing,"
+        "targetRanges',"
         "'InputEventInit\\'s: '+order.join());"
         "var k=new KeyboardEvent('k',{key:'q',code:'KeyQ',location:3,repeat:true,isComposing:true,charCode:113,"
         "keyCode:81,which:81,shiftKey:true});"
@@ -412,7 +487,7 @@ static void dom_modern_cases(void)
         "i=new InputEvent('i',{data:'z',inputType:'insertText',targetRanges:[],dataTransfer:null});"
         "assert(i.data==='z'&&i.inputType==='insertText'&&Array.isArray(i.getTargetRanges())&&"
         "i.getTargetRanges()!==i.getTargetRanges(),'InputEventInit');"
-        "throws(()=>new InputEvent('i',{dataTransfer:{}}),'no DataTransfer');"
+        "throws(()=>new InputEvent('i',{dataTransfer:{}}),'a DataTransfer or null');"
         "throws(()=>new InputEvent('i',{targetRanges:[1]}),'no StaticRange');"
         "assert(new CompositionEvent('c').data===''&&new CompositionEvent('c',{data:'x'}).data==='x');"
         "var form=document.createElement('form'),btn=document.createElement('button');form.append(btn);"

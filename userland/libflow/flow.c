@@ -2927,6 +2927,23 @@ bool flow_motion_pending_in(const flow_tree_t *tree, bool ticks)
     return false;
 }
 
+bool flow_transitions_shown(const flow_tree_t *tree, bool ticks)
+{
+    if (tree == NULL || tree->styles == NULL)
+        return false;
+    for (int32_t i = 0; i < tree->styles->nanimated; i++) {
+        const FStyled *st = f_style_of(tree->styles, tree->styles->animated[i]);
+        if (st != NULL && st->motion != NULL && st->motion->ntr > 0 && (!ticks || st->motion->ticks))
+            return true;
+    }
+    return false;
+}
+
+bool flow_transitions_ended(const flow_tree_t *tree, bool ticks)
+{
+    return tree != NULL && tree->styles != NULL && f_timeline_transitions_ended(tree->styles->timeline, ticks);
+}
+
 // Whether `n` or anything inside it has a box: what no box stands for
 // draws nothing, wherever the view is.
 static bool motion_drawn(const flow_tree_t *tree, const os64_html_node_t *n)
@@ -3426,6 +3443,32 @@ bool flow_box_through(const flow_box_t *box, flow_point_t scroll, double m[6],
     }
     if (upright != NULL)
         *upright = (flow_point_t){edge32((int64_t)o.x + t->by.x), edge32((int64_t)o.y + t->by.y)};
+    return true;
+}
+
+bool flow_box_doc_map(const flow_box_t *box, flow_point_t scroll, double m[6])
+{
+    if (box == NULL)
+        return false;
+    // from_space's walk as one matrix: the box's offset, then each
+    // drawn-through frame's matrix and the offset outside it, innermost
+    // first.
+    flow_point_t o = flow_box_doc_offset(box, scroll);
+    long double r[6] = {1, 0, 0, 1, o.x, o.y};
+    Frames fm = {.n = 0};
+    for (const flow_frame_t *t = inner_through(box->frame); t != NULL; t = inner_through(t->outer)) {
+        const double *a = t->affine;
+        flow_point_t at = frame_of(&fm, t->outer, t->box->fixed, scroll);
+        long double q[6] = {a[0] * r[0] + a[2] * r[1], a[1] * r[0] + a[3] * r[1],
+                            a[0] * r[2] + a[2] * r[3], a[1] * r[2] + a[3] * r[3],
+                            a[0] * r[4] + a[2] * r[5] + a[4] + at.x, a[1] * r[4] + a[3] * r[5] + a[5] + at.y};
+        os64_memcpy(r, q, sizeof(r));
+    }
+    for (int i = 0; i < 6; i++) {
+        m[i] = (double)r[i];
+        if (!isfinite(m[i]))
+            return false;
+    }
     return true;
 }
 

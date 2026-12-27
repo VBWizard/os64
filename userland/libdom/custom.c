@@ -115,7 +115,7 @@ struct DCustomAgent {
     DElementQueue backup;
     bool requested, owed;
     uint64_t lost;
-    DAdopting *adopting;
+    DNativeVerb *verb;
 };
 
 struct DCustomState {
@@ -136,27 +136,19 @@ static struct DCustomAgent *agent_for(os64_dom_t *dom)
     return dom->cluster ? dom->cluster->custom_agent : dom->custom ? dom->custom->agent : NULL;
 }
 
-void d_adopting_begin(os64_dom_t *dom, DAdopting *scope, const os64_html_node_t *node,
-                       const os64_html_node_t *parent)
+void d_verb_begin(os64_dom_t *dom, DNativeVerb *verb)
 {
-    os64_memset(scope, 0, sizeof(*scope));
+    verb->previous = NULL;
     struct DCustomAgent *agent = agent_for(dom);
     if (!agent) return;
-    scope->previous = agent->adopting;
-    agent->adopting = scope;
-    if (!node || !parent) return;
-    scope->from = os64_html_node_document(node);
-    scope->to = os64_html_node_document(parent);
-    scope->first = node->kind == OS64_HTML_FRAGMENT ? node->first_child : node;
-    scope->count = node->kind == OS64_HTML_FRAGMENT ? 0 : 1;
-    if (node->kind == OS64_HTML_FRAGMENT)
-        for (const os64_html_node_t *n = node->first_child; n; n = n->next) scope->count++;
+    verb->previous = agent->verb;
+    agent->verb = verb;
 }
 
-void d_adopting_end(os64_dom_t *dom, DAdopting *scope)
+void d_verb_end(os64_dom_t *dom, DNativeVerb *verb)
 {
     struct DCustomAgent *agent = agent_for(dom);
-    if (agent) agent->adopting = scope->previous;
+    if (agent) agent->verb = verb->previous;
 }
 
 
@@ -432,10 +424,9 @@ static void attribute_changed(os64_dom_t *dom, const os64_html_change_t *c)
     d_free(dom, long_old);
 }
 
-static void children_changed(os64_dom_t *dom, const os64_html_change_t *c)
+static void children_changed(os64_dom_t *dom, const os64_html_change_t *c, bool reacting)
 {
-    struct DCustomState *s = dom->custom;
-    if (c->nremoved != 0) {
+    if (reacting && c->nremoved != 0) {
         /* Disconnected when the parent they left is in a document. */
         if (d_connected(c->target)) {
             const os64_html_node_t *n = c->removed;
@@ -446,20 +437,12 @@ static void children_changed(os64_dom_t *dom, const os64_html_change_t *c)
         }
     }
     if (c->nadded == 0) return;
-    bool connected = d_connected(c->target);
+    bool connected = reacting && d_connected(c->target);
     const os64_html_node_t *document = d_node_document(dom, c->target);
-    const DAdopting *adopting = s->agent->adopting;
     const os64_html_node_t *n = c->added;
     for (size_t i = 0; i < c->nadded && n != NULL; i++, n = n->next) {
         /* A node from another document is adopted before it is connected. */
-        const os64_html_node_t *from = adopting && adopting->first == c->added &&
-            adopting->count == c->nadded && adopting->to == document ? adopting->from : NULL;
-        if (from != NULL && from != document) {
-            const os64_html_node_t *documents[2] = {from, document};
-            for (const os64_html_node_t *at = n; at != NULL; at = os64_html_shadow_including_next(n, at))
-                if (at->kind == OS64_HTML_ELEMENT && at->ce == OS64_HTML_CE_CUSTOM)
-                    enqueue_callback(dom, at, CB_ADOPTED, NULL, documents);
-        }
+        if (c->adopted_from != NULL) d_documents_adopted(dom, n, c->adopted_from, document);
         if (!connected) continue;
         for (const os64_html_node_t *at = n; at != NULL; at = os64_html_shadow_including_next(n, at)) {
             if (at->kind != OS64_HTML_ELEMENT) continue;
@@ -472,11 +455,12 @@ static void children_changed(os64_dom_t *dom, const os64_html_change_t *c)
 void d_custom_changed(os64_dom_t *dom, const os64_html_change_t *c)
 {
     struct DCustomAgent *agent = agent_for(dom);
-    if (!agent) return;
-    if (!dom->custom) dom = agent->owner;
-    if (!dom->cluster && !dom->custom->definitions) return;
-    if (c->kind == OS64_HTML_CHANGE_ATTR) attribute_changed(dom, c);
-    else if (c->kind == OS64_HTML_CHANGE_CHILDREN) children_changed(dom, c);
+    if (agent && !dom->custom) dom = agent->owner;
+    /* Reactions are owed only where an element can be custom; an
+     * insertion's adopting steps are owed with none defined. */
+    bool reacting = agent && (dom->cluster || dom->custom->definitions);
+    if (c->kind == OS64_HTML_CHANGE_ATTR && reacting) attribute_changed(dom, c);
+    else if (c->kind == OS64_HTML_CHANGE_CHILDREN) children_changed(dom, c, reacting);
 }
 
 /* ── Invoking ────────────────────────────────────────────────────────── */
@@ -701,7 +685,7 @@ static int invoke_queue(os64_dom_t *dom, JSContext *ctx, DElementQueue *q)
 bool d_custom_busy(const os64_dom_t *dom)
 {
     return dom->custom && dom->custom->agent && (dom->custom->agent->depth || dom->custom->agent->walking ||
-                           dom->custom->agent->adopting);
+                           dom->custom->agent->verb);
 }
 
 void d_custom_cancel(os64_dom_t *dom)
@@ -806,14 +790,19 @@ static void queue_release(os64_dom_t *dom, DElementQueue *q)
  * the reactions the call queued as well as after them (Chrome's m13): a
  * disconnectedCallback hears the removed element already blurred, and a
  * focus it makes is its own, never taken for the removed one; what the
- * reactions themselves remove is answered after them. */
+ * reactions themselves remove is answered after them. The pointer's states
+ * are answered first, since they run no script and the blur's listeners
+ * read them. */
 static int focus_fixups(os64_dom_t *dom, JSContext *ctx, int status)
 {
     if (dom->custom->agent->depth != 0 || status < 0) return status;
     if (dom->cluster == NULL) {
+        d_pointer_fixup(dom);
         d_focus_fixup(dom, ctx);
         return status;
     }
+    for (size_t i = 0; i < dom->cluster->count; i++)
+        if (!dom->cluster->members[i]->closed) d_pointer_fixup(dom->cluster->members[i]);
     for (size_t i = 0; i < dom->cluster->count; i++)
         if (dom->cluster->members[i]->focus_removed && !dom->cluster->members[i]->closed)
             d_focus_fixup(dom->cluster->members[i], ctx);
@@ -1261,7 +1250,7 @@ static JSValue define(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     int options = d_dictionary(ctx, argc, argv, 2);
     if (options < 0) goto done;
     if (options > 0) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[2], "extends");
+        JSValue value = d_dictionary_get(ctx, argv[2], "extends");
         if (JS_IsException(value)) goto done;
         if (!JS_IsUndefined(value)) {
             DString text = {0};

@@ -389,13 +389,16 @@ static void context_change_ended(os64_dom_cluster_t *cluster)
  * at most the cluster's 65 records; the walk follows its own links. A
  * removed context that asked for a window has ended, and each window takes
  * the blob URLs it named with it now, at the removal, as Chrome revokes a
- * removed frame's (BLOB_URLS.md § 6). */
+ * removed frame's (BLOB_URLS.md § 6). A navigation waiting on a removed
+ * context is never performed, so it is cancelled here, letting go of the
+ * entry it holds. */
 static void frame_remove_subtree(DBrowsingContext *top)
 {
     DBrowsingContext *at = top;
     for (;;) {
         if (!at->frame_removed) at->cluster->frames_removed++;
         at->frame_removed = true;
+        d_navigation_cancel(at);
         os64_dom_blob_revoke_own(at->active);
         context_end_windows(at);
         if (at->first_child) { at = at->first_child; continue; }
@@ -468,7 +471,9 @@ static void frame_watch(os64_dom_t *dom, const os64_html_change_t *change)
  * frame is made otherwise, and only for an iframe a wrapper stands for, whose record
  * keeps the instant: one with no wrapper at the act (the parser's,
  * markup's), or whose wrapper was collected before the host asked, begins
- * when the host starts its navigation (CLOCKS.md § 5). A subtree
+ * when the host starts its navigation (CLOCKS.md § 5). The same acts take
+ * a frame's blob address's entry (§ A frame's blob address, below), for
+ * every iframe they meet, wrapped or not. A subtree
  * placed with no iframe in it leaves the placement stamp still, which keeps
  * an ordinary insertion to one compare. */
 static void frame_act_stamp(os64_dom_t *dom, const os64_html_node_t *node, uint64_t *now)
@@ -480,16 +485,24 @@ static void frame_act_stamp(os64_dom_t *dom, const os64_html_node_t *node, uint6
     more->frame_act_us = *now;
 }
 
+static void frame_blob_note(os64_dom_t *dom, const os64_html_node_t *element);
+static void frame_blob_follow(os64_dom_t *dom, const os64_html_change_t *change);
+
 void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change)
 {
+    /* Before the hook's test: rows made while it was set still go with
+     * their elements once it is not. */
+    if (dom->frame_blobs.count) frame_blob_follow(dom, change);
     if (!dom->cluster || !dom->cluster->frame_wanted) return;
     uint64_t now = 0;
     if (change->kind == OS64_HTML_CHANGE_ATTR) {
-        if (!change->attr_ns && change->attr_local && frame_iframe(change->target) &&
-            (!os64_strcmp(change->attr_local, "srcdoc") ||
-             (!os64_strcmp(change->attr_local, "src") && !os64_html_attr_ns(change->target, NULL, "srcdoc"))) &&
-            frame_connected(dom, change->target))
-            frame_act_stamp(dom, change->target, &now);
+        bool srcdoc = !change->attr_ns && change->attr_local && !os64_strcmp(change->attr_local, "srcdoc");
+        bool src = !change->attr_ns && change->attr_local && !os64_strcmp(change->attr_local, "src");
+        if ((src || srcdoc) && frame_iframe(change->target) && frame_connected(dom, change->target)) {
+            if (srcdoc || !os64_html_attr_ns(change->target, NULL, "srcdoc"))
+                frame_act_stamp(dom, change->target, &now);
+            frame_blob_note(dom, change->target);
+        }
         return;
     }
     /* A record of what left alone (a fragment emptied, a subtree on its way
@@ -502,7 +515,10 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change)
     const os64_html_node_t *run = change->added;
     for (size_t i = 0; i < change->nadded && run; i++, run = run->next)
         for (const os64_html_node_t *node = run; node; node = frame_subtree_next(run, node))
-            if (frame_iframe(node) && frame_connected(dom, node)) frame_act_stamp(dom, node, &now);
+            if (frame_iframe(node) && frame_connected(dom, node)) {
+                frame_act_stamp(dom, node, &now);
+                frame_blob_note(dom, node);
+            }
 }
 
 uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *element)
@@ -513,6 +529,137 @@ uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *ele
     uint64_t at = entry->more->frame_act_us;
     entry->more->frame_act_us = 0;
     return at;
+}
+
+/* ── A frame's blob address (dom/frames.h § A FRAME'S BLOB ADDRESS) ───────
+ * HTML parses an iframe's src, a blob: address's entry with it, where the
+ * frame is connected or its src set, inside the script's call; the host
+ * meets the frame a pass later, when the page may have revoked the address.
+ * So THE ACT's walk takes the entry then, as the element's document's blob
+ * origin, and the binding's table keeps it, one row an iframe, until the
+ * host takes it (os64_dom_frame_blob_take). A row is made only for a src
+ * that is a blob: address the take finds, so a frame of any other address
+ * costs a resolve of its src (the resolver's scratch, freed before it
+ * returns) and a look through the rows (at most D_FRAME_BLOBS_MAX) for its
+ * own, and keeps nothing.
+ *
+ * A row's element is BORROWED, as the Window's name index borrows its
+ * elements (window_index.inc), and safely so: an element leaves the tree
+ * by a change whose record names it or a subtree holding it, and that
+ * record drops the row (frame_blob_follow); or with its whole document, at
+ * a kept window's promote, which tells the listener nothing and lets every
+ * row go (keep_settle); and the rows go when the listener stops
+ * (d_frame_blobs_release). A node hold
+ * would have to be let go inside that record, where it could reclaim the
+ * removed subtree under the consumers still reading it. */
+
+static void frame_blob_drop_at(os64_dom_t *dom, size_t i)
+{
+    os64_dom_blob_release(dom->frame_blobs.at[i].blob);
+    dom->frame_blobs.at[i] = dom->frame_blobs.at[--dom->frame_blobs.count];
+}
+
+static size_t frame_blob_row(const os64_dom_t *dom, const os64_html_node_t *element)
+{
+    size_t i = 0;
+    while (i < dom->frame_blobs.count && dom->frame_blobs.at[i].element != element) i++;
+    return i;
+}
+
+/* Room for one row more: the inline rows, then one block grown by doubling
+ * up to D_FRAME_BLOBS_MAX. False at the cap or with no memory to grow. */
+static bool frame_blob_room(os64_dom_t *dom)
+{
+    if (!dom->frame_blobs.at) {
+        dom->frame_blobs.at = dom->frame_blobs.few;
+        dom->frame_blobs.capacity = sizeof(dom->frame_blobs.few) / sizeof(dom->frame_blobs.few[0]);
+    }
+    if (dom->frame_blobs.count < dom->frame_blobs.capacity) return true;
+    if (dom->frame_blobs.capacity >= D_FRAME_BLOBS_MAX) return false;
+    size_t capacity = dom->frame_blobs.capacity * 2;
+    if (capacity > D_FRAME_BLOBS_MAX) capacity = D_FRAME_BLOBS_MAX;
+    DFrameBlob *grown = d_alloc_kind(dom, capacity * sizeof(*grown), OS64_DOM_MEM_COLLECTION);
+    if (!grown) return false;
+    os64_memcpy(grown, dom->frame_blobs.at, dom->frame_blobs.count * sizeof(*grown));
+    if (dom->frame_blobs.at != dom->frame_blobs.few) d_free(dom, dom->frame_blobs.at);
+    dom->frame_blobs.at = grown;
+    dom->frame_blobs.capacity = capacity;
+    return true;
+}
+
+/* The row of a connected iframe whose src or srcdoc was set or removed, or
+ * that was connected: its old entry let go, and the entry its src names now
+ * taken, when it has no srcdoc and the take finds one and there is room.
+ * The src is resolved first, by the resolver the frame's navigation uses,
+ * so any spelling it reads as a blob: address (a scheme in capitals,
+ * leading spaces, a tab or a newline inside it) is the one tested here. */
+static void frame_blob_note(os64_dom_t *dom, const os64_html_node_t *element)
+{
+    os64_dom_blob_t *blob = NULL;
+    const os64_html_attr_t *src = os64_html_attr_ns(element, NULL, "src");
+    if (src && dom->options.blobs && !dom->departure_finished && !os64_html_attr_ns(element, NULL, "srcdoc")) {
+        char url[OS64_DOM_URL_MAX];
+        if (os64_dom_resolve(dom->document, d_fallback_base(dom), src->value, url, sizeof(url)))
+            blob = d_blob_url_take(dom, url); // which answers any other scheme NULL, unlocked
+    }
+    size_t i = frame_blob_row(dom, element);
+    if (i < dom->frame_blobs.count) {
+        if (!blob) {
+            frame_blob_drop_at(dom, i);
+            return;
+        }
+        os64_dom_blob_release(dom->frame_blobs.at[i].blob);
+        dom->frame_blobs.at[i].blob = blob;
+        return;
+    }
+    if (!blob) return;
+    if (!frame_blob_room(dom)) {
+        os64_dom_blob_release(blob);
+        return;
+    }
+    dom->frame_blobs.at[dom->frame_blobs.count++] = (DFrameBlob){element, blob};
+}
+
+/* A change that removed anything drops the rows of the iframes it took out
+ * of the document (frame_connected reads each row's element, connected
+ * until this record, alive while the record is told). */
+static void frame_blob_follow(os64_dom_t *dom, const os64_html_change_t *change)
+{
+    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0) return;
+    for (size_t i = 0; i < dom->frame_blobs.count;)
+        if (frame_connected(dom, dom->frame_blobs.at[i].element)) i++;
+        else frame_blob_drop_at(dom, i);
+}
+
+void d_frame_blobs_release(os64_dom_t *dom)
+{
+    while (dom->frame_blobs.count) frame_blob_drop_at(dom, dom->frame_blobs.count - 1);
+    if (dom->frame_blobs.at && dom->frame_blobs.at != dom->frame_blobs.few) d_free(dom, dom->frame_blobs.at);
+    dom->frame_blobs.at = NULL;
+    dom->frame_blobs.capacity = 0;
+}
+
+void d_frame_unmark(DBrowsingContext *context)
+{
+    const os64_html_node_t *element = context->frame_element;
+    if (!element) return;
+    os64_html_iframe_navigate_clear(element);
+    os64_dom_t *holder = context->parent ? context->parent->active : NULL;
+    if (!holder) return;
+    size_t i = frame_blob_row(holder, element);
+    if (i < holder->frame_blobs.count) frame_blob_drop_at(holder, i);
+}
+
+os64_dom_blob_t *os64_dom_frame_blob_take(os64_dom_t *holder, const os64_html_node_t *element, const char *url)
+{
+    if (!holder || !element || !url) return NULL;
+    size_t i = frame_blob_row(holder, element);
+    if (i == holder->frame_blobs.count) return NULL;
+    os64_dom_blob_t *blob = os64_dom_blob_hold(holder->frame_blobs.at[i].blob);
+    frame_blob_drop_at(holder, i);
+    if (d_blob_names(blob, url)) return blob;
+    os64_dom_blob_release(blob);
+    return NULL;
 }
 
 static void frame_watch_start(os64_dom_t *holder)
@@ -552,6 +699,9 @@ int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
         os64_html_set_binding(element, (uint8_t)(element->binding | D_BINDING_FRAME_REFUSED));
         holder->frame_refusals++;
         frame_watch_start(holder);
+        /* A refused frame is never loaded: its entry is let go. */
+        size_t row = frame_blob_row(holder, element);
+        if (row < holder->frame_blobs.count) frame_blob_drop_at(holder, row);
     }
     return 0;
 }

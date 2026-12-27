@@ -1342,7 +1342,7 @@ int d_clone_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *ar
     *count = 0;
     int init = d_dictionary(ctx, argc, argv, at);
     if (init <= 0) return init;
-    JSValue transfer = JS_GetPropertyStr(ctx, argv[at], "transfer");
+    JSValue transfer = d_dictionary_get(ctx, argv[at], "transfer");
     if (JS_IsException(transfer)) return -1;
     if (JS_IsUndefined(transfer)) return 0;
     int result = d_sequence(dom, ctx, transfer, D_SEQUENCE_MAX, list, count);

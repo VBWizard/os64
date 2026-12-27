@@ -1,0 +1,14 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: what pathLength's text reads as</title>
+<!-- Builder F37: pathLength.baseVal for texts about a number, and an svg lineTo's isPointInStroke with it. Served by svgt_cap.sh. -->
+<body><div id="host"></div><script>
+var out=[], who=new URLSearchParams(location.search).get('c')||'x';
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+var V=['10,','10, ','10 ,','10 , ','10,,',',10','10,5','10 5','10;','10,x','10\t','\n10','\f10','\u00a010','10\u00a0','.5','.5,','5.','5.,','5.e1','+.5','+ 5','-10,','--5','1e2,','1e','1e+','1e2.5','1E2','0x10','10%','1e39','1e38','1e-46','Infinity',',',' ',' , ','10,\n'];
+function run(){
+ V.forEach(function(v){ var h=document.getElementById('host');
+  h.innerHTML='<svg width="120" height="40"><path id="t" d="M10 20h100" fill="none" stroke="black" stroke-width="10" stroke-dasharray="1 1"/></svg>';
+  var t=document.getElementById('t'); t.setAttribute('pathLength',v); var b; try{b=t.pathLength.baseVal}catch(e){b='T:'+e.name}
+  out.push(JSON.stringify(v)+'|'+b+'|'+(t.isPointInStroke(new DOMPoint(11.5,20))?1:0)+(t.isPointInStroke(new DOMPoint(12.5,20))?1:0)); });
+ var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n'); }
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+</script>

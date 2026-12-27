@@ -30,8 +30,14 @@ LIBDOM_BEARSSL := $(patsubst %,$(OBJ)/pic/libtls/upstream/src/%.c.o,hash/sha1 ha
     int/i31_add int/i31_bitlen int/i31_decmod int/i31_decode int/i31_encode int/i31_fmont \
     int/i31_iszero int/i31_modpow int/i31_montmul int/i31_muladd int/i31_ninv31 int/i31_rshift \
     int/i31_sub int/i31_tmont int/i32_div32)
-# The frames row (IFRAME.md): HTMLIFrameElement.
+# The frames row (IFRAME.md): HTMLIFrameElement; the embedded content and
+# frameset rows.
 LIBDOM_SRCS += libdom/frames.c
+# HTML § 6.11: DataTransfer, a store a script makes.
+LIBDOM_SRCS += libdom/data_transfer.c
+# The families (LIBDOM.md § The families): interfaces made on a page's
+# first touch of one of their names, from gpu_tables.inc.
+LIBDOM_SRCS += libdom/families.c
 # The media row (AUDIO_YONDER.md): HTMLMediaElement, HTMLAudioElement, Audio,
 # and HTMLVideoElement playing sound alone (§ Y.4).
 LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c libdom/audio_context.c
@@ -41,6 +47,9 @@ LIBDOM_SRCS += libdom/media_session.c
 LIBDOM_SRCS += libdom/fullscreen.c
 # FOCUS.md: the focus, its steps and its events.
 LIBDOM_SRCS += libdom/focus.c
+# HOVER.md: a state bit along a flat-tree chain and its record, which the
+# focus and the pointer share.
+LIBDOM_SRCS += libdom/state_chain.c
 # P2a: a script's failures, as the window's error and rejection events.
 LIBDOM_SRCS += libdom/report.c
 # P1-Da: the document's state reads and document.body's setter.

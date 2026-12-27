@@ -467,9 +467,10 @@ static void input_release(const Input *in);
 // hover chain (the hit's memo too) forgets its level and the levels under
 // it, which name its frames; a gesture in it ends (gesture_end), the rest
 // of the gesture draining as a page replaced under it drains
-// (s_pointer_draining); its classic press and queued inputs are let go;
-// its controls' widgets go (forms_scrub), and the focused control, when it
-// is one of its document's, is let go with no event. A FREED frame that
+// (s_pointer_draining); its classic press and queued inputs are let go, and
+// its record of :hover and :active (pointer_states_scrub); its controls'
+// widgets go (forms_scrub), and the focused control, when it is one of its
+// document's, is let go with no event. A FREED frame that
 // holds the focus gives it to its parent's document with no event (HTML's
 // focus fixup fires none); one whose document only changes keeps it.
 // Nothing stale is left owed: the next document has a binding of its own
@@ -503,12 +504,14 @@ static void input_scrub(Page *c, bool freed)
             g.inputs[i].page = NULL;
             g.inputs[i].node = g.inputs[i].related = NULL;
         }
+    activating_let_go(page_doc(c));
     if (freed && s_focus_want == c)
         s_focus_want = c->parent;
     if (freed && s_focus_page == c)
         s_focus_page = c->parent == &g.page ? NULL : c->parent;
     c->frame_handlers_scanned = false;
     c->frame_pointer_stale = false;
+    pointer_states_scrub(c);
 }
 
 // The press types: a press of a button, its release and the click it makes.
@@ -602,9 +605,12 @@ static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 // document in a new window ends it (frame_commit), as a new Window has had
 // no activation, and one in the window kept keeps it (frame_commit_kept).
 // The host of each ancestor's document that has one is noted as activated
-// now; `c`'s own is noted by the dispatch its input goes through
-// (yonder_frame_pointer_fire, yonder_frame_input_fire), and the root's
-// Page by page_touch_note.
+// now: `c`'s own is noted by the dispatch its input goes through
+// (yonder_frame_pointer_fire, yonder_frame_input_fire), which also
+// notifies the windows of `c`'s origin (scripts.c activation_notify),
+// and the root's Page by page_touch_note. The ancestors are marked one by
+// one rather than notified: a notification there would carry a
+// cross-origin frame's press to the top's same-origin frames.
 static void frames_touch(Page *c)
 {
     int64_t now = (int64_t)yonder_now_us();
@@ -612,6 +618,14 @@ static void frames_touch(Page *c)
         p->touched = true;
         p->touched_us = now;
         yonder_scripts_activate(page_host(p->parent));
+    }
+    // A frame with no serving host hears no event, so no door notifies for
+    // it: its same-origin windows are notified here. One whose host is
+    // admitted by this input is notified twice, which marks nothing more.
+    if (c->frame_host == NULL || !yonder_frame_serves(c->frame_host)) {
+        way_origin_t origin;
+        page_origin(c, &origin);
+        yonder_scripts_activation_notify_origin(page_host(page_root(c)), &origin);
     }
 }
 
@@ -628,7 +642,9 @@ static void frames_touch(Page *c)
 // its form. `bound`: the frame's binding has run the
 // click's activation first (its validation, which it reported, a submit
 // control's `submit`, which the page may cancel, and a navigation its
-// context refuses), so the door says no refusal of its own; the record's
+// context refuses), so the door says no refusal of its own, but for a
+// button in no form, which the binding has nothing to report of: whether
+// that is said is the door's to decide (form_refusal_say). The record's
 // line names the click, since nothing here sees whether a listener
 // cancelled the submit. The frame's model is brought up to its document
 // first (frame_model): this may run inside the click's own task, whose
@@ -667,7 +683,8 @@ static void frame_click_record(Page *c, const os64_html_node_t *node, bool bound
         const os64_page_control_t *control = os64_page_control(model, at);
         if (control != NULL) {
             if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled)
-                form_send_as(c, at, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, false, bound);
+                form_send_as(c, at, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, false,
+                             bound && control->form >= 0);
             return;
         }
     }

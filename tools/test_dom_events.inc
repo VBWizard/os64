@@ -726,8 +726,9 @@ static void dom_navigation_cases(void)
     dom_script(&f, "globalThis.log=[];document.getElementById('link').addEventListener('click',e=>log.push('link'));"
         "document.getElementById('link').click()", "navigation-link.js");
     check(os64_dom_take_navigation(f.binding, &ask) && ask.kind == OS64_DOM_NAVIGATE_FOLLOW &&
-          ask.node == native_id(f.document->document, "link"), "a link's click asks to follow it");
-    if (ask.node) os64_html_release(f.document, ask.node);
+          ask.link != NULL && ask.link->href.url != NULL && ask.node == NULL &&
+          !strcmp(ask.link->href.url, "http://example.test:8080/dir/next.html"), "a link's click asks to follow its address");
+    os64_page_link_ask_free(ask.link);
     dom_script(&f, "document.getElementById('link').onclick=()=>false;document.getElementById('link').click()",
                "navigation-link-cancelled.js");
     check(!os64_dom_take_navigation(f.binding, &ask), "a cancelled click follows nothing");
@@ -1141,6 +1142,25 @@ static void dom_element_load_cases(void)
     fixture_free(&f);
 }
 
+/* A script's click(), with the Modern Web on and off (two ways the event is
+ * made, window.c click_activate): untrusted itself, and what its activation
+ * fires is trusted. */
+static void dom_event_script_click_cases(void)
+{
+    for (int classic = 0; classic < 2; classic++) {
+        os64_dom_options_t options = os64_dom_default_options();
+        options.modern = !classic;
+        DomFixture f = fixture_new(&options);
+        if (!fixture_ready(&f)) { fixture_free(&f); return; }
+        dom_script(&f, DOM_ASSERT
+            "document.body.innerHTML='<input type=checkbox id=c>';const c=document.getElementById('c'),seen=[];"
+            "for(const t of ['click','change'])c.addEventListener(t,e=>seen.push(t+' '+e.isTrusted));c.click();"
+            "assert(c.checked&&seen.join()==='click false,change true',seen.join())",
+            classic ? "script click: classic" : "script click: modern");
+        fixture_free(&f);
+    }
+}
+
 static void dom_event_cases(void)
 {
     dom_resolve_matches_page();
@@ -1152,6 +1172,7 @@ static void dom_event_cases(void)
     dom_event_listens_cases();
     dom_ui_host_cases();
     dom_event_trusted_cases();
+    dom_event_script_click_cases();
     dom_event_reentry_cases();
     dom_timer_cases();
     dom_timer_site_cases();

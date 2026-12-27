@@ -82,6 +82,66 @@ static void frames_blob_cases(void) {
           "frames blob: a navigated frame's URL goes with its old window, and its own frame's with it");
     frames_load_drop();
 
+    /* Three deep: the outer navigated, the windows under it end at every
+     * depth, its frame's frame's included. */
+    fake_answer(NULL, "https://other.test/c.html", 200, html_type, FBLOB_MAKE "<iframe id=d src=d.html></iframe>");
+    fake_answer(NULL, "https://other.test/d.html", 200, html_type, FBLOB_MAKE "<iframe id=e src=e.html></iframe>");
+    fake_answer(NULL, "https://other.test/e.html", 200, html_type, FBLOB_MAKE);
+    frames_load_page("<p id=out>-</p><iframe id=c src=https://other.test/c.html></iframe>", "https://fixture.test/page", true);
+    frames_scripts_settle();
+    c = frames_of(&g.page, "c");
+    d = c != NULL ? frames_of(c, "d") : NULL;
+    Page *e = d != NULL ? frames_of(d, "e") : NULL;
+    snprintf(url_a, sizeof(url_a), "%s", e != NULL ? frames_text_in(e, "x") : "");
+    check(e != NULL && strncmp(url_a, "blob:https://other.test/", 24) == 0 && fblob_take(c, url_a) == OS64_DOM_BLOB_FOUND,
+          "frames blob: a frame's frame's frame names a URL");
+    fake_answer(NULL, "https://other.test/g.html", 200, html_type, "<p id=x>g</p>");
+    check(frames_js("document.getElementById('c').src='https://other.test/g.html'"),
+          "frames blob: the page navigates the outermost of the three");
+    frames_scripts_settle();
+    c = frames_of(&g.page, "c");
+    check(c != NULL && os64_streq(frames_text_in(c, "x"), "g") && fblob_take(c, url_a) == OS64_DOM_BLOB_NONE,
+          "frames blob: the innermost window's URL goes with the outermost's old document");
+    frames_load_drop();
+
+    /* An opaque origin with no identity (a file: page, and the srcdoc frame
+     * that inherits it) names and takes as the host token its binding
+     * holds, not as its address's origin, which matches nothing: the door
+     * asks as the binding while it lives and, once it is gone, the page's
+     * as the origin it kept from it and the frame's as its member's, the
+     * one its binding was bound with (the page's departure ends every
+     * binding of the tree, and leaves their URLs). */
+    frames_load_page("<p id=out>-</p><script>document.getElementById('out').textContent="
+                     "URL.createObjectURL(new Blob(['p']))</script>"
+                     "<iframe id=a srcdoc=\"" FBLOB_MAKE "\"></iframe>", "file:///fixture/page.html", true);
+    frames_scripts_settle();
+    a = frames_of(&g.page, "a");
+    snprintf(url_a, sizeof(url_a), "%s", frames_text_in(&g.page, "out"));
+    snprintf(url_b, sizeof(url_b), "%s", a != NULL ? frames_text_in(a, "x") : "");
+    check(a != NULL && strncmp(url_a, "blob:", 5) == 0 && strncmp(url_b, "blob:", 5) == 0 &&
+          fblob_take(&g.page, url_a) == OS64_DOM_BLOB_FOUND && fblob_take(a, url_b) == OS64_DOM_BLOB_FOUND,
+          "frames blob: a file: page and its srcdoc frame each find the URL it named");
+    page_departs();
+    check(fblob_take(&g.page, url_a) == OS64_DOM_BLOB_FOUND && fblob_take(a, url_b) == OS64_DOM_BLOB_FOUND,
+          "frames blob: and each finds it still once its binding is gone");
+    frames_load_drop();
+
+    /* A file: frame of a file: page, an opaque origin of its own: its door
+     * asks as the origin its binding named the URL as, still once its
+     * member has ended with the page. */
+    static const char fblob_file[] = FBLOB_MAKE;
+    fake_put("/fixture/f.html", fblob_file, sizeof(fblob_file) - 1);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>", "file:///fixture/page.html", true);
+    frames_scripts_settle();
+    a = frames_of(&g.page, "a");
+    snprintf(url_a, sizeof(url_a), "%s", a != NULL ? frames_text_in(a, "x") : "");
+    check(a != NULL && strncmp(url_a, "blob:", 5) == 0 && fblob_take(a, url_a) == OS64_DOM_BLOB_FOUND,
+          "frames blob: a file: page's file: frame finds the URL it named");
+    page_departs();
+    check(fblob_take(a, url_a) == OS64_DOM_BLOB_FOUND,
+          "frames blob: and finds it still once its member has ended with the page");
+    frames_load_drop();
+
     /* The born blank's window kept for its first document keeps the URL
      * it named (K6: inserted with a same-origin address, the URL named
      * before that document arrives). */

@@ -334,7 +334,7 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
          * before its own, targetOrigin. */
         converted = d_clone_transfer(current, ctx, argc, argv, 1, &transfer, &count);
         if (converted == 0 && argc > 1 && JS_IsObject(argv[1])) {
-            JSValue value = JS_GetPropertyStr(ctx, argv[1], "targetOrigin");
+            JSValue value = d_dictionary_get(ctx, argv[1], "targetOrigin");
             converted = JS_IsException(value) ? -1
                       : JS_IsUndefined(value) ? 0 : d_string_text(current, ctx, value, &origin_text, true) ? 0 : -1;
             JS_FreeValue(ctx, value);
@@ -426,7 +426,7 @@ JSValue d_link_post(os64_dom_t *reader, JSContext *ctx, DHandle *h, int argc, JS
     } else {
         converted = d_clone_transfer(reader, ctx, argc, argv, 1, &transfer, &count);
         if (converted == 0 && argc > 1 && JS_IsObject(argv[1])) {
-            JSValue value = JS_GetPropertyStr(ctx, argv[1], "targetOrigin");
+            JSValue value = d_dictionary_get(ctx, argv[1], "targetOrigin");
             converted = JS_IsException(value) ? -1
                       : JS_IsUndefined(value) ? 0 : d_string_text(reader, ctx, value, &origin_text, true) ? 0 : -1;
             JS_FreeValue(ctx, value);

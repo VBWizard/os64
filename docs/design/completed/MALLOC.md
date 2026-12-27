@@ -192,7 +192,6 @@ it just filed the report under the wrong crime.
 
 ## Exact maximum without repeated intermediate scans — 2026-11-01
 
-Reviewed for the Canvas integration branch; not yet merged to userland.
 Phoria's point-light animation exposed a cost in maintaining the heap report:
 removing the largest free block rescanned the list immediately, even when a
 split or coalesce in the same transaction would supply its replacement.
@@ -200,31 +199,38 @@ Fragmented heaps multiplied that accounting cost across repeated drawing
 allocations. The allocation search itself was not the expensive walk in this
 case.
 
-The allocator retains a pointer to a maximum free block and a conservative
-upper bound on the other free blocks' payload sizes. Removing that maximum
-clears its pointer. An insertion meeting the retained bound proves a new
-maximum without scanning; otherwise `report_end()` scans before publishing
-an even generation. Ties participate in the bound. The published
-`largest_free` stays exact, including zero for an empty free list. The heap
-lock protects both cached values along with the existing allocator state.
+Under the heap lock, the allocator tracks a maximum free block and an
+upper bound on the payload sizes of the others. When a distinct free block
+is known to attain that bound, `gRunnerUp` remembers its address. An
+insertion larger than the maximum makes the previous maximum the runner-up.
+An insertion between the bound and maximum inclusive also supplies a
+runner-up. A full scan records both blocks, including ties.
 
-This changes bookkeeping, not first-fit selection, block layout, splitting,
-coalescing, region give-back, or the report ABI. A maximum at the list head
-with a runner-up close enough that a split falls below it still requires a
-scan. Planned size bins will limit that fallback to the highest occupied
-bin; this optimization does not replace the bins plan.
+Removing the maximum promotes a known runner-up. Its payload is already
+known from the bound, which still bounds the remaining blocks. Removing
+the runner-up discards its identity and leaves the bound conservative.
+Both identities are retired on unlink before a block is reused, merged or
+unmapped. Without a known successor, a new block meeting the bound can
+resolve the maximum. Otherwise `report_end()` scans before publishing an
+even generation. The published `largest_free` stays exact, including zero
+for an empty list.
 
-The runtime verifier checks the cached maximum's identity and payload, the
-reported free-block count and maximum, and the bound on other free blocks
-against its physical pool walk. It compares pointer identities without
-dereferencing the cached pointer. These checks run through explicit heap
-verification and `HEAPCHECK`; the latter checks resolved state before a
-mutation, even though the report generation has already become odd.
+For example, splitting a 64 KiB block below a known 60 KiB runner-up
+promotes the latter. Freeing the allocation coalesces the larger block
+and records the same pair again. If both are consumed in succession the
+fallback scan may still be needed. First-fit selection, block layout,
+region return and the report ABI are unchanged.
 
-The [design and evidence](../pending/HEAP_MAXIMUM_REVIEW.md) record the
-360-frame replay, matching output hashes, hardware acceptance, remaining
-scan shape and corruption tests. This is a reduction in observed accounting
-work, not a constant-time allocation guarantee.
+The runtime verifier compares both identities against the physical pool
+walk without dereferencing either pointer. A remembered runner-up must
+be distinct from the maximum and have the bound's payload. A conservative
+overestimate is valid when no runner-up is recorded. Explicit verification
+and `HEAPCHECK` both inspect resolved state.
+
+The [original design review](../pending/HEAP_MAXIMUM_REVIEW.md) records
+the first optimization and its replay results. The runner-up tests in
+[the allocator suite](../../../tools/test_heap_largest_host.c) cover
+promotion, retirement, ties, conservative bounds and corruption.
 
 ## Aligned allocation — 2026-11-16 (Chris's ruling, Fable's rules)
 

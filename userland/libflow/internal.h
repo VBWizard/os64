@@ -654,6 +654,9 @@ double f_easing_overshoot(const garb_easing_t *e);
 // and size, the mask's position and size, the border colours,
 // `box-shadow` (PILE3.md § Animations in place).
 bool f_motion_ticks(const FMotion *m);
+// Whether longhand `p`, set by an animation, leaves its element's values
+// moving between layouts: one of the tick set, or one that never moves.
+bool f_prop_ticks(garb_prop_t p);
 // Whether any property `m`'s animations set has another value in `a` than
 // in `b`: a blend in a transform is the same only as itself, so two worked
 // apart differ.
@@ -829,13 +832,17 @@ void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, d
 // `old` by its fate (a cancel at `now`), then each of `starts` made, its
 // start and end values `block`'s two styles, pending — or, with `finish`,
 // every pending and running one finished at `now`, a new one born
-// finished (§ 6). Each one pending or running is handed out as an
-// FAnimation in `live` (room for `nold + nstarts`), its two keyframes from
-// `arena`, `*nlive` how many. False on no memory.
+// finished (§ 6). `ticking`: the face's stopped ticks finish them, whether
+// or not something else does. Each one pending or running is handed out as
+// an FAnimation in `live` (room for `nold + nstarts`), its two keyframes
+// from `arena`, `*nlive` how many. False on no memory.
 bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, double now,
                                 const FTrOld *old, const FTrFate *fate, int32_t nold,
                                 const FTrStart *starts, int32_t nstarts, FTransitionStyles *block,
-                                bool finish, FArena *arena, FAnimation *live, int32_t *nlive);
+                                bool finish, bool ticking, FArena *arena, FAnimation *live, int32_t *nlive);
+// Whether `finish` ended one in the layout that built `t`, or with `ticks`
+// one that was `ticking` (flow_transitions_ended). False for no timeline.
+bool f_timeline_transitions_ended(const flow_timeline_t *t, bool ticks);
 
 // Whether `a` and `b` give longhand `p` one value, as the motion compares
 // values (same_value); `from`'s value of `p` written into `to` whole, its

@@ -5,11 +5,12 @@ redirect's aside (load.c), the one maker of a document's word
 (way_sandbox_document), and yonder's readers of it: a frame's head, a
 page's head, the page's origin and Referer, its scripts' requests and the
 navigations it asks, its scripts with frames off, its meta refresh, its
-javascript: addresses, a person's submission of its forms, the
-mixed content its requests, pictures and frames are judged by, and the
-origin and Referer its src scripts, media elements, a person's Save, an
-attachment it navigates to and its own reload ask with, and the mixed
-content its media is judged by. Against libway's fetch host
+javascript: addresses, a person's submission of its forms, a person's
+press of a control in no form, the mixed content its requests,
+pictures and frames are judged by, and the origin and Referer its src
+scripts, media elements, a person's Save, an attachment it navigates to
+and its own reload ask with, and the mixed content its media is judged
+by. Against libway's fetch host
 (tools/test_way_fetch_host.sh), its sandbox host
 (tools/test_way_sandbox_host.sh), the media threads host
 (tools/test_yonder_media_threads_host.sh) and the scripted-page host's CSP
@@ -39,6 +40,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 LOAD = 'userland/libway/load.c'
 SANDBOX_H = 'userland/libway/include/way/sandbox.h'
 YONDER = 'userland/apps/yonder/yonder.c'
+FRAMES_INPUT = 'userland/apps/yonder/frames_input.inc'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 PICTURE = 'userland/apps/yonder/picture.c'
 MEDIA = 'userland/apps/yonder/media.c'
@@ -110,12 +112,17 @@ mutants = [
      '    }\n    return page_referrer_address(&g.page);',
      '    (void)storage;\n    return g.page.way.url;', CSP),
     ('root-form-validates-first', YONDER,
-     '                if (form_sandbox_refuses(&g.page, false) ||\n'
-     '                    !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))',
-     '                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))', CSP),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
+     '            !input_holds(hold))', CSP),
     ('root-implicit-validates-first', YONDER,
-     '            if ((os64_page_submitter(page_model(&g.page), what, &submitter) && form_sandbox_refuses(&g.page, false)) ||',
-     '            if ((os64_page_submitter(page_model(&g.page), what, &submitter) && false) ||', CSP),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||', CSP),
+    ('implicit-sandbox-stops-the-click', YONDER,
+     '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {\n',
+     '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {\n'
+     '        if (form_sandbox_refuses(p, false))\n            return;\n', CSP),
     ('jsaddress-ignores-sandbox', SCRIPTS,
      '    if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {\n        sandbox_refused(s, "a javascript: address',
      '    if (false) {\n        sandbox_refused(s, "a javascript: address', CSP),
@@ -168,6 +175,20 @@ mutants = [
     ('resend-page-tuple', YONDER,
      '    if (initiator != NULL)\n        g.pending_initiator = *initiator;\n',
      '    if (false)\n        g.pending_initiator = *initiator;\n', CSP),
+    # A control in no form: whose scripts may answer it, and the doors that
+    # reach the sentence.
+    ('formless-quiet-by-the-pages-scripts', YONDER,
+     '    bool scripts_own_it = scripts_live() && page_scripting(p) &&',
+     '    bool scripts_own_it = scripts_live() &&', CSP),
+    ('formless-button-stops-short', YONDER,
+     '        if (c->submits)\n            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL,',
+     '        if (false)\n            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL,', CSP),
+    ('formless-reset-goes-to-the-door', YONDER,
+     '        if (c->submits)\n            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL,',
+     '        if (true)\n            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL,', CSP),
+    ('formless-click-quiet-in-a-frame', FRAMES_INPUT,
+     '                             bound && control->form >= 0);',
+     '                             bound);', CSP),
 ]
 
 caught, missed, unbuilt = [], [], []

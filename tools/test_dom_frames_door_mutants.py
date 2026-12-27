@@ -42,8 +42,12 @@ door (report.c d_capture_retired); and the owner's door (internal.h), a
 retired window's member answering its inert row, counted, and the page's
 microtask through it queued as the callback's window's, and a removed
 frame's made document still opened, written and closed (implementation.c
-writer_admit). A mutant naming a
-probe of its own runs that probe instead of --frames-door.
+writer_admit). And a page tree's blob URLs (BLOB_URLS.md § 6): a take and
+a revoke held to the asker's origin, the host token an opaque origin with
+no identity names and takes as, the owner a window's first createObjectURL
+issues, each window's entries ended with it where a window ends, and a
+host token honoured only as issued. A mutant naming a probe of its own
+runs that probe instead of --frames-door.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -73,6 +77,7 @@ CASES = 'bash tools/test_dom_host.sh --frames-door'
 IDENTITY = 'bash tools/test_dom_host.sh --window-identity'
 OPENS = 'bash tools/test_dom_host.sh --window-open'
 RETIREMENT = 'bash tools/test_dom_host.sh --retirement'
+BLOBS = 'bash tools/test_dom_host.sh --blob'
 CONTEXTS = 'userland/libdom/browsing_context.inc'
 FRAMES = 'userland/libdom/frames.c'
 BROWSING = 'userland/libdom/browsing.c'
@@ -656,6 +661,68 @@ mutants = [
     ('retire-clone-refuses-engine-reactions', CLONE,
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;',
      '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', RETIREMENT),
+    # Blob URLs: a take finds only the asker's origin's entry and says
+    # which miss it was; a revoke ends only its own origin's.
+    ('blob-take-any-origin', BLOB_URL,
+     '        if (found != NULL && !way_origin_same(&found->origin, as)) {',
+     '        if (false) {', BLOBS),
+    ('blob-take-other-unsaid', BLOB_URL,
+     '            found = NULL;\n            *answer = OS64_DOM_BLOB_OTHER;\n',
+     '            found = NULL;\n', BLOBS),
+    ('blob-take-found-unsaid', BLOB_URL,
+     '            *answer = OS64_DOM_BLOB_FOUND;\n', '', BLOBS),
+    ('blob-revoke-any-origin', BLOB_URL,
+     '            if (gone != NULL && !way_origin_same(&gone->origin, &as))\n                gone = NULL;\n',
+     '', BLOBS),
+    # The origin a document names and takes as: its own, or for an opaque
+    # one with no identity a host token, kept, carrying the file mark.
+    ('blob-origin-no-token', BLOB_URL,
+     '    *out = dom->blob_token;\n    out->file = origin.file;',
+     '    *out = origin;', BLOBS),
+    ('blob-origin-token-fresh', BLOB_URL,
+     '    if (dom->blob_token.id == 0 && !os64_dom_host_opaque_origin(&dom->blob_token))',
+     '    if (!os64_dom_host_opaque_origin(&dom->blob_token))', BLOBS),
+    ('blob-origin-file-lost', BLOB_URL,
+     '    out->file = origin.file;\n', '', BLOBS),
+    # The owner: issued once at the first name, and every entry of it ends
+    # with its window, past the lock, with its charge.
+    ('blob-owner-never-issued', BLOB_URL,
+     '    if (dom->blob_owner == 0)\n        dom->blob_owner = __atomic_add_fetch(&s_owners, 1, __ATOMIC_RELAXED);\n',
+     '    (void)s_owners;\n'),
+    ('blob-owner-issued-each-name', BLOB_URL,
+     '    if (dom->blob_owner == 0)\n        dom->blob_owner = __atomic_add_fetch',
+     '    if (true)\n        dom->blob_owner = __atomic_add_fetch'),
+    ('blob-revoke-owner-first-only', BLOB_URL,
+     '        while (s->slots[i] != NULL && s->slots[i]->owner == owner) {',
+     '        if (s->slots[i] != NULL && s->slots[i]->owner == owner) {'),
+    ('blob-revoke-owner-charge-kept', BLOB_URL,
+     '            s->bytes -= gone->charge;\n            remove_at(s, i);', '            remove_at(s, i);'),
+    ('blob-revoke-own-nothing', BLOB_URL,
+     '    if (dom != NULL && dom->blob_owner != 0 && dom->options.blobs != NULL)\n        revoke_owner(',
+     '    if (false)\n        revoke_owner('),
+    # Where a window ends: a removed frame's subtree, a discarded
+    # descendant, a context's own change, and which changes end it.
+    ('remove-subtree-keeps-blobs', CONTEXTS,
+     '        at->frame_removed = true;\n        os64_dom_blob_revoke_own(at->active);\n',
+     '        at->frame_removed = true;\n'),
+    ('discard-descendants-keep-blobs', CONTEXTS,
+     '        if (ends) os64_dom_blob_revoke_own(at->active);\n        context_retire(at->active, removed);',
+     '        (void)ends;\n        context_retire(at->active, removed);'),
+    ('change-commit-keeps-blobs', CONTEXTS,
+     '    if (ends) os64_dom_blob_revoke_own(context->active);\n    context_retire(context->active, discard && removed);',
+     '    context_retire(context->active, discard && removed);'),
+    ('window-ends-at-every-discard', CONTEXTS,
+     '    return !discard || removed;', '    (void)discard;\n    (void)removed;\n    return true;'),
+    ('window-ends-never-at-removal', CONTEXTS,
+     '    return !discard || removed;', '    (void)removed;\n    return !discard;'),
+    # A host token is an origin only as issued: the bit with a serial, at
+    # most the last one handed out.
+    ('host-token-refused', CORE,
+     ' || host_token_issued(origin->id)', ' || (host_token_issued(origin->id) && false)'),
+    ('host-token-bare-bit', CORE,
+     '    return (id & OS64_DOM_HOST_TOKEN_BIT) && serial != 0 &&', '    return (id & OS64_DOM_HOST_TOKEN_BIT) &&'),
+    ('host-token-unissued', CORE,
+     '        serial <= __atomic_load_n(&s_host_tokens, __ATOMIC_RELAXED);', '        true;'),
     # The owner's door (internal.h § THE OWNER'S DOOR): a retired window's
     # member answers its row and is counted, one that goes on is not, a
     # binding with anything else wrong throws, the page's microtask through
