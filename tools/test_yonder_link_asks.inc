@@ -185,12 +185,44 @@ static void link_ask_blank_cases(void) {
     s_popups=popups;
 }
 
+/* A blob: address: `download` as the click read it saves the entry the
+ * click took, whatever has become of the link and the address since; with
+ * no `download` it is a page yonder does not open. */
+static void link_ask_blob_cases(void) {
+    static const struct { const char *name, *script; bool saved; } rows[]={
+        {"kept","a.download='note.txt';a.click()",true},
+        {"removed, its address revoked","a.download='note.txt';a.click();a.remove();URL.revokeObjectURL(u)",true},
+        {"its download gone after","a.download='note.txt';a.click();a.removeAttribute('download')",true},
+        {"its download put on after","a.click();a.download='note.txt'",false},
+    };
+    int dirs=csp_downloads_folder();
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char name[160], script[256];
+        link_ask_page(LINK_ASK_PAGE);
+        snprintf(script,sizeof(script),"var u=URL.createObjectURL(new Blob(['abc']));a.href=u;%s",rows[i].script);
+        check(frames_js(script),"link asks: a blob: link's click");
+        snprintf(name,sizeof(name),"link asks: a blob: link, %s: %s",rows[i].name,
+                 rows[i].saved ? "its bytes are asked about, by its name" : "said not to open");
+        check(rows[i].saved ? s_ask.url!=NULL && s_ask.blob!=NULL && os64_dom_blob_length(s_ask.blob)==3 &&
+                                  os64_streq(s_ask.name,"note.txt") && trip_now()==NULL
+                            : s_ask.url==NULL && trip_now()==NULL && strstr(g.status_text,"blob:")!=NULL,name);
+        os64_free(s_ask.url);
+        os64_free(s_ask.referrer);
+        os64_dom_blob_release(s_ask.blob);
+        s_ask.url=s_ask.referrer=NULL;
+        s_ask.blob=NULL;
+        load_drop();
+    }
+    nfake_dirs=dirs;
+}
+
 /* A click with no memory to read its link follows nothing, and the window
  * says so. A page that is not the one on screen follows none, and gives
  * back what its click read (the heap's own check). */
 static void link_ask_refused_cases(void) {
     link_ask_page(LINK_ASK_PAGE);
-    follow_link_ask(NULL,WAY_ASK_GO,WAY_BY_PAGE);
+    const os64_dom_navigation_t unread={.kind=OS64_DOM_NAVIGATE_FOLLOW};
+    navigation_perform(g.page.scripts,&unread,true);
     check(trip_now()==NULL && os64_streq(g.status_text,os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY)),
           "link asks: a click that had no memory to read its link goes nowhere, and the status row says why");
     load_drop();
@@ -206,5 +238,6 @@ static void link_ask_yonder_cases(void) {
     link_ask_place_cases();
     link_ask_script_case();
     link_ask_blank_cases();
+    link_ask_blob_cases();
     link_ask_refused_cases();
 }
