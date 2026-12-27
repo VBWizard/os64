@@ -5,6 +5,9 @@ tree, and say which mutants were caught.
     tools/mutants_parallel.py test_motion_mutants.py:7 test_fonts_mutants.py:4
     tools/mutants_parallel.py test_motion_mutants.py:2 --only name-one,name-two
 
+Before a push that changes code a mutant breaks, run `tools/mutant_anchors.py
+<base>`: it names the mutants the change left with nothing to replace.
+
 A harness edits its sources in place, so two of them must never share a tree.
 Each worker gets a copy of the directories the suites build from, made a git
 tree of its own (the harnesses find their root with `git rev-parse`), and
