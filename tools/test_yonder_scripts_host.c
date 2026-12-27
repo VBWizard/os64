@@ -24076,6 +24076,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_workers_page.inc"
 
 #include "test_yonder_windows.inc"
+#include "test_yonder_link_asks.inc"
 #include "test_yonder_window_name.inc"
 #include "test_yonder_fragment_doors.inc"
 #include "test_yonder_no_content.inc"
@@ -24313,6 +24314,15 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"stopped: text released");
         check(live==0,"stopped: heap empty");
         printf("Yonder stopped (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_ASKS_ONLY")) {
+        /* What a script has asked for and then taken away, alone. */
+        link_ask_yonder_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"asks: text released");
+        check(live==0,"asks: heap empty");
+        printf("Yonder asks (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_INSIDE_ONLY")) {
@@ -24743,6 +24753,7 @@ int main(void)
     forms_cost_cases();
     frames_motion_cases();
     stopped_cases();
+    link_ask_yonder_cases();
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();

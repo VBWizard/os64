@@ -598,6 +598,52 @@ char *os64_page_resolve_in_alloc(const os64_html_document_t *doc, const char *do
     return out;
 }
 
+os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const char *document_url,
+                                         const os64_html_node_t *link)
+{
+    // A scratch page, as os64_page_resolve_in makes one.
+    os64_page_t *page = os64_calloc(1, sizeof(*page));
+    if (page == NULL)
+        return NULL;
+    page->doc = doc;
+    os64_page_link_ask_t *ask = NULL;
+    if (p_document_url(page, document_url) && p_base(page)) {
+        os64_page_link_ask_t read = {0};
+        p_resolve(page, p_attr(link, "href"), &read.href);
+        read.target = p_attr(link, "target");
+        if (read.target == NULL)
+            read.target = page->base_target;
+        read.rel = p_attr(link, "rel");
+        read.download = p_attr(link, "download");
+        // The texts are the scratch page's and the tree's: copied behind the
+        // record, and its pointers moved to the copies.
+        const char **texts[] = {&read.href.url, &read.href.fragment, &read.target, &read.rel, &read.download};
+        size_t size = sizeof(*ask);
+        for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++)
+            size += *texts[i] != NULL ? os64_strlen(*texts[i]) + 1 : 0;
+        ask = os64_malloc(size);
+        char *at = ask != NULL ? (char *)(ask + 1) : NULL;
+        for (size_t i = 0; ask != NULL && i < sizeof(texts) / sizeof(texts[0]); i++) {
+            if (*texts[i] == NULL)
+                continue;
+            size_t n = os64_strlen(*texts[i]) + 1;
+            os64_memcpy(at, *texts[i], n);
+            *texts[i] = at;
+            at += n;
+        }
+        if (ask != NULL)
+            *ask = read;
+    }
+    p_arena_free(&page->arena);
+    os64_free(page);
+    return ask;
+}
+
+void os64_page_link_ask_free(os64_page_link_ask_t *ask)
+{
+    os64_free(ask);
+}
+
 bool os64_page_base_in(const os64_html_document_t *doc, const char *document_url, char *out,
                        size_t cap)
 {

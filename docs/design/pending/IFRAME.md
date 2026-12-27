@@ -3240,7 +3240,7 @@ percent-encoded, decodes it, and queues it as a task of the document whose
 host it is given (`MODE_ADDRESS`). Two functions there call it, each
 called from one place in `apps/yonder/yonder.c`:
 
-- `yonder_scripts_address`, from `follow_link_asked`: a link or area of
+- `yonder_scripts_address`, from `link_followed`: a link or area of
   the page on screen, followed by a person or by a script's `click()`. It
   runs in the page's document, whatever its `target` names, a frame
   included (rows J10), and its string is dropped.

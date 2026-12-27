@@ -435,6 +435,7 @@ static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_sheet_rules.inc"
 #include "test_dom_script_inside.inc"
 #include "test_dom_gpu.inc"
+#include "test_dom_link_ask.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
 
@@ -1594,6 +1595,7 @@ int main(int argc, char **argv)
     if(dom_part("fragment-mode")){dom_fragment_mode_cases();}
     if(dom_part("budget")){dom_budget_cases();}
     if(dom_part("events")){dom_event_cases();}
+    if(dom_part("link-ask")){dom_link_ask_cases();}
     if(dom_part("implementation")){dom_implementation_cases();}
     if(dom_part("attributes")){dom_attributes_cases();}
     if(dom_part("shadow")){dom_shadow_cases();}

@@ -1922,7 +1922,7 @@ own.
 | Door | Where | `pressed` | Linked |
 |---|---|---|---|
 | `window.open` | `windows_open`, the seam | no | unless `noopener` / `noreferrer` |
-| a link aimed at `_blank` (its `target`, else `<base target>`), the person's press or Enter | `follow_link_asked`, `link_door` | yes | `rel=opener` without `noopener` / `noreferrer`, on a page with scripts |
+| a link aimed at `_blank` (its `target`, else `<base target>`), the person's press or Enter | `link_followed`, its door read by `follow_link` or `follow_link_ask` | yes | `rel=opener` without `noopener` / `noreferrer`, on a page with scripts |
 | the same link, a script's `click()` (`user_activated` false) | the same | no | the same |
 | a GET form aimed at `_blank` (the submitter's `formtarget`, else the form's `target`, else `<base target>`; Enter takes the form's first submitting control's) sent by the person | `form_send_as`, `form_door` | yes | as a link |
 | the same form, a script's `submit()` or `requestSubmit()` | the same | no | as a link |

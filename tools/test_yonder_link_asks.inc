@@ -1,0 +1,146 @@
+/* A LINK ITS PAGE HAS HAD CLICKED, followed as its click read it
+ * (yonder.c follow_link_ask): a link that stays and one that is gone by
+ * the turn go to the same place by the same body. What a click reads is
+ * the DOM host's (test_dom_link_ask.inc); here it is what the window does
+ * with it. The rows are Chrome 159's. */
+#define LINK_ASK_PAGE "<p id=out>-</p><p><a id=a href=/first>a link</a></p><p><a id=b href=/second>another</a></p>" \
+    "<p style='height:3000px'>tall</p><p id=here>here</p><script>var a=document.getElementById('a')," \
+    "b=document.getElementById('b'),here=document.getElementById('here'),log=[];" \
+    "onhashchange=function(){log.push(location.hash);document.getElementById('out').textContent=log.join()}</script>"
+
+/* The trip the window has made, by its address after the fixture's host;
+ * "" for none. */
+static const char *link_ask_went(void) {
+    const yonder_trip_t *t=trip_now();
+    return t!=NULL ? t->url+strlen("http://fixture.test") : "";
+}
+static void link_ask_page(const char *html) {
+    load_open(html);
+    now_ms=(uint64_t)clock_us/1000+1000;
+    fload_settle();
+}
+
+/* An address: where the trip goes, whom it is from, and that it is the
+ * page's own asking. */
+static void link_ask_went_cases(void) {
+    static const struct { const char *name, *script, *to; } rows[]={
+        {"kept","a.click()","/first"},
+        {"removed","a.click();a.remove()","/first"},
+        {"removed in its listener","a.onclick=function(){a.remove()};a.click()","/first"},
+        {"never in the page","var n=document.createElement('a');n.href='/made';n.click()","/made"},
+        {"its address changed after","a.click();a.href='/later'","/first"},
+        {"its address gone after","a.click();a.removeAttribute('href')","/first"},
+        {"the page emptied after","a.click();document.body.textContent=''","/first"},
+        {"moved to another document after",
+         "a.click();document.implementation.createHTMLDocument('').body.appendChild(a)","/first"},
+        {"download put on after, gone","a.click();a.download='x';a.remove()","/first"},
+        {"two, both removed: the last","a.click();b.click();a.remove();b.remove()","/second"},
+        {"and then a location: the last","a.click();a.remove();location.href='/third'","/third"},
+        {"after a location: the last","location.href='/third';a.click();a.remove()","/first"},
+        {"cancelled","a.onclick=function(){a.remove();return false};a.click()",""},
+        {"aimed at a name no window has, removed","a.target='other';a.click();a.remove()","/first"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char name[160];
+        link_ask_page(LINK_ASK_PAGE);
+        check(frames_js(rows[i].script),"link asks: the click");
+        snprintf(name,sizeof(name),"link asks: %s: %s",rows[i].name,rows[i].to[0] ? rows[i].to : "nothing");
+        const yonder_trip_t *t=trip_now();
+        bool right=os64_streq(link_ask_went(),rows[i].to) &&
+            (t==NULL || (t->metadata.site==WAY_SITE_SAME_ORIGIN && !t->metadata.activation &&
+                         os64_streq(t->referrer,g.page.way.url)));
+        if(!right) fprintf(stderr,"%s: went '%s' from '%s'\n",name,link_ask_went(),t!=NULL ? t->referrer : "");
+        check(right,name);
+        load_drop();
+    }
+}
+
+/* A place in this page: the move made at the follow, its element looked
+ * for in the page as it is by then. */
+static void link_ask_place_cases(void) {
+    static const struct { const char *name, *script; bool scrolls; } rows[]={
+        {"the link kept","a.href='#here';a.click()",true},
+        {"the link removed","a.href='#here';a.click();a.remove()",true},
+        {"its element removed after","a.href='#here';a.click();here.remove();a.remove()",false},
+        {"its element named after","here.id='';a.href='#here';a.click();here.id='here'",true},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char name[160];
+        link_ask_page(LINK_ASK_PAGE);
+        check(frames_js(rows[i].script),"link asks: a place's click");
+        (void)view_turns();
+        snprintf(name,sizeof(name),"link asks: a place, %s: the address and hashchange, %s",rows[i].name,
+                 rows[i].scrolls ? "scrolled to" : "scrolled nowhere");
+        size_t n=strlen(g.page.way.url);
+        bool right=n>5 && os64_streq(g.page.way.url+n-5,"#here") && probe_text_is("out","#here") &&
+                   trip_now()==NULL && (g.sy>0)==rows[i].scrolls;
+        if(!right) fprintf(stderr,"%s: at %s, heard '%s', scrolled %d\n",name,g.page.way.url,probe_text_of("out"),g.sy);
+        check(right,name);
+        load_drop();
+    }
+}
+
+/* The page's own code in an address, as the click read it. */
+static void link_ask_script_case(void) {
+    link_ask_page(LINK_ASK_PAGE);
+    check(frames_js("a.href=\"javascript:void(document.getElementById('out').textContent='ran')\";a.click();"
+                    "a.href=\"javascript:void(document.getElementById('out').textContent='later')\";a.remove()"),
+          "link asks: a script address's click");
+    (void)view_turns();
+    check(probe_text_is("out","ran") && trip_now()==NULL,
+          "link asks: a removed link's javascript: address runs, as it was at the click");
+    load_drop();
+}
+
+/* A new window, for a link gone by the turn as for one that stays. */
+static void link_ask_blank_cases(void) {
+    static const struct { const char *name, *script; bool asks; } rows[]={
+        {"kept","a.target='_blank';a.click()",true},
+        {"removed","a.target='_blank';a.click();a.remove()",true},
+        {"its target gone after","a.target='_blank';a.click();a.removeAttribute('target')",true},
+        {"its target put on after","a.click();a.target='_blank'",false},
+        {"by the base's target, removed","var e=document.createElement('base');e.target='_blank';"
+         "document.head.appendChild(e);a.click();e.remove();a.remove()",true},
+    };
+    links_popups_t popups=s_popups;
+    s_popups=LINKS_POPUPS_ASK;
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char name[160];
+        links_counts_t c;
+        link_ask_page(LINK_ASK_PAGE);
+        check(frames_js(rows[i].script),"link asks: a _blank link's click");
+        memset(&c,0,sizeof(c));
+        if(s_links!=NULL) links_counts(s_links,&c);
+        snprintf(name,sizeof(name),"link asks: aimed at _blank, %s: %s",rows[i].name,
+                 rows[i].asks ? "a window is asked about, and the page stays" : "followed here");
+        check(rows[i].asks ? c.asked==1 && g.asker==ASK_WINDOW && trip_now()==NULL
+                           : c.asked==0 && g.asker==ASK_NONE && os64_streq(link_ask_went(),"/first"),name);
+        if(g.asker==ASK_WINDOW) bar_answered(false);
+        load_drop();
+        if(s_links!=NULL) windows_table_free();
+    }
+    s_popups=popups;
+}
+
+/* A click with no memory to read its link follows nothing, and the window
+ * says so. A page that is not the one on screen follows none, and gives
+ * back what its click read (the heap's own check). */
+static void link_ask_refused_cases(void) {
+    link_ask_page(LINK_ASK_PAGE);
+    follow_link_ask(NULL,WAY_ASK_GO,WAY_BY_PAGE);
+    check(trip_now()==NULL && os64_streq(g.status_text,os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY)),
+          "link asks: a click that had no memory to read its link goes nowhere, and the status row says why");
+    load_drop();
+    link_ask_page("<p id=out>-</p><a id=a href=/first>a</a><script>document.getElementById('a').click();"
+                  "document.getElementById('a').remove()</script>");
+    check(trip_now()==NULL,"link asks: a link followed before its page is shown goes nowhere");
+    load_drop();
+}
+
+static void link_ask_yonder_cases(void) {
+    link_ask_went_cases();
+    link_ask_place_cases();
+    link_ask_script_case();
+    link_ask_blank_cases();
+    link_ask_refused_cases();
+}

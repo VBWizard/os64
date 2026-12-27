@@ -1518,6 +1518,10 @@ static void exercise(void)
                 os64_page_request_t request;
                 os64_page_activate(page, what, &request);
                 os64_page_request_free(&request);
+                os64_page_link_ask_t *ask = os64_page_link_ask(doc, kPage, os64_page_link(page, i)->node);
+                os64_page_activate_link_ask(page, ask, &request);
+                os64_page_request_free(&request);
+                os64_page_link_ask_free(ask);
             }
             os64_page_what_t refresh = {OS64_PAGE_ACTIVATE_REFRESH, 0, 0, 0};
             os64_page_request_t request;
