@@ -38,13 +38,13 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 /* The paint scratch's end of a paint, hosted (host_scratch_paint_end,
  * below): a case may have it take time on the fixture's counter. */
 #define yonder_scratch_paint_end host_scratch_paint_end
-/* How many times yonder has asked for the sentence of a control in no form:
- * the status row shows a sentence said twice as it shows it said once. */
+/* How many times yonder has asked for the sentence of a refusal, any of
+ * them: the status row shows one said twice as it shows it said once. */
 #include <page/page.h>
-static unsigned long probe_no_form_said;
+static unsigned long probe_reasons_said;
 static const char *probe_reason_name(os64_page_reason_t reason)
 {
-    probe_no_form_said += reason == OS64_PAGE_REASON_NO_FORM;
+    probe_reasons_said++;
     return os64_page_reason_name(reason);
 }
 #define os64_page_reason_name probe_reason_name
