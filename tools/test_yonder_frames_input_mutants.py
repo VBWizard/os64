@@ -104,7 +104,7 @@ mutants = [
      '    if (yonder_frame_image_fire(f, out))',
      '    if (false && yonder_frame_image_fire(f, out))', PICTURES),
     ('pic-choice-for-no-view', IMAGES,
-     ' && !image_view_known(p))return;', ' && false)return;', PICTURES),
+     ' && !image_view_known(p))return;', ' && !image_view_known(p) && false)return;', PICTURES),
     ('pic-empty-src-is-none', IMAGES,
      'authored=os64_html_attr(s->node,"src")!=NULL', 'authored=*image_attr(s->node,"src")', PICTURES),
     ('pic-src-again-untold', CANVAS_IMAGE,
