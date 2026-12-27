@@ -807,7 +807,11 @@ a link's are, by libpage's own steps with the base as the tree stands
 stays in the page. With the Modern Web switch on and a history host
 installed, an address that moves only the fragment is no ask: the host makes
 it at once (§ The view, computed style and the session's history), and one
-it refuses is asked for instead. A taken ask's nodes come held. `location`
+it refuses is asked for instead. A form's ask comes with its nodes held; a
+link's comes with no node, but with what the link said when its click's
+listeners had run (`os64_dom_navigation_t.link`), so a link taken out,
+changed or moved in the same task is followed as it was clicked, as Chrome
+159 follows it. `location`
 reads the page's address and its parts; `history.length` reads the host's
 count of entries, and 1 with no host or the switch off. `window.status`
 reads back the last string a script set, as HTML keeps it, and

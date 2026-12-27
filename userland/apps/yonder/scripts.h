@@ -1100,7 +1100,8 @@ bool yonder_scripts_head(yonder_scripts_t *scripts, uint32_t token, const os64_d
 bool yonder_scripts_piece(yonder_scripts_t *scripts, uint32_t token, const uint8_t *bytes, size_t length,
                           os64_js_outcome_t *outcome);
 bool yonder_scripts_end(yonder_scripts_t *scripts, uint32_t token, bool ok, os64_js_outcome_t *outcome);
-// The navigation the last task asked for; nodes arrive held.
+// The navigation the last task asked for; what it holds is the taker's to
+// give back (os64_dom_navigation_t).
 bool yonder_scripts_take_navigation(yonder_scripts_t *scripts, os64_dom_navigation_t *ask);
 // The page's blob URL store (BLOB_URLS.md): what its doors take a blob:
 // address's entry from; NULL for none (no scripts host, or no memory).

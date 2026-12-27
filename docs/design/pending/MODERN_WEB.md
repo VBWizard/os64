@@ -1696,7 +1696,7 @@ link yonder refused.
   `.checked` of every field). Past that probe 1.12.4 reads
   `e.attributes[name]`: the acceptance is met for 3.5.1 and moves to Slice
   0d for 1.12.4.
-- **`javascript:` links** (HTML § 7.4.2.3.3): `follow_link_asked`, which a
+- **`javascript:` links** (HTML § 7.4.2.3.3): `link_followed`, which a
   person's click and a script's `click()` both reach, hands such an
   address to the page's script host before libway is asked
   (`yonder_scripts_address`): the address after its scheme percent-decoded,

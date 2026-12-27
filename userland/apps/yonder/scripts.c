@@ -76,6 +76,11 @@ typedef struct {
     // normalized against; freed with the host.
     bool importmap;
     char *base;
+    // HTML is done with it when it is prepared: an import map registers
+    // there, and a `src` that is no address has its `error` queued there.
+    // Its turn here comes later, and is had whatever document its element
+    // belongs to by then (run_item).
+    bool settled;
     // MODE_INSIDE, while libdom runs it: when connected answered RUN, and
     // the item opened before it (Scripts.inside_top), or -1. `written`: a
     // script a written parse stopped at (Scripts.written_inside), which
@@ -3311,8 +3316,10 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
     // The base as the tree stands at preparation: a script before this one
     // may have added or moved it.
     if (src == NULL || src->value[0] == '\0' ||
-        !os64_dom_resolve(s->doc, fallback_base(s), src->value, url, sizeof(url)))
+        !os64_dom_resolve(s->doc, fallback_base(s), src->value, url, sizeof(url))) {
+        it->settled = true;
         return false;
+    }
     os64_strcopy(it->name, sizeof(it->name), url);
     os64_free(it->address);
     it->address = keep(url);
@@ -3502,6 +3509,7 @@ static void module_prepare(yonder_scripts_t *s, const os64_html_node_t *script, 
         char *url = src->value[0] != '\0' ? os64_page_resolve_in_alloc(s->doc, fallback_base(s), src->value) : NULL;
         os64_strcopy(it->name, sizeof(it->name), url != NULL ? url : src->value);
         if (url == NULL) {
+            it->settled = true;
             fail_item(s, it, "the script's address cannot be fetched");
             return;
         }
@@ -3536,7 +3544,7 @@ static Item *import_map_prepare(yonder_scripts_t *s, const os64_html_node_t *scr
     Item *it = item_new(s, script, parser ? MODE_BLOCKING : MODE_INLINE);
     if (it == NULL)
         return NULL;
-    it->importmap = true;
+    it->importmap = it->settled = true;
     it->external = os64_html_attr(script, "src") != NULL;
     // The item is named by its index from here, as a module's is. The
     // runtime and its binding are made now, as a module script makes them:
@@ -3862,14 +3870,14 @@ static bool destructive_end(yonder_scripts_t *s, bool holds)
 }
 
 // One script, as one task, its element's own event in it (script_event).
-// A script a mutation took out of the document before its turn is skipped,
-// and fires nothing; HTML runs a removed external script all the same
-// (DEBTS.md). Its kind is asked again for a like reason, a language can
-// change, and a ready script no longer its kind is skipped as silently. A
-// failed script fires its `error` wherever its element is and whatever its
-// type has become. The item is named by
-// its index: a script that connects another grows the table under this
-// call.
+// What counts at its turn is HTML's "execute the script element": the
+// element still belongs to this document. One taken out of the tree, moved
+// or given another type since it was prepared runs all the same, as the
+// kind it was prepared as, and one whose fetch failed fires its `error`;
+// one that belongs to another document runs nothing and fires nothing, as
+// in Chrome 159, unless HTML was done with it before that (Item.settled).
+// The item is named by its index: a script that connects another grows the
+// table under this call.
 static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
@@ -3880,14 +3888,10 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
     // (skipped, failed) hears NONE.
     bool answers = it->string_wanted;
     os64_js_string_result_t answer = {.cap = SCRIPT_SOURCE_MAX};
-    // A link's script has no element to be connected or typed: it is the
-    // page's own code, and runs while the page does. An element's is
-    // connected when its shadow-including root is the page's document.
-    const os64_html_node_t *root = it->node != NULL ? os64_html_shadow_including_root(it->node) : NULL;
-    os64_dom_script_kind_t kind = it->importmap ? OS64_DOM_SCRIPT_IMPORTMAP
-                                : it->module ? OS64_DOM_SCRIPT_MODULE : OS64_DOM_SCRIPT_CLASSIC;
-    bool runs = it->state == STATE_READY &&
-                (it->mode == MODE_ADDRESS || (root == s->doc->document && os64_dom_script_kind(it->node) == kind));
+    // A link's script has no element: it is the page's own code, and runs
+    // while the page does.
+    bool ours = it->mode == MODE_ADDRESS || it->settled || os64_html_node_document(it->node) == s->doc->document;
+    bool runs = it->state == STATE_READY && ours;
     char name[OS64_JS_SOURCE_NAME_CAP];
     os64_strcopy(name, sizeof(name), it->name);
     s->task_address = it->address;
@@ -3899,7 +3903,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         os64_strcopy(out->source_name, sizeof(out->source_name), name);
         // A failure nobody heard ran nothing, and is not counted as a task;
         // a runtime its handler could not have made is retired already.
-        if ((script_event(s, it, true, out) || sticky(out->status)) && !s->dead)
+        if (ours && (script_event(s, it, true, out) || sticky(out->status)) && !s->dead)
             judged(s, out);
     }
     // HTML's ignore-destructive-writes counter for a script from an
