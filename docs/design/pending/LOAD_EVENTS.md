@@ -97,9 +97,10 @@ with a `src` attribute: the `Item` gains a `bool external`, set by
 `module_prepare`'s `src` branch, and by `import_map_prepare` for a map
 with `src`. An item with no element (a link's script, `MODE_ADDRESS`)
 fires nothing. An item `run_item` passes over without running fires
-nothing, as it runs nothing: one that left the document, and one whose
-kind is no longer the kind it was prepared as (a `type` changed after
-prepare) (§ 3.5).
+nothing, as it runs nothing: one whose element belongs to another document
+by its turn, unless HTML was done with it when it was prepared (an import
+map, a `src` that is no address: `Item.settled`). One taken out of the tree, moved within it or given another
+`type` since it was prepared runs, and fires, as it was prepared (§ 3.5).
 
 **`<script src="">`** already has a path: `src_fetch` refuses an empty
 `src` (`src->value[0] == '\0'`) and both its callers then fail the item
@@ -247,10 +248,11 @@ with no other script is the case it serves (§ 7, proof 3).
 - `modulepreload`: DEBTS' row stays. The ring would make its events a few
   lines, but reporting a script-inserted preload link is the larger half.
 - A script removed from the document before its turn, or whose `type`
-  changed after it was prepared: yonder passes over it and fires nothing
-  (`run_item`'s comment); HTML runs a removed external script. Booked in
-  DEBTS (Classic browser scripting), as Fable ruled (§ 6, question 3): it
-  changes when scripts run, which is its own proof.
+  changed after it was prepared: booked here first, as Fable ruled (§ 6,
+  question 3), since it changes when scripts run. **Paid 2026-12-27**: the
+  element's node document is what counts at its turn, connected or not
+  (`run_item`'s comment, Chrome 159's rows in
+  `tools/test_yonder_script_asks.inc`).
 - A link removed and inserted again: HTML fetches and fires again. Whether
   the table keeps the removed link's Sheet decides what yonder does; not
   reached by any page we have, and not chased here.
