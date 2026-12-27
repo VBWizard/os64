@@ -103,12 +103,13 @@ check('eval refuses a plain string', function () { return eval('6 * 7'); }, 'Eva
 check('eval runs a value a policy made', function () { return eval(values.createScript('6 * 7')); }, 42);
 check('a policy with a name the page does not list is refused',
       function () { trustedTypes.createPolicy('two', {}); return 'made'; }, 'TypeError');
+var ranPlain = false;
 check('a script given a plain string does not run', function () {
     var s = document.createElement('script');
     s.append('window.ranPlain = true;');
     document.body.appendChild(s);
-    return window.ranPlain;
-}, undefined);
+    return ranPlain;
+}, false);
 setTimeout(function () {
     check('the page was told of each refusal, in order', function () { return heard.join(' / '); },
           'require-trusted-types-for Element innerHTML|<u>x</u> / require-trusted-types-for Element onclick|1 / ' +
