@@ -1819,33 +1819,34 @@ static void door_follow_cases(door_settled_fn settled)
     os64_dom_context_navigation_held(NULL);
 
     /* WHAT LEAVES THE DOCUMENT (os64_dom_navigation_leaves), asked of a root,
-     * whose binding keeps its own link, and of a child's context; `in_place`,
+     * whose binding keeps its own link, and of a child's context; IN_PLACE,
      * an ask that leaves only where no window is opened for `_blank`. */
-    static const struct { const char *name, *script; bool leaves, in_place; } leaving[] = {
-        {"nothing asked", "", false},
-        {"a location", "location.href='/next'", true},
-        {"a location in this document", "location.href='#p'", false},
-        {"its own address with a query and a place", "location.href='?q=1#p'", true},
-        {"replace()", "location.replace('/next')", true},
-        {"its own code", "location.href='javascript:void 0'", false},
-        {"a reload", "location.reload()", true},
-        {"a step in the history", "history.back()", false},
-        {"a link", "link.click()", true},
-        {"a link to its own address", "link.href='';link.click()", true},
-        {"a link to a place in it", "link.href='#p';link.click()", false},
-        {"a link to code", "link.href='JavaScript:void 0';link.click()", false},
-        {"a link to a new window", "link.target='_BLANK';link.click()", false, true},
-        {"a place to a new window", "link.target='_blank';link.href='#p';link.click()", false},
-        {"code to a new window", "link.target='_blank';link.href='javascript:void 0';link.click()", false},
-        {"a download", "link.download='x';link.click()", false},
-        {"a link with an address that is none", "link.href='http://[';link.click()", false},
-        {"a form", "send.click()", true},
-        {"a form to a new window", "form.target='_BLANK';send.click()", false, true},
-        {"a POST to a new window, which goes in this one", "form.method='post';form.target='_blank';send.click()", true},
-        {"a form that is code", "form.action='JavaScript:void 0';send.click()", false},
-        {"a dialog's form", "form.method='dialog';send.click()", false},
-        {"a location, then a link to a place", "location.href='/next';link.href='#p';link.click()", false},
-        {"a child asking of it", NULL, true},
+    enum { STAYS, LEAVES, IN_PLACE };
+    static const struct { const char *name, *script; int what; } leaving[] = {
+        {"nothing asked", "", STAYS},
+        {"a location", "location.href='/next'", LEAVES},
+        {"a location in this document", "location.href='#p'", STAYS},
+        {"its own address with a query and a place", "location.href='?q=1#p'", LEAVES},
+        {"replace()", "location.replace('/next')", LEAVES},
+        {"its own code", "location.href='javascript:void 0'", STAYS},
+        {"a reload", "location.reload()", LEAVES},
+        {"a step in the history", "history.back()", STAYS},
+        {"a link", "link.click()", LEAVES},
+        {"a link to its own address", "link.href='';link.click()", LEAVES},
+        {"a link to a place in it", "link.href='#p';link.click()", STAYS},
+        {"a link to code", "link.href='JavaScript:void 0';link.click()", STAYS},
+        {"a link to a new window", "link.target='_BLANK';link.click()", IN_PLACE},
+        {"a place to a new window", "link.target='_blank';link.href='#p';link.click()", STAYS},
+        {"code to a new window", "link.target='_blank';link.href='javascript:void 0';link.click()", STAYS},
+        {"a download", "link.download='x';link.click()", STAYS},
+        {"a link with an address that is none", "link.href='http://[';link.click()", STAYS},
+        {"a form", "send.click()", LEAVES},
+        {"a form to a new window", "form.target='_BLANK';send.click()", IN_PLACE},
+        {"a POST to a new window, which goes in this one", "form.method='post';form.target='_blank';send.click()", LEAVES},
+        {"a form that is code", "form.action='JavaScript:void 0';send.click()", STAYS},
+        {"a dialog's form", "form.method='dialog';send.click()", STAYS},
+        {"a location, then a link to a place", "location.href='/next';link.href='#p';link.click()", STAYS},
+        {"a child asking of it", NULL, LEAVES},
     };
     for (size_t i = 0; i < sizeof(leaving) / sizeof(*leaving); i++) {
         char name[160], script[512];
@@ -1858,9 +1859,10 @@ static void door_follow_cases(door_settled_fn settled)
         } else {
             door_run(child.realm, "parent.location.href='/from-child';", name);
         }
-        snprintf(name, sizeof(name), "frames door leaves: %s: %s", leaving[i].name, leaving[i].leaves ? "it does" : "it does not");
-        door_check(os64_dom_navigation_leaves(page.binding, true) == leaving[i].leaves, name);
-        const bool leaves = leaving[i].leaves || leaving[i].in_place;
+        bool leaves = leaving[i].what == LEAVES;
+        snprintf(name, sizeof(name), "frames door leaves: %s: %s", leaving[i].name, leaves ? "it does" : "it does not");
+        door_check(os64_dom_navigation_leaves(page.binding, true) == leaves, name);
+        leaves = leaving[i].what != STAYS;
         snprintf(name, sizeof(name), "frames door leaves: %s, no window opened: %s", leaving[i].name,
                  leaves ? "it does" : "it does not");
         door_check(os64_dom_navigation_leaves(page.binding, false) == leaves, name);
