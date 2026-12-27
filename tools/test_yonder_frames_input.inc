@@ -186,6 +186,7 @@ static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
 static void fi_form_door(bool modern);
 static void fi_sandbox_forms(bool modern);
+static void fi_sandbox_no_form(bool modern);
 static void fi_reset_no_form(bool modern);
 static void fi_bars(bool modern);
 static void fi_chain(bool modern);
@@ -229,6 +230,7 @@ static void fi_round(bool modern) {
     fi_validate(modern);
     fi_form_door(modern);
     fi_sandbox_forms(modern);
+    fi_sandbox_no_form(modern);
     fi_reset_no_form(modern);
     fi_bars(modern);
     fi_chain(modern);
@@ -2923,6 +2925,40 @@ static void fi_sandbox_forms(bool modern) {
                 if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
                 frames_load_drop();
             }
+}
+
+/* A submit button and a field in no form have no submission for that
+ * sandbox to refuse: the button's click and Enter in the field send nothing
+ * and put no such line on the record, in a frame whose scripts run and in
+ * one whose sandbox refuses them, where the submission's door is asked. */
+static void fi_sandbox_no_form(bool modern) {
+    static const char *const child="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;"
+                                   "border:0}</style><input id=f name=q value=v><input type=submit id=s>";
+    char name[240], what[240], html[1024];
+    for (int scripted=0;scripted<2;scripted++)
+        for (int enter=0;enter<2;enter++) {
+            fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
+            snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-same-origin%s' src=f.html></iframe>",
+                     scripted ? " allow-scripts" : "");
+            probe_modern_off=!modern;
+            frames_load_page(html,"https://fixture.test/page",true);
+            probe_modern_off=false;
+            fi_settle();
+            fi_settle();
+            Page *a=frames_of(&g.page,"a");
+            fi_ui_click(110,60);
+            if (enter) fi_key('\r'); else fi_ui_click(110,85);
+            fi_settle();
+            unsigned long refused=frames_record_times("FAILED sandbox: a form's submission (the sandbox has no allow-forms)");
+            unsigned long sent=frames_record_times(enter ? "form sent by Enter in a frame's field"
+                                                         : "submit control clicked in a frame");
+            snprintf(what,sizeof(what),"%s in no form, in a sandboxed frame %s, without allow-forms: sends nothing, and "
+                     "no refused submission is on the record",enter ? "Enter in a field" : "a submit button",
+                     scripted ? "that runs scripts" : "that runs none");
+            check(a!=NULL && refused==0 && sent==0,fi_name(name,sizeof(name),what));
+            if (refused!=0 || sent!=0) fprintf(stderr,"%s: refused %lu sent %lu\n",name,refused,sent);
+            frames_load_drop();
+        }
 }
 
 /* A reset button in no form resets nothing and fires no reset event, in a
