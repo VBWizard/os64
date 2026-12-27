@@ -58,7 +58,9 @@ static const char *const kChromeNavigate =
     "Connection, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
     "Upgrade-Insecure-Requests, User-Agent, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-User, "
     "Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
-// A page's own requests, no-cors and cors alike (capture-02..06, -08).
+// A page's own requests, no-cors and cors alike (capture-02..06, -08),
+// and a worker's, which carry no hints and keep the rest in these places
+// (WORKERS.md § Fetch).
 static const char *const kChromeRequest =
     "Connection, Content-Length, sec-ch-ua-platform, User-Agent, sec-ch-ua, sec-ch-ua-mobile, Accept, "
     "Origin, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";

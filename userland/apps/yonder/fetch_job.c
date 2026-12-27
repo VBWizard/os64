@@ -1188,6 +1188,7 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
         return network_error(got, "out of memory");
     way_request_start(r, current);
     way_metadata_request(&h.metadata, &r->origin, destination, r->mode);
+    h.metadata.from_worker = job->worker != 0;
     h.page_given = page_sets(r);
     int64_t verdict = 0;
     Cached *cached = NULL;          // the cache's, for the first hop (cache_open)

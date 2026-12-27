@@ -296,14 +296,15 @@ bool way_referrer_for(const way_request_t *r, const char *referrer, const char *
 // Metadata (the W3C's Fetch Metadata Request Headers: Sec-Fetch-Site,
 // -Mode, -Dest and -User) and, on a navigation, Upgrade-Insecure-Requests.
 // Those are computed here from facts the request holds. Other lines
-// describe the BROWSER, the same on every request it makes: the client
+// describe the BROWSER, whatever the request is for: the client
 // hints and the Accept-Language a face's agent preset carries
 // (way_identity_t), and the Priority it gives each kind of request, which
 // is the browser's habit about the request. One call writes all of them,
 // per hop, because most depend on where the hop goes: Fetch Metadata goes
 // only to a potentially trustworthy URL, and so do the client hints, which
-// are a secure-context feature; Upgrade-Insecure-Requests,
-// Accept-Language and Priority go everywhere.
+// are a secure-context feature and are left off a preflight and a
+// worker's requests besides (way_identity_t.hints);
+// Upgrade-Insecure-Requests, Accept-Language and Priority go everywhere.
 
 // Sec-Fetch-Dest: what the response will be used as.
 typedef enum {
@@ -371,6 +372,11 @@ typedef struct {
     way_mode_t mode;        // unread for a navigation (way_dest_navigates), whose mode is navigate
     bool activation;        // a person started it: Sec-Fetch-User, on a navigation
     bool preflight;         // a CORS preflight: no client hints go with it
+    // A worker's script made it (its fetch, its XMLHttpRequest, its
+    // importScripts): no client hints go with it. It is who asks and not
+    // the destination, which a page's own fetch and a worker's share; its
+    // maker sets it after way_metadata_request.
+    bool from_worker;
     bool reload;            // the browser's Reload: the preset's reload line goes
 } way_metadata_t;
 
@@ -385,7 +391,8 @@ void way_metadata_navigation(way_metadata_t *m, way_initiator_t by, const way_or
 // Sec-Fetch-User.
 void way_metadata_frame(way_metadata_t *m, const way_origin_t *initiator);
 // A page's own request: a picture, a sheet, a script, a font, or a script's
-// fetch, made from a page of origin `page`.
+// fetch, made from a page of origin `page`; or, once its maker has set
+// `from_worker`, a worker's, from the worker's origin.
 void way_metadata_request(way_metadata_t *m, const way_origin_t *page, way_dest_t dest,
                           way_mode_t mode);
 // The preflight for the request `m` describes, as it stands: mode cors,
@@ -413,15 +420,16 @@ typedef enum {
 // Which kind `m` is.
 way_order_t way_order_of(const way_metadata_t *m);
 
-// What a face's agent preset says on every request beside its User-Agent,
-// verbatim as that browser sends it. Any may be NULL; a typed agent has
-// none of it.
+// What a face's agent preset says beside its User-Agent, verbatim as that
+// browser sends it, each line on the requests its member names. Any may be
+// NULL; a typed agent has none of it.
 struct os64_fetch_h2;
 
 typedef struct {
     // The client hints, as whole "Name: value\r\n" lines in the browser's
     // order, sent only to a potentially trustworthy URL and never with a
-    // preflight or a worker's script, as Chrome sends them.
+    // preflight, a worker's script or a request a worker makes, as Chrome
+    // sends them (WORKERS.md § Fetch).
     const char *hints;
     const char *language;   // Accept-Language's value, on every request
     // Priority's value (RFC 9218) for a request of each destination, NULL

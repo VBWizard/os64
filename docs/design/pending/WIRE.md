@@ -107,7 +107,8 @@ capture or a standard disagreed with § 1 above, the build follows them:
 - **A preflight carries no client hints**
   (capture-07-chrome-win-options-fetch-cross-preflight); it does carry
   `Accept-Language`, and its Fetch Metadata is cors/empty with the
-  request's site.
+  request's site. A worker's script and the requests a worker makes carry
+  no client hints either (WORKERS.md § Fetch).
 - **`Sec-Fetch-User` stays on every hop of a person's navigation.** HTML's
   "create navigation params by fetching" sets the request's
   user-activation once, from the source's transient activation, and its
