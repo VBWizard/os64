@@ -3,9 +3,10 @@
 # [excluded] are written by hand; tools/test_yonder_wpt_host.sh secure-contexts --update
 # rewrites [passing].
 [required]
-# P1-W's isSecureContext passes none of it: every page judges it in a
-# worker, a frame or a popup, which this browser does not have, and fails
-# whole before its own window's test.
+# Nothing is required: every page judges isSecureContext in a worker, a
+# frame or a popup, and most stop before they answer, at a frame or a popup
+# the runner does not load, a shared worker, or a dedicated worker's script
+# on another host. WORKERS.md § Secure contexts has the proof that is ours.
 [excluded]
 [passing]
 basic-dedicated-worker.https.html	HTTP worker

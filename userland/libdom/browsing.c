@@ -240,9 +240,14 @@ static const char *page_address(const os64_dom_t *dom)
  * judges it: libway counts both schemes trustworthy, but a data: document's
  * origin is opaque, and so is a sandboxed blob: one's, so neither is secure
  * (Chrome 159's), while a blob: document of an https page's origin is.
- * Whether the ancestors are secure too is not asked (DEBTS.md). */
+ * Whether the ancestors are secure too is not asked (DEBTS.md).
+ * A WORKER'S ANSWER IS ITS OWNER'S, taken when it was made and kept: HTML
+ * makes a worker's global a secure context when its owners are, and its own
+ * address is never asked, since a blob: or data: script's cannot say who
+ * made it. */
 bool d_secure_context(const os64_dom_t *context)
 {
+    if (d_is_worker(context)) return context->worker_secure;
     const char *url = page_address(context);
     char scheme[OS64_URL_SCHEME_MAX];
     bool known = os64_url_scheme_of(url, scheme, sizeof(scheme));
@@ -254,6 +259,8 @@ bool d_secure_context(const os64_dom_t *context)
                way_origin_trustworthy(context->binding_origin);
     return way_url_trustworthy(url);
 }
+
+bool os64_dom_secure_context(const os64_dom_t *dom) { return d_secure_context(dom); }
 
 static JSValue context_answer(os64_dom_t *context, JSContext *ctx, int question)
 {

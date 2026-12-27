@@ -1902,7 +1902,10 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
     os64_dom_t *dom = allocate_binding(runtime, realm, ctx, document, state, selected, cluster, outcome);
     if (!dom) return NULL;
     dom->kind = worker != NULL ? D_KIND_WORKER : D_KIND_WINDOW;
-    if (worker != NULL) dom->worker_link = worker->link;
+    if (worker != NULL) {
+        dom->worker_link = worker->link;
+        dom->worker_secure = worker->secure;
+    }
     if (worker != NULL && worker->name_length != 0) {
         dom->worker_name = d_alloc(dom, worker->name_length);
         if (dom->worker_name == NULL) {

@@ -2123,8 +2123,10 @@ with in the engine's books, so it could not be filled whole), so nothing
 here runs page code.
 
 **`crypto.subtle`** (`subtle.c`, over the pure `subtle_core.c`;
-WEB_CRYPTO.md): `SubtleCrypto` and `CryptoKey`, [SecureContext], so a page
-that is not a secure context has neither interface nor `crypto.subtle`.
+WEB_CRYPTO.md): `SubtleCrypto` and `CryptoKey`, [SecureContext], so a
+window or a worker that is not a secure context has neither interface nor
+`crypto.subtle`; a worker is one when its owner is (WORKERS.md § Secure
+contexts).
 All twelve methods are here; what they can do is `subtle_core.c`'s
 registry, and an algorithm it does not hold is NotSupportedError, a
 browser's answer for one it does not know. The registry holds `digest`'s

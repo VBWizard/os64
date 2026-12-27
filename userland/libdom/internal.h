@@ -920,11 +920,13 @@ struct os64_dom {
     /* A worker's binding (worker.c): its name, `worker_name_length` bytes
      * of the binding's memory (NULL for ""); its WorkerLocation;
      * WorkerGlobalScope.prototype (NULL until the modern rows make it);
-     * and whether its script called close(). */
+     * whether its script called close(); and whether it is a secure
+     * context, its owner's answer, fixed at creation (d_secure_context). */
     char *worker_name;
     size_t worker_name_length;
     DValue *worker_location, *worker_scope;
     bool worker_closing;
+    bool worker_secure;
     /* The workers' provider (dom/workers.h), copied; in a worker, its own
      * link to its owner. The Worker objects whose workers live, each held
      * until its end is taken (worker.c). */

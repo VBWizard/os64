@@ -40745,7 +40745,8 @@ static void workers_missing(void *opaque, os64_dom_t *owner, const char *kind, c
 
 // The provider's start (dom/workers.h): the record, with what the worker
 // is born under — the window's agent, the page's memory and task budget,
-// the console its lines go to, the page's blob store.
+// the console its lines go to, the page's blob store, and whether the
+// owner is a secure context.
 static os64_dom_link_t workers_start(void *opaque, os64_dom_t *source, const char *url, const char *name,
                                      size_t name_length, os64_dom_credentials_t credentials)
 {
@@ -40756,7 +40757,8 @@ static os64_dom_link_t workers_start(void *opaque, os64_dom_t *source, const cha
     const yonder_worker_spec_t spec = {
         .owner = source, .url = url, .name = name, .name_length = name_length, .credentials = credentials,
         .agent = script_user_agent(NULL), .memory = s_memory, .execution_ms = yonder_scripts_execution_ms(host),
-        .console = yonder_scripts_console_handle(), .blobs = yonder_scripts_blobs(host)};
+        .console = yonder_scripts_console_handle(), .blobs = yonder_scripts_blobs(host),
+        .secure = os64_dom_secure_context(source)};
     return yonder_workers_start(s_workers, &spec);
 }
 

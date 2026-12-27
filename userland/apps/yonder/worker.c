@@ -115,6 +115,7 @@ struct Record {
     uint64_t memory, execution_ms;
     int32_t console;
     os64_dom_blob_store_t *blobs;
+    bool secure;                // the owner's answer at `new Worker`
     // The origin the worker's binding names and takes blob URLs as
     // (os64_dom_blob_origin), written by the serving thread when the
     // binding is made, before it posts any request, and read by the window
@@ -629,6 +630,7 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
     r->memory = spec->memory;
     r->execution_ms = spec->execution_ms;
     r->console = spec->console;
+    r->secure = spec->secure;
     r->blobs = spec->blobs != NULL ? os64_dom_blob_store_hold(spec->blobs) : NULL;
     os64_snprintf(r->key, sizeof(r->key), "worker %s", r->url);
     r->owner = spec->owner;
@@ -1449,9 +1451,10 @@ static os64_js_runtime_t *serving_runtime(Record *r, const char **why)
     return runtime;
 }
 
-// The worker's binding: its script's final address, the agent it was
-// born under, the clock, the page's blob store, and its providers (the
-// link, the network and importScripts), whose opaque is `s`.
+// The worker's binding: its script's final address, its owner's secure
+// context, the agent it was born under, the clock, the page's blob store,
+// and its providers (the link, the network and importScripts), whose
+// opaque is `s`.
 static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
 {
     Record *r = s->r;
@@ -1467,7 +1470,7 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
     options.failed = serving_failed;
     options.host_opaque = s;
     options.blobs = r->blobs;
-    os64_dom_worker_settings_t settings = {&options, r->name, r->name_length, r->token};
+    os64_dom_worker_settings_t settings = {&options, r->name, r->name_length, r->token, r->secure};
     os64_js_outcome_t out;
     os64_dom_t *dom = os64_dom_create_worker(runtime, &settings, &out);
     if (dom == NULL)

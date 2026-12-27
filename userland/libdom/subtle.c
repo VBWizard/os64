@@ -3,10 +3,11 @@
 #include "subtle_core.h"
 
 /* `crypto.subtle` (Web Cryptography's SubtleCrypto and CryptoKey;
- * WEB_CRYPTO.md). [SecureContext]: crypto.c installs it only on a secure
- * page. Every one of the twelve methods is here whole; what an algorithm
- * can do is subtle_core.c's registry, and an algorithm it does not hold is
- * NotSupportedError, which is a browser's answer for one it does not know.
+ * WEB_CRYPTO.md). [SecureContext]: crypto.c installs it only in a secure
+ * context, a window's or a worker's. Every one of the twelve methods is
+ * here whole; what an algorithm can do is subtle_core.c's registry, and an
+ * algorithm it does not hold is NotSupportedError, which is a browser's
+ * answer for one it does not know.
  *
  * EVERY METHOD REJECTS; NONE THROWS. WebIDL makes an exception raised
  * while converting a promise-returning operation's arguments a rejected

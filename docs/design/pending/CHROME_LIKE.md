@@ -136,7 +136,8 @@ on an http page (read in headless Chrome) has `window.chrome`, the
 plugins, `doNotTrack`, the `NavigatorUAData` interface and V8's printing,
 and lacks `deviceMemory`, `userAgentData` and `screen.isExtended`, which
 their specifications mark `[SecureContext]`. libdom places the same, by
-`d_secure_context`'s answer for the page.
+`d_secure_context`'s answer for the page, or for the worker, which is its
+owner's (WORKERS.md § Secure contexts).
 
 A member of Chrome's that a page kept hold of follows the same state.
 `window.chrome`'s functions, the Navigator getters, `screen.isExtended`'s
