@@ -3155,7 +3155,8 @@ candidate for no width and then another (`image_view_known`).
 | `srcset`, `picture` | by the window's view | by the frame's view | by the frame's view | "srcset in a frame is chosen for the frame's view" |
 | moved while loading, and back | told where it is | told where it is | told where it is | "the page's img goes to the frame" |
 | `drawImage` | drawn | drawn; a no-cors picture taints an opaque origin's canvas | drawn | "a frame's Image is drawn on the frame's canvas" |
-| its frame removed, navigated or written over | | nothing told; `complete` true, `naturalWidth` 0 | the same | "an img of a frame that went" |
+| a file's, asked by a document not of a file's origin | an error, asked of nobody | the same, a sandboxed file's among them | the same | "a file's picture is refused a network page" |
+| its frame removed or navigated | | nothing told; `complete` true, `naturalWidth` 0 | the same | "an img of a frame that went" |
 | in a document no window shows | nothing asked, nothing told, `complete` true; loads once moved into a window's | the same | | "an img in a document a script made"; the DOM host's frames door |
 | a CSS background or mask arriving | its page laid out and painted | the frame laid out and its box painted | | frames paint: the frame's masks and pictures behind |
 | `<input type=image>`, `<link rel=preload as=image>`, SVG `<image>` | not told (DEBTS.md) | not told | | |
@@ -3168,7 +3169,12 @@ nobody reached, the window's `load` not waiting, `loading=lazy`);
 `currentSrc` names a new source in the task that set it, where theirs is
 empty until a microtask, and a broken picture's `decode()` is refused after
 its `error`, not before. A decode out when its frame is removed is never
-settled (DEBTS.md).
+settled, and an img of a frame's that outlives a `document.open()` there is
+loaded and told again (DEBTS.md).
+
+A layout measured for a script that reads geometry is made from a copy of
+the Page. The copy shares the Page's image sources and its picture table,
+so it asks for nothing (`image_sources_served`).
 
 THE RECORD: a page's record counts each frame's pictures and names the
 ones that could not be read (YONDER_DIAGNOSTICS.md § A frame's pictures).

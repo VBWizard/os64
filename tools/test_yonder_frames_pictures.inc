@@ -180,6 +180,39 @@ static void frames_pictures_cases(void) {
           "frames pictures: srcset in a frame is chosen for the frame's view");
     if (!fpic_says(a,"set:load:")) fprintf(stderr,"frames pictures: srcset said %s\n",frames_text_in(a,"x"));
     check(fpic_says(a,"set:load:"),"frames pictures: and is told once");
+    diag_observe(&g.page,"test");
+    check(frames_record_count("0 not asked for, in frame 1")==1 && frames_record_count("FAILED")==0,
+          "frames pictures: waiting for the view is no refusal on the record");
+    fpic_drop();
+
+    /* A frame's document still being parsed or written is measured from a
+     * copy of its Page, which asks for no picture. */
+    static const char *const reads[]={
+        "<iframe id=a srcdoc=\"" FPIC_TOLD "<script>var i=new Image();told('read',i);i.src='" FPIC(20,10) "';"
+        "say('c'+i.complete+(document.body.offsetWidth>0));i.src='" FPIC(30,10) "';"
+        "say(i.naturalWidth+''+(document.body.offsetWidth>0))</script><p>after\"></iframe>",
+        FPIC_TOLD "<iframe id=a></iframe><script>var w=document.getElementById('a').contentWindow;"
+        "w.document.open();w.document.write(\"<p>written<img src='" FPIC(40,10) "'>\");var i=told('read',new w.Image());"
+        "i.src='" FPIC(20,10) "';say('c'+i.complete+(w.document.body.offsetWidth>0));i.src='" FPIC(30,10) "';"
+        "say(i.naturalWidth+''+(w.document.body.offsetWidth>0))</script>"};
+    for (int r=0;r<2;r++) {
+        fpic_page(reads[r]);
+        fpic_settle();
+        const Page *told=r==0 ? frames_of(&g.page,"a") : &g.page;
+        if (told==NULL || !fpic_says(told,"read:load:true:30x10"))
+            fprintf(stderr,"frames pictures: measured said %s\n",told ? frames_text_in(told,"x") : "-");
+        check(told!=NULL && fpic_says(told,"cfalsetrue") && fpic_says(told,"0true") && fpic_says(told,"read:load:true:30x10"),
+              "frames pictures: a geometry read while the frame's document arrives leaves its pictures as they were");
+        fpic_drop();
+    }
+
+    /* A file is for a file's document: the page's scripts hear an error, and
+     * it is asked for by nobody. */
+    fpic_page("<p id=out>-</p>" FPIC_TOLD "<img src=file:///svg-image.svg>"
+              "<script>var i=new Image();told('file',i);i.src='file:///svg-image.svg'</script>");
+    fpic_settle();
+    check(fpic_says(&g.page,"file:error:true:0") && g.page.npics==0,
+          "frames pictures: a file's picture is refused a network page, and it hears an error");
     fpic_drop();
 
     /* A frame's img drawn to a canvas of its own, by its load. */
@@ -251,6 +284,10 @@ static void frames_pictures_cases(void) {
     check(frames_js("document.body.appendChild(i)"),"frames pictures: put in the page");
     fpic_settle();
     check(probe_text_is("out","load"),"frames pictures: it loads there");
+    int32_t asked=g.page.npics;
+    check(frames_js("d.body.appendChild(i);i.src='" FPIC(70,10) "'"),"frames pictures: and moved back it is given another");
+    fpic_settle();
+    check(probe_text_is("out","load") && g.page.npics==asked,"frames pictures: which nobody asks for");
     fpic_drop();
 
     /* A frame that goes, or is given another document, with its picture

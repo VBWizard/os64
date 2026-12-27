@@ -25,10 +25,23 @@ static uint64_t s_image_generations;
 
 // Whether scripts of `p`'s document are answered about its images and its
 // sources are asked for: the page on screen, and a frame until it goes or
-// its page departs.
+// its page departs. Never the copy of a Page a measured layout is made
+// from (measured_layout): it shares the Page's sources and its picture
+// table, and what it asked for would be written in those and lost with it.
 static bool image_sources_served(Page *p)
 {
-    return p==&g.page || (p->parent && !p->frame_going && !page_root(p)->frames_departed);
+    return p==&g.page || (p->parent && !p->measuring && !p->frame_going && !page_root(p)->frames_departed);
+}
+
+// Whether `url` is a file `p`'s document may not show: a file's picture is
+// for a document of a file's origin alone, which a network page's is not,
+// nor a sandboxed file's.
+static bool image_file_refused(Page *p,const char *url)
+{
+    if(os64_strlen(url)<7 || os64_memcmp(url,"file://",7))return false;
+    way_origin_t asking;
+    page_origin(p,&asking);
+    return !asking.file;
 }
 
 // What an image's address in `p`'s document resolves against before a
@@ -288,9 +301,12 @@ static void image_source_read(Page *p, ImageSource *s)
     os64_free(s->url);s->url=url;
     if(url)p->image_source_bytes+=os64_strlen(url)+1;
     s->density=chosen.density;s->mode=mode;s->generation=++s_image_generations;p->image_answers++;
-    s->display=-1;s->empty=empty;s->broken=status==OS64_PAGE_SOURCE_EMPTY && authored;
+    // One the document may not show is settled here, an error, and keeps its
+    // address: `currentSrc` names it.
+    s->display=-1;s->empty=empty;
+    s->broken=(status==OS64_PAGE_SOURCE_EMPTY && authored) || (url && image_file_refused(p,url));
     s->refused=status==OS64_PAGE_SOURCE_LIMIT;
-    if(!url) {s->current_display=-1;s->current_generation=s->generation;}
+    if(!url || s->broken) {s->current_display=-1;s->current_generation=s->generation;}
     if(s->refused)yonder_diag_failed_seen(frames_diag(p),"image source","source selection exceeded its limits or has no memory");
 }
 
@@ -367,11 +383,12 @@ static void image_sources_flush(Page *p)
     const os64_html_document_t *doc=page_doc(p);
     bool moved=false;
     for(ImageSource *s=p->image_sources;s;s=s->next) {
-        // An img adopted into another document asks through that one's page;
-        // its entry here waits for its return, or for the page's end.
-        if(!os64_html_owns_node(doc,s->node))continue;
+        // An img moved to another document asks through that one's page, or
+        // of nobody in one no window shows; its entry here waits for its
+        // return, when it is read again, or for the page's end.
+        if(os64_html_node_document(s->node)!=doc->document){s->dirty=true;continue;}
         image_source_read(p,s);
-        if(!s->url)continue;
+        if(!s->url || s->broken)continue;
         if(s->wants_display && s->display<0) {
             s->display=picture_for_mode(p,s->url,s->mode==1?0:s->mode+2);
             if(s->display>=0 && !picture_sized(p,s->node))p->pics[s->display].moves=true;

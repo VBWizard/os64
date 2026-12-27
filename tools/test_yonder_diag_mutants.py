@@ -201,7 +201,7 @@ mutants = [
      '    p->in_flight = 0;\n    pictures_feed(p);\n    if (any)',
      '    p->in_flight = 0;\n    if (any)', WINDOW),
     ('a-picture-refused-before-the-table-is-unnamed', YONDER,
-     '        if (k < 0)\n            fresh |= picture_unasked(p, img->src.url, written_attr(img->node, "src"), img->src.refused);',
+     '        if (k < 0 && !unread)\n            fresh |= picture_unasked(p, img->src.url, written_attr(img->node, "src"), img->src.refused);',
      '        (void)0;', WINDOW),
     ('an-unfetched-scheme-is-not-counted', YONDER,
      '        yonder_diag_missing(diag, "picture-scheme", scheme, 1);',

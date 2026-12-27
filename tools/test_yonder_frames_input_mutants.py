@@ -74,10 +74,20 @@ mutants = [
     # A frame's pictures: answered for the page's documents alone, told in
     # no turn, a first choice for no view, an empty src taken for none, a
     # src set again not told, an img moved there and back not told, a
-    # document no window shows loading, and the record's lines.
+    # document no window shows loading, a measured copy asking, a file
+    # shown to a network page, and the record's lines.
     ('pic-page-alone', IMAGES,
-     '    return p==&g.page || (p->parent && !p->frame_going && !page_root(p)->frames_departed);',
+     '    return p==&g.page || (p->parent && !p->measuring && !p->frame_going && !page_root(p)->frames_departed);',
      '    return p==&g.page;', PICTURES),
+    ('pic-measured-copy-asks', IMAGES,
+     '(p->parent && !p->measuring && !p->frame_going', '(p->parent && !p->frame_going', PICTURES),
+    ('pic-any-file-shown', IMAGES,
+     '    return !asking.file;', '    return false;', PICTURES),
+    ('pic-moved-away-still-asked', IMAGES,
+     '        if(os64_html_node_document(s->node)!=doc->document){s->dirty=true;continue;}',
+     '        if(!os64_html_owns_node(doc,s->node))continue;', PICTURES),
+    ('pic-waiting-is-refused', YONDER,
+     '                unread=source->generation==0;\n', '', PICTURES),
     ('pic-turn-never-due', SCRIPTS,
      '        yonder_scripts_images_pending(f->own) || yonder_scripts_media_pending(f->own))',
      '        yonder_scripts_media_pending(f->own))', PICTURES),

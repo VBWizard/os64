@@ -20,6 +20,13 @@ grey tile still saying <b>waiting</b> in red, or a red <b>FAIL</b>, is
 what to report.</p>
 <div class="frames">
 <div><h2>A frame of this page's own</h2><iframe src="frames-pictures-child.html"></iframe></div>
-<div><h2>A sandboxed frame</h2><iframe sandbox="allow-scripts" src="frames-pictures-child.html"></iframe></div>
+<div><h2>A sandboxed frame</h2><iframe id="boxed"></iframe></div>
 </div>
 </main>
+<script>
+// A browser shows a sandboxed frame no files, so a page opened as a file
+// gives its sandboxed frame an origin and one that is served does not.
+var boxed = document.getElementById('boxed');
+boxed.setAttribute('sandbox', location.protocol === 'file:' ? 'allow-scripts allow-same-origin' : 'allow-scripts');
+boxed.src = 'frames-pictures-child.html';
+</script>

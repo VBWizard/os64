@@ -16565,17 +16565,21 @@ static void pictures_start(Page *p)
     for (int32_t i = 0; i < n; i++) {
         const os64_page_image_t *img = os64_page_image(model, i);
         int32_t k;
+        // An img whose source waits for the frame's view (image_view_known)
+        // has not been refused: the flush asks for it.
+        bool unread = false;
         if(p->modern && image_sources_served(p)) {
             ImageSource *source=image_source(p,img->node);
             if(source) {
                 source->wants_display=true;
-                if(source->url && source->display<0)source->display=picture_for_mode(p,source->url,
-                    source->mode==1?0:source->mode+2);
+                if(source->url && !source->broken && source->display<0)
+                    source->display=picture_for_mode(p,source->url,source->mode==1?0:source->mode+2);
                 k=source->current_display>=0?source->current_display:source->display;
+                unread=source->generation==0;
             } else k=-1;
         } else k = picture_for(p, img->src.url);
         p->pic_of[i] = k;
-        if (k < 0)
+        if (k < 0 && !unread)
             fresh |= picture_unasked(p, img->src.url, written_attr(img->node, "src"), img->src.refused);
         bool sized = k >= 0 && picture_sized(p, img->node);
         if (k >= 0 && !sized)
@@ -16660,9 +16664,9 @@ static bool unasked_first(Page *p, const char *key)
 // is MISSING picture-scheme, counted by its scheme; an address that was refused
 // (`url` NULL) is FAILED picture, `written` as the page wrote it (named
 // short when it is a long data: address), with the refusal when there is
-// one; one past what a page may name, or with no
-// memory to hold it, is FAILED picture by its address (picture_name). True
-// when it was new, and the record changed.
+// one; a file the document may not show (image_file_refused), one past what
+// a page may name, or with no memory to hold it, is FAILED picture by its
+// address (picture_name). True when it was new, and the record changed.
 static bool picture_unasked(Page *p, const char *url, const char *written,
                             os64_page_reason_t refused)
 {
@@ -16690,8 +16694,10 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
             os64_snprintf(line, sizeof(line), "%.256s: the address was refused%s", named_as, frame);
         yonder_diag_failed(diag, "picture", line);
     } else {
-        os64_snprintf(line, sizeof(line), "%s: past the pictures a page may name, or no memory%s",
-                      picture_name(url, name, sizeof(name)), frame);
+        os64_snprintf(line, sizeof(line), "%s: %s%s", picture_name(url, name, sizeof(name)),
+                      p->modern && image_file_refused(p, url) ? "a file, which this document may not show"
+                                                              : "past the pictures a page may name, or no memory",
+                      frame);
         yonder_diag_failed(diag, "picture", line);
     }
     if (page_root(p) == &g.page)
@@ -29416,8 +29422,9 @@ static bool frame_owed_due(const Page *c, uint64_t now)
 // Whether a frame has a task due now: the born blanks' loads its document
 // is owed (yonder_scripts_births_due), its stopped parse's script
 // (frame_stop_due), a ready script, a picture's or a sheet's event, a media
-// task, its timer or its oldest message (yonder_frame_task_next: while its
-// pictures' answers stand still, a compare for each), what its
+// task, its timer or its oldest message (yonder_frame_task_next, which has
+// the pictures it needs asked for first: a walk of the frame's image
+// sources, image_sources_flush), what its
 // turn owes (frame_owed_due), its view step (frame_view_due), or a message
 // another window or one of its workers sent it.
 static bool frame_task_due(const Page *c, uint64_t now)
@@ -35595,14 +35602,6 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     if(source->refused)return OS64_DOM_IMAGE_REFUSED;
     if(source->broken)return OS64_DOM_IMAGE_BROKEN;
     if(source->empty)return OS64_DOM_IMAGE_PENDING;
-    bool local=source->url && os64_strlen(source->url)>=7 && !os64_memcmp(source->url,"file://",7);
-    if(local) {
-        // A file's picture is a file's document's: the origin says so for a
-        // frame whose address does not (a srcdoc, an about:blank).
-        way_origin_t asking;
-        page_origin(p,&asking);
-        if(!asking.file)return OS64_DOM_IMAGE_BROKEN;
-    }
     source->wants_display=true;
     if(index<0){out->pending=true;return OS64_DOM_IMAGE_PENDING;}
     Picture *pic=&p->pics[index];
