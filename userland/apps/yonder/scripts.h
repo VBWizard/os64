@@ -4,6 +4,7 @@
 #include <dom/media.h>
 #include <dom/fullscreen.h>
 #include <dom/pointer.h>
+#include <os64/js_engine.h>
 
 // A page's SCRIPT HOST (DOM_D7.md § The script host of a page): its runtime
 // and binding, made at the page's first need of script (with `frames` on,
@@ -406,6 +407,16 @@ typedef struct {
     // (os64_dom_window_focus), so it lights no :focus and sends no focus
     // events until the word comes. NULL: born holding it.
     bool (*window_word)(void *opaque);
+    // A frame's javascript: address (yonder_scripts_address_string) ran,
+    // or was skipped in its turn: `host` is the document's host that ran
+    // it, `token` the one its queueing gave, `result` what the run left
+    // (os64_js_string_result_t; NONE for a run that threw, failed, or never
+    // began). Called with `opaque` once the task is over, script off the
+    // stack; it may only store: a GIVEN text it keeps is taken by setting
+    // `result->text` to NULL, and whatever is left there is freed after.
+    // NULL hears nothing.
+    void (*address_string)(void *opaque, const yonder_scripts_t *host, uint32_t token,
+                           os64_js_string_result_t *result);
 } yonder_scripts_options_t;
 
 // Where every realm's console writes (os64_js_install_output's handle),
@@ -474,14 +485,16 @@ typedef struct {
     const char *referrer;   // document.referrer, copied, as the host judged it; NULL for none
     // HTML's fallback base URL when the document takes its creator's (an
     // about:blank document of its parent's origin, or the base a script
-    // that asked for an about:blank had at its ask), copied: what its
+    // that asked for an about:blank had at its ask), or the replaced
+    // document's when a javascript: address made it, copied: what its
     // scripts and its binding resolve relative references against before
     // its own `<base href>`, as the host read it now. NULL: its address.
     const char *base;
     // Its cookies are of the address its holder's are of, though it is
     // bound with an origin of its own rather than inheriting its holder's:
     // an about:blank a script asked for, of the asker's origin, which may
-    // be the holder's (the holder's own ask) or another. The host's cookie
+    // be the holder's (the holder's own ask) or another, or the document a
+    // javascript: address made of a srcdoc one. The host's cookie
     // door gives such a document none while its origin is not that
     // address's.
     bool cookies_of_holder;
@@ -839,6 +852,25 @@ void yonder_scripts_preload(yonder_scripts_t *scripts);
 // with nothing queued when the document's sandbox refuses scripts
 // (WAY_SANDBOX_SCRIPTS), which a FAILED "sandbox" line says.
 bool yonder_scripts_address(yonder_scripts_t *scripts, const char *url, const char *fragment);
+// A FRAME navigated to a `javascript:` address (HTML's "navigate to a
+// javascript: URL"): `url` whole, its fragment in it, decoded and queued
+// as a link's code is, in this host's document, its completion value
+// handed to options.address_string once it has run. QUEUED with
+// `*token` (from 1); REFUSED, nothing queued, when the document's sandbox
+// refuses scripts (a FAILED "sandbox" line says so); FAILED, nothing
+// queued, when the host is retired, the code is longer than a script may
+// be, the page has run out of scripts, or memory ran out.
+typedef enum { YONDER_ADDRESS_QUEUED, YONDER_ADDRESS_REFUSED, YONDER_ADDRESS_FAILED } yonder_address_queue_t;
+yonder_address_queue_t yonder_scripts_address_string(yonder_scripts_t *scripts, const char *url, uint32_t *token);
+// Whether the address queued as `token` waits to run: false once it has
+// run, been cancelled, or gone with a retired host.
+bool yonder_scripts_address_waiting(const yonder_scripts_t *scripts, uint32_t token);
+// Whether the address queued as `token` is the task running now: asked by
+// what its own code calls.
+bool yonder_scripts_address_running(const yonder_scripts_t *scripts, uint32_t token);
+// The address queued as `token` never runs, if it waits: a navigation of
+// its frame began first. It hears nothing (options.address_string).
+void yonder_scripts_address_cancel(yonder_scripts_t *scripts, uint32_t token);
 // A fetch came back: `source` is UTF-8 and borrowed, NULL when it failed;
 // `final_url` the response's address after its redirects (NULL or empty:
 // the address asked for), which the script is named and muted by from

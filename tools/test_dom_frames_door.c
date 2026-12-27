@@ -6175,8 +6175,19 @@ static void door_birth_cases(door_settled_fn settled, door_cut_fn cut, door_cut_
             "frames door births, unlinked: the parsed iframe is owed, born");
         door_run(page.realm, "globalThis.gone=document.getElementById('p2');gone.remove();",
             "frames door births, unlinked: a script removes it and keeps it");
-        door_check(p2 != NULL && !os64_html_iframe_birth_owed(p2) && !os64_html_iframe_born(p2),
-            "frames door births, unlinked: owed nothing, born no more");
+        door_check(p2 != NULL && !os64_html_iframe_birth_owed(p2) && !os64_html_iframe_born(p2) &&
+                   !os64_html_iframe_birth_loaded(p2),
+            "frames door births, unlinked: owed nothing, born no more, no load its own");
+        door_run(page.realm, "document.body.append(gone);", "frames door births, unlinked: put back, its turn taken");
+        door_check(p2 != NULL && !os64_html_iframe_birth_owed(p2) && os64_html_iframe_birth_loaded(p2),
+            "frames door births, unlinked: the load of its new birth was its own");
+        door_run(page.realm, "gone.src='f.html';", "frames door births, unlinked: sent to an address");
+        door_check(p2 != NULL && !os64_html_iframe_born(p2) && os64_html_iframe_birth_loaded(p2),
+            "frames door births, unlinked: born no more, and that load stays its own");
+        door_run(page.realm, "gone.remove();document.body.append(gone);",
+            "frames door births, unlinked: put back with the address");
+        door_check(p2 != NULL && !os64_html_iframe_birth_loaded(p2),
+            "frames door births, unlinked: this birth had no load of its own");
         door_close(&page);
         door_check(settled(), "frames door births, unlinked: teardown returns every allocation");
     }
