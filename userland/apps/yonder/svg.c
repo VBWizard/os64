@@ -1767,7 +1767,8 @@ static svg_status_t occurrence(Adapter *a, const svg_style_request_t *r, bool sy
         status = dash_pattern(a, &c, &out->dash);
         if (status != SVG_OK)
             return status;
-        if (out->dash.count && !glyphs && !dash_path_length(n, &out->dash.path_length))
+        // Glyphs are a text node's, which has no attribute to say a length.
+        if (out->dash.count && !dash_path_length(n, &out->dash.path_length))
             out->dash = (svg_dash_t){0};
     }
     if (geometry && out->visible) {
