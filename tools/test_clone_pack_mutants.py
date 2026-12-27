@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the packed clone (userland/libdom/
 clone_pack.c, and the Blob type rule it shares with blob.c), against
-tools/test_dom_host.sh --clone-pack: a mutant is CAUGHT when the suite
+tools/test_dom_host.sh --clone-pack, and to a CryptoKey's clone (its rules in
+subtle.c, its record in clone.c), against --clone-pack or --key-clone,
+whichever its entry names: a mutant is CAUGHT when the suite
 fails, MISSED when it passes, which means a test is missing and gets
 written. A build failure is neither.
 
@@ -20,7 +22,10 @@ transfer slot: its lane written whole, read only by a pack with a link,
 held to the sender's bit, never 0 and never one already live, the lanes
 an unpack opened ended when it fails, and the scan without a runtime
 giving each lane in order, refusing a lane against the rule, and stepping
-over a buffer's slot as unpack does.
+over a buffer's slot as unpack does. A CryptoKey: each fact of its shape and
+its material that a pack is held to, its weight on each side of the bound,
+its refusal where the reader has no CryptoKey, each of its slots carried,
+and each place its bytes are wiped.
 
 The shape is test_dom_frames_door_mutants.py's: each mutant is applied to
 the tree's copy of its file, the suite is run, and the file is put back
@@ -35,9 +40,13 @@ import re
 import subprocess
 import sys
 
+# The family a mutant runs against: its entry's fifth element, or the first.
 CASES = 'bash tools/test_dom_host.sh --clone-pack'
+KEY_CASES = 'bash tools/test_dom_host.sh --key-clone'
 PACK = 'userland/libdom/clone_pack.c'
 BLOB = 'userland/libdom/blob.c'
+CLONE = 'userland/libdom/clone.c'
+SUBTLE = 'userland/libdom/subtle.c'
 
 mutants = [
     # The unpacker's rules.
@@ -283,6 +292,94 @@ mutants = [
     ('a-first-size-of-the-header-alone', PACK,
      '    uint64_t first = 64 + 16 * (uint64_t)clone->count;\n',
      '    uint64_t first = 64;\n'),
+    # A CryptoKey off a pack: one an import or a generation here makes.
+    ('key-of-an-algorithm-past-the-table', PACK,
+     '    if (place >= count) return refuse(u, D_UNPACK_TAG, field);\n    *value = table[place];\n',
+     '    (void)field;\n    *value = table[place < count ? place : 0];\n'),
+    ('key-with-a-spare-flag', PACK,
+     '    if (flags & ~(CRYPTO_TYPE | CRYPTO_EXTRACTABLE)) return refuse(u, D_UNPACK_TAG, flags_at);\n',
+     '    (void)flags_at;\n'),
+    ('key-of-any-shape', PACK,
+     '    if (!d_crypto_key_shape_ok(&key, &length)) return refuse(u, D_UNPACK_CRYPTO_KEY, field);\n',
+     '    (void)d_crypto_key_shape_ok(&key, &length);\n    if (length > 1024) return -1;\n'),
+    ('key-of-any-material', PACK,
+     '    if (!d_crypto_key_material_ok(&key, material)) return refuse(u, D_UNPACK_CRYPTO_KEY, field);\n', ''),
+    ('key-secret-on-a-curve', SUBTLE,
+     '        if (!private_key && shape->type != D_KEY_PUBLIC) return false;\n', ''),
+    ('key-of-a-curve-with-any-usage', SUBTLE,
+     '        if (shape->usages & ~ec_usages(alg, private_key)) return false;\n', ''),
+    ('key-private-of-no-usage', SUBTLE,
+     '        if (private_key && shape->usages == 0) return false;\n        size_t size',
+     '        size_t size'),
+    ('key-public-of-a-secret-algorithm', SUBTLE,
+     '    if (shape->type != D_KEY_SECRET || shape->usages == 0 || (shape->usages & ~usages_allowed(alg))) return false;\n',
+     '    if (shape->usages == 0 || (shape->usages & ~usages_allowed(alg))) return false;\n'),
+    ('key-secret-of-no-usage', SUBTLE,
+     '    if (shape->type != D_KEY_SECRET || shape->usages == 0 || (shape->usages & ~usages_allowed(alg))) return false;\n',
+     '    if (shape->type != D_KEY_SECRET || (shape->usages & ~usages_allowed(alg))) return false;\n'),
+    ('key-secret-of-any-usage', SUBTLE,
+     '    if (shape->type != D_KEY_SECRET || shape->usages == 0 || (shape->usages & ~usages_allowed(alg))) return false;\n',
+     '    if (shape->type != D_KEY_SECRET || shape->usages == 0) return false;\n'),
+    ('key-extractable-of-a-derivation', SUBTLE,
+     '        if (shape->extractable || shape->bits % 8 != 0) return false;\n',
+     '        if (shape->bits % 8 != 0) return false;\n'),
+    ('key-of-a-derivation-not-whole-bytes', SUBTLE,
+     '        if (shape->extractable || shape->bits % 8 != 0) return false;\n',
+     '        if (shape->extractable) return false;\n'),
+    ('key-hmac-of-no-bits', SUBTLE,
+     '        if (shape->bits == 0) return false;\n    } else if (shape->bits % 8',
+     '    } else if (shape->bits % 8'),
+    ('key-aes-of-any-length', SUBTLE,
+     '    } else if (shape->bits % 8 != 0 || !subtle_aes_key_length_ok(shape->bits / 8)) {\n        return false;\n    }\n',
+     '    }\n'),
+    ('key-aes-past-whole-bytes', SUBTLE,
+     '    } else if (shape->bits % 8 != 0 || !subtle_aes_key_length_ok(shape->bits / 8)) {\n',
+     '    } else if (!subtle_aes_key_length_ok(shape->bits / 8)) {\n'),
+    ('key-scalar-unchecked', SUBTLE,
+     '        if (private_key && !subtle_ec_scalar_ok(curve, material)) return false;\n', ''),
+    ('key-point-of-any-form', SUBTLE,
+     '        return material[private_key ? subtle_ec_size(curve) : 0] == 0x04;\n', '        return true;\n'),
+    ('key-hmac-bits-past-its-last', SUBTLE,
+     '    return tail == 0 || (material[shape->bits / 8] & (0xff >> tail)) == 0;\n', '    return tail < 8;\n'),
+    # Its weight, on each side.
+    ('keys-taken-past-the-bound', PACK,
+     '    if (u->weight > D_CLONE_PACK_ITEMS) return refuse(u, D_UNPACK_BOUND, field);\n',
+     '    if (u->weight > D_CLONE_PACK_ITEMS + D_CLONE_PACK_KEY_ITEMS) return refuse(u, D_UNPACK_BOUND, field);\n',
+     KEY_CASES),
+    ('keys-taken-without-the-items', PACK, '    u.weight = count;\n', '', KEY_CASES),
+    ('keys-sent-past-the-bound', PACK,
+     '    if (p->weight > D_CLONE_PACK_ITEMS) return',
+     '    if (p->weight > D_CLONE_PACK_ITEMS + 1) return', KEY_CASES),
+    ('key-bytes-not-in-the-first-size', PACK,
+     ' || clone->items[i].kind == K_CRYPTO_KEY)\n', ')\n', KEY_CASES),
+    # The record and the copy.
+    ('key-material-read-as-a-blob', CLONE,
+     '    if (d_crypto_key_get(value, &shape, &bytes, &length)) return',
+     '    if (0 && d_crypto_key_get(value, &shape, &bytes, &length)) return', KEY_CASES),
+    ('key-met-twice-is-two', CLONE,
+     '    data->length = length;\n    return number(w, value, index);\n}\n\n/* A RegExp\'s item',
+     '    data->length = length;\n    (void)value;\n    w->out->items[index].id = w->out->objects++;\n    return 0;\n}\n\n'
+     '/* A RegExp\'s item', KEY_CASES),
+    ('key-read-where-there-is-none', CLONE,
+     '        if (dom->subtle == NULL) return d_error(ctx, "DataCloneError",',
+     '        if (0) return d_error(ctx, "DataCloneError",', KEY_CASES),
+    ('key-copied-extractable', SUBTLE,
+     '                .extractable = shape->extractable, .usages = shape->usages};\n    return key_make(ctx, &key);\n',
+     '                .extractable = true, .usages = shape->usages};\n    return key_make(ctx, &key);\n', KEY_CASES),
+    ('key-copied-of-another-hash', SUBTLE,
+     '                .hash = shape->alg == SUBTLE_ALG_HMAC ? (subtle_alg_t)shape->hash : SUBTLE_ALG_COUNT,\n',
+     '                .hash = shape->alg == SUBTLE_ALG_HMAC ? SUBTLE_ALG_SHA_1 : SUBTLE_ALG_COUNT,\n', KEY_CASES),
+    # What the engine owns is wiped, and a usage's name the engine had no
+    # memory for fails the key.
+    ('key-record-not-wiped', CLONE,
+     '    if (data->crypto.type != D_KEY_NONE) d_crypto_key_wipe(rt, data->bytes, data->length);\n    else js_free_rt',
+     '    js_free_rt', KEY_CASES),
+    ('key-collected-not-wiped', SUBTLE,
+     '    if (k->material != NULL) {\n        wipe(k->material, k->bytes);\n        js_free_rt(rt, k->material);\n',
+     '    if (k->material != NULL) {\n        js_free_rt(rt, k->material);\n', KEY_CASES),
+    ('key-usages-hold-an-exception', SUBTLE,
+     '        if (JS_IsException(name) || JS_DefinePropertyValueUint32(',
+     '        if (JS_DefinePropertyValueUint32(', KEY_CASES),
 ]
 
 
@@ -295,7 +392,7 @@ def main():
     args.logs.mkdir(parents=True, exist_ok=True)
 
     caught, missed, unbuilt = [], [], []
-    for name, relative, old, new in mutants:
+    for name, relative, old, new, *family in mutants:
         if args.only and args.only not in name:
             continue
         path = root / relative
@@ -310,8 +407,8 @@ def main():
             path.write_text(text.replace(old, new))
             with log.open('w') as out:
                 try:
-                    result = subprocess.run(['bash', '-c', CASES], cwd=root, stdout=out, stderr=out,
-                                            env=dict(os.environ), timeout=2400)
+                    result = subprocess.run(['bash', '-c', family[0] if family else CASES], cwd=root,
+                                            stdout=out, stderr=out, env=dict(os.environ), timeout=2400)
                     code = result.returncode
                 except subprocess.TimeoutExpired:
                     code = 'timeout'
