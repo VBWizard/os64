@@ -70,7 +70,7 @@ does not do, with or without Trusted Types, and each is booked in DEBTS.md:
 | a Sanitizer | parser options naming `sanitizer`, a page's or its policy's, throw NotSupportedError | "`setHTMLUnsafe` and its family take no Sanitizer" |
 | reports to a server (`report-uri`, `report-to`) | nothing: the event fires, and no request is sent | "Content Security Policy violations are not reported to a server" |
 | `script-src`, `'unsafe-eval'`, `'trusted-types-eval'` | they limit nothing | "Only the `sandbox` directive of a `Content-Security-Policy` is enforced", which TT-2 rewrites to name its two |
-| SVG scripts | they do not run, so nothing asks about their text | "An SVG `script` element does not run" |
+| SVG scripts | they do not run, so nothing asks about their text | "An SVG `script` never runs" |
 | `document.execCommand` | absent | "`document.execCommand` is absent" |
 | SharedWorker, ServiceWorker | absent | "There is no SharedWorker and no service worker" |
 
