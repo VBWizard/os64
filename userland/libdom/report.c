@@ -363,7 +363,8 @@ bool d_synchronous_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
     /* Code of a window that has gone still runs, and what it hands over is
      * taken with the ordinary answer: the record names that window's realm
      * as its incumbent, which libjs's capture will not, and so is refused
-     * where it would be called (d_capture_retired). */
+     * where it would be called (d_capture_retired). The value is held as
+     * libjs's capture holds one, once, and d_synchronous_clear lets it go. */
     os64_js_realm_t *incumbent = status == OS64_JS_REALM_RETIRED
         ? os64_js_query_origin_realm(&dom->query, OS64_JS_SETTINGS_INCUMBENT) : NULL;
     if (incumbent != NULL) {
