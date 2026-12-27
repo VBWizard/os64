@@ -185,6 +185,414 @@ positional-html-into-script-safe.html	Element.setHTMLUnsafe() on HTML script ele
 positional-html-into-script-safe.html	NonDocumentTypeChildNode.afterHTMLUnsafe() on child of HTML script element is not a no-op
 positional-html-into-script-safe.html	NonDocumentTypeChildNode.beforeHTMLUnsafe() on child of HTML script element is not a no-op
 positional-html-into-script-safe.html	NonDocumentTypeChildNode.replaceWithHTMLUnsafe() on child of HTML script element is not a no-op
+positional-methods-with-parser-options.html	Comment.afterHTMLUnsafe passes a "Node" sink name to createParserOptions
+positional-methods-with-parser-options.html	Comment.beforeHTMLUnsafe passes a "Node" sink name to createParserOptions
+positional-methods-with-parser-options.html	Comment.replaceWithHTMLUnsafe passes a "Node" sink name to createParserOptions
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.afterHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.afterHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.afterHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.afterHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.appendHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.appendHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.appendHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.appendHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.beforeHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.beforeHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.beforeHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.beforeHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.prependHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.prependHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.prependHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.prependHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.replaceWithHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.replaceWithHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.replaceWithHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: Element.replaceWithHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.afterHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.afterHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.afterHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.afterHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.appendHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.appendHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.appendHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.appendHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.beforeHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.beforeHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.beforeHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.beforeHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.prependHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.prependHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.prependHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.prependHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.replaceWithHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.replaceWithHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.replaceWithHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: ShadowRoot.replaceWithHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: template.content.appendHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: template.content.appendHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: template.content.appendHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: template.content.appendHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: template.content.prependHTMLUnsafe (runScripts=false => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: template.content.prependHTMLUnsafe (runScripts=false => true)
+positional-methods-with-parser-options.html	Policies determine runScripts: template.content.prependHTMLUnsafe (runScripts=true => false)
+positional-methods-with-parser-options.html	Policies determine runScripts: template.content.prependHTMLUnsafe (runScripts=true => true)
+positional-methods-with-parser-options.html	Text.afterHTMLUnsafe passes a "Node" sink name to createParserOptions
+positional-methods-with-parser-options.html	Text.beforeHTMLUnsafe passes a "Node" sink name to createParserOptions
+positional-methods-with-parser-options.html	Text.replaceWithHTMLUnsafe passes a "Node" sink name to createParserOptions
+positional-methods-with-parser-options.html	afterHTMLUnsafe checks createParserOptions before hierarchy checks
+positional-methods-with-parser-options.html	appendHTMLUnsafe checks createParserOptions before hierarchy checks
+positional-methods-with-parser-options.html	beforeHTMLUnsafe checks createParserOptions before hierarchy checks
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: Element.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: Element.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: Element.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: Element.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: Element.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: ShadowRoot.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: ShadowRoot.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: ShadowRoot.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: ShadowRoot.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: ShadowRoot.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: template.content.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: template.content.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: template.content.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: template.content.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning "foo" throws TypeError without calling createHTML: template.content.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: Element.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: Element.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: Element.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: Element.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: Element.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: ShadowRoot.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: ShadowRoot.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: ShadowRoot.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: ShadowRoot.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: ShadowRoot.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: template.content.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: template.content.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: template.content.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: template.content.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 0 throws TypeError without calling createHTML: template.content.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: Element.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: Element.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: Element.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: Element.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: Element.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: ShadowRoot.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: ShadowRoot.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: ShadowRoot.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: ShadowRoot.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: ShadowRoot.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: template.content.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: template.content.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: template.content.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: template.content.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning 123 throws TypeError without calling createHTML: template.content.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: Element.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: Element.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: Element.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: Element.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: Element.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: ShadowRoot.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: ShadowRoot.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: ShadowRoot.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: ShadowRoot.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: ShadowRoot.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: template.content.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: template.content.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: template.content.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: template.content.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning false throws TypeError without calling createHTML: template.content.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: Element.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: Element.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: Element.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: Element.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: Element.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: ShadowRoot.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: ShadowRoot.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: ShadowRoot.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: ShadowRoot.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: ShadowRoot.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: template.content.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: template.content.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: template.content.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: template.content.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning null throws TypeError without calling createHTML: template.content.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: Element.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: Element.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: Element.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: Element.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: Element.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: ShadowRoot.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: ShadowRoot.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: ShadowRoot.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: ShadowRoot.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: ShadowRoot.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: template.content.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: template.content.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: template.content.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: template.content.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning true throws TypeError without calling createHTML: template.content.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: Element.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: Element.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: Element.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: Element.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: Element.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: ShadowRoot.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: ShadowRoot.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: ShadowRoot.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: ShadowRoot.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: ShadowRoot.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: template.content.afterHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: template.content.appendHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: template.content.beforeHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: template.content.prependHTMLUnsafe
+positional-methods-with-parser-options.html	createParserOptions returning undefined throws TypeError without calling createHTML: template.content.replaceWithHTMLUnsafe
+positional-methods-with-parser-options.html	prependHTMLUnsafe checks createParserOptions before hierarchy checks
+positional-methods-with-parser-options.html	replaceWithHTMLUnsafe checks createParserOptions before hierarchy checks
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.afterHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.afterHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.afterHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.afterHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.afterHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.appendHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.appendHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.appendHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.appendHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.appendHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.beforeHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.beforeHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.beforeHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.beforeHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.beforeHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.prependHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.prependHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.prependHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.prependHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.prependHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.replaceWithHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.replaceWithHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.replaceWithHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.replaceWithHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	Element.replaceWithHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.afterHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.afterHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.afterHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.afterHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.afterHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.appendHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.appendHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.appendHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.appendHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.appendHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.beforeHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.beforeHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.beforeHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.beforeHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.beforeHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.prependHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.prependHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.prependHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.prependHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.prependHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.replaceWithHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.replaceWithHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.replaceWithHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.replaceWithHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	ShadowRoot.replaceWithHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.afterHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.afterHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.appendHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.appendHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.appendHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.appendHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.appendHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.beforeHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.beforeHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.prependHTMLUnsafe does not throw or call createHTML when passed TrustedHTMLParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.prependHTMLUnsafe does not throw with TrustedHTML and vetting-free options when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.prependHTMLUnsafe does not throw with vetting-free options and no createParserOptions in the default policy
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.prependHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.prependHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.replaceWithHTMLUnsafe throws TypeError with TrustedHTML and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types-no-createParserOptions.html	template.content.replaceWithHTMLUnsafe throws TypeError with string and unvetted options { runScripts: true } when default policy lacks createParserOptions
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.afterHTMLUnsafe passes a "Node" sink name to the default policy
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.beforeHTMLUnsafe passes a "Node" sink name to the default policy
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Comment.replaceWithHTMLUnsafe passes a "Node" sink name to the default policy
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.afterHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (template.content) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (template.content) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (template.content) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (template.content) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.appendHTMLUnsafe (template.content) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.beforeHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (template.content) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (template.content) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (template.content) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (template.content) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.prependHTMLUnsafe (template.content) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Element.replaceWithHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	NonDocumentTypeChildNode unsafe methods evaluate Trusted Types before checking if parent is null
+positional-methods-with-trusted-types.html	NonDocumentTypeChildNode unsafe methods evaluate Trusted Types before parent for HTML insertion checks
+positional-methods-with-trusted-types.html	NonDocumentTypeChildNode unsafe methods throw HierarchyRequestError when parent is a Document
+positional-methods-with-trusted-types.html	ProcessingInstruction.afterHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	ProcessingInstruction.afterHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	ProcessingInstruction.afterHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	ProcessingInstruction.beforeHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	ProcessingInstruction.beforeHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	ProcessingInstruction.beforeHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	ProcessingInstruction.replaceWithHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	ProcessingInstruction.replaceWithHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	ProcessingInstruction.replaceWithHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.afterHTMLUnsafe passes a "Node" sink name to the default policy
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.beforeHTMLUnsafe passes a "Node" sink name to the default policy
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (Element) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (Element) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (Element) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (Element) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (Element) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (Element) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (ShadowRoot) accepts TrustedHTML without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (ShadowRoot) accepts TrustedHTMLParserOptions without invoking the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (ShadowRoot) goes via createHTML with expected sink name
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (ShadowRoot) passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (ShadowRoot) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (ShadowRoot) with vetting-free options passes the correct sink name to the default policy's createHTML
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe (template.content) throws TypeError when the default policy rejects the input
+positional-methods-with-trusted-types.html	Text.replaceWithHTMLUnsafe passes a "Node" sink name to the default policy
+positional-methods-with-trusted-types.html	Unsafe positional methods evaluate Trusted Types before html element HierarchyRequestError checks
+positional-methods-with-trusted-types.html	Unsafe positional methods throw HierarchyRequestError when parent or target is an html element
+positional-methods-with-trusted-types.html	afterHTMLUnsafe evaluates Trusted Types before determining the next sibling
+positional-methods-with-trusted-types.html	afterHTMLUnsafe evaluates Trusted Types before determining the parent
+positional-methods-with-trusted-types.html	beforeHTMLUnsafe evaluates Trusted Types before determining the parent
+positional-methods-with-trusted-types.html	prependHTMLUnsafe evaluates Trusted Types before determining the reference child
+positional-methods-with-trusted-types.html	replaceWithHTMLUnsafe evaluates Trusted Types before determining the parent
 positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (Element) (runScripts=false)
 positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (ShadowRoot) (runScripts=false)
@@ -341,6 +749,12 @@ tentative/stream-html-sanitizer.html	element.streamPrependHTML: passing an inval
 tentative/stream-html-sanitizer.html	element.streamPrependHTMLUnsafe: passing an invalid sanitizer config should not create the stream or mutate the DOM
 tentative/stream-html-sanitizer.html	element.streamReplaceWithHTML: passing an invalid sanitizer config should not create the stream or mutate the DOM
 tentative/stream-html-sanitizer.html	element.streamReplaceWithHTMLUnsafe: passing an invalid sanitizer config should not create the stream or mutate the DOM
+tentative/stream-html-with-trusted-types-error-in-policy.html	error in createParserOptions is rethrown from named policy
+tentative/stream-html-with-trusted-types-no-createParserOptions.html	Streaming with trusted types and a default policy without createParserOptions throws for streamAfterHTMLUnsafe.
+tentative/stream-html-with-trusted-types-no-createParserOptions.html	Streaming with trusted types and a default policy without createParserOptions throws for streamAppendHTMLUnsafe.
+tentative/stream-html-with-trusted-types-no-createParserOptions.html	Streaming with trusted types and a default policy without createParserOptions throws for streamBeforeHTMLUnsafe.
+tentative/stream-html-with-trusted-types-no-createParserOptions.html	Streaming with trusted types and a default policy without createParserOptions throws for streamHTMLUnsafe.
+tentative/stream-html-with-trusted-types-no-createParserOptions.html	Streaming with trusted types and a default policy without createParserOptions throws for streamPrependHTMLUnsafe.
 tentative/stream-html-with-trusted-types-no-policy.html	Streaming with trusted types and no default policy throws for streamAfterHTMLUnsafe.
 tentative/stream-html-with-trusted-types-no-policy.html	Streaming with trusted types and no default policy throws for streamAppendHTMLUnsafe.
 tentative/stream-html-with-trusted-types-no-policy.html	Streaming with trusted types and no default policy throws for streamBeforeHTMLUnsafe.

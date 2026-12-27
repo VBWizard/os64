@@ -1238,12 +1238,23 @@ does not pass either.
 - § 5.2's host test; 0072's runtime cases; the slot's tables, a case a row;
 - a refusal sweep over: a list's making and copying, a refused sink's event,
   the names set, the KEPT entry;
-- a page with no policy measured before and after: make time and window
-  bytes, and a page of `tools/pages/js-bench.js` whose rounds are innerHTML,
-  setAttribute and eval (a part `sinks`, since its others touch no sink), on
-  the host (named as host numbers) and on the P5 (the number that counts). What a
-  sink costs, said in one sentence with both measured: with no list, one
-  pointer test; with a list that requires nothing, that and one flag, since
-  a list keeps "some policy requires" as a flag of its own;
+- a page with no policy measured before and after, the table below on the
+  host; the P5's number, `js-bench.js`'s part `sinks`, is the one that
+  counts;
 - § 1.2 (c)'s page gains its enforcing half, `trusted-types-enforced.html`,
   whose policy is a `<meta>`, so it needs no server.
+
+**What it costs, on the development host** (`tools/frames_cost.sh`, one CPU,
+the median of three runs of eleven rounds; ratios, not the P5's times). Before
+is the slice below, whose sinks take a trusted value and check nothing.
+
+| one call of | before | no policy | a policy that requires nothing | required, given a trusted value |
+|---|---|---|---|---|
+| `innerHTML = 'item'` | 3.84 us | 3.90 us | 3.92 us | 3.93 us |
+| `setAttribute('title', ...)` | 457 ns | 488 ns | 480 ns | 537 ns |
+| `setAttribute('onclick', ...)` | 501 ns | 521 ns | 520 ns | 659 ns |
+| `eval('1')` | 1.18 us | 1.25 us | 1.25 us | 1.25 us |
+
+A page with no policy pays 20 to 70 ns a call, and a list that requires
+nothing costs it no more. A window holds 4,344 bytes more (2,341,477 from
+2,337,133); making one takes the same 4.7 to 4.8 ms.
