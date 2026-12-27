@@ -2124,6 +2124,14 @@ bool flow_motion_pending_in(const flow_tree_t *tree, bool ticks);
 // element whose motion ticks: what a layout that finishes them
 // (flow_env_t.transitions_finish, ticks_stopped) leaves none of.
 bool flow_transitions_shown(const flow_tree_t *tree, bool ticks);
+// Whether the layout that made `tree` ended a transition because its
+// flow_env_t said to (animations_off, transitions_finish, ticks_stopped):
+// one carried, pending or running, or a new one born finished. With
+// `ticks`, one that `ticks_stopped` ends whatever else said so: in a layout
+// told of it, a transition of an element whose motion ticks. The answer is
+// in the timeline that layout built, so it is asked before the tree is
+// shown (flow_timeline_commit), and is false after.
+bool flow_transitions_ended(const flow_tree_t *tree, bool ticks);
 
 // The root box: the html element's. NULL for a page with nothing to lay out.
 const flow_box_t *flow_root(const flow_tree_t *tree);
