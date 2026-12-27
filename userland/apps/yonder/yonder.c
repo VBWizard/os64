@@ -1290,7 +1290,10 @@ typedef struct Page {
     // whatever else for a document whose sandbox refuses it an origin
     // (`sandbox`, below; frame_bound_origin);
     // whether it has ever navigated (an about:blank `src` at birth asks
-    // nothing of a frame that never has); `frame_keepable`, whether the
+    // nothing of a frame that never has); `frame_born`, whether its birth
+    // has asked for its iframe's address, whatever came of that
+    // (frames_birth sets it after the ask; frame_js_parents asks it);
+    // `frame_keepable`, whether the
     // window of its born about:blank may be kept for its first document:
     // its iframe was inserted with an address (os64_html_iframe_addressed)
     // and its birth queued that address's load, until any commit and until
@@ -1339,7 +1342,7 @@ typedef struct Page {
     uint32_t sandbox;
     way_origin_t frame_origin, sandbox_origin;
     bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed, frame_srcdoc;
-    bool frame_memory;
+    bool frame_memory, frame_born;
     os64_dom_blob_t *frame_picture;
     int32_t frames_count;
     uint64_t frame_commits;
@@ -5184,6 +5187,7 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     timing_blank(&child->frame_timing, yonder_now_us(), true);
     os64_html_iframe_navigate_clear(element);
     frame_navigate(child, child->frame_timing.origin_us);
+    child->frame_born = true;
     child->frame_keepable = os64_html_iframe_addressed(element) && child->load != NULL;
     return child;
 }
@@ -6657,17 +6661,17 @@ static void frame_js_birth_settled(Page *c, bool owed)
 // opaque origin has no identity until it is bound, and a document's first
 // script may be this one. It may when `c`'s document inherits its origin.
 // It may too when a sandbox refuses `c` an origin and that refusal is the
-// parent's own, not one its iframe's attribute makes, at the birth
-// (`birth`) of an iframe inserted with an address and not since answered a
-// 204: the code then runs in `c`'s own opaque origin, which reaches nothing
-// of the parent's. Chrome 159 does so (rows U4); HTML's text and Firefox
-// refuse it.
-static bool frame_js_parents(const Page *c, bool birth)
+// parent's own, not one its iframe's attribute makes, for the address the
+// iframe was inserted with: the ask its birth makes (Page.frame_born) and
+// no later one, whatever that address came to. The code then runs in `c`'s
+// own opaque origin, which reaches nothing of the parent's. Chrome 159 does
+// so (rows U4 and U7); HTML's text and Firefox refuse it.
+static bool frame_js_parents(const Page *c)
 {
     if (frame_bound_origin(c) == NULL)
         return true;
     const os64_html_attr_t *own = os64_html_attr(c->frame, "sandbox");
-    return birth && c->frame_inherits && !c->frame_kept && os64_html_iframe_addressed(c->frame) &&
+    return !c->frame_born && os64_html_iframe_addressed(c->frame) &&
            (own == NULL || !(way_sandbox_parse(own->value, os64_strlen(own->value)) & WAY_SANDBOX_ORIGIN));
 }
 
@@ -6681,7 +6685,7 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
         return;
     frame_js_forget(c);
     bool parents = ask == NULL || ask->origin == NULL;
-    if (!(parents && frame_js_parents(c, birth))) {
+    if (!(parents && frame_js_parents(c))) {
         way_origin_t asker, own;
         if (parents)
             frame_js_origin(c->parent, &asker);

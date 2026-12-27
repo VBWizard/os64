@@ -88,22 +88,29 @@ static void fjs_open_at(const char *html, bool file) {
 }
 static void fjs_origin_cases(void) {
 #define FJS_J "javascript:'<p id=x>str</p>'"
-    static const struct { const char *name, *html; } ways[] = {
-        {"its markup, no script run", "<iframe id=j src=\"" FJS_J "\"></iframe>"},
-        {"its markup, a script run before", "<script>1</script><iframe id=j src=\"" FJS_J "\"></iframe>"},
-        {"its markup, the iframe's onload heard",
-         "<p id=o>-</p><iframe id=j src=\"" FJS_J "\" onload=\"document.getElementById('o').textContent='heard'\"></iframe>"},
-        {"its script, by src", "<iframe id=j></iframe><script>addEventListener('load',function(){"
-         "document.getElementById('j').src=\"" FJS_J "\"})</script>"},
-        {"its script, by location", "<iframe id=j></iframe><script>addEventListener('load',function(){"
-         "frames[0].location.href=\"" FJS_J "\"})</script>"},
-        {"its script, over a string's document", "<iframe id=j src=\"javascript:'<p id=x>old</p>'\"></iframe><script>"
-         "addEventListener('load',function(){document.getElementById('j').src=\"" FJS_J "\"})</script>"},
-        {"the frame's own location", "<iframe id=j srcdoc=\"<script>location.href=&quot;" FJS_J "&quot;</script>\"></iframe>"},
-        {"a sibling's script, by src", "<iframe id=j></iframe><iframe srcdoc=\"<script>parent.document."
-         "getElementById('j').src=&quot;" FJS_J "&quot;</script>\"></iframe>"},
-        {"a sibling's script, by location", "<iframe id=j></iframe><iframe srcdoc=\"<script>"
-         "parent.frames[0].location.href=&quot;" FJS_J "&quot;</script>\"></iframe>"},
+    /* `loads`: what the iframe hears when the string shows, one L a load,
+     * its birth's among them; one less when nothing runs. NULL: nobody
+     * listens. */
+#define FJS_O "<p id=o></p>"
+#define FJS_L " onload=\"document.getElementById('o').textContent+='L'\""
+    static const struct { const char *name, *html, *loads; } ways[] = {
+        {"its markup, no script run", "<iframe id=j src=\"" FJS_J "\"></iframe>", NULL},
+        {"its markup, a script run before", "<script>1</script><iframe id=j src=\"" FJS_J "\"></iframe>", NULL},
+        {"its markup, the iframe's onload heard", FJS_O "<iframe id=j src=\"" FJS_J "\"" FJS_L "></iframe>", "L"},
+        {"its script, by src", FJS_O "<iframe id=j" FJS_L "></iframe><script>addEventListener('load',function(){"
+         "document.getElementById('j').src=\"" FJS_J "\"})</script>", "LL"},
+        {"its script, by location", FJS_O "<iframe id=j" FJS_L "></iframe><script>addEventListener('load',function(){"
+         "frames[0].location.href=\"" FJS_J "\"})</script>", "LL"},
+        {"its script, over a string's document", FJS_O "<iframe id=j src=\"javascript:'<p id=x>old</p>'\"" FJS_L "></iframe>"
+         "<script>addEventListener('load',function(){document.getElementById('j').src=\"" FJS_J "\"})</script>", "LL"},
+        {"the frame's own location", FJS_O "<iframe id=j srcdoc=\"<script>addEventListener('load',function(){postMessage(1,'*')});"
+         "addEventListener('message',function(){location.href=&quot;" FJS_J "&quot;})</script>\"" FJS_L "></iframe>", "LL"},
+        {"a sibling's script, by src", FJS_O "<iframe id=j" FJS_L "></iframe><iframe srcdoc=\"<script>parent.document."
+         "getElementById('j').src=&quot;" FJS_J "&quot;</script>\"></iframe>", "LL"},
+        {"a sibling's script, by location", FJS_O "<iframe id=j" FJS_L "></iframe><iframe srcdoc=\"<script>"
+         "parent.frames[0].location.href=&quot;" FJS_J "&quot;</script>\"></iframe>", "LL"},
+        {"its script, by window.open and the frame's name", FJS_O "<iframe id=j name=nm" FJS_L "></iframe><script>"
+         "addEventListener('load',function(){try{window.open(\"" FJS_J "\",'nm')}catch(e){}})</script>", "LL"},
     };
     enum { PAGE, SRCDOC, DATA, BOXED, FETCHED, STRING, MAKERS };
     static const char *const makers[MAKERS] = {"the page", "its srcdoc frame", "its data: frame",
@@ -141,7 +148,8 @@ static void fjs_origin_cases(void) {
                 snprintf(name, sizeof(name), "frames javascript U: %s page, %s asks, %s: %s", file ? "a file:" : "an https",
                          makers[m], ways[w].name, runs && !apart ? "the string shows" : "nothing runs");
                 bool ok = j != NULL && os64_streq(frames_text_in(j, "x"), x) && s_frames_js == 0 &&
-                          load_count_true(load_root()) && (w != 2 || os64_streq(frames_text_in(k, "o"), runs ? "heard" : "-"));
+                          load_count_true(load_root()) &&
+                          (ways[w].loads == NULL || os64_streq(frames_text_in(k, "o"), ways[w].loads + !(runs && !apart)));
                 check(ok, name);
                 if (!ok)
                     fprintf(stderr, "  x '%s', o '%s', asked %d\n", j != NULL ? frames_text_in(j, "x") : "(no j)",
@@ -189,6 +197,8 @@ static void fjs_origin_cases(void) {
         load_drop();
     }
 #undef FJS_J
+#undef FJS_O
+#undef FJS_L
 }
 
 /* An iframe in a document whose sandbox refuses it an origin (rows U4):
@@ -228,6 +238,13 @@ static void fjs_sandboxed_cases(void) {
          FJS_MADE("f.src='javascript:1';" FJS_PUT "later(function(){f.src=C})"), "", "L", false},
         {"inserted with a 204's address, code later", "allow-scripts",
          FJS_MADE("f.src='https://fixture.test/nc.php';" FJS_PUT "later(function(){f.src=C})"), "", "", false},
+        {"inserted with a data: that is no page, code later", "allow-scripts",
+         FJS_MADE("f.src='data:application/zip,x';" FJS_PUT "later(function(){f.src=C})"), "", "", false},
+        {"inserted with a blob: that is no page, code later", "allow-scripts",
+         FJS_MADE("f.src=URL.createObjectURL(new Blob(['x'],{type:'application/zip'}));" FJS_PUT "later(function(){f.src=C})"),
+         "", "", false},
+        {"a script's window.open by the iframe's name", "allow-scripts",
+         FJS_MADE("f.name='nm';" FJS_PUT "later(function(){try{window.open(C,'nm')}catch(e){}})"), "", "L", false},
         /* Its birth's own load is DEBTS.md's. */
         {"born at about:blank#x, code later", "allow-scripts",
          FJS_MADE("f.src='about:blank#x';" FJS_PUT "later(function(){f.src=C})"), "", NULL, false},
@@ -253,6 +270,35 @@ static void fjs_sandboxed_cases(void) {
                         (int)fjs_record_has("a javascript: address (the sandbox has no allow-scripts)"));
             load_drop();
         }
+    /* The maker a frame inside the sandboxed one, or sandboxed by its
+     * response (rows U4 and U6): `m` holds j. */
+    static const char *const within[] = {"a grandchild, in a srcdoc", "a grandchild, in a string's document",
+                                         "a maker its response sandboxes"};
+    for (int i = 0; i < 3; i++) {
+        static char html[16384];
+        char name[200];
+        const char *born = FJS_BORN("");
+        if (i < 2) {
+            static char inner[8192];
+            if (i == 0) snprintf(inner, sizeof(inner), "<iframe id=m srcdoc=\"%s\"></iframe>", fjs_attr(born));
+            else snprintf(inner, sizeof(inner), "<iframe id=m src=\"javascript:unescape('%s')\"></iframe>",
+                          fjs_percent(fjs_percent(born)));
+            snprintf(html, sizeof(html), "<iframe id=k sandbox=allow-scripts srcdoc=\"%s\"></iframe>", fjs_attr(inner));
+        } else {
+            snprintf(html, sizeof(html), "<iframe id=m src=k.html></iframe>");
+            fake_answer(NULL, "https://fixture.test/k.html", 200,
+                        "Content-Type: text/html\r\nContent-Security-Policy: sandbox allow-scripts\r\n", born);
+        }
+        fjs_open_at(html, false);
+        Page *m = frames_of(i < 2 ? frames_of(load_root(), "k") : load_root(), "m"), *j = m != NULL ? frames_of(m, "j") : NULL;
+        const char *code = frames_text_in(j, "x"), *string = frames_text_in(j, "d");
+        snprintf(name, sizeof(name), "frames javascript U4: %s: the code runs in an origin of its own", within[i]);
+        bool ok = j != NULL && os64_streq(code, apart) && os64_streq(string, apart) &&
+                  os64_streq(frames_text_in(m, "o"), "L") && s_frames_js == 0 && load_count_true(load_root());
+        check(ok, name);
+        if (!ok) fprintf(stderr, "  the code '%s', the string '%s', the maker '%s'\n", code, string, frames_text_in(m, "o"));
+        load_drop();
+    }
     /* The maker reaching in is refused too, and the two origins are two. */
     char html[4096];
     snprintf(html, sizeof(html), "<iframe id=k sandbox=allow-scripts srcdoc=\"%s\"></iframe>",

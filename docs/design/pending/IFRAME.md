@@ -3120,16 +3120,18 @@ address is unchanged (DECLINED.md).
   parent is refused the same way. Chrome does so whether an attribute or a
   response sandboxes the document (`chrome_f37u4.txt`, `chrome_f37u6.txt`);
   HTML's text and Firefox run nothing. It is so only for the address the
-  iframe was inserted with: one its `src` gives it in a later task, or its
-  `location` at any time, runs nothing. The iframe's own `sandbox` decides
-  too, as in "At the birth" below, and so does the document's: without
-  `allow-scripts` nothing runs. Otherwise a `location.href` or
-  `location.replace()` from another origin throws a SecurityError in the
-  setter, before anything is queued (libdom `context_navigate`); a `src`
-  set from another origin runs nothing and says nothing. A frame whose
-  sandbox lacks `allow-scripts` runs nothing and says so on the record; one
-  whose page has scripts off runs nothing silently; one whose page's
-  scripts have stopped says `not run: this page's scripts have stopped`.
+  iframe was inserted with, the one ask its birth makes: one its `src`
+  gives it in a later task, or its `location` at any time, runs nothing,
+  whatever the first address came to (`chrome_f37u7.txt`). The iframe's
+  own `sandbox` decides too, as in "At the birth" below, and so does the
+  document's: without `allow-scripts` nothing runs.
+  Otherwise a `location.href` or `location.replace()` from another origin
+  throws a SecurityError in the setter, before anything is queued (libdom
+  `context_navigate`); a `src` set from another origin runs nothing and
+  says nothing. A frame whose sandbox lacks `allow-scripts` runs nothing
+  and says so on the record; one whose page has scripts off runs nothing
+  silently; one whose page's scripts have stopped says `not run: this
+  page's scripts have stopped`.
 - **When it runs.** The ask queues the code as a task of the frame's
   document (`yonder_scripts_address_string`), one at a time: a second ask
   while one waits is dropped. A navigation of the frame that begins while
@@ -3176,20 +3178,20 @@ address is unchanged (DECLINED.md).
   204 has heard no load, so code its `src` then asks fires one too (Chrome;
   Firefox none, row Sdvoid); one inserted without an address had its birth
   load then, and hears no other from code that leaves no string, unless
-  its `src` was set before its turn or it was born at `about:blank#x`,
-  which has no birth load (`os64_html_iframe_birth_loaded`; row Sevoid for
-  the first and `chrome_f37u5.txt` for the second, Firefox none in
-  either). With a sandbox the
-  table is Chrome's: `""` and `allow-scripts` alone fire no load,
-  `allow-same-origin` alone fires the birth load and says the sandbox
-  refused the script, both tokens show the string.
+  its `src` was set before its turn, which leaves it no birth load
+  (`os64_html_iframe_birth_loaded`; row Sevoid, Firefox none). With a
+  sandbox the table is Chrome's: `""` and `allow-scripts` alone fire no
+  load, `allow-same-origin` alone fires the birth load and says the
+  sandbox refused the script, both tokens show the string.
 - **Where yonder differs** (DEBTS.md): a string that reaches the frames'
   turn with a load in hand is dropped; a frame performs only the last
   `src` set of a task; an address asked by `location`, any address, as
   the page finishes parsing does not hold the page's load; and a frame
   inserted with an address that was answered 204, then sent to code by its
   `location`, hears no load when the code leaves no string, as in Firefox,
-  where Chrome fires one (row Sdlocvoid). One Chrome answer is not
+  where Chrome fires one (row Sdlocvoid), and nor does one born at
+  `about:blank#x` that a later `src` sends to such code
+  (`chrome_f37u5.txt`). One Chrome answer is not
   copied: when a string replaces a string's document, or a written one, at
   about:blank, Chrome's `contentDocument` is null for the parent though
   the document says it is of the parent's origin (rows Mwrs, Ntwice and
@@ -3214,7 +3216,9 @@ called from one place in `apps/yonder/yonder.c`:
   - the frame's `location` (`href`, `assign()`, `replace()`), asked by the
     document whose script set it (libdom `context_navigate`, then
     `frames_navigation_perform` and `page_navigate`; `PageAsk` carries the
-    asker's origin and address).
+    asker's origin and address), and `window.open` given the name of one
+    of the page's frames, which sets that frame's `location` (libdom
+    `d_window_open`), as in Chrome and Firefox (`chrome_f37u7.txt`).
 
 **A page opened from a file runs one string a frame.** The string's
 document of a frame such a page made has a file's origin of its own, so
@@ -3226,8 +3230,9 @@ the string's document keeps the page's origin, and the second address runs
 
 These take a `javascript:` string and run nothing: the page's own
 `location`, an address typed and a form's `action` (libway refuses the
-scheme, `way_judge` in `session.c`); a link inside a frame (`frame_click_record`, rows J9; DEBTS.md);
-`window.open` and another window's `location` (`links_open` and
+scheme, `way_judge` in `session.c`); a link inside a frame
+(`frame_click_record`, rows J9; DEBTS.md); `window.open` of a new or
+another window, and another window's `location` (`links_open` and
 `links_navigate`, `apps/yonder/links.c`).
 
 Cases: `YONDER_FRAMES_ONLY=javascript tools/test_yonder_scripts_host.sh`
