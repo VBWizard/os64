@@ -454,6 +454,49 @@ static void stopped_zoom_case(bool framed) {
     st_close();
 }
 
+/* A half stopped with transitions under way, and the zoom changed before
+ * the layout that would finish them: the zoom's finishes them, and is not
+ * said to be the rule's. */
+static void stopped_zoom_owed_case(bool framed, int by) {
+    StPage t;
+    st_open(&t,HV_MODERN,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_class(&t,"x","on");
+    if (by==ST_BY_FRAME) st_class(&t,"w","on");
+    for (int i=0;i<8;i++) st_pass(&t);
+    st_check(&t,st_back(&t)!=ST_BLUE && st_back(&t)!=ST_RED,"under way");
+    st_stop(&t,by);
+    uint32_t was=g.zoom;
+    g.zoom=1100;
+    relayout(true);
+    for (int i=0;i<4;i++) st_pass(&t);
+    st_look(&t);
+    st_check(&t,st_back(&t)==ST_RED && !flow_transitions_shown(t.p->tree,false) && motion_stopped(t.p)!=0,
+             "stopped, and a zoom ends them first");
+    st_check(&t,st_said(&t)[0]=='\0',"which is not said to be the rule's");
+    g.zoom=was;
+    st_close();
+}
+
+/* A transition ended by animations being off, both halves stopped
+ * throughout: once they are on, the rule is not said to have ended it. */
+static void stopped_while_off_case(bool framed) {
+    StPage t;
+    st_open(&t,HV_OFF,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    s_animations=false;
+    st_stop(&t,ST_BY_FRAME);
+    st_stop(&t,ST_BY_TICK);
+    st_class(&t,"x","on");
+    st_pass(&t); st_look(&t);
+    st_check(&t,st_back(&t)==ST_RED,"animations off, a change is at its end");
+    s_animations=true;
+    st_look(&t);
+    st_check(&t,motion_stopped(t.p)==(STOPPED_LAYOUTS|STOPPED_TICKS) && st_said(&t)[0]=='\0',
+             "on again and stopped, nothing is said of what was changed while they were off");
+    st_close();
+}
+
 /* The rule stopping a half while transitions run, a CSS animation beside
  * them. */
 static void stopped_running_case(int way, bool framed, int by) {
@@ -665,6 +708,9 @@ static void stopped_cases(void) {
         stopped_read_case(framed!=0,false);
         stopped_chain_case(framed!=0);
         stopped_zoom_case(framed!=0);
+        stopped_zoom_owed_case(framed!=0,ST_BY_FRAME);
+        stopped_zoom_owed_case(framed!=0,ST_BY_TICK);
+        stopped_while_off_case(framed!=0);
         stopped_both_case(framed!=0);
         for (int born=0;born<2;born++) {
             const uint32_t both=STOPPED_LAYOUTS|STOPPED_TICKS;
