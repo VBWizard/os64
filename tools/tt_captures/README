@@ -177,6 +177,14 @@ tt_hand_callbacks.html       A policy whose callbacks are a frame's
     `?navigated` (the lines led by `callbacks navigated|`), navigated; and a
     policy the frame's code makes of the page's functions.
 
+tt_hand_handed.html          Every other callback whose answer is needed at
+    once: a TreeWalker's and a NodeIterator's filter, a function and an
+    object, the forEach of URLSearchParams, Headers and FormData, and a
+    stream's callbacks and `size`. The page's functions handed over by the
+    frame's code, then the frame's functions by the page's, before the
+    frame goes and after: removed, and, at the address `?navigated` (the
+    lines led by `handed navigated|`), navigated.
+
 tt_hand_written.html         document.write and writeln in the parse, given
     strings, TrustedHTMLs and a TrustedScript whose toStrings are replaced:
     a TrustedHTML's kept text, and the others' toString.

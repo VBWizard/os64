@@ -338,7 +338,18 @@ static void tt_hand_cases(const char *capture, size_t capture_length, const char
  * [page, Chrome's line, reason, what must still hold of both lines]. */
 static const char kTtPageCompare[] =
     "(function(){function kGone(c,h){return h===c.replace(/ of the (page|frame): Failed to execute '\\w+' on 'TrustedTypePolicy': /,"
-    "/, the frame's policy, /.test(c)?' of the frame: ':' of the page: ');}var named=["
+    "/, the frame's policy, /.test(c)?' of the frame: ':' of the page: ');}"
+    /* What a callback whose window has gone, or whose giver's has, does in
+     * yonder: in a member of the page's, the same refusal; in a page's
+     * object's acceptNode, another; in a stream, a refusal where Chrome
+     * runs it. */
+    "var kNo='Error of the page: The provided callback is no longer runnable., none ran';"
+    "function kRefused(c,h){return h===c.replace(/ throws .*$/,' throws '+kNo);}"
+    "function kFilter(c,h){return h===c.replace(/ = [A-Z]+, ran acceptNode$/,"
+    "' throws InvalidStateError of the page: The host callback is inactive, none ran');}"
+    "function kStream(c,h){return h===c.replace(/, made( earlier| now)?(, then its closed)? (=|rejects) .*$/,"
+    "function(all,when,closed){return ', made'+(when||'')+(closed||'')+(when?' rejects ':' throws ')+kNo;});}"
+    "function kCancel(c,h){return h===c.replace(/none ran$/,'ran cancel');}var named=["
     /* DEBTS.md, "A DataCloneError's message is not Chrome's". */
     "['clone','^(structuredClone|postMessage) throws DataCloneError: ','the clone refuses in its own words',"
     "function(c,h){return /^[A-Za-z]+ throws DataCloneError: /.test(h)&&c.split(':')[0]===h.split(':')[0];}],"
@@ -364,6 +375,16 @@ static const char kTtPageCompare[] =
      * its words lack the prefix, and it is the member's realm's. */
     "['callbacks','is no longer runnable','a refused callback\\'s Error is the member\\'s, unprefixed',kGone],"
     "['callbacks navigated','is no longer runnable','a refused callback\\'s Error is the member\\'s, unprefixed',kGone],"
+    "['handed','is no longer runnable','a refused callback\\'s Error is the member\\'s, unprefixed',kRefused],"
+    "['handed navigated','is no longer runnable','a refused callback\\'s Error is the member\\'s, unprefixed',kRefused],"
+    /* DEBTS.md, "A page's filter object is refused". */
+    "['handed',', the frame\\'s functions, .*, an object, .*nextNode = ','the rule asks about the function',kFilter],"
+    "['handed navigated',', the frame\\'s functions, .*, an object, .*nextNode = ','the rule asks about the function',kFilter],"
+    /* DEBTS.md, "A stream's callbacks are refused". */
+    "['handed','^removed, .* a (byte )?(source|sink|transformer)[ ,]','a stream keeps the rule',kStream],"
+    "['handed navigated','^navigated, .* a (byte )?(source|sink|transformer)[ ,]','a stream keeps the rule',kStream],"
+    "['handed','^live, .* a transformer, cancel, made now = ','a transformer\\'s cancel runs',kCancel],"
+    "['handed navigated','^live, .* a transformer, cancel, made now = ','a transformer\\'s cancel runs',kCancel],"
     "];"
     "var want=capture.split('\\n').filter(function(l){return l.indexOf(__ttpage+'|')===0;})"
     ".map(function(l){return l.slice(__ttpage.length+1);}),got=document.body.textContent.split('\\n'),bad=[],used={};"
@@ -653,6 +674,8 @@ static void dom_tt_cases(void)
         tt_frame_page_case("borrowed", false, capture, capture_length);
         tt_frame_page_case("callbacks", false, capture, capture_length);
         tt_frame_page_case("callbacks", true, capture, capture_length);
+        tt_frame_page_case("handed", false, capture, capture_length);
+        tt_frame_page_case("handed", true, capture, capture_length);
         tt_written_case(capture);
         chrome_agent = agent;
     }

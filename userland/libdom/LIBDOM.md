@@ -282,6 +282,38 @@ window from its receiver, by identity or by its record, asks it when that window
 another's; a node's members keep the node rules instead. Window and
 Location keep their own checks (`d_member_access`).
 
+**A callback whose answer is needed at once** (`DSynchronousCallback`,
+report.c). It is captured where it is handed over and called through
+`d_synchronous_call` or `d_synchronous_invoke`. It runs only while both
+its own window and the window whose code handed it over are there
+(`d_capture_retired`, Blink's rule), and a call of one that can run no
+more throws a plain Error, "The provided callback is no longer
+runnable." (Chrome's words have the member's name before them, and its
+Error is the callback's window's where yonder's is the member's:
+DEBTS.md, "Under the Chrome agent many of the binding's refusals".) Code
+of a window that has gone still runs, and a callback it hands over is
+taken with the ordinary answer and refused at its call. By what takes
+it, with Chrome 159's answer when a removed or navigated frame's code
+hands over a live page's function:
+
+| what takes it | Chrome 159 | yonder | captured |
+|---|---|---|---|
+| `createTreeWalker`, a function or an object | made, its `filter` the one given; `nextNode` throws the Error | the same | `tt_hand_handed.html`, the frame's code, `TreeWalker` |
+| `createNodeIterator`, a function or an object | the same | the same | the same page, `NodeIterator` |
+| `URLSearchParams`' `forEach` | throws the Error, nothing called | the same | the same page, `URLSearchParams` |
+| `Headers`' `forEach` | the same | the same | the same page, `Headers` |
+| `FormData`'s `forEach` | the same | the same | the same page, `FormData` |
+| `createPolicy`, a Trusted Types policy's callbacks | made; its `createHTML` throws the Error | the same | `tt_hand_callbacks.html`, the policies the frame's code made |
+| a stream's callbacks and a strategy's `size` | not this rule: the callback runs (but a transformer's `cancel`, which Chrome does not run for a live frame's code either) | the Error: thrown by the constructor for a `start`, else what the operation rejects with | `tt_hand_handed.html`, the frame's code; DEBTS.md, "A stream's callbacks are refused once their window" |
+
+The page's code handing over a removed frame's function is refused the
+same way by all of them, but for two: Chrome runs a stream's callback
+there too, and it asks the rule of a filter that is an object about the
+object's window, so a page's object whose `acceptNode` is the frame's
+function runs, where yonder refuses it (DEBTS.md, "A page's filter
+object is refused"). The pages are in `tools/tt_captures`; their rows
+are cases of the DOM host's `tt` part.
+
 Child collections and tag queries are native live objects with `length`,
 `item(index)` and indexed access. A query refreshes against the HTML version;
 its node-vector replacement is staged before publication. A held collection

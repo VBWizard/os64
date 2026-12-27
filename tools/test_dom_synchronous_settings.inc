@@ -204,9 +204,9 @@ static void dom_synchronous_settings_cases(void)
         }
         {
             /* Handed over by code whose window has gone: taken, and refused
-             * where it would be called, as Chrome 159 does for a TreeWalker,
-             * the three forEach and a Trusted Types policy
-             * (tt_hand_callbacks.html). */
+             * where it would be called, as Chrome 159 does for a TreeWalker
+             * and the three forEach (tools/tt_captures/tt_hand_handed.html,
+             * whose rows are cases of the tt part). */
             CeFixture f;if(!sync_open(&f,policy,6)){ce_close(&f);continue;}
             JSValue g=JS_GetGlobalObject(ce_contexts[0]);
             check(JS_SetPropertyStr(ce_contexts[0],g,"retireA",JS_NewCFunctionMagic(ce_contexts[0],ce_retire,"retireA",0,JS_CFUNC_generic_magic,0))>=0,

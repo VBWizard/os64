@@ -1090,3 +1090,443 @@ callbacks navigated|navigated, a policy the frame's code makes now of the page's
 callbacks navigated|navigated, its createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
 callbacks navigated|navigated, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
 callbacks navigated|navigated, the frame's code asking the frame's factory throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+handed|live, the frame's code, TreeWalker, a function, made earlier, nextNode = P, ran filter
+handed|live, the frame's code, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed|live, the frame's code, TreeWalker, a function, its filter = true, none ran
+handed|live, the frame's code, TreeWalker, a function, its nextNode = P, ran filter
+handed|live, the frame's code, TreeWalker, an object, made earlier, nextNode = P, ran acceptNode
+handed|live, the frame's code, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed|live, the frame's code, TreeWalker, an object, its filter = true, none ran
+handed|live, the frame's code, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed|live, the frame's code, NodeIterator, a function, made earlier, nextNode = DIV, ran filter
+handed|live, the frame's code, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed|live, the frame's code, NodeIterator, a function, its filter = true, none ran
+handed|live, the frame's code, NodeIterator, a function, its nextNode = DIV, ran filter
+handed|live, the frame's code, NodeIterator, an object, made earlier, nextNode = DIV, ran acceptNode
+handed|live, the frame's code, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed|live, the frame's code, NodeIterator, an object, its filter = true, none ran
+handed|live, the frame's code, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed|live, the frame's code, URLSearchParams, forEach = undefined, ran pair pair
+handed|live, the frame's code, Headers, forEach = undefined, ran pair pair
+handed|live, the frame's code, FormData, forEach = undefined, ran pair pair
+handed|live, the frame's code, a source, read, made now = {chunk, false}, ran pull
+handed|live, the frame's code, a source, read, made now, then its closed = pending, none ran
+handed|live, the frame's code, a source, cancel, made now = undefined, ran cancel
+handed|live, the frame's code, a source, cancel, made now, then its closed = undefined, none ran
+handed|live, the frame's code, a byte source, read, made now = false, ran pull
+handed|live, the frame's code, a byte source, read, made now, then its closed = pending, none ran
+handed|live, the frame's code, a byte source, cancel, made now = undefined, ran cancel
+handed|live, the frame's code, a byte source, cancel, made now, then its closed = undefined, none ran
+handed|live, the frame's code, a sink, write, made now = undefined, ran write
+handed|live, the frame's code, a sink, write, made now, then its closed = pending, none ran
+handed|live, the frame's code, a sink, close, made now = undefined, ran close
+handed|live, the frame's code, a sink, close, made now, then its closed = undefined, none ran
+handed|live, the frame's code, a sink, abort, made now = undefined, ran abort
+handed|live, the frame's code, a sink, abort, made now, then its closed rejects why, none ran
+handed|live, the frame's code, a sink with a size, write, made now = undefined, ran size
+handed|live, the frame's code, a sink with a size, write, made now, then its closed = pending, none ran
+handed|live, the frame's code, a transformer, write, made now = undefined, ran transform
+handed|live, the frame's code, a transformer, write, made now, then its closed = pending, none ran
+handed|live, the frame's code, a transformer, close, made now = undefined, ran flush
+handed|live, the frame's code, a transformer, close, made now, then its closed = undefined, none ran
+handed|live, the frame's code, a transformer, cancel, made now = undefined, none ran
+handed|live, the frame's code, a transformer, cancel, made now, then its closed rejects why, none ran
+handed|live, the frame's code, a source with a start, made = [object ReadableStream], ran start
+handed|live, the frame's code, a sink with a start, made = [object WritableStream], ran start
+handed|live, the frame's code, a transformer with a start, made = [object TransformStream], ran start
+handed|live, the frame's functions, TreeWalker, a function, made earlier, nextNode = P, ran filter
+handed|live, the frame's functions, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed|live, the frame's functions, TreeWalker, a function, its filter = true, none ran
+handed|live, the frame's functions, TreeWalker, a function, its nextNode = P, ran filter
+handed|live, the frame's functions, TreeWalker, an object, made earlier, nextNode = P, ran acceptNode
+handed|live, the frame's functions, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed|live, the frame's functions, TreeWalker, an object, its filter = true, none ran
+handed|live, the frame's functions, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed|live, the frame's functions, NodeIterator, a function, made earlier, nextNode = DIV, ran filter
+handed|live, the frame's functions, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed|live, the frame's functions, NodeIterator, a function, its filter = true, none ran
+handed|live, the frame's functions, NodeIterator, a function, its nextNode = DIV, ran filter
+handed|live, the frame's functions, NodeIterator, an object, made earlier, nextNode = DIV, ran acceptNode
+handed|live, the frame's functions, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed|live, the frame's functions, NodeIterator, an object, its filter = true, none ran
+handed|live, the frame's functions, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed|live, the frame's functions, URLSearchParams, forEach = undefined, ran pair pair
+handed|live, the frame's functions, Headers, forEach = undefined, ran pair pair
+handed|live, the frame's functions, FormData, forEach = undefined, ran pair pair
+handed|live, the frame's functions, a source, read, made now = {chunk, false}, ran pull
+handed|live, the frame's functions, a source, read, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a source, cancel, made now = undefined, ran cancel
+handed|live, the frame's functions, a source, cancel, made now, then its closed = undefined, none ran
+handed|live, the frame's functions, a byte source, read, made now = false, ran pull
+handed|live, the frame's functions, a byte source, read, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a byte source, cancel, made now = undefined, ran cancel
+handed|live, the frame's functions, a byte source, cancel, made now, then its closed = undefined, none ran
+handed|live, the frame's functions, a sink, write, made now = undefined, ran write
+handed|live, the frame's functions, a sink, write, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a sink, close, made now = undefined, ran close
+handed|live, the frame's functions, a sink, close, made now, then its closed = undefined, none ran
+handed|live, the frame's functions, a sink, abort, made now = undefined, ran abort
+handed|live, the frame's functions, a sink, abort, made now, then its closed rejects why, none ran
+handed|live, the frame's functions, a sink with a size, write, made now = undefined, ran size
+handed|live, the frame's functions, a sink with a size, write, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a transformer, write, made now = undefined, ran transform
+handed|live, the frame's functions, a transformer, write, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a transformer, close, made now = undefined, ran flush
+handed|live, the frame's functions, a transformer, close, made now, then its closed = undefined, none ran
+handed|live, the frame's functions, a transformer, cancel, made now = undefined, none ran
+handed|live, the frame's functions, a transformer, cancel, made now, then its closed rejects why, none ran
+handed|live, the frame's functions, a source with a start, made = [object ReadableStream], ran start
+handed|live, the frame's functions, a sink with a start, made = [object WritableStream], ran start
+handed|live, the frame's functions, a transformer with a start, made = [object TransformStream], ran start
+handed|removed, the frame's code, TreeWalker, a function, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed|removed, the frame's code, TreeWalker, a function, its filter = true, none ran
+handed|removed, the frame's code, TreeWalker, a function, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, TreeWalker, an object, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed|removed, the frame's code, TreeWalker, an object, its filter = true, none ran
+handed|removed, the frame's code, TreeWalker, an object, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, NodeIterator, a function, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed|removed, the frame's code, NodeIterator, a function, its filter = true, none ran
+handed|removed, the frame's code, NodeIterator, a function, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, NodeIterator, an object, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed|removed, the frame's code, NodeIterator, an object, its filter = true, none ran
+handed|removed, the frame's code, NodeIterator, an object, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, URLSearchParams, forEach throws Error of the page: Failed to execute 'forEach' on 'URLSearchParams': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, Headers, forEach throws Error of the page: Failed to execute 'forEach' on 'Headers': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, FormData, forEach throws Error of the page: Failed to execute 'forEach' on 'FormData': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, a source, read, made earlier = {chunk, false}, ran pull
+handed|removed, the frame's code, a source, read, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a source, read, made now = {chunk, false}, ran pull
+handed|removed, the frame's code, a source, read, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a source, cancel, made earlier = undefined, ran cancel
+handed|removed, the frame's code, a source, cancel, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's code, a source, cancel, made now = undefined, ran cancel
+handed|removed, the frame's code, a source, cancel, made now, then its closed = undefined, none ran
+handed|removed, the frame's code, a byte source, read, made earlier = false, ran pull
+handed|removed, the frame's code, a byte source, read, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a byte source, read, made now = false, ran pull
+handed|removed, the frame's code, a byte source, read, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a byte source, cancel, made earlier = undefined, ran cancel
+handed|removed, the frame's code, a byte source, cancel, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's code, a byte source, cancel, made now = undefined, ran cancel
+handed|removed, the frame's code, a byte source, cancel, made now, then its closed = undefined, none ran
+handed|removed, the frame's code, a sink, write, made earlier = undefined, ran write
+handed|removed, the frame's code, a sink, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a sink, write, made now = undefined, ran write
+handed|removed, the frame's code, a sink, write, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a sink, close, made earlier = undefined, ran close
+handed|removed, the frame's code, a sink, close, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's code, a sink, close, made now = undefined, ran close
+handed|removed, the frame's code, a sink, close, made now, then its closed = undefined, none ran
+handed|removed, the frame's code, a sink, abort, made earlier = undefined, ran abort
+handed|removed, the frame's code, a sink, abort, made earlier, then its closed rejects why, none ran
+handed|removed, the frame's code, a sink, abort, made now = undefined, ran abort
+handed|removed, the frame's code, a sink, abort, made now, then its closed rejects why, none ran
+handed|removed, the frame's code, a sink with a size, write, made earlier = undefined, ran size
+handed|removed, the frame's code, a sink with a size, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a sink with a size, write, made now = undefined, ran size
+handed|removed, the frame's code, a sink with a size, write, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a transformer, write, made earlier = undefined, ran transform
+handed|removed, the frame's code, a transformer, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a transformer, write, made now = undefined, ran transform
+handed|removed, the frame's code, a transformer, write, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a transformer, close, made earlier = undefined, ran flush
+handed|removed, the frame's code, a transformer, close, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's code, a transformer, close, made now = undefined, ran flush
+handed|removed, the frame's code, a transformer, close, made now, then its closed = undefined, none ran
+handed|removed, the frame's code, a transformer, cancel, made earlier = undefined, none ran
+handed|removed, the frame's code, a transformer, cancel, made earlier, then its closed rejects why, none ran
+handed|removed, the frame's code, a transformer, cancel, made now = undefined, none ran
+handed|removed, the frame's code, a transformer, cancel, made now, then its closed rejects why, none ran
+handed|removed, the frame's code, a source with a start, made = [object ReadableStream], ran start
+handed|removed, the frame's code, a sink with a start, made = [object WritableStream], ran start
+handed|removed, the frame's code, a transformer with a start, made = [object TransformStream], ran start
+handed|removed, the frame's functions, TreeWalker, a function, made earlier, nextNode throws Error of the frame: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed|removed, the frame's functions, TreeWalker, a function, its filter = true, none ran
+handed|removed, the frame's functions, TreeWalker, a function, its nextNode throws Error of the frame: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, TreeWalker, an object, made earlier, nextNode = I, ran acceptNode
+handed|removed, the frame's functions, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed|removed, the frame's functions, TreeWalker, an object, its filter = true, none ran
+handed|removed, the frame's functions, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed|removed, the frame's functions, NodeIterator, a function, made earlier, nextNode throws Error of the frame: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed|removed, the frame's functions, NodeIterator, a function, its filter = true, none ran
+handed|removed, the frame's functions, NodeIterator, a function, its nextNode throws Error of the frame: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, NodeIterator, an object, made earlier, nextNode = P, ran acceptNode
+handed|removed, the frame's functions, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed|removed, the frame's functions, NodeIterator, an object, its filter = true, none ran
+handed|removed, the frame's functions, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed|removed, the frame's functions, URLSearchParams, forEach throws Error of the frame: Failed to execute 'forEach' on 'URLSearchParams': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, Headers, forEach throws Error of the frame: Failed to execute 'forEach' on 'Headers': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, FormData, forEach throws Error of the frame: Failed to execute 'forEach' on 'FormData': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, a source, read, made earlier = {chunk, false}, ran pull
+handed|removed, the frame's functions, a source, read, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a source, read, made now = {chunk, false}, ran pull
+handed|removed, the frame's functions, a source, read, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a source, cancel, made earlier = undefined, ran cancel
+handed|removed, the frame's functions, a source, cancel, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's functions, a source, cancel, made now = undefined, ran cancel
+handed|removed, the frame's functions, a source, cancel, made now, then its closed = undefined, none ran
+handed|removed, the frame's functions, a byte source, read, made earlier = false, ran pull
+handed|removed, the frame's functions, a byte source, read, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a byte source, read, made now = false, ran pull
+handed|removed, the frame's functions, a byte source, read, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a byte source, cancel, made earlier = undefined, ran cancel
+handed|removed, the frame's functions, a byte source, cancel, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's functions, a byte source, cancel, made now = undefined, ran cancel
+handed|removed, the frame's functions, a byte source, cancel, made now, then its closed = undefined, none ran
+handed|removed, the frame's functions, a sink, write, made earlier = undefined, ran write
+handed|removed, the frame's functions, a sink, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a sink, write, made now = undefined, ran write
+handed|removed, the frame's functions, a sink, write, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a sink, close, made earlier = undefined, ran close
+handed|removed, the frame's functions, a sink, close, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's functions, a sink, close, made now = undefined, ran close
+handed|removed, the frame's functions, a sink, close, made now, then its closed = undefined, none ran
+handed|removed, the frame's functions, a sink, abort, made earlier = undefined, ran abort
+handed|removed, the frame's functions, a sink, abort, made earlier, then its closed rejects why, none ran
+handed|removed, the frame's functions, a sink, abort, made now = undefined, ran abort
+handed|removed, the frame's functions, a sink, abort, made now, then its closed rejects why, none ran
+handed|removed, the frame's functions, a sink with a size, write, made earlier = undefined, ran size
+handed|removed, the frame's functions, a sink with a size, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a sink with a size, write, made now = undefined, ran size
+handed|removed, the frame's functions, a sink with a size, write, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a transformer, write, made earlier = undefined, ran transform
+handed|removed, the frame's functions, a transformer, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a transformer, write, made now = undefined, ran transform
+handed|removed, the frame's functions, a transformer, write, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a transformer, close, made earlier = undefined, ran flush
+handed|removed, the frame's functions, a transformer, close, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's functions, a transformer, close, made now = undefined, ran flush
+handed|removed, the frame's functions, a transformer, close, made now, then its closed = undefined, none ran
+handed|removed, the frame's functions, a transformer, cancel, made earlier = undefined, none ran
+handed|removed, the frame's functions, a transformer, cancel, made earlier, then its closed rejects why, none ran
+handed|removed, the frame's functions, a transformer, cancel, made now = undefined, none ran
+handed|removed, the frame's functions, a transformer, cancel, made now, then its closed rejects why, none ran
+handed|removed, the frame's functions, a source with a start, made = [object ReadableStream], ran start
+handed|removed, the frame's functions, a sink with a start, made = [object WritableStream], ran start
+handed|removed, the frame's functions, a transformer with a start, made = [object TransformStream], ran start
+handed navigated|live, the frame's code, TreeWalker, a function, made earlier, nextNode = P, ran filter
+handed navigated|live, the frame's code, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed navigated|live, the frame's code, TreeWalker, a function, its filter = true, none ran
+handed navigated|live, the frame's code, TreeWalker, a function, its nextNode = P, ran filter
+handed navigated|live, the frame's code, TreeWalker, an object, made earlier, nextNode = P, ran acceptNode
+handed navigated|live, the frame's code, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed navigated|live, the frame's code, TreeWalker, an object, its filter = true, none ran
+handed navigated|live, the frame's code, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed navigated|live, the frame's code, NodeIterator, a function, made earlier, nextNode = DIV, ran filter
+handed navigated|live, the frame's code, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed navigated|live, the frame's code, NodeIterator, a function, its filter = true, none ran
+handed navigated|live, the frame's code, NodeIterator, a function, its nextNode = DIV, ran filter
+handed navigated|live, the frame's code, NodeIterator, an object, made earlier, nextNode = DIV, ran acceptNode
+handed navigated|live, the frame's code, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed navigated|live, the frame's code, NodeIterator, an object, its filter = true, none ran
+handed navigated|live, the frame's code, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed navigated|live, the frame's code, URLSearchParams, forEach = undefined, ran pair pair
+handed navigated|live, the frame's code, Headers, forEach = undefined, ran pair pair
+handed navigated|live, the frame's code, FormData, forEach = undefined, ran pair pair
+handed navigated|live, the frame's code, a source, read, made now = {chunk, false}, ran pull
+handed navigated|live, the frame's code, a source, read, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a source, cancel, made now = undefined, ran cancel
+handed navigated|live, the frame's code, a source, cancel, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's code, a byte source, read, made now = false, ran pull
+handed navigated|live, the frame's code, a byte source, read, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a byte source, cancel, made now = undefined, ran cancel
+handed navigated|live, the frame's code, a byte source, cancel, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's code, a sink, write, made now = undefined, ran write
+handed navigated|live, the frame's code, a sink, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a sink, close, made now = undefined, ran close
+handed navigated|live, the frame's code, a sink, close, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's code, a sink, abort, made now = undefined, ran abort
+handed navigated|live, the frame's code, a sink, abort, made now, then its closed rejects why, none ran
+handed navigated|live, the frame's code, a sink with a size, write, made now = undefined, ran size
+handed navigated|live, the frame's code, a sink with a size, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a transformer, write, made now = undefined, ran transform
+handed navigated|live, the frame's code, a transformer, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a transformer, close, made now = undefined, ran flush
+handed navigated|live, the frame's code, a transformer, close, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's code, a transformer, cancel, made now = undefined, none ran
+handed navigated|live, the frame's code, a transformer, cancel, made now, then its closed rejects why, none ran
+handed navigated|live, the frame's code, a source with a start, made = [object ReadableStream], ran start
+handed navigated|live, the frame's code, a sink with a start, made = [object WritableStream], ran start
+handed navigated|live, the frame's code, a transformer with a start, made = [object TransformStream], ran start
+handed navigated|live, the frame's functions, TreeWalker, a function, made earlier, nextNode = P, ran filter
+handed navigated|live, the frame's functions, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed navigated|live, the frame's functions, TreeWalker, a function, its filter = true, none ran
+handed navigated|live, the frame's functions, TreeWalker, a function, its nextNode = P, ran filter
+handed navigated|live, the frame's functions, TreeWalker, an object, made earlier, nextNode = P, ran acceptNode
+handed navigated|live, the frame's functions, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed navigated|live, the frame's functions, TreeWalker, an object, its filter = true, none ran
+handed navigated|live, the frame's functions, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed navigated|live, the frame's functions, NodeIterator, a function, made earlier, nextNode = DIV, ran filter
+handed navigated|live, the frame's functions, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed navigated|live, the frame's functions, NodeIterator, a function, its filter = true, none ran
+handed navigated|live, the frame's functions, NodeIterator, a function, its nextNode = DIV, ran filter
+handed navigated|live, the frame's functions, NodeIterator, an object, made earlier, nextNode = DIV, ran acceptNode
+handed navigated|live, the frame's functions, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed navigated|live, the frame's functions, NodeIterator, an object, its filter = true, none ran
+handed navigated|live, the frame's functions, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed navigated|live, the frame's functions, URLSearchParams, forEach = undefined, ran pair pair
+handed navigated|live, the frame's functions, Headers, forEach = undefined, ran pair pair
+handed navigated|live, the frame's functions, FormData, forEach = undefined, ran pair pair
+handed navigated|live, the frame's functions, a source, read, made now = {chunk, false}, ran pull
+handed navigated|live, the frame's functions, a source, read, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a source, cancel, made now = undefined, ran cancel
+handed navigated|live, the frame's functions, a source, cancel, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's functions, a byte source, read, made now = false, ran pull
+handed navigated|live, the frame's functions, a byte source, read, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a byte source, cancel, made now = undefined, ran cancel
+handed navigated|live, the frame's functions, a byte source, cancel, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's functions, a sink, write, made now = undefined, ran write
+handed navigated|live, the frame's functions, a sink, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a sink, close, made now = undefined, ran close
+handed navigated|live, the frame's functions, a sink, close, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's functions, a sink, abort, made now = undefined, ran abort
+handed navigated|live, the frame's functions, a sink, abort, made now, then its closed rejects why, none ran
+handed navigated|live, the frame's functions, a sink with a size, write, made now = undefined, ran size
+handed navigated|live, the frame's functions, a sink with a size, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a transformer, write, made now = undefined, ran transform
+handed navigated|live, the frame's functions, a transformer, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a transformer, close, made now = undefined, ran flush
+handed navigated|live, the frame's functions, a transformer, close, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's functions, a transformer, cancel, made now = undefined, none ran
+handed navigated|live, the frame's functions, a transformer, cancel, made now, then its closed rejects why, none ran
+handed navigated|live, the frame's functions, a source with a start, made = [object ReadableStream], ran start
+handed navigated|live, the frame's functions, a sink with a start, made = [object WritableStream], ran start
+handed navigated|live, the frame's functions, a transformer with a start, made = [object TransformStream], ran start
+handed navigated|navigated, the frame's code, TreeWalker, a function, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed navigated|navigated, the frame's code, TreeWalker, a function, its filter = true, none ran
+handed navigated|navigated, the frame's code, TreeWalker, a function, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, TreeWalker, an object, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed navigated|navigated, the frame's code, TreeWalker, an object, its filter = true, none ran
+handed navigated|navigated, the frame's code, TreeWalker, an object, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, NodeIterator, a function, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed navigated|navigated, the frame's code, NodeIterator, a function, its filter = true, none ran
+handed navigated|navigated, the frame's code, NodeIterator, a function, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, NodeIterator, an object, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed navigated|navigated, the frame's code, NodeIterator, an object, its filter = true, none ran
+handed navigated|navigated, the frame's code, NodeIterator, an object, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, URLSearchParams, forEach throws Error of the page: Failed to execute 'forEach' on 'URLSearchParams': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, Headers, forEach throws Error of the page: Failed to execute 'forEach' on 'Headers': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, FormData, forEach throws Error of the page: Failed to execute 'forEach' on 'FormData': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, a source, read, made earlier = {chunk, false}, ran pull
+handed navigated|navigated, the frame's code, a source, read, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a source, read, made now = {chunk, false}, ran pull
+handed navigated|navigated, the frame's code, a source, read, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a source, cancel, made earlier = undefined, ran cancel
+handed navigated|navigated, the frame's code, a source, cancel, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a source, cancel, made now = undefined, ran cancel
+handed navigated|navigated, the frame's code, a source, cancel, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a byte source, read, made earlier = false, ran pull
+handed navigated|navigated, the frame's code, a byte source, read, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a byte source, read, made now = false, ran pull
+handed navigated|navigated, the frame's code, a byte source, read, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a byte source, cancel, made earlier = undefined, ran cancel
+handed navigated|navigated, the frame's code, a byte source, cancel, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a byte source, cancel, made now = undefined, ran cancel
+handed navigated|navigated, the frame's code, a byte source, cancel, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a sink, write, made earlier = undefined, ran write
+handed navigated|navigated, the frame's code, a sink, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a sink, write, made now = undefined, ran write
+handed navigated|navigated, the frame's code, a sink, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a sink, close, made earlier = undefined, ran close
+handed navigated|navigated, the frame's code, a sink, close, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a sink, close, made now = undefined, ran close
+handed navigated|navigated, the frame's code, a sink, close, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a sink, abort, made earlier = undefined, ran abort
+handed navigated|navigated, the frame's code, a sink, abort, made earlier, then its closed rejects why, none ran
+handed navigated|navigated, the frame's code, a sink, abort, made now = undefined, ran abort
+handed navigated|navigated, the frame's code, a sink, abort, made now, then its closed rejects why, none ran
+handed navigated|navigated, the frame's code, a sink with a size, write, made earlier = undefined, ran size
+handed navigated|navigated, the frame's code, a sink with a size, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a sink with a size, write, made now = undefined, ran size
+handed navigated|navigated, the frame's code, a sink with a size, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a transformer, write, made earlier = undefined, ran transform
+handed navigated|navigated, the frame's code, a transformer, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a transformer, write, made now = undefined, ran transform
+handed navigated|navigated, the frame's code, a transformer, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a transformer, close, made earlier = undefined, ran flush
+handed navigated|navigated, the frame's code, a transformer, close, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a transformer, close, made now = undefined, ran flush
+handed navigated|navigated, the frame's code, a transformer, close, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a transformer, cancel, made earlier = undefined, none ran
+handed navigated|navigated, the frame's code, a transformer, cancel, made earlier, then its closed rejects why, none ran
+handed navigated|navigated, the frame's code, a transformer, cancel, made now = undefined, none ran
+handed navigated|navigated, the frame's code, a transformer, cancel, made now, then its closed rejects why, none ran
+handed navigated|navigated, the frame's code, a source with a start, made = [object ReadableStream], ran start
+handed navigated|navigated, the frame's code, a sink with a start, made = [object WritableStream], ran start
+handed navigated|navigated, the frame's code, a transformer with a start, made = [object TransformStream], ran start
+handed navigated|navigated, the frame's functions, TreeWalker, a function, made earlier, nextNode throws Error of the frame: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed navigated|navigated, the frame's functions, TreeWalker, a function, its filter = true, none ran
+handed navigated|navigated, the frame's functions, TreeWalker, a function, its nextNode throws Error of the frame: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, TreeWalker, an object, made earlier, nextNode = I, ran acceptNode
+handed navigated|navigated, the frame's functions, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed navigated|navigated, the frame's functions, TreeWalker, an object, its filter = true, none ran
+handed navigated|navigated, the frame's functions, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed navigated|navigated, the frame's functions, NodeIterator, a function, made earlier, nextNode throws Error of the frame: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed navigated|navigated, the frame's functions, NodeIterator, a function, its filter = true, none ran
+handed navigated|navigated, the frame's functions, NodeIterator, a function, its nextNode throws Error of the frame: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, NodeIterator, an object, made earlier, nextNode = P, ran acceptNode
+handed navigated|navigated, the frame's functions, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed navigated|navigated, the frame's functions, NodeIterator, an object, its filter = true, none ran
+handed navigated|navigated, the frame's functions, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed navigated|navigated, the frame's functions, URLSearchParams, forEach throws Error of the frame: Failed to execute 'forEach' on 'URLSearchParams': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, Headers, forEach throws Error of the frame: Failed to execute 'forEach' on 'Headers': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, FormData, forEach throws Error of the frame: Failed to execute 'forEach' on 'FormData': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, a source, read, made earlier = {chunk, false}, ran pull
+handed navigated|navigated, the frame's functions, a source, read, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a source, read, made now = {chunk, false}, ran pull
+handed navigated|navigated, the frame's functions, a source, read, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a source, cancel, made earlier = undefined, ran cancel
+handed navigated|navigated, the frame's functions, a source, cancel, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a source, cancel, made now = undefined, ran cancel
+handed navigated|navigated, the frame's functions, a source, cancel, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a byte source, read, made earlier = false, ran pull
+handed navigated|navigated, the frame's functions, a byte source, read, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a byte source, read, made now = false, ran pull
+handed navigated|navigated, the frame's functions, a byte source, read, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a byte source, cancel, made earlier = undefined, ran cancel
+handed navigated|navigated, the frame's functions, a byte source, cancel, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a byte source, cancel, made now = undefined, ran cancel
+handed navigated|navigated, the frame's functions, a byte source, cancel, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a sink, write, made earlier = undefined, ran write
+handed navigated|navigated, the frame's functions, a sink, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a sink, write, made now = undefined, ran write
+handed navigated|navigated, the frame's functions, a sink, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a sink, close, made earlier = undefined, ran close
+handed navigated|navigated, the frame's functions, a sink, close, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a sink, close, made now = undefined, ran close
+handed navigated|navigated, the frame's functions, a sink, close, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a sink, abort, made earlier = undefined, ran abort
+handed navigated|navigated, the frame's functions, a sink, abort, made earlier, then its closed rejects why, none ran
+handed navigated|navigated, the frame's functions, a sink, abort, made now = undefined, ran abort
+handed navigated|navigated, the frame's functions, a sink, abort, made now, then its closed rejects why, none ran
+handed navigated|navigated, the frame's functions, a sink with a size, write, made earlier = undefined, ran size
+handed navigated|navigated, the frame's functions, a sink with a size, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a sink with a size, write, made now = undefined, ran size
+handed navigated|navigated, the frame's functions, a sink with a size, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a transformer, write, made earlier = undefined, ran transform
+handed navigated|navigated, the frame's functions, a transformer, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a transformer, write, made now = undefined, ran transform
+handed navigated|navigated, the frame's functions, a transformer, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a transformer, close, made earlier = undefined, ran flush
+handed navigated|navigated, the frame's functions, a transformer, close, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a transformer, close, made now = undefined, ran flush
+handed navigated|navigated, the frame's functions, a transformer, close, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a transformer, cancel, made earlier = undefined, none ran
+handed navigated|navigated, the frame's functions, a transformer, cancel, made earlier, then its closed rejects why, none ran
+handed navigated|navigated, the frame's functions, a transformer, cancel, made now = undefined, none ran
+handed navigated|navigated, the frame's functions, a transformer, cancel, made now, then its closed rejects why, none ran
+handed navigated|navigated, the frame's functions, a source with a start, made = [object ReadableStream], ran start
+handed navigated|navigated, the frame's functions, a sink with a start, made = [object WritableStream], ran start
+handed navigated|navigated, the frame's functions, a transformer with a start, made = [object TransformStream], ran start
