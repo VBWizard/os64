@@ -28,6 +28,9 @@ typedef struct Context {
     uint64_t pauses[PAUSES];
     unsigned pending;
     int status;
+    bool tracing, measuring;
+    int64_t started_us, worker_us;
+    uint32_t segment;
 } Context;
 
 typedef struct {
@@ -43,6 +46,22 @@ static Renderer live = {.bell = OS64_BELL_NONE, .thread = -1};
 static Renderer offline = {.bell = OS64_BELL_NONE, .thread = -1};
 static unsigned contexts;
 static void (*notify_window)(void);
+static yonder_audio_trace_t trace_audio;
+
+// Installed before opening contexts. Polling can cache multiple results,
+// so borrow the selected context again at delivery, before script runs.
+void yonder_audio_graph_trace(yonder_audio_trace_t trace) { trace_audio = trace; }
+
+void yonder_audio_graph_selected(void *handle, int status)
+{
+    if (!trace_audio) return;
+    Context *c = handle;
+    os64_lock_acquire(&c->lock);
+    yonder_slow_render_t render = {c->worker_us, c->length, c->channels, (uint32_t)c->rate, c->segment, status};
+    os64_lock_release(&c->lock);
+    trace_audio(SLOW_AUDIO_RENDER, &render);
+}
+
 static float scratch[32][QUANTUM]; // Offline worker's partial final block.
 
 void yonder_audio_graph_init(void (*notify)(void)) { notify_window = notify; }
@@ -114,6 +133,13 @@ static uint64_t service(Context *c, bool *ring)
 static uint64_t render_offline(Context *c, bool *ring)
 {
     if (!c->running || c->cursor >= c->length) return OS64_WAIT_FOREVER;
+    // One interval per running segment. Paused time and time waiting for
+    // Window delivery fall outside the worker's two clock reads.
+    if (c->tracing && !c->measuring) {
+        c->started_us = os64_micros();
+        c->measuring = true;
+        c->segment++;
+    }
     if (c->pending && c->pauses[0] == c->cursor) {
         for (unsigned i = 1; i < c->pending; ++i) c->pauses[i - 1] = c->pauses[i];
         --c->pending;
@@ -130,6 +156,11 @@ static uint64_t render_offline(Context *c, bool *ring)
         c->cursor += QUANTUM;
         if (c->cursor < c->length) return 0;
         c->status = 1;
+    }
+    if (c->measuring) {
+        int64_t end = os64_micros();
+        c->worker_us = c->started_us >= 0 && end >= c->started_us ? end - c->started_us : -1;
+        c->measuring = false;
     }
     c->running = false;
     *ring = true;
@@ -185,6 +216,8 @@ static void *context_open(double rate, uint32_t channels, uint32_t length)
     if (!c) return NULL;
     c->graph = os64_media_graph_new(rate, channels, os64_calloc, os64_free);
     if (!c->graph) { os64_free(c); return NULL; }
+    c->tracing = trace_audio != NULL;
+    c->worker_us = -1;
     c->rate = rate;
     c->channels = channels;
     c->length = length;
@@ -194,6 +227,7 @@ static void *context_open(double rate, uint32_t channels, uint32_t length)
 
 static void context_close(void *handle)
 {
+    if (trace_audio) trace_audio(SLOW_CLOSE_BEGIN, NULL);
     Context *c = handle;
     Renderer *r = c->length ? &offline : &live;
     if (c->linked) {
@@ -221,7 +255,9 @@ static void context_close(void *handle)
         r->quit = true;
         os64_lock_release(&r->lock);
         os64_bell_ring(&r->bell);
+        if (trace_audio) trace_audio(SLOW_JOIN_BEGIN, NULL);
         os64_thread_join(r->thread, NULL);
+        if (trace_audio) trace_audio(SLOW_JOIN_END, NULL);
         os64_close(r->thread);
         r->thread = -1;
         os64_bell_close(&r->bell);
@@ -230,6 +266,7 @@ static void context_close(void *handle)
     os64_media_graph_free(c->graph);
     --contexts;
     os64_free(c);
+    if (trace_audio) trace_audio(SLOW_CLOSE_END, NULL);
 }
 
 // Window thread. Defer the mixer until activation and a scheduled source.
