@@ -1620,10 +1620,14 @@ address. A POST's answer is the frame's document, a 204 leaves the frame
 the one it had, and no entry is added to the history (DEBTS.md). A frame
 whose document ran no script has a window made for it when its `<body
 onhashchange>` would hear a place's link (`frame_door`; the event is one
-of `modern`'s, the move is not). A page not yet
-shown performs its frames' asks and not its own (DEBTS.md). Not built, each
-a DEBTS.md row: a name of another window's or of none, a POST into a window,
-the reload of a POST's document as a POST, a stand-in clicked in a frame.
+of `modern`'s, the move is not). A page not yet shown performs what is
+aimed at a frame of it, and what a frame aims at it, and not a link or a
+form of its own that goes in place (DEBTS.md). A frame saves nothing: a
+link or a form aimed at one and answered with a file is a load of the
+frame's that fails, where one the page follows in place offers the file to
+save (DEBTS.md, "A frame downloads nothing"). Not built, each a DEBTS.md
+row: a name of another window's or of none, a POST into a window, the
+reload of a POST's document as a POST, a stand-in clicked in a frame.
 
 Cases: `tools/test_yonder_followed.inc` (the table, both inputs' presses, a
 frame in a frame, windows, scripts off, a page still loading, the policy
@@ -2945,11 +2949,10 @@ host's to know (`dom/windows.h` § THE WINDOW'S NAME). One accessor pair,
 whichever store holds the name: the context's while the binding has one,
 `frameless_name` while it is in no cluster, never both.
 
-**What frames off cannot do.** No context holds the name, so nothing
-finds it: `window.open(url, ownName)` opens another window, and a link
-whose `target` names it is followed in its own document (DEBTS: "A link
-or a form whose `target` names a window is followed in the document it is
-in").
+**With frames off** no context holds the name, and it is still found by
+its own page: `window.open(url, ownName)` (`frameless_named`, libdom) and a
+link or form aimed at it navigate the window. It is the one name there is
+then.
 
 **The events a page meets as it is left** run nothing in yonder (DEBTS:
 "Handlers for events yonder never raises"), so the copy follows the last
@@ -3437,15 +3440,18 @@ address is unchanged (DECLINED.md).
 Every such string becomes code in one function, `address_queue`
 (`apps/yonder/scripts.c`): it is handed the address still
 percent-encoded, decodes it, and queues it as a task of the document whose
-host it is given (`MODE_ADDRESS`). Two functions there call it, each
-called from one place in `apps/yonder/yonder.c`:
+host it is given (`MODE_ADDRESS`). Two functions there call it:
 
-- `yonder_scripts_address`, from `link_followed`: a link or area of
-  the page on screen, followed by a person or by a script's `click()`. It
-  runs in the page's document, whatever its `target` names, a frame
-  included (rows J10), and its string is dropped.
+- `yonder_scripts_address`: a link or area of the page on screen, followed
+  by a person or by a script's `click()` (`link_followed`, and
+  `root_link_beside` beside an ask that waits), or one a frame aims at the
+  page (`followed_code`). It runs in the page's document, and its string is
+  dropped. One of the page's that names a frame is that frame's address
+  (below).
 - `yonder_scripts_address_string`, from `frame_js_ask`: a frame's address.
-  It runs in the frame's document. `frame_navigate_to` asks it, for:
+  It runs in the frame's document. A link or a form aimed at the frame
+  asks it, the frame's own, another frame's or the page's
+  (`followed_code`), and so does `frame_navigate_to`, for:
   - the iframe's `src`, at the birth or set later, asked by the parent
     document (`frame_navigate`, no `PageAsk`);
   - the frame's `location` (`href`, `assign()`, `replace()`), asked by the
@@ -3468,10 +3474,10 @@ the string's document keeps the page's origin, and the second address runs
 (`firefox_f37u.txt`).
 
 These take a `javascript:` string and run nothing: the page's own
-`location`, an address typed and the page's own form's `action` (libway
-refuses the scheme, `way_judge` in `session.c`); `window.open` of a new or
-another window, and another window's `location` (`links_open` and
-`links_navigate`, `apps/yonder/links.c`).
+`location`, an address typed and the `action` of a form of the page's own
+aimed at no frame (libway refuses the scheme, `way_judge` in `session.c`);
+`window.open` of a new or another window, and another window's `location`
+(`links_open` and `links_navigate`, `apps/yonder/links.c`).
 
 Cases: `YONDER_FRAMES_ONLY=javascript tools/test_yonder_scripts_host.sh`
 (`tools/test_yonder_frames_javascript.inc`, with frames off too), the DOM

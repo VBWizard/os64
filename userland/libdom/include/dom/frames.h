@@ -146,8 +146,9 @@ typedef struct {
  * `initial` is an active, origin-bearing member of this cluster, in no context.
  * That no author script has run in it is the HOST'S precondition: the one
  * symptom the call checks is a globalThis that is no longer the one installed
- * with the binding, which it refuses. `name` is the initial target name, the
- * element's `name` attribute at creation for a child (NULL reads as ""), of
+ * with the binding, which it refuses. `name` is the initial target name: for a
+ * child its element's `name` attribute as the frame was born, which a host
+ * that makes the context later has kept (NULL reads as ""), of
  * any length the cluster's budget takes (a root's carried name is given
  * after, by os64_dom_window_name_set, since it may hold NULs). Changing the
  * attribute afterwards does not rename the context. Generation starts at 1,

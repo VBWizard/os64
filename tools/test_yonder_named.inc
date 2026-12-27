@@ -15,6 +15,8 @@
 #define FN_M "<iframe id=m src=/m.html></iframe>"
 #define FN_MO "<iframe id=m src=https://other.test/m.html></iframe>"
 #define FN_O "<iframe id=o name=n src=https://other.test/o.html></iframe>"
+/* A sandbox that leaves its frame the page's origin. */
+#define FN_BOXED " sandbox='allow-scripts allow-same-origin'"
 
 typedef struct {
     const char *name, *more, *act, *went;
@@ -120,8 +122,18 @@ static const FnRow kFnRows[]={
     {.name="a sandboxed frame finds its own frame",.by_frame=true,.attrs=" sandbox=allow-scripts",
      .act="var e=document.createElement('iframe');e.id=e.name='c';document.body.appendChild(e);l.target='c';l.click()",
      .went="GET /to from -",.lands="a/c"},
-    {.name="and passes over a sibling",.by_frame=true,.attrs=" sandbox='allow-scripts allow-same-origin'",.more=FN_N,
+    {.name="and passes over a sibling",.by_frame=true,.attrs=FN_BOXED,.more=FN_N,
      .act="l.target='n';l.click()",.went="",.says="link in a frame aimed at a name no frame has"},
+    {.name="a sandboxed frame finds its own frame of its own origin",.by_frame=true,.attrs=FN_BOXED,
+     .act="var e=document.createElement('iframe');e.id=e.name='c';document.body.appendChild(e);l.target='c';l.click()",
+     .went="GET /to from /k.html",.lands="a/c"},
+    {.name="and that frame's own",.by_frame=true,.attrs=FN_BOXED,
+     .act="var e=document.createElement('iframe');e.id='c';document.body.appendChild(e);var d=e.contentDocument,"
+          "i=d.createElement('iframe');i.id=i.name='g';d.body.appendChild(i);l.target='g';l.click()",
+     .went="GET /to from /k.html",.lands="a/c/g"},
+    {.name="and sends its form there",.by_frame=true,.attrs=" sandbox='allow-scripts allow-same-origin allow-forms'",
+     .act="var e=document.createElement('iframe');e.id=e.name='c';document.body.appendChild(e);f.target='c';f.submit()",
+     .went="GET /send?q=one from /k.html",.lands="a/c"},
 
     /* Forms. */
     {.name="a form's GET",.more=FN_N,.act="f.target='n';f.submit()",.went="GET /send?q=one from /page",.lands="n"},
@@ -240,6 +252,9 @@ static const FnRow kFnRows[]={
      .went="GET /to from /k.html",.lands="n",.out="true"},
     {.name="its own name",.by_frame=true,.attrs=" name=k",.act="top.L(open('','k')===window)",.went="",.out="true"},
     {.name="the page's",.by_frame=true,.act="top.name='me';top.L(open('','me')===top)",.went="",.out="true"},
+    {.name="a sandboxed frame's own frame, of its own origin",.by_frame=true,.attrs=FN_BOXED,
+     .act="var e=document.createElement('iframe');e.id=e.name='c';document.body.appendChild(e);"
+          "top.L(open('/to','c')===e.contentWindow)",.went="GET /to from /k.html",.lands="a/c",.out="true"},
     {.name="its own frame before a sibling's",.by_frame=true,.more=FN_N,
      .act="var e=document.createElement('iframe');e.id=e.name='n';document.body.appendChild(e);"
           "top.L(open('/to','n')===e.contentWindow)",.went="GET /to from /k.html",.lands="a/n",.out="true"},
@@ -414,6 +429,56 @@ static void fn_pressed(int input) {
     }
 }
 
+/* A page its response sandboxes finds its own frames, of its origin or not,
+ * and a frame of one of them. */
+static void fn_page_sandboxed(void) {
+    static const char *const names[]={"n","m","g"}, *const lands[]={"n","m","m/g"};
+    char name[200], act[64];
+    for (size_t i=0;i<3;i++) {
+        fn_documents();
+        (void)fw_open(FW_ORIGIN "/k.html","",FW_KID,FN_PAGE FN_N "<iframe id=m name=m src=/m.html></iframe>",true);
+        fi_settle();
+        g.page.sandbox=WAY_SANDBOX_ALL&~(uint32_t)(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_ORIGIN);
+        fw_from=nfake_requests;
+        snprintf(act,sizeof(act),"l.target='%s';l.click()",names[i]);
+        bool told=frames_js(act);
+        fi_settle();
+        fi_settle();
+        const Page *at=fn_at(lands[i]);
+        snprintf(name,sizeof(name),"named: a sandboxed page finds its frame %s",lands[i]);
+        fw_check(told && os64_streq(fw_went(),"GET /to from /page") && at!=NULL && frames_text_in(at,"x")[0]!='\0',name);
+        fn_drop();
+    }
+}
+
+/* The page's scripts ended by their budget while a frame a script had
+ * touched, and renamed, is shown: its context's name went with them, and a
+ * person's press on a link finds it by the name it was born with. */
+static void fn_scripts_ended(void) {
+    frames_load_page("<style>html,body{margin:0}a{display:block;width:100px;height:25px}</style>"
+                     "<a href=/to target=n>l</a><p id=out></p>" FN_N,FW_ORIGIN "/page",true);
+    fi_settle();
+    bool told=frames_js("document.getElementById('n').contentWindow.name='z'");
+    yonder_scripts_set_execution_ms(g.page.scripts,50);
+    clock_step=1000;                     /* the deadline ends it */
+    (void)frames_js("for(;;){}");
+    clock_step=0;
+    frames_turn();
+    const Page *n=frames_of(&g.page,"n");
+    bool ended=!scripts_live() && n!=NULL && n->frame_host!=NULL && yonder_frame_binding(n->frame_host)==NULL;
+    fw_from=nfake_requests;
+    fake_resolve=fw_answer;
+    /* The failure said in the window has moved the view down. */
+    fi_ui_click(g.view.bounds.x+50,g.view.bounds.y+12);
+    (void)view_turns();
+    fi_settle();
+    fi_settle();
+    n=frames_of(&g.page,"n");
+    fw_check(told && ended && os64_streq(fw_went(),"GET /to from /page pressed") && n!=NULL &&
+             frames_text_in(n,"x")[0]!='\0',"named: with the page's scripts ended, a pressed link finds a frame they touched");
+    fn_drop();
+}
+
 /* With `frames` off an iframe is no window, and the page's own name is the
  * one name there is. */
 static void fn_frames_off(void) {
@@ -481,5 +546,7 @@ static void frames_named_cases(void) {
     fn_open_asks();
     fn_popups_off();
     for (int input=0;input<3;input++) fn_pressed(input);
+    fn_page_sandboxed();
+    fn_scripts_ended();
     fn_refusals();
 }

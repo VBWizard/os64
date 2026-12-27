@@ -502,8 +502,15 @@ mutants = [
     ('named-put-back-frame-is-the-old-one', FOLLOW,
      '        if (c != NULL && yonder_frame_removed(c->frame_host)) {', '        if (false) {', FOLLOWED),
     ('named-by-the-birth-name-for-ever', FOLLOW,
-     '    if (p->frame_host != NULL)\n        return os64_dom_window_name(yonder_frame_binding(p->frame_host), length);\n',
-     '', FOLLOWED),
+     '    if (binding != NULL)\n        return os64_dom_window_name(binding, length);\n', '    (void)binding;\n', FOLLOWED),
+    ('named-touched-frame-lost-with-its-scripts', FOLLOW,
+     '    if (binding != NULL)\n        return os64_dom_window_name(binding, length);\n',
+     '    if (p->frame_host != NULL)\n        return os64_dom_window_name(binding, length);\n', FOLLOWED),
+    ('named-own-frame-of-its-origin-sandboxed', FOLLOW,
+     '    for (Page *p = target; p != NULL; p = p->parent) {\n        way_origin_t own;\n        frame_js_origin(p, &own);\n'
+     '        familiar = familiar ||',
+     '    for (Page *p = target; p != NULL && !familiar; p = p->parent) {\n        way_origin_t own;\n'
+     '        frame_js_origin(p, &own);\n        familiar = familiar ||', FOLLOWED),
     ('named-context-by-the-attribute', SCRIPTS,
      '    const char *named = document != NULL ? document->name : NULL;\n',
      '    const os64_html_attr_t *now = os64_html_attr(element, "name");\n'

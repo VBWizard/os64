@@ -1242,7 +1242,8 @@ typedef struct Page {
     // A frame's name while no context holds it: its element's `name` as the
     // frame was born, a copy, NULL for none. What the attribute becomes
     // after names nothing; the context's name is given from this one and is
-    // the frame's from then on (page_name).
+    // the frame's while that context's window is there, which the end of
+    // the page's scripts takes away (page_name).
     char *frame_name;
     bool frame_refused, frame_doc_cluster, frame_going, frame_removed, frame_seen;
     // The types its document's handler attributes name, at the document
@@ -40185,12 +40186,9 @@ static links_start_t s_start;
 // t_pagehide, t_visibility, t_unload). Raising those events puts
 // beforeunload before the retire and the other three after it.
 // With frames off the name is the binding's own (libdom's frameless store)
-// and is carried the same way, but it is not a name anything finds: no
-// context holds it, so `window.open(url, name)` with the window's own name
-// opens another window (asked as any open is) where with frames on it
-// navigates this one, and a link whose `target` names it is followed in its
-// own document, as any named target is (DEBTS.md, a link or a form whose
-// target names a window).
+// and is carried the same way. It is the one name found then: the page's
+// own `window.open(url, name)` and a link of its own aimed at it navigate
+// this window.
 static char *s_window_name;
 static size_t s_window_name_length;
 // The start's NAVIGATE, waiting for the opener's first cookies (links_hold;

@@ -114,10 +114,13 @@ static yonder_nav_verdict_t page_may_navigate(Page *asker, Page *target, const w
 {
     yonder_nav_to_t to = target == asker ? YONDER_NAV_SELF : target->parent == NULL ? YONDER_NAV_TOP : YONDER_NAV_OTHER;
     bool familiar = false;
-    for (Page *p = target; p != NULL && !familiar; p = p->parent) {
+    for (Page *p = target; p != NULL; p = p->parent) {
         way_origin_t own;
         frame_js_origin(p, &own);
-        familiar = p == asker || way_origin_same(&own, origin);
+        familiar = familiar || p == asker || way_origin_same(&own, origin);
+        // Asked of every ancestor, familiar by then or not: a sandbox lets
+        // its document navigate the frames under it, which may be of its
+        // own origin, and no other.
         if (p == asker && p != target)
             to = YONDER_NAV_DESCENDANT;
     }
@@ -139,9 +142,11 @@ static yonder_nav_verdict_t page_may_navigate(Page *asker, Page *target, const w
 // this.
 
 // The name of `p`'s window, `*length` bytes that may hold NULs; NULL for
-// none. A context's own name, which a script may have changed; until a
-// context holds it, a frame's as it was born and the page's as it was
-// carried here.
+// none. A context's own name, which a script may have changed; with no
+// context to hold it, a frame's as it was born and the page's as it was
+// carried here. A frame has none until a script touches it, and none once
+// the page's scripts have ended, when it still shows its document and is
+// still aimed at.
 static const char *page_name(Page *p, size_t *length)
 {
     const char *name;
@@ -149,8 +154,9 @@ static const char *page_name(Page *p, size_t *length)
         name = yonder_scripts_window_name(page_scripts(p), length);
         return name != NULL ? name : window_name_kept(length);
     }
-    if (p->frame_host != NULL)
-        return os64_dom_window_name(yonder_frame_binding(p->frame_host), length);
+    os64_dom_t *binding = p->frame_host != NULL ? yonder_frame_binding(p->frame_host) : NULL;
+    if (binding != NULL)
+        return os64_dom_window_name(binding, length);
     name = p->frame_name;
     *length = name != NULL ? os64_strlen(name) : 0;
     return name;
