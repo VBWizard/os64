@@ -722,6 +722,8 @@ and `firefox_f37wc_*.txt`), and answered here:
 | an insecure page, or its about:blank or srcdoc frame | its server's, blob: or data: | false | false | false |
 | a secure page's sandboxed srcdoc frame | data: | true | true | true |
 | a secure page's sandboxed srcdoc frame | blob: | false | true | none is made: the constructor throws (DEBTS.md, a page whose origin is opaque) |
+| an insecure page's sandboxed srcdoc frame | data: | false | false | false |
+| an insecure page's sandboxed srcdoc frame | blob: | false | false | none is made, as above |
 
 **What a `crypto.subtle` operation meets at a worker's end.** The work is
 done on the call, on the worker's thread, and its promise is settled by a

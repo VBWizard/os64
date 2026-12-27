@@ -69,7 +69,57 @@ static void workers_secure_owner_cases(void) {
         }
     /* A sandboxed frame's origin is opaque, so it starts a worker at a
      * data: address alone (worker.c script_allowed). */
-    if(s_frames_switch) secure_row(kPages[0],SECURE_BY_SANDBOXED,SECURE_AT_DATA,true);
+    if(!s_frames_switch) return;
+    secure_row(kPages[0],SECURE_BY_SANDBOXED,SECURE_AT_DATA,true);
+    secure_row(kPages[1],SECURE_BY_SANDBOXED,SECURE_AT_DATA,false);
+}
+
+/* The answer of the frame `id` of `holder`, by its binding: a sandboxed
+ * about:blank frame runs no script of its own and its holder may not read
+ * it. */
+static void secure_frame_is(Page *holder, const char *id, const char *page, bool want) {
+    char what[160];
+    Page *c=holder!=NULL ? frames_of(holder,id) : NULL;
+    os64_dom_t *binding=c!=NULL && c->frame_host!=NULL ? yonder_frame_binding(c->frame_host) : NULL;
+    snprintf(what,sizeof(what),"frames secure: %s's frame %s is %s secure context",page,id,want ? "a" : "no");
+    check(binding!=NULL && os64_dom_secure_context(binding)==want,what);
+}
+
+/* A FRAME'S DOCUMENT WITH NO ADDRESS OF ITS OWN takes its holder's answer,
+ * its origin opaque or not (Chrome 159's and Firefox's: the frames-f3 kit's
+ * chrome_f37sf_*.txt and firefox_f37sf_*.txt, a row a frame here): made
+ * with its frame (`blank`) or by a navigation of it (the rest). What a
+ * script in one finds is told to the page. */
+static void frames_secure_case(const char *page, bool want) {
+#define SECURE_SAYS "<script>top.postMessage(isSecureContext+' '+typeof crypto.subtle,'*')</script>"
+/* A frame with no script of its own has a window once one is asked for. */
+#define SECURE_ASKS "<script>for(var i=0;i<frames.length;i++)frames[i].closed</script>"
+    static const char html[]="<p id=out></p><script>onmessage=function(e){var o=document.getElementById('out');"
+        "o.textContent+=(o.textContent?', ':'')+e.data}</script>"
+        "<iframe id=sandboxed sandbox=allow-scripts srcdoc=\"" SECURE_SAYS "\"></iframe>"
+        "<iframe id=blank sandbox=allow-scripts></iframe>"
+        "<iframe id=asked sandbox=allow-scripts src=about:blank></iframe>"
+        "<iframe id=origin sandbox='allow-scripts allow-same-origin' srcdoc=\"" SECURE_SAYS "\"></iframe>"
+        "<iframe id=holder sandbox=allow-scripts srcdoc=\"" SECURE_SAYS
+        "<iframe id=sandboxed sandbox=allow-scripts srcdoc='<p>x'></iframe>"
+        "<iframe id=srcdoc srcdoc='<p>x'></iframe><iframe id=blank></iframe>" SECURE_ASKS "\"></iframe>" SECURE_ASKS;
+#undef SECURE_SAYS
+#undef SECURE_ASKS
+    const char *said=want ? "true object, true object, true object"
+                          : "false undefined, false undefined, false undefined";
+    probe_url=page;
+    workers_page(html);
+    probe_url=NULL;
+    while(script_turn()) {}
+    frames_scripts_settle();
+    static const char *const ids[]={"sandboxed","blank","asked","origin","holder"};
+    for(size_t i=0;i<sizeof(ids)/sizeof(*ids);i++) secure_frame_is(&g.page,ids[i],page,want);
+    Page *holder=frames_of(&g.page,"holder");
+    static const char *const inner[]={"sandboxed","srcdoc","blank"};
+    for(size_t i=0;i<sizeof(inner)/sizeof(*inner);i++) secure_frame_is(holder,inner[i],page,want);
+    check(probe_text_is("out",said),"frames secure: each script finds isSecureContext and crypto.subtle to agree");
+    if(!probe_text_is("out",said)) fprintf(stderr,"frames secure: %s read [%s]\n",page,probe_text_of("out"));
+    workers_page_drop();
 }
 
 /* THE MEMBER SET: every name reached from a worker's global, each once,
@@ -216,6 +266,10 @@ static void workers_secure_missing_case(void) {
 
 static void workers_secure_cases(void) {
     workers_secure_owner_cases();
+    if(s_frames_switch) {
+        frames_secure_case("https://fixture.test/page",true);
+        frames_secure_case("http://fixture.test/page",false);
+    }
     secure_census("https://fixture.test/page","0 deviceMemory,0 userAgentData,3 randomUUID,3 subtle,4 digest,4 wrapKey");
     secure_census("http://fixture.test/page","none");
     workers_secure_subtle_case();

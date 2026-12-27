@@ -234,8 +234,12 @@ static const char *page_address(const os64_dom_t *dom)
  * answer the same when a kept window's first document arrives: the window
  * is kept only for a document of the same origin, and the members installed
  * once at install (crypto.subtle, the Chrome agent's secure members) were
- * installed by this answer. An about: document bound with no origin or an
- * opaque one inherits from nobody and keeps the address's answer. A data:
+ * installed by this answer. An about: document of an opaque origin (a
+ * sandboxed srcdoc or about:blank frame's, an about:blank frame's of a data:
+ * or file: document) has neither to be judged by, so it takes the answer of
+ * the document that holds its frame, said by the host before the binding is
+ * made (options.holder); one no frame holds, and one bound with no origin,
+ * keep the address's answer. A data:
  * or blob: document is judged by its origin alone, as Secure Contexts
  * judges it: libway counts both schemes trustworthy, but a data: document's
  * origin is opaque, and so is a sandboxed blob: one's, so neither is secure
@@ -252,8 +256,11 @@ bool d_secure_context(const os64_dom_t *context)
     char scheme[OS64_URL_SCHEME_MAX];
     bool known = os64_url_scheme_of(url, scheme, sizeof(scheme));
     if (known && os64_streq(scheme, "file")) return true;
-    if (known && os64_streq(scheme, "about") && context->binding_origin && !context->binding_origin->opaque)
-        return way_origin_trustworthy(context->binding_origin);
+    if (known && os64_streq(scheme, "about") && context->binding_origin) {
+        if (!context->binding_origin->opaque) return way_origin_trustworthy(context->binding_origin);
+        if (context->options.holder != OS64_DOM_HOLDER_NONE)
+            return context->options.holder == OS64_DOM_HOLDER_SECURE;
+    }
     if (known && (os64_streq(scheme, "data") || os64_streq(scheme, "blob")))
         return context->binding_origin && !context->binding_origin->opaque &&
                way_origin_trustworthy(context->binding_origin);
