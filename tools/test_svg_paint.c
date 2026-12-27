@@ -706,6 +706,12 @@ static void calibrated_dashes(void)
         {{1, 1}, 1e30, OS64_GEOMETRY_ROUND_CAP, false},  {{0, 1}, 800, OS64_GEOMETRY_SQUARE, true},
         {{0, 1}, 820, OS64_GEOMETRY_SQUARE, false},      {{0, 1}, 3000, OS64_GEOMETRY_ROUND_CAP, false},
         {{0, 1}, 5000, OS64_GEOMETRY_ROUND_CAP, false},
+        /* 0 in a browser's float once scaled, and solid; one step above that
+         * 0 is a dash, and too many. A gap or a dash that moves nothing. */
+        {{1e-300, 1e-300}, 1e38, OS64_GEOMETRY_BUTT, true},
+        {{7e-46, 7e-46}, 56, OS64_GEOMETRY_BUTT, true},
+        {{8e-46, 8e-46}, 56, OS64_GEOMETRY_BUTT, false},
+        {{1, 1e-20}, 4, OS64_GEOMETRY_BUTT, true},       {{1e-20, 1}, 4, OS64_GEOMETRY_ROUND_CAP, true},
     };
     Ledger l = {0};
     svg_context_t *c = create(&l);
@@ -791,6 +797,69 @@ static void calibrated_dashes(void)
             CHECK(dot);
             CHECK(svg_scene_release(c, s) == SVG_OK);
         }
+    CHECK(svg_destroy(c) == SVG_OK && !l.live);
+}
+/* A row for each way a dash's result becomes a stroke left out or a dot
+ * (the table in SVG_STROKES.md): memory refused at any allocation of any of
+ * them, with either status, is the picture's failure, and no pixel is given. */
+static void calibrated_refusals(void)
+{
+    static const double single[] = {1, 1}, dots[] = {0, 1}, mixed[] = {1, 1, 0, 1}, tiny[] = {1e-5, 1};
+    static const struct {
+        const char *name, *d;
+        svg_dash_t dash;
+        os64_geometry_cap_t cap;
+        size_t siblings;
+        bool painted;
+    } rows[] = {
+        {"the centreline full, then a dot", "M4 16H12", {single, 2, 0, 4096}, OS64_GEOMETRY_ROUND_CAP, 1, false},
+        {"the centreline full", "M4 16H60", {single, 2, 0, 4100}, OS64_GEOMETRY_BUTT, 1, false},
+        {"the caps full", "M4 16H60", {dots, 2, 0, 820}, OS64_GEOMETRY_SQUARE, 1, false},
+        {"more dots than a list", "M4 16H60", {dots, 2, 0, 5000}, OS64_GEOMETRY_ROUND_CAP, 1, false},
+        {"both together", "M4 16H60", {mixed, 4, 0, 2000}, OS64_GEOMETRY_SQUARE, 1, false},
+        {"the engine's work", "M4 16H60", {single, 2, 0, 1500}, OS64_GEOMETRY_ROUND_CAP, 24, false},
+        {"dashes drawn as dots", "M4 16H60", {tiny, 2, 0, 4}, OS64_GEOMETRY_ROUND_CAP, 1, true},
+    };
+    Ledger l = {0};
+    svg_context_t *c = create(&l);
+    uint32_t pixels[68 * 64];
+    svg_render_target_t t = target(pixels);
+    svg_render_options_t o = svg_render_options_default(os64_freetype_geometry_v1());
+    size_t cuts = 0;
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        Document d = {0};
+        add(&d, SIZE_MAX, NULL, 0);
+        add(&d, 0, rows[i].d, 0);
+        stroke(&d.nodes[1], 0xff2091de, 4);
+        d.nodes[1].style.dash = rows[i].dash;
+        d.nodes[1].style.stroke_style.cap = rows[i].cap;
+        for (size_t j = 0; j < rows[i].siblings; ++j)
+            add(&d, 0, "M4 40H60V60H4Z", 0xff2091de);
+        svg_scene_t *s = prepare(c, &d);
+        size_t baseline = l.live, allocations = l.allocations, ink = 0;
+        CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK && l.live == baseline);
+        allocations = l.allocations - allocations;
+        for (size_t x = 0; x < 64; ++x)
+            ink += pixels[16 * 68 + x] != 0;
+        CHECK((ink > 0) == rows[i].painted && pixels[50 * 68 + 30] == 0xff2091de);
+        for (size_t j = 1; j <= allocations; ++j)
+            for (int admission = 0; admission < 2; ++admission) {
+                l.admission = admission;
+                l.fail = l.allocations + j;
+                sentinel(pixels);
+                svg_status_t status = svg_scene_render(c, s, &o, &t, NULL);
+                bool given = pixels[50 * 68 + 30] == 0xff2091de;
+                if (status != (admission ? SVG_LIMIT : SVG_NO_MEMORY) || given)
+                    fprintf(stderr, "%s: allocation %zu refused, status %d, pixels %d\n", rows[i].name, j, status,
+                            given);
+                CHECK(status == (admission ? SVG_LIMIT : SVG_NO_MEMORY) && !given);
+                CHECK(l.live == baseline && d.pins == 1);
+                l.fail = 0;
+            }
+        cuts += allocations;
+        CHECK(svg_scene_release(c, s) == SVG_OK);
+    }
+    printf("Dashes under a path length: %zu allocations refused both ways\n", cuts);
     CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }
 static void dashed_circle(void)
@@ -1220,6 +1289,7 @@ int main(int argc, char **argv)
     clipping();
     dash_contracts();
     calibrated_dashes();
+    calibrated_refusals();
     dashed_circle();
     failure_sweeps();
     printf("SVG paint: %zu assertions passed\n", checks);

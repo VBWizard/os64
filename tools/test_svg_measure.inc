@@ -615,6 +615,19 @@ static void stroke_refusals(void)
         CHECK(svg_stroke_outline(c, p, &good, &g) == SVG_CANCELLED && !g && l.live == before);
     }
     l.cancel = 0;
+    /* Dashes past the limit are refused here, and no memory is told apart
+     * from that at every allocation on the way. */
+    o = good;
+    o.dash = (svg_dash_t){(const double[]){1, 1}, 2, 0, 5000};
+    allocations = l.allocations;
+    CHECK(svg_stroke_outline(c, p, &o, &g) == SVG_LIMIT && !g && l.live == before);
+    allocations = l.allocations - allocations;
+    l.admission = false;
+    for (size_t j = 1; j <= allocations; ++j) {
+        l.fail = l.allocations + j;
+        CHECK(svg_stroke_outline(c, p, &o, &g) == SVG_NO_MEMORY && !g && l.live == before);
+    }
+    l.fail = 0;
     CHECK(svg_path_release(c, p) == SVG_OK);
     CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }

@@ -82,7 +82,7 @@ static void dash_draw_cases(void)
         geometry_close(&r);
     }
     free(capture);
-    assert(!wrong && rows == 84 && over == sizeof(kDashDrawOver) / sizeof(kDashDrawOver[0]));
+    assert(!wrong && rows == 101 && over == sizeof(kDashDrawOver) / sizeof(kDashDrawOver[0]));
     printf("SVG dashes under pathLength: %u captured cases, %u points asked and drawn alike, %u past the limit\n", rows,
            asked, over);
 }

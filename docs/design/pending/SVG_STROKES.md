@@ -97,6 +97,29 @@ once a dash is a small enough part of a pixel. A pattern that dense without a
 geometry limit; its work limits are its own (DEBTS.md), so between the two a
 dense stroke can be drawn and answer false, or the reverse.
 
+A dash is 0 when a browser's float holds it as 0, once it is scaled, and a
+pattern of such dashes is a solid stroke. A dash or a gap too small to move the
+place along the path is one of no length: a dot under round and square caps,
+and no gap.
+
+A stroke is left out for a limit and never for memory. An allocator refuses with
+the command limit's own status (`OS64_GEOMETRY_LIMIT`), so each place that turns
+a result into something drawn asks what was refused, not for the status. Where a
+row says "passes up", the picture fails, and no pixel of it is used.
+
+| Place | What it draws instead | Taken | Passes up |
+|---|---|---|---|
+| `svg_stroke_geometry`, a list full (`Cut.full` for the cutter's own, `svg_geometry_t.full` for the centreline and the caps, each set from the count before any memory is asked for) | no stroke, under a `pathLength` only | the command limit | memory with either status, work, cancellation, a number that is not finite; any limit without a `pathLength` |
+| `svg_stroke_geometry`, centreline and caps too many together | no stroke, under a `pathLength` only | the command limit, both lists built | nothing is refused there |
+| `svg_stroke_dots` | a dot for a dash shorter than the engine's grid | nothing: the dash's size decides, no result does | everything `cap` is refused |
+| `stroke_outline` in `paint.c` | no stroke, under a `pathLength` only | the engine's `OS64_GEOMETRY_LIMIT`: its work, its points or its size, which it does not tell apart | the allocator's (`Render.refused`), libsvg's own work, cancellation, any other status |
+| `stroke_outline` in `measure.c` | nothing | nothing | everything, the command limit too |
+| yonder's `isPointInStroke` | the answer false | `SVG_LIMIT`, the 16 MiB its geometry is kept in included ([DEBTS.md](../../../DEBTS.md)) | no memory |
+
+`calibrated_refusals` in `tools/test_svg_paint.c` has a case for each way of the
+first four rows and `stroke_refusals` in `tools/test_svg_measure.inc` for the
+fifth, every allocation refused in turn.
+
 Relative/calc dash values remain outside the adapter's profile. Non-scaling stroke,
 markers, additional join modes, animation and the other static SVG feature
 debts are unchanged in the drawing. See [DEBTS.md](../../../DEBTS.md).

@@ -471,7 +471,7 @@ static void stroke_outline(Context *c, const svg_path_t *path, const svg_stroke_
     for (size_t i = 0; i < path_geometry->count && svg_spend(c, 1); ++i)
         for (unsigned j = 0; j < 3; ++j)
             path_geometry->commands[i].p[j] = mapped(&map, path_geometry->commands[i].p[j]);
-    if (c->why == SVG_OK && o->dash.count && svg_scaled_dash(c, &o->dash, dash_scale, &style.dash) == SVG_OK)
+    if (c->why == SVG_OK && o->dash.count && svg_scaled_dash(c, &o->dash, dash_scale, scale, &style.dash) == SVG_OK)
         dashes = (double *)style.dash.values;
     style.stroke_style.width *= scale;
     if (c->why == SVG_OK)
