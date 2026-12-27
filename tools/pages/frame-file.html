@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a file aimed at a frame</title>
+<style>
+body{background:#f3efe6;color:#262119;font-family:serif;margin:0}
+main{padding:28px;max-width:900px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+iframe{width:360px;height:90px;border:2px solid #b9ae98}
+li{margin:10px 0}
+button{font:inherit}
+#says{font-family:monospace}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A FILE</p>
+<h1>A file aimed at a frame</h1>
+<p>The two green frames count the seconds. Each step sends one of them to
+<code>frame-file.zip</code>, a small zip file. A frame cannot show a zip, so
+the browser asks whether to save it, and the frame goes on counting.
+(Scripts and frames must be on in <code>yonder.conf</code>, and the page
+served by <code>tools/pages_serve.py</code>.)</p>
+<p><iframe name="plain" id="plain"></iframe>
+<iframe name="boxed" id="boxed" sandbox="allow-scripts"></iframe></p>
+<ol>
+<li><a href="frame-file.zip" target="plain">Press this link.</a> A window
+asks where to save <code>frame-file.zip</code>. Press Save. The left frame
+never stops counting, and the file is in your downloads folder.</li>
+<li><button onclick="go()">Press this button</button>, then take your hands
+off for two seconds. The same question comes, though nobody pressed for the
+file itself: a script asked. Press Cancel. The left frame still counts.</li>
+<li><a href="frame-file.zip" target="boxed">Press this link.</a> It is aimed
+at the right frame, which is not allowed to download. Nothing is asked, and
+the right frame still counts.</li>
+<li>Look at the line below. It must still say each frame has loaded
+once.</li>
+</ol>
+<p id="says">-</p>
+</main>
+<script>
+var loads = {plain: 0, boxed: 0};
+function say() {
+    document.getElementById('says').textContent =
+        'left frame loaded ' + loads.plain + ', right frame loaded ' + loads.boxed;
+}
+function go() {
+    setTimeout(function () { document.getElementById('plain').contentWindow.location.href = 'frame-file.zip'; }, 2000);
+}
+['plain', 'boxed'].forEach(function (id) {
+    var f = document.getElementById(id);
+    f.onload = function () { loads[id]++; say(); };
+    f.srcdoc = '<body style="background:#cfe8c9;font:20px serif;margin:12px">' +
+        (id == 'plain' ? 'left' : 'right, no downloads') + ': <b id=n>0</b> seconds' +
+        '<script>var n=0;setInterval(function(){document.getElementById("n").textContent=++n},1000)<\/script>';
+});
+</script>

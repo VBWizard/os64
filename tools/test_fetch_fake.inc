@@ -314,6 +314,7 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
         p=end+2;
     }
     f->head.status=f->a.status;
+    f->head.method=opt->method;
     snprintf(f->head.reason,sizeof(f->head.reason),"%s",f->a.reason?f->a.reason:"");
     if(f->tap!=NULL && f->tap->headed) f->tap->headed(f->tap->ctx,f->head.status,f->head.reason,false);
     f->head.location=f->location;

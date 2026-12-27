@@ -32,7 +32,8 @@ typedef struct yonder_mail yonder_mail_t;
 // How a fetch ended. `page` false means there never was one: `reason` is
 // then libway's sentence, and no head was posted; `offer.url` set means it
 // was a reply that is no page, which the window offers to save instead of
-// showing the sentence; `no_content` set means it was a 204 or 205, which
+// showing the sentence (`offer.type` set without it, one to a POST, which
+// cannot be asked for again); `no_content` set means it was a 204 or 205, which
 // leaves the document shown where it is.
 typedef struct {
     bool page;

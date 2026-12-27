@@ -30,9 +30,9 @@ it reads nothing both times, and this page's own cookie never changes.</li>
 <li>a <code>blob:</code> address revoked BEFORE the frame was given it:
 nothing is there, so the frame shows no document of it.</li>
 <li>a blob of plain text: it is shown as text.</li>
-<li>a blob of <code>application/octet-stream</code>: that is no page, and
-a frame saves nothing, so it stays on the empty document it was
-born with.</li>
+<li>a blob of <code>application/octet-stream</code>: that is a file and
+no page, so the frame stays on the empty document it was born with, and
+the browser asks whether to save the file. Press Cancel.</li>
 </ol>
 <p>With <code>frames = on</code> and <code>scripts = on</code> in
 <code>yonder.conf</code> every line below should read <code>pass</code>,
@@ -43,10 +43,9 @@ Opened as a local file the page has no origin a <code>blob:</code>
 document can share, and its referrer is not sent, so those lines say they
 were not checked and the title counts the rest; served by
 <code>tools/pages_serve.py</code> every line is checked. Each line goes
-to the console too. yonder's status bar counts two failed frames beside
-a full title, and both are meant: the address revoked before it was
-given (4) and the <code>octet-stream</code> blob (6), each refused by
-name in the page's record.</p>
+to the console too. yonder's status bar counts one failed frame beside
+a full title, and it is meant: the address revoked before it was
+given (4), refused by name in the page's record.</p>
 <iframe id="d" src="data:text/html,<p>data: document</p><script>var r;try{parent.document;r='reached'}catch(e){r=e.name}parent.postMessage({who:'d',origin:origin,referrer:document.referrer,parent:r},'*')</script>"></iframe>
 <iframe id="b"></iframe>
 <iframe id="c"></iframe>

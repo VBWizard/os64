@@ -24254,6 +24254,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_script_asks.inc"
 #include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
+#include "test_yonder_frame_files.inc"
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_frames_pictures.inc"
 #include "test_yonder_svg_measure.inc"
@@ -24304,6 +24305,7 @@ int main(void)
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
+         * =files a file aimed at a frame,
          * =pictures what a frame's scripts are told of its pictures,
          * =svg getBBox answered from the layout, =javascript a frame's
          * javascript: address and the document its string makes, =events a frame's load and its
@@ -24319,6 +24321,8 @@ int main(void)
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"into")) {
             frames_into_cases();
+        } else if (os64_streq(only,"files")) {
+            frame_file_cases();
         } else if (os64_streq(only,"followed")) {
             frames_followed_cases();
         } else if (os64_streq(only,"fragments")) {
@@ -24959,6 +24963,7 @@ int main(void)
     csp_sandbox_cases();
     frames_blob_cases();
     frames_local_cases();
+    frame_file_cases();
     frames_pictures_cases();
     frames_svg_measure_cases();
     frames_abort_cases();
