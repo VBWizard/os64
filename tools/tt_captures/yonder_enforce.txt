@@ -927,3 +927,11 @@ queued/none none|hand|named|a link by name to about:srcdoc, then the meta|
   given; inside allowed; page refused
 queued/none none|hand|named|the meta, then a link by name to about:srcdoc|
   refused; inside allowed; page refused
+
+= **A violation in a document made from a blob:, a data: or a javascript: address's string says status 0**
+said/none none|window|said|a blob: address|calls
+  later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document blob, status 0, referrer /req/tt_hand_empty.html
+said/none none|window|said|a data: address|calls
+  later heard Element innerHTML\px, document data, status 0
+said/none none|window|said|a javascript: address's string|calls
+  later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document /req/tt_hand_empty.html, status 0, referrer /none/tt_hand_said.html

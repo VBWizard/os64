@@ -74,6 +74,7 @@ does not do, with or without Trusted Types, and each is booked in DEBTS.md:
 | SVG scripts | they do not run, so nothing asks about their text | "An SVG `script` never runs" |
 | `document.execCommand` | absent | "`document.execCommand` is absent" |
 | SharedWorker, ServiceWorker | absent | "There is no SharedWorker and no service worker" |
+| a violation's `statusCode` in a document made from a `blob:`, a `data:` or a `javascript:` address's string | 0, where Chrome says 200 | "A violation in a document made from a blob:, a data: or a javascript: address's string says status 0" |
 
 `fromLiteral`, which some WPT pages ask for, is a proposal that Chrome 159
 does not have; yonder has no row for it.
@@ -1255,7 +1256,7 @@ and the script connected once more, which asks nothing.
 | queued | on the binding's own task queue (`d_message_native`), so it is always heard in a later task, in the order raised |
 | target, a window | the deciding document, never the element; it bubbles to the window |
 | target, a worker | the worker's global. `onsecuritypolicyviolation` is not a name there |
-| the document goes first | the queue is cleared with it and the record freed unheard. Chrome's too: `chrome_hand_enforce.txt`, section `event`, "a frame removed after its sink" (refused, and nothing heard) and "a sink in a frame already removed" (allowed: the markup goes in, nothing heard). So the check asks first whether the deciding document still has its browsing context |
+| the document goes first | the queue is cleared with it and the record freed unheard, and where the window is kept for the next document, one raised in the document before is not heard in it (the DOM host's `frames door keep violation`). Chrome's too: `chrome_hand_enforce.txt`, section `event`, "a frame removed after its sink" (refused, and nothing heard) and "a sink in a frame already removed" (allowed: the markup goes in, nothing heard). So the check asks first whether the deciding document still has its browsing context |
 | nobody listens | it is still queued: a listener added in the same task hears it |
 | bounded by | the record's bytes are charged to the binding. Over it, the event is counted and lost (§ 5.8) |
 
@@ -1263,7 +1264,9 @@ Its fields: `documentURI` and `referrer` the document's; `violatedDirective`
 and `effectiveDirective` the directive's name; `blockedURI`
 `trusted-types-sink` or `trusted-types-policy`; `originalPolicy` and
 `disposition` the policy's; `statusCode` the response's, 0 where the
-document had none and in a worker; `sample` D12's, `sink|text` for a sink
+document had none and in a worker (Chrome 159 says 200 for a document made
+from a `blob:`, a `data:` or a `javascript:` address's string: DEBTS.md,
+"A violation in a document made from a blob:"); `sample` D12's, `sink|text` for a sink
 and the name for a policy; `sourceFile` the running script's address as the
 engine's stack names it, looked up in the window whose code is running, not the
 deciding one, without its query (`chrome_hand_where.txt`), and "" for code

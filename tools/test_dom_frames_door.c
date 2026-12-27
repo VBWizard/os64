@@ -1319,11 +1319,16 @@ static void door_policies_cases(door_settled_fn settled, door_cut_fn cut, door_c
         "frames door policies: one's src set, another attribute of another's");
     door_check(door_policies(&page, "middle", false, second) && door_policies(&page, "markup", false, NULL),
         "frames door policies: an address asked for now has what stands now");
-    door_run(page.realm, "put('left');meta('trusted-types three');globalThis.left=document.getElementById('left');left.remove();",
+    door_run(page.realm, "globalThis.left=put('left');", "frames door policies: an iframe the page holds");
+    const os64_html_node_t *left = door_find(page.document->document, "left");
+    door_run(page.realm, "meta('trusted-types three');left.remove();",
         "frames door policies: an iframe remembered, then removed");
+    struct way_csp_list *got = first;
+    door_check(left != NULL && !os64_dom_frame_policies_take(page.binding, left, true, &got) && got == NULL,
+        "frames door policies: nothing is remembered of one that is out");
     door_run(page.realm, "document.body.appendChild(left);", "frames door policies: and put in again");
     door_check(door_policies_none(&page, "left", true), "frames door policies: a removal forgets");
-    struct way_csp_list *got = first;
+    got = first;
     door_check(!os64_dom_frame_policies_take(NULL, door_find(page.document->document, "left"), true, &got) && got == NULL,
         "frames door policies: NULL answers false");
     /* With no memory to remember it by, an iframe reads as unchanged. */
@@ -3926,6 +3931,45 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
     door_run(blank.child.realm, "assert(frames.length===0,'no frames');", "frames door keep descendants: none left");
     door_close(&page);
     door_check(settled(), "frames door keep descendants: teardown returns every allocation");
+}
+
+/* A violation raised in the first document, its event not yet heard when
+ * the arrival takes the window: the window's listeners hear the arrival's
+ * own violations and never that one (TRUSTED_TYPES.md § 5.11). */
+static void door_keep_violation_case(door_settled_fn settled)
+{
+    static const char ask[] = "try{document.createElement('div').innerHTML='%s'}catch(e){refused++}";
+    DoorPage page;
+    os64_js_outcome_t out;
+    char script[640], refuse[2][128];
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep violation: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door keep violation: an initial context");
+    os64_dom_t *window = blank.child.binding;
+    snprintf(refuse[0], sizeof(refuse[0]), ask, "first");
+    snprintf(refuse[1], sizeof(refuse[1]), ask, "second");
+    snprintf(script, sizeof(script),
+        "globalThis.said=[];globalThis.refused=0;"
+        "addEventListener('securitypolicyviolation',e=>said.push(e.sample));"
+        "const m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';"
+        "m.content=\"require-trusted-types-for 'script'\";document.head.appendChild(m);%s"
+        "assert(refused===1&&said.length===0,'refused, not yet heard');", refuse[0]);
+    door_run(blank.child.realm, script, "frames door keep violation: the about:blank refuses a string");
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL, 0,
+        os64_dom_policies(window), 200};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
+    os64_html_parser_t *parser = door_arrival_parser(blank.document);
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door keep violation: the keep");
+    door_arrival_feed(parser, door_arrived_html);
+    door_run(blank.child.realm, refuse[1], "frames door keep violation: the arrival refuses one too");
+    unsigned fired = 0;
+    while (os64_dom_message_fire(window, &out) && fired < 8) fired++;
+    door_run(blank.child.realm,
+        "assert(refused===2&&said.join()==='Element innerHTML|second',refused+' '+said.join());",
+        "frames door keep violation: the arrival's is heard, the first document's is not");
+    door_close(&page);
+    door_check(settled(), "frames door keep violation: teardown returns every allocation");
 }
 
 /* A kept window's clock (dom/frames.h § THE KEEP, CLOCKS.md § 5): an
@@ -7619,6 +7663,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_keep_classic_cases(settled);
     door_keep_refusals(settled);
     door_keep_cases(settled, cut, cut_end);
+    door_keep_violation_case(settled);
     door_keep_clock_cases(settled, cut, cut_end);
     door_base_cases(settled, cut, cut_end);
     door_keep_image_cases(settled);

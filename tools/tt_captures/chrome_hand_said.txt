@@ -1,0 +1,86 @@
+none|window|said|an address with no fragment|result|ok undefined undefined
+none|window|said|an address with no fragment|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document /req/tt_hand_empty.html, status 200, referrer /none/tt_hand_said.html
+none|window|said|an address with a query and a fragment|result|ok undefined undefined
+none|window|said|an address with a query and a fragment|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document /req/tt_hand_empty.html?q=1, status 200, referrer /none/tt_hand_said.html
+none|window|said|a fragment given later|result|ok undefined undefined
+none|window|said|a fragment given later|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document /req/tt_hand_empty.html, status 200, referrer /none/tt_hand_said.html
+none|window|said|an address given by pushState|result|ok undefined undefined
+none|window|said|an address given by pushState|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document /req/pushed?q=2, status 200, referrer /none/tt_hand_said.html
+none|window|said|a blob: address|result|ok undefined undefined
+none|window|said|a blob: address|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document blob, status 200, referrer /req/tt_hand_empty.html
+none|window|said|a data: address|result|ok undefined undefined
+none|window|said|a data: address|calls|later heard Element innerHTML\px, document data, status 200
+none|window|said|a javascript: address's string|result|ok undefined undefined
+none|window|said|a javascript: address's string|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document /req/tt_hand_empty.html, status 200, referrer /none/tt_hand_said.html
+none|window|said|a sample of twenty pairs, then letters|result|ok undefined undefined
+none|window|said|a sample of twenty pairs, then letters|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\p😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀
+none|window|said|a sample of ten pairs, then thirty letters|result|ok undefined undefined
+none|window|said|a sample of ten pairs, then thirty letters|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\p😀😀😀😀😀😀😀😀😀😀abcdefghijklmnopqrst
+none|window|said|a sample of a letter, then twenty pairs|result|ok undefined undefined
+none|window|said|a sample of a letter, then twenty pairs|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\pa😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀�
+none|window|said|a sample of three-byte letters, forty-one|result|ok undefined undefined
+none|window|said|a sample of three-byte letters, forty-one|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\p一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一
+none|window|names|under list: one, one, three, one|result|ok undefined undefined
+none|window|names|under list: one, one, three, one|calls|later string one ; later throws TypeError: Policy with name "one" already exists. ; later throws TypeError: Policy "three" disallowed. ; later throws TypeError: Policy with name "one" already exists. ; later heard one ; later heard three ; later heard one
+none|window|names|under two: one, two, two, one|result|ok undefined undefined
+none|window|names|under two: one, two, two, one|calls|later throws TypeError: Policy "one" disallowed. ; later string two ; later throws TypeError: Policy with name "two" already exists. ; later throws TypeError: Policy "one" disallowed. ; later heard one ; later heard two ; later heard two ; later heard one
+none|window|names|under dup: one, one, three|result|ok undefined undefined
+none|window|names|under dup: one, one, three|calls|later string one ; later string one ; later throws TypeError: Policy "three" disallowed. ; later heard three
+none|window|names|under list_ro: one, one, two, two|result|ok undefined undefined
+none|window|names|under list_ro: one, one, two, two|calls|later string one ; later string one ; later string two ; later string two ; later heard one ; later heard two ; later heard two
+none|window|names|under none: default, default, one, one|result|ok undefined undefined
+none|window|names|under none: default, default, one, one|calls|later string default ; later throws TypeError: Policy with name "default" already exists. ; later string one ; later string one
+none|window|gone|innerHTML|result|ok undefined undefined
+none|window|gone|innerHTML|calls|later string x
+none|window|gone|setHTMLUnsafe|result|ok undefined undefined
+none|window|gone|setHTMLUnsafe|calls|later string x
+none|window|gone|insertAdjacentHTML|result|ok undefined undefined
+none|window|gone|insertAdjacentHTML|calls|later string \nx
+none|window|gone|createContextualFragment|result|ok undefined undefined
+none|window|gone|createContextualFragment|calls|later string x
+none|window|gone|write|result|ok undefined undefined
+none|window|gone|write|calls|later string x
+none|window|gone|srcdoc|result|ok undefined undefined
+none|window|gone|srcdoc|calls|later string x
+none|window|gone|a script's text|result|ok undefined undefined
+none|window|gone|a script's text|calls|later string 1
+none|window|gone|a script's src|result|ok undefined undefined
+none|window|gone|a script's src|calls|later string tt_noop.js
+none|window|gone|setAttribute|result|ok undefined undefined
+none|window|gone|setAttribute|calls|later string 1
+none|window|gone|an Attr's value|result|ok undefined undefined
+none|window|gone|an Attr's value|calls|later string 1
+none|window|gone|innerHTML, a default policy|result|ok undefined undefined
+none|window|gone|innerHTML, a default policy|calls|later string x
+none|window|gone|setHTMLUnsafe, a default policy|result|ok undefined undefined
+none|window|gone|setHTMLUnsafe, a default policy|calls|later string x
+none|window|gone|insertAdjacentHTML, a default policy|result|ok undefined undefined
+none|window|gone|insertAdjacentHTML, a default policy|calls|later string \nx
+none|window|gone|createContextualFragment, a default policy|result|ok undefined undefined
+none|window|gone|createContextualFragment, a default policy|calls|later string x
+none|window|gone|write, a default policy|result|ok undefined undefined
+none|window|gone|write, a default policy|calls|later string x
+none|window|gone|srcdoc, a default policy|result|ok undefined undefined
+none|window|gone|srcdoc, a default policy|calls|later string x
+none|window|gone|a script's text, a default policy|result|ok undefined undefined
+none|window|gone|a script's text, a default policy|calls|later string 1
+none|window|gone|a script's src, a default policy|result|ok undefined undefined
+none|window|gone|a script's src, a default policy|calls|later string tt_noop.js
+none|window|gone|setAttribute, a default policy|result|ok undefined undefined
+none|window|gone|setAttribute, a default policy|calls|later string 1
+none|window|gone|an Attr's value, a default policy|result|ok undefined undefined
+none|window|gone|an Attr's value, a default policy|calls|later string 1
+none|window|first|a document with no script|result|ok undefined undefined
+none|window|first|a document with no script|calls|later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px
+none|window|first|a document with no script and no policy|result|ok undefined undefined
+none|window|first|a document with no script and no policy|calls|later undefined undefined
+none|window|first|the first script after it|result|ok undefined undefined
+none|window|first|the first script after it|calls|later refused ; later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px ; later heard Element innerHTML\px
+none|window|first|the first script in the body|result|ok undefined undefined
+none|window|first|the first script in the body|calls|later refused ; later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px ; later heard Element innerHTML\px
+none|window|first|one in the body, no script|result|ok undefined undefined
+none|window|first|one in the body, no script|calls|later undefined undefined
+none|window|range|createContextualFragment, its range moved into the document that asks|result|ok undefined undefined
+none|window|range|createContextualFragment, its range moved into the document that asks|calls|throws TypeError: This document requires 'TrustedHTML' assignment. ; its range is in the other ; later heard Range createContextualFragment\px
+none|window|range|createContextualFragment, its range moved out of the document that asks|result|ok undefined undefined
+none|window|range|createContextualFragment, its range moved out of the document that asks|calls|string x ; its range is in the other

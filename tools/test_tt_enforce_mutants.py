@@ -57,6 +57,7 @@ MOVES = (REPLAY, 'moves')
 WHERE = (REPLAY, 'where')
 QUEUED = (REPLAY, 'queued')
 CONVERTED = (REPLAY, 'converted')
+SAID = (REPLAY, 'said')
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 
 CHECK_C = 'userland/libdom/trusted_check.c'
@@ -82,15 +83,15 @@ MANIFEST = 'userland/libjs/manifest.json'
 
 mutants = [
     # The events.
-    ('event-for-a-document-gone', CHECK_C, ' || violation->epoch != dom->trusted_epoch) return;', ' || violation->dom != dom) return;', (REUSE,)),
+    ('event-for-a-document-gone', CHECK_C, ' || violation->epoch != dom->trusted_epoch) return;', ' || violation->dom != dom) return;', (DOOR,)),
     ('event-address-keeps-its-fragment', CHECK_C, "url[length] != '\\0' && url[length] != '#'", "url[length] != '\\0'",
-     (SINKS, POLICIES)),
+     (SAID,)),
     ('event-address-of-any-scheme', CHECK_C, '    if (!web) return scheme;\n', '    if (!web) return os64_strlen(url);\n',
-     (INHERIT, BIRTHS)),
+     (POLICIES,)),
     ('sample-keeps-its-white-space', CHECK_C,
      "    while (at < length && (text[at] == ' ' || (text[at] >= '\\t' && text[at] <= '\\r'))) at++;\n", '', (SINKS,)),
     ('sample-a-unit-long', CHECK_C, '#define SAMPLE_UNITS 40', '#define SAMPLE_UNITS 41', (SINKS,)),
-    ('sample-pair-counted-once', CHECK_C, 'units += size == 4 ? 2 : 1;', 'units += 1;', (SINKS,)),
+    ('sample-pair-counted-once', CHECK_C, 'units += size == 4 ? 2 : 1;', 'units += 1;', (SAID,)),
     ('sample-cuts-a-pair-off', CHECK_C, '            os64_memcpy(out + wrote, "\\xef\\xbf\\xbd", 3);\n            return wrote + 3;',
      '            return wrote;', (SINKS,)),
     ('function-sample-from-its-name', CHECK_C, 'os64_streq(sink, "Function")', 'os64_streq(sink, "function")', (SINKS,)),
@@ -111,7 +112,7 @@ mutants = [
      '        return D_TRUSTED_TAKEN;\n    }', (SINKS,)),
     ('refusal-says-no-policy', CHECK_C, '    else if (how == D_DEFAULT_NO_CALLBACK)', '    else if (false)', (SINKS,)),
     ('window-gone-still-asks', CHECK_C, '!d_trusted_asks(judge) || d_window_gone(judge)) return text;',
-     '!d_trusted_asks(judge)) return text;', (INHERIT, BIRTHS)),
+     '!d_trusted_asks(judge)) return text;', (SAID,)),
     ('null-callback-is-an-answer', TYPES_C, 'if (JS_IsNull(given) || JS_IsUndefined(given)) return D_DEFAULT_NULL;',
      'if (JS_IsNull(given)) return D_DEFAULT_NULL;', (SINKS,)),
     ('sink-names-swapped', TYPES_C, 'JS_NewString(ctx, kKindNames[kind]), JS_NewString(ctx, sink)};',
@@ -150,7 +151,7 @@ mutants = [
     ('name-report-only-refused', CHECK_C, '        if (!policy.enforce || answer == D_NAME_REFUSED) continue;',
      '        if (answer == D_NAME_REFUSED) continue;', (POLICIES,)),
     ('name-taken-says-disallowed', CHECK_C, 'false) ? D_NAME_TAKEN : D_NAME_REFUSED;', 'false) ? D_NAME_REFUSED : D_NAME_REFUSED;',
-     (POLICIES,)),
+     (SAID,)),
     # <meta>.
     ('meta-anywhere', CHECK_C, '        if (node->tag == OS64_HTML_TAG_BODY) return NULL;\n',
      '        if (node->tag == OS64_HTML_TAG_BODY) return node;\n', (POLICIES,)),
@@ -162,7 +163,7 @@ mutants = [
      (SEVERAL,)),
     ('meta-content-of-any-namespace', CHECK_C, 'os64_html_attr_ns(node, NULL, "content")', 'os64_html_attr(node, "content")',
      (SEVERAL,)),
-    ('meta-before-the-binding-unheard', CORE_C, '        d_metas_first(dom);\n', '', (POLICIES, BIRTHS)),
+    ('meta-before-the-binding-unheard', CORE_C, '        d_metas_first(dom);\n', '', (SAID,)),
     # A script's text.
     ('script-slot-never-kept', CHECK_C, '    slot_keep(dom, script, copy, was.length);\n}\n\nvoid d_trusted_changed',
      '    d_free(dom, copy);\n}\n\nvoid d_trusted_changed', (NODES,)),
@@ -219,7 +220,8 @@ mutants = [
      (SCRIPTS,)),
     # Where a violation says it comes from.
     ('source-of-the-deciding-window', REPORT_C, '    *its = own != NULL && !own->closed ? own : dom;', '    *its = dom;', (WHERE,)),
-    ('source-of-the-nearest-script', REPORT_C, '    if (realm != NULL && nearest != NULL && nearest != realm) return D_SCRIPT_PAGE;\n', '',
+    ('source-of-the-nearest-script', REPORT_C, '    if (realm != NULL && nearest != NULL && nearest != realm) return D_SCRIPT_PAGE;\n',
+     '    if (realm != NULL && nearest != NULL && nearest != realm && false) return D_SCRIPT_PAGE;\n',
      (WHERE,)),
     ('source-of-eval-named', REPORT_C, "if (*line == 0 || file[0] == '<' || file[0] == '\\0') return \"\";",
      "if (*line == 0 || file[0] == '\\0') return \"\";", (WHERE,)),
@@ -251,7 +253,7 @@ mutants = [
      '    if (l->memory && !l->srcdoc)\n        l->head.csp', (INHERIT,)),
     ('head-policies-unheard', LOAD_C, '    s->csp = way_csp_hear(s->csp, name, name_len, value, value_len);\n', '', (POLICIES,)),
     ('page-status-unsaid', CORE_C, '    dom->options.policies = NULL;\n',
-     '    dom->options.policies = NULL;\n    dom->options.response_status = 0;\n', (SINKS,)),
+     '    dom->options.policies = NULL;\n    dom->options.response_status = 0;\n', (SAID,)),
     # A queued navigation keeps the policies it was asked under.
     ('blank-policies-of-now', YONDER_C, '    policies = way_csp_hold(head != NULL ? head->csp : policies);',
      '    policies = head == NULL && origin == NULL ? page_policies(c->parent)\n'
@@ -317,7 +319,7 @@ mutants = [
      '        bool judged = !JS_IsException(given) &&\n            d_trusted_fragment(dom, bounds_of(r).start, ctx,\n',
      '        const os64_html_node_t *start = bounds_of(r).start;\n'
      '        JSValue given = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);\n'
-     '        bool judged = !JS_IsException(given) &&\n            d_trusted_fragment(dom, start, ctx,\n', (CONVERTED,)),
+     '        bool judged = !JS_IsException(given) &&\n            d_trusted_fragment(dom, start, ctx,\n', (SAID,)),
     # The scope a callback runs in.
     ('settings-scopes-still-counted', SCOPE_PATCH,
      '@@ -3823,8 +3821,6 @@\n     rt = entry->rt;\n     if (rt->recovery_barrier)\n         return FALSE;\n'

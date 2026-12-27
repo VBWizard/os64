@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt what a violation says, and where no policy asks capture</title></head>
+<body>
+<iframe id="free" src="/none/tt_hand_empty.html"></iframe>
+<iframe id="asks" src="/req/tt_hand_empty.html"></iframe>
+<script src="tt_hand_steps.js"></script>
+<script>
+// What a violation's event says of its document and of the text refused
+// (said), and an error of a policy's name (names); the sinks of a frame's
+// document once the frame is out of the page (gone); a `<meta>` policy that
+// stands before the document's first script, or in one with none (first);
+// and a range that converting its markup moves into another document
+// (range). Run in mode none: each case has a frame of its own under the
+// headers its address names.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1], EMPTY = 'tt_hand_empty.html';
+    // ?which=said, names, gone, first or range: those cases alone, for a
+    // browser that gives one page fewer windows than all of them make.
+    var which = new URLSearchParams(location.search).get('which');
+    function step(section, name, f) { if (!which || which === section) S.step(section, name, f); }
+    function short(u) { return String(u).replace(location.origin, '').replace(location.search, ''); }
+    // `whole`: with what the event says of the document.
+    function hear(d, whole) {
+        d.addEventListener('securitypolicyviolation', function (e) {
+            S.log('heard ' + e.sample + (whole ? ', document ' + short(e.documentURI) + ', status ' + e.statusCode + ', referrer ' + short(e.referrer) : ''));
+        });
+    }
+    function tried(f) { try { S.log(S.str(f())); } catch (e) { S.log('throws ' + e.name + ': ' + e.message.replace(/^Failed to [^:]*: /, '')); } }
+    // A frame of `into` (a window) at `src`, `then` given its window at its
+    // first load.
+    function frame(into, src, then) {
+        var f = into.document.createElement('iframe');
+        f.onload = function () { f.onload = null; then(f.contentWindow, f); };
+        f.src = src;
+        into.document.body.appendChild(f);
+    }
+    function said(name, src, first) {
+        step('said', name, function () {
+            frame(window, src, function (w) { hear(w.document, true); if (first) first(w); tried(function () { w.document.body.innerHTML = 'x'; }); });
+        });
+    }
+    said('an address with no fragment', '/req/' + EMPTY);
+    said('an address with a query and a fragment', '/req/' + EMPTY + '?q=1#part');
+    said('a fragment given later', '/req/' + EMPTY, function (w) { w.location.hash = 'later'; });
+    said('an address given by pushState', '/req/' + EMPTY, function (w) { w.history.pushState(null, '', 'pushed?q=2#part'); });
+    step('said', 'a blob: address', function () {
+        var w = document.getElementById('asks').contentWindow;
+        frame(w, w.URL.createObjectURL(new w.Blob(['<p>'], {type: 'text/html'})), function (b) { hear(b.document, true); tried(function () { b.document.body.innerHTML = 'x'; }); });
+    });
+    // A document whose window this page may not read says it itself.
+    step('said', 'a data: address', function () {
+        var f = document.getElementById('asks').contentDocument.createElement('iframe');
+        f.src = 'data:text/html,' + encodeURIComponent('<script>document.addEventListener("securitypolicyviolation",function(e){top.postMessage({said:"heard "+e.sample+", document "+e.documentURI+", status "+e.statusCode},"*")});' +
+            'try{document.createElement("div").innerHTML="x"}catch(e){}<\/script>');
+        document.getElementById('asks').contentDocument.body.appendChild(f);
+    });
+    addEventListener('message', function (e) { if (e.data && e.data.said) S.log(e.data.said); });
+    step('said', 'a javascript: address\'s string', function () {
+        frame(window, '/req/' + EMPTY, function (w, f) {
+            f.onload = function () { f.onload = null; hear(f.contentDocument, true); tried(function () { f.contentDocument.body.innerHTML = 'x'; }); };
+            var a = w.trustedTypes.createPolicy('a', {createScript: function (s) { return s; }}).createScript("w.location.href='javascript:%22<p>%22'");
+            w.trustedTypes.createPolicy('default', {createScript: function (s) { return s; }});
+            w.w = w;
+            w.eval(a);
+        });
+    });
+    var P = '\u{1F600}';
+    [['twenty pairs, then letters', P.repeat(20) + 'tail'], ['ten pairs, then thirty letters', P.repeat(10) + 'abcdefghijklmnopqrstuvwxyzABCD'],
+     ['a letter, then twenty pairs', 'a' + P.repeat(20)], ['three-byte letters, forty-one', '\u4e00'.repeat(41)]].forEach(function (t) {
+        step('said', 'a sample of ' + t[0], function () {
+            frame(window, '/req/' + EMPTY, function (w) { hear(w.document); tried(function () { w.document.body.innerHTML = t[1]; }); });
+        });
+    });
+    [['list', ['one', 'one', 'three', 'one']], ['two', ['one', 'two', 'two', 'one']], ['dup', ['one', 'one', 'three']],
+     ['list_ro', ['one', 'one', 'two', 'two']], ['none', ['default', 'default', 'one', 'one']]].forEach(function (t) {
+        step('names', 'under ' + t[0] + ': ' + t[1].join(', '), function () {
+            frame(window, '/' + t[0] + '/' + EMPTY, function (w) {
+                hear(w.document);
+                t[1].forEach(function (n) { tried(function () { return w.trustedTypes.createPolicy(n, {}).name; }); });
+            });
+        });
+    });
+    var sinks = {
+        'innerHTML': function (w, d) { d.body.innerHTML = 'x'; return d.body.innerHTML; },
+        'setHTMLUnsafe': function (w, d) { d.body.setHTMLUnsafe('x'); return d.body.innerHTML; },
+        'insertAdjacentHTML': function (w, d) { d.body.insertAdjacentHTML('beforeend', 'x'); return d.body.innerHTML; },
+        'createContextualFragment': function (w, d) { return d.createRange().createContextualFragment('x').textContent; },
+        'write': function (w, d) { d.write('x'); return d.body.innerHTML; },
+        'srcdoc': function (w, d) { var f = d.createElement('iframe'); f.srcdoc = 'x'; return f.srcdoc; },
+        'a script\'s text': function (w, d) { var s = d.createElement('script'); s.text = '1'; return s.text; },
+        'a script\'s src': function (w, d) { var s = d.createElement('script'); s.src = 'tt_noop.js'; return s.getAttribute('src'); },
+        'setAttribute': function (w, d) { d.body.setAttribute('onclick', '1'); return d.body.getAttribute('onclick'); },
+        'an Attr\'s value': function (w, d) { var a = d.createAttribute('onclick'); d.body.setAttributeNode(a); a.value = '1'; return d.body.getAttribute('onclick'); }
+    };
+    ['', ', a default policy'].forEach(function (policy) {
+        Object.keys(sinks).forEach(function (name) {
+            step('gone', name + policy, function () {
+                frame(window, '/req/' + EMPTY, function (w, f) {
+                    var d = w.document;
+                    hear(d);
+                    if (policy) {
+                        var say = function (s, t, k) { S.log('asked for ' + k); return s + '!'; };
+                        w.trustedTypes.createPolicy('default', {createHTML: say, createScript: say, createScriptURL: say});
+                    }
+                    f.remove();
+                    tried(function () { return sinks[name](w, d); });
+                });
+            });
+        });
+    });
+    var META = '<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for \'script\'">';
+    function first(name, html, then) {
+        step('first', name, function () {
+            var f = document.createElement('iframe');
+            f.srcdoc = html;
+            f.onload = function () { f.onload = null; if (then) then(f.contentWindow); };
+            document.body.appendChild(f);
+        });
+    }
+    var ASK = '<script>try{document.createElement("div").innerHTML="x";parent.TTS.log("allowed")}catch(e){parent.TTS.log("refused")}<\/script>';
+    function touched(w) { hear(w.document); tried(function () { w.document.body.innerHTML = 'x'; }); }
+    first('a document with no script', '<!DOCTYPE html><html><head>' + META + '</head><body><p></body></html>', touched);
+    first('a document with no script and no policy', '<!DOCTYPE html><html><head></head><body><p></body></html>', touched);
+    first('the first script after it', '<!DOCTYPE html><html><head>' + META + ASK + '</head><body></body></html>', touched);
+    first('the first script in the body', '<!DOCTYPE html><html><head>' + META + '</head><body>' + ASK + '</body></html>', touched);
+    first('one in the body, no script', '<!DOCTYPE html><html><head></head><body>' + META + '<p></body></html>', touched);
+    [['into the document that asks', 'free', 'asks'], ['out of the document that asks', 'asks', 'free']].forEach(function (way) {
+        step('range', 'createContextualFragment, its range moved ' + way[0], function () {
+            var from = document.getElementById(way[1]).contentDocument, to = document.getElementById(way[2]).contentDocument;
+            [from, to].forEach(function (d) { if (!d.heard) hear(d); d.heard = true; });
+            var r = from.createRange();
+            r.selectNodeContents(from.body);
+            tried(function () { return r.createContextualFragment({toString: function () { r.selectNodeContents(to.body); return 'x'; }}).textContent; });
+            S.log('its range is in ' + (r.startContainer === to.body ? 'the other' : 'its own'));
+        });
+    });
+    // Not at load, which the held image below keeps back.
+    setTimeout(function () { S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); }); }, 500);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>
