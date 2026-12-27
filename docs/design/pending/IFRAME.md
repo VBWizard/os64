@@ -1677,11 +1677,13 @@ FINAL HEAD'S `Content-Disposition` SAYS (`way_disposition_saves`), for a
 page's own load as for a frame's: the word before the first `;`, in any
 case, saves when it is `attachment` or any other token but `inline`, and a
 line with no token there (`filename=x`, a quoted `"attachment"`) is as if
-it were not sent. A redirect's own line says nothing of what it leads to
-(`named/chrome_door_disp.txt`, `chrome_door_dtype.txt`). A SANDBOX IS THE
-FRAME'S AND THE ASKER'S: a frame's document its response sandboxes may not send itself
-to a file, by script, link or a frame of its own, while the page round it,
-unsandboxed, may send that frame to one (`named/chrome_door_own.txt`). The
+it were not sent. A POST's attachment of a type yonder shows is shown,
+since it could not be saved (DEBTS.md). A redirect's own line says nothing
+of what it leads to (`named/chrome_door_disp.txt`,
+`chrome_door_dtype.txt`). A SANDBOX IS THE FRAME'S AND THE ASKER'S: a
+frame's document its response sandboxes may not send itself to a file, by
+script, link or a frame of its own, while the page round it, unsandboxed,
+may send that frame to one (`named/chrome_door_own.txt`). The
 record's line is `frame file <address>:` with the type, or `FAILED frame: a
 file, not saved (why)`, or `FAILED sandbox:`. There is no bound on files
 nobody pressed for, in a page or a frame (DEBTS.md). Cases:

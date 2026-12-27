@@ -1826,6 +1826,9 @@ static void frames_judged(void)
         {"inline", NULL, SENT_REPLY(SENT_HTML, "Content-Disposition: inline; filename=a.html\r\n"), false, "", NULL, NULL},
         {"HTML after a redirect that said attachment", SENT_GO("Content-Disposition: attachment\r\n"),
          SENT_REPLY(SENT_HTML, ""), false, "", NULL, NULL},
+        {"HTML with a redirect's status and no Location", NULL,
+         "HTTP/1.1 302 Found\r\n" SENT_HTML "Content-Disposition: attachment\r\nContent-Length: 2\r\n\r\nhi", true,
+         "text/html", "attachment", "that is text/html, sent as an attachment"},
     };
     for (size_t i = 0; i < sizeof(sents) / sizeof(sents[0]); i++) {
         for (int framed_leg = 0; framed_leg < 2; framed_leg++) {
@@ -1850,19 +1853,33 @@ static void frames_judged(void)
         }
     }
     fresh();
-    script("b.test", SENT_REPLY("", "Content-Disposition: attachment\r\n"));
+    script("b.test", SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"));
     leg = way_leg(&session);
-    expect("attachment: a POST's, of no type, is a file offered at no address, and said",
-           !way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why) && leg.offer.file &&
-           leg.offer.url[0] == '\0' && leg.offer.type[0] == '\0' &&
-           strstr(leg.status, "that is a file, sent as an attachment - fixture cannot save this POST response") != NULL,
-           leg.status);
+    {
+        bool shown = way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why);
+        expect("attachment: a POST's, which cannot be asked for again, is shown", shown && !leg.offer.file, leg.status);
+        if (shown)
+            os64_fetch_close(post_opening.fetch);
+    }
     fresh();
     script("b.test", "HTTP/1.1 204 No Content\r\nContent-Disposition: attachment\r\n\r\n");
     leg = way_leg(&session);
     expect("attachment: a 204 has nothing to save",
            !way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why) && !leg.offer.file &&
            leg.no_content == 204, leg.status);
+    // A leg used again: nothing of the file it met is the next load's.
+    fresh();
+    script("b.test", SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"));
+    script("b.test", SENT_REPLY(SENT_HTML, ""));
+    leg = way_leg(&session);
+    {
+        bool first = way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why), was = leg.offer.file;
+        bool second = way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why);
+        expect("attachment: the leg's next load is judged by its own head",
+               !first && was && second && !leg.offer.file && !leg.offer.attachment, leg.status);
+        if (second)
+            os64_fetch_close(post_opening.fetch);
+    }
 
     // The frame's own Accept, and its Fetch Metadata to a trustworthy host.
     static const way_identity_t framed = {

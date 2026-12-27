@@ -285,9 +285,10 @@ static void bodies(void)
     }
 }
 
-// What a Content-Disposition line says to do with the reply, each row what
-// Chrome 159 does with a text/html one (the frames-f3 kit's
-// chrome_door_disp.txt and chrome_door_dtype.txt).
+// What a Content-Disposition line says to do with the reply. The rule is
+// read off what Chrome 159 did with a text/html one (the frames-f3 kit's
+// chrome_door_disp.txt and chrome_door_dtype.txt), and parts from it at a
+// comma, where Chrome loads nothing (DEBTS.md).
 static void dispositions(void)
 {
     static const struct { const char *line; bool saves; } rows[] = {

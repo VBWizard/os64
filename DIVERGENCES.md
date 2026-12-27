@@ -153,6 +153,7 @@ purpose; ORIGIN.md carries each argument.
 | The standard / browsers | yonder | Why | Recorded |
 |---|---|---|---|
 | Chrome 159 without a window saves every file a page or a frame comes to, one sent as an attachment included, and asks nothing | The Save question, one at a time, whoever asked for the file | A file lands on the person's disk because the person said so, under a name they saw | IFRAME.md § A file aimed at a frame; DEBTS.md (files nobody pressed for) |
+| A 204 with `Content-Disposition: attachment`: Chrome 159 saves an empty file | Nothing is saved; the page or frame keeps its document, as at any 204 | The status says there is no content, and an empty file nobody asked for is no use to a person | libway `load.c` `way_open`; `tools/test_way_fetch_host.c` |
 | A path in a `Content-Disposition` name: Chrome 159 keeps all of it as one name, each slash made `_` (`../../etc/passwd` is `_.._etc_passwd`) | Its last part alone (`passwd`) | RFC 6266 § 4.3 says to take the last path segment; both keep the file inside the folder | `download.c` `yonder_download_name`; `tools/test_yonder_host.c` |
 
 ## The browser's identity (yonder, 2026-10-24)

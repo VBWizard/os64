@@ -39364,7 +39364,7 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
 // ── Downloads ───────────────────────────────────────────────────────────
 //
 // YONDER_HONEY_DO.md § 6. A download is asked for (a Save verb, or a click
-// on something that is no page), named in the Save dialog, and fetched by
+// on something that is a file), named in the Save dialog, and fetched by
 // a job on the window's pool into a staging file of its own, renamed whole
 // at the end (download_job.h). It is the WINDOW's: it goes on across pages,
 // and closing yonder cancels it, its run removing what it staged. The downloads

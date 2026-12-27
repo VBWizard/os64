@@ -445,9 +445,11 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
         return OS64_FETCH_HOP_STOP;
     }
     // The redirect's own, heard before this: an attachment is a final
-    // head's to say.
-    s->offer.disposition[0] = '\0';
-    s->offer.attachment = false;
+    // head's to say, which one with no Location is for a page's load too.
+    if (hop->kind != OS64_FETCH_HOP_NONE) {
+        s->offer.disposition[0] = '\0';
+        s->offer.attachment = false;
+    }
     // The redirect's opener policy lines and sandbox are kept aside, not
     // emptied: a page's load that stops here shows this head (way_open).
     s->coop_hop = s->coop;
@@ -638,12 +640,15 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     }
     // A reply that is no page is a file, and so is one of any type its
     // server sent as an attachment, whatever its status but a 204's or
-    // 205's, which are no reply to show or to save.
+    // 205's, which are no reply to show or to save. A POST's attachment is
+    // judged by its type alone: a file is saved by asking for it again,
+    // which a POST's cannot be, so one that can be shown is shown rather
+    // than lost (DEBTS.md, a POST's file).
     way_body_t body = WAY_BODY_HTML;
+    bool posted = head != NULL && head->method == OS64_FETCH_METHOD_POST;
+    bool sent = head != NULL && s->offer.attachment && !posted;
     bool file = head != NULL && head->status != 204 && head->status != 205 &&
-                (s->offer.attachment ||
-                 !way_body_of_type(head->content_type, s->pictures, s->sounds, head->method == OS64_FETCH_METHOD_POST,
-                                   &body));
+                (sent || !way_body_of_type(head->content_type, s->pictures, s->sounds, posted, &body));
     // THE FRAMING IS JUDGED BEFORE A BYTE OF BODY IS READ: a server that
     // refuses to be framed has said so in its head (way_frame_framing). A
     // file is never shown in the frame, so no framing line refuses it, as
@@ -693,18 +698,14 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         // it itself; the sentence is for one that does not.
         // An attachment may be of a type that is a page, or of none, so it is
         // called what its server called it.
-        bool sent = s->offer.attachment;
         s->offer.file = true;
         os64_strcopy(s->offer.type, sizeof(s->offer.type), type);
-        if (sent && type[0] == '\0')
+        if (type[0] == '\0')
             type = "a file";
         const char *what = sent ? "sent as an attachment" : "not a page";
-        if (head->method == OS64_FETCH_METHOD_POST) {
-            if (sent)
-                leg_say(s, " that is %s, %s - %s cannot save this POST response", type, what, s->session->name);
-            else
-                leg_say(s, " that is %s - %s cannot display or save this POST response",
-                        type, s->session->name);
+        if (posted) {
+            leg_say(s, " that is %s - %s cannot display or save this POST response",
+                    type, s->session->name);
         } else {
             os64_strcopy(s->offer.url, sizeof(s->offer.url), head->url_text);
             if (way_shell_quotable(head->url_text))

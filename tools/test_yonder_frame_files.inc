@@ -319,29 +319,55 @@ static void ff_leaving(void) {
 
 /* A form's POST answered with a file cannot be fetched again: the frame
  * keeps its document, and the status line and the record say why nothing
- * was saved, of an attachment that names no type as well. */
+ * was saved. One the frame can show is shown, sent as an attachment or
+ * not, since that is the one way left to have it. */
 static void ff_post(void) {
-    static const struct { const char *headers, *is, *cannot; } rows[]={
-        {FF_PLAIN_ZIP,"that is application/zip","cannot display or save this POST response"},
-        {FF_ZIP,"that is application/zip, sent as an attachment","cannot save this POST response"},
-        {"Content-Disposition: attachment\r\n","that is a file, sent as an attachment","cannot save this POST response"},
-    };
-    char what[200], says[160];
-    for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+    for (int zip=0;zip<2;zip++) {
         Page *a=nc_frame_page();
         check(a!=NULL,"frame files: a frame to send a form to");
-        fake_answer("POST","https://fixture.test/make",200,rows[i].headers,"PK");
+        fake_answer("POST","https://fixture.test/make",200,
+                    zip ? FF_ZIP : "Content-Type: text/html\r\nContent-Disposition: attachment\r\n","<p id=x>made</p>");
         check(frames_js("document.getElementById('a').contentWindow.name='a';var f=document.createElement('form');"
                         "f.method='post';f.action='/make';f.target='a';document.body.appendChild(f);f.submit()"),
               "frame files: a POST is sent to the frame");
         ff_settle();
-        snprintf(says,sizeof(says),"FAILED frame: a file, not saved (%s",rows[i].is);
-        snprintf(what,sizeof(what),"frame files: a POST's file (%s) is not asked for again, and the status line and the "
-                 "record say so",rows[i].is);
-        ff_check(s_ask.url==NULL && strstr(g.status_rest,rows[i].is)!=NULL &&
-                 strstr(g.status_rest,rows[i].cannot)!=NULL && frames_record_has(says),what);
-        ff_check(ff_kept(),"frame files: a POST's file leaves the frame its document");
+        if (zip) {
+            ff_check(s_ask.url==NULL && strstr(g.status_rest,"that is application/zip")!=NULL &&
+                     strstr(g.status_rest,"cannot display or save this POST response")!=NULL &&
+                     frames_record_has("FAILED frame: a file, not saved (that is application/zip"),
+                     "frame files: a POST's file is not asked for again, and the status line and the record say so");
+            ff_check(ff_kept(),"frame files: a POST's file leaves the frame its document");
+        } else {
+            a=frames_of(&g.page,"a");
+            ff_check(s_ask.url==NULL && a!=NULL && os64_streq(frames_text_in(a,"x"),"made"),
+                     "frame files: a POST's attachment the frame can show is shown");
+        }
         ff_forget();
+        frames_load_drop();
+    }
+}
+
+/* The page's own load, its trip run for real: a document sent as an
+ * attachment is asked about and the page stays; a POST's is shown. */
+static void ff_page(void) {
+    for (int post=0;post<2;post++) {
+        Page *a=nc_frame_page();
+        check(a!=NULL,"frame files: a page to send to an attachment");
+        fake_answer(post ? "POST" : NULL,"https://fixture.test/d.html",200,
+                    "Content-Type: text/html\r\nContent-Disposition: attachment; filename=said.html\r\n","<p id=x>shown</p>");
+        check(frames_js(post ? "var f=document.createElement('form');f.method='post';f.action='/d.html';"
+                               "document.body.appendChild(f);f.submit()"
+                             : "setTimeout(function(){location.href='/d.html'},0)"),"frame files: the page is sent to it");
+        now_ms+=10;
+        bool sent=fnav_until_trip()!=NULL && fd_trip_land();
+        (void)loop_settle();
+        ff_check(sent && (post ? s_ask.url==NULL && probe_text_is("x","shown")
+                               : ff_asks("https://fixture.test/d.html","said.html") && probe_text_is("out","-") &&
+                                 os64_streq(g.page.way.url,"https://fixture.test/page")),
+                 post ? "frame files: a page's own POST answered with an attachment it can show is shown"
+                      : "frame files: a page's own load of an attachment is asked about, and the page stays");
+        ff_forget();
+        fnav_trip_drop();
         frames_load_drop();
     }
 }
@@ -437,5 +463,6 @@ static void frame_file_cases(void) {
     ff_post();
     ff_made_here();
     ff_attachment();
+    ff_page();
     nfake_dirs=ff_dirs;
 }
