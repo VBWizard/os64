@@ -10,7 +10,9 @@ element, the sanitized build's leak check among them); a row marked 'text'
 (a text's box, length and characters, the kept geometry, and what is drawn)
 runs the SVG host instead, whose cases lay text out with real faces, which
 the scripted host has none of, count what the kept geometry was made from,
-and read the picture's pixels. A mutant is CAUGHT when its cases fail,
+and read the picture's pixels; a row marked 'paint' runs libsvg's painting
+suite, which refuses a render its memory one allocation at a time. A mutant
+is CAUGHT when its cases fail,
 MISSED when they pass, which means a test is missing and gets written. A
 build failure is neither. The DOM members, SVGRect and SVGPoint are the DOM
 host's (test_dom_mutants.py's `measure` set).
@@ -59,12 +61,15 @@ OUTLINE = 'userland/libsvg/measure.c'
 STROKE = 'userland/libsvg/stroke.c'
 PATH = 'userland/libsvg/path.c'
 PAINT = 'userland/libsvg/paint.c'
+CUTTER = 'userland/libdraw2d/stroke.c'
 CASES = 'YONDER_SVG_ONLY=1 YONDER_FRAMES=on bash tools/test_yonder_scripts_host.sh'
 # The SVG host's run for a 'text' row, its builds under the tree's own tmp/
 # (ignored by git; a mutants_parallel worker's TMPDIR). Spelled whole and
 # quoted from `tools/` because that is the form mutants_parallel reads a
 # suite's arguments in, for its baseline.
 TEXT_CASES = 'tools/test_svg_core.py --yonder --output tmp/yonder-svg-measure-text'
+# libsvg's own painting suite for a 'paint' row, spelled the same way.
+PAINT_CASES = 'tools/test_svg_core.py --paint --output tmp/yonder-svg-measure-paint'
 
 mutants = [
     # What a measure computes: geometry alone.
@@ -210,8 +215,8 @@ mutants = [
     ('draw-zero-length-dashed', SVG, [('!dash_path_length(n, &out->dash.path_length))',
                                         '!dash_path_length(n, &out->dash.path_length) && false)')], 'text'),
     ('dash-length-below-zero-solid', SVG, [('return length != 0;', 'return length > 0;')], 'text'),
-    ('draw-length-after-the-map', STROKE, [('length / dash.path_length, &dash)',
-                                             'length * map->a / dash.path_length, &dash)')], 'text'),
+    ('draw-length-after-the-map', STROKE, [('length / dash.path_length, 1, &dash)',
+                                             'length * map->a / dash.path_length, 1, &dash)')], 'text'),
     ('draw-too-many-refuses', STROKE, [('if (calibrated && over) {', 'if (false && over) {')], 'text'),
     ('draw-too-many-in-part', STROKE, [('            a.center->count = a.caps->count = 0;\n', '')], 'text'),
     ('number-comma-unread', PATH, [("text.data[p.at] == ','", "text.data[p.at] == ',' && false")], 'text'),
@@ -237,6 +242,22 @@ mutants = [
     ('view-fit-leading-space', SVG, [('    ws(&s);\n    bool stretch', '    bool stretch')], 'text'),
     ('view-image-of-the-attribute', SVG, [('if (!viewbox(root, view_box)) {',
                                            'if ((void)view_box, !*attr(root, "viewBox")) {')], 'text'),
+    # Memory refused is the picture's failure, whichever status it comes with.
+    ('draw-refusal-is-the-limit', STROKE, [(': a.full || a.center->full || a.caps->full;', ': c->why == SVG_LIMIT;')], 'paint'),
+    ('draw-refusal-beside-a-full-list', STROKE, [
+        (': a.full || a.center->full || a.caps->full;',
+         ': c->why == SVG_LIMIT && (a.full || a.center->count >= command_limit(c) || a.caps->count >= command_limit(c));')],
+     'paint'),
+    ('draw-engine-refusal-is-the-limit', PAINT, [('if (result == OS64_GEOMETRY_LIMIT && !r->refused &&',
+                                                   'if (result == OS64_GEOMETRY_LIMIT &&')], 'paint'),
+    ('dash-float-zero-kept', STROKE, [('if (values[i] <= 0x1p-150 * unit)', 'if (false && unit)')], 'text'),
+    ('dash-float-zero-unscaled', STROKE, [('if (values[i] <= 0x1p-150 * unit)', 'if (values[i] <= 0x1p-150 + 0 * unit)')], 'text'),
+    ('dash-still-step-refused', CUTTER, [('        double end = at + fmin(remaining, length - at);\n',
+                                           '        double end = at + fmin(remaining, length - at);\n'
+                                           '        if (remaining > 0 && at < length && end <= at) {\n'
+                                           '            c->why = OS64_GEOMETRY_LIMIT;\n'
+                                           '            return false;\n'
+                                           '        }\n')], 'text'),
     ('chain-viewport-without-an-svg', SVG, [('.memory=*memory,\n        .cancelled',
                                              '.memory=*memory,.width=300,.height=150,\n        .cancelled')]),
     ('stroke-hidden-answers', SVG, [('stroke && !stroke_laid_out(&l, last, tree);',
@@ -257,8 +278,8 @@ caught, missed, unbuilt = [], [], []
 for name, rel, edits, *suite in mutants:
     if args.only and args.only not in name:
         continue
-    # A text row runs the SVG host (the docstring says which rows and why).
-    cases = 'python3 ' + TEXT_CASES if suite == ['text'] else CASES
+    # The docstring says which rows run which host, and why.
+    cases = 'python3 ' + {'text': TEXT_CASES, 'paint': PAINT_CASES}[suite[0]] if suite else CASES
     path = root / rel
     original = path.read_bytes()
     text = original.decode()

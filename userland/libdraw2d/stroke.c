@@ -170,11 +170,10 @@ static bool positions(Cutter *c, const Dash *dash, double sum, double length, Sp
     for (;;) {
         if (!spend(c, 1))
             return false;
-        double step = fmin(remaining, length - at), end = at + step;
-        if (step > 0 && end <= at) {
-            c->why = OS64_GEOMETRY_LIMIT;
-            return false;
-        }
+        // A step too small to move `at` is one of no length: a dash is a dot
+        // there and a gap parts nothing. A pattern of such steps ends at the
+        // span list's limit, since each round of it adds a span.
+        double end = at + fmin(remaining, length - at);
         if (!(index % 2)) {
             *spans = grow(c, *spans, capacity, *count, sizeof(**spans),
                               c->ops->command_limit);

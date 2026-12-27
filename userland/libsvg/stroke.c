@@ -25,6 +25,7 @@ static bool emit(Context *c, svg_geometry_t *g, Command command)
         }
     if (!svg_spend(c, 1))
         return false;
+    g->full = g->count >= command_limit(c);
     g->commands = svg_grow(c, g->commands, &g->capacity, g->count, sizeof(*g->commands), command_limit(c));
     if (c->why != SVG_OK)
         return false;
@@ -109,7 +110,7 @@ Status svg_stroke_geometry(Context *c, const svg_geometry_t *source, const Map *
     if (calibrated) {
         double length;
         if (svg_stroke_length(c, source, map, error, &length) != SVG_OK ||
-            svg_scaled_dash(c, &style->dash, length / dash.path_length, &dash) != SVG_OK)
+            svg_scaled_dash(c, &style->dash, length / dash.path_length, 1, &dash) != SVG_OK)
             return c->why;
         scaled = (double *)dash.values;
     }
@@ -127,10 +128,12 @@ Status svg_stroke_geometry(Context *c, const svg_geometry_t *source, const Map *
             svg_stroke_dots(c, a.center, a.caps, style, map, SVG_DOT_REACH / fmax(1, stretch), error);
         }
         /* A page chooses the number of dashes with one attribute, and too many
-         * of them are one element's missing stroke, not a picture refused. */
-        size_t limit = command_limit(c), most = a.center->count > a.caps->count ? a.center->count : a.caps->count;
-        bool over = c->why == SVG_LIMIT ? a.full || most >= limit
-                                        : c->why == SVG_OK && a.caps->count > limit - a.center->count;
+         * of them are one element's missing stroke, not a picture refused.
+         * Only a list that said it was full, or the two together, is that:
+         * memory and work are refused with the same status, and are the
+         * picture's (SVG_STROKES.md has the table). */
+        bool over = c->why == SVG_OK ? a.caps->count > command_limit(c) - a.center->count
+                                     : a.full || a.center->full || a.caps->full;
         if (calibrated && over) {
             c->why = SVG_OK;
             a.center->count = a.caps->count = 0;
@@ -150,7 +153,7 @@ Status svg_stroke_length(Context *c, const svg_geometry_t *source, const Map *ma
         c->why = SVG_LIMIT;
     return c->why;
 }
-Status svg_scaled_dash(Context *c, const svg_dash_t *in, double scale, svg_dash_t *out)
+Status svg_scaled_dash(Context *c, const svg_dash_t *in, double scale, double unit, svg_dash_t *out)
 {
     /* A part in 2^20 over: where whole periods fill the path, sums of rounded
      * dashes come to its end or just past it, and a sliver of one more dash,
@@ -167,6 +170,10 @@ Status svg_scaled_dash(Context *c, const svg_dash_t *in, double scale, svg_dash_
     for (size_t i = 0; i < in->count; ++i) {
         values[i] = in->values[i] * scale;
         finite = finite && isfinite(values[i]);
+        /* Browsers keep the scaled dash in a float, where this little (half
+         * of its least) is 0, and dashes that are all 0 are a solid stroke. */
+        if (values[i] <= 0x1p-150 * unit)
+            values[i] = 0;
     }
     if (!finite) {
         svg_free(c, values);

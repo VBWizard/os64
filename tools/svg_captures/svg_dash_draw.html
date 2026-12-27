@@ -60,6 +60,11 @@ add('tiny.scaled','<path transform="scale(4)" d="M2.5 5h25" id="t" fill="none" s
 add('tiny.slant','<path d="M20 6L44 30" '+A+' stroke-dasharray="0.00001 2" stroke-linecap="square" pathLength="1"/>');
 add('tiny.slant.0','<path d="M20 6L44 30" '+A+' stroke-dasharray="0 2" stroke-linecap="square" pathLength="1"/>');
 add('dense.round','<path '+L+' '+A+' stroke-dasharray="1" stroke-linecap="round" pathLength="2000"/>');
+// Dashes that are 0 once read or once scaled (a float holds nothing below 1e-45), and steps too small to move along by: [name, dashes, pathLength, cap].
+[['both','1e-300 1e-300','1e38'],['both.round','1e-300 1e-300','1e38','round'],['scaled','1e-10 1e-10','1e38'],['scaled.round','1e-10 1e-10','1e38','round'],
+ ['scaled.less','1e-20 1e-20','1e30'],['long','1e-10 1e-10','1e6'],['length','1 1','1e38'],['read','1e-300 1e-300','10'],['zeros','0 0','1e38'],['zeros.round','0 0','10','round'],
+ ['dash','1e-300 1','10'],['dash.round','1e-300 1','10','round'],['gap','1 1e-300','10'],['noise','1 1e-20','4'],['noise.16','1 1.1102230246251565e-16','4'],['noise.round','1 1e-20','4','round'],['noise.dash','1e-20 1','4','round']].forEach(function(v){
+ add('gone.'+v[0],'<path '+L+' '+A+' stroke-dasharray="'+v[1]+'"'+(v[3]?' stroke-linecap="'+v[3]+'"':'')+' pathLength="'+v[2]+'"/>'); });
 add('empty','<path d="M10 20" '+A+' stroke-dasharray="1 1" pathLength="10"/><rect width="5" height="4"/>');
 // The same points asked of the element's isPointInStroke, each pixel's centre taken into its own space.
 function asked(markup){
