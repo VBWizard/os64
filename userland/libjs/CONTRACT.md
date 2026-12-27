@@ -1200,7 +1200,10 @@ wrapper's module entry (`js_engine.h`) is built on that:
   evaluates, under the task's deadline and job cap. OK means the
   evaluation began; EXCEPTION means resolving or linking threw (an import
   nobody could load, an export that is not there) or the evaluation failed
-  at once.
+  at once. A module that failed may be run again, for a second script
+  element naming it: the error its evaluation threw is thrown again and
+  nothing is evaluated twice, and one that never resolved or linked is
+  tried again. Any other second run is BAD_ARGUMENT.
 - **Its evaluation settles when it settles.** A module with a top-level
   `await` can leave the task with nothing runnable and its evaluation still
   pending, because what it awaits (a timer, a fetch) has not come:

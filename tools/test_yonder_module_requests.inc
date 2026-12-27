@@ -1,0 +1,482 @@
+/* WHAT A MODULE'S REQUEST SAYS, and what is asked for again (modules.h): a
+ * module is asked for as the script that names it says, with its
+ * credentials and referrer policy and its base URL as the referrer, and one
+ * that could not be fetched is asked for again by the next ask for it. Each
+ * expected line is Chrome 159's, read off a server's log for a page of ours,
+ * but where the case says it is the standard's. Included by
+ * test_yonder_scripts_host.c after the frames' module cases, whose helpers
+ * it uses. */
+
+/* The window's agent as Chrome's preset is: a script element's CORS request
+ * names its origin to its own host. */
+static const way_identity_t s_naming_identity={.hints="sec-ch-ua: \"Window\";v=\"1\"\r\n",.language="en",
+    .script_origin=true};
+
+/* A cookie of each host, one another site's request may carry. */
+static way_jar_t *mr_jar(void) {
+    static const char *const kHosts[]={"https://fixture.test/","https://b.test/","https://c.test/"};
+    static const char kLine[]="who=1; Path=/; SameSite=None; Secure";
+    way_jar_t *jar=way_jar_new();
+    for (size_t i=0;i<sizeof(kHosts)/sizeof(kHosts[0]);i++) {
+        os64_url_t u;
+        if (jar!=NULL && os64_url_parse(kHosts[i],&u)==OS64_URL_OK)
+            way_jar_hear(jar,&u,true,kLine,sizeof(kLine)-1,js_test_clock.epoch);
+    }
+    return jar;
+}
+static way_jar_t *s_mr_jar;
+
+/* A page at https://fixture.test/dir/page whose scripts note what ran into
+ * #out, settled up to its first fetches, its window's agent naming a
+ * script's origin or not. */
+#define MR_PAGE "https://fixture.test/dir/page"
+static void mr_page(const char *rest, bool naming) {
+    static char page[16384];
+    snprintf(page,sizeof(page),"<p id=out></p><script>var order=[];function note(n){order.push(n);"
+        "document.getElementById('out').textContent=order.join('|')}</script>%s",rest);
+    loop_asked=loop_final=MR_PAGE; loop_encrypted=true;
+    loop_page(page);
+    loop_asked=loop_final=NULL; loop_encrypted=false;
+    g.way.identity=naming ? &s_naming_identity : &s_window_identity;
+    g.way.jar=s_mr_jar=mr_jar();
+    (void)loop_settle();
+}
+/* Every module out landed, and what lands after them, until none is. */
+static void mr_settle(void) {
+    for (int round=0;round<50;round++) {
+        (void)loop_settle();
+        frames_answers_settle();
+        if (nrequest_jobs==0) break;
+        while (nrequest_jobs>0) (void)fmod_land(request_jobs[0].job->url,NULL);
+    }
+}
+static void mr_drop(void) {
+    request_drop();
+    g.way.jar=NULL;
+    way_jar_free(s_mr_jar);
+    s_mr_jar=NULL;
+}
+static void mr_answer(const char *url, const char *headers, const char *body) {
+    fake_answer(NULL,url,200,headers,body);
+}
+#define MR_JS "Content-Type: text/javascript\r\n"
+#define MR_JS_ANY MR_JS "Access-Control-Allow-Origin: *\r\n"
+#define MR_JS_CRED MR_JS "Access-Control-Allow-Origin: https://fixture.test\r\n" \
+                   "Access-Control-Allow-Credentials: true\r\n"
+/* The answer already named for `url`, changed from the next ask on. */
+static void mr_answer_now(const char *url, int32_t status, const char *headers, const char *body) {
+    for (int i=0;i<nfake_answers;i++)
+        if (os64_streq(fake_answers[i].url,url)) {
+            fake_answers[i].status=status; fake_answers[i].headers=headers; fake_answers[i].body=body;
+        }
+}
+/* The one request for `url`, said on one line: its destination, Origin,
+ * Referer and Cookie, "-" for a line it did not carry. */
+static const char *mr_said(const char *url) {
+    static char said[1024];
+    char dest[64], origin[256], referer[512], cookie[64];
+    int at=-1;
+    for (int i=0;i<nfake_requests;i++)
+        if (os64_streq(fake_requests[i].url,url)) at=i;
+    if (fmod_sent(url)!=1) {
+        snprintf(said,sizeof(said),"%d requests",fmod_sent(url));
+        return said;
+    }
+    fake_field(at,"Sec-Fetch-Dest",dest,sizeof(dest));
+    fake_field(at,"Origin",origin,sizeof(origin));
+    fake_field(at,"Referer",referer,sizeof(referer));
+    fake_field(at,"Cookie",cookie,sizeof(cookie));
+    snprintf(said,sizeof(said),"%s %s %s %s",dest[0]?dest:"-",origin[0]?origin:"-",referer[0]?referer:"-",
+             cookie[0]?cookie:"-");
+    return said;
+}
+static void mr_check(const char *url, const char *want, const char *rule) {
+    char name[512];
+    snprintf(name,sizeof(name),"module requests: %s (%s: \"%s\", said \"%s\")",rule,url,want,mr_said(url));
+    check(os64_streq(mr_said(url),want),name);
+}
+
+/* A module's own facts and what it hands on: the destination is a script's
+ * for every module; the document is a src's referrer, and an importer's
+ * address after its redirects its imports', no referrer from a data: one;
+ * another host's cookies go only under use-credentials, which an importer
+ * hands to what it imports. The Origin to its own host is the agent's:
+ * Chrome names it, the standard does not. */
+static void mr_graph_case(bool naming) {
+    fake_fetch_reset();
+    fake_answer(NULL,"https://fixture.test/m/a.js",302,"Location: https://fixture.test/lib/a.js\r\n",NULL);
+    mr_answer("https://fixture.test/lib/a.js",MR_JS,"import './b.js';import 'https://b.test/n.js';note('a')");
+    mr_answer("https://fixture.test/lib/b.js",MR_JS,"note('b')");
+    mr_answer("https://b.test/n.js",MR_JS_ANY,"import './near.js';note('n')");
+    mr_answer("https://b.test/near.js",MR_JS_ANY,"note('near')");
+    mr_answer("https://b.test/c.js",MR_JS_CRED,"import './d.js';note('c')");
+    mr_answer("https://b.test/d.js",MR_JS_CRED,"note('d')");
+    mr_answer("https://fixture.test/i.js",MR_JS,"note('i')");
+    mr_answer("https://fixture.test/x.js",MR_JS_ANY,"note('x')");
+    mr_page("<script type=module src=/m/a.js></script>"
+            "<script type=module crossorigin=use-credentials src=https://b.test/c.js></script>"
+            "<script type=module>import '/i.js'</script>"
+            "<script type=module src=\"data:text/javascript,import 'https://fixture.test/x.js'\"></script>",naming);
+    mr_settle();
+    check(g.page.tree!=NULL && script_rebuild() && probe_text_is("out","b|near|n|a|d|c|i|x"),
+          "module requests: the graphs all ran");
+    const char *own=naming ? "https://fixture.test" : "-";
+    char want[256];
+    snprintf(want,sizeof(want),"script %s %s who=1",own,MR_PAGE);
+    mr_check("https://fixture.test/m/a.js",want,"a src names the document");
+    mr_check("https://fixture.test/lib/a.js",want,"and so does the redirect's");
+    mr_check("https://fixture.test/i.js",want,"an inline module's import names the document's base");
+    snprintf(want,sizeof(want),"script %s https://fixture.test/lib/a.js who=1",own);
+    mr_check("https://fixture.test/lib/b.js",want,"an import names its importer after redirects");
+    mr_check("https://b.test/n.js","script https://fixture.test https://fixture.test/ -",
+             "another host's module goes with the origin and no cookies");
+    mr_check("https://b.test/near.js","script https://fixture.test https://b.test/n.js -",
+             "and what it imports names it, whole to its own host");
+    mr_check("https://b.test/c.js","script https://fixture.test https://fixture.test/ who=1",
+             "use-credentials sends another host its cookies");
+    mr_check("https://b.test/d.js","script https://fixture.test https://b.test/c.js who=1",
+             "and for what it imports");
+    snprintf(want,sizeof(want),"script %s - who=1",own);
+    mr_check("https://fixture.test/x.js",want,"what a data: module imports names no referrer");
+    mr_drop();
+}
+
+/* What an import() is asked with, by what ran it: an inline script its
+ * element's crossorigin and the document's base; an outside one its own
+ * address; its eval and a function of its run later, the same; a string
+ * timer the document's base for resolving, no referrer; a handler
+ * attribute the document. Another site's script fetched without CORS has
+ * neither an address to resolve against nor one to name. */
+static void mr_import_case(void) {
+    fake_fetch_reset();
+    static const char *const kOwn[]={"/i.js","/s/o.js","/s/ev.js","/s/later.js","/dir/timer.js","/dir/click.js","/m/far.js"};
+    static char urls[8][64];
+    for (size_t i=0;i<sizeof(kOwn)/sizeof(kOwn[0]);i++) {
+        snprintf(urls[i],sizeof(urls[i]),"https://fixture.test%s",kOwn[i]);
+        mr_answer(urls[i],MR_JS_ANY,"export default 1");
+    }
+    mr_answer("https://b.test/cred.js",MR_JS_CRED,"export default 1");
+    mr_answer("https://b.test/plain.js",MR_JS_ANY,"export default 1");
+    mr_answer("https://b.test/anon.js",MR_JS_ANY,"export default 1");
+    mr_answer("https://b.test/o.js",MR_JS_CRED,"export default 1");
+    mr_page("<script crossorigin=use-credentials>import('https://b.test/cred.js');import('/i.js')</script>"
+            "<script crossorigin=nonsense>import('https://b.test/anon.js')</script>"
+            "<script>import('https://b.test/plain.js');setTimeout(\"import('./timer.js')\",0)</script>"
+            "<p id=c onclick=\"import('./click.js')\"></p>"
+            "<script src=/s/loader.js crossorigin=use-credentials></script>"
+            "<script src=https://b.test/far/f.js></script>",true);
+    check(script_land("/s/loader.js","import('./o.js');eval(\"import('./ev.js')\");import('https://b.test/o.js');"
+                      "globalThis.later=()=>import('./later.js')") && loop_settle(),
+          "module requests: the page's own classic script runs");
+    check(script_land("/far/f.js","import('./rel.js').then(()=>note('resolved'),e=>note(e.name+': '+e.message));"
+                      "import('https://fixture.test/m/far.js')") && loop_settle(),
+          "module requests: another site's classic script runs");
+    now_ms+=100;
+    (void)loop_settle();
+    check(frames_js("later();document.getElementById('c').click()"),"module requests: the later imports are made");
+    frames_answers_settle();
+    mr_check("https://b.test/cred.js","script https://fixture.test https://fixture.test/ who=1",
+             "an inline script's use-credentials is its import()'s");
+    mr_check("https://b.test/anon.js","script https://fixture.test https://fixture.test/ -",
+             "a crossorigin that is no word it knows is anonymous");
+    mr_check("https://b.test/plain.js","script https://fixture.test https://fixture.test/ -","and none is too");
+    mr_check(urls[0],"script https://fixture.test " MR_PAGE " who=1","an inline script's import() names the document");
+    mr_check(urls[1],"script https://fixture.test https://fixture.test/s/loader.js who=1",
+             "an outside script's names the script");
+    mr_check(urls[2],"script https://fixture.test https://fixture.test/s/loader.js who=1","and so does its eval's");
+    mr_check(urls[3],"script https://fixture.test https://fixture.test/s/loader.js who=1",
+             "and one its function makes later");
+    mr_check("https://b.test/o.js","script https://fixture.test https://fixture.test/ who=1",
+             "and its crossorigin is its import()'s");
+    mr_check(urls[4],"script https://fixture.test - who=1","a string timer's names none, and resolves on the document");
+    mr_check(urls[5],"script https://fixture.test " MR_PAGE " who=1","a handler attribute's names the document");
+    mr_check(urls[6],"script https://fixture.test - who=1","another site's script, asked without CORS, is not named");
+    check(fmod_sent("https://b.test/far/rel.js")==0 && strstr(probe_text_of("out"),"TypeError: ")!=NULL &&
+          strstr(probe_text_of("out"),"resolved")==NULL,
+          "module requests: and its relative import() is refused, a TypeError, with no request");
+    mr_drop();
+}
+
+/* referrerpolicy governs its element's request and what the script
+ * imports; a module's answer that names a policy replaces it for the
+ * module's own imports, the last word it knows of the last header; a
+ * classic script's answer does not. */
+static void mr_policy_case(void) {
+    fake_fetch_reset();
+    mr_answer("https://fixture.test/p/none.js",MR_JS,"import './none-dep.js'");
+    mr_answer("https://fixture.test/p/none-dep.js",MR_JS,"");
+    mr_answer("https://b.test/u.js",MR_JS_ANY,"");
+    mr_answer("https://fixture.test/p/head.js",MR_JS "Referrer-Policy: unsafe-url\r\n"
+              "Referrer-Policy: origin, no-such-word\r\n","import './head-dep.js';import('./head-dyn.js')");
+    mr_answer("https://fixture.test/p/head-dep.js",MR_JS,"");
+    mr_answer("https://fixture.test/p/head-dyn.js",MR_JS "Referrer-Policy: no-referrer\r\n","import './head-last.js'");
+    mr_answer("https://fixture.test/p/head-last.js",MR_JS,"");
+    mr_answer("https://fixture.test/s/dyn.js",MR_JS,"");
+    mr_answer("https://fixture.test/p/word.js",MR_JS,"");
+    mr_page("<script type=module referrerpolicy=no-referrer src=/p/none.js></script>"
+            "<script type=module referrerpolicy=UNSAFE-URL>import 'https://b.test/u.js'</script>"
+            "<script type=module src=/p/head.js></script>"
+            "<script type=module referrerpolicy=nonsense src=/p/word.js></script>"
+            "<script referrerpolicy=origin src=/s/loader.js></script>",true);
+    check(script_land("/s/loader.js","import('./dyn.js')") && loop_settle(),"module requests: the classic script runs");
+    mr_settle();
+    mr_check("https://fixture.test/p/none.js","script https://fixture.test - who=1",
+             "no-referrer on the element is its request's");
+    mr_check("https://fixture.test/p/none-dep.js","script https://fixture.test - who=1","and its imports'");
+    mr_check("https://b.test/u.js","script https://fixture.test " MR_PAGE " -",
+             "an inline module's unsafe-url names the page whole to another host");
+    mr_check("https://fixture.test/p/head.js","script https://fixture.test " MR_PAGE " who=1",
+             "a header governs no request before it");
+    mr_check("https://fixture.test/p/head-dep.js","script https://fixture.test https://fixture.test/ who=1",
+             "and the answer's last known word governs its imports");
+    mr_check("https://fixture.test/p/head-dyn.js","script https://fixture.test https://fixture.test/ who=1",
+             "its import()s too");
+    mr_check("https://fixture.test/p/head-last.js","script https://fixture.test - who=1",
+             "and the policy of a module import() fetched governs that one's");
+    mr_check("https://fixture.test/p/word.js","script https://fixture.test " MR_PAGE " who=1",
+             "a referrerpolicy it does not know is none");
+    mr_check("https://fixture.test/s/dyn.js","script https://fixture.test https://fixture.test/ who=1",
+             "a classic script's referrerpolicy is its import()'s");
+    mr_drop();
+}
+
+/* One address two scripts name is one request, the first's, and what it
+ * imports is asked for as the first asked; a modulepreload's attributes are
+ * its request's as an element's are. */
+static void mr_first_asker_case(void) {
+    fake_fetch_reset();
+    mr_answer("https://b.test/two.js",MR_JS_CRED,"import './two-dep.js'");
+    mr_answer("https://b.test/two-dep.js",MR_JS_CRED,"");
+    mr_answer("https://b.test/pre.js",MR_JS_CRED,"");
+    mr_page("<link rel=modulepreload crossorigin=use-credentials referrerpolicy=no-referrer href=https://b.test/pre.js>"
+            "<script type=module crossorigin=use-credentials src=https://b.test/two.js></script>"
+            "<script type=module src=https://b.test/two.js></script>",true);
+    mr_settle();
+    mr_check("https://b.test/two.js","script https://fixture.test https://fixture.test/ who=1",
+             "two scripts of one address make the first's request");
+    mr_check("https://b.test/two-dep.js","script https://fixture.test https://b.test/two.js who=1",
+             "and its imports go as the first's");
+    mr_check("https://b.test/pre.js","script https://fixture.test - who=1","a modulepreload's attributes are its request's");
+    mr_drop();
+}
+
+/* A server that answers a use-credentials request with a bare * is refused,
+ * as CORS says of a request that carried cookies. */
+static void mr_star_case(void) {
+    fake_fetch_reset();
+    mr_answer("https://b.test/star.js",MR_JS_ANY,"note('ran')");
+    mr_page("<script type=module crossorigin=use-credentials src=https://b.test/star.js onerror=\"note('refused')\">"
+            "</script>",true);
+    mr_settle();
+    check(script_rebuild() && probe_text_is("out","refused"),"module requests: * answers no request with cookies");
+    mr_drop();
+}
+
+/* A module that could not be fetched is asked for again by the next ask,
+ * whichever it is: a script element's, a preload's, an import()'s; a graph
+ * one of whose imports failed keeps its outer module and asks for the
+ * import alone. The second asker's options are the request's. */
+static void mr_again_case(void) {
+    fake_fetch_reset();
+    static const char *const kFail[]={"https://fixture.test/g/el.js","https://fixture.test/g/pre.js",
+        "https://fixture.test/g/dyn.js","https://fixture.test/g/type.js","https://b.test/cors.js",
+        "https://fixture.test/g/in.js"};
+    enum { NFAIL=sizeof(kFail)/sizeof(kFail[0]) };
+    for (int i=0;i<NFAIL;i++) fake_answer(NULL,kFail[i],404,MR_JS,"");
+    mr_answer_now(kFail[3],200,"Content-Type: text/plain\r\n","note('plain')");
+    mr_answer_now(kFail[4],200,MR_JS,"note('cors')");
+    mr_answer("https://fixture.test/g/outer.js",MR_JS,"import './in.js';note('outer')");
+    mr_page("<script>function add(src,attr){var s=document.createElement('script');s.type='module';s.src=src;"
+            "if(attr)s.setAttribute(attr,'use-credentials');"
+            "s.onload=()=>note('load');s.onerror=()=>note('error');document.head.append(s)}</script>"
+            "<script type=module src=/g/el.js></script><script type=module src=/g/pre.js></script>"
+            "<script type=module src=/g/type.js></script><script type=module src=https://b.test/cors.js></script>"
+            "<script type=module src=/g/outer.js></script>"
+            "<script>import('/g/dyn.js').catch(e=>note('dyn '+e.name))</script>",true);
+    mr_settle();
+    check(script_rebuild() && probe_text_is("out","dyn TypeError"),"module requests: a page whose modules all fail runs none");
+    for (int i=0;i<NFAIL;i++) check(fmod_sent(kFail[i])==1,"module requests: each asked for once");
+    for (int i=0;i<NFAIL;i++) mr_answer_now(kFail[i],200,MR_JS_CRED,"note('got');export default 1");
+    check(frames_js("add('/g/el.js')"),"module requests: a script element names a failed module again");
+    frames_answers_settle();
+    check(nrequest_jobs==1 && fmod_job("/g/el.js",NULL)>=0,"module requests: which is a new request");
+    mr_settle();
+    check(probe_text_is("out","dyn TypeError|got|load"),"module requests: and runs, its answer good now");
+    check(frames_js("var l=document.createElement('link');l.rel='modulepreload';l.href='/g/pre.js';"
+                    "document.head.append(l);add('/g/pre.js')"),"module requests: and a preload's");
+    mr_settle();
+    check(fmod_sent(kFail[1])==2,"module requests: a second ask of one address asks once");
+    check(frames_js("import('/g/dyn.js').then(()=>note('dyn'));import('/g/type.js').then(()=>note('type'))"),
+          "module requests: an import() names two failed modules again");
+    frames_answers_settle();
+    check(fmod_sent(kFail[2])==2 && fmod_sent(kFail[3])==2 && strstr(probe_text_of("out"),"dyn|type")!=NULL,
+          "module requests: each asked for again, and imported");
+    check(frames_js("add('https://b.test/cors.js','crossorigin')"),"module requests: one refused by CORS, with other options");
+    mr_settle();
+    char cookie[64]="";
+    for (int i=0;i<nfake_requests;i++)
+        if (os64_streq(fake_requests[i].url,kFail[4])) fake_field(i,"Cookie",cookie,sizeof(cookie));
+    check(fmod_sent(kFail[4])==2 && os64_streq(cookie,"who=1"),
+          "module requests: is asked for again with the second asker's options");
+    check(frames_js("add('/g/outer.js')"),"module requests: and an outer module whose import failed");
+    mr_settle();
+    check(fmod_sent("https://fixture.test/g/outer.js")==1 && fmod_sent(kFail[5])==2 &&
+          strstr(probe_text_of("out"),"got|outer|load")!=NULL,
+          "module requests: is kept, its import alone asked for again, and both run");
+    mr_drop();
+}
+
+/* import()s of one failing address made together make one request and share
+ * its failure; one made after it failed asks again. */
+static void mr_together_case(void) {
+    fake_fetch_reset();
+    fake_answer(NULL,"https://fixture.test/t.js",500,MR_JS,"");
+    fake_answer(NULL,"https://fixture.test/deep.js",404,MR_JS,"");
+    mr_answer("https://fixture.test/mid.js",MR_JS,"import './deep.js'");
+    mr_answer("https://fixture.test/top.js",MR_JS,"import './mid.js'");
+    mr_page("<script>for(let i=0;i<3;i++)import('/t.js').catch(e=>note(i+e.name));"
+            "import('/top.js').catch(e=>note(e.message))</script>",true);
+    (void)loop_settle();
+    check(fmod_sent("https://fixture.test/t.js")==1 && strstr(probe_text_of("out"),"0TypeError")!=NULL &&
+          strstr(probe_text_of("out"),"1TypeError")!=NULL && strstr(probe_text_of("out"),"2TypeError")!=NULL,
+          "module requests: three import()s together make one request, and each is refused");
+    check(strstr(probe_text_of("out"),"https://fixture.test/top.js")!=NULL &&
+          strstr(probe_text_of("out"),"deep.js")==NULL,
+          "module requests: a failure three modules down names the address the page gave");
+    check(frames_js("import('/t.js').catch(e=>note('later'))"),"module requests: a fourth is made after they failed");
+    frames_answers_settle();
+    check(fmod_sent("https://fixture.test/t.js")==2 && strstr(probe_text_of("out"),"later")!=NULL,
+          "module requests: and asks again");
+    mr_drop();
+}
+
+/* A module that loaded is never asked for again, by any of the three; nor
+ * is one with a syntax error or one that threw, whose failure an import()
+ * is given and whose second script element hears `load`, its error at the
+ * window again. The broken one is last: a module that has not run when
+ * another fails to resolve is evaluated again by an import() (DEBTS.md, "A
+ * module's body can run twice after a failed resolve"). */
+static void mr_kept_case(void) {
+    fake_fetch_reset();
+    mr_answer("https://fixture.test/k/good.js",MR_JS,"note('good')");
+    mr_answer("https://fixture.test/k/bad.js",MR_JS,"note(;");
+    mr_answer("https://fixture.test/k/throws.js",MR_JS,"note('threw');throw Error('boom')");
+    mr_page("<script>onerror=(m,f)=>note('window '+(/boom/.test(m)?'boom':/SyntaxError/.test(m)?'syntax':m)+' '+"
+            "f.replace(/.*\\//,''));"
+            "function add(src){var s=document.createElement('script');s.type='module';s.src=src;"
+            "s.onload=()=>note('load');s.onerror=()=>note('error');document.head.append(s)}</script>"
+            "<script type=module src=/k/good.js></script><script type=module src=/k/throws.js></script>"
+            "<script type=module src=/k/bad.js></script>",true);
+    mr_settle();
+    check(script_rebuild() && probe_text_is("out","good|threw|window boom throws.js|window syntax bad.js"),
+          "module requests: a good module, a broken one and one that throws, each error in its module's file");
+    static const struct { const char *path, *element, *import; } kKinds[]={
+        {"/k/good.js","load","imported"},
+        {"/k/bad.js","window syntax bad.js|load","SyntaxError"},
+        {"/k/throws.js","window boom throws.js|load","Error"}};
+    for (size_t i=0;i<sizeof(kKinds)/sizeof(kKinds[0]);i++) {
+        char code[512], name[256], url[128];
+        snprintf(url,sizeof(url),"https://fixture.test%s",kKinds[i].path);
+        snprintf(code,sizeof(code),"order=[];note('-');var l=document.createElement('link');l.rel='modulepreload';l.href='%s';"
+                 "document.head.append(l);order=[];add('%s')",kKinds[i].path,kKinds[i].path);
+        bool ran=frames_js(code);
+        mr_settle();
+        snprintf(name,sizeof(name),"module requests: a second script element of %s: \"%s\", heard \"%s\"",
+                 kKinds[i].path,kKinds[i].element,probe_text_of("out"));
+        check(ran && probe_text_is("out",kKinds[i].element),name);
+        snprintf(code,sizeof(code),"order=[];import('%s').then(()=>note('imported'),e=>note(e.name))",kKinds[i].path);
+        ran=frames_js(code);
+        mr_settle();
+        snprintf(name,sizeof(name),"module requests: and an import() of it: \"%s\", heard \"%s\"",kKinds[i].import,
+                 probe_text_of("out"));
+        check(ran && probe_text_is("out",kKinds[i].import),name);
+        snprintf(name,sizeof(name),"module requests: neither, nor a preload, asks for %s again",kKinds[i].path);
+        check(fmod_sent(url)==1,name);
+    }
+    mr_drop();
+}
+
+/* A page whose error handler names the failing module again: each ask is a
+ * request through the ordinary door, answered by a task of its own, so the
+ * page asks once a landing and holds no turn. */
+static void mr_retry_case(void) {
+    fake_fetch_reset();
+    fake_answer(NULL,"https://fixture.test/r.js",404,MR_JS,"");
+    mr_page("<script>var tries=0;function add(){var s=document.createElement('script');s.type='module';s.src='/r.js';"
+            "s.onerror=()=>{tries++;add();document.getElementById('out').textContent=tries};document.head.append(s)}"
+            "add()</script>",true);
+    bool one=true;
+    for (int i=0;i<12;i++) {
+        one=one && nrequest_jobs==1 && fmod_sent("https://fixture.test/r.js")==i;
+        (void)fmod_land("/r.js",NULL);
+        frames_answers_settle();
+    }
+    check(one && nrequest_jobs==1 && fmod_sent("https://fixture.test/r.js")==12 && probe_text_is("out","12"),
+          "module requests: an error handler that asks again makes one request a failure, each in its own task");
+    mr_drop();
+}
+
+/* An error in an inline module is in the page's file; HTML names it by the
+ * document's address, never by the name yonder gives it for the engine. */
+static void mr_inline_file_case(void) {
+    fake_fetch_reset();
+    mr_page("<script>onerror=(m,f)=>note(f)</script><script type=module>throw Error('x')</script>",true);
+    mr_settle();
+    check(script_rebuild() && probe_text_is("out",MR_PAGE),"module requests: an inline module's error is in the page's file");
+    mr_drop();
+}
+
+/* A frame's modules are asked for as its own document says, whoever put
+ * them there: a sandboxed frame's src names no referrer, its origin being
+ * opaque, and what its inline module imports names its base URL; a srcdoc
+ * frame's inline module names its parent's, its base; and a module the
+ * parent's script puts in a frame names the frame. */
+static void mr_frames_case(void) {
+    fake_answer(NULL,"https://fixture.test/f/box.html",200,FMOD_HTML,
+                "<script type=module src=box.js></script><script type=module>import './box-in.js'</script>");
+    fake_answer(NULL,"https://fixture.test/f/kid.html",200,FMOD_HTML,"<p id=x>-</p>");
+    mr_answer("https://fixture.test/f/box.js",MR_JS_ANY,"");
+    mr_answer("https://fixture.test/f/box-in.js",MR_JS_ANY,"");
+    mr_answer("https://fixture.test/dir/doc.js",MR_JS,"");
+    mr_answer("https://fixture.test/f/put.js",MR_JS,"import './put-in.js'");
+    mr_answer("https://fixture.test/f/put-in.js",MR_JS,"document.getElementById('x').textContent='put'");
+    frames_load_page("<p id=out>-</p><iframe id=a sandbox=allow-scripts src=/f/box.html></iframe>"
+                     "<iframe id=b srcdoc=\"<script type=module>import './doc.js'</script>\"></iframe>"
+                     "<iframe id=c src=/f/kid.html></iframe>",MR_PAGE,true);
+    g.way.identity=&s_naming_identity;
+    g.way.jar=s_mr_jar=mr_jar();
+    frames_scripts_settle();
+    fmod_settle();
+    check(frames_js("var d=document.getElementById('c').contentDocument,s=d.createElement('script');s.type='module';"
+                    "s.src='put.js';d.body.append(s)"),"module requests: the parent puts a module in its frame");
+    fmod_settle();
+    check(os64_streq(frames_text_in(frames_of(&g.page,"c"),"x"),"put"),"module requests: which runs there");
+    mr_check("https://fixture.test/f/box.js","script null - -","a sandboxed frame's src names no referrer");
+    mr_check("https://fixture.test/f/box-in.js","script null https://fixture.test/f/box.html -",
+             "and its inline module's import names the frame's base");
+    mr_check("https://fixture.test/dir/doc.js","script https://fixture.test " MR_PAGE " who=1",
+             "a srcdoc frame's inline module names its base, its parent's");
+    mr_check("https://fixture.test/f/put.js","script https://fixture.test https://fixture.test/f/kid.html who=1",
+             "a module a parent puts in a frame is the frame's request");
+    mr_check("https://fixture.test/f/put-in.js","script https://fixture.test https://fixture.test/f/put.js who=1",
+             "and its import names it");
+    g.way.jar=NULL;
+    frames_load_drop();
+    way_jar_free(s_mr_jar);
+    s_mr_jar=NULL;
+}
+
+static void module_request_cases(void) {
+    mr_graph_case(true);
+    mr_graph_case(false);
+    mr_import_case();
+    mr_policy_case();
+    mr_first_asker_case();
+    mr_star_case();
+    mr_again_case();
+    mr_together_case();
+    mr_kept_case();
+    mr_retry_case();
+    mr_inline_file_case();
+    if (s_frames_switch) mr_frames_case();
+}

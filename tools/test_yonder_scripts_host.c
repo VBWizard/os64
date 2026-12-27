@@ -22901,6 +22901,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_fonts.inc"
 #include "test_yonder_frames_geometry.inc"
 #include "test_yonder_frames_modules.inc"
+#include "test_yonder_module_requests.inc"
 #include "test_yonder_frames_keep.inc"
 #include "test_yonder_frames_clock.inc"
 #include "test_yonder_frames_written.inc"
@@ -24386,6 +24387,8 @@ int main(void)
             dsd_document_cases();
         } else if (os64_streq(only,"modules")) {
             frames_module_cases();
+        } else if (os64_streq(only,"module-requests")) {
+            module_request_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -24945,6 +24948,7 @@ int main(void)
     frames_left_request_cases();
     frames_inside_cases();
     frames_module_cases();
+    module_request_cases();
     frames_load_event_cases();
     frames_birth_cases();
     frames_body_onload_cases();

@@ -444,7 +444,11 @@ os64_js_status_t os64_js_module_requests(os64_js_runtime_t *runtime, const char 
  * the host's `exception` hears it then, and the outcome of the call whose
  * jobs surfaced it carries it (CONTRACT.md § Modules). With host settings
  * on, the run's scope names the module's realm as its backup incumbent
- * (CONTRACT.md § Opt-in host scopes). */
+ * (CONTRACT.md § Opt-in host scopes).
+ *
+ * One that failed may be run again, which evaluates nothing twice: a
+ * failed evaluation's error is thrown again, to the outcome and the
+ * `exception` hook, and one that never resolved or linked is tried again. */
 os64_js_status_t os64_js_module_run(os64_js_runtime_t *runtime, const char *caller_abi,
                                     os64_js_module_t *module, os64_js_outcome_t *outcome);
 typedef enum {

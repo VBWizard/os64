@@ -4389,6 +4389,23 @@ static void module_cases(void)
     check(!strcmp(host_heard, "exception:Error: boom") &&
           !os64_js_take_rejection(runtime, OS64_JS_ABI_ID, &promise, &reason, NULL),
           "reported to the host once as an exception, never as an unhandled rejection");
+    // A module that failed, run again: a second script element naming it.
+    host_heard[0] = '\0';
+    os64_js_module_t *again = module_compile(runtime, "https://m.test/again.js",
+        "globalThis.runs = (globalThis.runs || 0) + 1; throw Error('again');", &outcome);
+    check(module_task(runtime, again, &outcome) == OS64_JS_EXCEPTION && !strcmp(host_heard, "exception:Error: again"),
+          "a module fails its first run");
+    host_heard[0] = '\0';
+    os64_js_status_t second = module_task(runtime, again, &outcome);
+    JSValue runs = task_global(runtime, "runs");
+    check(second == OS64_JS_EXCEPTION && strstr(outcome.message, "again") != NULL &&
+          !strcmp(host_heard, "exception:Error: again") && host_value_is(runs, "1"),
+          "run again it throws its failure again, its body not evaluated twice");
+    task_free(runtime, runs);
+    host_heard[0] = '\0';
+    check(module_task(runtime, nope, &outcome) == OS64_JS_EXCEPTION && strstr(outcome.message, "nope") != NULL &&
+          os64_js_module_state(runtime, nope, NULL) == OS64_JS_MODULE_REJECTED && strstr(host_heard, "nope") != NULL,
+          "one that never linked is tried again, and fails as it did");
 
     // A top-level await: pending across turns, settled when what it awaits is.
     os64_js_module_t *waits = module_compile(runtime, "https://m.test/waits.js",

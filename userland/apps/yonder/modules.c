@@ -64,7 +64,7 @@ typedef struct {
     char *source;           // the text the loader answers from (CONTRACT.md)
     size_t length;
     os64_js_module_t *handle;
-    os64_js_module_t *importer; // the module last run in its place (importer_of)
+    os64_js_module_t *importer; // BROKEN: the module last run in its place (importer_of)
     // Until it is compiled: its compiled form, when the cache holds its
     // body (yonder_modules_answered).
     yonder_bytecode_t *bytecode;
@@ -966,10 +966,9 @@ bool yonder_modules_owed(const yonder_modules_t *m)
     return !m->ended && (m->taken || m->pending != 0);
 }
 
-// A one-line module importing `entry`, to run in its place: the engine then
-// throws what the entry's compile, link or evaluation threw, as it does for
-// a graph that reaches a broken module, and evaluates nothing twice. NULL on
-// no memory.
+// A one-line module importing `entry`, which has a syntax error, to run in
+// its place: the engine then throws what the entry's compile threw, as it
+// does for a graph that reaches a broken module. NULL on no memory.
 static os64_js_module_t *importer_of(yonder_modules_t *m, int32_t entry)
 {
     // As long as the entry's name, which a data: URL makes any length:
@@ -999,12 +998,6 @@ static os64_js_module_t *importer_of(yonder_modules_t *m, int32_t entry)
     return handle;
 }
 
-// Whether a run of `module` has not ended: a top-level await waits.
-static bool waits(const yonder_modules_t *m, os64_js_module_t *module)
-{
-    return module != NULL && os64_js_realm_module_state(m->realm, module, NULL) == OS64_JS_MODULE_PENDING;
-}
-
 os64_js_status_t yonder_modules_run(yonder_modules_t *m, int32_t entry, os64_js_outcome_t *outcome)
 {
     os64_memset(outcome, 0, sizeof(*outcome));
@@ -1014,12 +1007,13 @@ os64_js_status_t yonder_modules_run(yonder_modules_t *m, int32_t entry, os64_js_
     }
     Module *mod = &m->mods[entry];
     os64_js_module_t *handle = mod->handle;
-    if (handle == NULL || mod->run) {
-        // A run still waiting is this script's too: its failure is heard
-        // when it comes, once for both.
-        if ((handle != NULL && os64_js_realm_module_state(m->realm, handle, NULL) != OS64_JS_MODULE_REJECTED) ||
-            waits(m, mod->importer))
-            return OS64_JS_OK;
+    // Run already, by another script: it is evaluated once, and one that
+    // failed throws its failure for this script too. A run still waiting on a
+    // top-level await is this script's as well: its failure is heard when it
+    // comes, once for both.
+    if (mod->run && os64_js_realm_module_state(m->realm, handle, NULL) != OS64_JS_MODULE_REJECTED)
+        return OS64_JS_OK;
+    if (handle == NULL) {
         os64_js_outcome_t out;
         (void)os64_js_realm_module_release(m->realm, OS64_JS_ABI_ID, mod->importer, &out);
         handle = mod->importer = importer_of(m, entry);
