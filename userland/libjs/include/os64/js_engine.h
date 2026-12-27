@@ -362,12 +362,47 @@ typedef struct os64_js_module os64_js_module_t;
  *     returns; false when there is none (the import throws). Asked for a
  *     dynamic import(), and for a module of a graph the engine let go of
  *     (a failed run unlists the modules no run has resolved); it may fetch.
- * A NULL loader, or a NULL member, throws for every import it would answer. */
+ *   baseless: asked after `resolve` answered NULL for an import() in the
+ *     script named `base`: whether that script has no address of its own to
+ *     resolve against (another site's, fetched without its leave), which
+ *     the words of the throw say.
+ * A NULL loader, or a NULL `resolve` or `source`, throws for every import
+ * it would answer; a NULL `baseless` is a script with an address. */
 typedef struct {
     void *opaque;
     char *(*resolve)(void *opaque, const char *base, const char *specifier);
     bool (*source)(void *opaque, const char *name, const char **bytes, size_t *length);
+    bool (*baseless)(void *opaque, const char *base);
 } os64_js_module_loader_t;
+/* The import() a loader is being asked for: `call`, its place among the
+ * runtime's import() calls, from 1 (0: the ask is a module's run, or none
+ * is going on); `calls`, how many have been made; `own`, in `resolve`,
+ * whether the specifier is the call's own rather than an import written in
+ * a module it reaches. A call made before a module failed shares that
+ * failure and one made after may ask again, so a host keeps the `calls` it
+ * failed at. Answered at any time on the owner thread. */
+typedef struct {
+    uint64_t call, calls;
+    bool own;
+} os64_js_import_call_t;
+void os64_js_realm_import_call(const os64_js_realm_t *realm, os64_js_import_call_t *call);
+/* THE WORDS OF AN ERROR (runtime/words.inc), one place for what libjs and
+ * its hosts say in them: the format for `which` under `context`'s error
+ * dialect, a page's agent's choice, taking one string:
+ *   IMPORT_FETCH: the address an import() named, its module or one of its
+ *     imports not to be had.
+ *   IMPORT_SPECIFIER, STATIC_SPECIFIER: a specifier that names nothing, an
+ *     import()'s and an import statement's.
+ *   IMPORT_NO_BASE: an import()'s relative specifier in a `baseless` script.
+ * The errors are TypeErrors. */
+typedef enum {
+    OS64_JS_WORDS_IMPORT_FETCH,
+    OS64_JS_WORDS_IMPORT_SPECIFIER,
+    OS64_JS_WORDS_STATIC_SPECIFIER,
+    OS64_JS_WORDS_IMPORT_NO_BASE,
+    OS64_JS_WORDS
+} os64_js_words_t;
+const char *os64_js_words(JSContext *context, os64_js_words_t which);
 os64_js_status_t os64_js_set_module_loader(os64_js_runtime_t *runtime, const char *caller_abi,
                                            const os64_js_module_loader_t *loader,
                                            os64_js_outcome_t *outcome);

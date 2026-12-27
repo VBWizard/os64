@@ -1740,6 +1740,7 @@ void d_performance_cancel(os64_dom_t *);
 #define D_SCRIPT_PAGE 0u
 struct DScriptName {
     char *address;
+    os64_dom_script_options_t options;
     bool muted;
 };
 typedef struct { char *data; size_t length; } DString;
@@ -3258,10 +3259,14 @@ void d_report_as(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t s
  * text): d_report_as names an event handler, the inner run (window.c) an
  * inline script. */
 void d_report_named(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, const char *source);
-/* The page's own script name (`os64-script:0`), for a script the binding
- * runs itself; os64_dom_script_name writes it too, but also makes it the
- * running script. False when `cap` is too small. */
-bool d_script_page_name(char *out, size_t cap);
+/* The number and, in `out`, the name of an inline classic script the binding
+ * runs itself, as os64_dom_script_name_as names one, without making it the
+ * running script. */
+uint32_t d_script_inline(os64_dom_t *dom, const os64_html_node_t *script, char *out, size_t cap);
+/* The name a string timer's source runs under: the page's, made the running
+ * script, but one whose import() names no referrer (HTML's timer steps give
+ * the string's script no fetch options of its own). */
+void d_script_timer_name(os64_dom_t *dom, char *out, size_t cap);
 /* A worker's imported script's name, written to `out` as
  * os64_dom_script_name writes one, for its own address: muted as the host
  * judged its response, not by the address. It does not make it the running

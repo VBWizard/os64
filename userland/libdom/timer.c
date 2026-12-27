@@ -497,11 +497,10 @@ bool os64_dom_timer_fire(os64_dom_t *dom, uint64_t now, os64_js_outcome_t *outco
         }
     } else if (source != NULL) {
         /* A string is the page's script, as HTML's timer steps make it
-         * (no muted errors), compiled under the page's name (report.c's
-         * THE SCRIPTS' NAMES); the outcome keeps the timer's. */
+         * (no muted errors), compiled under a name of the page's
+         * (report.c's THE SCRIPTS' NAMES); the outcome keeps the timer's. */
         char engine_name[32];
-        if (!os64_dom_script_name(dom, NULL, engine_name, sizeof(engine_name)))
-            os64_strcopy(engine_name, sizeof(engine_name), "os64-script:0");
+        d_script_timer_name(dom, engine_name, sizeof(engine_name));
         os64_js_realm_run(dom->realm, source, source_length, engine_name, outcome);
         /* A string that threw leaves the jobs it queued: `run` drains only
          * after a source that finishes, and the binding is this run's host

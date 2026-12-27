@@ -4302,7 +4302,7 @@ static void module_cases(void)
     os64_js_outcome_t outcome;
     os64_js_runtime_t *runtime = task_fixture(&config, "globalThis.order = '';");
     if (!runtime) return;
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
     check(os64_js_set_module_loader(runtime, "other-abi", &loader, &outcome) == OS64_JS_ABI_MISMATCH &&
           os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK, "a module loader is set");
     JSValue raw = JS_Eval(task_context, "1", 1, "raw", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_NO_RESOLVE);
@@ -4509,6 +4509,127 @@ static void module_cases(void)
     fixture_runtime = NULL;
     task_context = NULL;
 }
+/* The import() a loader is asked for (os64_js_realm_import_call; libjs patch
+ * 0071) and the words its failures throw (runtime/words.inc). Each ask is
+ * written down as the loader saw it: a specifier with `!` when it is the
+ * call's own, a module's name with the call's number. */
+static char import_asks[512];
+static os64_js_realm_t *import_realm;
+static uint64_t import_failed_at;       /* the calls made when gone.js was first refused */
+static bool import_shared_late;         /* a call later than that found it refused */
+static void import_ask(const char *mark, const char *what)
+{
+    size_t at = strlen(import_asks);
+    snprintf(import_asks + at, sizeof(import_asks) - at, "%s%s%s", at ? "," : "", mark, what);
+}
+static char *import_call_resolve(void *opaque, const char *base, const char *specifier)
+{
+    (void)opaque;
+    os64_js_import_call_t call;
+    os64_js_realm_import_call(import_realm, &call);
+    if (call.own) import_ask("!", specifier);
+    return module_resolve((void *)module_store, base, specifier);
+}
+static bool import_call_source(void *opaque, const char *name, const char **bytes, size_t *length)
+{
+    (void)opaque;
+    os64_js_import_call_t call;
+    os64_js_realm_import_call(import_realm, &call);
+    const char *leaf = strrchr(name, '/') + 1;
+    char number[24];
+    snprintf(number, sizeof(number), "%llu:", (unsigned long long)call.call);
+    import_ask(number, leaf);
+    *bytes = !strcmp(leaf, "one.js") ? "import './two.js'; import './b.js';"
+           : !strcmp(leaf, "two.js") ? "import './gone.js';"
+           : !strcmp(leaf, "bare.js") ? "import 'inner';"
+           : !strcmp(leaf, "b.js") ? "export const b = 1;" : NULL;
+    if (*bytes == NULL && !strcmp(leaf, "gone.js")) {
+        if (import_failed_at == 0) import_failed_at = call.calls;
+        else if (call.call > import_failed_at) import_shared_late = true;
+    }
+    *length = *bytes != NULL ? strlen(*bytes) : 0;
+    return *bytes != NULL;
+}
+static bool import_call_baseless(void *opaque, const char *base)
+{
+    (void)opaque;
+    return !strcmp(base, "https://m.test/far.js");
+}
+/* `source` run as the classic script `name`, its import()s settled. */
+static bool import_calls_run(os64_js_runtime_t *runtime, const char *name, const char *source)
+{
+    os64_js_outcome_t outcome;
+    import_asks[0] = '\0';
+    return os64_js_run(runtime, source, strlen(source), name, &outcome) == OS64_JS_OK;
+}
+static bool import_calls_said(os64_js_runtime_t *runtime, const char *want)
+{
+    JSValue said = task_global(runtime, "said");
+    bool is = host_value_is(said, want);
+    if (!is) {
+        const char *text = JS_ToCString(task_context, said);
+        fprintf(stderr, "said %s, wanted %s\n", text != NULL ? text : "?", want);
+        JS_FreeCString(task_context, text);
+    }
+    task_free(runtime, said);
+    return is;
+}
+static void import_call_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = task_fixture(&config,
+        "globalThis.said = ''; globalThis.hear = e => { said += e.name + ': ' + e.message + '|'; };");
+    if (!runtime) return;
+    const os64_js_module_loader_t loader = {NULL, import_call_resolve, import_call_source, import_call_baseless};
+    import_realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &outcome);
+    os64_js_import_call_t call;
+    os64_js_realm_import_call(import_realm, &call);
+    check(call.call == 0 && call.calls == 0 && !call.own, "no import() is being loaded, and none was called");
+    check(os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK, "import call loader");
+
+    check(import_calls_run(runtime, "https://m.test/s.js", "import('./one.js').catch(hear);") &&
+          !strcmp(import_asks, "!./one.js,1:one.js,1:two.js,1:gone.js"),
+          "the loader is told the call, and which ask is the call's own");
+    check(import_calls_said(runtime, "TypeError: the module 'https://m.test/one.js' could not be loaded|"),
+          "a module two imports down fails the import() with the address the call named");
+
+    import_failed_at = 0;
+    check(import_calls_run(runtime, "https://m.test/s.js",
+                           "said = ''; for (let i = 0; i < 3; i++) import('./gone.js').catch(hear);") &&
+          !strcmp(import_asks, "!./gone.js,2:gone.js,!./gone.js,3:gone.js,!./gone.js,4:gone.js") && import_failed_at == 4 && !import_shared_late,
+          "calls made together are all numbered no later than the first one's failure");
+    check(import_calls_run(runtime, "https://m.test/s.js", "import('./gone.js').catch(() => {});") &&
+          !strcmp(import_asks, "!./gone.js,5:gone.js") && import_shared_late, "and a call made after it is later");
+    os64_js_realm_import_call(import_realm, &call);
+    check(call.call == 0 && call.calls == 5, "after them none is being loaded, and five were called");
+
+    static const char specifiers[] =
+        "said = ''; import('bare').catch(hear).then(() => import('./bare.js')).catch(hear);";
+    check(import_calls_run(runtime, "https://m.test/s.js", specifiers) &&
+          import_calls_said(runtime, "TypeError: cannot resolve module specifier 'bare'|"
+                                     "TypeError: cannot resolve module specifier 'inner'|"),
+          "a specifier that names nothing is a TypeError in our words");
+    check(JS_SetErrorDialect(task_context, JS_ERROR_DIALECT_V8) == 0, "the V8 dialect");
+    check(import_calls_run(runtime, "https://m.test/s.js", specifiers) &&
+          import_calls_said(runtime, "TypeError: Failed to resolve module specifier 'bare'|"
+                                     "TypeError: Failed to resolve module specifier \"inner\". Relative references "
+                                     "must start with either \"/\", \"./\", or \"../\".|"),
+          "and in Chrome's under its dialect, an import()'s and an import statement's apart");
+    check(import_calls_run(runtime, "https://m.test/far.js", "said = ''; import('bare').catch(hear);") &&
+          import_calls_said(runtime, "TypeError: Failed to resolve module specifier 'bare'. The base URL is "
+                                     "about:blank because import() is called from a CORS-cross-origin script.|"),
+          "a script with no address of its own is told so");
+    check(import_calls_run(runtime, "https://m.test/s.js",
+                           "said = ''; const long = './' + 'x'.repeat(400) + '.js';"
+                           "import(long).catch(e => { said = String(e.message === "
+                           "'Failed to fetch dynamically imported module: https://m.test/' + long.slice(2)); });") &&
+          import_calls_said(runtime, "true"), "an address longer than the engine's own throw keeps is whole");
+    os64_js_destroy(runtime);
+    fixture_runtime = NULL;
+    task_context = NULL;
+    import_realm = NULL;
+}
 /* A graph's every module compiled, uncut: a compile under memory pressure
  * is DEBTS' 0011b row (resolve_labels), which this sweep is not about, so
  * the dynamic import's target is compiled too and the run's loader never
@@ -4516,7 +4637,7 @@ static void module_cases(void)
 static void module_scenario_compile(os64_js_runtime_t *runtime, os64_js_module_t **graph)
 {
     os64_js_outcome_t outcome;
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
     os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome);
     static const char *const names[] = {"https://m.test/a.js", "https://m.test/b.js", "https://m.test/lazy.js",
                                         "https://m.test/dyn.js", "https://m.test/entry.js"};
@@ -5047,7 +5168,7 @@ static os64_js_runtime_t *module_bytecode_fixture(void)
     os64_js_config_t config = fixture_config();
     os64_js_outcome_t outcome;
     os64_js_runtime_t *runtime = task_fixture(&config, "globalThis.order = '';");
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
     if (runtime != NULL) os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome);
     return runtime;
 }
@@ -6696,6 +6817,7 @@ int main(int argc, char **argv)
     task_cases();
     script_host_cases();
     module_cases();
+    import_call_cases();
     module_sweep_cases();
     module_species_cases();
     module_watch_sweep_cases();

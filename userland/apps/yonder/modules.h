@@ -23,6 +23,20 @@
 // fetch job), so its origin rules, cookies and redirects are a script's
 // request's in that document, a frame's with the frame's origin. Its
 // response must be ok and typed as JavaScript, and is read as UTF-8.
+//
+// WHAT ITS REQUEST SAYS is its asker's to say (yonder_module_ask_t): a
+// script element's or a preload's own attributes, and for an import the
+// importer's fetch options and base URL. A module keeps the options it was
+// asked with, its answer's Referrer-Policy put in the policy's place, and
+// hands them to what it imports. Two askers of one URL are one request, the
+// first's.
+//
+// A FAILED MODULE MAY BE ASKED FOR AGAIN, as HTML's map keeps no failed
+// fetch: by a script element, a preload or an import() made after it
+// failed, each of which asks for everything it reaches that failed, once.
+// Whoever asked before it failed shares the failure. A failure that asking
+// again could not change (a cap of the page's, no memory) is kept, and a
+// module that was fetched is never fetched again.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -63,27 +77,38 @@ typedef struct {
     uint64_t compile_bytes;
 } yonder_modules_page_t;
 
+// One request for a module, borrowed for the call: a CORS GET of `url`, its
+// credentials and referrer policy the options', and its referrer: NULL for
+// the document's own (HTML's "client", which an element asks as), "" for
+// none, else the asking script's base URL.
+typedef struct {
+    const char *url;
+    os64_dom_script_options_t options;
+    const char *referrer;
+} yonder_module_ask_t;
+
 typedef struct {
     void *opaque;
-    // The fetch of the module at `url` for map token `token` (a CORS GET),
-    // its answer through yonder_modules_answered; 0 when it was not begun.
-    uint64_t (*start)(void *opaque, const char *url, uint32_t token);
+    // The fetch `ask` describes for map token `token`, its answer through
+    // yonder_modules_answered; 0 when it was not begun.
+    uint64_t (*start)(void *opaque, const yonder_module_ask_t *ask, uint32_t token);
     void (*cancel)(void *opaque, uint64_t id);
     // A dynamic import's fetch, run to its end on this thread inside the
     // task that asked (the task's own budget stops it), `*response` the
     // host's until `release`; false for a network error.
-    bool (*run)(void *opaque, const char *url, os64_dom_response_t *response);
+    bool (*run)(void *opaque, const yonder_module_ask_t *ask, os64_dom_response_t *response);
     void (*release)(void *opaque, os64_dom_response_t *response);
     // The document's base URL as the tree stands (its first <base href>,
     // else its address): an inline module's base URL, taken when it is
     // prepared, and a classic inline script's when it imports. False when
     // it cannot be read or will not fit in `cap`.
     bool (*base)(void *opaque, char *out, size_t cap);
-    // The address of the classic script the engine knows by `name`
-    // (os64_dom_script_address), which a dynamic import() in it resolves
-    // against; NULL for an inline one, which resolves against the
-    // document's base URL (`base`).
-    const char *(*script_base)(void *opaque, const char *name);
+    // What a dynamic import() in the classic script the engine knows by
+    // `name` is asked with, and what it resolves against
+    // (os64_dom_script_imports). NULL: every such script is an inline one
+    // that says nothing.
+    os64_dom_imports_t (*script)(void *opaque, const char *name, os64_dom_script_options_t *options,
+                                 const char **address);
     // A module compiled from the source whose body the cache holds: its
     // blob (libjs's, taken) to be kept where `where` says (BYTECODE_CACHE.md
     // § 9). NULL keeps nothing.
@@ -119,14 +144,17 @@ void yonder_modules_drop(yonder_modules_t *m);
 void yonder_modules_free(yonder_modules_t *m);
 
 // An entry: a module script with `src`, its graph fetched from `url` (one
-// already in the map is shared, as HTML's map shares it), or an inline
+// already in the map is shared, as HTML's map shares it, and what failed of
+// it asked for again), or an inline
 // one, compiled from `source` (copied) under `name` (one of its own, since
 // the engine finds modules by name), the document's base URL now its base
 // URL and its import.meta.url, as HTML fixes an inline module script's when
-// it is prepared: now, or at the next settle when a script is running. The
+// it is prepared: now, or at the next settle when a script is running.
+// `options` are the element's (os64_dom_script_options). The
 // entry's id, or -1 when the map is full or out of memory.
-int32_t yonder_modules_entry_src(yonder_modules_t *m, const char *url);
-int32_t yonder_modules_entry_inline(yonder_modules_t *m, const char *source, size_t length, const char *name);
+int32_t yonder_modules_entry_src(yonder_modules_t *m, const char *url, const os64_dom_script_options_t *options);
+int32_t yonder_modules_entry_inline(yonder_modules_t *m, const char *source, size_t length, const char *name,
+                                    const os64_dom_script_options_t *options);
 
 // HTML's "register an import map", for a map that parsed: `parsed` (a
 // parse result, importmap.h; consumed) merged into the window's map, which
@@ -158,9 +186,10 @@ bool yonder_modules_owed(const yonder_modules_t *m);
 bool yonder_modules_settle(yonder_modules_t *m);
 
 // `entry`'s graph, READY, run inside the task the caller has open
-// (os64_js_module_run's outcome). An entry whose own compile threw runs a
-// one-line module importing it, which throws its error. An entry already
-// run is OK: HTML evaluates a module once.
+// (os64_js_module_run's outcome). An entry with nothing of the map's to run
+// (its compile threw, an import() loaded it) or already run is imported by a
+// one-line module run in its place: HTML evaluates a module once, and a
+// second script naming one that failed hears its error again.
 os64_js_status_t yonder_modules_run(yonder_modules_t *m, int32_t entry, os64_js_outcome_t *outcome);
 
 #endif

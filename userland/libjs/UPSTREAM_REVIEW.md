@@ -673,3 +673,23 @@ engine update:
   way too.
 If an update adds an id of upstream's own, changes the encoding, or gives
 the recheck another job, the patch is rebased by hand.
+
+Patch 0071 keeps, for a host's module loader, which import() call it is
+being asked for: `JSRuntime.import_calls`, `import_call` and
+`import_name`, read through `JS_GetImportCall`. It rests on three things
+of upstream's, to be re-read at every engine update:
+- `js_dynamic_import` does its work in a job, so the call's number, taken
+  at the call, is the job's seventh argument. A tag of float64 is made by
+  hand (`__JS_NewFloat64`) so the job reads one tag whatever the count.
+- `JS_LoadModuleInternal` asks the loader for the call's module and then,
+  in `js_resolve_module`, for what is left of that module's imports, and
+  nothing it calls after that asks the loader again. The call is published
+  around those two calls only.
+- Every name a loader is asked for passes `js_host_resolve_imported_module`,
+  the call's own first, before a loader that compiles it has its imports
+  asked for from inside; the name is kept there.
+The runtime copies the loader struct a host hands it, and that struct grew
+with this patch's user (`baseless`), so the ABI identifier is os64-js/9.
+Covered by the runtime host suite's import-call cases (the address a call
+named, from a module two imports down; calls made together and one made
+after) and pinned by `tools/test_js_prepare.py`.

@@ -206,12 +206,14 @@ static JSValue pending_pop(os64_dom_t *dom, bool error, uint32_t *script)
  * nothing is read back out of text a page can shape. */
 #define D_SCRIPT_PREFIX "os64-script:"
 #define D_SCRIPT_FOREIGN 1u
+#define D_SCRIPT_TIMER 2u
 
 static bool foreign(const os64_dom_t *dom, const char *address);
 
 /* A record for `address` (NULL: the page's own), its number or D_NO_SCRIPT
  * when the binding's budget refused it. */
-static uint32_t script_record(os64_dom_t *dom, const char *address, bool muted)
+static uint32_t script_record(os64_dom_t *dom, const char *address, bool muted,
+                              const os64_dom_script_options_t *options)
 {
     if (dom->script_name_count == dom->script_name_cap) {
         uint32_t cap = dom->script_name_cap != 0 ? dom->script_name_cap * 2 : 8;
@@ -230,7 +232,8 @@ static uint32_t script_record(os64_dom_t *dom, const char *address, bool muted)
         if (copy == NULL) return D_NO_SCRIPT;
         os64_memcpy(copy, address, n);
     }
-    dom->script_names[dom->script_name_count] = (struct DScriptName){copy, muted};
+    dom->script_names[dom->script_name_count] = (struct DScriptName){
+        copy, options != NULL ? *options : (os64_dom_script_options_t){0}, muted};
     return dom->script_name_count++;
 }
 
@@ -254,6 +257,14 @@ static bool script_muted(const os64_dom_t *dom, uint32_t script)
     return script < dom->script_name_count && dom->script_names[script].muted;
 }
 
+/* Whether a script of the binding's is the page's own: an inline one's, a
+ * string timer's. */
+static bool script_of_page(const os64_dom_t *dom, uint32_t script)
+{
+    return script < dom->script_name_count && dom->script_names[script].address == NULL &&
+        !dom->script_names[script].muted;
+}
+
 const char *os64_dom_script_address(const os64_dom_t *dom, const char *name)
 {
     if (dom == NULL) return NULL;
@@ -271,7 +282,7 @@ static const char *stack_address(void *opaque, const char *name)
     const os64_dom_t *dom = opaque;
     if (dom->closed) return NULL;
     uint32_t script = script_named(dom, name);
-    if (script == D_SCRIPT_PAGE) return dom->url != NULL ? dom->url : "about:blank";
+    if (script_of_page(dom, script)) return dom->url != NULL ? dom->url : "about:blank";
     return script != D_NO_SCRIPT ? dom->script_names[script].address : NULL;
 }
 
@@ -283,13 +294,12 @@ void d_report_addresses(os64_dom_t *dom, JSContext *ctx)
 const char *os64_dom_frame_script(const os64_dom_t *dom, const os64_dom_frame_t *frame, bool *page)
 {
     if (page != NULL) *page = false;
-    char name[32], page_name[32];
+    char name[32];
     if (dom == NULL || frame == NULL || page == NULL || frame->file == NULL || frame->file_length >= sizeof(name))
         return NULL;
     os64_memcpy(name, frame->file, frame->file_length);
     name[frame->file_length] = '\0';
-    os64_snprintf(page_name, sizeof(page_name), D_SCRIPT_PREFIX "%u", D_SCRIPT_PAGE);
-    *page = os64_streq(name, page_name);
+    *page = script_of_page(dom, script_named(dom, name));
     return os64_dom_script_address(dom, name);
 }
 
@@ -613,27 +623,75 @@ void d_script_leave(os64_dom_t *dom, const DScripts *before, bool top)
     if (!top) dom->task_script = before->task;
 }
 
-bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_t cap)
+void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_options_t *options)
 {
-    if (dom == NULL || dom->closed || out == NULL || cap == 0) return false;
-    uint32_t script = D_SCRIPT_PAGE;
-    if (address != NULL) {
-        bool muted = foreign(dom, address);
-        script = script_record(dom, address, muted);
-        if (script == D_NO_SCRIPT) script = muted ? D_SCRIPT_FOREIGN : D_SCRIPT_PAGE;
-    }
-    dom->running_script = script;
-    return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", script) < cap;
+    *options = (os64_dom_script_options_t){0};
+    const os64_html_attr_t *cors = os64_html_attr(element, "crossorigin");
+    const os64_html_attr_t *policy = os64_html_attr(element, "referrerpolicy");
+    options->cors = cors != NULL;
+    if (cors != NULL && os64_streq_nocase(cors->value, "use-credentials"))
+        options->credentials = WAY_CREDENTIALS_INCLUDE;
+    if (policy != NULL) (void)way_policy_named(policy->value, os64_strlen(policy->value), &options->policy);
 }
 
-bool d_script_page_name(char *out, size_t cap)
+/* The number of a script at `address`, or of an inline one: the page's
+ * record serves every inline script that says nothing of its imports. */
+static uint32_t script_number(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options)
 {
-    return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", D_SCRIPT_PAGE) < cap;
+    if (address == NULL && (options == NULL || (options->credentials == WAY_CREDENTIALS_SAME_ORIGIN &&
+                                                options->policy == (way_policy_t)0)))
+        return D_SCRIPT_PAGE;
+    bool muted = address != NULL && foreign(dom, address);
+    uint32_t script = script_record(dom, address, muted, options);
+    return script != D_NO_SCRIPT ? script : muted ? D_SCRIPT_FOREIGN : D_SCRIPT_PAGE;
+}
+
+bool os64_dom_script_name_as(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options,
+                             char *out, size_t cap)
+{
+    if (dom == NULL || dom->closed || out == NULL || cap == 0) return false;
+    dom->running_script = script_number(dom, address, options);
+    return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", dom->running_script) < cap;
+}
+
+bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_t cap)
+{
+    return os64_dom_script_name_as(dom, address, NULL, out, cap);
+}
+
+uint32_t d_script_inline(os64_dom_t *dom, const os64_html_node_t *script, char *out, size_t cap)
+{
+    os64_dom_script_options_t options;
+    os64_dom_script_options(script, &options);
+    uint32_t number = script_number(dom, NULL, &options);
+    os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", number);
+    return number;
+}
+
+void d_script_timer_name(os64_dom_t *dom, char *out, size_t cap)
+{
+    dom->running_script = D_SCRIPT_TIMER;
+    os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", D_SCRIPT_TIMER);
+}
+
+os64_dom_imports_t os64_dom_script_imports(const os64_dom_t *dom, const char *name,
+                                           os64_dom_script_options_t *options, const char **address)
+{
+    *options = (os64_dom_script_options_t){0};
+    *address = NULL;
+    uint32_t script = dom != NULL ? script_named(dom, name) : D_NO_SCRIPT;
+    if (script == D_NO_SCRIPT) return OS64_DOM_IMPORT_DOCUMENT;
+    const struct DScriptName *record = &dom->script_names[script];
+    *options = record->options;
+    if (record->muted && !(record->options.cors && record->address != NULL)) return OS64_DOM_IMPORT_NONE;
+    if (record->address == NULL) return script == D_SCRIPT_TIMER ? OS64_DOM_IMPORT_TIMER : OS64_DOM_IMPORT_DOCUMENT;
+    *address = record->address;
+    return OS64_DOM_IMPORT_ADDRESS;
 }
 
 uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char *out, size_t cap)
 {
-    uint32_t script = script_record(dom, address, muted);
+    uint32_t script = script_record(dom, address, muted, NULL);
     if (script == D_NO_SCRIPT) script = muted ? D_SCRIPT_FOREIGN : D_SCRIPT_PAGE;
     os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", script);
     return script;
@@ -697,7 +755,9 @@ static void host_handled(void *opaque, JSContext *ctx, JSValue promise)
 bool d_report_host(os64_dom_t *dom)
 {
     dom->running_script = dom->calling_script = dom->task_script = dom->thrown_script = D_NO_SCRIPT;
-    if (script_record(dom, NULL, false) != D_SCRIPT_PAGE || script_record(dom, NULL, true) != D_SCRIPT_FOREIGN)
+    if (script_record(dom, NULL, false, NULL) != D_SCRIPT_PAGE ||
+        script_record(dom, NULL, true, NULL) != D_SCRIPT_FOREIGN ||
+        script_record(dom, NULL, false, NULL) != D_SCRIPT_TIMER)
         return false;
     const os64_js_script_host_t host = {dom, host_exception, host_handled, host_rejected};
     os64_js_outcome_t outcome;
@@ -854,7 +914,7 @@ bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap)
     return truncated;
 }
 
-/* Where an error was made, its line and column: the first frame the
+/* Where an error was made, its file, line and column: the first frame the
  * engine captured (JS_GetErrorFrames) that names a place in a script, read
  * from the frames themselves, so no text a page chose (its `stack`, its
  * functions' names) is parsed for it. A native frame has no place; a host
@@ -864,10 +924,12 @@ bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap)
  * failed in a file the engine or the binding names in angle brackets (JSON
  * text, eval'd source) is no script's: each is passed over. It says where,
  * never whose: that is the script's name's (running_script), which no text
- * decides. */
-static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, uint32_t *col)
+ * decides. *file is the frame's, a reference the caller frees, or
+ * JS_ATOM_NULL with no place. */
+static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, uint32_t *col, JSAtom *file_name)
 {
     *line = *col = 0;
+    *file_name = JS_ATOM_NULL;
     int count = JS_GetErrorFrames(ctx, error, 0, NULL, 0);
     for (int i = 0; i < count; i++) {
         JSErrorFrame frame;
@@ -883,6 +945,7 @@ static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, u
             JS_FreeCString(ctx, file);
             if (bracketed) continue;
         }
+        *file_name = JS_DupAtom(ctx, frame.file);
         *line = (uint32_t)frame.line;
         *col = frame.column > 0 ? (uint32_t)frame.column : 0;
         return;
@@ -893,23 +956,68 @@ static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, u
  * the place an Error made now says it was made, which is the nearest
  * script frame (the engine leaves out the constructor's own, and a
  * binding's native function has none). */
-static void here_location(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint32_t *col)
+static void here_location(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint32_t *col, JSAtom *file)
 {
     JSValue here = JS_CallConstructor(ctx, dom->error_constructor->value, 0, NULL);
     if (JS_IsException(here)) { discard(ctx); return; }
-    error_location(ctx, here, line, col);
+    error_location(ctx, here, line, col, file);
     JS_FreeValue(ctx, here);
 }
 
 /* The error event for `error`, `script`'s: HTML's muted errors make one of
  * another site's script "Script error." and nothing else, so no page reads
- * another site's failure; any other names the script's address and the
- * place the error was made. */
+ * another site's failure; any other names the place the error was made and
+ * the file that is in, the script's own when the error has no place. */
 typedef struct {
     char message[OS64_JS_MESSAGE_CAP + 16];
-    const char *filename;      /* the binding's, while it lives */
+    const char *filename;      /* the binding's, while it lives, or `module` */
+    char *module;              /* facts_free's */
     uint32_t line, col;
 } ErrorFacts;
+
+static void facts_free(os64_dom_t *dom, ErrorFacts *f)
+{
+    d_free(dom, f->module);
+    f->module = NULL;
+}
+
+/* Whether a file's name is a host's for an inline module
+ * (OS64_DOM_INLINE_MARK). */
+static bool inline_module(const char *name)
+{
+    size_t end = os64_strlen(name), mark = sizeof(OS64_DOM_INLINE_MARK) - 1, digits = end;
+    while (digits > 0 && name[digits - 1] >= '0' && name[digits - 1] <= '9') digits--;
+    return digits < end && digits >= mark && os64_memcmp(name + digits - mark, OS64_DOM_INLINE_MARK, mark) == 0;
+}
+
+/* The address the frame at `file` has, for the event's filename to say the
+ * file its line and column count in: a module is compiled under its own
+ * address, which has a scheme; a script of the binding's is named by its
+ * record. Any other name (eval'd code's, an inline module's) is `script`'s,
+ * whose failure it is, as another site's script is. */
+static void frame_filename(os64_dom_t *dom, JSContext *ctx, JSAtom file, uint32_t script, ErrorFacts *f)
+{
+    f->filename = script_address(dom, script);
+    const char *name = file != JS_ATOM_NULL ? JS_AtomToCString(ctx, file) : NULL;
+    if (name == NULL) {
+        if (file != JS_ATOM_NULL) discard(ctx);
+        return;
+    }
+    uint32_t framed = script_named(dom, name);
+    size_t scheme = 0;
+    while ((name[scheme] | 32) >= 'a' && (name[scheme] | 32) <= 'z') scheme++;
+    if (framed != D_NO_SCRIPT) {
+        if (!script_muted(dom, framed)) f->filename = script_address(dom, framed);
+    } else if (scheme > 1 && name[scheme] == ':' && !inline_module(name)) {
+        size_t length = os64_strlen(name) + 1;
+        f->module = d_alloc(dom, length);
+        if (f->module != NULL) {
+            os64_memcpy(f->module, name, length);
+            f->filename = f->module;
+        }
+    }
+    JS_FreeCString(ctx, name);
+}
 
 static void error_facts(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running,
                         ErrorFacts *f)
@@ -919,12 +1027,15 @@ static void error_facts(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uin
         os64_strcopy(f->message, sizeof(f->message), "Script error.");
         return;
     }
-    error_location(ctx, error, &f->line, &f->col);
+    JSAtom file;
+    error_location(ctx, error, &f->line, &f->col, &file);
     char text[OS64_JS_MESSAGE_CAP];
     d_error_text(dom, ctx, error, text, sizeof(text));
     os64_snprintf(f->message, sizeof(f->message), "Uncaught %s", text);
-    if (f->line == 0 && running) here_location(dom, ctx, &f->line, &f->col);
-    f->filename = script_address(dom, script);
+    if (f->line == 0 && running) here_location(dom, ctx, &f->line, &f->col, &file);
+    f->module = NULL;
+    frame_filename(dom, ctx, file, script, f);
+    JS_FreeAtom(ctx, file);
 }
 
 static JSValue error_event(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, const ErrorFacts *f)
@@ -977,7 +1088,10 @@ static void nested_end(os64_dom_t *dom, DNested *n, bool told, const ErrorFacts 
     dom->reporting_error = false;
     dom->nested_error = NULL;
     if (told) worker_unhandled(dom, facts);
-    if (n->held) worker_unhandled(dom, &n->facts);
+    if (n->held) {
+        worker_unhandled(dom, &n->facts);
+        facts_free(dom, &n->facts);
+    }
 }
 
 /* Fires `event` at window inside the open task, through os64_js_call:
@@ -1023,14 +1137,20 @@ void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_
     error_facts(dom, ctx, error, script, true, &facts);
     if (!listens) {
         worker_unhandled(dom, &facts);
+        facts_free(dom, &facts);
         return;
     }
     JSValue event = error_event(dom, ctx, error, script, &facts);
-    if (JS_IsException(event)) { discard(ctx); return; }
+    if (JS_IsException(event)) {
+        discard(ctx);
+        facts_free(dom, &facts);
+        return;
+    }
     DNested nested;
     nested_begin(dom, &nested);
     int result = d_dispatch(dom, ctx, event, NULL);
     nested_end(dom, &nested, result > 0, &facts);
+    facts_free(dom, &facts);
     JS_FreeValue(ctx, event);
     /* The callers carry on as after any reported error; a runtime that
      * failed under the dispatch fails their next step again. */
@@ -1058,6 +1178,7 @@ void d_errors_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
                 nested_end(dom, &nested, !cancelled && !sticky(outcome->status), &facts);
                 JS_FreeValue(ctx, event);
             }
+            facts_free(dom, &facts);
         }
         JS_FreeValueRT(dom->engine, error);
     }

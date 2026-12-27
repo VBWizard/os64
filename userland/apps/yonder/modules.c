@@ -21,16 +21,22 @@ typedef enum {
     // (yonder_modules_settle).
     MOD_PENDING,
     MOD_COMPILED,           // in the engine under its name, unresolved until an entry runs
-    // Fetched for the engine's loader (a dynamic import), which compiled it
-    // and everything it imports itself: a whole graph, from the map's side.
+    // Fetched for the engine's loader (a dynamic import), which compiles it
+    // itself: the map has no handle for it, and learns what it imports as
+    // the loader is asked for those (engine_resolve).
     MOD_LOADED,
     // Fetched and typed, and its compile threw: HTML's "error to rethrow".
     // A graph that reaches it is complete; when its entry runs, the engine
     // asks the loader for it, compiles its source again and throws the
     // SyntaxError, which the window hears as a script's error.
     MOD_BROKEN,
-    MOD_FAILED                      // not fetched, or not JavaScript: nothing runs
+    // Not fetched, or not JavaScript: nothing runs. With `again`, a new ask
+    // makes it FETCHING again (raise, engine_source).
+    MOD_FAILED
 } ModState;
+
+// Module.asker: the document, as a script element's or a preload's ask.
+#define ASKER_CLIENT (-1)
 
 typedef struct {
     // The engine's name for it: the URL asked for (the map's key, as
@@ -42,10 +48,23 @@ typedef struct {
     char *base;
     char *meta;             // PENDING: the import.meta.url its compile will give it
     ModState state;
+    // How it was asked for, and what it hands to its own imports: the
+    // asker's, then with the policy its answer named. `asker` is the module
+    // that imports it, whose base URL its request names, or ASKER_CLIENT.
+    os64_dom_script_options_t options;
+    int32_t asker;
+    // The latest ask of the map's (yonder_modules.asks) that reached it: an
+    // ask reaches a module once, so a graph asks once for what fails.
+    uint32_t asked;
+    // FAILED: whether asking again could succeed, and how many import()
+    // calls had been made when it failed, each of which shares the failure.
+    bool again;
+    uint64_t failed_calls;
     uint64_t job;           // FETCHING
     char *source;           // the text the loader answers from (CONTRACT.md)
     size_t length;
     os64_js_module_t *handle;
+    os64_js_module_t *importer; // the module last run in its place (importer_of)
     // Until it is compiled: its compiled form, when the cache holds its
     // body (yonder_modules_answered).
     yonder_bytecode_t *bytecode;
@@ -71,6 +90,15 @@ struct yonder_modules {
     bool ended;             // refusing: yonder_modules_end
     int32_t reading;        // the module whose requests are being read
     bool taken;             // a fetch the loader took over: graphs to walk again
+    uint32_t asks;          // the script elements' and preloads' asks so far
+    // What engine_resolve answered last, which engine_source is asked for
+    // next when the engine has no such module: the module that imports it,
+    // or ASKER_CLIENT for a classic script's import(), with that script's
+    // options and referrer ("" for none), its own.
+    int32_t from;
+    bool imported;          // by an import statement, so `from` depends on it
+    os64_dom_script_options_t from_options;
+    char *from_referrer;
     // The modules PENDING, so that yonder_modules_owed, asked every pass of
     // the root's map and of every frame's, reads three fields and walks
     // nothing, and a settle with nothing to compile walks nothing. Every
@@ -160,6 +188,7 @@ static int32_t slot_new(yonder_modules_t *m, const char *name)
     os64_memset(mod, 0, sizeof(*mod));
     mod->name = kept;
     mod->state = MOD_FETCHING;
+    mod->asker = ASKER_CLIENT;
     m->page->count++;
     return (int32_t)m->count++;
 }
@@ -185,6 +214,10 @@ static bool fail_unsaid(yonder_modules_t *m, int32_t i, const char *why)
     if (mod->state == MOD_FAILED)
         return false;
     state_set(m, i, MOD_FAILED);
+    os64_js_import_call_t call;
+    os64_js_realm_import_call(m->realm, &call);
+    mod->failed_calls = call.calls;
+    mod->again = false;
     mod->job = 0;
     yonder_bytecode_free(mod->bytecode);
     mod->bytecode = NULL;
@@ -200,30 +233,91 @@ static void fail(yonder_modules_t *m, int32_t i, const char *why)
         record(m, i, why, "");
 }
 
-static void fetch_start(yonder_modules_t *m, int32_t i)
+// What a fetch that never answered fails with.
+static const char k_unfetched[] = "the module could not be fetched";
+
+// The module failed in its fetch or by its answer, which another fetch may
+// better.
+static void fail_fetch(yonder_modules_t *m, int32_t i, const char *why)
 {
+    fail(m, i, why);
+    m->mods[i].again = true;
+}
+
+// Module `i`'s request, as its slot says it was asked for.
+static yonder_module_ask_t ask_of(const yonder_modules_t *m, int32_t i)
+{
+    const Module *mod = &m->mods[i];
+    return (yonder_module_ask_t){mod->name, mod->options, mod->asker >= 0 ? m->mods[mod->asker].base : NULL};
+}
+
+// Module `i`, FETCHING, asked for with `options` by `asker`.
+static void fetch_start(yonder_modules_t *m, int32_t i, os64_dom_script_options_t options, int32_t asker)
+{
+    m->mods[i].options = options;
+    m->mods[i].asker = asker;
+    const yonder_module_ask_t ask = ask_of(m, i);
     uint64_t job = m->net.start != NULL
-        ? m->net.start(m->net.opaque, m->mods[i].name, YONDER_MODULE_TOKEN | (uint32_t)(i + 1)) : 0;
+        ? m->net.start(m->net.opaque, &ask, YONDER_MODULE_TOKEN | (uint32_t)(i + 1)) : 0;
     if (job == 0)
-        fail(m, i, "the module could not be fetched");
+        fail_fetch(m, i, k_unfetched);
     else
         m->mods[i].job = job;
 }
 
-// HTML's "resolve a module specifier", through the window's import map,
-// for a script whose base URL is `base` (NULL: the document's, as a
-// classic inline script's is when it imports): OK with the answer in
-// `*out`, the caller's to free (yonder_import_map_resolve).
-static yonder_specifier_t resolve_against(yonder_modules_t *m, const char *base, const char *specifier, char **out)
+// Module `to` among the modules `from` imports: false on no memory.
+static bool depend(yonder_modules_t *m, int32_t from, int32_t to)
 {
-    *out = NULL;
-    char document[OS64_DOM_URL_MAX];
-    if (base == NULL) {
-        if (m->net.base == NULL || !m->net.base(m->net.opaque, document, sizeof(document)))
-            return YONDER_SPECIFIER_FAILED;
-        base = document;
+    Module *mod = &m->mods[from];
+    if (mod->ndeps == mod->depcap) {
+        uint32_t cap = mod->depcap != 0 ? mod->depcap * 2 : 4;
+        int32_t *deps = os64_realloc(mod->deps, cap * sizeof(*deps));
+        if (deps == NULL)
+            return false;
+        mod->deps = deps;
+        mod->depcap = cap;
     }
-    return yonder_import_map_resolve(m->imports, base, specifier, out);
+    mod->deps[mod->ndeps++] = to;
+    return true;
+}
+
+// Ask `seq` reaches module `i`, which `asker` names with `options`: true
+// when it had not and the module's imports are to be reached too. One that
+// failed is fetched again, and reaches them when it compiles.
+static bool reach(yonder_modules_t *m, int32_t i, uint32_t seq, os64_dom_script_options_t options, int32_t asker)
+{
+    Module *mod = &m->mods[i];
+    if (mod->asked >= seq)
+        return false;
+    mod->asked = seq;
+    if (mod->state != MOD_FAILED || !mod->again)
+        return true;
+    state_set(m, i, MOD_FETCHING);
+    fetch_start(m, i, options, asker);
+    return false;
+}
+
+// Ask `seq` for module `i`, already in the map, and everything it reaches.
+// Iterative, as yonder_modules_graph is, and as bounded: an ask reaches each
+// module once. With no memory for the walk what failed stays failed.
+static void raise(yonder_modules_t *m, int32_t i, uint32_t seq, os64_dom_script_options_t options, int32_t asker)
+{
+    if (!reach(m, i, seq, options, asker) || m->mods[i].ndeps == 0)
+        return;
+    int32_t *stack = os64_malloc(m->count * sizeof(*stack));
+    if (stack == NULL)
+        return;
+    uint32_t top = 0;
+    stack[top++] = i;
+    while (top > 0) {
+        int32_t from = stack[--top];
+        for (uint32_t d = 0; d < m->mods[from].ndeps; d++) {
+            int32_t dep = m->mods[from].deps[d];
+            if (reach(m, dep, seq, m->mods[from].options, from))
+                stack[top++] = dep;
+        }
+    }
+    os64_free(stack);
 }
 
 // Whether a header's name (not NUL-terminated) is `want`, in any case.
@@ -271,13 +365,15 @@ static size_t room(const yonder_modules_t *m)
 // A response a module may be made from (HTML's "fetch a single module
 // script"): ok, a 2xx status, typed as JavaScript, no longer than a script
 // may be or than the page's caps leave `room` for (`why` is then k_over).
-// Its text read as UTF-8 into `*source`, or `why` says what was wrong.
+// Its text read as UTF-8 into `*source`, or `why` says what was wrong, and
+// `again` whether another fetch may be answered better (fail_fetch).
 static bool accept(const os64_dom_response_t *response, size_t room, char **source, size_t *length,
-                   const char **why)
+                   const char **why, bool *again)
 {
     *source = NULL;
+    *again = true;
     if (!response->ok) {
-        *why = "the module could not be fetched";
+        *why = k_unfetched;
         return false;
     }
     if (response->status < 200 || response->status > 299) {
@@ -294,6 +390,7 @@ static bool accept(const os64_dom_response_t *response, size_t room, char **sour
         *why = "the module is not typed as JavaScript";
         return false;
     }
+    *again = false;
     if (response->has_body && response->body_length > SCRIPT_SOURCE_MAX) {
         *why = "the module is longer than a script may be";
         return false;
@@ -416,7 +513,8 @@ static void each_request(void *opaque, const char *specifier)
     if (from < 0 || m->mods[from].state != MOD_COMPILED)
         return;
     char *url;
-    yonder_specifier_t resolved = resolve_against(m, m->mods[from].base, specifier, &url);
+    // HTML's "resolve a module specifier", through the window's import map.
+    yonder_specifier_t resolved = yonder_import_map_resolve(m->imports, m->mods[from].base, specifier, &url);
     if (resolved != YONDER_SPECIFIER_OK) {
         // Not the graph's failure: the run resolves it again and throws a
         // TypeError, which the window hears (HTML's specifier error).
@@ -430,8 +528,14 @@ static void each_request(void *opaque, const char *specifier)
         record(m, from, why, "");
         return;
     }
+    // What the importer was asked with, its answer's policy in it, is what
+    // it asks with; copied, since a new slot may move the table.
+    const os64_dom_script_options_t options = m->mods[from].options;
+    const uint32_t asked = m->mods[from].asked;
     int32_t dep = find(m, url);
-    if (dep < 0) {
+    if (dep >= 0) {
+        raise(m, dep, asked, options, from);
+    } else {
         dep = slot_new(m, url);
         if (dep < 0) {
             // The importer fails, so its graph fails and its element hears
@@ -445,26 +549,22 @@ static void each_request(void *opaque, const char *specifier)
                 fail(m, from, "no memory for the module's imports");
             return;
         }
-        fetch_start(m, dep);
+        m->mods[dep].asked = asked;
+        fetch_start(m, dep, options, from);
     }
     os64_free(url);
-    Module *mod = &m->mods[from];
-    if (mod->ndeps == mod->depcap) {
-        uint32_t cap = mod->depcap != 0 ? mod->depcap * 2 : 4;
-        int32_t *deps = os64_realloc(mod->deps, cap * sizeof(*deps));
-        if (deps == NULL) {
-            fail(m, from, "no memory for the module's imports");
-            return;
-        }
-        mod->deps = deps;
-        mod->depcap = cap;
-    }
-    mod->deps[mod->ndeps++] = dep;
+    if (!depend(m, from, dep))
+        fail(m, from, "no memory for the module's imports");
 }
 
+// The name of the one-line module run in an entry's place (importer_of): no
+// URL's, so no import finds it.
+#define AGAIN_PREFIX "os64 again "
+
 // THE ENGINE'S LOADER (libjs CONTRACT.md § Modules). resolve: a specifier
-// as the module named `base` means it. source: a module's text, from the
-// map when it holds it (the engine unlists modules a failed run had not
+// as the module named `base` means it, and who asks for what it names kept
+// for the source that may be asked for next. source: a module's text, from
+// the map when it holds it (the engine unlists modules a failed run had not
 // resolved, and asks again), else fetched now on this thread, which is how
 // a dynamic import() of a module no graph reached arrives.
 static char *engine_resolve(void *opaque, const char *base, const char *specifier)
@@ -472,13 +572,57 @@ static char *engine_resolve(void *opaque, const char *base, const char *specifie
     yonder_modules_t *m = opaque;
     if (m->ended)
         return NULL;
-    int32_t from = find(m, base);
-    // A base that is no module is a classic script's dynamic import(): it
-    // resolves against that script's address (the page's when inline).
-    const char *script = from < 0 && m->net.script_base != NULL ? m->net.script_base(m->net.opaque, base) : NULL;
+    os64_js_import_call_t call;
+    os64_js_realm_import_call(m->realm, &call);
+    os64_free(m->from_referrer);
+    m->from_referrer = NULL;
+    m->from = find(m, base);
+    m->imported = m->from >= 0 && !call.own;
+    m->from_options = (os64_dom_script_options_t){0};
     char *url;
-    (void)resolve_against(m, from >= 0 ? m->mods[from].base : script, specifier, &url);
+    if (m->from >= 0) {
+        m->from_options = m->mods[m->from].options;
+        (void)yonder_import_map_resolve(m->imports, m->mods[m->from].base, specifier, &url);
+        // The map knows a LOADED module's imports from here alone.
+        int32_t dep = url != NULL && m->imported && m->mods[m->from].state == MOD_LOADED ? find(m, url) : -1;
+        if (dep >= 0 && !depend(m, m->from, dep)) {
+            os64_free(url);
+            url = NULL;
+        }
+        return url;
+    }
+    // Run again: the entry's own name, which is not a specifier of the page's.
+    if (os64_strlen(base) >= sizeof(AGAIN_PREFIX) - 1 &&
+        os64_memcmp(base, AGAIN_PREFIX, sizeof(AGAIN_PREFIX) - 1) == 0)
+        return copy(specifier);
+    // A classic script's dynamic import().
+    const char *address = NULL;
+    os64_dom_imports_t of = m->net.script != NULL
+        ? m->net.script(m->net.opaque, base, &m->from_options, &address) : OS64_DOM_IMPORT_DOCUMENT;
+    char document[OS64_DOM_URL_MAX];
+    if (of == OS64_DOM_IMPORT_NONE) {
+        address = "about:blank";
+    } else if (of != OS64_DOM_IMPORT_ADDRESS) {
+        if (m->net.base == NULL || !m->net.base(m->net.opaque, document, sizeof(document)))
+            return NULL;
+        address = document;
+    }
+    m->from_referrer = copy(of == OS64_DOM_IMPORT_NONE || of == OS64_DOM_IMPORT_TIMER ? "" : address);
+    if (m->from_referrer == NULL)
+        return NULL;
+    (void)yonder_import_map_resolve(m->imports, address, specifier, &url);
     return url;
+}
+
+// Whether the script an import() in failed to resolve has no address of its
+// own (os64_js_module_loader_t's baseless).
+static bool engine_baseless(void *opaque, const char *base)
+{
+    yonder_modules_t *m = opaque;
+    os64_dom_script_options_t options;
+    const char *address;
+    return !m->ended && m->net.script != NULL && find(m, base) < 0 &&
+           m->net.script(m->net.opaque, base, &options, &address) == OS64_DOM_IMPORT_NONE;
 }
 
 static bool engine_source(void *opaque, const char *name, const char **bytes, size_t *length)
@@ -488,15 +632,41 @@ static bool engine_source(void *opaque, const char *name, const char **bytes, si
         return false;
     int32_t i = find(m, name);
     if (i >= 0 && m->mods[i].source != NULL) {
+        // The engine compiles a LOADED one afresh, and names its imports
+        // again as it does.
+        if (m->mods[i].state == MOD_LOADED)
+            m->mods[i].ndeps = 0;
         *bytes = m->mods[i].source;
         *length = m->mods[i].length;
         return true;
     }
     // A BROKEN module's source is answered above, and compiling it throws.
-    if (i >= 0 && m->mods[i].state == MOD_FAILED)
+    // An import() made since a module failed asks for it again; one made
+    // before shares the failure, and so does a graph's run, which none that
+    // failed reaches.
+    const bool made = i < 0, again = !made && m->mods[i].state == MOD_FAILED;
+    if (again) {
+        os64_js_import_call_t call;
+        os64_js_realm_import_call(m->realm, &call);
+        if (!m->mods[i].again || call.call <= m->mods[i].failed_calls)
+            return false;
+        state_set(m, i, MOD_FETCHING);
+    }
+    if (made && (i = slot_new(m, name)) < 0)
         return false;
-    if (i < 0 && (i = slot_new(m, name)) < 0)
+    // A LOADED importer's dependency engine_resolve had no slot to name.
+    if (made && m->imported && m->mods[m->from].state == MOD_LOADED && !depend(m, m->from, i)) {
+        fail(m, i, "no memory for the module's imports");
         return false;
+    }
+    if (made || again) {
+        m->mods[i].options = m->from_options;
+        m->mods[i].asker = m->from;
+    }
+    // One a graph is fetching is asked for as the graph asked.
+    yonder_module_ask_t ask = ask_of(m, i);
+    if ((made || again) && m->from < 0)
+        ask.referrer = m->from_referrer;
     // Not here yet: fetched now, its async fetch (if one is out) let go.
     // That fetch's answer never comes, and a graph waiting on it hears of
     // the module only by a walk: owed until the next settle.
@@ -507,17 +677,19 @@ static bool engine_source(void *opaque, const char *name, const char **bytes, si
     }
     m->mods[i].job = 0;
     os64_dom_response_t response;
-    if (m->net.run == NULL || !m->net.run(m->net.opaque, name, &response)) {
+    if (m->net.run == NULL || !m->net.run(m->net.opaque, &ask, &response)) {
         const os64_dom_response_t none = {0};
         kept(m, i, &none, NULL, 0);
-        fail(m, i, "the module could not be fetched");
+        fail_fetch(m, i, k_unfetched);
         return false;
     }
     char *source;
     size_t got;
     const char *why = NULL;
-    bool ok = accept(&response, room(m), &source, &got, &why);
+    bool better, ok = accept(&response, room(m), &source, &got, &why, &better);
     kept(m, i, &response, ok ? source : NULL, ok ? got : 0);
+    if (ok)
+        (void)way_policy_of_headers(response.headers, response.headers_length, &m->mods[i].options.policy);
     char *base = ok ? copy(response.url != NULL && response.url[0] != '\0' ? response.url : name) : NULL;
     if (m->net.release != NULL)
         m->net.release(m->net.opaque, &response);
@@ -530,6 +702,8 @@ static bool engine_source(void *opaque, const char *name, const char **bytes, si
         os64_free(base);
         if (why == k_over)
             refuse(m, i);
+        else if (!ok && better)
+            fail_fetch(m, i, why);
         else
             fail(m, i, ok ? "no memory for the module's address" : why);
         return false;
@@ -561,7 +735,7 @@ yonder_modules_t *yonder_modules_new(os64_js_realm_t *realm, yonder_modules_page
     m->reading = -1;
     m->imports = yonder_import_map_new();
     os64_js_outcome_t out;
-    const os64_js_module_loader_t loader = {m, engine_resolve, engine_source};
+    const os64_js_module_loader_t loader = {m, engine_resolve, engine_source, engine_baseless};
     if (m->imports == NULL || os64_js_realm_set_module_loader(realm, OS64_JS_ABI_ID, &loader, &out) != OS64_JS_OK) {
         yonder_import_map_free(m->imports);
         os64_free(m);
@@ -594,7 +768,8 @@ void yonder_modules_drop(yonder_modules_t *m)
     (void)os64_js_realm_set_module_loader(m->realm, OS64_JS_ABI_ID, NULL, &out);
     for (uint32_t i = 0; i < m->count; i++) {
         (void)os64_js_realm_module_release(m->realm, OS64_JS_ABI_ID, m->mods[i].handle, &out);
-        m->mods[i].handle = NULL;
+        (void)os64_js_realm_module_release(m->realm, OS64_JS_ABI_ID, m->mods[i].importer, &out);
+        m->mods[i].handle = m->mods[i].importer = NULL;
     }
     m->page->count -= m->count;
     m->page->bytes -= m->bytes;
@@ -616,6 +791,7 @@ void yonder_modules_free(yonder_modules_t *m)
         os64_free(m->mods[i].why);
     }
     os64_free(m->mods);
+    os64_free(m->from_referrer);
     yonder_import_map_free(m->imports);
     os64_free(m);
 }
@@ -630,26 +806,34 @@ bool yonder_modules_import_map(yonder_modules_t *m, yonder_import_map_t *parsed)
     return yonder_import_map_merge(m->imports, parsed);
 }
 
-int32_t yonder_modules_entry_src(yonder_modules_t *m, const char *url)
+int32_t yonder_modules_entry_src(yonder_modules_t *m, const char *url, const os64_dom_script_options_t *options)
 {
     if (m == NULL || m->ended || url == NULL)
         return -1;
+    const uint32_t seq = ++m->asks;
     int32_t i = find(m, url);
-    if (i >= 0)
+    if (i >= 0) {
+        raise(m, i, seq, *options, ASKER_CLIENT);
         return i;
+    }
     i = slot_new(m, url);
-    if (i >= 0)
-        fetch_start(m, i);
+    if (i >= 0) {
+        m->mods[i].asked = seq;
+        fetch_start(m, i, *options, ASKER_CLIENT);
+    }
     return i;
 }
 
-int32_t yonder_modules_entry_inline(yonder_modules_t *m, const char *source, size_t length, const char *name)
+int32_t yonder_modules_entry_inline(yonder_modules_t *m, const char *source, size_t length, const char *name,
+                                    const os64_dom_script_options_t *options)
 {
     if (m == NULL || m->ended || source == NULL || name == NULL)
         return -1;
     int32_t i = slot_new(m, name);
     if (i < 0)
         return -1;
+    m->mods[i].asked = ++m->asks;
+    m->mods[i].options = *options;
     if (length > room(m)) {
         refuse(m, i);
         return i;
@@ -729,15 +913,18 @@ void yonder_modules_answered(yonder_modules_t *m, uint32_t token, const os64_dom
     char *source;
     size_t length;
     const char *why = NULL;
-    bool ok = accept(response, room(m), &source, &length, &why);
+    bool better, ok = accept(response, room(m), &source, &length, &why, &better);
     kept(m, (int32_t)slot, response, ok ? source : NULL, ok ? length : 0);
     if (!ok) {
         if (why == k_over)
             refuse(m, (int32_t)slot);
+        else if (better)
+            fail_fetch(m, (int32_t)slot, why);
         else
             fail(m, (int32_t)slot, why);
         return;
     }
+    (void)way_policy_of_headers(response->headers, response->headers_length, &m->mods[slot].options.policy);
     char *base = copy(response->url != NULL && response->url[0] != '\0' ? response->url : m->mods[slot].name);
     if (base == NULL) {
         os64_free(source);
@@ -779,19 +966,19 @@ bool yonder_modules_owed(const yonder_modules_t *m)
     return !m->ended && (m->taken || m->pending != 0);
 }
 
-// An entry whose own compile threw has no module to run: a one-line module
-// importing it runs in its place, so the engine compiles it again and
-// throws, as it does for a graph that reaches a broken module. Kept as the
-// entry's handle. NULL on no memory.
-static os64_js_module_t *rethrower(yonder_modules_t *m, int32_t entry)
+// A one-line module importing `entry`, to run in its place: the engine then
+// throws what the entry's compile, link or evaluation threw, as it does for
+// a graph that reaches a broken module, and evaluates nothing twice. NULL on
+// no memory.
+static os64_js_module_t *importer_of(yonder_modules_t *m, int32_t entry)
 {
     // As long as the entry's name, which a data: URL makes any length:
     // every byte of it escaped at worst, and the import around it.
     const char *target = m->mods[entry].name;
     size_t length = os64_strlen(target);
-    char *source = os64_malloc(2 * length + 16), *name = os64_malloc(length + 16);
+    char *source = os64_malloc(2 * length + 16), name[sizeof(AGAIN_PREFIX) + 12];
     os64_js_module_t *handle = NULL;
-    if (source != NULL && name != NULL) {
+    if (source != NULL) {
         size_t at = 0;
         const char *head = "import '";
         while (*head != '\0')
@@ -804,13 +991,18 @@ static os64_js_module_t *rethrower(yonder_modules_t *m, int32_t entry)
         source[at++] = '\'';
         source[at++] = ';';
         source[at] = '\0';
-        os64_snprintf(name, length + 16, "%s#rethrow", target);
+        os64_snprintf(name, sizeof(name), AGAIN_PREFIX "%d", (int)entry);
         os64_js_outcome_t out;
         os64_js_realm_module_compile(m->realm, OS64_JS_ABI_ID, source, at, name, NULL, &handle, &out);
     }
     os64_free(source);
-    os64_free(name);
     return handle;
+}
+
+// Whether a run of `module` has not ended: a top-level await waits.
+static bool waits(const yonder_modules_t *m, os64_js_module_t *module)
+{
+    return module != NULL && os64_js_realm_module_state(m->realm, module, NULL) == OS64_JS_MODULE_PENDING;
 }
 
 os64_js_status_t yonder_modules_run(yonder_modules_t *m, int32_t entry, os64_js_outcome_t *outcome)
@@ -820,17 +1012,26 @@ os64_js_status_t yonder_modules_run(yonder_modules_t *m, int32_t entry, os64_js_
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return outcome->status;
     }
-    if (m->mods[entry].run)
-        return OS64_JS_OK;
-    if (m->mods[entry].handle == NULL && m->mods[entry].state == MOD_BROKEN)
-        m->mods[entry].handle = rethrower(m, entry);
-    if (m->mods[entry].handle == NULL) {
+    Module *mod = &m->mods[entry];
+    os64_js_module_t *handle = mod->handle;
+    if (handle == NULL || mod->run) {
+        // A run still waiting is this script's too: its failure is heard
+        // when it comes, once for both.
+        if ((handle != NULL && os64_js_realm_module_state(m->realm, handle, NULL) != OS64_JS_MODULE_REJECTED) ||
+            waits(m, mod->importer))
+            return OS64_JS_OK;
+        os64_js_outcome_t out;
+        (void)os64_js_realm_module_release(m->realm, OS64_JS_ABI_ID, mod->importer, &out);
+        handle = mod->importer = importer_of(m, entry);
+    }
+    if (handle == NULL) {
         // The script's failure, not the runtime's (a sticky status would
         // retire the page's scripts for one module).
         outcome->status = OS64_JS_EXCEPTION;
         os64_strcopy(outcome->message, sizeof(outcome->message), "no memory to run the module");
         return outcome->status;
     }
-    m->mods[entry].run = true;
-    return os64_js_realm_module_run(m->realm, OS64_JS_ABI_ID, m->mods[entry].handle, outcome);
+    if (handle == mod->handle)
+        mod->run = true;
+    return os64_js_realm_module_run(m->realm, OS64_JS_ABI_ID, handle, outcome);
 }
