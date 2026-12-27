@@ -200,9 +200,12 @@ mutants = [
     ('join-coming-not-published', YONDER,
      '        return measured_layout(&g.coming.page, g.coming.page.state,',
      '        return lay_out_page(&g.coming.page, width, height) && measured_layout(&g.coming.page, g.coming.page.state,', WINDOW),
-    # One measured layout at a time has no mutant: a full cascade lets the
-    # standing one go (measured_fallback) and so does the new one's arrival
-    # (measured_layout), and with either broken the other keeps the rule.
+    # One measured layout at a time: a full cascade lets the standing one go
+    # (measured_fallback) and so does the new one's arrival (measured_layout).
+    # Each covers the other, so this takes from both what they find it by.
+    ('join-one-measured-layout', YONDER,
+     '    s_measuring.measuring = true;\n',
+     '    s_measuring.measuring = true;\n    s_measured.doc = NULL;\n', LOOP),
     # The sheets before a script (DOM_D7.md § The cut, D7d).
     ('sheets-found-at-a-stop', YONDER,
      '            g.stream.stopped = true;\n            stream_sheets();\n',

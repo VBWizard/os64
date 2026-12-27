@@ -363,7 +363,7 @@ mutants = [
     # button resets no control, with scripts and without.
     ('form-door-sandbox-says-formless', YONDER,
      '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet))\n        return;',
-     '    if (form_sandbox_refuses(p, quiet))\n        return;', CASES),
+     '    if ((c == NULL || true) && form_sandbox_refuses(p, quiet))\n        return;', CASES),
     ('button-activates-formless', YONDER,
      '    if (c == NULL || c->disabled || (!c->resets && !c->submits) || control_form_in(p, control) == NULL)\n',
      '    if (c == NULL || c->disabled || (!c->resets && !c->submits))\n', CASES),
