@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - pictures</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:16px auto;padding:0 24px}
+h1{font-size:30px;margin:4px 0 8px}h2{font-size:18px;margin:10px 0 6px}p{margin:8px 0}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+.frames{display:flex;gap:24px;flex-wrap:wrap}
+iframe{width:350px;height:360px;border:1px solid #b9b0a0;background:#fff}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / PICTURES</p>
+<h1>Pictures inside a frame</h1>
+<p>Nothing to press. Wait about five seconds, then look at the two boxes.
+Each has six tiles: five pictures and one that says "no picture here, on
+purpose". The word under every tile should be green, <b>shown</b> five
+times and <b>noticed</b> once, and the two boxes should look the same. A
+grey tile still saying <b>waiting</b> in red, or a red <b>FAIL</b>, is
+what to report.</p>
+<div class="frames">
+<div><h2>A frame of this page's own</h2><iframe src="frames-pictures-child.html"></iframe></div>
+<div><h2>A sandboxed frame</h2><iframe sandbox="allow-scripts" src="frames-pictures-child.html"></iframe></div>
+</div>
+</main>

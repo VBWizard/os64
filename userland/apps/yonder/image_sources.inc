@@ -17,10 +17,10 @@ struct ImageSource {
     bool wants_display, empty, broken, refused, dirty;
 };
 
-// The last ImageSource.generation given out. One counter for every page, so
-// an img adopted from one page's document into another's never finds there
-// the number its load was reported under: its new document reports it
-// again, as HTML's adopting steps update its image data again.
+// The last ImageSource.generation given out. One counter for every page, as
+// the provider's contract asks (dom/canvas.h, os64_dom_image_view_t): an
+// img's number stays with it when it is adopted into another page's
+// document.
 static uint64_t s_image_generations;
 
 // Whether scripts of `p`'s document are answered about its images and its

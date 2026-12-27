@@ -8478,7 +8478,13 @@ static bool frames_load_bell(bool stepped)
 //   (page_base_address, the model's and the sheet scan's fallback);
 // - its cookies are the jar's, sent as for the page on screen (DEBTS
 //   § Frames, a frame's SameSite cookies);
-// - it is on no record: a frame's Page has none of its own (DEBTS § Frames).
+// - a picture's is on its page's record, by the frame's number
+//   (diag_frame_pictures, picture_failed); a sheet's is on none (DEBTS
+//   § Frames).
+//
+// What its scripts hear of its pictures (`load`, `error`, decode()) is the
+// page's own path, image_sources.inc and canvas_source, asked for the
+// frame's Page (IFRAME.md § A picture's events).
 
 // A sheet a frame's parse has revealed, unless it is the `style` whose text
 // is still arriving (stream_sheet_add's rule, for the same reason).
@@ -16861,8 +16867,9 @@ refused:
 // A picture's job finished, for the page it names (Page.identity) wherever
 // that page is in the page trees: what it counts and keeps is that page's,
 // and what it does to the window — the view marked, the layout's pictures
-// revised, a layout or a judging owed, the badge — only the page on
-// screen's. A page that is gone has it let go.
+// revised, a layout or a judging owed — only the page on screen's, whose
+// record and badge its frames' failures are on too (picture_failed). A page
+// that is gone has it let go.
 static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product)
 {
     Page *p = page_of_identity(job->generation);
@@ -29408,9 +29415,9 @@ static bool frame_owed_due(const Page *c, uint64_t now)
 
 // Whether a frame has a task due now: the born blanks' loads its document
 // is owed (yonder_scripts_births_due), its stopped parse's script
-// (frame_stop_due), a ready script, a sheet's event, its timer or its
-// oldest message (yonder_frame_task_next: one check of its context, of its
-// member's ready scripts and of its owed ring, one compare here), what its
+// (frame_stop_due), a ready script, a picture's or a sheet's event, a media
+// task, its timer or its oldest message (yonder_frame_task_next: while its
+// pictures' answers stand still, a compare for each), what its
 // turn owes (frame_owed_due), its view step (frame_view_due), or a message
 // another window or one of its workers sent it.
 static bool frame_task_due(const Page *c, uint64_t now)

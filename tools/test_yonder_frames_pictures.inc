@@ -210,6 +210,13 @@ static void frames_pictures_cases(void) {
     check(probe_text_is("out","frame 60 false,page 60 true"),"frames pictures: where it is loaded again, the page's");
     if (!probe_text_is("out","frame 60 false,page 60 true"))
         fprintf(stderr,"frames pictures: moved back said %s\n",probe_text_of("out"));
+    /* There and back before the frame's picture comes: the page told it
+     * once already and tells it again. */
+    check(frames_js("w.document.body.appendChild(i);document.body.appendChild(i)"),
+          "frames pictures: it goes there and comes back in one task");
+    fpic_settle();
+    check(probe_text_is("out","frame 60 false,page 60 true,page 60 true"),
+          "frames pictures: and is told again where it was told before");
     fpic_drop();
 
     /* A decode asked for is refused when its img goes to another document,

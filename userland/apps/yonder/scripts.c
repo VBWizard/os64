@@ -3403,7 +3403,7 @@ static void module_kept(void *opaque, uint32_t token, const char *url, const cha
 // its root's (Scripts.modules_page). A frame's map keeps no module source
 // on the record: its tokens are its own map's indices and would name the
 // root's modules there, and a replay loads no frame (DEBTS.md, a frame's
-// sheets and pictures on no record). NULL with no realm or no memory, or
+// sheets on no record). NULL with no realm or no memory, or
 // when the realm refuses its loader (member_bound says when).
 static yonder_modules_t *module_map_new(yonder_scripts_t *s)
 {

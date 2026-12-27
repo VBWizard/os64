@@ -172,7 +172,6 @@ static void decodes_settle(os64_dom_t *dom,JSContext *ctx,DValueMore *more,bool 
     more->decodes->value=JS_UNDEFINED;
     more->decodes_owed=0;
     more->decodes_doomed=false;
-    dom->image_decoders--;
     for(uint32_t i=0;i<n && d_delivery_active(dom);i++) {
         JSValue fn=JS_GetPropertyUint32(ctx,list,2*i+(resolve?0:1));
         JSValue arg=resolve?JS_UNDEFINED:d_dom_exception_new(dom,ctx,"EncodingError","The source image cannot be decoded");
@@ -211,22 +210,22 @@ void d_image_decodes_changed(DValue *e)
     e->more->image_changes++;
     decodes_reject(e);
 }
-void d_image_decodes_adopted(os64_dom_t *from,const os64_html_node_t *root)
+void d_images_adopted(os64_dom_t *from,const os64_html_node_t *root)
 {
-    // Kept decodes are counted on the window that made the wrapper, which
-    // for an img adopted before is not the one it leaves now.
+    // A wrapper is listed on the window that made it, which for an img
+    // adopted before is not the one it leaves now.
     if(!from)return;
-    bool kept=from->image_decoders!=0;
-    for(size_t i=0;from->cluster && i<from->cluster->count && !kept;++i)
-        kept=from->cluster->members[i]->image_decoders!=0;
-    if(!kept)return;
+    bool wrapped=from->nimages!=0;
+    for(size_t i=0;from->cluster && i<from->cluster->count && !wrapped;++i)
+        wrapped=from->cluster->members[i]->nimages!=0;
+    if(!wrapped)return;
     for(const os64_html_node_t *at=root;at;at=os64_html_shadow_including_next(root,at)) {
         if(at->kind!=OS64_HTML_ELEMENT||at->ns!=OS64_HTML_NS_HTML||at->tag!=OS64_HTML_TAG_IMG)continue;
         DValue *e=d_find(from,at);
-        if(e&&e->more) {
-            e->more->image_changes++;
-            decodes_reject(e);
-        }
+        if(!e)continue;
+        // Its new document may be one it was reported in before.
+        e->image_reported=false;
+        d_image_decodes_changed(e);
     }
 }
 bool os64_dom_image_settle(os64_dom_t *dom,const os64_html_node_t *node,bool failed,os64_js_outcome_t *outcome)
@@ -344,7 +343,7 @@ JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,c
                     JS_DefinePropertyValueUint32(ctx,more->decodes->value,2*more->decodes_owed+1,
                                                  JS_DupValue(ctx,resolving[1]),JS_PROP_C_W_E)<0)
                 settled=JS_EXCEPTION;
-            else if(more->decodes_owed++==0)e->dom->image_decoders++;
+            else more->decodes_owed++;
         }
     } else if(kind==3) {
         // The change count lives in the wrapper's DValueMore, made here so
