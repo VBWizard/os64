@@ -274,7 +274,9 @@ Click the Settings icon in the title bar.
   one makes a page too slow. yonder stops them by itself on a page where
   one frame takes more than 200 ms, and the status line says ANIMATIONS
   PAUSED (SOME ANIMATIONS PAUSED when only some were stopped) with what
-  the frame took.
+  the frame took. A change that would have faded or slid shows its end at
+  once on such a page, and when nothing is left standing still the line
+  says TOO SLOW TO ANIMATE, or TOO SLOW FOR SOME ANIMATIONS, instead.
 - **Reduce motion**: tells pages you would rather see less movement; many
   turn their animations off when told.
 - **Modern web surface**: everything the Modern Web work has added to what

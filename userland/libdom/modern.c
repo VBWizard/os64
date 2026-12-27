@@ -164,7 +164,7 @@ static const DModernRow kModern[] = {
      d_bars_install, NULL},
     {(const char *const[]){"external", "External", NULL}, d_external_install, NULL},
     /* After the encoding row, whose DataView it tells a view by. The two
-     * interfaces are [SecureContext], installed on a secure page only. */
+     * interfaces are [SecureContext], installed in a secure context only. */
     {(const char *const[]){"crypto", "Crypto", "SubtleCrypto", "CryptoKey", NULL}, d_crypto_install, kSame},
     {(const char *const[]){"DOMPointReadOnly", "DOMPoint", NULL}, d_point_install, kSame},
     /* DOMRectList is an element's getClientRects, a window's. */

@@ -190,9 +190,11 @@ Each is a line in `DIVERGENCES.md` too.
   os64 keeps it only for an iframe inserted with a `srcdoc` or an address
   (variants b, c, d, i, j).
 - **A navigation to about:blank before the first document keeps the born
-  document** and fires nothing, where Chrome commits a new about:blank on
-  the same window and fires its `DOMContentLoaded` and `load`. Both end
-  the same: the next document gets a new realm (variant h).
+  document** and fires nothing at its window (the iframe has its `load`),
+  where Chrome commits a new about:blank on the same window and fires its
+  `DOMContentLoaded` and `load`. What a script put in the born document
+  stays here and goes there. The next document gets a new realm in both
+  (variant h).
 - **The requests the about:blank leaves behind fail a task later**, after
   the new document has taken the window, where Chrome fails them inside
   the commit, before the new document's first script.

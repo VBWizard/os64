@@ -1025,11 +1025,76 @@ values are the same and nothing is sent.
 - **A page that starts a transition at each `transitionend`** has nothing
   to pace it once its layouts have stopped: the end is sent at the next
   frame, and each new start is a layout of the page. DEBTS.md has the row.
-- **The status row** says a pause for what stays paused: with transitions
-  alone it says nothing.
 
 Chrome has no such rule, so there is nothing of its to match but the
 events, which are the born-finished ones.
+
+#### What a stopped page says
+
+A page that shows every end at once looks broken to a person who expects a
+fade, so it says why, where a pause is said: a mode of the status row
+before every message (PILE3.md § Animations), and the record's
+`animations:` line. The page keeps a mark for each half
+(`Motion.ended_by`), set when a layout made while that half was stopped
+ended a transition the half's stop ends by itself
+(`flow_transitions_ended`).
+
+**Whose ending it is**, the same whether the transition was under way and
+finished by the stop or was born finished:
+
+| The transition's element | The layouts alone stopped | The ticks alone stopped | Both stopped |
+|---|---|---|---|
+| Its motion ticks (a colour, an opacity: Which half, above) | the layouts': `TOO SLOW TO ANIMATE: a layout's frame …` | the ticks': `TOO SLOW FOR SOME ANIMATIONS: a tick's frame …` | both halves': `TOO SLOW TO ANIMATE: a layout's frame …` |
+| It is laid out (a width; a width and an opacity on one element, which lays out as a whole) | the layouts', the same words | neither: it goes on by layouts, and nothing is said | the layouts' alone, the same words |
+
+One that ticks is both halves' when both are stopped, because either stop
+alone would have ended it: a tick shows it moving, and a layout shows its
+start and its end. So with the layouts let go, a page that ended a colour
+still says what its ticks do to one, and a page that ended only widths
+says nothing.
+
+`motion_says` is the rule:
+
+| The page | The status row | The record's `animations:` |
+|---|---|---|
+| Within the rule | nothing | nothing new |
+| Stopped, no transition ended by it | nothing | nothing new |
+| Stopped, the layout that ends its transitions still to come (`motion_finish_owed`), a covered window's among them | what it said before | the same |
+| Stopped, one ended by the stop, or born finished since (by a script's read too) | `TOO SLOW TO ANIMATE: a layout's frame took 412 ms, over 200` | `too slow: …` |
+| The same, the ticks alone stopped, or the layouts alone while a CSS animation still ticks | `TOO SLOW FOR SOME ANIMATIONS: a tick's frame took …` | `some too slow: …` |
+| The same, stopped by a frame that FAILED (no memory) and not by what one cost | nothing: there is no time to name | `stopped: a frame failed` (`some stopped: …`), beside the failure's own entry, which says what failed and not that nothing will fade |
+| Also holding something still, a CSS or script animation, or a transition whose ending layout was refused | `ANIMATIONS PAUSED: …` alone: a picture stands part of the way in front of the person | `paused: …` |
+| That gone, the half still stopped | `TOO SLOW TO ANIMATE: …` again | `too slow: …` |
+| A frame of the page, any of these | nothing: the row is the page's | its own line, `animations in frame <address>: …` |
+
+What the line names is what stopped the page:
+
+| What stopped it | The words after the colon |
+|---|---|
+| Its cost before its first animation frame, which is its last layout as a page: its load, a resize, a zoom, a picture or a font that came. A hover's or a script's change does not renew it (`say_laid_out`), so a page slow to load says this from its first hover on | `the layout took 300 ms, over 200` |
+| A frame's cost before its first animation frame: its last layout, whatever that was for | the same, on the record |
+| An animation frame whose layout was measured | `a layout's frame took 412 ms, over 200` |
+| An animation frame that ticked, with the layouts ending none, or stopped by one that failed | `a tick's frame took 412 ms, over 200` |
+
+Each half is let go by itself, and its mark counts while it is stopped and
+no longer: the next layout made with the half running forgets it, so one
+stopped again says nothing until it has ended another.
+
+| It ends by | The layouts' half | The ticks' half | What the page says after |
+|---|---|---|---|
+| A quick layout, before a first animation frame, of those that stand for its cost (the table above): of a frame any, of the page on screen one of its own | let go | stays stopped, if it was | what the ticks' half ended, or nothing |
+| A quick layout after an animation frame that cost too much | stays stopped | stays stopped | the same as before it: the page is stopped until it is left |
+| A quick tick's frame | — | there is none: stopped ticks make no frame (`ticks_run`), so it is stopped until the page is left | the same |
+| A reload, a navigation, Back, a frame's next document | starts over | starts over | nothing (`Motion`) |
+| Animations turned off | as it was | as it was | nothing; `off` on the record |
+| Animations turned on again | said again if it has been stopped throughout; one let go meanwhile has forgotten | the same | what the marks still say |
+| A zoom | judged by its layout, as by any of the page itself | stays stopped, if it was | as after any such layout. What it ends it ends on any page (§ 6), so that is not the stop's and is not kept |
+
+- **An ended transition nobody could see**, of an element scrolled away or
+  hidden, is said too: telling those apart is a walk of the page at each
+  layout, and the next hover in view ends the same way.
+- **It costs nothing between layouts**: the halves are kept where a
+  layout's tree is taken, and read where a pause's costs are already compared.
 
 **yonder's reading** (Ctrl+Shift+D) gains a `transitions:` line beside
 the motion lines: transitions started, finished, cancelled and born

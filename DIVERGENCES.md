@@ -539,10 +539,14 @@ page's script can see them.
   document on the same window, which fires the window's
   `DOMContentLoaded` and `load` again. yonder keeps the born about:blank
   for that navigation, as it does for every `src` of about:blank a frame
-  that never navigated is given, and fires nothing, unless the frame's
-  sandbox has changed since its birth: then a new about:blank with the new
-  sandbox is committed, in a new window. Both end the same: the
-  frame's next document gets a new realm (yonder.c `frame_navigate_to`).
+  that never navigated is given, and fires nothing at that window (the
+  iframe has its `load`), unless the frame's sandbox has changed since its
+  birth: then a new about:blank with the new sandbox is committed, in a
+  new window. An about:blank with a fragment keeps the document whatever
+  the sandbox, as Chrome keeps one no script wrote. The frame's next
+  document gets a new realm in both (yonder.c `frame_navigate_to`); what a
+  script put in the born document stays here and goes there (DEBTS.md, "A
+  frame that never navigated keeps its document").
   An about:blank a script asks for by the frame's `location` is a new
   document in a new window, as in Chrome: of the asker's origin, except
   that one a local file's document asks for is a new opaque origin the
@@ -568,6 +572,16 @@ page's script can see them.
   (libdom `performance.c`), so the about:blank's entry, held by a script
   across the keep, answers with the arriving document's milestones,
   where other browsers' old entry keeps its own values.
+- **`HTMLLinkElement.as` answers for six destinations.** It reflects `fetch`,
+  `font`, `image`, `script`, `style` and `track`, their case folded, and
+  reads `""` for anything else, as Chrome 159 does
+  (`tools/members/chrome159_link_as.txt`), because a page reads it back to
+  learn what a preload may be for. WPT's `preload/reflected-as-value.html`
+  asks for `audio`, `video`, `json` and `text` too, and Firefox 161
+  answers them (`firefox161_link_as.txt`); its
+  `html/dom/reflection-metadata.html` asks for HTML's whole list, `worker`
+  and `sharedworker` among it. The attribute keeps what was
+  written, and it is the attribute the loaders read.
 
 ## The console's text (libjs, CHROME_LIKE.md CL.37)
 
