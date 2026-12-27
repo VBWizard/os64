@@ -577,14 +577,16 @@ static void fw_early(void) {
     /* A frame's link to the page clicked as the page's last bytes are read,
      * by the load its last frame was born owing (stream_births): it waits on
      * the page arriving and goes with it onto the screen. */
-    fake_resolve=fw_answer;
-    frames_load_page("<p id=out></p><iframe id=a onload=\"var d=this.contentDocument,l=d.createElement('a');l.href='/to';"
-                     "l.target='_top';d.body.appendChild(l);l.click()\"></iframe>",FW_ORIGIN "/page",true);
-    fi_settle();
-    fw_from=0;
-    fw_check(strncmp(fw_went(),"page GET /to",12)==0 && s_pages_followed==0,
-             "followed: a link to the page clicked as the page's last bytes are read goes");
-    fw_drop();
+    load_open("<p id=out></p><script>var ready=1</script><iframe id=a onload=\"var d=this.contentDocument,"
+              "l=d.createElement('a');l.href='/to';l.target='_top';d.body.appendChild(l);l.click();"
+              "document.getElementById('out').textContent='in'\"></iframe>");
+    for (int i=0;i<50 && g.stream.active;i++) (void)stream_turn();
+    fw_check(g.page.followed!=NULL && s_pages_followed==1 && os64_streq(probe_text_of("out"),"in"),
+             "followed: a link to the page clicked as the page's last bytes are read arrives with it, waiting");
+    fload_settle();
+    const yonder_trip_t *t=trip_now();
+    fw_check(t!=NULL && os64_streq(t->url,"http://fixture.test/to") && s_pages_followed==0,"followed: and goes");
+    load_drop();
     /* One that waits on a page arriving when somewhere else is asked for. */
     Followed *f=os64_calloc(1,sizeof(*f)+1);
     g.stream.page.followed=f;

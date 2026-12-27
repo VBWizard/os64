@@ -1550,7 +1550,7 @@ person's press into the frame's load (`FrameLoad`). One waits a Page.
 | `document.open()` on the frame | dropped | "document.open() on the frame lets go of it" |
 | the page's own ask after it; before it | dropped; that one is dropped | "a frame's link to the page, then the page's own link: the page's", "the page's own link, then a frame's to it: the frame's" |
 | its Page's element removed, or that of a frame round it | freed with the Page | "the frame removed after a link in it: nothing", "a link in a frame whose parent frame is removed after it: nothing" |
-| the page it waits on arrives, or is given up while arriving | it goes with the page; freed | "a link to the page clicked as the page's last bytes are read goes", "what waits on a page still arriving goes when the page is given up" |
+| the page it waits on arrives, or is given up while arriving | it goes with the page; freed | "a link to the page clicked as the page's last bytes are read arrives with it, waiting", "what waits on a page still arriving goes when the page is given up" |
 | its asker removed | nothing: it holds nothing of it | "the frame removed after its link to the page: the page goes" |
 | its asker removed by the click's own listener | never asked | "the frame removed by the click's own listener: nothing" |
 | no memory for it, at any allocation | nothing goes, or it goes whole | `fw_refusals`, each of the first eighty refused in turn |
