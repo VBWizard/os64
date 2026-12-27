@@ -925,11 +925,13 @@ struct os64_dom {
     /* A worker's binding (worker.c): its name, `worker_name_length` bytes
      * of the binding's memory (NULL for ""); its WorkerLocation;
      * WorkerGlobalScope.prototype (NULL until the modern rows make it);
-     * and whether its script called close(). */
+     * whether its script called close(); and whether it is a secure
+     * context, its owner's answer, fixed at creation (d_secure_context). */
     char *worker_name;
     size_t worker_name_length;
     DValue *worker_location, *worker_scope;
     bool worker_closing;
+    bool worker_secure;
     /* The workers' provider (dom/workers.h), copied; in a worker, its own
      * link to its owner. The Worker objects whose workers live, each held
      * until its end is taken (worker.c). */
@@ -3049,9 +3051,9 @@ int d_implementation_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
  * `external` (the same file), and `crypto` (crypto.c). */
 int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* top, parent and length, every page's (browsing.c), asked of the window's
- * browsing context as P1-W's members are; and whether that context is a
- * secure context, the answer isSecureContext and every [SecureContext]
- * member read. */
+ * browsing context as P1-W's members are; and whether a binding, a
+ * window's or a worker's, is a secure context, the answer isSecureContext
+ * and every [SecureContext] member read. */
 int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 bool d_secure_context(const os64_dom_t *context);
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -3473,7 +3475,7 @@ bool d_blob_names(const os64_dom_blob_t *blob, const char *url);
  * symbol-keyed properties keep theirs. */
 int d_idl_members(JSContext *ctx, JSValueConst prototype);
 /* crypto.subtle, SubtleCrypto and CryptoKey on `crypto_prototype`
- * (subtle.c); crypto.c calls it on a secure page only. */
+ * (subtle.c); crypto.c calls it in a secure context only. */
 int d_subtle_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSValueConst crypto_prototype);
 /* DOCUMENTS OF THEIR OWN (implementation.c). document.implementation and
  * DOMImplementation's prototype, which every page has (classic), and the

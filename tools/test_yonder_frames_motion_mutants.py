@@ -203,8 +203,8 @@ mutants = [
      '', CASES),
     # A frame's pause is said on the root's record.
     ('frames-pause-not-said', YONDER,
-     '    frames_pause_said();\n    if (motion_finish_due',
-     '    (void)frames_pause_said;\n    if (motion_finish_due', CASES),
+     '    frames_pause_said();\n    if (motion_finish_owed',
+     '    (void)frames_pause_said;\n    if (motion_finish_owed', CASES),
     # A frame's layout for its animations is the walk's, and their frame.
     ('motion-layout-not-owed', YONDER,
      'c->frame_owed || c->motion_owed || c->frame_laid_at',
@@ -285,9 +285,9 @@ mutants = [
     # The costs are compared before a tree is walked, and the frames are
     # asked once each.
     ('pause-walks-before-the-compare', YONDER,
-     '    if (!lay_may && !tick_may)\n        return false;\n    bool lay_owed',
-     '    bool walked = flow_motion_pending_in(p->tree, false);\n    if (!walked && !lay_may && !tick_may)\n'
-     '        return false;\n    bool lay_owed', CASES),
+     '    if (!lay_may && !tick_may && !ended)\n        return MOTION_SAYS_NOTHING;\n    bool lay_owed',
+     '    bool walked = flow_motion_pending_in(p->tree, false);\n    if (!walked && !lay_may && !tick_may && !ended)\n'
+     '        return MOTION_SAYS_NOTHING;\n    bool lay_owed', CASES),
     ('loop-asks-each-frame-twice', YONDER,
      '        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &stepped);\n        if (asked < due)',
      '        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &stepped);\n'

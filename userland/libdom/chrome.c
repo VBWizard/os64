@@ -8,8 +8,9 @@
  * and how a native function prints. They are there while the binding's
  * agent (dom->agent) is Chrome's (way_chrome_major) and the Modern Web's
  * window objects row has made Navigator an interface (a dedicated
- * worker's, its scope row WorkerNavigator), and absent otherwise; the ones Chrome gives a secure context alone are there on a
- * secure page alone. The host sets its agent after the binding is made
+ * worker's, its scope row WorkerNavigator), and absent otherwise; the ones
+ * Chrome gives a secure context alone are there in one alone
+ * (d_secure_context). The host sets its agent after the binding is made
  * and again whenever it changes (d_agent_changed), and each time they are
  * put in place, taken away, or taken away and put back for another major,
  * so chrome_major always names the major whose members are installed. A
@@ -18,7 +19,8 @@
 enum { CH_DEVICE_MEMORY, CH_DO_NOT_TRACK, CH_USER_AGENT_DATA, CH_NAVIGATOR };
 static const char *const kNavigator[CH_NAVIGATOR] = {"deviceMemory", "doNotTrack", "userAgentData"};
 /* The ones Chrome gives a secure context alone ([SecureContext] in Device
- * Memory and in User-Agent Client Hints): a page that is none has neither. */
+ * Memory and in User-Agent Client Hints): a page or a worker that is none
+ * has neither. */
 static const bool kNavigatorSecure[CH_NAVIGATOR] = {true, false, true};
 
 /* Device Memory's approximation as Chrome makes it: the machine's memory in

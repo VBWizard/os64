@@ -697,6 +697,55 @@ client hints and header order need nothing here. A worker's member
 census (CL.29) is its own tally, handed to the page's record with the
 `ended` note and never written across threads.
 
+### Secure contexts
+
+A worker's global is a secure context when its owner is one, and its own
+address is not asked: HTML judges a WorkerGlobalScope by its owners, and a
+blob: or data: script's address cannot say who made it. The owner's answer
+(`os64_dom_secure_context`, `d_secure_context`'s for its binding) is taken
+once, inside `new Worker`, carried in the worker's record, and given with
+the binding's settings (`os64_dom_worker_settings_t`'s `secure`), before
+anything is installed; `d_secure_context` answers it for the worker from
+then on. So `isSecureContext` and every `[SecureContext]` member agree:
+`crypto.subtle`, `crypto.randomUUID`, `SubtleCrypto` and `CryptoKey`, and
+under the Chrome agent `navigator.deviceMemory` and
+`navigator.userAgentData`. A worker started by a blob: or data: address
+has the members the same owner's worker at its server's address has, name
+for name.
+
+Read in Chrome 159 and Firefox (the frames-f3 kit's `*_f37wc_*.txt`, and
+`*_f37sf_*.txt` for the frames, each asked from the page's own server), and
+answered here for such a page. (A `file:` page is a secure context too, but
+its origin is opaque, so the one worker it can make is a data: one.)
+
+| Owner | Worker's address | Chrome 159 | Firefox | yonder |
+|---|---|---|---|---|
+| a secure page, or its about:blank or srcdoc frame | its server's, blob: or data: | true | true | true |
+| an insecure page, or its about:blank or srcdoc frame | its server's, blob: or data: | false | false | false |
+| a secure page's sandboxed srcdoc frame | data: | true | true | true |
+| a secure page's sandboxed srcdoc frame | blob: | false | true | none is made: the constructor throws (DEBTS.md, a page whose origin is opaque) |
+| an insecure page's sandboxed srcdoc frame | data: | false | false | false |
+| an insecure page's sandboxed srcdoc frame | blob: | false | false | none is made, as above |
+
+**What a `crypto.subtle` operation meets at a worker's end.** The work is
+done on the call, on the worker's thread, and its promise is settled by a
+timer of the worker's binding, or on the call too when no timer can be had
+(`settle_later`), so an answer never leaves the thread that made it and
+none can reach a realm that is gone. The table is the timer's.
+
+| State | The realm's crypto objects | An operation under way | Its promise |
+|---|---|---|---|
+| running | the worker's own, in its engine's memory and under its limit | done on the call | settled in a task of the worker's |
+| `close()` called | alive until the task ends | finishes, being on the call | not settled: no task runs after this one. Firefox's answer; Chrome settles it (DEBTS.md) |
+| `terminate()`, or the owner departs | alive until the thread leaves the call | the call is not interrupted: it finishes, and the engine's cancel ends the script after it (a PBKDF2 count can make that long: DEBTS.md) | never settled, and nothing is posted |
+| ended | freed with the runtime on its own thread, a key's bytes cleared by its finalizer | none | none |
+
+The proof: `test_dom_host.sh --worker` (a binding made each way, at five
+addresses) and `YONDER_WORKERS_ONLY=1 tools/test_yonder_scripts_host.sh`
+(each row of the first table, the member sets on a secure and an insecure
+page, one operation of each algorithm against Chrome's bytes, the errors,
+and a worker terminated with an answer queued).
+
 **The packed clone** is BUILT (`userland/libdom/clone_pack.c`, by
 WINDOW_OPEN.md's WO.1, which needed it first; its § WO.1, as built is the
 record): `d_clone_pack(ctx, clone, &length) → bytes`, freed with

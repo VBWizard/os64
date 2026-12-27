@@ -786,6 +786,7 @@ static void dom_members_cases(void)
     members_small_cases();
     dom_members_sampled_cases();
     dom_members_reflect_cases();
+    dom_members_link_as_cases();
     dom_members_aria_scope_cases();
     dom_members_aria_prototype_cases();
     members_handler_place_cases();
