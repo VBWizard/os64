@@ -832,7 +832,7 @@ mutants = [
      '    return body != NULL && html_is(body, OS64_HTML_TAG_BODY) ? body : NULL;',
      '    return body;'),
     ('members-decodes-unadopted', 'members', 'node',
-     '    d_image_decodes_adopted(was, root);',
+     '    d_images_adopted(was, root);',
      '    (void)root;'),
     # The HTML family (test_dom_members_html.inc): parseHTMLUnsafe and its
     # document's writes make declarative roots, the setHTMLUnsafe members

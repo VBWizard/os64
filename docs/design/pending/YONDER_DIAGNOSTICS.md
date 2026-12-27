@@ -1641,3 +1641,28 @@ each was a page dying on something that browsers have had since the 2000s.
   condition, so it is one `FAILED layout` however often the file is
   written (`yonder_diag_failed_seen`). suckless.org's logo is an SVG; that
   is its "1 of 2".
+
+- **A frame's pictures.** The `pictures:` line counts the page's own. Each
+  frame that names a picture, one inside another included, has a line of
+  its own after `frames:`, with the same counts:
+
+  ```
+  frame 2 pictures: 2, 1 shown, 1 could not be read, 0 past the memory kept, 0 still coming, 0 not asked for, in frame 2 of https://b.test
+  FAILED picture-fetch: https://b.test/x.jpg: image fetch failed, in frame 2 of https://b.test (1)
+  ```
+
+  The number is the frame's place among all the frames the page has had,
+  in the order they were made, so it stays one frame's for the page's
+  life; a frame that is gone keeps the line it last had. The origin is its
+  document's, `null` for a sandboxed frame without `allow-same-origin`. A
+  picture of a frame's that fails or is refused is the same `FAILED` or
+  `MISSING` line a page's own is, ended `, in frame <n> of <origin>`, and
+  the badge counts it. A `FAILED` line's address is the picture's, cut as
+  the page's is; the frame's own address is not repeated. A page with more
+  than 24 such frames has lines for the first 24 and `frame pictures: <n>
+  more frames with pictures`. What a frame's pictures cost to decode and
+  keep, and a frame's sheets, are on no record (DEBTS.md). WHAT IT IS FOR:
+  a page whose frame shows no pictures. `still coming` says they were asked
+  for and did not arrive; `shown` with nothing to see says the bytes came
+  and the page's script or layout did not use them; no line at all says
+  the frame's document names none.

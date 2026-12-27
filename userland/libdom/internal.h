@@ -104,9 +104,11 @@ void d_image_changed(os64_dom_t *,const os64_html_change_t *);
 /* An img wrapper's source changed: its decode() promises are rejected
  * (canvas_image.c). */
 void d_image_decodes_changed(DValue *e);
-/* `root`'s tree, `from`'s, has moved to another document: the decode()
- * promises its imgs keep are rejected, as a change of source rejects them. */
-void d_image_decodes_adopted(os64_dom_t *from, const os64_html_node_t *root);
+/* `root`'s tree, `from`'s, has moved to another document, where HTML updates
+ * each img's image data again: each is owed its load or error there, and the
+ * decode() promises it keeps are rejected, as a change of source rejects
+ * them. */
+void d_images_adopted(os64_dom_t *from, const os64_html_node_t *root);
 JSValue d_image_dimension(os64_dom_t *, JSContext *, const os64_html_node_t *, bool height);
 int d_canvas_images_install(os64_dom_t *,JSContext *,JSValueConst);
 JSValue d_canvas_result(JSContext *,canvas_status_t);
@@ -1250,12 +1252,6 @@ struct os64_dom {
      * call. */
     DValue *reveals;
     uint32_t reveals_owed;
-    /* How many img wrappers made in this window keep decode() promises
-     * (canvas_image.c), whatever document their img is in now: a wrapper's
-     * decodes are counted on the binding that made it. A move of a tree
-     * to another document looks for them only while there are some, which
-     * misses a wrapper adopted from another window (DEBTS.md). */
-    uint32_t image_decoders;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
     /* getComputedStyle's provider, and the snapshot it writes into, made
