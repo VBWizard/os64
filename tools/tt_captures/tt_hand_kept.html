@@ -4,6 +4,14 @@ function t(n, f) { var line; try { line = n + ' = ' + String(f()); } catch (e) {
 var p = trustedTypes.createPolicy('kp', {createHTML: function (s) { return s; }, createScript: function (s) { return s; },
                                          createScriptURL: function (s) { return s; }});
 var html = p.createHTML('<i>kept</i>'), script = p.createScript('"kept"'), url = p.createScriptURL('data:text/plain,kept');
+// The values' own methods, before they are replaced, called on each kind.
+[['TrustedHTML', TrustedHTML], ['TrustedScript', TrustedScript], ['TrustedScriptURL', TrustedScriptURL]].forEach(function (c) {
+    ['toString', 'toJSON'].forEach(function (m) {
+        [['TrustedHTML', html], ['TrustedScript', script], ['TrustedScriptURL', url]].forEach(function (v) {
+            t(c[0] + '.prototype.' + m + ' called on a ' + v[0], function () { return c[1].prototype[m].call(v[1]); });
+        });
+    });
+});
 TrustedHTML.prototype.toString = function () { return '<i>replaced</i>'; };
 TrustedScript.prototype.toString = function () { return '"replaced"'; };
 TrustedScriptURL.prototype.toString = function () { return 'data:text/plain,replaced'; };

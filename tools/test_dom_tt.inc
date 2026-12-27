@@ -457,6 +457,58 @@ static void tt_page_case(const char *name, const char *capture, size_t capture_l
     free(page);
 }
 
+/* What the parse of a page is given by document.write, kept as text. */
+typedef struct {
+    char text[256];
+    size_t length;
+} TtWritten;
+
+static int64_t tt_write(void *opaque, const char *text, size_t length)
+{
+    TtWritten *w = opaque;
+    if (length >= sizeof(w->text) - w->length) return OS64_HTML_NO_MEMORY;
+    memcpy(w->text + w->length, text, length);
+    w->length += length;
+    w->text[w->length] = 0;
+    return OS64_HTML_OK;
+}
+
+/* tt_hand_written.html, whose script writes into its own parse: what it
+ * writes is the text of Chrome's body. */
+static void tt_written_case(const char *capture)
+{
+    size_t length = 0;
+    char *page = tt_read("tools/tt_captures/tt_hand_written.html", &length);
+    TtScript script;
+    TtWritten written = {{0}, 0};
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    options.write = tt_write;
+    options.host_opaque = &written;
+    DomFixture f = fixture_new(&options);
+    static const char label[] = "tt page written: document.write writes Chrome's text";
+    bool same = false;
+    if (page != NULL && tt_hand_script(page, &script) && fixture_ready(&f)) {
+        os64_js_outcome_t out;
+        os64_js_realm_t *realm = os64_js_primary_realm(f.runtime, OS64_JS_ABI_ID, &out);
+        same = tt_run(realm, os64_js_realm_context(realm, OS64_JS_ABI_ID, &out), script.text, script.length, label);
+        unsigned lines = 0;
+        const char *at = written.text;
+        for (const char *row = strstr(capture, "\nwritten|"); same && row != NULL; row = strstr(row, "\nwritten|")) {
+            row += strlen("\nwritten|");
+            size_t n = strcspn(row, "\n");
+            same = strncmp(at, row, n) == 0 && at[n] == '\n';
+            at += n + 1;
+            lines++;
+        }
+        same = same && lines == 2 && *at == 0;
+        if (!same) fprintf(stderr, "tt page: written: %s\n", written.text);
+    }
+    check(same, label);
+    fixture_free(&f);
+    free(page);
+}
+
 /* Allocations refused, one at a time, in the binding and in the engine,
  * during a step of the API (TRUSTED_TYPES.md § 3.5, "Refusals, make then
  * commit": nothing is kept half-made, and a refused createPolicy takes no
@@ -589,6 +641,7 @@ static void dom_tt_cases(void)
         tt_page_case("members", capture, capture_length);
         tt_frame_page_case("gone", capture, capture_length);
         tt_frame_page_case("unread", capture, capture_length);
+        tt_written_case(capture);
         chrome_agent = agent;
     }
     free(capture);

@@ -166,6 +166,10 @@ tt_hand_unread.html          A frame removed before anything of its Trusted
     Types was read: trustedTypes answers a factory, and typeof TrustedHTML
     is undefined.
 
+tt_hand_written.html         document.write and writeln in the parse, given
+    strings, TrustedHTMLs and a TrustedScript whose toStrings are replaced:
+    a TrustedHTML's kept text, and the others' toString.
+
 Each runs headless from file:// with --dump-dom. chrome_hand_pages.txt is
 the lines each left in its body, one a line, each led by the page's name
 (`strings|` for tt_hand_strings.html).
@@ -180,7 +184,7 @@ as frame A and starts tt_hand_w.js as its worker. Its rows, by section:
 
   realm       The window's trustedTypes getter called on frame A, before
               anything of A's is read, makes A's factory with A's
-              prototype. A value made by frame A's policy is accepted in
+              prototype, and its interfaces are functions of A. A value made by frame A's policy is accepted in
               the window: isScript is true, instanceof the window's TrustedScript is
               false, and the window's sinks take it.
   eval        eval evaluates in the eval function's own realm: A.eval(v)

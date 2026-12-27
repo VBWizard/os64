@@ -32,6 +32,7 @@
         var A = document.getElementById('a').contentWindow, B = window;
         // Before anything of A's is read: B's getter makes A's factory in A.
         ev('realm', 'B\'s getter called on A makes A\'s factory', function () { return Object.getPrototypeOf(Object.getOwnPropertyDescriptor(B, 'trustedTypes').get.call(A)) === A.TrustedTypePolicyFactory.prototype; });
+        ev('realm', 'the interfaces made so are functions of A', function () { return Object.getPrototypeOf(A.TrustedTypePolicyFactory) === A.Function.prototype; });
         var pa = A.trustedTypes.createPolicy('a', {createScript: function (s) { return s; }, createHTML: function (s) { return s; }});
         var pb = B.trustedTypes.createPolicy('b', {createScript: function (s) { return s; }, createHTML: function (s) { return s; }, createScriptURL: function (s) { return s; }});
         A.where = 'A'; B.where = 'B';

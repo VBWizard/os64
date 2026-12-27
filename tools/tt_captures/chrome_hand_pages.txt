@@ -764,6 +764,24 @@ members|new Text||string = "plain"
 members|new Comment||string = "plain"
 members|document.title||string = "plain"
 members|append, two of them|script|string = "2plainplain"
+kept|TrustedHTML.prototype.toString called on a TrustedHTML = <i>kept</i>
+kept|TrustedHTML.prototype.toString called on a TrustedScript throws TypeError: Illegal invocation
+kept|TrustedHTML.prototype.toString called on a TrustedScriptURL throws TypeError: Illegal invocation
+kept|TrustedHTML.prototype.toJSON called on a TrustedHTML = <i>kept</i>
+kept|TrustedHTML.prototype.toJSON called on a TrustedScript throws TypeError: Illegal invocation
+kept|TrustedHTML.prototype.toJSON called on a TrustedScriptURL throws TypeError: Illegal invocation
+kept|TrustedScript.prototype.toString called on a TrustedHTML throws TypeError: Illegal invocation
+kept|TrustedScript.prototype.toString called on a TrustedScript = "kept"
+kept|TrustedScript.prototype.toString called on a TrustedScriptURL throws TypeError: Illegal invocation
+kept|TrustedScript.prototype.toJSON called on a TrustedHTML throws TypeError: Illegal invocation
+kept|TrustedScript.prototype.toJSON called on a TrustedScript = "kept"
+kept|TrustedScript.prototype.toJSON called on a TrustedScriptURL throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toString called on a TrustedHTML throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toString called on a TrustedScript throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toString called on a TrustedScriptURL = data:text/plain,kept
+kept|TrustedScriptURL.prototype.toJSON called on a TrustedHTML throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toJSON called on a TrustedScript throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toJSON called on a TrustedScriptURL = data:text/plain,kept
 kept|ShadowRoot innerHTML TrustedScript = "replaced"
 kept|insertAdjacentHTML TrustedScript = "replaced"
 kept|setHTMLUnsafe TrustedScript = "replaced"
@@ -815,3 +833,5 @@ unread|trustedTypes = [object TrustedTypePolicyFactory]
 unread|by this window's getter = [object TrustedTypePolicyFactory]
 unread|typeof TrustedHTML = undefined
 unread|typeof TrustedTypePolicyFactory = undefined
+written|write = kept kept replaced s
+written|writeln = kept kept replaced s

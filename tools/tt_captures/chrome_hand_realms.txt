@@ -1,4 +1,5 @@
 none|hand|realm|B's getter called on A makes A's factory||boolean true
+none|hand|realm|the interfaces made so are functions of A||boolean true
 none|hand|realm|value made in A, its prototype is A's TrustedScript.prototype||true
 none|hand|realm|B.trustedTypes.isScript(A value)||boolean true
 none|hand|realm|A.trustedTypes.isScript(B value)||boolean true
@@ -90,6 +91,7 @@ none|worker|descriptor|getter called on {}||throws TypeError: Illegal invocation
 none|worker|descriptor|getter called on WorkerGlobalScope.prototype||throws TypeError: Illegal invocation
 none|worker|tostring|importScripts(value), its text no URL, with toString replaced||throws SyntaxError
 req|hand|realm|B's getter called on A makes A's factory||boolean true
+req|hand|realm|the interfaces made so are functions of A||boolean true
 req|hand|realm|value made in A, its prototype is A's TrustedScript.prototype||true
 req|hand|realm|B.trustedTypes.isScript(A value)||boolean true
 req|hand|realm|A.trustedTypes.isScript(B value)||boolean true
