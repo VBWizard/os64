@@ -123,8 +123,9 @@ is left out of the count:
   sidecar headers with the document, where its policy reader finds them.
 - A request that only a WPT handler could answer (a `.py` file, a
   `pipe=header(...)` query) is answered as a network error, as the harness
-  answers it for every directory. A test that needs one fails, and its
-  line in the expectation file names that reason.
+  answers it for every directory; TT-2's run, which loads frames, answers
+  `pipe=header(...)` itself. A test that needs a `.py` fails, and the
+  expectation file names that reason.
 - Day one's report gives two numbers for the passes: those on pages whose
   sidecar or `<meta>` sends a policy, and the rest. A pass on a page with
   a policy, while nothing is enforced, is a pass TT-2 must keep for the
