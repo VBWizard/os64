@@ -3929,7 +3929,8 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     // What the rule ended is kept with the page shown, which a staged
     // layout is a copy of, and asked before the tree is shown, each half
     // for itself: with both stopped, a width is the layouts' alone to end
-    // (§ 10, Whose ending it is). A half found within the rule forgets,
+    // (§ 10, Whose ending it is), and the ticks end none in a layout not
+    // told they are stopped. A half found within the rule forgets,
     // with animations off too. A zoom ends transitions on any page, as
     // animations off do, so neither's layout says anything of the rule.
     if (!p->measuring) {
@@ -3938,7 +3939,7 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
         if (s_animations && !zoomed) {
             if ((stopped & STOPPED_LAYOUTS) != 0 && flow_transitions_ended(fresh, false))
                 motion->ended_by |= STOPPED_LAYOUTS;
-            if ((stopped & STOPPED_TICKS) != 0 && flow_transitions_ended(fresh, true))
+            if (flow_transitions_ended(fresh, true))
                 motion->ended_by |= STOPPED_TICKS;
         }
     }
