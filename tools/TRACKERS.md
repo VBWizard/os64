@@ -4,6 +4,9 @@
 HTTP/2 and iframes. Each arc keeps its own data; another arc needs a CSV,
 not another renderer or launcher.
 
+Before a push that changes code a mutant breaks, run
+`tools/mutant_anchors.py <base>` beside the tracker's check.
+
 ```sh
 tools/tracker.sh iframe
 tools/tracker.sh http2 /path/to/worktree
