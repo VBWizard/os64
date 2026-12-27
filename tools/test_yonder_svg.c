@@ -153,6 +153,8 @@ static void svg_dimension_cases(void)
         {"height='99bogus' viewBox='0 0 100 200'", 75, 150},
         {"width='-5' height='-9'", 300, 150},
         {"width='320px' viewBox='0 0 400 100'", 320, 80},
+        {"width='320px' viewBox='0 0 400. 100'", 320, 150},
+        {"width='320px' viewBox='0 0 400 1e39'", 320, 150},
         {"width='100%' height='40' viewBox='0 0 400 100'", 160, 40},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -611,6 +613,7 @@ static void stroke_cases(const char *dir)
 #include "test_yonder_svg_text.inc"
 #include "test_yonder_svg_geometry.inc"
 #include "test_yonder_svg_dash_draw.inc"
+#include "test_yonder_svg_view_draw.inc"
 
 int main(int argc, char **argv)
 {
@@ -624,6 +627,7 @@ int main(int argc, char **argv)
     text_cases(argv[1]);
     geometry_cases();
     dash_draw_cases();
+    view_draw_cases();
     partial_element_cases();
     partial_element_contracts();
     svg_cache_adapter_contracts();

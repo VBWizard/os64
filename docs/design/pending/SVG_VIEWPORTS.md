@@ -44,8 +44,19 @@ their respective placement transforms. Width/height on a use of a plain
 shape or group still do not resize it.
 
 The shared viewBox mapper handles nonzero origins, the nine alignments,
-meet/slice and none. A zero viewBox dimension suppresses drawing. Instance
-records retain each container's descendant percentage basis: viewBox width
+meet/slice and none. A zero viewBox dimension suppresses drawing.
+
+An unreadable `viewBox` (a word, too few numbers or too many, a negative side)
+is no viewBox, and an unreadable `preserveAspectRatio` is the default,
+`xMidYMid meet`: in the drawing, in an image's own size and in a script's
+measures. `tools/svg_captures/svg_view_draw.html` has the spellings and what
+Chrome 159 draws for each, on a root, a nested svg, a symbol and an image, and
+`tools/test_yonder_svg_view_draw.inc` draws them here. Browsers agree on nearly
+all of them. Where they do not we follow Chrome, which reads
+`xMinYMinslice` as `xMinYMin slice` and takes spaces around the words, where
+Firefox takes the default.
+
+Instance records retain each container's descendant percentage basis: viewBox width
 and height when present, viewport user dimensions otherwise. Shapes, use
 placement, stroke widths and dash lengths resolve against that basis; sibling
 instances do not inherit another instance's viewport dimensions. Root box

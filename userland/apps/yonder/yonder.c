@@ -36179,7 +36179,7 @@ static void pane_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
             yonder_diag_failed_seen(
                 frames_diag(p), "svg",
                 status == SVG_UNSUPPORTED ? "inline SVG uses an unsupported feature"
-                : status == SVG_MALFORMED ? "inline SVG has malformed viewport or transform data"
+                : status == SVG_MALFORMED ? "inline SVG has malformed transform or gradient data"
                                           : "inline SVG rendering failed or exceeded its limits");
         }
         return;
