@@ -869,6 +869,15 @@ throw is thrown.
 | a name § 5.2 refuses | made | made, one event | TypeError, one event |
 | two policies | | each raises its own | each raises its own, whatever its disposition |
 
+**The Modern Web switch** (`modern` in yonder.conf, `os64_dom_options_t.modern`)
+turns the feature on and off whole. A page with no `trustedTypes` could make
+no value a sink would take, so it is never held to one:
+
+| Modern Web | `trustedTypes` and its interfaces | a page sent `require-trusted-types-for 'script'` or `trusted-types` |
+|---|---|---|
+| on | there | enforced, as above |
+| off | absent | every sink takes a string, and no violation is reported, as in a browser without Trusted Types (`d_trusted_asks`) |
+
 ### 5.6 Who decides, and where each sink asks
 
 | sink | the deciding document |

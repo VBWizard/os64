@@ -132,8 +132,55 @@ static void tt_handler_case(void)
     fixture_free(&f);
 }
 
+/* Modern Web off (os64_dom_options_t.modern): the interfaces are absent and
+ * so is every check, whatever the response's header and a <meta> ask for,
+ * since a page with no trustedTypes could make no value to satisfy one.
+ * A step a sink family; `ran` is what its string did. */
+static void tt_modern_off_case(void)
+{
+    static const char source[] = GPU_ASSERT
+        "var ran=[],heard=0,d=document.createElement('div');"
+        "document.addEventListener('securitypolicyviolation',function(){heard++;});"
+        "var m=document.createElement('meta');m.setAttribute('http-equiv','Content-Security-Policy');"
+        "m.setAttribute('content',\"require-trusted-types-for 'script'\");document.head.appendChild(m);"
+        "['trustedTypes','TrustedHTML','TrustedScript','TrustedScriptURL','TrustedTypePolicy','TrustedTypePolicyFactory']"
+        ".forEach(function(n){assert(!(n in window),n+' is there');});"
+        "d.innerHTML='<b>x</b>';assert(d.innerHTML==='<b>x</b>','innerHTML');"
+        "d.insertAdjacentHTML('beforeend','<i>y</i>');assert(d.lastChild.nodeName==='I','insertAdjacentHTML');"
+        "d.lastChild.outerHTML='<u>z</u>';assert(d.lastChild.nodeName==='U','outerHTML');"
+        "var s=document.createElement('script');s.textContent=\"ran.push('script')\";document.body.appendChild(s);"
+        "s=document.createElement('script');s.setAttribute('src','a.js');assert(s.getAttribute('src')==='a.js','src');"
+        "var i=document.createElement('iframe');i.setAttribute('srcdoc','<p>');assert(i.getAttribute('srcdoc')==='<p>','srcdoc');"
+        "d.setAttribute('onclick',\"ran.push('handler')\");d.click();"
+        "eval(\"ran.push('eval')\");Function(\"ran.push('Function')\")();"
+        "setTimeout(\"ran.push('timer')\",0);"
+        "assert(ran.join()==='script,handler,eval,Function','ran '+ran);";
+    static const char address[] = "1";
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = false;
+    options.policies = tt_policies(TT_REQUIRE "; trusted-types 'none'");
+    options.script_connected = tt_script_runs;
+    DomFixture f = fixture_new(&options);
+    way_csp_release(options.policies);
+    if (fixture_ready(&f)) {
+        dom_script(&f, source, "tt Modern Web off: no interface, and every sink takes a string");
+        os64_js_outcome_t out;
+        os64_dom_timer_fire(f.binding, UINT64_MAX, &out);
+        char *text = NULL;
+        size_t length = 0;
+        check(os64_dom_source_judged(f.binding, NULL, address, sizeof(address) - 1, &text, &length, &out) && text == NULL,
+              "tt Modern Web off: a javascript: address is not judged");
+        os64_free(text);
+        while (os64_dom_message_fire(f.binding, &out)) { }
+        dom_script(&f, GPU_ASSERT "assert(ran.pop()==='timer','a string timer');assert(heard===0,'heard '+heard);",
+                   "tt Modern Web off: a string timer runs, and no violation is reported");
+    }
+    fixture_free(&f);
+}
+
 static void tt_enforce_cases(void)
 {
+    tt_modern_off_case();
     tt_nested_case("one deep", 1, "t", 2, 0);
     tt_nested_case("two deep", 2, "t", 3, 0);
     tt_nested_case("one deep, refused outside", 1, "null", 1, 1);

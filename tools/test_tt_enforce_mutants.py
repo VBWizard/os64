@@ -183,6 +183,9 @@ mutants = [
     ('script-changed-while-read-unasked', SCRIPTS_C, '    it->asks = asks;\n', '    it->asks = false;\n', (SCRIPTS,)),
     ('script-refused-stays-started', CHECK_C, '    if (judged == 0 && script != NULL)\n', '    if (judged == 0 && script != NULL && false)\n',
      (SCRIPTS,)),
+    # The Modern Web switch.
+    ('asks-with-modern-off', 'userland/libdom/internal.h', 'return judge->trusted_asks && judge->eval_error_ctor != NULL;',
+     'return judge->trusted_asks;', (TT,)),
     # An address's code.
     ('address-not-judged', CHECK_C, 'if (dom == NULL || dom->closed || !d_trusted_asks(dom)) return true;\n    if (os64_js_realm_task_begin',
      'if (dom == NULL || !dom->closed) return true;\n    if (os64_js_realm_task_begin', (JSURL,)),
