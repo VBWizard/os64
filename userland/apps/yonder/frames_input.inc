@@ -655,13 +655,8 @@ static void frame_click_default(Page *c, const os64_html_node_t *node, bool boun
         if (link >= 0) {
             if (bound)
                 return;
-            char base[OS64_FETCH_URL_MAX];
-            size_t cap;
-            os64_page_link_ask_t *ask =
-                page_base_address(c, base, sizeof(base))
-                    ? os64_page_link_ask(doc, base, page_address(c, &cap), os64_page_link(model, link)->node)
-                    : NULL;
-            frame_link_followed(c, ask, NULL, true);
+            os64_page_link_ask_t *ask = page_link_read(c, os64_page_link(model, link)->node);
+            frame_link_followed(c, link_aimed(c, ask), ask, NULL, true);
             os64_page_link_ask_free(ask);
             return;
         }

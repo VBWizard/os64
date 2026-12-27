@@ -1029,62 +1029,21 @@ static void features_parse(const char *text, size_t length, os64_dom_window_feat
     if (out->noreferrer) out->noopener = true;
 }
 
-static bool context_named(const DBrowsingContext *context, const char *name, size_t length)
+/* The context `name` names to the asking window, which is the host's to say
+ * (windows.h's `named`); NULL in `found` for none, which one that cannot be
+ * navigated is too. The host may admit the frame it finds, so it is asked
+ * under no loan. False when the task failed meanwhile (the runtime's
+ * budget, as d_frame_ask asks after its hook), so open() throws. */
+static bool context_by_name(os64_dom_t *asker, const char *name, size_t length, DBrowsingContext **found)
 {
-    return !context->discarded && !context->frame_removed && context->active &&
-        d_delivery_active(context->active) && context->name_length == length &&
-        os64_memcmp(context->name, name, length) == 0;
-}
-
-/* HTML's "familiar with", the asking window's question about `found`: its
- * own top, or `found` or one of its ancestors whose document is of the
- * asking document's origin. */
-static bool context_familiar(const os64_dom_t *asker, const DBrowsingContext *found)
-{
-    if (found == d_browsing_context_top(asker->browsing_context)) return true;
-    way_origin_t origin;
-    reader_origin(asker, &origin);
-    for (const DBrowsingContext *at = found; at; at = at->parent) {
-        if (!at->active) continue;
-        way_origin_t theirs;
-        reader_origin(at->active, &theirs);
-        if (way_origin_same(&theirs, &origin)) return true;
-    }
-    return false;
-}
-
-/* A context of the cluster named `name` the asking window is familiar
- * with: its own first; then, while the cluster has a hook, its document's
- * frames in tree order (window_frame_named), an iframe no context holds yet
- * offered to the hook as a reader's name lookup offers it, each one the
- * asker's child and so familiar; then the cluster's other contexts in
- * registry order (not HTML's tree order: DEBTS.md). 1 found, in `found`;
- * 0 none; -1 with an exception pending. */
-static int context_by_name(os64_dom_t *asker, JSContext *ctx, const char *name, size_t length,
-    DBrowsingContext **found)
-{
-    DBrowsingContext *current = asker->browsing_context;
     *found = NULL;
-    if (!current || !length) return 0;
-    if (context_named(current, name, length)) {
-        *found = current;
-        return 1;
-    }
-    if (d_frames_counted(current)) {
-        DBrowsingContext *child;
-        int made = window_frame_named(ctx, current, name, length, true, &child);
-        if (made < 0) return -1;
-        if (made > 0 && child && context_named(child, name, length)) {
-            *found = child;
-            return 1;
-        }
-    }
-    for (DBrowsingContext *at = current->cluster->contexts; at; at = at->registry_next)
-        if (at != current && context_named(at, name, length) && context_familiar(asker, at)) {
-            *found = at;
-            return 1;
-        }
-    return 0;
+    if (!asker->windows.named || !asker->browsing_context || asker->browsing_context->cluster->provider_borrows)
+        return true;
+    DBrowsingContext *at = asker->windows.named(asker->windows.opaque, asker, name, length);
+    os64_js_outcome_t out;
+    if (os64_js_check_budget(asker->runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK) return false;
+    if (at && !at->discarded && !at->frame_removed && at->active && d_delivery_active(at->active)) *found = at;
+    return true;
 }
 
 /* An existing context navigated as `<its window>.location.href = address`
@@ -1119,10 +1078,10 @@ static bool window_fully_active(os64_dom_t *dom)
 
 /* HTML's window open steps for `dom`'s window: a window or entry not fully
  * active answered null; the address resolved against the entry document,
- * which is also the initiator the host snapshots; the target chosen among
- * `dom`'s window's own contexts (the keywords, then a frame by name);
- * anything else asked of the host, and the handle for its link filed where
- * `dom` files them (handle_list). */
+ * which is also the initiator the host snapshots; the target one of
+ * `dom`'s window's own contexts, by keyword or by the name the host finds
+ * (context_by_name); anything else a window asked of the host, and the
+ * handle for its link filed where `dom` files them (handle_list). */
 JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
 {
     DString url = {0}, target = {0}, features = {0};
@@ -1163,7 +1122,7 @@ JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     else if (span_is(name, name_length, "_blank")) keyword = false, name_length = 0;
     else {
         keyword = false;
-        if (context_by_name(dom, ctx, name, name_length, &chosen) < 0) goto done;
+        if (!context_by_name(dom, name, name_length, &chosen)) goto done;
     }
     if (keyword || chosen) {
         /* An existing window: navigated when an address was given, and

@@ -393,6 +393,13 @@ bool os64_dom_births(os64_dom_t *, os64_js_outcome_t *outcome);
  * thread, any engine state, allocation-free. */
 uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *element);
 
+/* Whether the iframe `element` has no window yet because the insertion under
+ * way has not come to its turn (html.h's birth load): the hook is not asked
+ * for it, and a host that walks the iframes while a script runs passes it
+ * over for the same reason. False for a NULL holder and one in no cluster.
+ * Owner thread, any engine state. */
+bool os64_dom_frame_unturned(const os64_dom_t *holder, const os64_html_node_t *element);
+
 /* A FRAME'S BLOB ADDRESS (BLOB_URLS.md § 1.3, IFRAME.md § data: and blob:
  * frames). HTML takes the entry a blob: src names where the iframe is
  * connected with it or given it while connected, inside the script's call,
