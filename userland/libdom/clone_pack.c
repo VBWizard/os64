@@ -1,4 +1,5 @@
 #include "clone.h"
+#include "subtle_core.h"
 
 /* THE PACKED CLONE (WINDOW_OPEN.md § 7, WORKERS.md § The packed clone): a
  * record d_clone_write made, as bytes that hold no engine pointer, and those
@@ -53,18 +54,26 @@
  *   [ctext name, 8-byte lastModified], v32 length, bytes), 0x1C
  *   DOMException (ctext name, ctext message), 0x1D ImageData (v32 width,
  *   v32 height; one child: a Uint8ClampedArray of 4 x width x height
- *   elements over a fixed buffer).
+ *   elements over a fixed buffer), 0x1E CryptoKey (algorithm, by its place
+ *   in kCryptoAlgorithms; flags: the type in the low two bits, 1 secret 2
+ *   public 3 private, 4 extractable; v32 usages, a bit each in KeyUsage's
+ *   order; HMAC's hash or an elliptic curve key's curve, by its place in
+ *   its table; a secret key's v32 length in bits; the material, whose
+ *   length what came before gives).
  *
  * WHAT A RECEIVER PAYS IS BOUNDED BY THE PACK: at most D_CLONE_PACK_ITEMS
  * items (the record costs it ~150 bytes an item where the wire costs 1 to
- * 4), D_CLONE_PACK_BIG_DIGITS digits of long BigInts (decimal conversion
- * is quadratic), and the views that reach past a resizable buffer's bytes
- * at most D_CLONE_PACK_MAX bytes of ends between them (clone.c's view_make
- * grows the buffer to each one's end and back). Pack refuses the first two
- * at the sender, as a DataCloneError, so a legitimate value never meets
- * them as a refusal at the other end. It cannot see the third: a value
- * whose views a getter left past their buffer's bytes, ending past the
- * bound together, is refused at the other end (DEBTS.md).
+ * 4), a CryptoKey counted as D_CLONE_PACK_KEY_ITEMS of them (it costs up to
+ * a kilobyte, its record, its algorithm object and its usages, for as few
+ * as 5 bytes of wire), D_CLONE_PACK_BIG_DIGITS digits of long BigInts
+ * (decimal conversion is quadratic), and the views that reach past a
+ * resizable buffer's bytes at most D_CLONE_PACK_MAX bytes of ends between
+ * them (clone.c's view_make grows the buffer to each one's end and back).
+ * Pack refuses all but the last at the sender, as a DataCloneError, so a
+ * legitimate value never meets them as a refusal at the other end. It
+ * cannot see the last: a value whose views a getter left past their
+ * buffer's bytes, ending past the bound together, is refused at the other
+ * end (DEBTS.md).
  *
  * MEMORY. A pack is one buffer of libos64's heap, charged to no engine
  * (any thread may free it, with d_clone_pack_free), its first size taken
@@ -83,7 +92,7 @@
 enum {
     W_UNDEFINED, W_NULL, W_FALSE, W_TRUE, W_INT32, W_FLOAT64, W_BIGINT64, W_BIGINT_TEXT, W_STRING,
     W_REFERENCE = 0x10, W_OBJECT, W_ARRAY, W_WRAPPER, W_DATE, W_REGEXP, W_BUFFER, W_VIEW, W_MAP, W_SET, W_ERROR,
-    W_BLOB, W_EXCEPTION, W_IMAGE_DATA,
+    W_BLOB, W_EXCEPTION, W_IMAGE_DATA, W_CRYPTO_KEY,
 };
 enum { KEY_INDEX, KEY_TEXT };
 #define BUFFER_RESIZABLE 1
@@ -92,6 +101,23 @@ enum { KEY_INDEX, KEY_TEXT };
 #define ERROR_STACK 2
 #define ERROR_CAUSE 4
 #define BLOB_FILE 1
+#define CRYPTO_TYPE 3
+#define CRYPTO_EXTRACTABLE 4
+
+/* A CryptoKey's algorithm, hash and curve on the wire: each its place here,
+ * so that the form does not move when subtle_core.h's enumerations do. */
+static const uint8_t kCryptoAlgorithms[] = {
+    SUBTLE_ALG_AES_CTR, SUBTLE_ALG_AES_CBC, SUBTLE_ALG_AES_GCM, SUBTLE_ALG_AES_KW, SUBTLE_ALG_HMAC,
+    SUBTLE_ALG_HKDF, SUBTLE_ALG_PBKDF2, SUBTLE_ALG_ECDSA, SUBTLE_ALG_ECDH,
+};
+static const uint8_t kCryptoHashes[] = {SUBTLE_ALG_SHA_1, SUBTLE_ALG_SHA_256, SUBTLE_ALG_SHA_384, SUBTLE_ALG_SHA_512};
+static const uint8_t kCryptoCurves[] = {SUBTLE_CURVE_P256, SUBTLE_CURVE_P384, SUBTLE_CURVE_P521};
+
+/* An algorithm whose keys are on a curve. */
+static bool crypto_on_curve(uint8_t alg)
+{
+    return alg == SUBTLE_ALG_ECDSA || alg == SUBTLE_ALG_ECDH;
+}
 
 /* Canonical decimal text `text` (an optional '-' and digits) as an int64,
  * when one holds it. */
@@ -114,6 +140,7 @@ typedef struct {
     uint8_t *bytes;
     size_t length, cap;
     uint64_t digits;           /* the long BigInts' digits so far */
+    uint64_t weight;           /* the items, the keys so far at their weight */
 } DPacker;
 
 static int pack_refuse(DPacker *p, const char *message)
@@ -277,6 +304,32 @@ static int pack_key(DPacker *p, JSAtom key)
     return result;
 }
 
+/* The byte that names `value`: its place in `table`. A value the table does
+ * not hold is refused, for an algorithm that gains keys before it gains a
+ * place here. */
+static int pack_place(DPacker *p, const uint8_t *table, size_t count, uint8_t value)
+{
+    for (size_t i = 0; i < count; i++)
+        if (table[i] == value) return pack_byte(p, (uint8_t)i);
+    return pack_refuse(p, "That CryptoKey cannot be sent");
+}
+
+static int pack_crypto_key(DPacker *p, const DData *data)
+{
+    const DKeyShape *key = &data->crypto;
+    p->weight += D_CLONE_PACK_KEY_ITEMS - 1;
+    if (p->weight > D_CLONE_PACK_ITEMS) return pack_refuse(p, "The message holds too many keys to send");
+    if (pack_byte(p, W_CRYPTO_KEY) < 0 || pack_place(p, kCryptoAlgorithms, sizeof(kCryptoAlgorithms), key->alg) < 0 ||
+        pack_byte(p, (uint8_t)(key->type | (key->extractable ? CRYPTO_EXTRACTABLE : 0))) < 0 ||
+        pack_v32(p, key->usages) < 0)
+        return -1;
+    if (key->alg == SUBTLE_ALG_HMAC && pack_place(p, kCryptoHashes, sizeof(kCryptoHashes), key->hash) < 0) return -1;
+    if (crypto_on_curve(key->alg) ? pack_place(p, kCryptoCurves, sizeof(kCryptoCurves), key->curve) < 0
+                                  : pack_v32(p, key->bits) < 0)
+        return -1;
+    return pack_bytes(p, data->bytes, data->length);
+}
+
 static int pack_item(DPacker *p, const DItem *item)
 {
     const DData *data = item->data;
@@ -312,13 +365,14 @@ static int pack_item(DPacker *p, const DItem *item)
         return pack_byte(p, W_EXCEPTION) < 0 || pack_ctext(p, data->name) < 0 ? -1 : pack_ctext(p, data->message);
     case K_IMAGE_DATA:
         return pack_byte(p, W_IMAGE_DATA) < 0 || pack_v32(p, item->count) < 0 ? -1 : pack_v32(p, item->size);
+    case K_CRYPTO_KEY: return pack_crypto_key(p, data);
     default: return pack_refuse(p, "That value cannot be cloned");
     }
 }
 
 uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes, size_t *length)
 {
-    DPacker p = {.ctx = ctx};
+    DPacker p = {.ctx = ctx, .weight = clone->count};
     *length = 0;
     /* A port with no lane is refused before anything is written: the
      * caller has shipped none yet, so the record's free releases it
@@ -332,11 +386,12 @@ uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes
         return NULL;
     }
     /* The first size from the record: a header, 16 bytes an item, and every
-     * buffer's and blob's bytes. What strings add is grown into. */
+     * buffer's, blob's and key's bytes. What strings add is grown into. */
     uint64_t first = 64 + 16 * (uint64_t)clone->count;
     for (size_t i = 0; i < clone->transfer_count; i++) first += clone->transfers[i].length;
     for (size_t i = 0; i < clone->count; i++)
-        if (clone->items[i].kind == K_BUFFER || clone->items[i].kind == K_BLOB) first += clone->items[i].data->length;
+        if (clone->items[i].kind == K_BUFFER || clone->items[i].kind == K_BLOB || clone->items[i].kind == K_CRYPTO_KEY)
+            first += clone->items[i].data->length;
     p.cap = first < D_CLONE_PACK_MAX ? (size_t)first : D_CLONE_PACK_MAX;
     p.bytes = os64_malloc(p.cap);
     if (p.bytes == NULL) {
@@ -387,6 +442,7 @@ typedef struct {
     DOpen *open;
     size_t open_count, open_cap;
     uint64_t digits;           /* the long BigInts' digits so far */
+    uint64_t weight;           /* the items, the keys so far at their weight */
     uint64_t grown;            /* the ends of the views past their buffers' bytes so far */
     const DLaneSource *source; /* the link the pack came by; NULL for none */
     size_t opened;             /* the port slots whose lanes this unpack opened */
@@ -773,6 +829,52 @@ static void complete(DUnpacker *u)
     }
 }
 
+/* A byte that is a place in `table`, as what is there. */
+static int take_place(DUnpacker *u, const uint8_t *table, size_t count, uint8_t *value)
+{
+    const uint8_t *field = u->at;
+    uint8_t place;
+    if (take_byte(u, &place) < 0) return -1;
+    if (place >= count) return refuse(u, D_UNPACK_TAG, field);
+    *value = table[place];
+    return 0;
+}
+
+/* A CryptoKey's form into `data`. Every method of crypto.subtle trusts the
+ * key it is handed, so a pack may hold only a key an import or a generation
+ * here makes (d_crypto_key_shape_ok), its material checked but for whether
+ * a point is on its curve (d_crypto_key_material_ok says why, and what
+ * checks it when it is used). */
+static int take_crypto_key(DUnpacker *u, DData *data)
+{
+    const uint8_t *field = u->at, *flags_at, *material;
+    DKeyShape key = {0};
+    uint8_t flags;
+    size_t length;
+    u->weight += D_CLONE_PACK_KEY_ITEMS - 1;
+    if (u->weight > D_CLONE_PACK_ITEMS) return refuse(u, D_UNPACK_BOUND, field);
+    if (take_place(u, kCryptoAlgorithms, sizeof(kCryptoAlgorithms), &key.alg) < 0) return -1;
+    flags_at = u->at;
+    if (take_byte(u, &flags) < 0) return -1;
+    if (flags & ~(CRYPTO_TYPE | CRYPTO_EXTRACTABLE)) return refuse(u, D_UNPACK_TAG, flags_at);
+    key.type = flags & CRYPTO_TYPE;
+    key.extractable = (flags & CRYPTO_EXTRACTABLE) != 0;
+    if (take_v32(u, &key.usages) < 0) return -1;
+    if (key.alg == SUBTLE_ALG_HMAC && take_place(u, kCryptoHashes, sizeof(kCryptoHashes), &key.hash) < 0) return -1;
+    if (crypto_on_curve(key.alg) ? take_place(u, kCryptoCurves, sizeof(kCryptoCurves), &key.curve) < 0
+                                 : take_v32(u, &key.bits) < 0)
+        return -1;
+    if (!d_crypto_key_shape_ok(&key, &length)) return refuse(u, D_UNPACK_CRYPTO_KEY, field);
+    if (take(u, length, &material) < 0) return -1;
+    if (!d_crypto_key_material_ok(&key, material)) return refuse(u, D_UNPACK_CRYPTO_KEY, field);
+    data->crypto = key;
+    data->bytes = js_malloc(u->ctx, length != 0 ? length : 1);
+    if (data->bytes == NULL) return -1;
+    if (length != 0) os64_memcpy(data->bytes, material, length);
+    data->length = length;
+    return 0;
+}
+
 /* One item's kind and payload, into `item`; `children` it waits for. */
 static int take_item(DUnpacker *u, DItem *item, uint64_t *children, uint64_t *end)
 {
@@ -892,6 +994,9 @@ static int take_item(DUnpacker *u, DItem *item, uint64_t *children, uint64_t *en
         item->size = b;
         *children = 1;
         return 0;
+    case W_CRYPTO_KEY:
+        item->kind = K_CRYPTO_KEY;
+        return data_make(u, item) == NULL ? -1 : take_crypto_key(u, item->data);
     default:
         return refuse(u, D_UNPACK_TAG, field);
     }
@@ -974,6 +1079,7 @@ DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, si
         refuse(&u, D_UNPACK_BOUND, at);
         return NULL;
     }
+    u.weight = count;
     /* The items array is made once from the count, which the bytes bound. */
     if (count == 0 || count > (size_t)(u.end - u.at)) {
         refuse(&u, D_UNPACK_SHAPE, at);
