@@ -28,6 +28,7 @@
 #include "html/html.h"
 #include "page/page.h"
 #include "way/cache.h"
+#include "way/csp.h"
 #include "way/jar.h"
 #include "way/frame_policy.h"
 #include "way/opener_policy.h"
@@ -285,6 +286,11 @@ typedef struct {
     // and of the last head a hop was asked about, kept aside as the coop
     // pair is.
     uint32_t sandbox, sandbox_hop;
+    // way_open's own, for way_head_t.csp: the policies of the same lines
+    // that Trusted Types reads (way/csp.h), kept as the sandbox pair is.
+    // Each is a hold way_open has let go of, or handed to the head, by the
+    // time it returns.
+    way_csp_list_t *csp, *csp_hop;
     // The cookies this load's hops left out for want of room (jar.h), for
     // the face's record of the page.
     way_cookies_short_t cookies_short;
@@ -417,6 +423,12 @@ typedef struct {
     // from a head that was just heard; caching documents would have to
     // keep these lines with the stored head.
     uint32_t sandbox;
+    // The policies of the same lines that Trusted Types reads (way/csp.h),
+    // NULL for none, from the head the page is made from as `sandbox` is.
+    // A HOLD, and the head's: whoever way_open gave the head to lets go of
+    // it (way_csp_release), or moves it to the document made from the head.
+    // A copy of the head is no second hold.
+    way_csp_list_t *csp;
 } way_head_t;
 
 // A fetch open with its head read and judged a page. The fetch is the

@@ -122,7 +122,7 @@ static void frame_line(way_frame_load_t *f, const char *canonical, const char *n
 }
 
 // Each head's Content-Disposition, for way_leg_t.offer, its opener policy
-// lines, its sandbox, and a frame's framing lines: a redirect's are heard
+// lines, its sandbox and policies, and a frame's framing lines: a redirect's are heard
 // too, and the hop that follows it empties them (hop_ask), so what is left
 // when the last head is in is the final head's.
 static void leg_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
@@ -130,6 +130,7 @@ static void leg_header(void *ctx, const char *name, size_t name_len, const char 
     way_leg_t *s = ctx;
     way_coop_hear(&s->coop, name, name_len, value, value_len);
     s->sandbox = way_csp_sandbox_hear(s->sandbox, name, name_len, value, value_len);
+    s->csp = way_csp_hear(s->csp, name, name_len, value, value_len);
     if (s->frame != NULL) {
         if (name_is(name, name_len, "content-security-policy"))
             frame_line(s->frame, "Content-Security-Policy", name, name_len, value, value_len);
@@ -422,6 +423,15 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
     return served;
 }
 
+// The heard head's policies set aside, as its sandbox is, over those of the
+// hop before.
+static void policies_aside(way_leg_t *s)
+{
+    way_csp_release(s->csp_hop);
+    s->csp_hop = s->csp;
+    s->csp = NULL;
+}
+
 // A DOWNGRADE IS A PERSON'S DECISION, which is the whole reason libfetch
 // takes a callback: a script may not follow https into http, and somebody at
 // a keyboard may. A frame's load asks nobody, so it declines one. A frame's
@@ -441,6 +451,7 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
     if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE) {
         s->coop_hop = s->coop;
         s->sandbox_hop = s->sandbox;
+        policies_aside(s);
         return OS64_FETCH_HOP_STOP;
     }
     s->offer.disposition[0] = '\0';     // the redirect's own, heard before this
@@ -450,6 +461,7 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
     os64_memset(&s->coop, 0, sizeof(s->coop));
     s->sandbox_hop = s->sandbox;
     s->sandbox = 0;
+    policies_aside(s);
     if (s->frame != NULL)
         s->frame->lines_len = s->frame->omitted_len = 0;
     // The first hop whose target is off the asked origin, or has no parsed
@@ -519,8 +531,8 @@ static void head_copy(way_head_t *out, const os64_fetch_head_t *head, way_body_t
     os64_strcopy(out->last_modified, sizeof(out->last_modified), head->keep.last_modified);
 }
 
-bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
-              way_opening_t *out, os64_fetch_status_t *why)
+static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *request,
+                      way_opening_t *out, os64_fetch_status_t *why)
 {
     os64_memset(out, 0, sizeof(*out));
     if (why)
@@ -705,6 +717,9 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     bool stopped = ended == OS64_FETCH_REDIRECT_STOPPED || ended == OS64_FETCH_TOO_MANY_HOPS;
     out->head.opener_policy = way_coop_of_heard(stopped ? &s->coop_hop : &s->coop, head->url_text);
     out->head.sandbox = stopped ? s->sandbox_hop : s->sandbox;
+    way_csp_list_t **csp = stopped ? &s->csp_hop : &s->csp;
+    out->head.csp = *csp;
+    *csp = NULL;
     const os64_fetch_detail_t *detail = os64_fetch_detail(f);
     out->head.tls_version = detail->tls_version;
     out->head.tls_fallback = detail->tls_fallback;
@@ -713,6 +728,17 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     out->head.h2_stream = head->http2 ? detail->h2_stream : 0;
     os64_strcopy(out->asked, sizeof(out->asked), url);
     return true;
+}
+
+bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
+              way_opening_t *out, os64_fetch_status_t *why)
+{
+    s->csp = s->csp_hop = NULL;
+    bool opened = open_page(s, url, request, out, why);
+    way_csp_release(s->csp);
+    way_csp_release(s->csp_hop);
+    s->csp = s->csp_hop = NULL;
+    return opened;
 }
 
 // ── Reading a body ──────────────────────────────────────────────────────
@@ -860,6 +886,9 @@ bool way_load(way_leg_t *s, const char *url, const os64_page_request_t *request,
     s->sounds = sounds;
     if (!opened)
         return false;
+    // This path's page runs no script, so nothing asks its policies.
+    way_csp_release(o.head.csp);
+    o.head.csp = NULL;
     bool short_of_memory = false;        // a truncation of OURS, not the wire's
     os64_html_options_t limits = os64_html_options_default();
 

@@ -1875,8 +1875,115 @@ static uint32_t opened_sandbox(way_leg_t *leg, const char *url, bool *opened)
     if (!*opened)
         return 0xffffffffu;
     uint32_t word = o.head.sandbox;
+    way_csp_release(o.head.csp);
     os64_fetch_close(o.fetch);
     return word;
+}
+
+// THE HEAD'S POLICIES (way_head_t.csp): the ones Trusted Types reads, from
+// the same head as the sandbox word, in the order of its lines. Written
+// here as one string: "e" or "r" for the disposition, the text, "|".
+static const char *opened_policies(way_leg_t *leg, const char *url)
+{
+    static char out[512];
+    way_opening_t o;
+    os64_fetch_status_t why;
+    snprintf(out, sizeof(out), "not opened");
+    if (!way_open(leg, url, NULL, &o, &why))
+        return out;
+    out[0] = '\0';
+    way_csp_policy_t p;
+    for (size_t i = 0; way_csp_at(o.head.csp, i, &p); i++) {
+        size_t at = strlen(out);
+        snprintf(out + at, sizeof(out) - at, "%c %.*s|", p.enforce ? 'e' : 'r', (int)p.text_len,
+                 p.text != NULL ? p.text : "");
+    }
+    way_csp_release(o.head.csp);
+    os64_fetch_close(o.fetch);
+    return out;
+}
+
+static void policy_heads(void)
+{
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    way_leg_t leg;
+#define TT "require-trusted-types-for 'script'"
+#define POLICIES(what, want)                                                                         \
+    do {                                                                                             \
+        const char *got = opened_policies(&leg, "http://tt.test/");                                  \
+        expect("policies: " what, strcmp(got, want) == 0, got);                                      \
+    } while (0)
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: img-src *\r\n"));
+    leg = way_leg(&session);
+    POLICIES("a head naming neither directive has none", "");
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: " TT "\r\n"
+                                 "Content-Security-Policy-Report-Only: trusted-types a\r\n"
+                                 "Content-Security-Policy: img-src *, trusted-types b\r\n"));
+    leg = way_leg(&session);
+    POLICIES("every line, both names, in order", "e " TT "|r trusted-types a|e trusted-types b|");
+
+    // A followed redirect's are not the page's; a redirect shown lends its own.
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nLocation: http://tt2.test/\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 0\r\n\r\n");
+    script("tt2.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    POLICIES("a redirect followed is not read", "");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nLocation: http://tt2.test/\r\n"
+                      "Content-Security-Policy: trusted-types a\r\nContent-Length: 0\r\n\r\n");
+    script("tt2.test", "HTTP/1.1 302 Found\r\nLocation: http://tt3.test/\r\n"
+                       "Content-Security-Policy: trusted-types b\r\nContent-Length: 0\r\n\r\n");
+    script("tt3.test", PAGE_REPLY("Content-Security-Policy: trusted-types c\r\n"));
+    leg = way_leg(&session);
+    POLICIES("the final head's alone after two hops", "e trusted-types c|");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    leg = way_leg(&session);
+    POLICIES("a redirect shown is read", "e " TT "|");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    POLICIES("a frame's redirect shown is read", "e " TT "|");
+
+    // Every way a load ends without a page lets its lists go (the sanitizer
+    // is the check), and the leg's next load starts with none.
+    fresh();
+    script("tt.test", "HTTP/1.1 204 No Content\r\nContent-Security-Policy: " TT "\r\n\r\n");
+    script("tt.test", "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    script("tt.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    POLICIES("no content is no page", "not opened");
+    POLICIES("a file to save is no page", "not opened");
+    POLICIES("the leg's next load starts with none", "");
+
+    // The whole-page load, whose page asks no policy.
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: " TT "\r\n"));
+    leg = way_leg(&session);
+    way_page_t page;
+    memset(&page, 0, sizeof(page));
+    os64_fetch_status_t why;
+    expect("policies: the whole-page load reads the page and keeps no list",
+           way_load(&leg, "http://tt.test/", NULL, &page, &why) && page.doc != NULL, leg.status);
+    way_page_clear(&page);
+
+    // A line too long to read closes the list: one more enforced policy.
+    static char long_line[12000], value[9000];
+    memset(value, 'x', sizeof(value) - 1);
+    value[sizeof(value) - 1] = '\0';
+    snprintf(long_line, sizeof(long_line), PAGE_REPLY("Content-Security-Policy: %s\r\n"), value);
+    fresh();
+    script("tt.test", long_line);
+    leg = way_leg(&session);
+    POLICIES("a line too long to read closes the list", "e |");
+#undef POLICIES
+#undef TT
 }
 
 static void sandbox_heads(void)
@@ -2137,6 +2244,7 @@ int main(void)
     frames_redirects_and_guards();
     no_content_heads();
     sandbox_heads();
+    policy_heads();
     fetch_pool_drain();
     way_cache_close(s_cache);
     way_jar_free(s_jar);
