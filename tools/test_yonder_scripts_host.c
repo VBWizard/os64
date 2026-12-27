@@ -1357,6 +1357,9 @@ static const char *probe_agent;     /* the window's agent for a page; NULL: yond
 static bool probe_diag;
 static bool probe_host_cut_reached;
 static bool probe_start_cut;
+/* The next page's address where probe_url sets none. */
+#define PROBE_ADDRESS "https://fixture.test/page"
+static const char *probe_address=PROBE_ADDRESS;
 static void probe_page(const char *html, bool scripts) {
     yonder_canvas_keeps_free(g.canvas_keeps);       /* made at a paint, as the window's close frees them */
     os64_memset(&g,0,sizeof(g));
@@ -1384,7 +1387,7 @@ static void probe_page(const char *html, bool scripts) {
     g.view.bounds=(os64_gui_rect_t){0,0,800,600};
     g.page.way.doc=parse_file((const uint8_t *)html,strlen(html),scripts);
     g.page.scripting=scripts;
-    os64_strcopy(g.page.way.url,sizeof(g.page.way.url),"https://fixture.test/page");
+    os64_strcopy(g.page.way.url,sizeof(g.page.way.url),probe_address);
     /* The host is made after the layout, whichever way the switch is set:
      * the runtime comes at the first need (a script's turn below), and with
      * the switch on the document and its state then join a cluster with the
@@ -1413,6 +1416,13 @@ static void probe_page(const char *html, bool scripts) {
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
                 yonder_scripts_connected(g.page.scripts,n);
     }
+}
+/* probe_page for a page that shows files' pictures, which a page of the
+ * network may not (image_file_refused): a file itself. */
+static void probe_file_page(const char *html, bool scripts) {
+    probe_address="file:///page.html";
+    probe_page(html,scripts);
+    probe_address=PROBE_ADDRESS;
 }
 static void probe_drop(void) {
     inputs_drop();
@@ -3469,7 +3479,7 @@ static void stylesheet_reuse(void) {
 }
 
 static void bounded_resources(void) {
-    probe_page("<img id=pic src=file:///old.gif><script>document.getElementById('pic').setAttribute('src','file:///new.gif');</script>",true);
+    probe_file_page("<img id=pic src=file:///old.gif><script>document.getElementById('pic').setAttribute('src','file:///new.gif');</script>",true);
     pictures_start(&g.page);
     check(g.page.npics==1,"initial image address catalogued");
     script_turn();
@@ -10263,7 +10273,7 @@ static void diag_picture_case(void) {
         os64_streq(yonder_diag_image_format((const uint8_t *)svg,strlen(svg)),"svg") &&
         os64_streq(yonder_diag_image_format((const uint8_t *)"MM",2),"unknown"),
         "diag: an undecoded picture is named by its first bytes, an SVG past its prolog");
-    probe_page("<img src=file:///logo.svg><img src=file:///broken.png><img src=http://x.test/gone.png>"
+    probe_file_page("<img src=file:///logo.svg><img src=file:///broken.png><img src=http://x.test/gone.png>"
         "<img src=http://x.test/far.png><img src=file:///absent.png>",true);
     pictures_start(&g.page);
     g.page.diag=diag_new_claimed("http://x.test/",1);
@@ -10379,7 +10389,7 @@ static void diag_cookies_case(void) {
 /* The pictures never handed to a worker, and the one past what a page's
  * pictures may cost, are named too: every picture not shown is. */
 static void diag_picture_unshown_case(void) {
-    probe_page("<img src=file:///kept.png><img src=file:///asked.png>",true);
+    probe_file_page("<img src=file:///kept.png><img src=file:///asked.png>",true);
     pictures_start(&g.page);
     g.page.diag=diag_new_claimed("http://x.test/",1);
     g.page.pics[0].state=PIC_WAITING;
@@ -10405,7 +10415,7 @@ static void diag_picture_unshown_case(void) {
  * settles the page's pictures: the record is written then, badge with it.
  * Workers that stop with pictures out leave each of those named. */
 static void diag_picture_workerless_case(void) {
-    probe_page("<img src=file:///one.png><img src=file:///two.png>",true);
+    probe_file_page("<img src=file:///one.png><img src=file:///two.png>",true);
     g.page.diag=diag_new_claimed("http://w.test/",1);
     g.badge_missing=g.badge_failed=UINT32_MAX;
     pictures_start(&g.page);        /* this harness has no worker pool */
@@ -10419,7 +10429,7 @@ static void diag_picture_workerless_case(void) {
         "diag: with no workers each picture is named, the record written and the badge told");
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
-    probe_page("<img src=file:///out.png>",true);
+    probe_file_page("<img src=file:///out.png>",true);
     pictures_start(&g.page);        /* the table, before the record exists */
     g.page.diag=diag_new_claimed("http://w.test/",2);
     g.page.pics[0].state=PIC_WAITING; g.page.waiting=g.page.in_flight=1;
@@ -10444,7 +10454,7 @@ static void diag_picture_workerless_case(void) {
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
     /* One with the workers and one still queued behind them: both named. */
-    probe_page("<img src=file:///with.png><img src=file:///behind.png>",true);
+    probe_file_page("<img src=file:///with.png><img src=file:///behind.png>",true);
     pictures_start(&g.page);
     g.page.diag=diag_new_claimed("http://w.test/",3);
     g.page.pics[0].state=PIC_WAITING; g.page.pics[1].state=PIC_QUEUED;
@@ -10463,7 +10473,7 @@ static void diag_picture_workerless_case(void) {
  * those still coming when the page is left are counted; a layout that
  * stopped partway is one standing failure however often it is written. */
 static void diag_picture_unasked_case(void) {
-    probe_page("<img src='ftp://pictures.test/a.png'><img src='http://[bad'>"
+    probe_file_page("<img src='ftp://pictures.test/a.png'><img src='http://[bad'>"
         "<img src=file:///slow.png><img src='x:asset'>",true);
     g.page.diag=diag_new_claimed("http://u.test/",1);
     pictures_start(&g.page);        /* no workers: slow.png is refused too */
@@ -11037,7 +11047,7 @@ static void picture_tick_cases(void) {
 }
 
 static void diag_picture_moves_case(void) {
-    probe_page("<img src=file:///grows.png>",true);
+    probe_file_page("<img src=file:///grows.png>",true);
     pictures_start(&g.page);
     g.page.diag=diag_new_claimed("http://m.test/",1);
     g.page.pics[0].state=PIC_WAITING; g.page.waiting=g.page.in_flight=1;
