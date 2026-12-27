@@ -3111,14 +3111,25 @@ address is unchanged (DECLINED.md).
   inherits the parent's origin is of it by that alone: an opaque origin (a
   `file:` page's, a `data:` frame's) is named only by its binding, and a
   document's first script may be the iframe's own address, with nothing
-  bound yet (rows U, by the kind of document that made the frame). A
-  `location.href` or `location.replace()` from another origin throws a
-  SecurityError in the setter, before anything is queued (libdom
-  `context_navigate`); a `src` set from another origin runs nothing and
-  says nothing. A frame whose sandbox lacks
-  `allow-scripts` runs nothing and says so on the record; one whose page has
-  scripts off runs nothing silently; one whose page's scripts have stopped
-  says `not run: this page's scripts have stopped`.
+  bound yet (rows U, by the kind of document that made the frame).
+  **One ask of another origin's runs** (`frame_js_parents`). An iframe
+  born with code in a document sandboxed without `allow-same-origin` is of
+  an opaque origin of its own, which its parent is not, and the code runs
+  all the same, in that origin: it and its string's document read
+  `self.origin` as null and `parent.document` as a SecurityError, and the
+  parent is refused the same way. Chrome does so whether an attribute or a
+  response sandboxes the document (`chrome_f37u4.txt`, `chrome_f37u6.txt`);
+  HTML's text and Firefox run nothing. It is so only for the address the
+  iframe was inserted with: one its `src` gives it in a later task, or its
+  `location` at any time, runs nothing. The iframe's own `sandbox` decides
+  too, as in "At the birth" below, and so does the document's: without
+  `allow-scripts` nothing runs. Otherwise a `location.href` or
+  `location.replace()` from another origin throws a SecurityError in the
+  setter, before anything is queued (libdom `context_navigate`); a `src`
+  set from another origin runs nothing and says nothing. A frame whose
+  sandbox lacks `allow-scripts` runs nothing and says so on the record; one
+  whose page has scripts off runs nothing silently; one whose page's
+  scripts have stopped says `not run: this page's scripts have stopped`.
 - **When it runs.** The ask queues the code as a task of the frame's
   document (`yonder_scripts_address_string`), one at a time: a second ask
   while one waits is dropped. A navigation of the frame that begins while
@@ -3167,7 +3178,8 @@ address is unchanged (DECLINED.md).
   load then, and hears no other from code that leaves no string, unless
   its `src` was set before its turn or it was born at `about:blank#x`,
   which has no birth load (`os64_html_iframe_birth_loaded`; row Sevoid for
-  the first, Firefox none; the second not captured). With a sandbox the
+  the first and `chrome_f37u5.txt` for the second, Firefox none in
+  either). With a sandbox the
   table is Chrome's: `""` and `allow-scripts` alone fire no load,
   `allow-same-origin` alone fires the birth load and says the sandbox
   refused the script, both tokens show the string.
@@ -3177,9 +3189,7 @@ address is unchanged (DECLINED.md).
   the page finishes parsing does not hold the page's load; and a frame
   inserted with an address that was answered 204, then sent to code by its
   `location`, hears no load when the code leaves no string, as in Firefox,
-  where Chrome fires one (row Sdlocvoid); and an iframe born with one in a
-  document its sandbox refuses an origin runs nothing, as in Firefox, where
-  Chrome runs it (rows U). One Chrome answer is not
+  where Chrome fires one (row Sdlocvoid). One Chrome answer is not
   copied: when a string replaces a string's document, or a written one, at
   about:blank, Chrome's `contentDocument` is null for the parent though
   the document says it is of the parent's origin (rows Mwrs, Ntwice and
@@ -3205,6 +3215,14 @@ called from one place in `apps/yonder/yonder.c`:
     document whose script set it (libdom `context_navigate`, then
     `frames_navigation_perform` and `page_navigate`; `PageAsk` carries the
     asker's origin and address).
+
+**A page opened from a file runs one string a frame.** The string's
+document of a frame such a page made has a file's origin of its own, so
+the page and it do not reach each other, and a second `javascript:`
+address the page gives that frame runs nothing (Chrome 159,
+`chrome_f37u.txt` and `chrome_f37u2.txt`; `frame_js_commit`). In Firefox
+the string's document keeps the page's origin, and the second address runs
+(`firefox_f37u.txt`).
 
 These take a `javascript:` string and run nothing: the page's own
 `location`, an address typed and a form's `action` (libway refuses the

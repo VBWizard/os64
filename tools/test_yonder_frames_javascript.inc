@@ -132,9 +132,11 @@ static void fjs_origin_cases(void) {
                 Page *k = m == PAGE ? load_root() : frames_of(load_root(), "k");
                 Page *j = k != NULL ? frames_of(k, "j") : NULL;
                 /* A sandboxed maker's frame has an opaque origin of its
-                 * own, so only its own ask is of its origin; and a file's
-                 * document's string has a new one, so a second ask is not. */
-                bool runs = m != BOXED || w == 6, apart = file && m != DATA && w == 5;
+                 * own, so only its birth's ask and its own run; and a
+                 * file's document's string has a new one, so a second ask
+                 * does not. */
+                bool runs = m != BOXED || w <= 2 || w == 5 || w == 6;
+                bool apart = w == 5 && (m == BOXED || (file && m != DATA));
                 const char *x = !runs ? "" : apart ? "old" : "str";
                 snprintf(name, sizeof(name), "frames javascript U: %s page, %s asks, %s: %s", file ? "a file:" : "an https",
                          makers[m], ways[w].name, runs && !apart ? "the string shows" : "nothing runs");
@@ -189,6 +191,91 @@ static void fjs_origin_cases(void) {
 #undef FJS_J
 }
 
+/* An iframe in a document whose sandbox refuses it an origin (rows U4):
+ * by the maker's `sandbox`, the iframe's own, and when its code is asked.
+ * The code writes what it sees of itself and its parent, and so does its
+ * string's document; the maker hears the iframe's loads in `o`. */
+static void fjs_sandboxed_cases(void) {
+#define FJS_SEES(as) "var " as "=self.origin;try{parent.document;" as "+=&quot; reaches&quot;}catch(e){" as "+=&quot; &quot;+e.name}"
+#define FJS_CODE "javascript:" FJS_SEES("a") "'<p id=x>'+a+'</p><p id=d>-</p><script>" FJS_SEES("b") \
+    "document.getElementById(&quot;d&quot;).textContent=b</script>'"
+#define FJS_HEAR " onload=\"document.getElementById('o').textContent+='L'\""
+#define FJS_BORN(own) "<p id=o></p><iframe id=j" own " src=\"" FJS_CODE "\"" FJS_HEAR "></iframe>"
+    /* A script's turn: `C` the code, `f` an iframe not yet inserted. */
+#define FJS_MADE(act) "<p id=o></p><p id=c hidden title=\"" FJS_CODE "\"></p><script>" \
+    "var C=document.getElementById('c').title,f=document.createElement('iframe'),o=document.getElementById('o');" \
+    "f.id='j';f.onload=function(){o.textContent+='L'};function later(g){addEventListener('load',g)}" act "</script>"
+#define FJS_PUT "document.documentElement.appendChild(f);"
+    static const char apart[] = "null SecurityError";
+    static const struct { const char *name, *maker, *body, *sees, *hears; bool said; } rows[] = {
+        {"its markup", "allow-scripts", FJS_BORN(""), apart, "L", false},
+        {"the iframe's own allow-scripts", "allow-scripts", FJS_BORN(" sandbox=allow-scripts"), "", "", false},
+        {"the iframe's own allow-scripts allow-same-origin", "allow-scripts",
+         FJS_BORN(" sandbox=\"allow-scripts allow-same-origin\""), apart, "L", false},
+        /* Its maker runs a script, or nobody would hear the load (DEBTS.md). */
+        {"the iframe's own allow-same-origin", "allow-scripts", FJS_BORN(" sandbox=allow-same-origin") "<script>0</script>", "",
+         "L", true},
+        {"the iframe's own empty sandbox", "allow-scripts", FJS_BORN(" sandbox=\"\""), "", "", false},
+        {"a maker with an empty sandbox", "", FJS_BORN(""), "", "", true},
+        {"a maker with allow-popups alone", "allow-popups", FJS_BORN(""), "", "", true},
+        {"a script's iframe, src before its insertion", "allow-scripts", FJS_MADE("f.src=C;" FJS_PUT), apart, "L", false},
+        {"a script's iframe, src after, the same task", "allow-scripts", FJS_MADE(FJS_PUT "f.src=C;"), "", "L", false},
+        {"a script's iframe, src later", "allow-scripts", FJS_MADE(FJS_PUT "later(function(){f.src=C})"), "", "L", false},
+        {"a script's iframe, its location later", "allow-scripts",
+         FJS_MADE(FJS_PUT "later(function(){try{f.contentWindow.location.href=C}catch(e){o.textContent+=e.name}})"), "",
+         "LSecurityError", false},
+        {"born with code, other code later", "allow-scripts",
+         FJS_MADE("f.src='javascript:1';" FJS_PUT "later(function(){f.src=C})"), "", "L", false},
+        {"inserted with a 204's address, code later", "allow-scripts",
+         FJS_MADE("f.src='https://fixture.test/nc.php';" FJS_PUT "later(function(){f.src=C})"), "", "", false},
+        /* Its birth's own load is DEBTS.md's. */
+        {"born at about:blank#x, code later", "allow-scripts",
+         FJS_MADE("f.src='about:blank#x';" FJS_PUT "later(function(){f.src=C})"), "", NULL, false},
+    };
+    for (int file = 0; file < 2; file++)
+        for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+            static char html[16384];
+            char name[300];
+            snprintf(html, sizeof(html), "<p id=out>-</p><iframe id=k sandbox=\"%s\" srcdoc=\"%s\"></iframe>", rows[i].maker,
+                     fjs_attr(rows[i].body));
+            fake_answer(NULL, "https://fixture.test/nc.php", 204, "", "");
+            fjs_open_at(html, file);
+            Page *k = frames_of(load_root(), "k"), *j = k != NULL ? frames_of(k, "j") : NULL;
+            const char *code = frames_text_in(j, "x"), *string = frames_text_in(j, "d"), *hears = frames_text_in(k, "o");
+            snprintf(name, sizeof(name), "frames javascript U4: %s page, %s: %s", file ? "a file:" : "an https", rows[i].name,
+                     rows[i].sees[0] != '\0' ? "the code runs in an origin of its own" : "nothing runs");
+            bool ok = j != NULL && os64_streq(code, rows[i].sees) && os64_streq(string, rows[i].sees) &&
+                      (rows[i].hears == NULL || os64_streq(hears, rows[i].hears)) && s_frames_js == 0 && load_count_true(load_root()) &&
+                      fjs_record_has("a javascript: address (the sandbox has no allow-scripts)") == rows[i].said;
+            check(ok, name);
+            if (!ok)
+                fprintf(stderr, "  the code '%s', the string '%s', the maker '%s', refused aloud %d\n", code, string, hears,
+                        (int)fjs_record_has("a javascript: address (the sandbox has no allow-scripts)"));
+            load_drop();
+        }
+    /* The maker reaching in is refused too, and the two origins are two. */
+    char html[4096];
+    snprintf(html, sizeof(html), "<iframe id=k sandbox=allow-scripts srcdoc=\"%s\"></iframe>",
+             fjs_attr(FJS_BORN("") "<p id=r>-</p><script>addEventListener('load',function(){var r=String("
+                      "document.getElementById('j').contentDocument);try{frames[0].document;r+=' reaches'}"
+                      "catch(e){r+=' '+e.name}document.getElementById('r').textContent=r})</script>"));
+    fjs_open_at(html, false);
+    Page *k = frames_of(load_root(), "k"), *j = k != NULL ? frames_of(k, "j") : NULL;
+    way_origin_t maker, frame;
+    bool ok = j != NULL && os64_streq(frames_text_in(k, "r"), "null SecurityError") &&
+              yonder_scripts_origin(page_host(k), &maker) && yonder_scripts_origin(page_host(j), &frame) &&
+              maker.opaque && frame.opaque && !way_origin_same(&maker, &frame);
+    check(ok, "frames javascript U4: and the maker does not reach the string's document");
+    if (!ok) fprintf(stderr, "  the maker says '%s'\n", frames_text_in(k, "r"));
+    load_drop();
+#undef FJS_SEES
+#undef FJS_CODE
+#undef FJS_HEAR
+#undef FJS_BORN
+#undef FJS_MADE
+#undef FJS_PUT
+}
+
 /* A check; a failure shows the log and what each frame holds. */
 static void fjs_check(bool ok, const char *name) {
     check(ok, name);
@@ -228,6 +315,7 @@ static void frames_javascript_cases(void) {
         return;
     }
     fjs_origin_cases();
+    fjs_sandboxed_cases();
 
     /* J2, K21: born with one. Its string's document, about:blank, one load
      * before the page's; the sandbox rows; nothing but a string commits. */

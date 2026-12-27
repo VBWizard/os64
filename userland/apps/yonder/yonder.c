@@ -6564,11 +6564,11 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // rule (the frames-f3 kit's f37j probes, rows J to U); where the two
 // differ, the rule is Chrome's, but for what DEBTS.md books.
 //
-// - WHO MAY ASK: the asker's origin is the frame's current document's,
-//   which inherits the asker's or has the same one (frame_js_origin). The
-//   asker is the parent for a `src`, the asking document (PageAsk) for a
-//   location. Otherwise nothing happens: no line, and at the frame's birth
-//   no load either.
+// - WHO MAY ASK: the asker is the parent for a `src`, the asking document
+//   (PageAsk) for a location. The parent may by what the frame's document
+//   takes from it (frame_js_parents), and any asker may when the two
+//   documents' origins are the same (frame_js_origin). Otherwise nothing
+//   happens: no line, and at the frame's birth no load either.
 // - WHEN IT RUNS: queued in the frame's document's host
 //   (yonder_scripts_address_string), after the asking task. Its scripts
 //   off says nothing; stopped says so; a sandbox without allow-scripts
@@ -6653,6 +6653,24 @@ static void frame_js_birth_settled(Page *c, bool owed)
         frame_count_leave(c, FRAME_LEAVES_LOADED);
 }
 
+// Whether `c`'s parent may ask it for code with no origins to compare: an
+// opaque origin has no identity until it is bound, and a document's first
+// script may be this one. It may when `c`'s document inherits its origin.
+// It may too when a sandbox refuses `c` an origin and that refusal is the
+// parent's own, not one its iframe's attribute makes, at the birth
+// (`birth`) of an iframe inserted with an address and not since answered a
+// 204: the code then runs in `c`'s own opaque origin, which reaches nothing
+// of the parent's. Chrome 159 does so (rows U4); HTML's text and Firefox
+// refuse it.
+static bool frame_js_parents(const Page *c, bool birth)
+{
+    if (frame_bound_origin(c) == NULL)
+        return true;
+    const os64_html_attr_t *own = os64_html_attr(c->frame, "sandbox");
+    return birth && c->frame_inherits && !c->frame_kept && os64_html_iframe_addressed(c->frame) &&
+           (own == NULL || !(way_sandbox_parse(own->value, os64_strlen(own->value)) & WAY_SANDBOX_ORIGIN));
+}
+
 // `c` is asked to go to `url`, a javascript: address, by `ask` (NULL: its
 // parent's `src`), at its birth or not (`birth`): the section's rules.
 static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birth)
@@ -6662,11 +6680,8 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
     if (c->js_token != 0 && c->js_commits == c->frame_commits)
         return;
     frame_js_forget(c);
-    // A document that inherits its parent's origin is of it whether or not
-    // anything is bound yet, when an opaque origin has no identity to
-    // compare: a file: page's first script may be this one.
     bool parents = ask == NULL || ask->origin == NULL;
-    if (!(parents && frame_bound_origin(c) == NULL)) {
+    if (!(parents && frame_js_parents(c, birth))) {
         way_origin_t asker, own;
         if (parents)
             frame_js_origin(c->parent, &asker);
