@@ -650,8 +650,9 @@ static bool pointer_route(const os64_gui_event_t *ev)
     if (!active && !inside && !motion && !presence) return false;
     if (!active && pointer_grabbed_off_page()) return false;
     // A press on a frame's line for a file is the window's, and no document
-    // round it hears of it (frame_line.inc); its release goes by the grab.
-    if (down && !active && frame_line_at(x, y)) return false;
+    // round it hears of it (frame_line.inc), nor of its release: a left
+    // button's goes by the grab, and another button takes none.
+    if ((down || up) && !active && frame_line_at(x, y)) return false;
     if (!script_rebuild()) {
         yonder_scripts_pointer_cancel(g.page.scripts);
         s_pointer_cancel_owed = true;

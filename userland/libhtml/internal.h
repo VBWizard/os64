@@ -268,6 +268,7 @@ static inline size_t *h_word(const HNode *n)
 #define H_IFRAME_BIRTH ((size_t)16)    /* ELEMENT, an HTML iframe: connected with none, its turn not taken (os64_html_iframe_birth_owed) */
 #define H_IFRAME_BORN ((size_t)32)     /* ELEMENT, an HTML iframe: the about:blank it is born with is its document at this connection (os64_html_iframe_born) */
 #define H_IFRAME_LOADED ((size_t)64)   /* ELEMENT, an HTML iframe: its turn found the birth load its own (os64_html_iframe_birth_loaded) */
+#define H_IFRAME_PARSED ((size_t)128)  /* ELEMENT, an HTML iframe: connected by the document's parser (os64_html_iframe_parsed) */
 
 /* XML admits one data-node level below its element-depth limit. For HTML,
  * the document is at 0 and a template's contents count as its children.
@@ -715,6 +716,9 @@ HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind);
 void h_detach(HDoc *d, HNode *n);
 void h_unlink(HDoc *d, HNode *n);
 void h_attach(HDoc *d, HNode *parent, HNode *before, HNode *n);
+/* `n`, which the document's parser just linked: each iframe in it now
+ * connected is marked the parser's (os64_html_iframe_parsed). */
+void h_iframes_parsed(HNode *n);
 void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n);
 void h_tokenize(os64_html_parser_t *p, uint32_t cp);
 void h_emit(os64_html_parser_t *p);

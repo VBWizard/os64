@@ -10,20 +10,26 @@
 
 #define PAD 8                       // round the texts, and between a text and the button
 #define BUTTON_PAD 4                // above and below the button's row
-#define TEXT_MIN 64                 // the least width a text is worth showing in
+#define TEXT_MIN_ROWS 4             // the least width a text is worth showing in, in rows
+#define HOST_END 12                // the least of a long host's end that says whose it is, in bytes
 #define SAVE_TEXT "Save"
+#define FROM_TEXT "from "
 
 // ── The arithmetic ──────────────────────────────────────────────────────
 
-void yonder_offer_parts(os64_gui_rect_t b, int32_t row, int32_t save_w, bool host, yonder_offer_parts_t *out)
+void yonder_offer_parts(os64_gui_rect_t b, int32_t row, int32_t save_w, int32_t host_w, yonder_offer_parts_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
     if (row <= 0 || b.w <= 0 || b.h <= 0)
         return;
-    bool saves = save_w > 0;
+    bool saves = save_w > 0, host = host_w > 0;
     int32_t button_h = row + 2 * BUTTON_PAD, rows = host ? 3 : 2;
     int32_t tall = rows * row + (saves ? PAD + button_h : 0);
-    int32_t least = saves && save_w > TEXT_MIN ? save_w : TEXT_MIN;
+    int32_t text_w = TEXT_MIN_ROWS * row, least = text_w;
+    if (least < save_w)
+        least = save_w;
+    if (least < host_w)
+        least = host_w;
     if (b.h >= tall + 2 * PAD && b.w >= least + 2 * PAD) {
         out->form = YONDER_OFFER_PANEL;
         int32_t x = b.x + PAD, y = b.y + (b.h - tall) / 2, w = b.w - 2 * PAD;
@@ -39,13 +45,16 @@ void yonder_offer_parts(os64_gui_rect_t b, int32_t row, int32_t save_w, bool hos
         return;
     int32_t h = b.h < button_h ? b.h : button_h, y = b.y + (b.h - h) / 2;
     int32_t room = b.w - 2 * PAD - (saves ? save_w + PAD : 0);
-    if (room >= TEXT_MIN * (host ? 2 : 1) + (host ? PAD : 0)) {
+    int32_t name_w = room - (host ? host_w + PAD : 0);
+    if (name_w >= text_w) {
         out->form = YONDER_OFFER_LINE;
-        int32_t host_w = host ? (room - PAD) / 2 : 0;
+        // Half each, unless that leaves either under its least.
+        if (host && name_w > (room - PAD) / 2)
+            name_w = (room - PAD) / 2 > text_w ? (room - PAD) / 2 : text_w;
         int32_t text_y = b.y + (b.h - row) / 2;
-        out->name = (os64_gui_rect_t){b.x + PAD, text_y, room - (host ? host_w + PAD : 0), row};
+        out->name = (os64_gui_rect_t){b.x + PAD, text_y, name_w, row};
         if (host)
-            out->host = (os64_gui_rect_t){b.x + PAD + out->name.w + PAD, text_y, host_w, row};
+            out->host = (os64_gui_rect_t){b.x + PAD + name_w + PAD, text_y, room - name_w - PAD, row};
         if (saves)
             out->save = (os64_gui_rect_t){b.x + b.w - PAD - save_w, y, save_w, h};
     } else if (saves && !host && b.w >= save_w) {
@@ -153,6 +162,8 @@ void yonder_offer_cut(const char *text, size_t keep, int32_t room, int32_t (*wid
     }
     if (fits)
         (void)cut_at(text, len, end ? 0 : best, len - (end ? best : keep), wide, ctx, out);
+    else if (!end && keep > 0)
+        yonder_offer_cut(text, 0, room, wide, ctx, out, cap);
     else
         out[0] = '\0';
 }
@@ -176,11 +187,29 @@ static int32_t save_width(os64_ui_t *ui, const yonder_offer_says_t *says)
     return w + 2 * PAD;
 }
 
+// The least width that says whose file it is: the whole host, or a long
+// one's end. 0 for a line that names none; for a face that cannot measure
+// it, more than any box has.
+static int32_t host_width(os64_ui_t *ui, const yonder_offer_says_t *says)
+{
+    size_t len = os64_strlen(says->host);
+    if (len == 0)
+        return 0;
+    char least[3 + HOST_END + 1];
+    const char *shown = says->host;
+    if (len >= sizeof(least)) {
+        os64_snprintf(least, sizeof(least), "...%s", says->host + len - HOST_END);
+        shown = least;
+    }
+    int32_t lead = text_wide(ui, FROM_TEXT, sizeof(FROM_TEXT) - 1), wide = text_wide(ui, shown, os64_strlen(shown));
+    return lead > 0 && wide > 0 ? lead + wide : 1 << 24;
+}
+
 yonder_offer_form_t yonder_offer_form(os64_ui_t *ui, const yonder_offer_says_t *says, int32_t w, int32_t h)
 {
     yonder_offer_parts_t parts;
     yonder_offer_parts((os64_gui_rect_t){0, 0, w, h}, os64_ui_font_row_height(ui, OS64_UI_FONT_APP),
-                       save_width(ui, says), says->host[0] != '\0', &parts);
+                       save_width(ui, says), host_width(ui, says), &parts);
     return parts.form;
 }
 
@@ -203,9 +232,11 @@ void yonder_offer_fit(yonder_offer_t *o, yonder_offer_parts_t *parts)
     os64_ui_widget_t *w = &o->w;
     int32_t row = os64_ui_font_row_height(w->ui, OS64_UI_FONT_APP);
     bool moved = o->fit_row != row || o->fit_w != w->bounds.w || o->fit_h != w->bounds.h;
-    if (moved)
+    if (moved) {
         o->save_w = save_width(w->ui, &o->says);
-    yonder_offer_parts(w->bounds, row, o->save_w, o->says.host[0] != '\0', parts);
+        o->host_w = host_width(w->ui, &o->says);
+    }
+    yonder_offer_parts(w->bounds, row, o->save_w, o->host_w, parts);
     if (!moved)
         return;
     o->fit_row = row;
@@ -221,12 +252,10 @@ void yonder_offer_fit(yonder_offer_t *o, yonder_offer_parts_t *parts)
     yonder_offer_cut(o->says.about, 0, parts->about.w, text_wide, w->ui, o->about_fit, sizeof(o->about_fit));
     // A host is read from its end: the start of a long one is where another
     // site's name would be written.
-    static const char from[] = "from ";
-    int32_t lead = text_wide(w->ui, from, sizeof(from) - 1);
-    os64_strcopy(o->host_fit, sizeof(o->host_fit), from);
-    char *host = o->host_fit + sizeof(from) - 1;
-    yonder_offer_cut(o->says.host, YONDER_OFFER_CUT_START, parts->host.w - lead, text_wide, w->ui, host,
-                     sizeof(o->host_fit) - sizeof(from) + 1);
+    int32_t lead = text_wide(w->ui, FROM_TEXT, sizeof(FROM_TEXT) - 1);
+    os64_strcopy(o->host_fit, sizeof(o->host_fit), FROM_TEXT);
+    yonder_offer_cut(o->says.host, YONDER_OFFER_CUT_START, parts->host.w - lead, text_wide, w->ui,
+                     o->host_fit + sizeof(FROM_TEXT) - 1, sizeof(o->host_fit) - sizeof(FROM_TEXT) + 1);
 }
 
 // One text in its part, from a retained run: centred in the panel, from

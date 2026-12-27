@@ -32,8 +32,9 @@ typedef struct {
 } yonder_offer_says_t;
 
 // How much of it a box has room for: every line, one line, Save alone, or
-// nothing. A file of another site has no Save-alone form: a button that
-// does not say whose file it saves would pass for the page's own.
+// nothing. A file of another site has no Save-alone form, and none without
+// room to read its host: a button that does not say whose file it saves
+// would pass for the page's own.
 typedef enum { YONDER_OFFER_NONE, YONDER_OFFER_BUTTON, YONDER_OFFER_LINE, YONDER_OFFER_PANEL } yonder_offer_form_t;
 
 // Where each part goes; a part with no room has width 0. In LINE `name`
@@ -56,7 +57,7 @@ struct yonder_offer {
     bool held, over;
     // The texts as they were last cut to fit, for a box of `fit_w` by
     // `fit_h` in rows of `fit_row` (0: not cut), with their retained runs.
-    int32_t fit_w, fit_h, fit_row, save_w;
+    int32_t fit_w, fit_h, fit_row, save_w, host_w;
     char name_fit[YONDER_OFFER_NAME_MAX + YONDER_OFFER_ABOUT_MAX + 8];
     char about_fit[YONDER_OFFER_ABOUT_MAX + 8];
     char host_fit[YONDER_OFFER_HOST_MAX + 16];
@@ -76,15 +77,16 @@ void yonder_offer_fit(yonder_offer_t *o, yonder_offer_parts_t *parts);
 yonder_offer_form_t yonder_offer_form(os64_ui_t *ui, const yonder_offer_says_t *says, int32_t w, int32_t h);
 
 // The arithmetic, pure. The parts of a box in rows of `row` with a Save
-// button `save_w` wide (0: no button), `host` whether it names one.
-void yonder_offer_parts(os64_gui_rect_t bounds, int32_t row, int32_t save_w, bool host, yonder_offer_parts_t *out);
+// button `save_w` wide (0: no button) and a host that takes `host_w` to
+// read (0: it names none): no form gives the host less.
+void yonder_offer_parts(os64_gui_rect_t bounds, int32_t row, int32_t save_w, int32_t host_w, yonder_offer_parts_t *out);
 // A media type's kind in a person's words: "PDF document", or "File
 // (application/x)" for a type it has no words for, "File" for none.
 void yonder_offer_kind(const char *type, char *out, size_t cap);
 // `text` cut to `room` by `wide` (a text's width; a negative answer is no
 // answer, and leaves nothing): whole when it fits, else with "..." in place
 // of what was cut, the last `keep` bytes and as much of the start as fits
-// kept, or, for `keep` YONDER_OFFER_CUT_START, as much of the end as fits;
+// kept (the start alone where those bytes leave no room), or, for `keep` YONDER_OFFER_CUT_START, as much of the end as fits;
 // "" when not even that fits.
 #define YONDER_OFFER_CUT_START ((size_t)-1)
 void yonder_offer_cut(const char *text, size_t keep, int32_t room, int32_t (*wide)(void *ctx, const char *s, size_t len),

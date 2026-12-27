@@ -5,9 +5,10 @@
 // has asked nothing of the person, so no question comes up for it. The
 // frame's box says instead what came, and offers it (offer.h): a widget over
 // the frame's view, first of the frame's own run of the widget list
-// (forms_run), so it is placed, cut, hidden under what covers it and reached
-// by Tab as a control of the frame's is. It is no element: a press or a key
-// on it is the window's, and no document hears of it.
+// (forms_run), so it is placed and reached by Tab as a control of the
+// frame's is, and it is cut to what the page leaves clear of the frame
+// (frame_line_clear). It is no element: a press or a key on it is the
+// window's, and no document hears of it.
 //
 // WHAT IT KEEPS is what the question will be asked with. Nothing past the
 // file's head is fetched for it. A press on Save is the person's own act and
@@ -284,7 +285,8 @@ static void frame_line_ask(Page *c)
 // nothing they are judged from moved, three more. A line whose frame's place
 // is not settled stays owed, as does one of a page still arriving, whose
 // frames are not the page on screen's yet. A pressed Save asks here, one a
-// turn, so the question it puts up refuses no other line's.
+// turn; one whose turn comes while a question is up is refused by the page's
+// door, as any other ask is.
 static void frame_lines_turn(void)
 {
     if (s_frame_lines == 0 || (!s_frame_lines_owed && s_frame_lines_walks == s_frames_layout_walks &&

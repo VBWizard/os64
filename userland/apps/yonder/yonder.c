@@ -252,7 +252,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_WORK (1u << 0)
 #define BELL_MAIL (1u << 1)
 #define BELL_TICK (1u << 2)       // a moving picture's next frame is due
-#define BELL_DOWNLOAD (1u << 3)   // a download's bytes arrived: its meter moves
+#define BELL_DOWNLOAD (1u << 3)   // a download's bytes arrived: its meter moves; or a Save question waits for its dialog
 #define BELL_SCRIPTS (1u << 4)    // a page has another script or timer to run
 #define BELL_STREAM (1u << 5)     // an arriving page has more to parse than one slice
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
@@ -5269,7 +5269,7 @@ typedef struct {
     bool activated;
 } PageAsk;
 
-static void frame_navigate(Page *c, uint64_t at_us);
+static void frame_navigate(Page *c, uint64_t at_us, bool by_script);
 static void page_origin(Page *p, way_origin_t *out);
 static bool frame_runs_own_scripts(const Page *c, uint32_t word);
 
@@ -5407,8 +5407,11 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     timing_start_at(&child->frame_timing, NAV_GO,
                     os64_dom_frame_act_take(yonder_scripts_binding(page_realm(p)), element));
     timing_blank(&child->frame_timing, yonder_now_us(), true);
+    // A `src` or `srcdoc` a script set since the parser put it there is the
+    // script's ask, as an iframe a script put there is.
+    bool by_script = !os64_html_iframe_parsed(element) || os64_html_iframe_navigate_marked(element);
     os64_html_iframe_navigate_clear(element);
-    frame_navigate(child, child->frame_timing.origin_us);
+    frame_navigate(child, child->frame_timing.origin_us, by_script);
     child->frame_born = true;
     child->frame_keepable = os64_html_iframe_addressed(element) && child->load != NULL;
     return child;
@@ -5549,7 +5552,7 @@ static void frames_follow(Page *p)
                     os64_html_iframe_navigate_clear(c->frame);
                     os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));
                     followed_drop(c);
-                    frame_navigate(c, os64_dom_frame_act_take(holder, c->frame));
+                    frame_navigate(c, os64_dom_frame_act_take(holder, c->frame), true);
                 }
         }
         uint64_t version = os64_html_version(doc);
@@ -5880,7 +5883,8 @@ typedef struct FrameLoad {
     bool by_person, posts;
     os64_page_request_t request;
     // Whether a person's press is behind the ask, itself or as the live
-    // activation of the document that asked (frame_ask_pressed): what tells
+    // activation of the document whose script asked (frame_ask_pressed,
+    // frame_navigate): what tells
     // a file the person wants from one the page embeds (frame_file).
     bool pressed;
     // The sandbox word its document commits with (Page.sandbox): the
@@ -7283,15 +7287,14 @@ static void frames_javascript(Page *p)
     }
 }
 
-// Whether a person's press is behind `c`'s navigation asked as `ask` says
-// (NULL: by its parent's document): the ask is the press itself, or the
-// asking document's transient activation was live, as when a button's
-// listener gives a hidden frame a file's address. It is that document's
-// activation and no other's: a press in the page arms no other site's
-// frame in it.
-static bool frame_ask_pressed(Page *c, const PageAsk *ask)
+// Whether a person's press is behind a frame's navigation asked as `ask`
+// says: the ask is the press itself, or the asking document's transient
+// activation was live. It is that document's activation and no other's: a
+// press in the page arms no other site's frame in it. An ask by the
+// iframe's own attributes is judged in frame_navigate.
+static bool frame_ask_pressed(const PageAsk *ask)
 {
-    return ask != NULL ? ask->by_person || ask->activated : yonder_scripts_activation_transient(page_host(c->parent));
+    return ask != NULL && (ask->by_person || ask->activated);
 }
 
 // `c` NAVIGATES to `address`, or with NULL by its element's attributes as
@@ -7326,8 +7329,10 @@ static bool frame_ask_pressed(Page *c, const PageAsk *ask)
 // (frame_sandbox_snapshot), never read again; a fetched document's head
 // adds its response's word to it (frame_load_step). A javascript: address
 // commits nothing here, and its string's document has the word of the one
-// it replaces (frame_js_commit).
-static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, uint64_t at_us)
+// it replaces (frame_js_commit). `pressed`, whether a person's press is
+// behind the ask, is what a file it comes to is judged by
+// (FrameLoad.pressed).
+static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, uint64_t at_us, bool pressed)
 {
     if (page_root(c)->frames_departed) {
         frame_load_end(c, true);
@@ -7442,7 +7447,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
             FrameFile file = {.url = url, .type = memory.essence, .referrer = referrer, .initiator = &initiator,
                               .blob = memory.blob, .length = (int64_t)memory.length,
                               .word = word | (ask != NULL ? ask->sandbox : 0),
-                              .by_person = ask != NULL && ask->by_person, .pressed = frame_ask_pressed(c, ask)};
+                              .by_person = ask != NULL && ask->by_person, .pressed = pressed};
             frame_file(c, &file);
             os64_dom_blob_release(memory.blob);
             return;
@@ -7561,7 +7566,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     l->initiator = initiator;
     l->asker = ask != NULL && ask->from != NULL;
     l->by_person = ask != NULL && ask->by_person;
-    l->pressed = frame_ask_pressed(c, ask);
+    l->pressed = pressed;
     // Only a fetch has a body to send: a form's POST to a document read
     // here is the address alone (HTML's "get action URL").
     if (followed && verdict == WAY_FRAME_ALLOWED && ask->request->method == OS64_PAGE_METHOD_POST) {
@@ -7576,10 +7581,15 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
 }
 
 // `c` navigates by its element's `srcdoc` or `src`, its parent's ask, made
-// at `at_us` (0: now).
-static void frame_navigate(Page *c, uint64_t at_us)
+// at `at_us` (0: now). `by_script`, a script made or addressed the iframe,
+// so a press the parent's document had just now is behind it, as when a
+// button's listener makes a hidden frame for a file. An iframe that came
+// with the page (os64_html_iframe_parsed) has nobody's press behind it,
+// though the person has just clicked in a page still arriving.
+static void frame_navigate(Page *c, uint64_t at_us, bool by_script)
 {
-    frame_navigate_to(c, NULL, NULL, at_us);
+    frame_navigate_to(c, NULL, NULL, at_us,
+                      by_script && yonder_scripts_activation_transient(page_host(c->parent)));
 }
 
 // The load in hand failed with `why`, an address after it: it ends, and
@@ -23264,11 +23274,58 @@ static bool frame_control_reachable(const Page *c, const flow_box_t *b, const os
                                     int32_t y);
 static bool frame_view_reachable(const Page *c, int32_t x, int32_t y);
 
+// From `in`, where the pointer reaches frame `c`'s view, toward `out` along
+// the row (or, `down`, the column) `at`: the furthest it is found to.
+static int32_t frame_line_reach(const Page *c, bool down, int32_t at, int32_t in, int32_t out)
+{
+    if (in == out || frame_view_reachable(c, down ? at : out, down ? out : at))
+        return out;
+    while (out - in > 1 || in - out > 1) {
+        int32_t mid = in + (out - in) / 2;
+        if (frame_view_reachable(c, down ? at : mid, down ? mid : at))
+            in = mid;
+        else
+            out = mid;
+    }
+    return in;
+}
+
+// `seen` less what the page draws over it (a header that stays while the
+// page scrolls under it) and what a box round the frame cuts off: the line
+// is one widget as large as the frame, over everything the page paints, so
+// it is cut to where the pointer reaches the frame. That is asked at points,
+// from the middle out to each side and then at the corners, a corner not
+// reached cutting whichever side loses less; something small over the frame
+// and at none of them is drawn over. Empty when the middle is not reached.
+static os64_gui_rect_t frame_line_clear(const Page *c, os64_gui_rect_t seen)
+{
+    int32_t mx = seen.x + seen.w / 2, my = seen.y + seen.h / 2;
+    if (seen.w <= 0 || seen.h <= 0 || !frame_view_reachable(c, mx, my))
+        return (os64_gui_rect_t){0, 0, 0, 0};
+    int32_t x[2] = {frame_line_reach(c, false, my, mx, seen.x),
+                    frame_line_reach(c, false, my, mx, seen.x + seen.w - 1)};
+    int32_t y[2] = {frame_line_reach(c, true, mx, my, seen.y),
+                    frame_line_reach(c, true, mx, my, seen.y + seen.h - 1)};
+    for (int32_t i = 0; i < 4; i++) {
+        int32_t *side = &x[i & 1], *end = &y[i >> 1];
+        if (frame_view_reachable(c, *side, *end))
+            continue;
+        int32_t sx = frame_line_reach(c, false, *end, mx, *side), sy = frame_line_reach(c, true, *side, my, *end);
+        int64_t lost_x = (int64_t)(sx > *side ? sx - *side : *side - sx) * (y[1] - y[0] + 1);
+        int64_t lost_y = (int64_t)(sy > *end ? sy - *end : *end - sy) * (x[1] - x[0] + 1);
+        if (lost_x < lost_y)
+            *side = sx;
+        else
+            *end = sy;
+    }
+    return (os64_gui_rect_t){x[0], y[0], x[1] - x[0] + 1, y[1] - y[0] + 1};
+}
+
 // A frame's line for a file (frame_line.inc) over the frame's view, by the
-// climb `k` from its frame (NULL: none was taken), cut to `clip`: hidden
-// while the line's turn says the frame cannot show it, once the line has
-// gone, and where the pointer does not reach the frame at the middle of
-// what is seen of it.
+// climb `k` from its frame (NULL: none was taken), cut to `clip` and to
+// where the page leaves the frame uncovered (frame_line_clear): hidden while
+// the line's turn says the frame cannot show it, once the line has gone, and
+// when none of it is clear.
 static void frame_line_show(FormWidget *fw, const FrameClimb *k, os64_gui_rect_t v, os64_gui_rect_t clip)
 {
     const Page *c = fw->page;
@@ -23282,8 +23339,10 @@ static void frame_line_show(FormWidget *fw, const FrameClimb *k, os64_gui_rect_t
     int64_t x0 = x > clip.x ? x : clip.x, y0 = y > clip.y ? y : clip.y;
     int64_t x1 = x + r.w < (int64_t)clip.x + clip.w ? x + r.w : (int64_t)clip.x + clip.w;
     int64_t y1 = y + r.h < (int64_t)clip.y + clip.h ? y + r.h : (int64_t)clip.y + clip.h;
-    widget_place(fw, fw->w->cls, x, y, r.w, r.h, clip,
-                 x1 > x0 && y1 > y0 && frame_view_reachable(c, (int32_t)((x0 + x1) / 2), (int32_t)((y0 + y1) / 2)));
+    os64_gui_rect_t clear = {0, 0, 0, 0};
+    if (x1 > x0 && y1 > y0)
+        clear = frame_line_clear(c, (os64_gui_rect_t){(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)});
+    widget_place(fw, fw->w->cls, x, y, r.w, r.h, clear, clear.w > 0);
 }
 
 static void frame_controls_place(Page *c, os64_gui_rect_t v)
@@ -29376,7 +29435,7 @@ static void page_navigate(Page *p, const char *url, const PageAsk *ask)
         if (!posts && page_place(p, url))
             frame_fragment_go(p, url);
         else
-            frame_navigate_to(p, url, ask, ask != NULL ? ask->at_us : 0);
+            frame_navigate_to(p, url, ask, ask != NULL ? ask->at_us : 0, frame_ask_pressed(ask));
         return;
     }
     root_navigate(p, url, ask);
@@ -29498,12 +29557,12 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
         // address, an empty about:srcdoc), and for a document an
         // about:srcdoc address made (DEBTS.md).
         if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {
-            frame_navigate_to(p, NULL, &ask, ask.at_us);
+            frame_navigate_to(p, NULL, &ask, ask.at_us, frame_ask_pressed(&ask));
             return;
         }
         char again[OS64_FETCH_URL_MAX];
         os64_strcopy(again, sizeof(again), p->way.url);
-        frame_navigate_to(p, again, &ask, ask.at_us);
+        frame_navigate_to(p, again, &ask, ask.at_us, frame_ask_pressed(&ask));
     } else if (p == &g.page) {
         // The page's reload; a page not yet shown reloads nothing, as when
         // it asks for its own (navigation_perform).
@@ -39638,6 +39697,10 @@ static const char *download_ask(const char *url, const char *referrer, const way
         return "no memory";
     }
     s_ask.blob = os64_dom_blob_hold(blob);
+    // The dialog opens at the pass's downloads_turn. An ask made after that
+    // (a frame's, in the frames' turn) waits for the next pass, which
+    // nothing else need start.
+    (void)os64_gui_event_ring(g.win, BELL_DOWNLOAD);
     return NULL;
 }
 

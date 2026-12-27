@@ -169,7 +169,8 @@ static void pointer_states(const os64_gui_event_t *ev)
         // The first button down: a press whose release was lost ends here.
         if ((ev->mouse.buttons & 7 & (ev->mouse.buttons - 1)) == 0)
             press_states_end();
-        if (pointer_in_view(ev->mouse.x, ev->mouse.y) && !pointer_grabbed_off_page()) {
+        if (pointer_in_view(ev->mouse.x, ev->mouse.y) && !pointer_grabbed_off_page() &&
+            !frame_line_at(ev->mouse.x, ev->mouse.y)) {
             PageHit h;
             page_hit_deep(ev->mouse.x, ev->mouse.y, &h);
             press_states(&h, pointer_hit_in(h.at[h.n - 1].page, element_deep(&h, NULL), false));

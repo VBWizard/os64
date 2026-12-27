@@ -57,15 +57,17 @@ static os64_gui_rect_t fl_save(const Page *c) {
     if (fw!=NULL) yonder_offer_fit((yonder_offer_t *)&fw->u.offer,&parts);
     return parts.save;
 }
-/* The left button down or up at a window point, through the window's own
- * door, with what it queued run. */
-static void fl_button(bool down, int32_t x, int32_t y) {
+/* A button down or up at a window point, through the window's own door,
+ * with what it queued run. */
+static void fl_button_of(int which, bool down, int32_t x, int32_t y) {
     fl_view();
     os64_gui_event_t ev={.type=down ? OS64_GUI_EVENT_MOUSE_BUTTON_DOWN : OS64_GUI_EVENT_MOUSE_BUTTON_UP};
-    ev.mouse.x=x; ev.mouse.y=y; ev.mouse.button=OS64_GUI_MOUSE_LEFT; ev.mouse.buttons=down ? 1 : 0;
+    ev.mouse.x=x; ev.mouse.y=y; ev.mouse.button=which;
+    ev.mouse.buttons=!down ? 0 : which==OS64_GUI_MOUSE_LEFT ? 1 : which==OS64_GUI_MOUSE_RIGHT ? 2 : 4;
     window_event(NULL,&ev);
     inputs_run();
 }
+static void fl_button(bool down, int32_t x, int32_t y) { fl_button_of(OS64_GUI_MOUSE_LEFT,down,x,y); }
 static bool fl_press(const Page *c) {
     os64_gui_rect_t r=c!=NULL ? fl_save(c) : (os64_gui_rect_t){0};
     if (r.w<=0) return false;
@@ -79,7 +81,7 @@ static bool fl_press(const Page *c) {
 
 /* A page at https://fixture.test/page whose frame `a` is `attrs`, its own
  * script and every document's listeners in the log. */
-#define FL_HEAR "['pointerdown','mousedown','pointerup','mouseup','click','keydown','keyup','focusin']" \
+#define FL_HEAR "['pointerdown','mousedown','pointerup','mouseup','click','auxclick','contextmenu','keydown','keyup','focusin']" \
     ".forEach(function(t){document.addEventListener(t,function(){L(t)},true)});"
 static Page *fl_page(const char *attrs, const char *rest, bool modern) {
     static char html[4096];
@@ -108,13 +110,24 @@ static void fl_pressing(void) {
         if (fw==NULL) { frames_load_drop(); continue; }
         os64_gui_rect_t box=fw->w->bounds, save=fl_save(a);
         bool was=g.page.touched;
-        fl_button(true,box.x+3,box.y+3); fl_button(false,box.x+3,box.y+3); (void)frames_lay_all();
-        snprintf(what,sizeof(what),"frame line (%s): a press on the line beside Save does nothing",m);
-        ff_check(save.w>0 && fl_shown(a,"report.pdf","PDF document, 1.2 MB",""),what);
+        bool active=false;
+        static const int buttons[]={OS64_GUI_MOUSE_LEFT,OS64_GUI_MOUSE_RIGHT,OS64_GUI_MOUSE_MIDDLE};
+        for (size_t i=0;i<sizeof(buttons)/sizeof(*buttons);i++) {
+            fl_button_of(buttons[i],true,box.x+3,box.y+3); active|=s_pressed;
+            fl_button_of(buttons[i],false,box.x+3,box.y+3); (void)frames_lay_all();
+        }
+        snprintf(what,sizeof(what),"frame line (%s): a press of any button on the line beside Save does nothing, and makes nothing :active",m);
+        ff_check(save.w>0 && !active && fl_shown(a,"report.pdf","PDF document, 1.2 MB",""),what);
         fl_button(true,save.x+2,save.y+2); fl_button(false,box.x+3,box.y+3); (void)frames_lay_all();
         snprintf(what,sizeof(what),"frame line (%s): a press on Save let go beside it does nothing",m);
         ff_check(fl_shown(a,"report.pdf","PDF document, 1.2 MB",""),what);
         bool pressed=fl_press(a);
+        yonder_host_rung=0;
+        ff_forget();
+        if (a->line!=NULL) a->line->pressed=s_frame_lines_owed=true;
+        frame_lines_turn();
+        snprintf(what,sizeof(what),"frame line (%s): the ask, made after the pass's downloads turn, rings for another pass to open the dialog",m);
+        ff_check((yonder_host_rung&BELL_DOWNLOAD)!=0 && s_ask.url!=NULL,what);
         snprintf(what,sizeof(what),"frame line (%s): a press on Save asks, at its release, as a person's act and the frame's request",m);
         ff_check(pressed && ff_asks("https://fixture.test/report.pdf","report.pdf") && s_ask.asked.activation &&
                  s_ask.asked.dest==WAY_DEST_IFRAME && os64_streq(s_ask.referrer,"https://fixture.test/page") &&
@@ -289,6 +302,30 @@ static void fl_activation(void) {
         ff_forget();
         frames_load_drop();
     }
+    /* The page used while it arrives: an iframe its markup brings has
+     * nobody's press behind it, by its own src; one a listener writes as
+     * markup, or gives another src, has. */
+    static const struct { const char *how, *attrs, *code; bool asks; } brought[]={
+        {"an iframe the page's own markup brings has no press behind it","src=/f.zip",NULL,false},
+        {"an iframe a listener writes with innerHTML has","","document.getElementById('out').innerHTML='<iframe id=n src=/f.zip></iframe>'",true},
+        {"the page's iframe given a src by a listener has","","document.getElementById('a').src='/f.zip'",true},
+        {"the page's iframe given a src before the window met it has","src=/other.zip","document.getElementById('a').src='/f.zip'",true},
+    };
+    for (size_t i=0;i<sizeof(brought)/sizeof(*brought);i++) {
+        static char html[1024];
+        fake_answer(NULL,"https://fixture.test/f.zip",200,FF_PLAIN_ZIP,"PK");
+        fake_answer(NULL,"https://fixture.test/other.zip",200,FF_PLAIN_ZIP,"PK");
+        snprintf(html,sizeof(html),FI_PARENT "<iframe id=a %s></iframe>",brought[i].attrs);
+        frames_load_page(html,"https://fixture.test/page",true);
+        yonder_scripts_activate(g.page.scripts);
+        if (brought[i].code!=NULL) check(frames_js(brought[i].code),"frame line: the listener runs");
+        fl_settle(); ff_settle(); fl_settle();
+        Page *a=frames_of(&g.page,"a");
+        snprintf(what,sizeof(what),"frame line: the page just pressed: %s",brought[i].how);
+        ff_check(brought[i].asks ? ff_asks("https://fixture.test/f.zip","f.zip") : fl_shown(a,"f.zip","ZIP archive",""),what);
+        ff_forget();
+        frames_load_drop();
+    }
     /* A press in the page: another site's frame in it, whose own script
      * embeds a file, has no press behind it. The same frame, pressed in
      * itself, has. */
@@ -401,6 +438,41 @@ static void fl_hosts(void) {
         ff_check(n!=NULL && n->line!=NULL && fl_shown(n,n->line->says.name,n->line->says.about,rows[i].host),what);
         frames_load_drop();
     }
+    /* In every box the line shows in, the host drawn is the host, or enough
+     * of its end to say whose it is; in a box too small for that, no line.
+     * A long one whose start is another site's name shows its end. */
+    static const char *const whose[]={"other.test","fixture.test.a-long-name-of-another.other.test"};
+    for (size_t i=0;i<sizeof(whose)/sizeof(*whose);i++) {
+        char at[160], page[200];
+        snprintf(at,sizeof(at),"https://%s/f.zip",whose[i]);
+        snprintf(page,sizeof(page),"src=%s",at);
+        fake_answer(NULL,at,200,FF_PLAIN_ZIP,"PK");
+        Page *f=fl_page(page,"",true);
+        FormWidget *fw=f!=NULL ? frame_line_widget(f) : NULL;
+        ff_check(fl_shown(f,"f.zip","ZIP archive",whose[i]),"frame line: another site's file in the page's own frame");
+        bool legible=true, named=true;
+        int shown=0, none=0;
+        os64_gui_rect_t was=fw!=NULL ? fw->w->bounds : (os64_gui_rect_t){0};
+        for (int32_t h=20;fw!=NULL && h<=140;h+=40)
+            for (int32_t w=20;w<=500;w+=4) {
+                yonder_offer_parts_t p;
+                fw->w->bounds=(os64_gui_rect_t){0,0,w,h};
+                yonder_offer_fit(&fw->u.offer,&p);
+                if (p.form==YONDER_OFFER_NONE) { none++; continue; }
+                shown++;
+                const char *drawn=fw->u.offer.host_fit, *end=whose[i]+strlen(whose[i])-(i==0 ? 10 : 12);
+                int32_t wide=0;
+                legible&=p.form!=YONDER_OFFER_BUTTON && strncmp(drawn,"from ",5)==0 && strlen(drawn)>=strlen(end) &&
+                         strcmp(drawn+strlen(drawn)-strlen(end),end)==0 && (strcmp(drawn+5,whose[i])==0 || strncmp(drawn+5,"...",3)==0) &&
+                         os64_ui_text_measure(&g.ui,OS64_UI_FONT_APP,drawn,strlen(drawn),&wide)==OS64_FONT_OK && wide<=p.host.w+1;
+                named&=fw->u.offer.name_fit[0]!='\0';
+            }
+        if (fw!=NULL) fw->w->bounds=was;
+        snprintf(what,sizeof(what),"frame line: a file from %s: whose it is can be read in every box that shows it",whose[i]);
+        ff_check(legible && shown>0 && none>0,what);
+        ff_check(named,"frame line: and so can the start of its name");
+        frames_load_drop();
+    }
     /* A document its sandbox gives no origin embeds a data: file: there is
      * no host to name, and it is not the page's. */
     fake_answer(NULL,"https://fixture.test/k.html",200,FI_HTML_TYPE,"<iframe id=n src='data:application/zip,abc'></iframe>");
@@ -454,6 +526,47 @@ static void fl_seen(void) {
     check(frames_js("document.getElementById('over').remove()"),"frame line: the page takes it away");
     fl_settle();
     ff_check(fl_shown(frames_of(&g.page,"a"),"f.zip","ZIP archive",""),"frame line: and the line shows");
+    frames_load_drop();
+    /* Drawn over in part, or cut by a box round it: the line is cut to what
+     * is clear, by the side that loses less at a corner, and a press on what
+     * covers it is the page's. The frame's view is 200 by 100 at 104,54. */
+    static const struct { const char *how, *rest; int32_t x, y, w, h, px, py; } parts[]={
+        {"a header fixed over its top","<div style='position:fixed;left:0;top:0;width:800px;height:80px;background:#fff'></div>",104,80,200,74,110,60},
+        {"a box over its corner","<div style='position:absolute;left:250px;top:120px;width:100px;height:100px;background:#fff'></div>",104,54,146,100,280,140},
+        {"a wide box over its corner","<div style='position:absolute;left:220px;top:140px;width:200px;height:100px;background:#fff'></div>",104,54,200,86,290,150},
+        {"a bar down its left","<div style='position:absolute;left:0;top:0;width:150px;height:400px;background:#fff'></div>",150,54,154,100,120,90},
+    };
+    for (size_t i=0;i<sizeof(parts)/sizeof(*parts);i++) {
+        fake_answer(NULL,"https://fixture.test/f.zip",200,FF_PLAIN_ZIP,"PK");
+        a=fl_page("src=/f.zip",parts[i].rest,true);
+        const FormWidget *fw=a!=NULL ? frame_line_widget(a) : NULL;
+        os64_gui_rect_t c=fw!=NULL ? fw->w->clip : (os64_gui_rect_t){0};
+        snprintf(what,sizeof(what),"frame line: %s: cut to what is clear, and no more",parts[i].how);
+        bool cut=c.x==parts[i].x && c.y==parts[i].y && c.w==parts[i].w && c.h==parts[i].h;
+        if (!cut) fprintf(stderr,"  cut to %d,%d %dx%d\n",c.x,c.y,c.w,c.h);
+        ff_check(fl_shown(a,"f.zip","ZIP archive","") && cut,what);
+        fl_view();
+        snprintf(what,sizeof(what),"frame line: %s: what covers it is not the line's",parts[i].how);
+        ff_check(!frame_line_at(parts[i].px,parts[i].py) && frame_line_at(parts[i].x+parts[i].w/2,parts[i].y+2),what);
+        frames_load_drop();
+    }
+    /* The header stays as the page scrolls under it, by the scroll's own
+     * placing. */
+    fake_answer(NULL,"https://fixture.test/f.zip",200,FF_PLAIN_ZIP,"PK");
+    a=fl_page("src=/f.zip",parts[0].rest,true);
+    scroll_to(0,8);
+    forms_place_scrolled();
+    os64_gui_rect_t under=a!=NULL && frame_line_widget(a)!=NULL ? frame_line_widget(a)->w->clip : (os64_gui_rect_t){0};
+    ff_check(under.y==80 && under.h==66,"frame line: the page scrolled under a fixed header: the line is cut at the header still");
+    frames_load_drop();
+    /* A frame half out of a box that scrolls. */
+    fake_answer(NULL,"https://fixture.test/f.zip",200,FF_PLAIN_ZIP,"PK");
+    a=fl_page("srcdoc=x","<div style='position:absolute;left:400px;top:60px;width:300px;height:90px;overflow:hidden'>"
+              "<iframe id=b src=/f.zip style='position:absolute;left:0;top:0;width:200px;height:140px;border:0'></iframe></div>",true);
+    Page *half=frames_of(&g.page,"b");
+    os64_gui_rect_t in=half!=NULL && frame_line_widget(half)!=NULL ? frame_line_widget(half)->w->clip : (os64_gui_rect_t){0};
+    ff_check(fl_shown(half,"f.zip","ZIP archive","") && in.x==400 && in.y==60 && in.w==200 && in.h==90,
+             "frame line: a box round the frame that cuts it cuts the line");
     frames_load_drop();
     /* The page scrolled: the line goes with its frame, cut to the view. */
     fake_answer(NULL,"https://fixture.test/f.zip",200,FF_PLAIN_ZIP,"PK");
@@ -528,6 +641,13 @@ static void fl_two(void) {
     frame_lines_turn();
     ff_check(first && ff_asks("https://fixture.test/2.pdf","2.pdf") && !frames_record_has("FAILED"),
              "frame line: two pressed before a turn ask one after the other");
+    if (a!=NULL && b!=NULL && a->line!=NULL && b->line!=NULL) a->line->pressed=b->line->pressed=s_frame_lines_owed=true;
+    ff_forget();
+    frame_lines_turn();
+    frame_lines_turn();
+    ff_check(ff_asks("https://fixture.test/1.zip","1.zip") &&
+             frames_record_has("FAILED frame: a file, not saved (another file's question is up): https://fixture.test/2.pdf"),
+             "frame line: and with the first's question still up, the second's is refused as any other is");
     ff_forget();
     frames_load_drop();
     /* It takes the window out of nothing: full screen stays until Save. */
@@ -553,27 +673,29 @@ static bool fl_apart(os64_gui_rect_t a, os64_gui_rect_t b) {
 static void fl_parts(void) {
     bool inside=true, apart=true, whose=true, whole=true, button=true;
     int seen[4]={0};
-    for (int host=0;host<2;host++)
+    static const int32_t hosts[]={0,30,90,200};
+    for (size_t k=0;k<sizeof(hosts)/sizeof(*hosts);k++)
         for (int32_t save=0;save<=50;save+=50)
             for (int32_t w=0;w<=320;w+=3)
                 for (int32_t h=0;h<=160;h++) {
                     os64_gui_rect_t box={-7,11,w,h};
                     yonder_offer_parts_t p;
-                    yonder_offer_parts(box,16,save,host!=0,&p);
+                    const int32_t host=hosts[k];
+                    yonder_offer_parts(box,16,save,host,&p);
                     seen[p.form]++;
                     const os64_gui_rect_t r[]={p.name,p.about,p.host,p.save};
                     for (int i=0;i<4;i++) {
                         inside&=fl_inside(box,r[i]);
                         for (int j=0;j<i;j++) apart&=fl_apart(r[i],r[j]);
                     }
-                    whose&=!host || p.form==YONDER_OFFER_NONE || p.host.w>0;
-                    whole&=p.form==YONDER_OFFER_NONE || p.form==YONDER_OFFER_BUTTON || p.name.w>0;
+                    whose&=p.form==YONDER_OFFER_NONE || (host!=0 ? p.host.w>=host : p.host.w==0);
+                    whole&=p.form==YONDER_OFFER_NONE || p.form==YONDER_OFFER_BUTTON || p.name.w>=64;
                     button&=(p.save.w>0)==(save>0 && p.form!=YONDER_OFFER_NONE);
                 }
     check(inside,"file offer: no part leaves its box, whatever the box");
     check(apart,"file offer: no part lies on another");
-    check(whose,"file offer: a file of another site names its host in every form it has");
-    check(whole,"file offer: every form but Save alone names the file");
+    check(whose,"file offer: a file of another site has room to read its host in every form it has");
+    check(whole,"file offer: every form but Save alone has room to name the file");
     check(button,"file offer: Save is there when there is something to save, and only then");
     check(seen[0]>0 && seen[1]>0 && seen[2]>0 && seen[3]>0,"file offer: a small box gives each smaller form in turn");
     static const struct { const char *type, *kind; } kinds[]={
@@ -594,7 +716,7 @@ static int32_t fl_wide(void *ctx, const char *s, size_t len) {
 static void fl_cut(void) {
     static const struct { const char *text; size_t keep; int32_t room; const char *out; } rows[]={
         {"report.pdf",4,100,"report.pdf"},{"report.pdf",4,99,"re....pdf"},{"report.pdf",4,70,"....pdf"},
-        {"report.pdf",4,69,""},{"report.pdf",0,60,"rep..."},{"report.pdf",0,30,"..."},{"report.pdf",0,29,""},
+        {"report.pdf",4,69,"rep..."},{"report.pdf",4,29,""},{"report.pdf",0,60,"rep..."},{"report.pdf",0,30,"..."},{"report.pdf",0,29,""},
         {"files.other.test",YONDER_OFFER_CUT_START,130,"...other.test"},{"files.other.test",YONDER_OFFER_CUT_START,160,"files.other.test"},
         {"r\xc3\xa9sum\xc3\xa9.pdf",4,80,"r....pdf"},{"r\xc3\xa9sum\xc3\xa9.pdf",4,100,"r\xc3\xa9....pdf"},{"",0,0,""}};
     char out[64];

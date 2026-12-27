@@ -543,7 +543,7 @@ mutants = [
      '        frame_hashchange_owe(c, old);\n', '        (void)frame_hashchange_owe;\n', NAV),
     # A frame's reload is a load, whatever fragment its address has.
     ('nav-frame-reload-is-a-load', YONDER,
-     '        frame_navigate_to(p, again, &ask, ask.at_us);',
+     '        frame_navigate_to(p, again, &ask, ask.at_us, frame_ask_pressed(&ask));',
      '        page_navigate(p, again, &ask);', NAV),
     # javascript: in a frame runs for its own origin alone.
     ('nav-frame-javascript-any-origin', YONDER,

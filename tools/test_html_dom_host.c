@@ -3070,6 +3070,20 @@ static void t_iframe_addressed(void)
     os64_html_hold(doc, fr);
     check(!os64_html_insert(doc, box, frag, NULL) && os64_html_iframe_addressed(fr),
           "iframe addressed: the fragment inserted decides it");
+    // Whose link it was: the document's parser's, or a verb's.
+    check(os64_html_iframe_parsed(id_in(doc, "c")) && os64_html_iframe_parsed(id_in(doc, "r")),
+          "iframe parsed: the parser's iframes, addressed or not");
+    check(!os64_html_iframe_parsed(a) && !os64_html_iframe_parsed(b), "iframe parsed: put back by a verb, no more the parser's");
+    check(!os64_html_iframe_parsed(made) && !os64_html_iframe_parsed(fr) && !os64_html_iframe_parsed(inner) &&
+              !os64_html_iframe_parsed(copy_a),
+          "iframe parsed: made, written as a fragment, in a shadow tree, cloned: not the parser's");
+    check(!os64_html_iframe_parsed(tmpl->template_contents->first_child) && !os64_html_iframe_parsed(id_in(doc, "s")) &&
+              !os64_html_iframe_parsed(box) && !os64_html_iframe_parsed(NULL),
+          "iframe parsed: a template's contents, a foreign iframe, a div and NULL answer false");
+    // Markup the parser puts right by moving it is the parser's still.
+    os64_html_document_t *moved = parse("<b><p><iframe id=m src=x.html></iframe></b>y</p>");
+    check(moved && os64_html_iframe_parsed(id_in(moved, "m")), "iframe parsed: one the parser moved is the parser's");
+    os64_html_document_free(moved);
     os64_html_release(doc, fr);
     os64_html_release(doc, a);
     os64_html_release(doc, b);
