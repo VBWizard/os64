@@ -514,8 +514,22 @@ static void trans_ticks_stopped_cases(void)
     t.m.p.env.transitions_finish = t.m.p.env.ticks_stopped = true;
     trans_layout(&t, 700, true);
     expect("transitions: both stopped, and one that ticks under way", t.ended && t.ended_ticks, NULL);
+    // A layout that does not compare ends what runs too, by the ticks'
+    // stop alone or by both.
+    for (int both = 0; both < 2; both++) {
+        t.m.p.env.transitions_finish = t.m.p.env.ticks_stopped = false;
+        trans_set(&t, both ? "c" : "a", "class", "", 700);
+        trans_frame(&t, 700);
+        trans_frame(&t, 800);
+        expect("transitions: one that ticks is under way", !t.ended && !t.ended_ticks, NULL);
+        t.m.p.env.transitions_finish = both != 0;
+        t.m.p.env.ticks_stopped = true;
+        trans_layout(&t, 800, false);
+        expect(both ? "transitions: both stopped, a layout that does not compare ends it, both's"
+                    : "transitions: ticks stopped, a layout that does not compare ends it", t.ended && t.ended_ticks, NULL);
+    }
     t.m.p.env.ticks_stopped = false;
-    trans_set(&t, "a", "class", "", 700);
+    trans_set(&t, "a", "class", "off", 700);
     expect("transitions: the ticks running, none is theirs", t.ended && !t.ended_ticks, NULL);
     t.m.p.env.transitions_finish = false;
     close_trans(&t);
