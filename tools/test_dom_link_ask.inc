@@ -68,6 +68,11 @@ static void link_read_cases(void)
          "javascript:one()", "t", "nofollow NoReferrer", "n.txt"},
         {"an area", "const n=document.createElement('area');n.href='map';n.rel='noreferrer';document.body.appendChild(n);"
          "n.click();n.remove()", "https://example.test/dir/map", NULL, "noreferrer", NULL},
+        {"an area never in the page", "const n=document.createElement('area');n.href='map';n.click()",
+         NULL, NULL, NULL, NULL},
+        {"an area taken out of the page before its click",
+         "const n=document.createElement('area');n.href='map';document.body.appendChild(n);n.remove();n.click()",
+         NULL, NULL, NULL, NULL},
         {"two clicked, both removed", "a.click();a.remove();b.click();b.remove()",
          "https://example.test/dir/second", NULL, NULL, NULL},
         {"an address, then a link", "location.href='/loc';b.click();b.remove()",
