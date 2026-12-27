@@ -119,6 +119,16 @@ typedef struct {
     const double *values; /* Nonnegative user-unit lengths; borrowed by a provider. */
     size_t count;         /* Zero is solid; odd lists repeat to even length. */
     double offset;        /* Signed user units, reduced modulo the pattern. */
+    /* Above zero, how long the page says the path is (pathLength): values and
+     * offset are multiplied by the path's own length in user units over it.
+     * That length is the one the dashes are cut along, not
+     * svg_measure_length's, which is short on a circle: a whole number of
+     * periods ends where the path does. In a scene, more of these dashes than
+     * a geometry holds, or than the engine strokes in one paint's share of its
+     * work, paint no stroke, where a pattern without it is LIMIT.
+     * Zero leaves the values as they are; one below zero or not finite is
+     * refused. */
+    double path_length;
 } svg_dash_t;
 typedef struct {
     bool active, clip;
@@ -356,8 +366,9 @@ svg_status_t svg_path_parse(svg_context_t *, svg_string_t, svg_path_t **, svg_pa
 svg_status_t svg_path_from_shape(svg_context_t *, const svg_shape_t *, svg_path_t **,
                                  svg_parse_result_t *);
 /* An attribute that is one number (pathLength): the path scanner's number with
- * white space around it, as the float it is stored as. Zero and false for any
- * other text, a unit or a value past a float among them. */
+ * white space around it and one comma after it at most, as the float it is
+ * stored as (Chrome 159's reading; Firefox takes no comma). Zero and false for
+ * any other text, a unit or a value past a float among them. */
 bool svg_number_attribute(svg_string_t, double *out);
 const svg_command_t *svg_path_commands(const svg_path_t *, size_t *count);
 svg_status_t svg_path_release(svg_context_t *, svg_path_t *);
@@ -395,18 +406,13 @@ svg_status_t svg_measure_release(svg_context_t *, svg_measure_t *);
  * answer does not depend on how large it is drawn. Nothing drawn (no command,
  * width zero, moves alone) is an outline without commands. LIMIT and
  * UNSUPPORTED are the painter's own refusals, and a geometry table without
- * outline_commands is UNSUPPORTED.
- * path_length, above zero, is how long the page says the path is: dashes and
- * offset are multiplied by the path's own length in user units, before map,
- * over it. That length is the one the dashes are cut along, not
- * svg_measure_length's, which is short on a circle: a whole number of periods
- * ends where the path does. */
+ * outline_commands is UNSUPPORTED. The dash's path_length is of the path
+ * before map. */
 typedef struct {
     const os64_geometry_backend_t *geometry;
     os64_geometry_map_t map;
     os64_geometry_stroke_t stroke;
     svg_dash_t dash;
-    double path_length;
     uint64_t max_geometry_work;
 } svg_stroke_options_t;
 svg_status_t svg_stroke_outline(svg_context_t *, const svg_path_t *, const svg_stroke_options_t *,

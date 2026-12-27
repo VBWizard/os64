@@ -28,6 +28,9 @@ struct svg_geometry {
     Context *owner;
     os64_geometry_command_t *commands;
     size_t count, capacity;
+    /* A stroke's geometry was at the command limit and turned a command away:
+     * the one SVG_LIMIT that is neither memory's nor work's. */
+    bool full;
 };
 struct svg_scene {
     Context *owner;
@@ -86,9 +89,19 @@ Status svg_stroke_geometry(Context *, const svg_geometry_t *, const Map *, doubl
 /* The geometry's length as svg_stroke_geometry measures it to place dashes
  * under the same map and error. */
 Status svg_stroke_length(Context *, const svg_geometry_t *, const Map *, double error, double *length);
+/* `in`, which has dashes, times `scale` (a part in 2^20 over), its path_length
+ * spent. `unit` is what a user unit measures in the result: a dash that is 0 in
+ * a browser's float is 0 here. The values are the caller's to svg_free, NULL on
+ * a refusal; a number that is not finite is SVG_LIMIT. */
+Status svg_scaled_dash(Context *, const svg_dash_t *in, double scale, double unit, svg_dash_t *out);
 /* Under round and square caps, each centreline contour that stays within
- * `near` of its first point moves to `caps` as the dot a zero-length one is:
- * an engine whose grid cannot hold the contour refuses the whole stroke. */
+ * `near` of its first point moves to `caps` as a dot, a square one standing
+ * along the contour: an engine whose grid cannot hold the contour refuses the
+ * whole stroke. The dots are lowered under map and error, as
+ * svg_stroke_geometry's are. */
 Status svg_stroke_dots(Context *, svg_geometry_t *centerline, svg_geometry_t *caps, const svg_style_t *,
-                       double near, double error);
+                       const Map *, double near, double error);
+/* `near` for an engine whose grid is 1/256 of a unit, or of a device pixel
+ * where that is finer: four steps of it. */
+#define SVG_DOT_REACH (1.0 / 64)
 #endif

@@ -554,6 +554,11 @@ static void text_tspan_effect_cases(const char *dir)
                                    "style='transform:translate(0px,30px)'>H</tspan></text>"));
     assert(text_same_picture(
         flat, "<text x=10 y=50 font-size=20>H<tspan transform='bogus('>H</tspan></text>"));
+    // Text has no pathLength: its dashes are the lengths written.
+    assert(text_same_picture("<text x=10 y=50 font-size=40 fill=none stroke=red stroke-width=3 "
+                             "stroke-dasharray='6 4' pathLength=1>HI</text>",
+                             "<text x=10 y=50 font-size=40 fill=none stroke=red stroke-width=3 "
+                             "stroke-dasharray='6 4'>HI</text>"));
     static const char *const effects[] = {"clip-path='url(#tiny)'", "style='clip-path:url(#tiny)'",
                                           "mask='url(#hide)'", "style='mask:url(#hide)'",
                                           "filter='url(#flood)'",

@@ -497,8 +497,13 @@ bool svg_number_attribute(svg_string_t text, double *out)
     for (size_t i = 0; i < text.size; ++i)
         if (text.data[i] == '.' && (i + 1 == text.size || !digit(text.data[i + 1])))
             return false;
-    if (!whitespace(&p) || !number(&p, &v) || !whitespace(&p) || p.at != text.size ||
-        fabs(v) >= 0x1.ffffffp+127)
+    if (!whitespace(&p) || !number(&p, &v) || !whitespace(&p))
+        return false;
+    if (p.at < text.size && text.data[p.at] == ',') {
+        ++p.at;
+        whitespace(&p);
+    }
+    if (p.at != text.size || fabs(v) >= 0x1.ffffffp+127)
         return false;
     *out = (float)v;
     return true;
