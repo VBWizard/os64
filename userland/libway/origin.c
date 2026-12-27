@@ -1389,14 +1389,15 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     size_t at = 0;
     // Fetch Metadata § 3 step 1: none of it to a URL that is not
     // potentially trustworthy. The client hints are a secure-context
-    // feature, so they follow the same rule; and Chrome asks for a
-    // worker's script without them.
+    // feature, so they follow the same rule; and Chrome leaves them off a
+    // preflight, a worker's script and whatever a worker then asks for.
     bool trustworthy = way_origin_trustworthy(to);
+    bool hinted = trustworthy && !m->preflight && !m->from_worker && m->dest != WAY_DEST_WORKER;
     bool ok = true;
     if (m->reload && id != NULL && id->reload_cache_control != NULL)
         ok = lines_add(out, cap, &at, "Cache-Control: ", id->reload_cache_control) &&
              lines_add(out, cap, &at, "\r\n", NULL);
-    if (ok && trustworthy && !m->preflight && m->dest != WAY_DEST_WORKER && id != NULL && id->hints != NULL)
+    if (ok && hinted && id != NULL && id->hints != NULL)
         ok = lines_add(out, cap, &at, id->hints, NULL);
     // Upgrade Insecure Requests § 3.2: every navigation asks, wherever it
     // goes; a trustworthy one is the answer it prefers.

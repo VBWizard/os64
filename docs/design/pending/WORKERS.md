@@ -692,10 +692,10 @@ of global beside the agent so the window's answer and the worker's are
 one row. A worker keeps the agent it was born under: its record carries
 the text, since the provider is the window's thread's and is never
 called from a worker's, and a worker started after the agent changes has
-the new one. A worker's requests are the page's (§ Fetch), so their
-client hints and header order need nothing here. A worker's member
-census (CL.29) is its own tally, handed to the page's record with the
-`ended` note and never written across threads.
+the new one. A worker's requests carry the page's lines in the page's
+order, less the client hints (§ Fetch). A worker's member census (CL.29)
+is its own tally, handed to the page's record with the `ended` note and
+never written across threads.
 
 ### Secure contexts
 
@@ -816,6 +816,32 @@ what follows is the shape.
   policy, which its binding resolved against the worker's own address.
   Cookies, the cache, the preflight cache and mixed content are the
   window's, as the page's are.
+- **What it says of the browser.** The agent preset's lines, in the order
+  a page's request has them, without the client hints (`sec-ch-ua`,
+  `-mobile`, `-platform`): Chrome sends the three on a document's
+  requests and on none a worker makes. The request says a worker asks
+  (`way_metadata_t`'s `from_worker`), which its preflight and every hop of
+  its redirects carry; the destination cannot say it, a page's `fetch`
+  having the same one. The requests below were read in Chrome 159 over
+  HTTP/1.1 (the frames-f3 kit's `workerscope/reports/chrome4-requests.txt`),
+  and yonder holds every request of a worker to the one rule they show:
+
+  | The request | Client hints |
+  |---|---|
+  | a worker's own script | none |
+  | a worker's `fetch` and `importScripts`, to its own origin or another | none |
+  | a worker's `XMLHttpRequest`, async and sync, to its own origin | none |
+  | a worker's `fetch` and `importScripts` a redirect takes to another origin | none on either hop |
+  | a `blob:` worker's `fetch`, a `data:` worker's, a frame's worker's | none |
+  | a preflight, a page's or a worker's | none |
+  | the page's own: scripts, a module and its `import()`, `fetch`, `XMLHttpRequest`, a redirect's hops, while a worker lives and after | all three |
+
+  A page's `fetch` and its worker's share a kept reply, as in Chrome (a
+  `data:` worker's does not: DEBTS.md, its cache partition). One whose
+  `Vary` names a hint is not shared: Chrome keeps it, finds the other's
+  request does not match, and asks again; yonder's fetch job cannot say
+  what a `Sec-` line held, so it keeps no such reply (SCRIPT_CACHE.md,
+  `request_value`).
 - **The answer.** A body from the network streams down the pipe: the
   worker's loop hands its head, its pieces as the binding asks, and its
   end to its own binding's `os64_dom_fetch_head/_body/_end`, the page's
@@ -1161,13 +1187,13 @@ takes its queue whole. A `FETCH` is built as the page's own request is
 (`request_job_as`, the page's builder with the origin and referrer
 given): the worker's origin (a `data:` worker's opaque, a `blob:`
 worker's its blob's), the referrer its binding resolved against the
-worker's address, the owner page's cookies and cache. A `CANCEL`
-cancels the job its relay names. An `IMPORT` is a script job, as the
-worker's own script's: destination `script`, mode `no-cors`, cookies
-sent, the worker's address as referrer, a `blob:` address's entry from
-the owner's store, `data:` read in place. A record that is closing has
-its queue dropped and every `Out` cancelled; the window is the one
-dropper of that queue.
+worker's address, the owner page's cookies and cache, no client hints. A
+`CANCEL` cancels the job its relay names. An `IMPORT` is a script job, as
+the worker's own script's: destination `script`, mode `no-cors`, cookies
+sent, no client hints, the worker's address as referrer, a `blob:`
+address's entry from the owner's store, `data:` read in place. A record
+that is closing has its queue dropped and every `Out` cancelled; the
+window is the one dropper of that queue.
 
 **The way back.** A job's reap (`workers_reaped`) records the request
 on the owner's record, marked `(worker)`, then hands the record its
