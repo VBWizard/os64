@@ -17,6 +17,9 @@
 #define FN_O "<iframe id=o name=n src=https://other.test/o.html></iframe>"
 /* A sandbox that leaves its frame the page's origin. */
 #define FN_BOXED " sandbox='allow-scripts allow-same-origin'"
+/* A javascript: address that says in the page which document ran it. */
+#define FN_CODE "\"javascript:void(top.document.getElementById('out').textContent='ran in '+location.href)\""
+#define FN_NOT_ITS_ORIGIN "not run: a javascript: address asked of a frame by a document of another origin"
 
 typedef struct {
     const char *name, *more, *act, *went;
@@ -186,12 +189,35 @@ static const FnRow kFnRows[]={
      .went="",.log="1",.out=""},
     {.name="a string it makes is the frame's document",.attrs=" name=k",
      .act="l.target='k';l.href='javascript:\"<p id=x>str</p>\"';l.click()",.went="",.lands="a"},
-    {.name="in another origin's frame it runs nowhere",.url=FW_OTHER,.attrs=" name=k",
-     .act="l.target='k';l.href='javascript:void L(1)';l.click()",.went="",.log="",.out=""},
+    {.name="in another origin's frame it runs nowhere, and is said",.url=FW_OTHER,.attrs=" name=k",
+     .act="l.target='k';l.href='javascript:void L(1)';l.click()",.went="",.log="",.out="",.says=FN_NOT_ITS_ORIGIN},
+    /* The kit's chrome_door_js.txt: a frame no script has touched has no
+     * window till the frames' turn. */
+    {.name="it runs in a frame no script has touched",.more=FN_N,.act="l.target='n';l.href=" FN_CODE ";l.click()",.went="",
+     .out="ran in about:blank"},
+    {.name="as a form's action too",.more=FN_N,.act="f.target='n';f.action=" FN_CODE ";f.submit()",.went="",
+     .out="ran in about:blank"},
+    {.name="and a POST's",.more=FN_N,.act="f.target='n';f.method='post';f.action=" FN_CODE ";f.submit()",.went="",
+     .out="ran in about:blank"},
+    {.name="and open()'s",.more=FN_N,.act="open(" FN_CODE ",'n')",.went="",.out="ran in about:blank"},
+    {.name="and in one in a frame no script has touched",.more=FN_M,.act="l.target='g';l.href=" FN_CODE ";l.click()",.went="",
+     .out="ran in about:blank"},
+    {.name="and from a frame, in its sibling",.by_frame=true,.more=FN_N,.act="l.target='n';l.href=" FN_CODE ";l.click()",
+     .went="",.out="ran in about:blank"},
+    {.name="a string it makes there is the frame's document",.more=FN_N,
+     .act="l.target='n';l.href='javascript:\"<p id=x>str</p>\"';l.click()",.went="",.lands="n"},
+    {.name="in another origin's frame no script has touched it runs nowhere, and is said",.more=FN_O,
+     .act="l.target='n';l.href=" FN_CODE ";l.click()",.went="",.out="",.says=FN_NOT_ITS_ORIGIN},
+    {.name="nor in a sandboxed one, though its scripts are allowed",
+     .more="<iframe id=n name=n sandbox=allow-scripts></iframe>",.act="l.target='n';l.href=" FN_CODE ";l.click()",.went="",
+     .out="",.says="a javascript: address asked of a frame (its sandbox has no allow-same-origin)"},
     {.name="nor in a frame whose sandbox has no scripts",.more="<iframe id=n name=n sandbox=allow-same-origin></iframe>",
-     .act="l.target='n';l.href='javascript:void top.L(1)';l.click()",.went="",.out=""},
+     .act="l.target='n';l.href=" FN_CODE ";l.click()",.went="",.out="",
+     .says="a javascript: address (the sandbox has no allow-scripts)"},
+    {.name="it runs in one whose sandbox allows both",.more="<iframe id=n name=n" FN_BOXED "></iframe>",
+     .act="l.target='n';l.href=" FN_CODE ";l.click()",.went="",.out="ran in about:blank"},
     {.name="nor in one taken away after the click",.more=FN_N,
-     .act="l.target='n';l.href='javascript:void top.L(1)';l.click();E('n').remove()",.went="",.out=""},
+     .act="l.target='n';l.href=" FN_CODE ";l.click();E('n').remove()",.went="",.out=""},
     {.name="a blob: address revoked at once",.more=FN_N,
      .act="l.href=URL.createObjectURL(new Blob(['<p id=x>blob</p>'],{type:'text/html'}));l.target='n';l.click();"
           "URL.revokeObjectURL(l.href)",.went="",.lands="n"},
@@ -350,7 +376,7 @@ static void fn_rows(void) {
         const char *log=r->log!=NULL ? frames_text_in(frames_of(&g.page,"a"),"log") : NULL;
         bool ok=a!=NULL && told && waited && os64_streq(fw_went(),r->went) && landed && (r->lands!=NULL || r->went[0]!='\0' ||
                 shown==0) && (r->says==NULL || frames_record_has(r->says)) && (log==NULL || os64_streq(log,r->log)) &&
-                (r->out==NULL || os64_streq(probe_text_of("out"),r->out)) && s_pages_followed==0 &&
+                (r->out==NULL || os64_streq(probe_text_of("out"),r->out)) && s_pages_followed==0 && s_frames_js==0 &&
                 asked==r->asks && (g.asker!=ASK_WINDOW || asked);
         if (!ok) fprintf(stderr,"%s: want [%s] in [%s], told %d, waited %d, waiting %d, landed %d, shown %d, log [%s], "
                          "asked %d, asker %d\n",name,r->went,r->lands!=NULL ? r->lands : "",told,waited,
@@ -474,6 +500,37 @@ static void fn_pressed(int input) {
     }
 }
 
+/* A person's press on a javascript: link or form naming a frame no script
+ * has touched; with the page's scripts off nothing runs, and that is said. */
+static void fn_pressed_code(int input) {
+    static const char *const inputs[]={"scripts off","classic","modern"};
+    static const struct { const char *body, *name; } rows[]={
+        {"<a href=" FN_CODE " target=n>l</a>","a link"},
+        {"<form action=" FN_CODE " target=n><button>go</button></form>","a form"},
+    };
+    char name[200], html[2048];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        snprintf(html,sizeof(html),"<style>html,body{margin:0}a,button{display:block;width:100px;height:25px;margin:0;border:0;"
+                 "padding:0}</style>%s<p id=out></p>" FN_N,rows[i].body);
+        probe_modern_off=input!=2;
+        frames_load_page(html,FW_ORIGIN "/page",input!=0);
+        probe_modern_off=false;
+        fi_settle();
+        fi_settle();
+        forms_place();
+        fw_from=nfake_requests;
+        fi_ui_click(50,12);
+        (void)view_turns();
+        fi_settle();
+        fi_settle();
+        snprintf(name,sizeof(name),"named (%s): %s of code pressed, at a frame no script has touched",inputs[input],rows[i].name);
+        const char *out=frames_text_in(&g.page,"out");
+        fw_check(os64_streq(out,input!=0 ? "ran in about:blank" : "") && fw_went()[0]=='\0' && s_frames_js==0 &&
+                 frames_record_has("not run: a javascript: address")==(input==0),name);
+        fw_drop();
+    }
+}
+
 /* A page its response sandboxes finds its own frames, of its origin or not,
  * and a frame of one of them. */
 static void fn_page_sandboxed(void) {
@@ -591,6 +648,7 @@ static void frames_named_cases(void) {
     fn_open_asks();
     fn_popups_off();
     for (int input=0;input<3;input++) fn_pressed(input);
+    for (int input=0;input<3;input++) fn_pressed_code(input);
     fn_page_sandboxed();
     fn_scripts_ended();
     fn_refusals();

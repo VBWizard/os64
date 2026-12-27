@@ -1408,13 +1408,16 @@ typedef struct Page {
     // too.
     char *frame_given_referrer;
     bool frame_holders_cookies;
-    // The frame's javascript: address while it is asked (frame_js_ask):
-    // `js_token`, its item in its document's host (`js_host`, compared,
-    // never called through), 0 when none is asked; `js_commits`, the
+    // The frame's javascript: address while it is asked (frame_js_asked):
+    // `js_kept`, the address, waiting for the frames' turn to give the
+    // document a window to run it in, NULL otherwise; `js_token`, its item
+    // in the document's host (`js_host`, compared, never called through)
+    // once it is queued there, 0 until then; `js_commits`, the
     // document it was asked of (frame_commits then); `js_birth`, the
     // frame's birth load held for it; `js_answered`, its run is over, with
     // what it left in `js_result` (a GIVEN text the Page's until the
     // frames' turn takes it: frames_javascript).
+    char *js_kept;
     uint32_t js_token;
     const yonder_scripts_t *js_host;
     uint64_t js_commits;
@@ -5599,8 +5602,9 @@ static bool s_frames_hosts_moved;
 // count moved) are marked going; each Page's frames follow its document;
 // the navigations its policy accepted, and the links and forms followed
 // from inside its frames, are performed (frames_navigations, one compare
-// each when there is none); then the javascript: addresses whose runs
-// are over are acted on (frames_javascript, after the navigations, which
+// each when there is none); then the javascript: addresses kept for a
+// frame with no window are queued and those whose runs are over are acted
+// on (frames_javascript, after the navigations, which
 // cancel an ask not yet acted on: § A frame's javascript: address; one
 // compare when no Page holds one); while any Page is going, the going are
 // settled. A navigation is performed from the address and origin its
@@ -6788,12 +6792,16 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 //   takes from it (frame_js_parents), the document itself may (PageAsk.own),
 //   and any asker may when the two
 //   documents' origins are the same (frame_js_origin), unless the iframe's
-//   `sandbox` refuses an origin by now (frame_js_boxed). Otherwise nothing
-//   happens: no line, and at the frame's birth no load either.
+//   `sandbox` refuses an origin by now (frame_js_boxed). Otherwise it runs
+//   nothing, and at the frame's birth fires no load either.
 // - WHEN IT RUNS: queued in the frame's document's host
-//   (yonder_scripts_address_string), after the asking task. Its scripts
-//   off says nothing; stopped says so; a sandbox without allow-scripts
-//   says so as a link's address does. None of these runs anything.
+//   (yonder_scripts_address_string), after the asking task. A document no
+//   script has touched has none, and a link's or a form's ask can come from
+//   inside libdom, which makes no window under the call it is in
+//   (scripts.h, the host's `follow`): the frames' turn joins the frame and
+//   queues it (Page.js_kept). A document that runs no scripts, or whose
+//   page's have stopped, runs nothing.
+// - WHAT IS NOT RUN IS SAID, on the page's record, with the reason.
 // - ONE AT A TIME: an ask while one is asked, or while its answer waits
 //   for the frames' turn, is dropped. A navigation of the frame that
 //   BEGINS while the code waits to run cancels it (frame_js_cancel), as
@@ -6845,11 +6853,19 @@ static void frame_js_origin(Page *p, way_origin_t *out)
         page_origin(p, out);
 }
 
+// Whether `c` holds an ask: kept, queued, running or answered.
+static bool frame_js_asked(const Page *c)
+{
+    return c->js_token != 0 || c->js_kept != NULL;
+}
+
 // `c`'s javascript: address is forgotten: a result it left is freed.
 static void frame_js_forget(Page *c)
 {
-    if (c->js_token != 0)
+    if (frame_js_asked(c))
         s_frames_js--;
+    os64_free(c->js_kept);
+    c->js_kept = NULL;
     os64_free(c->js_result.text);
     os64_memset(&c->js_result, 0, sizeof(c->js_result));
     c->js_token = 0;
@@ -6902,16 +6918,42 @@ static bool frame_js_boxed(const Page *c)
     return own != NULL && (way_sandbox_parse(own->value, os64_strlen(own->value)) & WAY_SANDBOX_ORIGIN) != 0;
 }
 
+// `c`'s document is given `url` to run, the frame joined for it, its token
+// in `*token`. False, with the reason on the record, when it runs nothing.
+static bool frame_js_queue(Page *c, const char *url, uint32_t *token)
+{
+    yonder_scripts_t *root = page_scripts(page_root(c));
+    const char *why = "not run: a javascript: address could not be queued in its frame";
+    if (!c->scripting || !g.scripts_on) {
+        why = "not run: a javascript: address asked of a frame whose scripts are off";
+    } else if (root != NULL && !yonder_scripts_alive(root)) {
+        why = "not run: this page's scripts have stopped";
+    } else if (c->sandbox & WAY_SANDBOX_SCRIPTS) {
+        yonder_diag_failed(frames_diag(c), "sandbox", "a javascript: address (the sandbox has no allow-scripts)");
+        return false;
+    } else {
+        yonder_scripts_t *m = frame_join(c);
+        if (m != NULL && yonder_scripts_address_string(m, url, token) == YONDER_ADDRESS_QUEUED) {
+            c->js_host = m;
+            return true;
+        }
+    }
+    yonder_diag_failed(frames_diag(c), "navigation", why);
+    return false;
+}
+
 // `c` is asked to go to `url`, a javascript: address, by `ask` (NULL: its
 // parent's `src`), at its birth or not (`birth`): the section's rules.
 static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birth)
 {
     // An ask of a document a commit has since replaced is over, whatever
     // the frames' turn has yet to do with it.
-    if (c->js_token != 0 && c->js_commits == c->frame_commits)
+    if (frame_js_asked(c) && c->js_commits == c->frame_commits)
         return;
     frame_js_forget(c);
     if (frame_js_boxed(c)) {
+        yonder_diag_failed(frames_diag(c), "sandbox",
+                           "a javascript: address asked of a frame (its sandbox has no allow-same-origin)");
         if (birth)
             frame_js_birth_settled(c, false);
         return;
@@ -6927,30 +6969,32 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
             asker = *ask->origin;
         frame_js_origin(c, &own);
         if (!way_origin_same(&asker, &own)) {
+            yonder_diag_failed(frames_diag(c), "navigation",
+                               "not run: a javascript: address asked of a frame by a document of another origin");
             if (birth)
                 frame_js_birth_settled(c, false);
             return;
         }
     }
-    yonder_scripts_t *root = page_scripts(page_root(c));
-    yonder_scripts_t *m = NULL;
+    // A frame its parent's `src` asks can join where that is performed; a
+    // document's own ask may have libdom's call round it, which cannot.
     uint32_t token = 0;
-    if (!c->scripting || !g.scripts_on) {
-        // Scripts off: nothing to say.
-    } else if (root != NULL && !yonder_scripts_alive(root)) {
-        yonder_diag_failed(frames_diag(c), "navigation", "not run: this page's scripts have stopped");
-    } else if (c->sandbox & WAY_SANDBOX_SCRIPTS) {
-        yonder_diag_failed(frames_diag(c), "sandbox", "a javascript: address (the sandbox has no allow-scripts)");
+    char *kept = NULL;
+    bool held;
+    if (ask != NULL && page_host(c) == NULL) {
+        held = (kept = text_copy(url)) != NULL;
+        if (!held)
+            yonder_diag_failed(frames_diag(c), "navigation", "not run: no memory to keep a javascript: address");
     } else {
-        m = frame_join(c);
+        held = frame_js_queue(c, url, &token);
     }
-    if (m == NULL || yonder_scripts_address_string(m, url, &token) != YONDER_ADDRESS_QUEUED) {
+    if (!held) {
         if (birth)
             frame_js_birth_settled(c, true);
         return;
     }
+    c->js_kept = kept;
     c->js_token = token;
-    c->js_host = m;
     c->js_commits = c->frame_commits;
     c->js_birth = birth;
     s_frames_js++;
@@ -6963,7 +7007,7 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
 // commit has overtaken keeps nothing: the new document's loads do.
 static bool frame_js_holds(const Page *c)
 {
-    return c->js_token != 0 && c->js_commits == c->frame_commits;
+    return frame_js_asked(c) && c->js_commits == c->frame_commits;
 }
 
 // A navigation of `c` begins, and what it comes to is the frame's birth
@@ -6973,10 +7017,10 @@ static bool frame_js_holds(const Page *c)
 // Scloc and Scnoneb).
 static void frame_js_cancel(Page *c)
 {
-    if (c->js_token == 0)
+    if (!frame_js_asked(c))
         return;
     yonder_scripts_t *host = page_host(c);
-    if (!c->js_answered && host == c->js_host)
+    if (c->js_token != 0 && !c->js_answered && host == c->js_host)
         yonder_scripts_address_cancel(host, c->js_token);
     frame_js_forget(c);
 }
@@ -6989,7 +7033,8 @@ static void frame_js_cancel(Page *c)
 static void frame_js_reopened(Page *c)
 {
     const yonder_scripts_t *host = page_host(c);
-    if (c->js_token != 0 && !(host == c->js_host && yonder_scripts_address_running(host, c->js_token)))
+    if (frame_js_asked(c) &&
+        !(c->js_token != 0 && host == c->js_host && yonder_scripts_address_running(host, c->js_token)))
         frame_js_forget(c);
 }
 
@@ -7063,11 +7108,21 @@ static bool frame_js_commit(Page *c, char *text, size_t length)
     return true;
 }
 
-// `c`'s javascript: address at the frames' turn: one still waiting to run
-// waits; one whose run is over (or whose host let it go unrun, which
-// answers nothing) is acted on and forgotten.
+// `c`'s javascript: address at the frames' turn: one kept is queued, the
+// frame joined; one still waiting to run waits; one whose run is over (or
+// whose host let it go unrun, which answers nothing), or which could not be
+// queued, is acted on and forgotten.
 static void frame_js_turn(Page *c)
 {
+    if (c->js_kept != NULL && !c->frame_going && c->frame_commits == c->js_commits) {
+        uint32_t token;
+        if (frame_js_queue(c, c->js_kept, &token)) {
+            os64_free(c->js_kept);
+            c->js_kept = NULL;
+            c->js_token = token;
+            return;
+        }
+    }
     const yonder_scripts_t *host = page_host(c);
     bool same = host == c->js_host && c->frame_commits == c->js_commits;
     if (!c->js_answered && same && yonder_scripts_address_waiting(host, c->js_token))
@@ -7113,7 +7168,7 @@ static void frame_js_turn(Page *c)
 static void frames_javascript(Page *p)
 {
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
-        if (c->js_token != 0)
+        if (frame_js_asked(c))
             frame_js_turn(c);
         frames_javascript(c);
     }

@@ -517,8 +517,8 @@ static void frames_javascript_cases(void) {
           "frames javascript K22: asked by the frame itself, the referrer is the replaced document's");
     load_drop();
 
-    /* J6, K6r, K6h, K6x: a cross-origin frame. src: nothing, no load, no
-     * line. Location by href or replace(), the scheme in any case: a
+    /* J6, K6r, K6h, K6x: a cross-origin frame. src: nothing, no load, and
+     * the record says so. Location by href or replace(), the scheme in any case: a
      * SecurityError at the setter, nothing queued. */
     fake_answer(NULL, "https://other.test/b.html", 200, html_type, "<p id=x>b</p>");
     load_open(FJS_PAGE "<iframe id=b src=https://other.test/b.html></iframe><script>hear('b')</script>");
@@ -527,8 +527,8 @@ static void frames_javascript_cases(void) {
           "frames javascript J6: the page sets a cross-origin frame's src to javascript:");
     fload_settle();
     fjs_check(os64_streq(fjs_text("b", "x"), "b") && os64_streq(load_log(), "b,page") && s_frames_js == 0 &&
-          !fjs_record_has("javascript: address"),
-          "frames javascript J6: a cross-origin frame's src runs nothing, loads nothing and says nothing");
+          fjs_record_has("not run: a javascript: address asked of a frame by a document of another origin"),
+          "frames javascript J6: a cross-origin frame's src runs nothing, loads nothing, and is said not run");
     fjs_check(frames_js("var w=frames[0];try{w.location.href='javascript:void 0'}catch(e){note(e.name)}"
                     "try{w.location.href='JavaScript:void 0'}catch(e){note(e.name)}"
                     "try{w.location.replace(\"javascript:'<p id=x>ran</p>'\")}catch(e){note(e.name)}"),
@@ -669,13 +669,13 @@ static void frames_javascript_cases(void) {
           "frames javascript (d): the page's scripts stopped, nothing runs and the record says so");
     load_drop();
 
-    /* Scripts off: nothing runs, nothing is said, the birth's load. */
+    /* Scripts off: nothing runs, and it is said; the birth's load. */
     frames_load_page("<iframe id=j src=\"javascript:'<p id=x>s</p>'\"></iframe>", "https://fixture.test/page", false);
     frames_scripts_settle();
     j = frames_of(&g.page, "j");
     fjs_check(j != NULL && j->loaded && os64_streq(frames_text_in(j, "x"), "") && s_frames_js == 0 &&
-          !fjs_record_has("javascript"),
-          "frames javascript (d): scripts off, nothing runs and nothing is said");
+          fjs_record_has("not run: a javascript: address asked of a frame whose scripts are off"),
+          "frames javascript (d): scripts off, nothing runs and the record says so");
     frames_load_drop();
 
     /* A frame its page touches in the task that made it is born, and

@@ -30,8 +30,8 @@
 // (os64_dom_context_navigation_held), but for a place in the target's own
 // document: that one goes nowhere while something waits that leaves the
 // document (`<a href="#" onclick="location='/next'">` goes to /next in
-// Chrome 159 and Firefox). A javascript: address waits nowhere and lets go
-// of nothing: its code is queued at once (§ A frame's javascript: address).
+// Chrome 159 and Firefox). A javascript: address does not wait here and lets
+// go of nothing: it is the frame's own ask (§ A frame's javascript: address).
 
 typedef struct Followed {
     os64_page_request_t request;        // what is sent; the root's request or a frame's load takes its body
@@ -300,6 +300,8 @@ static void followed_code(Page *asker, Page *target, const char *address, const 
                           bool by_person)
 {
     if (!page_runs_scripts(target) || (target->parent == NULL && page_scripts(target) == NULL)) {
+        yonder_diag_failed(frames_diag(asker), "navigation",
+                           "not run: a javascript: address aimed at a document whose scripts are off or have stopped");
         if (by_person)
             status_rest("That runs a script, and this page's scripts are off or have stopped.");
         return;
@@ -311,8 +313,10 @@ static void followed_code(Page *asker, Page *target, const char *address, const 
     }
     way_origin_t own;
     frame_js_origin(target, &own);
-    if (way_origin_same(&own, &from->source_origin) &&
-        !yonder_scripts_address(page_scripts(target), address, NULL))
+    if (!way_origin_same(&own, &from->source_origin))
+        yonder_diag_failed(frames_diag(target), "navigation",
+                           "not run: a javascript: address aimed at the page by a frame of another origin");
+    else if (!yonder_scripts_address(page_scripts(target), address, NULL))
         say_failed(frames_diag(target), "script javascript:", "the link's script could not be queued");
 }
 

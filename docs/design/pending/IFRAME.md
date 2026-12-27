@@ -3346,8 +3346,8 @@ address is unchanged (DECLINED.md).
   whatever the first address came to (`chrome_f37u7.txt`).
   **The iframe's own `sandbox`, as it reads now, must allow an origin**
   (`frame_js_boxed`): while it lacks `allow-same-origin` no code runs in
-  the frame, whoever asks, its own document among them, and nothing is
-  said (`chrome_f37x.txt`, 99 rows of what the attribute was and has
+  the frame, whoever asks, its own document among them
+  (`chrome_f37x.txt`, 99 rows of what the attribute was and has
   become; Firefox runs the same ones). It is read when the frames' turn
   performs the ask, where those browsers read it at the ask itself
   (`chrome_f37y.txt`; DEBTS.md, "A frame's sandbox is read at the frames'
@@ -3355,14 +3355,24 @@ address is unchanged (DECLINED.md).
   `allow-scripts` there nothing runs.
   Otherwise a `location.href` or `location.replace()` from another origin
   throws a SecurityError in the setter, before anything is queued (libdom
-  `context_navigate`); a `src` set from another origin runs nothing and
-  says nothing. A frame whose sandbox lacks `allow-scripts` runs nothing
-  and says so on the record; one whose page has scripts off runs nothing
-  silently; one whose page's scripts have stopped says `not run: this
-  page's scripts have stopped`.
+  `context_navigate`); a `src` set from another origin runs nothing. Nor
+  does a frame whose sandbox lacks `allow-scripts`, one whose scripts are
+  off, or one whose page's scripts have stopped.
+  **What is not run is said**, on the page's record, with its reason: the
+  asker's other origin, a `sandbox` without `allow-same-origin` or without
+  `allow-scripts`, scripts off or stopped, or no window or memory for it.
 - **When it runs.** The ask queues the code as a task of the frame's
   document (`yonder_scripts_address_string`), one at a time: a second ask
-  while one waits is dropped. A navigation of the frame that begins while
+  while one waits is dropped.
+  **A frame no script has touched** has no window to queue it in, and
+  yonder can make none while libdom is inside its `follow` call, which is
+  where a script's `click()` or `submit()` asks. The address is kept on the
+  frame's Page (`Page.js_kept`), and the frames' turn joins the frame and
+  queues it. The page's load waits for it, and a navigation of the frame
+  cancels it, as for one queued at the ask. The kit's
+  `named/chrome_door_js.txt` is the capture: a link, a form's action and
+  `window.open` at a named frame run the code there whether or not a
+  script has touched it. A navigation of the frame that begins while
   the code waits cancels it (`frame_js_cancel`), and so does a
   `document.open()` on its document (`frame_js_reopened`, rows M, O and
   P): the code never runs. One that begins after the run and before the
