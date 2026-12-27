@@ -61,13 +61,13 @@ static bool pointer_in_view(int32_t x, int32_t y)
     return x >= v.x && y >= v.y && (int64_t)x < (int64_t)v.x + v.w && (int64_t)y < (int64_t)v.y + v.h;
 }
 
-// The widget of frame `c`'s holding libui's grab (a press held on it), NULL
-// for none: looked for in `c`'s run of the list (forms_spans).
+// The control's widget of frame `c`'s holding libui's grab (a press held on
+// it), NULL for none: looked for in `c`'s run of the list (forms_spans).
 static const FormWidget *frame_widget_held(const Page *c)
 {
     int32_t end = c->fw_first + c->fw_count < g.nfw ? c->fw_first + c->fw_count : g.nfw;
     for (int32_t i = c->fw_first; g.ui.grab != NULL && i < end; i++)
-        if (g.fw[i]->w == g.ui.grab && g.fw[i]->page == c)
+        if (g.fw[i]->w == g.ui.grab && g.fw[i]->page == c && g.fw[i]->kind != FW_OFFER)
             return g.fw[i];
     return NULL;
 }
@@ -649,6 +649,9 @@ static bool pointer_route(const os64_gui_event_t *ev)
     // boundary when the cursor leaves the viewport.
     if (!active && !inside && !motion && !presence) return false;
     if (!active && pointer_grabbed_off_page()) return false;
+    // A press on a frame's line for a file is the window's, and no document
+    // round it hears of it (frame_line.inc); its release goes by the grab.
+    if (down && !active && frame_line_at(x, y)) return false;
     if (!script_rebuild()) {
         yonder_scripts_pointer_cancel(g.page.scripts);
         s_pointer_cancel_owed = true;

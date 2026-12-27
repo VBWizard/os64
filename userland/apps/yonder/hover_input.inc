@@ -102,14 +102,15 @@ static void press_states_end(void)
 }
 
 // Whether libui's grab is one of the window's own parts (a scroll bar, a
-// menu): the drag is not the page's, whatever is under the pointer.
+// menu, a frame's line for a file): the drag is not the page's, whatever is
+// under the pointer.
 static bool pointer_grabbed_off_page(void)
 {
     if (g.ui.grab == NULL || g.ui.grab == &g.view)
         return false;
     for (int32_t i = 0; i < g.nfw; i++)
         if (g.fw[i]->w == g.ui.grab)
-            return false;
+            return g.fw[i]->kind == FW_OFFER;
     return true;
 }
 

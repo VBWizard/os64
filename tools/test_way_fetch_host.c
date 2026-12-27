@@ -1779,6 +1779,25 @@ static void frames_judged(void)
                strcmp(leg.offer.url, "http://b.test/f") == 0 && strcmp(leg.offer.type, "application/zip") == 0 &&
                strstr(leg.status, "that is application/zip, not a page") != NULL, leg.status);
     }
+    // The offer's size is the file's own, as the final head gives it: not
+    // that of a body sent under a coding, nor one made up when none is said.
+    static const struct { const char *name, *reply; int64_t length; } sizes[] = {
+        {"frame: a file's offer says its size", FILE_REPLY(""), 2},
+        {"frame: a body sent under a coding is not the file's size", FILE_REPLY("Content-Encoding: gzip\r\n"), -1},
+        {"frame: a head with no length gives no size",
+         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nConnection: close\r\n\r\nPK", -1},
+        {"frame: an empty file's size is said",
+         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 0\r\n\r\n", 0},
+        {"frame: a page has no offer, and no size of one", PAGE_REPLY(""), -1},
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        fresh();
+        script("b.test", sizes[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        leg.offer.length = 77;
+        (void)frame_open(&leg, "http://b.test/f");
+        expect(sizes[i].name, leg.offer.length == sizes[i].length, leg.status);
+    }
     // After a redirect the offer is the address that answered.
     fresh();
     script("a.test", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");
