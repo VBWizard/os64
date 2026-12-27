@@ -203,7 +203,7 @@ static const FwRow kFwRows[]={
      .went="",.log=""},
     {.name="aimed at a page of another origin it runs nowhere",.url=FW_OTHER,
      .act="l.href='javascript:void L(1)';l.target='_top';l.click()",.went="",.log=""},
-    {.name="aimed at _blank it runs in the frame (DEBTS.md)",.act="l.href='javascript:void L(1)';l.target='_blank';l.click()",
+    {.name="aimed at _blank it runs in the frame (DIVERGENCES.md)",.act="l.href='javascript:void L(1)';l.target='_blank';l.click()",
      .went="",.log="1"},
     {.name="followed after a location it lets go of nothing",.act="location.href='/loc';l.href='javascript:void 0';l.click()",
      .went="GET /loc from /k.html"},
@@ -413,6 +413,32 @@ static void fw_answers(void) {
     fw_drop();
 }
 
+/* A place in a document whose one script is its body's onhashchange: the
+ * move admits it, and with `modern` on it hears it (without, onhashchange is
+ * no handler and the event is not there: libdom's modern.c); one with no
+ * such attribute stays without a window. */
+static void fw_handler(bool modern) {
+    static const char *const bodies[]={
+        "<body onhashchange=\"document.getElementById('x').textContent=location.hash\">", "<body>"};
+    char kid[1024], name[160];
+    for (int i=0;i<2;i++) {
+        snprintf(kid,sizeof(kid),"<style>html,body{margin:0}a{display:block;width:100px;height:25px}</style>%s"
+                 "<a href='#here'>l</a><p id=x>-</p>",bodies[i]);
+        Page *a=fw_open(FW_ORIGIN "/k.html","",kid,"",modern);
+        bool bare=a!=NULL && a->frame_host==NULL;
+        fi_ui_click(110,60);
+        fi_settle();
+        a=frames_of(&g.page,"a");
+        snprintf(name,sizeof(name),"followed (%s): a place's link in a frame no script has admitted, %s",
+                 modern ? "modern" : "classic",i==1 ? "admits nothing" : modern ? "its body's onhashchange hears it"
+                                                                                : "its address moves");
+        fw_check(bare && a!=NULL && os64_streq(a->way.url,FW_ORIGIN "/k.html#here") && fw_went()[0]=='\0' &&
+                 os64_streq(frames_text_in(a,"x"),i==0 && modern ? "#here" : "-") && (a->frame_host!=NULL)==(i==0),
+                 name);
+        fw_drop();
+    }
+}
+
 /* _blank, by whether windows may open; a POST and `popups = off` go in the
  * frame itself. */
 static void fw_blank(void) {
@@ -528,8 +554,8 @@ static void fw_policy(void) {
 }
 
 /* NO MEMORY: each allocation from the ask to the frame's request refused in
- * turn. The form goes whole or not at all, a refusal is said, nothing is
- * left waiting, and the page's drop gives the heap back. */
+ * turn. The form goes whole or not at all, nothing is left waiting, and the
+ * page's drop gives the heap back. */
 static void fw_refusals(void) {
     unsigned rows=0, went=0, left=0;
     char name[200];
@@ -570,7 +596,10 @@ static void frames_followed_cases(void) {
     if (s_frames_switch) {
         fw_rows();
         fw_depth();
-        for (int modern=1;modern>=0;modern--) fw_pressed(modern);
+        for (int modern=1;modern>=0;modern--) {
+            fw_pressed(modern);
+            fw_handler(modern);
+        }
         fw_answers();
         fw_blank();
         fw_scripts_off();

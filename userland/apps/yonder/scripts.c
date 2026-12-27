@@ -2107,7 +2107,7 @@ bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
 // person's transient activation, which the snapshot carries from the
 // source, unless it is sandboxed with `allow-top-navigation`, which Chrome
 // takes as that permission. A sandboxed source is held to its sandbox first
-// (navigation_verdict's steps). A refusal is a SecurityError at the call
+// (yonder_may_navigate's steps). A refusal is a SecurityError at the call
 // (libdom's) and one counted FAILED line a kind on the root's record, never
 // one a call: a source or a target that is no live window of the page (the
 // snapshot's), a target the source's sandbox forbids, a target the source

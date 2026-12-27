@@ -165,9 +165,15 @@ static void frame_followed(Page *c, os64_page_request_t *request, admit_t door, 
         return;
     }
     os64_memset(f, 0, sizeof(*f));
-    page_asker(c, &f->from);
     f->request = *request;
     os64_memset(request, 0, sizeof(*request));
+    // An address too long to record is refused, as a `location` from there is.
+    if (!page_asker(c, &f->from)) {
+        say_failed(frames_diag(c), link ? "link refused" : "form refused",
+                   os64_page_reason_name(OS64_PAGE_REASON_TOO_LONG));
+        followed_free(f);
+        return;
+    }
     os64_strcopy(f->url, os64_strlen(address) + 1, address);
     // A document no script has run in keeps no activation but its Page's.
     yonder_scripts_t *host = page_host(c);

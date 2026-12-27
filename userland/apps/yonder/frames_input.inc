@@ -571,12 +571,12 @@ static os64_dom_handler_mask_t frame_handler_types(Page *c)
     return c->frame_handlers;
 }
 
-// The frame host a person's input in `c` runs through: its own while it
-// serves, else, for an input of the types `names` (a press's, a key's or a
-// control's input's, none for anything else), one admitted now when its document's handler
-// attributes name one of them, as its first script would admit it
+// The frame host that hears a person's input in `c`, or its document's move
+// to a fragment: its own while it serves, else, for events of the types
+// `names` (0 to admit nothing), one admitted now when its document's
+// handler attributes name one of them, as its first script would admit it
 // (frame_join: its parent first, the window cap and a refusal on the
-// record). NULL when nothing in it can hear the input: a document that runs
+// record). NULL when nothing in it can hear them: a document that runs
 // no scripts of its own (frame_runs_own_scripts: scripts off, or a sandbox
 // refusing them) admits nothing, whatever its attributes name; and NULL for
 // a frame gone for input (page_gone_for_input), whose host may serve while

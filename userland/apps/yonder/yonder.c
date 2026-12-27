@@ -28846,16 +28846,21 @@ static bool frame_hashchange_task(Page *c, const char **what, os64_js_outcome_t 
 
 // A FRAME'S FRAGMENT NAVIGATION, to `url`, whose part before its fragment
 // is its document's address: no request and no load (one in hand goes on,
-// as HTML's navigation to a fragment leaves it). Its binding hears the
-// address first, the step that can fail (yonder_frame_fragment: no memory,
-// nothing moved); then the Page's address moves, a hashchange is owed when
+// as HTML's navigation to a fragment leaves it). A frame no script has
+// admitted is admitted when its document's own `onhashchange` attribute
+// would hear the move (frame_door). Its binding hears the address first,
+// the step that can fail (yonder_frame_fragment: no memory, nothing moved);
+// then the Page's address moves, a hashchange is owed when
 // the fragment did, its target element is decided now (frame_targeted; a
 // fragment too long to keep names none), and the view scrolls to it (an
 // empty one is the top), now when the frame has a tree, else at its first
 // layout. No entry is added: a frame's navigations step no history
 // (DEBTS.md).
+static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names);
 static void frame_fragment_go(Page *c, const char *url)
 {
+    if (scripts_live())
+        (void)frame_door(c, os64_dom_handler_bit("hashchange"));
     if (yonder_frame_serves(c->frame_host) && !yonder_frame_fragment(c->frame_host, url))
         return;
     char old[OS64_FETCH_URL_MAX];
@@ -33157,8 +33162,8 @@ static bool submit_event_in(Page *p, int32_t control, os64_page_activation_t how
 // Only a submission that will happen is validated, by the submitter libpage
 // would take. `*validated` says the scripts' task did it and finished, so
 // the model must not judge the submission again after its submit event;
-// without scripts, or with a task that failed, the model's validation
-// (form_send) is the whole of it.
+// without scripts, or with a task that failed, the model's validation as
+// the form is sent (submission_run) is the whole of it.
 static bool page_validates_in(Page *p, int32_t control, os64_page_activation_t how, bool *validated)
 {
     yonder_scripts_t *host = g.page.scripts;
