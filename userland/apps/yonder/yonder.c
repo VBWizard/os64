@@ -7160,8 +7160,9 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         // commit that fails leaves the document it has, owed
         // nothing more, and its iframe hears its `load` as for a failure. A
         // frame that keeps the document it was born with keeps its window
-        // for no later one (Page.frame_keepable; DIVERGENCES.md: other
-        // browsers commit a new about:blank on the same window).
+        // for no later one (Page.frame_keepable). Other browsers commit a
+        // new about:blank there (DIVERGENCES.md; DEBTS.md, "A frame that
+        // never navigated keeps its document").
         // An about:blank a script asked for (by its location: an address
         // and an asker) is the asker's document, in a new window, whatever
         // the frame showed, the document it was born with included, as

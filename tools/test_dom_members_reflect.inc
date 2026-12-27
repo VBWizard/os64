@@ -114,6 +114,38 @@ static void dom_members_reflect_cases(void)
     free(capture);
 }
 
+/* HTMLLinkElement.as for each attribute value Chrome 159 was asked
+ * (tools/members/chrome159_link_as.txt), one case a value. The attribute
+ * keeps what was written, and a set of `as` writes it whatever it is. */
+static void dom_members_link_as_cases(void)
+{
+    char *capture = members_file("chrome159_link_as.txt");
+    if (capture == NULL) return;
+    DomFixture f = event_fixture(event_html, "http://fixture.test/dir/page.html");
+    if (fixture_ready(&f)) {
+        char *at = capture, *line, value[64], answer[64];
+        unsigned rows = 0;
+        while ((line = members_line(&at)) != NULL) {
+            char source[768], name[192];
+            bool read = members_field(line, 0, value, sizeof(value)) && members_field(line, 1, answer, sizeof(answer));
+            check(read, "members: a line of the link as capture reads");
+            if (!read) continue;
+            rows++;
+            snprintf(source, sizeof(source), MEMBERS_ASSERT
+                     "var l=document.createElement('link'),v='%s';l.setAttribute('as',v);"
+                     "assert(l.as==='%s'&&l.getAttribute('as')===v,l.as);l=document.createElement('link');l.as=v;"
+                     "assert(l.as==='%s'&&l.getAttribute('as')===v,'set: '+l.as);", value, answer, answer);
+            snprintf(name, sizeof(name), "members: link.as reads '%s' for '%s'", answer, value);
+            dom_script(&f, source, name);
+        }
+        check(rows == 24, "members: the link as capture holds 24 values");
+        dom_script(&f, MEMBERS_ASSERT "assert(document.createElement('link').as==='');",
+                   "members: link.as with no attribute is empty");
+        fixture_free(&f);
+    }
+    free(capture);
+}
+
 /* The aria element reflections across shadow trees, detached subtrees and
  * a renamed id, by the kit's ariascope probe, against Chrome 159's lines
  * (tools/members/chrome159_aria_scope.txt), line for line. */
