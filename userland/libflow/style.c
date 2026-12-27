@@ -5103,10 +5103,11 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
         return false;
     (void)f_timeline_transitions_of(tl, n, now, old, nold);
     const FStyles *shown = c->env->transitions_from != NULL ? f_tree_styles(c->env->transitions_from) : NULL;
-    bool finish = c->env->animations_off || c->env->transitions_finish;
-    bool by_ticks = !finish && now_moved->ticks;
-    if (by_ticks)
-        finish = transitions_tick(old, NULL, nold, NULL, 0);
+    // Whether the stopped ticks end them is worked when every one is ended
+    // too: flow_transitions_ended tells the two apart.
+    bool all = c->env->animations_off || c->env->transitions_finish;
+    bool ticking = now_moved->ticks && transitions_tick(old, NULL, nold, NULL, 0);
+    bool finish = all || ticking;
     for (int32_t i = 0; i < nold; i++) {
         // One this layout leaves finished, so that the tree it makes shows
         // `after`, which the next event's before-change style then takes.
@@ -5176,15 +5177,15 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
                             .alloc = transition_alloc, .ctx = c};
         f_transitions_change(&change);
         nstarts = change.nstarts;
-        if (by_ticks)
-            finish = transitions_tick(old, fate, nold, starts, nstarts);
+        ticking = now_moved->ticks && transitions_tick(old, fate, nold, starts, nstarts);
+        finish = all || ticking;
         if (nstarts > 0 && (block = f_transition_styles_new(before, after)) == NULL)
             return false;
     }
     FAnimation *out = nold + nstarts > 0 ? f_arena_alloc(arena, (size_t)(nold + nstarts) * sizeof(*out)) : NULL;
     bool ok = (nold + nstarts == 0 || out != NULL) &&
-              f_timeline_transitions_put(tl, n, now, old, fate, nold, starts, nstarts, block, finish, arena, out,
-                                         nlive);
+              f_timeline_transitions_put(tl, n, now, old, fate, nold, starts, nstarts, block, finish, ticking,
+                                         arena, out, nlive);
     f_transition_styles_release(block);
     *live = out;
     return ok;

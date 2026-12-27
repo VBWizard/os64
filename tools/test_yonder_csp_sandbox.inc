@@ -558,6 +558,130 @@ static void csp_enter_cases(const char *mode) {
                 }
 }
 
+/* A CONTROL IN NO FORM, by each door a person has to it (yonder.c
+ * form_refusal_say): a click on it, a key on it, Enter in a field; with the
+ * Modern Web's input and without; in a document whose scripts run and in
+ * one whose sandbox refuses them, though in a frame's case the page around
+ * it runs its own; with allow-forms and without. A document whose scripts
+ * run hears the button's click and nothing is said, since what it does is
+ * theirs. In the other the status row says it belongs to no form, once.
+ * Nothing is sent, and no refusal of the sandbox's is on the record, since
+ * there is no submission to refuse. A reset or a plain button says nothing
+ * anywhere. */
+typedef struct {
+    const char *name, *control;
+    enum { CSP_CLICKED, CSP_KEYED, CSP_ENTERED } how;
+    bool says;
+} CspFormless;
+static void csp_formless_cases(const char *mode) {
+    static const CspFormless rows[]={
+        {"a click on a submit button","<input type=submit id=s>",CSP_CLICKED,true},
+        {"a click on a button element","<button id=s>b</button>",CSP_CLICKED,true},
+        {"a click on an image button","<input type=image alt=go id=s>",CSP_CLICKED,true},
+        {"a space on a submit button","<input type=submit id=s>",CSP_KEYED,true},
+        {"Enter in a field","<input type=submit id=s>",CSP_ENTERED,true},
+        {"a click on a reset button","<input type=reset id=s>",CSP_CLICKED,false},
+        {"a click on a plain button","<input type=button id=s>",CSP_CLICKED,false},
+    };
+    static const char *const refused="FAILED sandbox: a form's submission (the sandbox has no allow-forms)";
+    char what[300];
+    for (int frame=0;frame<=(s_frames_switch ? 1 : 0);frame++)
+        for (int classic=0;classic<2;classic++)
+            for (int allow=0;allow<2;allow++)
+                for (int scripted=0;scripted<2;scripted++)
+                    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+                        const CspFormless *row=&rows[i];
+                        /* The root's own click under the Modern Web's input
+                         * says nothing there: DEBTS.md's row. */
+                        if (!frame && !classic && !scripted && row->how==CSP_CLICKED && row->says) continue;
+                        char child[1024], html[1024];
+                        snprintf(child,sizeof(child),"<style>html,body{margin:0}input,button{display:block;width:100px;"
+                                 "height:25px;margin:0;border:0;padding:0}</style>"
+                                 "<p id=out style=position:absolute;left:300px;top:0></p><input id=f name=q value=v>%s"
+                                 "<script>addEventListener('click',function(e){if(e.target.id=='s')"
+                                 "document.getElementById('out').textContent+='c'})</script>",row->control);
+                        if (frame) {
+                            fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
+                            snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='%s%s' src=f.html></iframe>",
+                                     scripted ? "allow-scripts" : "",allow ? " allow-forms" : "");
+                            probe_modern_off=classic;
+                            frames_load_page(html,"https://fixture.test/page",true);
+                            probe_modern_off=false;
+                            fi_settle();
+                            fi_settle();
+                        } else {
+                            uint32_t word=WAY_SANDBOX_ALL & ~WAY_SANDBOX_ORIGIN;
+                            if (scripted) word&=~(WAY_SANDBOX_SCRIPTS|WAY_SANDBOX_AUTOMATIC);
+                            if (allow) word&=~WAY_SANDBOX_FORMS;
+                            csp_classic=classic;
+                            csp_page(word,child);
+                            csp_classic=false;
+                            (void)csp_settled();
+                            fi_view();
+                            forms_place();
+                        }
+                        unsigned long before=probe_reasons_said;
+                        int32_t x=frame ? 110 : 50, y=frame ? 60 : 12;
+                        fi_ui_click(x,row->how==CSP_CLICKED ? y+25 : y);
+                        if (row->how==CSP_KEYED) { fi_key('\t'); fi_key(' '); }
+                        if (row->how==CSP_ENTERED) fi_key('\r');
+                        if (frame) fi_settle(); else (void)csp_settled();
+                        unsigned long said=probe_reasons_said-before, want=row->says && !scripted ? 1 : 0;
+                        Page *a=frame ? frames_of(&g.page,"a") : &g.page;
+                        const char *heard=a==NULL ? "(no frame)" : frame ? frames_text_in(a,"out") : probe_text_of("out");
+                        bool row_says=status_says(os64_page_reason_name(OS64_PAGE_REASON_NO_FORM));
+                        snprintf(what,sizeof(what),"csp sandbox (%s, %s, %s): %s in no form, %s allow-forms, where scripts "
+                                 "%s: %s",mode,classic ? "classic" : "modern",frame ? "a frame" : "the page",row->name,
+                                 allow ? "with" : "without",scripted ? "run" : "do not run",
+                                 want ? "says it belongs to no form, once" : "says nothing");
+                        bool ok=heard!=NULL && os64_streq(heard,scripted && row->how!=CSP_ENTERED ? "c" : "") &&
+                                said==want && row_says==(want!=0) && frames_record_times(refused)==0 &&
+                                frames_record_times("submit control clicked in a frame")==0 &&
+                                frames_record_times("form sent by Enter in a frame's field")==0 && !g.stream.active;
+                        check(ok,what);
+                        if (!ok) printf("%s: heard [%s], said %lu, the row [%s]\n",what,heard,said,g.status_text);
+                        if (frame) frames_load_drop(); else loop_drop();
+                    }
+}
+
+/* The same click where the frame runs no scripts of its own and the page
+ * around it listens to it: the click goes through the frame's binding,
+ * which has nothing to report of a button in no form, and it is said there
+ * too, once. A required field left empty, in a form of the frame's, is the
+ * binding's to report, and this door says nothing of it. The Modern Web's
+ * DOM alone: the classic one gives the page no way into the frame. */
+static void csp_formless_heard_cases(const char *mode) {
+    char what[300], html[2048];
+    if (!s_frames_switch) return;
+    for (int allow=0;allow<2;allow++)
+        for (int form=0;form<2;form++) {
+            fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,form
+                ? "<style>html,body,form{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0;padding:0}"
+                  "</style><form><input name=q required><input type=submit id=s></form>"
+                : "<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0;padding:0}"
+                  "</style><input name=q value=v><input type=submit id=s>");
+            snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-same-origin%s' src=f.html></iframe>",
+                     allow ? " allow-forms" : "");
+            frames_load_page(html,"https://fixture.test/page",true);
+            fi_settle();
+            fi_settle();
+            check(frames_js("document.getElementById('a').contentDocument.addEventListener('click',()=>L('c'))"),
+                  "csp sandbox: the page listens to a click in its frame");
+            unsigned long before=probe_reasons_said;
+            fi_ui_click(110,85);
+            fi_settle();
+            unsigned long said=probe_reasons_said-before;
+            bool row_says=status_says(os64_page_reason_name(OS64_PAGE_REASON_NO_FORM));
+            snprintf(what,sizeof(what),"csp sandbox (%s): a click on a submit button in %s, %s allow-forms, in a frame "
+                     "without scripts that the page listens to: %s",mode,form ? "a form" : "no form",
+                     allow ? "with" : "without",form ? "the door says nothing" : "says it belongs to no form, once");
+            bool ok=probe_text_is("out","c") && row_says==!form && said==(form ? 0u : 1u);
+            check(ok,what);
+            if (!ok) printf("%s: heard [%s], said %lu, the row [%s]\n",what,probe_text_of("out"),said,g.status_text);
+            frames_load_drop();
+        }
+}
+
 /* MIXED CONTENT FROM A PAGE ITS RESPONSE REFUSES AN ORIGIN (Mixed Content
  * § 4.3): judged by its address, as Blink judges an opaque origin by the
  * one it was made from, so an https page prohibits its sheet's, its
@@ -884,6 +1008,8 @@ static void csp_sandbox_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     csp_root_cases(mode);
     csp_enter_cases(mode);
+    csp_formless_cases(mode);
+    csp_formless_heard_cases(mode);
     csp_root_door_cases(mode);
     csp_root_asks_cases(mode);
     csp_root_mixed_cases(mode);

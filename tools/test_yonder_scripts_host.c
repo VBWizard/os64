@@ -38,7 +38,18 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 /* The paint scratch's end of a paint, hosted (host_scratch_paint_end,
  * below): a case may have it take time on the fixture's counter. */
 #define yonder_scratch_paint_end host_scratch_paint_end
+/* How many times yonder has asked for the sentence of a refusal, any of
+ * them: the status row shows one said twice as it shows it said once. */
+#include <page/page.h>
+static unsigned long probe_reasons_said;
+static const char *probe_reason_name(os64_page_reason_t reason)
+{
+    probe_reasons_said++;
+    return os64_page_reason_name(reason);
+}
+#define os64_page_reason_name probe_reason_name
 #include "../userland/apps/yonder/yonder.c"
+#undef os64_page_reason_name
 #undef yonder_scratch_paint_end
 #include "paint_cache.h"
 #include <png/png.h>

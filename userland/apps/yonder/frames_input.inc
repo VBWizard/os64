@@ -642,7 +642,9 @@ static void frames_touch(Page *c)
 // its form. `bound`: the frame's binding has run the
 // click's activation first (its validation, which it reported, a submit
 // control's `submit`, which the page may cancel, and a navigation its
-// context refuses), so the door says no refusal of its own; the record's
+// context refuses), so the door says no refusal of its own, but for a
+// button in no form, which the binding has nothing to report of: whether
+// that is said is the door's to decide (form_refusal_say). The record's
 // line names the click, since nothing here sees whether a listener
 // cancelled the submit. The frame's model is brought up to its document
 // first (frame_model): this may run inside the click's own task, whose
@@ -681,7 +683,8 @@ static void frame_click_record(Page *c, const os64_html_node_t *node, bool bound
         const os64_page_control_t *control = os64_page_control(model, at);
         if (control != NULL) {
             if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled)
-                form_send_as(c, at, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, false, bound);
+                form_send_as(c, at, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, false,
+                             bound && control->form >= 0);
             return;
         }
     }
