@@ -69,7 +69,10 @@ static void modern_names_free(char **names, size_t n)
  * document row puts on a document's prototype, left out of a document's
  * levels alone, since an element's hidden, dir and title are its own and
  * every page's (Symbol.toStringTag is a symbol, which no list of names
- * holds).
+ * holds). A script's textContent and innerText are the rows' as its text is,
+ * on its own level alone: HTMLScriptElement.prototype has all three in
+ * Chrome 159 (tt_captures/chrome_hand_slots.txt, "a script's own members of
+ * text"), and Node's and HTMLElement's stay compared.
  * malloc'd; NULL when the script did not run. */
 static char *modern_chain_shape(DomFixture *f)
 {
@@ -124,7 +127,8 @@ static char *modern_chain_shape(DomFixture *f)
         "globalThis.chainShape=nodes.map(function(n){var levels=[];"
         "for(var p=Object.getPrototypeOf(n);p&&p!==Object.prototype;p=Object.getPrototypeOf(p))"
         "levels.push(Object.getOwnPropertyNames(p).filter(function(k){"
-        "return !row.test(k)&&!(n.nodeType===9&&documentRow.test(k))}).sort().join(','));"
+        "return !row.test(k)&&!(n.nodeType===9&&documentRow.test(k))&&"
+        "!(n.nodeName==='SCRIPT'&&!levels.length&&(k==='textContent'||k==='innerText'))}).sort().join(','));"
         "return levels.join(' / ')}).join('\\n');", "modern-chain-shape"))
         return NULL;
     os64_js_outcome_t outcome;

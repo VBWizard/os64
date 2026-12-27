@@ -58,6 +58,7 @@ void *os64_calloc(size_t n, size_t size) { return calloc(n, size); }
 void os64_free(void *p) { free(p); }
 void *os64_memset(void *d, int c, size_t n) { return memset(d, c, n); }
 void *os64_memcpy(void *d, const void *s, size_t n) { return n ? memcpy(d, s, n) : d; }
+void *os64_memmove(void *d, const void *s, size_t n) { return n ? memmove(d, s, n) : d; }
 int os64_memcmp(const void *a, const void *b, size_t n) { return n ? memcmp(a, b, n) : 0; }
 size_t os64_strlen(const char *s) { return strlen(s); }
 bool os64_streq(const char *a, const char *b) { return strcmp(a, b) == 0; }

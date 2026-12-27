@@ -2018,12 +2018,17 @@ static void policy_heads(void)
     script("tt.test", PAGE_REPLY("Content-Security-Policy: img-src *\r\n"));
     leg = way_leg(&session);
     POLICIES("a head naming neither directive has none", "");
+    // Chrome 159 hears a response's enforced policies before its report-only
+    // ones, whatever order the lines were sent in: chrome_hand_policies.txt,
+    // "a report-only require sent before an enforced one" 3 and 4 (the
+    // enforced one's event is the first of the two), and "report-only and
+    // enforced lines in turn" 3 to 14.
     fresh();
     script("tt.test", PAGE_REPLY("Content-Security-Policy: " TT "\r\n"
                                  "Content-Security-Policy-Report-Only: trusted-types a\r\n"
                                  "Content-Security-Policy: img-src *, trusted-types b\r\n"));
     leg = way_leg(&session);
-    POLICIES("every line, both names, in order", "e " TT "|r trusted-types a|e trusted-types b|");
+    POLICIES("every line, both names, the enforced ones first", "e " TT "|e trusted-types b|r trusted-types a|");
 
     // A followed redirect's are not the page's; a redirect shown lends its own.
     fresh();
