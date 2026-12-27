@@ -423,6 +423,12 @@ typedef struct {
      * one that does), and a word with WAY_SANDBOX_ORIGIN set is refused
      * with a tuple origin or none (BAD_ARGUMENT). A worker is made with 0. */
     uint32_t sandbox;
+    /* The policies the document is born with (way/csp.h): its response's,
+     * or the list it inherits (TRUSTED_TYPES.md § 5.3). BORROWED for the
+     * call: the binding takes a hold of its own, and os64_dom_policies
+     * answers what its document has from then on. NULL, the default, for
+     * none. */
+    struct way_csp_list *policies;
 } os64_dom_options_t;
 
 static inline os64_dom_options_t os64_dom_default_options(void)
@@ -849,6 +855,12 @@ os64_dom_child_t os64_dom_create_child(os64_dom_cluster_t *, os64_html_document_
 void os64_dom_cluster_drain(os64_dom_cluster_t *);
 void os64_dom_cluster_free(os64_dom_cluster_t *);
 os64_dom_cluster_limits_t os64_dom_cluster_bytes(const os64_dom_cluster_t *);
+
+/* The policies of the document this binding shows, as they stand now
+ * (options.policies, then what its `<meta>` elements add): what a document
+ * that inherits its list is given. Borrowed until a task next runs or the
+ * binding goes; NULL for none. */
+struct way_csp_list *os64_dom_policies(const os64_dom_t *);
 
 /* Owner-thread document departure. Mark is allocation-free and idempotent;
  * it stops new activity, including when called from a native callback, but

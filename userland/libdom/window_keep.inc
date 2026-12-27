@@ -35,6 +35,7 @@ struct os64_dom_keep {
     char *url, *referrer, *base_url;
     int64_t last_modified;
     uint32_t sandbox;
+    way_csp_list_t *policies; /* a hold */
     DValue *selection, *holder, *entry;
     /* An arrival on a time origin not the window's: its origin, which an
      * event's time is read against in a window with no Performance too,
@@ -123,6 +124,7 @@ static void keep_free(os64_dom_keep_t *keep)
     for (size_t i = 0; keep->failures && i < keep->failure_count; i++)
         d_message_reserved_free(dom, keep->failures[i]);
     d_free(dom, keep->failures);
+    way_csp_release(keep->policies);
     d_free(dom, keep);
 }
 
@@ -162,7 +164,8 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
         return NULL;
     }
     *keep = (os64_dom_keep_t){.context = context, .binding = binding, .expected = expected,
-                              .last_modified = arrival->last_modified, .sandbox = arrival->sandbox};
+                              .last_modified = arrival->last_modified, .sandbox = arrival->sandbox,
+                              .policies = way_csp_hold(arrival->policies)};
     keep->timed = arrival->timing != NULL;
     if (keep->timed) keep->timing = *arrival->timing;
     /* The origin is compared on the host's monotonic clock; the wall-clock
@@ -216,6 +219,9 @@ static void keep_swap(os64_dom_keep_t *keep)
     uint32_t sandbox = dom->options.sandbox;
     dom->options.sandbox = keep->sandbox;
     keep->sandbox = sandbox;
+    way_csp_list_t *policies = dom->policies;
+    dom->policies = keep->policies;
+    keep->policies = policies;
     dom->sandbox_told = 0;
     dom->readiness = OS64_DOM_LOADING;
     /* A navigation the old document asked for is void: one is under way. */

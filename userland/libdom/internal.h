@@ -9,6 +9,7 @@
 #include "inert.h"
 #include "os64/js_engine.h"
 #include "os64/js_callbacks.h"
+#include "way/csp.h"
 #include "way/frame_policy.h"
 #include "way/origin.h"
 #include "way/sandbox.h"
@@ -887,6 +888,9 @@ struct os64_dom {
     os64_html_document_t *document;
     os64_page_state_t *state;
     os64_dom_options_t options;
+    /* The document's policies now (os64_dom_policies): a hold, moved to a
+     * new list by each policy a `<meta>` adds, NULL for none. */
+    way_csp_list_t *policies;
     size_t bytes, retained;
     /* `bytes` by kind; the kinds sum to it. */
     os64_dom_mem_t memory[OS64_DOM_MEM_KINDS];

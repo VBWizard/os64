@@ -1846,7 +1846,16 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
     dom->style_class = os64_js_class_id(&style_slot);
     dom->token_class = os64_js_class_id(&token_slot);
     dom->map_class = os64_js_class_id(&map_slot);
+    dom->policies = way_csp_hold(selected.policies);
+    dom->options.policies = NULL;
     return dom;
+}
+
+/* A binding allocated and never made: its storage and its one hold. */
+static void unmade_free(os64_dom_t *dom)
+{
+    way_csp_release(dom->policies);
+    os64_free(dom);
 }
 
 static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *realm,
@@ -1906,7 +1915,7 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
     if (worker != NULL && worker->name_length != 0) {
         dom->worker_name = d_alloc(dom, worker->name_length);
         if (dom->worker_name == NULL) {
-            os64_free(dom);
+            unmade_free(dom);
             outcome->status = OS64_JS_HOST_FAILURE;
             return NULL;
         }
@@ -1919,7 +1928,7 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
     if (origin) {
         dom->binding_origin = d_alloc(dom, sizeof(*origin));
         if (!dom->binding_origin) {
-            os64_free(dom);
+            unmade_free(dom);
             outcome->status = OS64_JS_HOST_FAILURE;
             return NULL;
         }
@@ -1930,7 +1939,7 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
          * Admission itself allocates nothing; ownership changes as one pair. */
         if (os64_js_realm_task_begin(realm, OS64_JS_ABI_ID, "DOM installation", outcome) != OS64_JS_OK) {
             d_free(dom, dom->binding_origin);
-            os64_free(dom);
+            unmade_free(dom);
             return NULL;
         }
         if (os64_html_group_add(cluster->html, document, (uint8_t)cluster->count) != OS64_HTML_OK ||
@@ -1942,7 +1951,7 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
     }
     if (browser_jobs && os64_js_realm_task_begin(realm, OS64_JS_ABI_ID, "DOM installation", outcome) != OS64_JS_OK) {
         d_free(dom, dom->worker_name);
-        os64_free(dom);
+        unmade_free(dom);
         return NULL;
     }
     if (install_binding(dom, ctx) < 0) goto fail;
@@ -1988,6 +1997,11 @@ standalone_cleanup:
     os64_dom_drain(dom);
     os64_dom_free(dom);
     return NULL;
+}
+
+struct way_csp_list *os64_dom_policies(const os64_dom_t *dom)
+{
+    return dom ? dom->policies : NULL;
 }
 
 os64_js_status_t os64_dom_depart(os64_dom_t *dom, os64_js_outcome_t *outcome)
@@ -2173,7 +2187,7 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
     if (origin) {
         dom->binding_origin = d_alloc(dom, sizeof(*origin));
         if (!dom->binding_origin) {
-            os64_free(dom);
+            unmade_free(dom);
             outcome->status = OS64_JS_ADMISSION_REFUSED;
             return child;
         }
@@ -2183,7 +2197,7 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
                                  &child.realm, outcome);
     if (status != OS64_JS_OK) {
         d_free(dom, dom->binding_origin);
-        os64_free(dom);
+        unmade_free(dom);
         if (child_runtime_failed(status)) child.state = OS64_DOM_CHILD_RUNTIME_FAILED;
         return child;
     }
@@ -2477,6 +2491,8 @@ static void binding_free(os64_dom_t *dom)
     d_free(dom, dom->canvas_colors);
     d_free(dom, dom->sweeps);
     os64_js_query_close(&dom->query);
+    way_csp_release(dom->policies);
+    dom->policies = NULL;
     if (dom->cluster) dom->cluster->bytes -= sizeof(*dom);
     else os64_free(dom);
 }
