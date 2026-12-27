@@ -132,12 +132,29 @@ static void tt_handler_case(void)
     fixture_free(&f);
 }
 
+/* What the parse of a page is given by document.write, kept as text. */
+typedef struct {
+    char text[256];
+    size_t length;
+} TtWritten;
+
+static int64_t tt_write(void *opaque, const char *text, size_t length)
+{
+    TtWritten *w = opaque;
+    if (length >= sizeof(w->text) - w->length) return OS64_HTML_NO_MEMORY;
+    memcpy(w->text + w->length, text, length);
+    w->length += length;
+    w->text[w->length] = 0;
+    return OS64_HTML_OK;
+}
+
 /* Modern Web off (os64_dom_options_t.modern): the interfaces are absent and
  * so is every check, whatever the response's header and a <meta> ask for,
  * since a page with no trustedTypes could make no value to satisfy one.
  * A step a sink family; `ran` is what its string did. */
 static void tt_modern_off_case(void)
 {
+    TtWritten written = {{0}, 0};
     static const char source[] = GPU_ASSERT
         "var ran=[],heard=0,d=document.createElement('div');"
         "document.addEventListener('securitypolicyviolation',function(){heard++;});"
@@ -151,6 +168,7 @@ static void tt_modern_off_case(void)
         "var s=document.createElement('script');s.textContent=\"ran.push('script')\";document.body.appendChild(s);"
         "s=document.createElement('script');s.setAttribute('src','a.js');assert(s.getAttribute('src')==='a.js','src');"
         "var i=document.createElement('iframe');i.setAttribute('srcdoc','<p>');assert(i.getAttribute('srcdoc')==='<p>','srcdoc');"
+        "document.write('<b>','w');document.writeln('</b>');"
         "d.setAttribute('onclick',\"ran.push('handler')\");d.click();"
         "eval(\"ran.push('eval')\");Function(\"ran.push('Function')\")();"
         "setTimeout(\"ran.push('timer')\",0);"
@@ -160,10 +178,13 @@ static void tt_modern_off_case(void)
     options.modern = false;
     options.policies = tt_policies(TT_REQUIRE "; trusted-types 'none'");
     options.script_connected = tt_script_runs;
+    options.write = tt_write;
+    options.host_opaque = &written;
     DomFixture f = fixture_new(&options);
     way_csp_release(options.policies);
     if (fixture_ready(&f)) {
         dom_script(&f, source, "tt Modern Web off: no interface, and every sink takes a string");
+        check(strcmp(written.text, "<b>w</b>\n") == 0, "tt Modern Web off: document.write and writeln write their strings");
         os64_js_outcome_t out;
         os64_dom_timer_fire(f.binding, UINT64_MAX, &out);
         char *text = NULL;

@@ -910,7 +910,12 @@ page and the frame each with and without the policy); here:
 |---|---|
 | a link or an area of the page, followed (`yonder_scripts_address`) | the page's document |
 | a frame's `src`, set by the page, or its `location`, set by anyone (`yonder_scripts_address_string`) | the frame's document |
-| the page's own `location`, a link inside a frame, or a link aimed at another window | nothing runs (DEBTS.md); Chrome runs it in the window that would navigate |
+| a link of the page aimed by name at a frame or a window, clicked by script | the page's document; Chrome runs it in the window it names |
+| the page's own `location`, or a link inside a frame | nothing runs (DEBTS.md); Chrome runs it in the window that would navigate |
+
+A link aimed by name is judged by its own page's policies, and not by those
+of the frame or window it names: that is the open DEBTS.md row "A link or a
+form whose `target` names a window is followed in the document it is in".
 
 - The document that would run it decides, the frame's own for a frame, with
   that window's own factory and default policy. Its parent's default policy

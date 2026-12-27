@@ -477,22 +477,6 @@ static void tt_page_case(const char *name, const char *capture, size_t capture_l
     free(page);
 }
 
-/* What the parse of a page is given by document.write, kept as text. */
-typedef struct {
-    char text[256];
-    size_t length;
-} TtWritten;
-
-static int64_t tt_write(void *opaque, const char *text, size_t length)
-{
-    TtWritten *w = opaque;
-    if (length >= sizeof(w->text) - w->length) return OS64_HTML_NO_MEMORY;
-    memcpy(w->text + w->length, text, length);
-    w->length += length;
-    w->text[w->length] = 0;
-    return OS64_HTML_OK;
-}
-
 /* tt_hand_written.html, whose script writes into its own parse: what it
  * writes is the text of Chrome's body. */
 static void tt_written_case(const char *capture)

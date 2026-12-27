@@ -533,21 +533,13 @@ jsurl/req req|hand|jsurl|the page's own location, the frame req, the page's defa
   nothing
 
 = **A link or a form whose `target` names a window
-enforce/none none|window|jsurl|held frame, a.click() with its name as target|ran
-  -
-enforce/none none|window|jsurl|held frame, a.click() with its name as target (default)|ran
-  -
 enforce/req req|window|jsurl|held frame, a.click() with its name as target|events
-  -
+  task enforce require-trusted-types-for trusted-types-sink sample=Location href\pparent.__ran+='j6,';void 0 target=#document
 enforce/req req|window|jsurl|held frame, a.click() with its name as target (default)|events
   -
 enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target|events
-  -
-enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target|ran
-  -
+  task report require-trusted-types-for trusted-types-sink sample=Location href\pparent.__ran+='j6,';void 0 target=#document
 enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target (default)|events
-  -
-enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target (default)|ran
   -
 jsurl/none none|hand|jsurl|a link of the page aimed at the frame, the frame none, the page's default answering same, the frame's same|
   ran in the page
@@ -573,6 +565,12 @@ jsurl/req req|hand|jsurl|a link of the page aimed at the frame, the frame req, t
   page's default asked "void (parent===self?self:parent).ran(where)" for Location href; page heard require-trusted-types-for "Location href|void (parent===self?self:parent).ran(whe"
 jsurl/req req|hand|jsurl|a link of the page aimed at the frame, the frame req, the page's default answering same, the frame's null|
   page's default asked "void (parent===self?self:parent).ran(where)" for Location href; ran in the page
+enforce/req req|window|jsurl|held frame, a.click() with its name as target (default)|calls
+  later script(parent.__ran+='j6,';void 0, TrustedScript, Location href)
+enforce/req req|window|jsurl|held frame, a.click() with its name as target (default)|ran
+  j6,
+enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target (default)|calls
+  later script(parent.__ran+='j6,';void 0, TrustedScript, Location href)
 
 = **A link, a form's sender or a stand-in clicked in a frame does nothing**
 jsurl/none none|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's same|
@@ -623,106 +621,6 @@ jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame req, t
   nothing
 jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's null|
   nothing
-
-= **A link clicked by script and removed in the same task
-enforce/none none|window|jsurl|a.click(), this window|ran
-  -
-enforce/none none|window|jsurl|percent-encoded|ran
-  -
-enforce/none none|window|jsurl|a.click(), this window (default)|ran
-  -
-enforce/none none|window|jsurl|percent-encoded (default)|ran
-  -
-enforce/none none|window|jsurl|answer throw: a.click()|ran
-  -
-enforce/none none|window|jsurl|answer null: a.click()|ran
-  -
-enforce/none none|window|jsurl|answer change: a.click()|ran
-  -
-enforce/none none|window|jsurl|answer same: a.click()|ran
-  -
-enforce/req req|window|jsurl|a.click(), this window|events
-  -
-enforce/req req|window|jsurl|percent-encoded|events
-  -
-enforce/req req|window|jsurl|a.click(), this window (default)|calls
-  -
-enforce/req req|window|jsurl|a.click(), this window (default)|ran
-  -
-enforce/req req|window|jsurl|percent-encoded (default)|calls
-  -
-enforce/req req|window|jsurl|percent-encoded (default)|ran
-  -
-enforce/req req|window|jsurl|answer throw: a.click()|calls
-  -
-enforce/req req|window|jsurl|answer null: a.click()|calls
-  -
-enforce/req req|window|jsurl|answer null: a.click()|events
-  -
-enforce/req req|window|jsurl|answer change: a.click()|calls
-  -
-enforce/req req|window|jsurl|answer change: a.click()|ran
-  -
-enforce/req req|window|jsurl|answer same: a.click()|calls
-  -
-enforce/req req|window|jsurl|answer same: a.click()|ran
-  -
-enforce/req_ro req_ro|window|jsurl|a.click(), this window|events
-  -
-enforce/req_ro req_ro|window|jsurl|a.click(), this window|ran
-  -
-enforce/req_ro req_ro|window|jsurl|percent-encoded|events
-  -
-enforce/req_ro req_ro|window|jsurl|percent-encoded|ran
-  -
-enforce/req_ro req_ro|window|jsurl|a.click(), this window (default)|calls
-  -
-enforce/req_ro req_ro|window|jsurl|a.click(), this window (default)|ran
-  -
-enforce/req_ro req_ro|window|jsurl|percent-encoded (default)|calls
-  -
-enforce/req_ro req_ro|window|jsurl|percent-encoded (default)|ran
-  -
-enforce/req_ro req_ro|window|jsurl|answer throw: a.click()|calls
-  -
-enforce/req_ro req_ro|window|jsurl|answer null: a.click()|calls
-  -
-enforce/req_ro req_ro|window|jsurl|answer null: a.click()|events
-  -
-enforce/req_ro req_ro|window|jsurl|answer null: a.click()|ran
-  -
-enforce/req_ro req_ro|window|jsurl|answer change: a.click()|calls
-  -
-enforce/req_ro req_ro|window|jsurl|answer change: a.click()|ran
-  -
-enforce/req_ro req_ro|window|jsurl|answer same: a.click()|calls
-  -
-enforce/req_ro req_ro|window|jsurl|answer same: a.click()|ran
-  -
-
-= **A module script taken out of the document before it runs
-enforce/none none|window|load|type module, a text node|ran
-  -
-enforce/none none|window|load|type module, text = trusted|ran
-  -
-enforce/none none|window|load|type module, a text node (default)|ran
-  -
-enforce/none none|window|load|type module, text = trusted (default)|ran
-  -
-enforce/req req|window|load|type module, text = trusted|ran
-  -
-enforce/req req|window|load|type module, a text node (default)|ran
-  -
-enforce/req req|window|load|type module, text = trusted (default)|ran
-  -
-enforce/req_ro req_ro|window|load|type module, a text node|ran
-  -
-enforce/req_ro req_ro|window|load|type module, text = trusted|ran
-  -
-enforce/req_ro req_ro|window|load|type module, a text node (default)|ran
-  -
-enforce/req_ro req_ro|window|load|type module, text = trusted (default)|ran
-  -
 
 = **An SVG `script` never runs**
 enforce/none none|window|attr|svg script href.baseVal|result
