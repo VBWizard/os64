@@ -1283,9 +1283,10 @@ typedef struct Page {
     // below; as its binding was made with, so an opaque one carries the
     // cluster's token, as do the frames that inherit it; a new opaque one
     // when the asker's is a file's, frame_blank), the replaced document's
-    // for one a javascript: address made (FrameLoad.given), its final
-    // address's for any other load, opaque for the empty
-    // document of a refused or failed one, and opaque, with no identity,
+    // for one a javascript: address made, or a new one of a file's when
+    // that was a file's (FrameLoad.given), its final address's for any
+    // other load, opaque for the empty document of a refused or failed
+    // one, and opaque, with no identity,
     // whatever else for a document whose sandbox refuses it an origin
     // (`sandbox`, below; frame_bound_origin);
     // whether it has ever navigated (an about:blank `src` at birth asks
@@ -5612,14 +5613,14 @@ typedef struct FrameLoad {
     os64_dom_blob_t *blob;
     // A document a javascript: address made (frames_javascript): a memory
     // load whose bytes are the string, of the frame's current address, its
-    // origin GIVEN (`given`), the one the document it replaces had, never
-    // its address's; its window a new one (frame_keep keeps none); its
-    // `referrer` the replaced document's, which the commit gives it whole
-    // (Page.frame_given_referrer); `base`, the fallback base the replaced
-    // document had when it was not its own address, a copy the commit takes
-    // (Page.frame_base), else NULL; and `holders_cookies`, whether its
-    // cookies are of the address its holder's are of
-    // (Page.frame_holders_cookies).
+    // origin GIVEN (`given`), the one the document it replaces had (a
+    // file's, a new one), never its address's; its window a new one
+    // (frame_keep keeps none); its `referrer` the replaced document's,
+    // which the commit gives it whole (Page.frame_given_referrer); `base`,
+    // the fallback base the replaced document had when it was not its own
+    // address, a copy the commit takes (Page.frame_base), else NULL; and
+    // `holders_cookies`, whether its cookies are of the address its
+    // holder's are of (Page.frame_holders_cookies).
     bool javascript, holders_cookies;
     char *base;
     way_origin_t given;
@@ -6560,13 +6561,14 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // HTML's "navigate to a javascript: URL", for a frame: the code runs as a
 // task of the frame's document, and a string it leaves becomes the
 // frame's next document. Chrome 159 and Firefox were captured for every
-// rule (the frames-f3 kit's f37j probes, rows J to S); where the two
-// differ, the rule is Chrome's.
+// rule (the frames-f3 kit's f37j probes, rows J to U); where the two
+// differ, the rule is Chrome's, but for what DEBTS.md books.
 //
-// - WHO MAY ASK: the asker's origin is the frame's current document's
-//   (frame_js_origin). The asker is the parent for a `src`, the asking
-//   document (PageAsk) for a location. Otherwise nothing happens: no line,
-//   and at the frame's birth no load either.
+// - WHO MAY ASK: the asker's origin is the frame's current document's,
+//   which inherits the asker's or has the same one (frame_js_origin). The
+//   asker is the parent for a `src`, the asking document (PageAsk) for a
+//   location. Otherwise nothing happens: no line, and at the frame's birth
+//   no load either.
 // - WHEN IT RUNS: queued in the frame's document's host
 //   (yonder_scripts_address_string), after the asking task. Its scripts
 //   off says nothing; stopped says so; a sandbox without allow-scripts
@@ -6581,13 +6583,14 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // - WHAT NAVIGATES: a string, at the frames' turn after the navigations
 //   (frames_javascript), with no navigation's load in hand and the same
 //   document shown: a memory load of the string as UTF-8 HTML at the
-//   frame's current address, of the current document's origin, referrer,
-//   encryption and, when that was not its own address, fallback base, in a
-//   new window (FrameLoad.javascript). A navigation's load in hand drops it
-//   (DEBTS.md: Chrome shows the string's document first, then the load's);
-//   a parse document.open() left open does not, and ends. A string longer
-//   than a script may be, or no memory to keep or load it, navigates
-//   nothing and says so.
+//   frame's current address, of the current document's origin (a file's, of
+//   a new one: frame_js_commit), referrer, encryption and, when that was
+//   not its own address, fallback base, in a new window
+//   (FrameLoad.javascript). A navigation's load in hand drops it (DEBTS.md:
+//   Chrome shows the string's document first, then the load's); a parse
+//   document.open() left open does not, and ends. A string longer than a
+//   script may be, or no memory to keep or load it, navigates nothing and
+//   says so.
 // - THE PARENT'S LOAD waits from the ask until the frames' turn is done
 //   with it (frame_count_join, frame_js_holds): the string's document, and
 //   its load, come before it (rows Q).
@@ -6659,16 +6662,22 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
     if (c->js_token != 0 && c->js_commits == c->frame_commits)
         return;
     frame_js_forget(c);
-    way_origin_t asker, own;
-    if (ask != NULL && ask->origin != NULL)
-        asker = *ask->origin;
-    else
-        frame_js_origin(c->parent, &asker);
-    frame_js_origin(c, &own);
-    if (!way_origin_same(&asker, &own)) {
-        if (birth)
-            frame_js_birth_settled(c, false);
-        return;
+    // A document that inherits its parent's origin is of it whether or not
+    // anything is bound yet, when an opaque origin has no identity to
+    // compare: a file: page's first script may be this one.
+    bool parents = ask == NULL || ask->origin == NULL;
+    if (!(parents && frame_bound_origin(c) == NULL)) {
+        way_origin_t asker, own;
+        if (parents)
+            frame_js_origin(c->parent, &asker);
+        else
+            asker = *ask->origin;
+        frame_js_origin(c, &own);
+        if (!way_origin_same(&asker, &own)) {
+            if (birth)
+                frame_js_birth_settled(c, false);
+            return;
+        }
     }
     yonder_scripts_t *root = page_scripts(page_root(c));
     yonder_scripts_t *m = NULL;
@@ -6771,6 +6780,11 @@ static bool frame_js_commit(Page *c, char *text, size_t length)
     l->memory = l->javascript = true;
     frame_js_origin(c, &l->given);
     l->initiator = l->given;
+    // A file's document's string is a file's document of an origin of its
+    // own, as a file: frame is, so its parent and it do not reach each
+    // other (Chrome 159, rows U; Firefox leaves it the document's).
+    if (l->given.opaque && l->given.file)
+        l->given = (way_origin_t){.opaque = true, .file = true};
     l->bytes = (uint8_t *)text;
     l->bytes_len = length;
     l->head.body = WAY_BODY_HTML;

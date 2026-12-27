@@ -2,7 +2,7 @@
  * javascript: address): the code runs as a task of the frame's
  * document, and a string it leaves becomes the frame's next document.
  * Values are Chrome 159's (the frames-f3 kit's chrome_f37j.txt to
- * chrome_f37s.txt, rows J to S); Firefox's are beside them and differ on
+ * chrome_f37u.txt, rows J to U); Firefox's are beside them and differ on
  * some rows. Where yonder differs from Chrome the row says so and
  * DEBTS.md books it. With frames off an iframe is no frame and its address
  * runs nothing. Included by test_yonder_scripts_host.c after the load
@@ -35,6 +35,158 @@ static bool fjs_in_frame(const char *id, const char *code) {
     Page *c = frames_of(load_root(), id);
     snprintf(address, sizeof(address), "javascript:void(function(){%s}())", code);
     return c != NULL && yonder_scripts_address(frame_join(c), address, NULL) && script_turn();
+}
+
+/* `text` as the value of a double-quoted attribute, or as the body of a
+ * data: address; both from one ring of buffers, for a few nested uses. */
+static char *fjs_ring(void) {
+    static char ring[6][8192];
+    static unsigned at;
+    return ring[at++ % 6];
+}
+static const char *fjs_attr(const char *text) {
+    char *out = fjs_ring();
+    size_t n = 0;
+    for (; *text != '\0' && n + 8 < 8192; text++) {
+        const char *put = *text == '&' ? "&amp;" : *text == '"' ? "&quot;" : NULL;
+        if (put != NULL) n += (size_t)snprintf(out + n, 8192 - n, "%s", put);
+        else out[n++] = *text;
+    }
+    out[n] = '\0';
+    return out;
+}
+static const char *fjs_percent(const char *text) {
+    char *out = fjs_ring();
+    size_t n = 0;
+    for (; *text != '\0' && n + 4 < 8192; text++)
+        n += (size_t)snprintf(out + n, 8192 - n, "%%%02X", (unsigned char)*text);
+    out[n] = '\0';
+    return out;
+}
+
+/* WHOSE ORIGIN AN ASK IS JUDGED BY (Page § frame_js_origin), rows U: each
+ * kind of document that makes frame j, with each way of asking j for code
+ * that leaves a string. The first two ways differ only in whether a script
+ * of the maker has run, so in whether it has a binding when j is born; an
+ * opaque origin is named by its binding, and the answer is the same with
+ * none. The third has no script at all but the iframe's `onload`. */
+static void fjs_open_at(const char *html, bool file) {
+    if (file) {
+        stream_window();
+        g.scripts_on = true;
+        g.script_ms = 5000;
+        slurp_path = "/home/page.html";
+        slurp_bytes = html;
+        open_address(slurp_path, NAV_GO, NULL, NULL);
+    } else {
+        loop_asked = loop_final = "https://fixture.test/page.html";
+        load_open(html);
+        loop_asked = loop_final = NULL;
+    }
+    fload_settle();
+    slurp_path = NULL;
+}
+static void fjs_origin_cases(void) {
+#define FJS_J "javascript:'<p id=x>str</p>'"
+    static const struct { const char *name, *html; } ways[] = {
+        {"its markup, no script run", "<iframe id=j src=\"" FJS_J "\"></iframe>"},
+        {"its markup, a script run before", "<script>1</script><iframe id=j src=\"" FJS_J "\"></iframe>"},
+        {"its markup, the iframe's onload heard",
+         "<p id=o>-</p><iframe id=j src=\"" FJS_J "\" onload=\"document.getElementById('o').textContent='heard'\"></iframe>"},
+        {"its script, by src", "<iframe id=j></iframe><script>addEventListener('load',function(){"
+         "document.getElementById('j').src=\"" FJS_J "\"})</script>"},
+        {"its script, by location", "<iframe id=j></iframe><script>addEventListener('load',function(){"
+         "frames[0].location.href=\"" FJS_J "\"})</script>"},
+        {"its script, over a string's document", "<iframe id=j src=\"javascript:'<p id=x>old</p>'\"></iframe><script>"
+         "addEventListener('load',function(){document.getElementById('j').src=\"" FJS_J "\"})</script>"},
+        {"the frame's own location", "<iframe id=j srcdoc=\"<script>location.href=&quot;" FJS_J "&quot;</script>\"></iframe>"},
+        {"a sibling's script, by src", "<iframe id=j></iframe><iframe srcdoc=\"<script>parent.document."
+         "getElementById('j').src=&quot;" FJS_J "&quot;</script>\"></iframe>"},
+        {"a sibling's script, by location", "<iframe id=j></iframe><iframe srcdoc=\"<script>"
+         "parent.frames[0].location.href=&quot;" FJS_J "&quot;</script>\"></iframe>"},
+    };
+    enum { PAGE, SRCDOC, DATA, BOXED, FETCHED, STRING, MAKERS };
+    static const char *const makers[MAKERS] = {"the page", "its srcdoc frame", "its data: frame",
+                                               "its frame sandboxed without allow-same-origin", "its fetched frame",
+                                               "its frame of a string's document"};
+    for (int file = 0; file < 2; file++)
+        for (int m = 0; m < MAKERS; m++)
+            for (size_t w = 0; w < sizeof ways / sizeof ways[0]; w++) {
+                static char html[16384];
+                char name[300];
+                const char *body = ways[w].html;
+                switch (m) {
+                case PAGE:    snprintf(html, sizeof(html), "%s", body); break;
+                case SRCDOC:  snprintf(html, sizeof(html), "<iframe id=k srcdoc=\"%s\"></iframe>", fjs_attr(body)); break;
+                case DATA:    snprintf(html, sizeof(html), "<iframe id=k src=\"data:text/html,%s\"></iframe>",
+                                       fjs_percent(body)); break;
+                case BOXED:   snprintf(html, sizeof(html), "<iframe id=k sandbox=allow-scripts srcdoc=\"%s\"></iframe>",
+                                       fjs_attr(body)); break;
+                case STRING:  snprintf(html, sizeof(html), "<iframe id=k src=\"javascript:unescape('%s')\"></iframe>",
+                                       fjs_percent(fjs_percent(body))); break;
+                default:      snprintf(html, sizeof(html), "<iframe id=k src=k.html></iframe>");
+                              if (file) fake_put("/home/k.html", body, strlen(body));
+                              else fake_answer(NULL, "https://fixture.test/k.html", 200, "Content-Type: text/html\r\n", body);
+                }
+                fjs_open_at(html, file);
+                Page *k = m == PAGE ? load_root() : frames_of(load_root(), "k");
+                Page *j = k != NULL ? frames_of(k, "j") : NULL;
+                /* A sandboxed maker's frame has an opaque origin of its
+                 * own, so only its own ask is of its origin; and a file's
+                 * document's string has a new one, so a second ask is not. */
+                bool runs = m != BOXED || w == 6, apart = file && m != DATA && w == 5;
+                const char *x = !runs ? "" : apart ? "old" : "str";
+                snprintf(name, sizeof(name), "frames javascript U: %s page, %s asks, %s: %s", file ? "a file:" : "an https",
+                         makers[m], ways[w].name, runs && !apart ? "the string shows" : "nothing runs");
+                bool ok = j != NULL && os64_streq(frames_text_in(j, "x"), x) && s_frames_js == 0 &&
+                          load_count_true(load_root()) && (w != 2 || os64_streq(frames_text_in(k, "o"), runs ? "heard" : "-"));
+                check(ok, name);
+                if (!ok)
+                    fprintf(stderr, "  x '%s', o '%s', asked %d\n", j != NULL ? frames_text_in(j, "x") : "(no j)",
+                            k != NULL ? frames_text_in(k, "o") : "", (int)s_frames_js);
+                load_drop();
+            }
+    /* Two documents of opaque origins of their own: a frame whose own
+     * sandbox refuses it an origin, a file: page's file: frame and a data:
+     * frame, each asked by the page's `src`. */
+    static const struct { const char *name, *html; } others[] = {
+        {"a sandboxed frame at its birth", "<iframe id=j sandbox=allow-scripts src=\"" FJS_J "\"></iframe>"},
+        {"a file: frame", "<iframe id=j src=k.html></iframe><script>addEventListener('load',function(){"
+         "document.getElementById('j').src=\"" FJS_J "\"})</script>"},
+        {"a data: frame", "<iframe id=j src=\"data:text/html,<p id=y>old</p>\"></iframe><script>"
+         "addEventListener('load',function(){document.getElementById('j').src=\"" FJS_J "\"})</script>"},
+    };
+    for (size_t i = 0; i < sizeof others / sizeof others[0]; i++) {
+        char name[200];
+        fake_put("/home/k.html", "<p id=y>old</p>", 15);
+        fjs_open_at(others[i].html, true);
+        const Page *j = frames_of(load_root(), "j");
+        snprintf(name, sizeof(name), "frames javascript U: a file: page's src asks %s: nothing runs", others[i].name);
+        check(j != NULL && os64_streq(frames_text_in(j, "x"), "") && (i == 0 || os64_streq(frames_text_in(j, "y"), "old")) &&
+              s_frames_js == 0 && load_count_true(load_root()), name);
+        load_drop();
+    }
+    /* What a string's document is on each page (rows U2): of the page's
+     * origin, or on a file: page a file's of its own, which has storage
+     * and which neither side reaches from the other. */
+    for (int file = 0; file < 2; file++) {
+        fjs_open_at("<p id=out>-</p><script>var S=\"<p id=x>-</p><script>var r=[self.origin];"
+                         "try{r.push(parent.document.URL.slice(0,5))}catch(e){r.push(e.name)}"
+                         "try{localStorage.length;r.push('store')}catch(e){r.push(e.name)}"
+                         "document.getElementById('x').textContent=r.join('|')<\\/script>\"</script>"
+                         "<iframe id=j src='javascript:parent.S'></iframe>", file);
+        (void)frames_js("var j=document.getElementById('j'),r=[String(j.contentDocument&&j.contentDocument.URL)];"
+                        "try{r.push(frames[0].document.URL)}catch(e){r.push(e.name)}"
+                        "document.getElementById('out').textContent=r.join('|')");
+        const char *own = fjs_text("j", "x"), *page = frames_text_in(load_root(), "out");
+        bool ok = os64_streq(own, file ? "null|SecurityError|store" : "https://fixture.test|https|store") &&
+                  os64_streq(page, file ? "null|SecurityError" : "about:blank|about:blank");
+        check(ok, file ? "frames javascript U2: a file: page's string is a file's document of its own origin"
+                       : "frames javascript U2: an https page's string is of the page's origin");
+        if (!ok) fprintf(stderr, "  the string says '%s', the page '%s'\n", own, page);
+        load_drop();
+    }
+#undef FJS_J
 }
 
 /* A check; a failure shows the log and what each frame holds. */
@@ -75,6 +227,7 @@ static void frames_javascript_cases(void) {
         load_drop();
         return;
     }
+    fjs_origin_cases();
 
     /* J2, K21: born with one. Its string's document, about:blank, one load
      * before the page's; the sandbox rows; nothing but a string commits. */

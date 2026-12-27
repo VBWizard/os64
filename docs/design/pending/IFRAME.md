@@ -3102,15 +3102,20 @@ eye, served: `tools/pages/frames-data-blob.html`.
 `src` or its `location`, runs the code in its document, and a string the
 code leaves becomes the frame's next document, as Chrome 159 and Firefox
 do; the frames-f3 kit's `F37_JS_DESIGN_STATE.md` is the design (rules R1
-to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37t.txt`
-(rows J to T, Firefox beside them) the record. A top-level `javascript:`
+to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37u.txt`
+(rows J to U, Firefox beside them) the record. A top-level `javascript:`
 address is unchanged (DECLINED.md).
 
 - **Who may ask.** The code runs only when the asker's origin is the
-  frame's current document's. A `location.href` or `location.replace()`
-  from another origin throws a SecurityError in the setter, before anything
-  is queued (libdom `context_navigate`); a `src` set from another origin
-  runs nothing and says nothing. A frame whose sandbox lacks
+  frame's current document's. For the parent's `src` a document that
+  inherits the parent's origin is of it by that alone: an opaque origin (a
+  `file:` page's, a `data:` frame's) is named only by its binding, and a
+  document's first script may be the iframe's own address, with nothing
+  bound yet (rows U, by the kind of document that made the frame). A
+  `location.href` or `location.replace()` from another origin throws a
+  SecurityError in the setter, before anything is queued (libdom
+  `context_navigate`); a `src` set from another origin runs nothing and
+  says nothing. A frame whose sandbox lacks
   `allow-scripts` runs nothing and says so on the record; one whose page has
   scripts off runs nothing silently; one whose page's scripts have stopped
   says `not run: this page's scripts have stopped`.
@@ -3128,11 +3133,14 @@ address is unchanged (DECLINED.md).
   handed to the frames' turn (`address_string`, then `frame_js_turn`), which
   feeds it from memory as `text/html` in UTF-8 (`frame_js_commit`): the
   frame's current address (about:blank on a born blank), the current
-  document's origin GIVEN and not derived from the address, the frame's
-  sandbox as it stands, a new window, and the replaced document's referrer
-  (Chrome's; none where that is the about:blank a frame inserted with an
-  address was born with, which has none itself, rows T), encryption and
-  fallback base, the last a copy as it was then, when that was not the
+  document's origin GIVEN and not derived from the address (on a `file:`
+  page a new one of a file's, as a `file:` frame has: the page and the
+  string's document do not reach each other, and a second `src` runs
+  nothing; Chrome's, rows U, where Firefox keeps the document's), the
+  frame's sandbox as it stands, a new window, and the replaced document's
+  referrer (Chrome's; none where that is the about:blank a frame inserted
+  with an address was born with, which has none itself, rows T), encryption
+  and fallback base, the last a copy as it was then, when that was not the
   document's own address (rows N: a born blank's string resolves against
   the base its page had). Its cookies are its
   address's, so an about:blank's string has none, as in Chrome (Firefox
@@ -3169,7 +3177,9 @@ address is unchanged (DECLINED.md).
   the page finishes parsing does not hold the page's load; and a frame
   inserted with an address that was answered 204, then sent to code by its
   `location`, hears no load when the code leaves no string, as in Firefox,
-  where Chrome fires one (row Sdlocvoid). One Chrome answer is not
+  where Chrome fires one (row Sdlocvoid); and an iframe born with one in a
+  document its sandbox refuses an origin runs nothing, as in Firefox, where
+  Chrome runs it (rows U). One Chrome answer is not
   copied: when a string replaces a string's document, or a written one, at
   about:blank, Chrome's `contentDocument` is null for the parent though
   the document says it is of the parent's origin (rows Mwrs, Ntwice and

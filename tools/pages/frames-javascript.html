@@ -39,8 +39,9 @@ is checked and the title ends in 5/5. The status line reads <code>FAILED
 1</code>, and should: that is yonder noting the script it refused to run in
 the third frame. Opened as a local file, one line
 says that the first frame's text was not checked, and the title ends in
-3/3 (the frame itself still shows the green line): other browsers do not
-let a local page read it. With <code>frames = off</code> no frame has a
+3/3 (the frame itself still shows the green line): a local page may not
+read it. For the same reason the button then changes only its own count,
+and the green line stays, as in Chrome. With <code>frames = off</code> no frame has a
 page of its own, and one line says nothing was checked.</p>
 <iframe id="s" src="javascript:'<p id=mark style=&quot;color:#2f6b3a;font:bold 16px sans-serif&quot;>this page is the text a javascript: address gave</p><p id=who></p><script>document.getElementById(&quot;who&quot;).textContent=location.href<\/script>'"></iframe>
 <iframe id="n" src="javascript:parent.numberRan=true;42"></iframe>
