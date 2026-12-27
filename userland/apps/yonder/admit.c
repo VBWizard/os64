@@ -49,23 +49,21 @@ static size_t length(const char *s)
     return n;
 }
 
-admit_t admit_door(const char *formtarget, const char *target, const char *base_target, const char *rel)
+admit_t admit_door(const char *target, const char *rel)
 {
-    // HTML's "get an element's target": the first of them that is present,
-    // even when it is empty.
-    const char *t = formtarget != NULL ? formtarget : target != NULL ? target : base_target;
-    admit_t a = {ADMIT_IN_PLACE, rel_has(rel, "noreferrer")};
-    if (t == NULL)
+    admit_t a = {ADMIT_IN_PLACE, rel_has(rel, "noreferrer"), NULL};
+    if (target == NULL)
         return a;
-    size_t n = length(t);
-    if (n == 0 || same_nocase(t, n, "_self"))
+    size_t n = length(target);
+    if (n == 0 || same_nocase(target, n, "_self"))
         return a;
-    if (same_nocase(t, n, "_parent") || same_nocase(t, n, "_top")) {
-        a.door = same_nocase(t, n, "_top") ? ADMIT_TOP : ADMIT_PARENT;
+    if (same_nocase(target, n, "_parent") || same_nocase(target, n, "_top")) {
+        a.door = same_nocase(target, n, "_top") ? ADMIT_TOP : ADMIT_PARENT;
         return a;
     }
-    if (!same_nocase(t, n, "_blank")) {
+    if (!same_nocase(target, n, "_blank")) {
         a.door = ADMIT_NAMED;
+        a.name = target;
         return a;
     }
     // A new window has no opener unless the element asks for one, and

@@ -679,6 +679,43 @@ static void base_url_cases(void)
     }
 }
 
+// What an element is aimed at (os64_page_target), and a link's record of it.
+static void target_cases(void)
+{
+    static const struct { const char *own, *base, *want; } kCases[] = {
+        {NULL, NULL, NULL},       {"t", NULL, "t"},        {"t", "v", "t"},           {NULL, "v", "v"},
+        {"", NULL, ""},           {"", "v", "v"},          {"", "", ""},              {NULL, "", ""},
+        {"_self", "v", "_self"},  {" ", "v", " "},         {"a\nb", NULL, "a\nb"},    {"a<b", NULL, "a<b"},
+        {"a\n<b", NULL, "_blank"}, {"<\t", "v", "_blank"}, {"<\r", NULL, "_blank"},   {"", "<\n", "_blank"},
+        {"a\f<b", NULL, "a\f<b"},
+    };
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        checks++;
+        const char *got = os64_page_target(kCases[i].own, kCases[i].base);
+        if (!text_same(got, kCases[i].want))
+            fail("target", "case %zu: |%s|", i, got != NULL ? got : "(none)");
+    }
+    static const char *const kAt = "https://a.test/dir/page";
+    static const struct { const char *html, *want; } kLinks[] = {
+        {"<a id=l href=to>x</a>", NULL},
+        {"<a id=l href=to target=t>x</a>", "t"},
+        {"<base target=v><a id=l href=to>x</a>", "v"},
+        {"<base target=v><a id=l href=to target=''>x</a>", "v"},
+        {"<base target=v><base target=w><a id=l href=to target=t>x</a>", "t"},
+        {"<a id=l href=to target='a\n<b'>x</a>", "_blank"},
+    };
+    for (size_t i = 0; i < sizeof(kLinks) / sizeof(kLinks[0]); i++) {
+        checks++;
+        os64_html_document_t *doc = parse(kLinks[i].html, "utf-8");
+        const os64_html_node_t *link = doc != NULL ? rebuild_id(doc, "l") : NULL;
+        os64_page_link_ask_t *ask = link != NULL ? os64_page_link_ask(doc, kAt, kAt, link) : NULL;
+        if (ask == NULL || !text_same(ask->target, kLinks[i].want))
+            fail("target", "link %zu: |%s|", i, ask != NULL && ask->target != NULL ? ask->target : "(none)");
+        os64_page_link_ask_free(ask);
+        os64_html_document_free(doc);
+    }
+}
+
 // A link read at its click (os64_page_link_ask) and followed after the page
 // has moved on: the place it names is looked for in the page as it then is.
 static void link_ask_cases(void)
@@ -743,10 +780,12 @@ static void form_ask_cases(void)
         "<input name=q value=one><button name=b value=1 " formtarget ">go</button></form>"
     static const struct { const char *name, *html; bool button; const char *target; } kAim[] = {
         {"the button's formtarget", FORM_HTML("formtarget=u", "target=t", "<base target=v>"), true, "u"},
-        {"an empty formtarget", FORM_HTML("formtarget=''", "target=t", "<base target=v>"), true, ""},
+        {"an empty formtarget takes the base's", FORM_HTML("formtarget=''", "target=t", "<base target=v>"), true, "v"},
+        {"an empty formtarget and no base", FORM_HTML("formtarget=''", "target=t", ""), true, ""},
         {"no button's, sending itself", FORM_HTML("formtarget=u", "target=t", "<base target=v>"), false, "t"},
         {"the form's", FORM_HTML("", "target=t", "<base target=v>"), true, "t"},
-        {"an empty target", FORM_HTML("", "target=''", "<base target=v>"), true, ""},
+        {"an empty target takes the base's", FORM_HTML("", "target=''", "<base target=v>"), true, "v"},
+        {"an unclosed attribute's", FORM_HTML("", "target='a\n<b'", ""), true, "_blank"},
         {"the base's", FORM_HTML("", "", "<base target=v>"), true, "v"},
         {"none", FORM_HTML("", "", ""), true, NULL}};
 #undef FORM_HTML
@@ -904,6 +943,7 @@ int main(int argc, char **argv)
         shadow_cases();
         sheets_walk_cases();
         base_url_cases();
+        target_cases();
         link_ask_cases();
         form_ask_cases();
     }

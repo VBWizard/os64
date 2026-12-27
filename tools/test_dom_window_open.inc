@@ -74,6 +74,16 @@ typedef struct {
     os64_dom_context_t *watch_root;
     os64_dom_t *watch_next;
     bool ended_after_commit;
+    /* What `named` answers: the row of its asker and name, else what
+     * `name_make` finds and may admit then and there. Which window a name
+     * names is yonder's to know (test_yonder_named.inc). */
+    struct {
+        os64_dom_t *asker;
+        const char *name;
+        os64_dom_context_t *context;
+    } names[8];
+    os64_dom_context_t *(*name_make)(os64_dom_t *asker, const char *name, size_t length);
+    unsigned name_asks;
 } WoHost;
 static WoHost wo;
 
@@ -259,10 +269,21 @@ static bool wo_close_self(void *opaque, os64_dom_t *source)
     return true;
 }
 
+static os64_dom_context_t *wo_named(void *opaque, os64_dom_t *asker, const char *name, size_t length)
+{
+    (void)opaque;
+    wo.name_asks++;
+    for (size_t i = 0; i < sizeof(wo.names) / sizeof(wo.names[0]); i++)
+        if (wo.names[i].name && wo.names[i].asker == asker && strlen(wo.names[i].name) == length &&
+            !memcmp(wo.names[i].name, name, length))
+            return wo.names[i].context;
+    return wo.name_make ? wo.name_make(asker, name, length) : NULL;
+}
+
 static void wo_provide(os64_dom_t *dom, unsigned k)
 {
     os64_dom_windows_t windows = {.opaque = &wo.windows[k], .open = wo_open, .link = wo_link_ask, .state = wo_state,
-                                  .context_ended = wo_ended, .close_self = wo_close_self};
+                                  .context_ended = wo_ended, .close_self = wo_close_self, .named = wo_named};
     os64_dom_set_windows(dom, &windows);
 }
 
@@ -943,6 +964,8 @@ typedef struct {
     bool admit;
     unsigned offered;
     os64_dom_t *made;
+    os64_dom_context_t *context;
+    const os64_html_node_t *document;   /* the top's, where the finder looks */
 } WoWanted;
 
 static os64_dom_child_t wo_child(os64_dom_cluster_t *cluster, const way_origin_t *origin, const char *url);
@@ -956,9 +979,26 @@ static void wo_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *
     const os64_html_attr_t *name = os64_html_attr(element, "name");
     os64_dom_child_t child = wo_child(w->cluster, w->origin, "https://a.test/made");
     os64_js_outcome_t out;
-    if (child.binding && os64_dom_context_create(w->cluster, w->parent, child.binding, element,
-                                                 name && name->value ? name->value : "", &out).context)
-        w->made = child.binding;
+    if (!child.binding) return;
+    w->context = os64_dom_context_create(w->cluster, w->parent, child.binding, element,
+                                         name && name->value ? name->value : "", &out).context;
+    if (w->context) w->made = child.binding;
+}
+
+/* The finder's half that admits: the iframe of the top's document so named,
+ * offered to the hook as yonder joins the frame it finds. */
+static WoWanted *wo_finding;
+static os64_dom_context_t *wo_find_made(os64_dom_t *asker, const char *name, size_t length)
+{
+    WoWanted *w = wo_finding;
+    for (const os64_html_node_t *n = w->document; n; n = os64_html_shadow_including_next(w->document, n)) {
+        const os64_html_attr_t *called = n->kind == OS64_HTML_ELEMENT ? os64_html_attr(n, "name") : NULL;
+        if (!called || strlen(called->value) != length || memcmp(called->value, name, length)) continue;
+        w->context = NULL;
+        wo_wanted(w, asker, n);
+        return w->context;
+    }
+    return NULL;
 }
 
 /* The front door's page helpers (test_dom_frames_door.c has its own: that
@@ -1052,7 +1092,12 @@ static void wo_frames_cases(void)
     check(top && root && c1 && c2, "window.open frames: a window of two frames");
     WoAsked asked = {0};
     os64_dom_frame_nav_policy_t policy = {.opaque = &asked, .snapshot = wo_nav_snapshot, .allow = wo_nav_allow};
-    WoWanted wanted = {.cluster = cluster, .parent = root, .origin = &a};
+    WoWanted wanted = {.cluster = cluster, .parent = root, .origin = &a, .document = document->document};
+    wo.names[0] = (__typeof__(wo.names[0])){first.binding, "first", c1};
+    wo.names[1] = (__typeof__(wo.names[0])){first.binding, "second", c2};
+    wo.names[2] = (__typeof__(wo.names[0])){top, "first", c1};
+    wo.names[3] = (__typeof__(wo.names[0])){top, "second", c2};
+    wo.names[4] = (__typeof__(wo.names[0])){second.binding, "second", c2};
     check(os64_dom_frames_navigation_policy(cluster, &policy, &out) == OS64_JS_OK &&
           os64_dom_frames_wanted(cluster, wo_wanted, &wanted, &out) == OS64_JS_OK,
           "window.open frames: a policy and a hook");
@@ -1075,13 +1120,21 @@ static void wo_frames_cases(void)
           "window.open frames: both named navigations went through the door; the host was asked nothing");
     wo_realm_run(second.realm,
         "assert(open('','second')===window,'its own name first');"
-        "assert(open('','first')===null,'a frame it is not familiar with is not found');",
+        "assert(open('','first')===null,'a name the host finds no window for');",
         "window.open frames: from the cross-origin frame");
     check(wo.opens == 1 && !strcmp(wo.asked_name, "first") && wo.asked_context == c2 && wo.asked_source == second.binding,
-          "window.open frames: an unfamiliar name is the host's, filed under the asking frame");
-    /* A frame of the asker's own document no context holds yet is found by
-     * its iframe's name: offered to the hook, navigated and returned, the
-     * host's `open` asked nothing; one the hook refuses is no frame. */
+          "window.open frames: a name nobody has is a new window's, filed under the asking frame");
+    /* `named` is asked for a name and not for a keyword or no name. */
+    unsigned name_asks = wo.name_asks;
+    wo_realm_run(first.realm, "open('','_self');open('','_TOP');open('/n','_blank');open('/n','');",
+                 "window.open frames: no name");
+    check(wo.name_asks == name_asks && wo.opens == 3, "window.open frames: a keyword and no name look nothing up");
+    wo.opens = 1;
+    /* The host may admit the frame it finds, `named` being under no loan:
+     * navigated and returned, `open` asked nothing; one the hook refuses is
+     * no frame. */
+    wo_finding = &wanted;
+    wo.name_make = wo_find_made;
     wanted.admit = true;
     wo_realm_run(realm,
         "const w=open('/u2','untouched');"
@@ -1096,13 +1149,22 @@ static void wo_frames_cases(void)
         "window.open frames: a frame appended in the same task, by name");
     check(wanted.offered == 2 && wanted.made && asked.asked == 4 && asked.target == wanted.made && wo.opens == 1,
           "window.open frames: the appended frame was made and navigated, the host asked nothing");
+    wo.names[5] = (__typeof__(wo.names[0])){top, "child", wanted.context};
     wanted.admit = false;
     wo_realm_run(realm,
         "const f=document.createElement('iframe');f.name='refused';document.body.append(f);"
         "assert(open('/r','refused')===null&&f.contentWindow===null,'a frame the hook refuses is no frame');",
         "window.open frames: a frame the hook refuses, by name");
-    check(wanted.offered == 3 && wo.opens == 2 && !strcmp(wo.asked_name, "refused") && wo.asked_context == NULL,
-          "window.open frames: the refused frame's name is the host's");
+    check(wanted.offered == 4 && wo.opens == 2 && !strcmp(wo.asked_name, "refused") && wo.asked_context == NULL,
+          "window.open frames: the refused frame's name is a new window's");
+    wo.name_make = NULL;
+    /* An answer that cannot be navigated is none: a frame taken out in this
+     * task keeps its context until the host's turn. */
+    wo_realm_run(realm,
+        "const f=document.querySelector('iframe[name=child]');f.remove();"
+        "assert(open('/gone','child')===null,'a frame taken out of the page is no window');",
+        "window.open frames: a frame out of the page, by name");
+    check(wo.opens == 3 && !strcmp(wo.asked_name, "child"), "window.open frames: its name is a new window's");
     wo.open_to = 1;
     wo_realm_run(realm, "globalThis.w=open('/p');globalThis.fc=w.close;assert(w.close===fc,'one function a realm');",
                  "window.open frames: the top opens a window");

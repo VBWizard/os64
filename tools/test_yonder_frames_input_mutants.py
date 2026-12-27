@@ -5,8 +5,9 @@ frame paths of pointer_input.inc and yonder.c, a frame's controls'
 widgets in yonder.c's forms section, and the counters libpage and libhtml
 keep of states and documents moved, which gate the frames' compare, and
 the page's activation across its windows in scripts.c), against the scripted-page host's frames
-input cases; to where a link or a form of a frame goes (followed.inc,
-against YONDER_FRAMES_ONLY=followed); and to what a frame's scripts are
+input cases; to where a link or a form of a frame goes, and which frame a name
+names (followed.inc, against YONDER_FRAMES_ONLY=followed; what an element
+is aimed at is libpage's, against its own host); and to what a frame's scripts are
 told of its pictures (IFRAME.md § A picture's events; the `pic-` mutants,
 against YONDER_FRAMES_ONLY=pictures). A mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
@@ -37,11 +38,16 @@ FRAMES = 'userland/apps/yonder/frames_input.inc'
 POINTER = 'userland/apps/yonder/pointer_input.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
 LIBPAGE_STATE = 'userland/libpage/state.c'
+LIBPAGE_CORE = 'userland/libpage/core.c'
 LIBHTML_CORE = 'userland/libhtml/core.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 FOLLOW = 'userland/apps/yonder/followed.inc'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
 FOLLOWED = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=followed bash tools/test_yonder_scripts_host.sh'
+FRAMES_OFF = 'YONDER_FRAMES=off YONDER_FRAMES_ONLY=followed bash tools/test_yonder_scripts_host.sh'
+NAVAUTH = 'userland/libdom/navigation_authority.inc'
+WINDOW_OPEN = 'userland/libdom/window_open.inc'
+LIBPAGE = 'bash tools/test_libpage_host.sh'
 IMAGES = 'userland/apps/yonder/image_sources.inc'
 CANVAS_IMAGE = 'userland/libdom/canvas_image.c'
 PICTURES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=pictures bash tools/test_yonder_scripts_host.sh'
@@ -98,7 +104,7 @@ mutants = [
      '    if (yonder_frame_image_fire(f, out))',
      '    if (false && yonder_frame_image_fire(f, out))', PICTURES),
     ('pic-choice-for-no-view', IMAGES,
-     ' && !image_view_known(p))return;', ' && false)return;', PICTURES),
+     ' && !image_view_known(p))return;', ' && !image_view_known(p) && false)return;', PICTURES),
     ('pic-empty-src-is-none', IMAGES,
      'authored=os64_html_attr(s->node,"src")!=NULL', 'authored=*image_attr(s->node,"src")', PICTURES),
     ('pic-src-again-untold', CANVAS_IMAGE,
@@ -434,7 +440,8 @@ mutants = [
     # A FRAME'S OWN LINKS AND FORMS (F.10.3's as-built paragraph;
     # followed.inc). Where it goes, what it replaces and what it keeps.
     ('followed-parent-is-the-page', FOLLOW,
-     'door.door == ADMIT_PARENT ? c->parent :', 'door.door == ADMIT_PARENT ? page_root(c) :', FOLLOWED),
+     '        return p->parent != NULL ? p->parent : p;\n    case ADMIT_TOP:',
+     '        return page_root(p);\n    case ADMIT_TOP:', FOLLOWED),
     ('followed-policy-ignored', FOLLOW,
      '    if (verdict != YONDER_NAV_ALLOWED) {', '    if (verdict != YONDER_NAV_ALLOWED && false) {', FOLLOWED),
     ('followed-place-beside-a-load-goes', FOLLOW,
@@ -454,10 +461,72 @@ mutants = [
     ('followed-lost-to-code', FOLLOW, '(url != NULL && (code_scheme(url) ||', '(url != NULL && (', FOLLOWED),
     ('followed-lost-as-its-page-arrives', YONDER, '    fresh.followed = found->followed;\n', '', FOLLOWED),
     ('followed-outlives-a-page-given-up', YONDER, '    followed_drop(&g.stream.page);\n', '', FOLLOWED),
-    ('followed-opaque-not-its-own', FOLLOW, ', .own = asker == target}', '}', FOLLOWED),
+    ('followed-opaque-not-its-own', FOLLOW, ', .own = asker == target}', ', .own = asker == NULL}', FOLLOWED),
     ('followed-root-link-replaces', FOLLOW,
      '    if (link == NULL || link->href.url == NULL || !page_leaving(p))',
      '    if (true || link == NULL || link->href.url == NULL || !page_leaving(p))', FOLLOWED),
+    # With popups off what is aimed at _blank goes in its own window.
+    ('followed-blank-link-in-place-forgotten', NAVAUTH,
+     '!(windows && blank_target(link->target))', '!blank_target(link->target)', FOLLOWED),
+    ('followed-blank-form-in-place-forgotten', NAVAUTH,
+     '!(windows && blank_target(form->target))', '!blank_target(form->target)', FOLLOWED),
+    ('followed-blank-place-in-place-replaces', FOLLOW,
+     '(s_popups == LINKS_POPUPS_OFF || (door != ADMIT_BLANK_UNLINKED', '(false || (door != ADMIT_BLANK_UNLINKED',
+     FOLLOWED),
+    ('named-own-name-with-no-context-opens', WINDOW_OPEN,
+     '    else if (!frameless_named(dom, name, name_length)) {', '    else {', FRAMES_OFF),
+    # A TARGET THAT IS A NAME (followed.inc § A name): the order it is
+    # looked for in, who is passed over, what a frame is called, and that
+    # the lookup is made as the click acts.
+    ('named-own-name-not-first', FOLLOW,
+     '    if (name_names(&ask, asker))\n        return asker;\n', '', FOLLOWED),
+    ('named-own-frames-not-before-the-pages', FOLLOW,
+     '    Page *found = named_under(&ask, asker);\n', '    Page *found = NULL;\n', FOLLOWED),
+    ('named-page-not-looked-in', FOLLOW,
+     '    if (found == NULL && root != asker)\n', '    if (false)\n', FOLLOWED),
+    ('named-page-by-its-name-not-found', FOLLOW,
+     'found = name_names(&ask, root) ? root : named_under(&ask, root);', 'found = named_under(&ask, root);', FOLLOWED),
+    ('named-a-frames-frames-not-looked-in', FOLLOW,
+     '        Page *in = named_under(ask, c);\n', '        Page *in = NULL;\n', FOLLOWED),
+    ('named-shadow-trees-not-looked-in', FOLLOW,
+     '        if (!frames_iframe(n))\n            continue;\n        Page *c = frames_child_of',
+     '        const os64_html_node_t *top = n;\n        while (top->parent != NULL)\n            top = top->parent;\n'
+     '        if (!frames_iframe(n) || top != root)\n            continue;\n        Page *c = frames_child_of', FOLLOWED),
+    ('named-unfamiliar-frame-found', FOLLOW,
+     '           (p->parent == NULL ||\n            page_may_navigate', '           (true || p->parent == NULL ||\n'
+     '            page_may_navigate', FOLLOWED),
+    ('named-inserted-frame-not-born', FOLLOW,
+     '            c = frames_birth(p, doc, n);\n', '            c = NULL;\n', FOLLOWED),
+    ('named-unturned-frame-born', FOLLOW,
+     'if (c == NULL && !os64_dom_frame_unturned(yonder_scripts_binding(page_host(p)), n))', 'if (c == NULL)', FOLLOWED),
+    ('named-put-back-frame-is-the-old-one', FOLLOW,
+     '        if (c != NULL && yonder_frame_removed(c->frame_host)) {', '        if (false) {', FOLLOWED),
+    ('named-by-the-birth-name-for-ever', FOLLOW,
+     '    if (binding != NULL)\n        return os64_dom_window_name(binding, length);\n', '    (void)binding;\n', FOLLOWED),
+    ('named-touched-frame-lost-with-its-scripts', FOLLOW,
+     '    if (binding != NULL)\n        return os64_dom_window_name(binding, length);\n',
+     '    if (p->frame_host != NULL)\n        return os64_dom_window_name(binding, length);\n', FOLLOWED),
+    ('named-own-frame-of-its-origin-sandboxed', FOLLOW,
+     '    for (Page *p = target; p != NULL; p = p->parent) {\n        way_origin_t own;\n        frame_js_origin(p, &own);\n'
+     '        familiar = familiar ||',
+     '    for (Page *p = target; p != NULL && !familiar; p = p->parent) {\n        way_origin_t own;\n'
+     '        frame_js_origin(p, &own);\n        familiar = familiar ||', FOLLOWED),
+    ('named-context-by-the-attribute', SCRIPTS,
+     '    const char *named = document != NULL ? document->name : NULL;\n',
+     '    const os64_html_attr_t *now = os64_html_attr(element, "name");\n'
+     '    const char *named = now != NULL ? now->value : NULL;\n', FOLLOWED),
+    ('named-root-link-stays', FOLLOW,
+     '        if (p->parent == NULL && (target == NULL || target == p)) {', '        if (p->parent == NULL) {', FOLLOWED),
+    ('named-pressed-link-stays', YONDER,
+     '    if (target != NULL && target != &g.page) {\n        os64_page_link_ask_t *ask = page_link_read',
+     '    if (false) {\n        os64_page_link_ask_t *ask = page_link_read', FOLLOWED),
+    ('named-root-form-stays', YONDER,
+     '    if (p->parent != NULL || (target != NULL && target != p)) {', '    if (p->parent != NULL) {', FOLLOWED),
+    ('named-found-frame-not-admitted', YONDER, '    (void)frame_join(found);\n', '', FOLLOWED),
+    ('target-empty-leaves-the-base', LIBPAGE_CORE,
+     "own != NULL && (own[0] != '\\0' || base == NULL) ? own : base;", 'own != NULL ? own : base;', LIBPAGE),
+    ('target-broken-markup-is-a-name', LIBPAGE_CORE,
+     '    return broken && open ? "_blank" : target;\n', '    (void)open;\n    return target;\n', LIBPAGE),
     # Enter in a frame: the default button's keyed click, which a cancel
     # ends, then the clicked button's own activation (fi_enter's row t3: a
     # click listener puts a submit button before it, and it still submits),
