@@ -1512,6 +1512,10 @@ static void exercise(void)
                 what.how = OS64_PAGE_ACTIVATE_IMPLICIT;
                 os64_page_activate(page, what, &request);
                 os64_page_request_free(&request);
+                const os64_page_form_t *form = os64_page_form(page, os64_page_control(page, i)->form);
+                if (form != NULL)
+                    os64_page_form_ask_free(os64_page_form_ask(doc, kPage, kPage, NULL, form->node,
+                                                               os64_page_control(page, i)->node, true));
             }
             for (int32_t i = 0; i < os64_page_nlinks(page); i++) {
                 os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, i, 0, 0};

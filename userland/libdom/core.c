@@ -2049,6 +2049,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.script_connected = NULL;
     dom->options.script_ran = NULL;
     dom->options.activate = NULL;
+    dom->options.follow = NULL;
     dom->options.write = NULL;
     dom->options.reopen = NULL;
     dom->options.timing = NULL;

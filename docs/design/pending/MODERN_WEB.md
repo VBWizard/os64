@@ -3767,7 +3767,7 @@ name or a rule one of those pages stopped on, found by its FAILED line, by
 yonder's console, or by running the page's own bundle through the
 scripted-page host and reading the tree it left:
 
-- **A formless button is the script's** (yonder `form_send_as`). A button
+- **A formless button is the script's** (yonder `form_refusal_say`). A button
   with no form, or of a type that submits nothing, does nothing by HTML's
   rule, and yonder said "that control belongs to no form" on every press,
   which is wrong on a page whose scripts act on it (the shop's PDF button,

@@ -128,6 +128,7 @@ struct yonder_scripts {
     // binding when ensure_runtime makes it. JSON, owned; NULL for none.
     char *entry_state;
     os64_js_runtime_t *runtime;
+    uint64_t measured_runtime;
     os64_dom_t *dom;
     // The page's blob URL store (BLOB_URLS.md), handed to every binding the
     // page makes and to the doors that take its entries; NULL when there
@@ -1022,6 +1023,12 @@ static void activate(void *opaque, const os64_html_node_t *node, os64_dom_activa
         s->options.activate(s->options.opaque, node, what);
 }
 
+static bool follow(void *opaque, const os64_dom_follow_t *ask)
+{
+    yonder_scripts_t *s = opaque;
+    return s->options.follow != NULL && s->options.follow(s->options.opaque, s, ask);
+}
+
 // document.write from the binding this host acts for, a page's or a
 // frame's, through the options' writer, which finds the parse of the
 // document it is given. Only the script the parse is stopped at, or a
@@ -1621,6 +1628,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->script_connected = connected;
     options->script_ran = script_ran;
     options->activate = activate;
+    options->follow = follow;
     options->write = write;
     options->reopen = s->options.reopen == NULL ? NULL : s->frame != NULL ? &kReopen : &kReopenRoot;
     options->now_us = now_us;
@@ -1670,6 +1678,8 @@ static void binding_presenters(yonder_scripts_t *s)
 {
     bool root = s->frame == NULL;
     os64_dom_set_audio_graph(s->dom, s->options.audio_graph);
+    if (s->options.audio_render_observer)
+        os64_dom_set_audio_render_observer(s->dom, s->options.audio_render_observer);
     os64_dom_set_audio_decode(s->dom, s->options.audio_decode);
     if (root) {
         os64_dom_set_audio_source_duration(s->dom, s->options.audio_source_duration);
@@ -1793,6 +1803,13 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_RECLAIM, OS64_JS_ABI_ID,
                                      &s->runtime, out) != OS64_JS_OK)
         return false;
+    if (s->options.task_marker) {
+        // A replacement runtime can reuse the same allocation.
+        static uint64_t serial;
+        if (os64_js_marker_set(s->runtime, s->options.task_marker, s->options.task_phase) == OS64_JS_OK &&
+            os64_js_marker_measure(s->runtime, s->options.task_metrics) == OS64_JS_OK)
+            s->measured_runtime = ++serial;
+    }
     // The ledger from the first compile on; one that cannot be had leaves
     // the page unmeasured, never unrun.
     if (s->options.ledger)
@@ -2110,7 +2127,7 @@ bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
 // person's transient activation, which the snapshot carries from the
 // source, unless it is sandboxed with `allow-top-navigation`, which Chrome
 // takes as that permission. A sandboxed source is held to its sandbox first
-// (navigation_verdict's steps). A refusal is a SecurityError at the call
+// (yonder_may_navigate's steps). A refusal is a SecurityError at the call
 // (libdom's) and one counted FAILED line a kind on the root's record, never
 // one a call: a source or a target that is no live window of the page (the
 // snapshot's), a target the source's sandbox forbids, a target the source
@@ -2181,8 +2198,6 @@ bool yonder_scripts_said_no(const yonder_scripts_t *s)
     return s != NULL && s->said_no;
 }
 
-typedef enum { NAV_ALLOWED, NAV_NOT_FAMILIAR, NAV_TOP_UNACTIVATED, NAV_WINDOWLESS, NAV_SANDBOXED } NavVerdict;
-
 bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activated)
 {
     if (!(word & WAY_SANDBOX_NAVIGATION))
@@ -2200,11 +2215,40 @@ bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activa
     return false;
 }
 
-// THE SANDBOX'S GATE for a context of this window (the snapshot's
-// `restrictions`, which libdom writes, is the source's word): the target's
-// relation to the source, for yonder_sandbox_lets_navigate. Its own, one
-// under it, the top (above every context of the window), or another.
-static bool navigation_sandbox_allows(const os64_dom_frame_nav_request_t *r)
+// THE RULE's steps: the sandbox's gate refuses what the source's word
+// forbids; a sandboxed source whose word lets it navigate the top without
+// the person's act (WAY_SANDBOX_TOP clear) may do so whatever its origin,
+// the token being that permission, as Chrome 159 honours it; everything
+// else is its own, a familiar one, or the top with the activation.
+yonder_nav_verdict_t yonder_may_navigate(uint32_t word, yonder_nav_to_t to, bool activated, bool familiar)
+{
+    if (!yonder_sandbox_lets_navigate(word, to, activated))
+        return YONDER_NAV_SANDBOXED;
+    if (to == YONDER_NAV_SELF || familiar)
+        return YONDER_NAV_ALLOWED;
+    if (to == YONDER_NAV_TOP)
+        return activated || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? YONDER_NAV_ALLOWED : YONDER_NAV_TOP_UNACTIVATED;
+    return YONDER_NAV_NOT_FAMILIAR;
+}
+
+const char *yonder_nav_refusal(yonder_nav_verdict_t verdict)
+{
+    switch (verdict) {
+    case YONDER_NAV_ALLOWED:
+        break;
+    case YONDER_NAV_SANDBOXED:
+        return "refused: a sandboxed document asked to navigate a window its sandbox does not allow it to";
+    case YONDER_NAV_TOP_UNACTIVATED:
+        return "refused: a frame of another origin asked the page to navigate without the person's activation";
+    case YONDER_NAV_NOT_FAMILIAR:
+        return "refused: a document asked to navigate a frame neither of its origin nor under one of its origin";
+    }
+    return "";
+}
+
+// What a request's target is to its source: its own context, one under it,
+// the top (above every context of the window), or another.
+static yonder_nav_to_t navigation_relation(const os64_dom_frame_nav_request_t *r)
 {
     yonder_nav_to_t to = YONDER_NAV_OTHER;
     if (r->target_context == r->source_context)
@@ -2216,33 +2260,22 @@ static bool navigation_sandbox_allows(const os64_dom_frame_nav_request_t *r)
              c = os64_dom_context_parent(c))
             if (c == r->source_context)
                 to = YONDER_NAV_DESCENDANT;
-    return yonder_sandbox_lets_navigate((uint32_t)r->snapshot.restrictions, to, r->snapshot.transient_activation);
+    return to;
 }
 
-// THE VERDICT, in three steps: the sandbox's gate refuses what the source's
-// word forbids (navigation_sandbox_allows); a sandboxed source whose word
-// lets it navigate the top without the person's act (WAY_SANDBOX_TOP
-// clear) may do so whatever its origin, the token being that permission,
-// as Chrome 159 honours it; everything else meets THE RULE above.
-static NavVerdict navigation_verdict(yonder_scripts_t *s, const os64_dom_frame_nav_request_t *r)
+// THE RULE for a script's request, its sandbox word the snapshot's
+// `restrictions`, which libdom writes. A source that is no window here is
+// familiar with nothing; the snapshot has refused it by then.
+static yonder_nav_verdict_t navigation_verdict(yonder_scripts_t *s, const os64_dom_frame_nav_request_t *r)
 {
-    uint64_t word = r->snapshot.restrictions;
-    if (!navigation_sandbox_allows(r))
-        return NAV_SANDBOXED;
-    if (r->source_context == r->target_context)
-        return NAV_ALLOWED;
     const yonder_scripts_t *source = host_of_binding(s, r->source);
-    if (source == NULL)
-        return NAV_WINDOWLESS;
-    for (os64_dom_context_t *c = r->target_context; c != NULL; c = os64_dom_context_parent(c)) {
+    bool familiar = false;
+    for (os64_dom_context_t *c = r->target_context; c != NULL && !familiar; c = os64_dom_context_parent(c)) {
         const yonder_scripts_t *h = host_of_binding(s, os64_dom_context_active(c, os64_dom_context_generation(c)));
-        if (h != NULL && way_origin_same(&h->origin, &source->origin))
-            return NAV_ALLOWED;
+        familiar = source != NULL && h != NULL && way_origin_same(&h->origin, &source->origin);
     }
-    if (os64_dom_context_parent(r->target_context) == NULL)
-        return r->snapshot.transient_activation || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED
-                                                                                              : NAV_TOP_UNACTIVATED;
-    return NAV_NOT_FAMILIAR;
+    return yonder_may_navigate((uint32_t)r->snapshot.restrictions, navigation_relation(r),
+                               r->snapshot.transient_activation, familiar);
 }
 
 // The snapshot, at the ask: the source's activation, whether the target
@@ -2298,27 +2331,26 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
 }
 
 // At the ask, after a snapshot that found both windows, the verdict is
-// said (a refusal's line; an acceptance marks the root, navs_owed). At the
-// take the request is allowed as it stands: the ask judged it, and libdom
-// hands the take a request naming its target alone (frames.h § NAVIGATION,
-// A REQUEST OUTLIVES ITS SOURCE), which libdom has already checked is the
-// document it was asked of.
+// said (a refusal's line; an acceptance marks the root, navs_owed, and the
+// window is told of it for an older ask of its own, navigation_accepted).
+// At the take the request is allowed as it stands: the ask judged it, and
+// libdom hands the take a request naming its target alone (frames.h
+// § NAVIGATION, A REQUEST OUTLIVES ITS SOURCE), which libdom has already
+// checked is the document it was asked of.
 static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os64_dom_frame_nav_phase_t phase)
 {
     yonder_scripts_t *s = opaque;
     if (phase != OS64_DOM_FRAME_NAV_ENQUEUE)
         return true;
-    NavVerdict verdict = navigation_verdict(s, r);
-    if (verdict == NAV_ALLOWED) {
+    yonder_nav_verdict_t verdict = navigation_verdict(s, r);
+    if (verdict == YONDER_NAV_ALLOWED) {
         s->navs_owed = true;
+        if (s->options.navigation_accepted != NULL)
+            s->options.navigation_accepted(s->options.opaque, host_of_binding(s, r->target),
+                                           r->action == OS64_DOM_FRAME_NAV_RELOAD ? NULL : r->url);
         return true;
     }
-    yonder_diag_failed(s->options.diag, "navigation",
-        verdict == NAV_TOP_UNACTIVATED
-            ? "refused: a frame of another origin asked the page to navigate without the person's activation"
-        : verdict == NAV_SANDBOXED
-            ? "refused: a sandboxed document asked to navigate a window its sandbox does not allow it to"
-            : "refused: a document asked to navigate a frame neither of its origin nor under one of its origin");
+    yonder_diag_failed(s->options.diag, "navigation", yonder_nav_refusal(verdict));
     return false;
 }
 
@@ -2921,7 +2953,7 @@ uint64_t yonder_frame_task_next(const yonder_frame_t *f)
     if (!yonder_frame_serves(f))
         return UINT64_MAX;
     if (yonder_scripts_pending(f->own) || f->own->owed_next < f->own->owed_count ||
-        yonder_scripts_media_pending(f->own))
+        yonder_scripts_images_pending(f->own) || yonder_scripts_media_pending(f->own))
         return 0;
     uint64_t timer = os64_dom_timer_next(f->binding), message = os64_dom_message_next(f->binding);
     return timer < message ? timer : message;
@@ -3005,6 +3037,11 @@ bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame
 bool yonder_frame_web_animations_update(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_web_animations_update(f->own, now, frame_us, out);
+}
+
+bool yonder_frame_image_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_image_fire(f->own, out);
 }
 
 bool yonder_frame_media_fire(yonder_frame_t *f, os64_js_outcome_t *out)
@@ -3428,7 +3465,7 @@ static void module_kept(void *opaque, uint32_t token, const char *url, const cha
 // its root's (Scripts.modules_page). A frame's map keeps no module source
 // on the record: its tokens are its own map's indices and would name the
 // root's modules there, and a replay loads no frame (DEBTS.md, a frame's
-// sheets and pictures on no record). NULL with no realm or no memory, or
+// sheets on no record). NULL with no realm or no memory, or
 // when the realm refuses its loader (member_bound says when).
 static yonder_modules_t *module_map_new(yonder_scripts_t *s)
 {
@@ -5259,6 +5296,16 @@ const os64_js_runtime_t *yonder_scripts_ledger(const yonder_scripts_t *s)
     os64_js_ledger_totals_t totals;
     os64_js_runtime_t *runtime = s != NULL ? runtime_of(s) : NULL;
     return runtime != NULL && os64_js_ledger_totals(runtime, &totals) ? runtime : NULL;
+}
+
+yonder_slow_counters_t yonder_scripts_slow_counters(const yonder_scripts_t *s)
+{
+    if (!s || !runtime_of(s) || !top(s)->measured_runtime) return (yonder_slow_counters_t){0};
+    os64_js_collector_t c;
+    os64_js_collector(runtime_of(s), &c);
+    if (!c.limit) return (yonder_slow_counters_t){0};
+    return (yonder_slow_counters_t){top(s)->measured_runtime, c.runs, c.ticks,
+                                    os64_js_marker_overflows(runtime_of(s))};
 }
 
 void yonder_scripts_collector(const yonder_scripts_t *s, os64_js_collector_t *out)

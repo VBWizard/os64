@@ -20,7 +20,7 @@ static bool link_taken(DomFixture *f, os64_page_link_ask_t **link)
 {
     os64_dom_navigation_t ask;
     bool asked = os64_dom_take_navigation(f->binding, &ask);
-    check(!asked || (ask.kind == OS64_DOM_NAVIGATE_FOLLOW && ask.node == NULL && ask.submitter == NULL && !ask.url[0]),
+    check(!asked || (ask.kind == OS64_DOM_NAVIGATE_FOLLOW && ask.node == NULL && ask.form == NULL && !ask.url[0]),
           "link ask: a click asks for a link followed, and holds no node");
     os64_dom_blob_release(ask.blob);
     *link = ask.link;
@@ -183,12 +183,12 @@ static void link_sweep_case(void)
     for (size_t cut = 1; cut <= count; cut++) {
         size_t held = live;
         cut_arm(&engine_cut, attempts + cut);
-        d_navigate(f.binding, OS64_DOM_NAVIGATE_FOLLOW, native_id(f.document->document, "a"), NULL, NULL, 0);
+        d_follow(f.binding, OS64_DOM_NAVIGATE_FOLLOW, native_id(f.document->document, "a"), NULL, false);
         cut_disarm(&engine_cut);
         os64_page_link_ask_t *link;
         check(link_taken(&f, &link) && link == NULL, "link ask: with no memory it is asked with no link read");
         check(live == held, "link ask: a refused read leaves nothing allocated");
-        d_navigate(f.binding, OS64_DOM_NAVIGATE_FOLLOW, native_id(f.document->document, "a"), NULL, NULL, 0);
+        d_follow(f.binding, OS64_DOM_NAVIGATE_FOLLOW, native_id(f.document->document, "a"), NULL, false);
         check(link_taken(&f, &link) && link != NULL && link_text_is(link->href.url, "https://example.test/dir/first"),
               "link ask: the ask after a refused one is whole");
         os64_page_link_ask_free(link);
@@ -197,8 +197,170 @@ static void link_sweep_case(void)
     fixture_free(&f);
 }
 
+/* A FORM IS READ ONCE TOO, when its submit event's listeners have run
+ * (os64_dom_navigation_t.form). The listeners' rows are Chrome 159's (kit
+ * frames-f3/named/chrome_nt_sub.txt). */
+#define FORM_HTML "<!doctype html><html><body><form id=f action=/t method=post target=T><input name=q value=one>" \
+    "<button id=b name=b value=1 formaction=/t2>go</button></form></body></html>"
+
+/* The form ask taken, its hold given back; NULL when none was asked. */
+static os64_page_form_ask_t *form_taken(DomFixture *f, bool *activated)
+{
+    os64_dom_navigation_t ask;
+    if (!os64_dom_take_navigation(f->binding, &ask)) return NULL;
+    check(ask.kind == OS64_DOM_NAVIGATE_SUBMIT && ask.link == NULL && ask.blob == NULL && !ask.url[0] &&
+          (ask.form == NULL || ask.node == ask.form->invalid), "form ask: a submission asks for a form sent");
+    if (ask.node != NULL) os64_html_release(f->document, ask.node);
+    if (activated != NULL) *activated = ask.user_activated;
+    return ask.form;
+}
+
+static void form_read_cases(void)
+{
+    static const struct { const char *name, *script, *url, *body; } rows[] = {
+        {"kept", "b.click()", "https://example.test/t2", "q=one&b=1"},
+        {"changed after", "b.click();f.q.value='two';f.action='/no';f.method='get'", "https://example.test/t2", "q=one&b=1"},
+        {"removed after", "b.click();f.remove()", "https://example.test/t2", "q=one&b=1"},
+        {"the button disabled in a listener", "f.onsubmit=()=>{b.disabled=true};b.click()", "https://example.test/t2", "q=one"},
+        {"the button removed in a listener", "f.onsubmit=()=>b.remove();b.click()", "https://example.test/t2", "q=one"},
+        {"the value changed in a listener", "f.onsubmit=()=>{f.q.value='two'};b.click()", "https://example.test/t2",
+         "q=two&b=1"},
+        {"requestSubmit with a button", "f.requestSubmit(b)", "https://example.test/t2", "q=one&b=1"},
+        {"requestSubmit alone", "f.requestSubmit()", "https://example.test/t", "q=one"},
+        {"submit()", "f.submit()", "https://example.test/t", "q=one"},
+        {"cancelled", "f.onsubmit=()=>false;b.click()", NULL, NULL},
+        {"the last asked", "f.submit();b.click()", "https://example.test/t2", "q=one&b=1"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        DomFixture f = event_fixture(FORM_HTML, LINK_PAGE);
+        if (!fixture_ready(&f)) return;
+        char source[256], name[96];
+        snprintf(source, sizeof(source), "{const f=document.getElementById('f'),b=document.getElementById('b');%s}",
+                 rows[i].script);
+        snprintf(name, sizeof(name), "form ask: %s", rows[i].name);
+        dom_script(&f, source, name);
+        bool activated = true;
+        os64_page_form_ask_t *form = form_taken(&f, &activated);
+        check((form != NULL) == (rows[i].url != NULL) &&
+              (form == NULL || (link_text_is(form->request.url, rows[i].url) && link_text_is(form->target, "T") &&
+               !activated && form->request.body_len == strlen(rows[i].body) &&
+               !memcmp(form->request.body, rows[i].body, strlen(rows[i].body)))), name);
+        os64_page_form_ask_free(form);
+        fixture_free(&f);
+    }
+}
+
+/* The control that failed is held for the taker, whatever the page did with
+ * it since. The switch is off, so the model judges the form and not the
+ * binding. */
+static void form_invalid_case(void)
+{
+    DomFixture f = event_fixture("<!doctype html><html><body><form id=f><input id=r name=r required><button id=b>go"
+                                 "</button></form></body></html>", LINK_PAGE);
+    if (!fixture_ready(&f)) return;
+    f.binding->options.modern = false;
+    dom_script(&f, "document.getElementById('b').click();document.getElementById('f').innerHTML=''", "form ask: invalid.js");
+    os64_dom_navigation_t ask;
+    bool asked = os64_dom_take_navigation(f.binding, &ask);
+    check(asked && ask.form != NULL && ask.form->request.reason == OS64_PAGE_REASON_INVALID && ask.node != NULL &&
+          ask.node == ask.form->invalid && ask.node->tag == OS64_HTML_TAG_INPUT,
+          "form ask: the control that failed comes held");
+    if (ask.node != NULL) os64_html_release(f.document, ask.node);
+    os64_page_form_ask_free(ask.form);
+    fixture_free(&f);
+}
+
+/* Each allocation the read of a form makes refused in turn: an ask with no
+ * form, or one that says NO_MEMORY, and the ask after it is whole. */
+static void form_sweep_case(void)
+{
+    DomFixture f = event_fixture(FORM_HTML, LINK_PAGE);
+    if (!fixture_ready(&f)) return;
+    const os64_html_node_t *form = native_id(f.document->document, "f"), *button = native_id(f.document->document, "b");
+    size_t start = attempts;
+    os64_page_form_ask_free(os64_page_form_ask(f.document, LINK_PAGE, LINK_PAGE, f.binding->state, form, button, true));
+    size_t count = attempts - start, held = live;
+    check(count > 1, "form ask: the read allocates");
+    for (size_t cut = 1; cut <= count; cut++) {
+        cut_arm(&engine_cut, attempts + cut);
+        d_follow(f.binding, OS64_DOM_NAVIGATE_SUBMIT, form, button, false);
+        cut_disarm(&engine_cut);
+        os64_page_form_ask_t *got = form_taken(&f, NULL);
+        check(got == NULL || got->request.reason == OS64_PAGE_REASON_NO_MEMORY,
+              "form ask: with no memory nothing is sent");
+        os64_page_form_ask_free(got);
+        check(live == held, "form ask: a refused read leaves nothing allocated");
+        dom_sweeps++;
+    }
+    d_follow(f.binding, OS64_DOM_NAVIGATE_SUBMIT, form, button, false);
+    os64_page_form_ask_t *got = form_taken(&f, NULL);
+    check(got != NULL && got->verdict == OS64_PAGE_NAVIGATE && got->request.body_len == 9,
+          "form ask: the ask after the refused ones is whole");
+    os64_page_form_ask_free(got);
+    fixture_free(&f);
+}
+
+/* THE HOST AIMS IT (dom/dom.h, `follow`): offered as it happens, theirs when
+ * taken, and the binding's own when left. */
+typedef struct {
+    bool take;
+    unsigned links, forms;
+    char url[64];
+    bool activated;
+} FollowHost;
+static bool follow_heard(void *opaque, const os64_dom_follow_t *ask)
+{
+    FollowHost *h = opaque;
+    if (ask->kind == OS64_DOM_NAVIGATE_FOLLOW) h->links++;
+    else h->forms++;
+    const char *url = ask->link != NULL ? ask->link->href.url : ask->form != NULL ? ask->form->request.url : NULL;
+    snprintf(h->url, sizeof(h->url), "%s", url != NULL ? url : "(none)");
+    h->activated = ask->user_activated;
+    if (!h->take) return false;
+    os64_page_link_ask_free(ask->link);
+    os64_page_form_ask_free(ask->form);
+    os64_dom_blob_release(ask->blob);
+    return true;
+}
+
+static void follow_host_cases(void)
+{
+    for (int take = 0; take < 2; take++) {
+        DomFixture f = event_fixture(FORM_HTML, LINK_PAGE);
+        if (!fixture_ready(&f)) return;
+        FollowHost h = {.take = take != 0};
+        f.binding->options.follow = follow_heard;
+        void *was = f.binding->options.host_opaque;
+        f.binding->options.host_opaque = &h;
+        /* The offer comes inside the click, before the script goes on. */
+        dom_script(&f, "{const a=document.createElement('a');a.href='/a';document.body.append(a);a.click();"
+                   "document.getElementById('b').click()}", "follow: offered.js");
+        os64_dom_navigation_t ask;
+        bool kept = os64_dom_take_navigation(f.binding, &ask);
+        check(h.links == 1 && h.forms == 1 && !strcmp(h.url, "https://example.test/t2") && !h.activated,
+              "follow: the host is offered a link and a form as they are followed");
+        check(kept == (take == 0) && (!kept || (ask.kind == OS64_DOM_NAVIGATE_SUBMIT && ask.form != NULL)),
+              take ? "follow: what the host took waits nowhere" : "follow: what the host left is the binding's own");
+        os64_page_form_ask_free(ask.form);
+        /* One the host takes leaves an earlier ask of the page's own waiting:
+         * only the host knows whose window it is for. */
+        dom_script(&f, "location.href='/loc';document.getElementById('b').click()", "follow: beside a location.js");
+        kept = os64_dom_take_navigation(f.binding, &ask);
+        check(kept && ask.kind == (take ? OS64_DOM_NAVIGATE_URL : OS64_DOM_NAVIGATE_SUBMIT),
+              "follow: an ask the host takes replaces nothing of the page's own");
+        os64_page_form_ask_free(ask.form);
+        f.binding->options.follow = NULL;
+        f.binding->options.host_opaque = was;
+        fixture_free(&f);
+    }
+}
+
 static void dom_link_ask_cases(void)
 {
+    form_read_cases();
+    form_invalid_case();
+    form_sweep_case();
+    follow_host_cases();
     link_read_cases();
     link_reclaimed_case();
     link_dropped_cases();

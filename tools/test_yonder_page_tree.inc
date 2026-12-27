@@ -127,15 +127,15 @@ static void page_tree_shown(void) {
           g.page.waiting==root_waiting && g.page.kept_bytes==root_kept && g.page.picture_jobs==root_jobs &&
           !g.pictures_moved && !g.pictures_judge_owed && s_layout_resources.pictures==revision,
         "page tree: a picture naming the frame settles on the frame, the page on screen and its layout untouched");
-    /* The badge is the page on screen's: a stale one stands in for it, so
-     * a frame's failure that reached it would be seen recounting. */
+    /* The badge counts the record of the page on screen, which its frames'
+     * pictures are on: a stale one is seen recounted. */
     uint32_t badge_missing=g.badge_missing, badge_failed=g.badge_failed;
     g.badge_missing=g.badge_failed=77;
     yonder_picture_job_t failed_job=picture_job; failed_job.index=1;
     picture_arrived(&failed_job,NULL);
     check(child->pics[1].state==PIC_FAILED && child->waiting==1 && child->picture_jobs==2 &&
-          g.badge_missing==77 && g.badge_failed==77,
-        "page tree: a frame's failed picture is the frame's, the window's badge untouched");
+          g.badge_missing!=77 && g.badge_failed!=77,
+        "page tree: a frame's failed picture is the frame's, and the window's badge follows the record it is on");
     g.badge_missing=badge_missing; g.badge_failed=badge_failed;
     yonder_picture_job_t *stale=os64_calloc(1,sizeof(*stale));
     *stale=picture_job; stale->index=2; stale->generation=g.pages_made+1;

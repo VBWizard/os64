@@ -58,8 +58,12 @@ admit_t admit_door(const char *formtarget, const char *target, const char *base_
     if (t == NULL)
         return a;
     size_t n = length(t);
-    if (n == 0 || same_nocase(t, n, "_self") || same_nocase(t, n, "_parent") || same_nocase(t, n, "_top"))
+    if (n == 0 || same_nocase(t, n, "_self"))
         return a;
+    if (same_nocase(t, n, "_parent") || same_nocase(t, n, "_top")) {
+        a.door = same_nocase(t, n, "_top") ? ADMIT_TOP : ADMIT_PARENT;
+        return a;
+    }
     if (!same_nocase(t, n, "_blank")) {
         a.door = ADMIT_NAMED;
         return a;

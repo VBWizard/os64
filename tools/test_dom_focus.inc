@@ -600,7 +600,7 @@ static void dom_focus_label_origin_case(void)
                      : "p10: label.click()'s submission is the page's");
         if (asked) {
             if (ask.node != NULL) os64_html_release(f.document, ask.node);
-            if (ask.submitter != NULL) os64_html_release(f.document, ask.submitter);
+            os64_page_form_ask_free(ask.form);
             if (ask.blob != NULL) os64_dom_blob_release(ask.blob);
         }
         fixture_free(&f);

@@ -18,9 +18,13 @@
         "function frame(src){var f=document.createElement('iframe');f.src=src;return f}" +
         "function held(html){var f=document.createElement('iframe');f.srcdoc=P.createHTML(html);return f}" +
         "addEventListener('message',function(e){if(typeof e.data==='string')inside.push(e.data)});" +
-        "setTimeout(function(){parent.postMessage({rows:out.concat(inside,'page '+look(window))},'*')},1500);";
+        "setTimeout(function(){parent.postMessage({rows:out.concat(inside,'page '+look(window))},'*')},900);";
     var IN = "<script>var r;try{document.createElement('div').innerHTML='q';r='allowed'}catch(e){r='refused'}parent.postMessage('inside '+r,'*')<\\/script>";
     var OWN = "<script>function go(u){location.href=u}<\\/script>";
+    // A frame that follows its own links and sends its own forms.
+    var LINKS = "<script>function put(e,t){if(t)e.target=t;document.body.appendChild(e);return e}" +
+        "function go(u,t){var a=document.createElement('a');a.href=u;put(a,t).click()}" +
+        "function send(u){var a=document.createElement('form');a.action=u;put(a).submit()}<\\/script>";
     var DATA = "'data:text/html,'+encodeURIComponent(\"" + IN + "\")";
     var BLOB = "URL.createObjectURL(new Blob([\"" + IN + "\"],{type:'text/html'}))";
     var DOC = "\"javascript:'<p>made</p>'\"";
@@ -54,6 +58,23 @@
     pair('string', 'its location a string\'s address, the page', "frame(E)", "f.contentWindow.location.href=" + DOC);
     pair('string', 'src a string\'s address, the frame', "frame(E)", "f.contentWindow.trustedTypes.createPolicy('default',{createScript:function(s){return s}});f.src=" + DOC, "f.contentDocument");
     pair('string', 'its location a string\'s address, the frame', "frame(E)", "f.contentWindow.trustedTypes.createPolicy('default',{createScript:function(s){return s}});f.contentWindow.location.href=" + DOC, "f.contentDocument");
+    var own = "held(\"" + LINKS + "\")", OWNED = "f.contentWindow.trustedTypes.createPolicy('default',{createScript:function(s){return s}});";
+    pair('followed', 'its own link to about:blank', own, "f.contentWindow.go('about:blank')", "f.contentDocument");
+    pair('followed', 'its own link to about:blank, the page', own, "f.contentWindow.go('about:blank')");
+    pair('followed', 'its own link to a data: address', own, "f.contentWindow.go(" + DATA + ")", "f.contentDocument");
+    pair('followed', 'its own link to a blob: address', own, "f.contentWindow.go(" + BLOB + ")", "f.contentDocument");
+    pair('followed', 'its own link to about:srcdoc', own, "f.contentWindow.go('about:srcdoc')", "f.contentDocument");
+    pair('followed', 'its own link to a string\'s address', own, OWNED + "f.contentWindow.go(" + DOC + ")", "f.contentDocument");
+    pair('followed', 'its own form to about:blank', own, "f.contentWindow.send('about:blank')", "f.contentDocument");
+    pair('followed', 'its own form to about:blank, the page', own, "f.contentWindow.send('about:blank')");
+    pair('followed', 'its own form to a data: address', own, "f.contentWindow.send(" + DATA + ")", "f.contentDocument");
+    // The link of a frame inside it, aimed at it by _parent.
+    var deep = "var g=f.contentDocument.createElement('iframe');g.srcdoc=P.createHTML(\"" + LINKS + "\");g.onload=function(){g.onload=null;seen(f);", GO = "g.contentWindow.go('about:blank','_parent');";
+    [['the inner frame', 'g'], ['the frame', 'f']].forEach(function (w) {
+        var add = "add(" + w[1] + ".contentDocument);", name = 'an inner frame\'s link to about:blank, aimed at its parent, ' + w[0], end = "};f.contentDocument.body.appendChild(g)})";
+        cases.push(['followed', name + ', then the meta', doc("start(held('x'),function(f){" + deep + GO + add + end)]);
+        cases.push(['followed', 'the meta, then ' + name, doc("start(held('x'),function(f){" + deep + add + GO + end)]);
+    });
     pair('reload', 'a srcdoc document reloaded', "held(\"" + IN + "\")", "f.contentWindow.location.reload()");
     pair('reload', 'a blob: document reloaded', "frame(" + BLOB + ")", "f.contentWindow.location.reload()");
     pair('reload', 'a srcdoc document reloaded, the frame', "held(\"" + IN + "\")", "f.contentWindow.location.reload()", "f.contentDocument");

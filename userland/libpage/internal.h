@@ -442,8 +442,11 @@ typedef struct {
 // itself. `reason` says why when it answers false.
 bool p_submitter(const os64_page_t *page, int32_t form, os64_page_what_t what,
                  int32_t *submitter, os64_page_reason_t *reason);
-// What the submitter overrules, folded onto the form's own answers.
-void p_effective(const os64_page_t *page, int32_t form, int32_t submitter,
+// What a submitter says of the submission, as its element spells it.
+void p_overrides(os64_page_t *page, const os64_html_node_t *submitter, os64_page_overrides_t *out);
+// What the submitter overrules (`by`, NULL for a form submitting itself),
+// folded onto the form's own answers.
+void p_effective(const os64_page_t *page, int32_t form, const os64_page_overrides_t *by,
                  const os64_page_ref_t **action, os64_page_method_t *method,
                  os64_page_enctype_t *enctype, bool *novalidate);
 // Constraint validation. False and `*control` names the first failure.

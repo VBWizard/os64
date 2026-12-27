@@ -211,6 +211,7 @@ typedef struct {
     int64_t (*close)(void *opaque, os64_dom_written_t *out);
 } os64_dom_reopen_t;
 
+struct os64_dom_follow;
 typedef struct {
     /* Covers binding-owned records, strings and live-query storage, including
      * staged allocations. Engine, document and control-state budgets remain
@@ -304,10 +305,17 @@ typedef struct {
      * pair as a stack: each script_ran is for the newest RUN not yet told.
      * NULL is a host that keeps no record of them.
      * activate: an ask that reaches widgets.
+     * follow: a link followed or a form sent (os64_dom_follow_t, below),
+     * offered as it happens, for the host to aim: true, and the host owns
+     * the record's link, form and blob and what becomes of them; false, and
+     * it is a navigation of the document's own window, which the binding
+     * keeps for os64_dom_take_navigation when that window has no parent and
+     * drops when it has one. NULL is a host that aims nothing.
      * All pass borrowed nodes; the host holds what it keeps. */
     os64_dom_script_answer_t (*script_connected)(void *opaque, const os64_html_node_t *script);
     void (*script_ran)(void *opaque, const os64_html_node_t *script, const os64_dom_script_ran_t *ran);
     void (*activate)(void *opaque, const os64_html_node_t *node, os64_dom_activation_t what);
+    bool (*follow)(void *opaque, const struct os64_dom_follow *ask);
     /* document.write's text, `length` bytes of UTF-8 borrowed for the call,
      * for the host to hand to its parser (os64_html_parser_write): it answers
      * libhtml's status. OS64_HTML_BAD_ARGUMENT means there is no insertion
@@ -528,32 +536,46 @@ typedef enum {
     OS64_DOM_NAVIGATE_RELOAD,
     OS64_DOM_NAVIGATE_HISTORY,   /* history.back/forward/go: delta */
     OS64_DOM_NAVIGATE_FOLLOW,    /* an uncanceled link activation: link */
-    OS64_DOM_NAVIGATE_SUBMIT     /* form.submit(), or a submit button's click()
-                                  * and submit event not cancelled: node is the
-                                  * form, submitter the button or NULL */
+    OS64_DOM_NAVIGATE_SUBMIT     /* form.submit(), or a submission whose submit
+                                  * event was not cancelled: form */
 } os64_dom_navigation_kind_t;
 
-/* The last script navigation request or native activation. Nodes arrive HELD: the taker
- * releases them with os64_html_release when it is done with them. `link` is
- * a FOLLOW's whole answer: what the link said (its address, target, rel and
- * download) once its click's listeners had run, as HTML reads it there and
- * as Chrome 159 follows it whatever the page then does to the link, or with
- * it. No node is carried, so a link taken out and collected is still
- * followed. The taker owns it, os64_page_link_ask_free; NULL in a FOLLOW
- * when there was no memory to read it, and then nothing is to be followed.
- * `blob` is the entry a blob: address named when the ask was made — the URL
- * assigned, or the followed link's href — taken there, inside the call,
- * as the standard parses it (BLOB_URLS.md § 1.3), so a download clicked
- * and revoked on the next line still has its bytes; it arrives held too,
- * released with os64_dom_blob_release, and is NULL for any other ask.
- * `url` is the address assigned; empty for a FOLLOW. */
+/* A LINK FOLLOWED OR A FORM SENT (kind FOLLOW or SUBMIT), what it said read
+ * whole where HTML reads it: once its click's, or its submission's,
+ * listeners have run. Chrome 159 follows that whatever the page then does to
+ * the element, or with it. `link` is a FOLLOW's and `form` a SUBMIT's, its
+ * entry list encoded and its submitter's part in it; either is NULL when
+ * there was no memory to read it, and then nothing is to be followed.
+ * `blob` is the entry a blob: address named, taken with the read
+ * (BLOB_URLS.md § 1.3), held; NULL for any other address.
+ * `user_activated`: the default of a trusted native click, not a script's
+ * request. */
+typedef struct os64_dom_follow {
+    os64_dom_navigation_kind_t kind;
+    bool user_activated;
+    os64_page_link_ask_t *link;
+    os64_page_form_ask_t *form;
+    struct os64_dom_blob *blob;
+} os64_dom_follow_t;
+
+/* The last script navigation request or native activation. `link`, `form`
+ * and `blob` are os64_dom_follow_t's; no node of the page's is carried but
+ * one, so a link or a form taken out and collected is still followed.
+ * The taker owns all it is given: os64_page_link_ask_free,
+ * os64_page_form_ask_free, os64_dom_blob_release. `node` is that one node,
+ * the control `form->invalid` names, HELD (os64_html_release), or NULL.
+ * `url` is the address assigned, and `blob` its entry when it is a blob:
+ * one, taken inside the call as the standard parses it, so a page that
+ * assigns and revokes on the next line still navigates; empty for a FOLLOW
+ * and a SUBMIT. */
 typedef struct {
     os64_dom_navigation_kind_t kind;
-    const os64_html_node_t *node, *submitter;
+    const os64_html_node_t *node;
     int32_t delta;
-    bool user_activated; /* the default of a trusted native click, not a script request */
+    bool user_activated; /* os64_dom_follow_t's */
     char url[OS64_DOM_URL_MAX];
     os64_page_link_ask_t *link;
+    os64_page_form_ask_t *form;
     struct os64_dom_blob *blob;
 } os64_dom_navigation_t;
 
@@ -818,6 +840,9 @@ os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *, os64_html_d
     os64_page_state_t *, const os64_dom_options_t *, bool browser_jobs,
     const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
 void os64_dom_set_audio_graph(os64_dom_t *, const os64_dom_audio_graph_t *);
+// Window diagnostic hook. Snapshot the selected graph transition before
+// script can retire the context. The handle is borrowed for this call.
+void os64_dom_set_audio_render_observer(os64_dom_t *, void (*observer)(void *handle, int status));
 void os64_dom_set_audio_decode(os64_dom_t *, const os64_dom_audio_decode_t *);
 void os64_dom_set_audio_source_duration(os64_dom_t *, os64_dom_audio_source_duration_fn);
 /* Host task selection: one cleanup, DOM reports and microtasks share its

@@ -70,6 +70,7 @@ ELEMENTS_C = 'userland/libdom/elements.c'
 RANGE_C = 'userland/libdom/range.c'
 TIMER_C = 'userland/libdom/timer.c'
 WORKER_C = 'userland/libdom/worker.c'
+FOLLOWED_INC = 'userland/apps/yonder/followed.inc'
 NAVIGATION_INC = 'userland/libdom/navigation_authority.inc'
 HTML_DOM_C = 'userland/libhtml/dom.c'
 CONTEXT_INC = 'userland/libdom/browsing_context.inc'
@@ -267,6 +268,11 @@ mutants = [
      'frame_navigate_to(p, NULL, &ask, ask.at_us, NULL);', (QUEUED,)),
     ('reload-of-a-srcdoc-by-itself', NAVIGATION_INC, '    return srcdoc && parent != NULL', '    return false && srcdoc && parent != NULL',
      (QUEUED,)),
+    ('followed-blank-has-none', FOLLOWED_INC, '.policies = f->policies,', '.policies = NULL,', (QUEUED,)),
+    ('followed-under-the-target', FOLLOWED_INC, 'followed_policies(c, target, f->url)', 'followed_policies(target, target, f->url)',
+     (QUEUED,)),
+    ('followed-srcdoc-under-its-asker', FOLLOWED_INC, 'page_policies(srcdoc ? target->parent : asker)',
+     '((void)srcdoc, page_policies(asker))', (QUEUED,)),
     # Every argument converts, then the document is read and asked.
     ('text-asked-before-it-converts', TYPES_C, '    if (sink == NULL) return JS_DupValue(ctx, value);\n',
      '    if (sink == NULL || !d_trusted_asks(judge_of(dom, node))) return JS_DupValue(ctx, value);\n', (CONVERTED,)),

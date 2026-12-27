@@ -85,6 +85,7 @@ typedef struct {
     bool identity;
     char body[256];
     size_t body_len;
+    char content_type[128];     /* opt.content_type, the body's, "" for none */
     char order[OS64_FETCH_ORDER_MAX];   /* opt.order, "" for none */
     bool keep_alive;
 } fake_request_t;
@@ -221,6 +222,7 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
         snprintf(q->order,sizeof(q->order),"%s",opt->order?opt->order:"");
         q->keep_alive=opt->keep_alive;
         q->body_len=opt->body_len;
+        snprintf(q->content_type,sizeof(q->content_type),"%s",opt->content_type?opt->content_type:"");
         if(opt->body) memcpy(q->body,opt->body,opt->body_len<sizeof(q->body)?opt->body_len:sizeof(q->body)-1);
     }
     os64_url_t u;

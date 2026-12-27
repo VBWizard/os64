@@ -334,9 +334,10 @@ tt_hand_births.html (chrome_hand_births.txt; mode none)
 
 tt_hand_queued.html (chrome_hand_queued.txt; mode none)
     The same for a frame that had navigated already, given an address, a
-    srcdoc or a javascript: address's string, or reloaded, with a policy
-    added in the same task, before the ask and after it: to the page, or to
-    the frame's own document (own, string, reload). A document made of its
+    srcdoc or a javascript: address's string, or reloaded, or following its
+    own link or sending its own form (followed), with a policy added in the
+    same task, before the ask and after it: to the page, or to the frame's
+    own document (own, string, followed, reload). A document made of its
     asker's has the policies of the ask, a javascript: address's string
     those its frame has when the script has run. ?which= gives one section's
     rows.

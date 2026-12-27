@@ -1357,6 +1357,9 @@ static const char *probe_agent;     /* the window's agent for a page; NULL: yond
 static bool probe_diag;
 static bool probe_host_cut_reached;
 static bool probe_start_cut;
+/* The next page's address where probe_url sets none. */
+#define PROBE_ADDRESS "https://fixture.test/page"
+static const char *probe_address=PROBE_ADDRESS;
 static void probe_page(const char *html, bool scripts) {
     yonder_canvas_keeps_free(g.canvas_keeps);       /* made at a paint, as the window's close frees them */
     os64_memset(&g,0,sizeof(g));
@@ -1384,7 +1387,7 @@ static void probe_page(const char *html, bool scripts) {
     g.view.bounds=(os64_gui_rect_t){0,0,800,600};
     g.page.way.doc=parse_file((const uint8_t *)html,strlen(html),scripts);
     g.page.scripting=scripts;
-    os64_strcopy(g.page.way.url,sizeof(g.page.way.url),"https://fixture.test/page");
+    os64_strcopy(g.page.way.url,sizeof(g.page.way.url),probe_address);
     /* The host is made after the layout, whichever way the switch is set:
      * the runtime comes at the first need (a script's turn below), and with
      * the switch on the document and its state then join a cluster with the
@@ -1413,6 +1416,13 @@ static void probe_page(const char *html, bool scripts) {
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
                 yonder_scripts_connected(g.page.scripts,n);
     }
+}
+/* probe_page for a page that shows files' pictures, which a page of the
+ * network may not (image_file_refused): a file itself. */
+static void probe_file_page(const char *html, bool scripts) {
+    probe_address="file:///page.html";
+    probe_page(html,scripts);
+    probe_address=PROBE_ADDRESS;
 }
 static void probe_drop(void) {
     inputs_drop();
@@ -3469,7 +3479,7 @@ static void stylesheet_reuse(void) {
 }
 
 static void bounded_resources(void) {
-    probe_page("<img id=pic src=file:///old.gif><script>document.getElementById('pic').setAttribute('src','file:///new.gif');</script>",true);
+    probe_file_page("<img id=pic src=file:///old.gif><script>document.getElementById('pic').setAttribute('src','file:///new.gif');</script>",true);
     pictures_start(&g.page);
     check(g.page.npics==1,"initial image address catalogued");
     script_turn();
@@ -9877,6 +9887,50 @@ static void web_audio_page_cases(void)
         free(html);
     }
     yonder_audio_graph_init(offline_ready);
+    // Same task name, two different locations for the time. The host clock
+    // advances by 250 ms on one forced layout in the selected handler.
+    yonder_slow_start();
+    yonder_audio_graph_trace(yonder_slow_audio);
+    for (int promise = 0; promise < 2; ++promise) {
+        probe_page("<p id=out>waiting</p>", true);
+        char script[768];
+        snprintf(script, sizeof(script),
+                 "const c=new OfflineAudioContext(1,4800,48000);"
+                 "function work(){let o=document.getElementById('out');o.style.width='8px';"
+                 "void o.offsetWidth;o.textContent='done'}"
+                 "c.oncomplete=()=>{%s};c.startRendering().then(()=>{%s})",
+                 promise ? "" : "work()", promise ? "work()" : "");
+        check(frames_js(script), "start a timed offline render");
+        cost_reset();
+        geometry_layout_delay = 250000;
+        for (unsigned i = 0; i < 300 && probe_text_is("out","waiting"); ++i) {
+            media_turn();
+            script_turn();
+            nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+        }
+        geometry_layout_delay = 0;
+        bool measured = probe_text_is("out","done") &&
+            strstr(s_cost.task_detail, "offline worker complete segment 1 (4800 frames 1 ch 48000 Hz)") &&
+            strstr(s_cost.task_detail, "microtasks 1 discarded 0") &&
+            strstr(s_cost.task_detail, promise ? "finish 250000" : "callback 250000");
+        check(measured, "render reports the delay in the event or the promise checkpoint");
+        if (!measured) fprintf(stderr, "render %d: %s %s\n", promise, s_cost.task_longest_what, s_cost.task_detail);
+        probe_drop();
+    }
+    yonder_audio_graph_trace(NULL);
+    probe_page("<p id=out>waiting</p>", true);
+    cost_reset();
+    geometry_layout_delay = 250000;
+    check(frames_js("let p=Promise.resolve(0);for(let i=0;i<32;i++)p=p.then(x=>x+1);"
+                    "p.then(x=>{let o=document.getElementById('out');o.style.width='8px';"
+                    "void o.offsetWidth;o.textContent=String(x)})"), "run a chain in a single dispatch");
+    geometry_layout_delay = 0;
+    bool counted = probe_text_is("out", "32") && strstr(s_cost.task_detail, "microtasks 33 discarded 0");
+    check(counted, "report all jobs in a chain without carrying over the previous dispatch");
+    if (!counted) fprintf(stderr, "chain: %s %s\n", s_cost.task_longest_what, s_cost.task_detail);
+    probe_drop();
+    yonder_slow_stop();
+    cost_reset();
     probe_page("<p id=out>waiting</p>", true);
     // Both sources are scheduled for frame 256. Assign a before
     // rendering and b at frame 128. Check PCM and event order.
@@ -10336,7 +10390,7 @@ static void diag_picture_case(void) {
         os64_streq(yonder_diag_image_format((const uint8_t *)svg,strlen(svg)),"svg") &&
         os64_streq(yonder_diag_image_format((const uint8_t *)"MM",2),"unknown"),
         "diag: an undecoded picture is named by its first bytes, an SVG past its prolog");
-    probe_page("<img src=file:///logo.svg><img src=file:///broken.png><img src=http://x.test/gone.png>"
+    probe_file_page("<img src=file:///logo.svg><img src=file:///broken.png><img src=http://x.test/gone.png>"
         "<img src=http://x.test/far.png><img src=file:///absent.png>",true);
     pictures_start(&g.page);
     g.page.diag=diag_new_claimed("http://x.test/",1);
@@ -10452,7 +10506,7 @@ static void diag_cookies_case(void) {
 /* The pictures never handed to a worker, and the one past what a page's
  * pictures may cost, are named too: every picture not shown is. */
 static void diag_picture_unshown_case(void) {
-    probe_page("<img src=file:///kept.png><img src=file:///asked.png>",true);
+    probe_file_page("<img src=file:///kept.png><img src=file:///asked.png>",true);
     pictures_start(&g.page);
     g.page.diag=diag_new_claimed("http://x.test/",1);
     g.page.pics[0].state=PIC_WAITING;
@@ -10478,7 +10532,7 @@ static void diag_picture_unshown_case(void) {
  * settles the page's pictures: the record is written then, badge with it.
  * Workers that stop with pictures out leave each of those named. */
 static void diag_picture_workerless_case(void) {
-    probe_page("<img src=file:///one.png><img src=file:///two.png>",true);
+    probe_file_page("<img src=file:///one.png><img src=file:///two.png>",true);
     g.page.diag=diag_new_claimed("http://w.test/",1);
     g.badge_missing=g.badge_failed=UINT32_MAX;
     pictures_start(&g.page);        /* this harness has no worker pool */
@@ -10492,7 +10546,7 @@ static void diag_picture_workerless_case(void) {
         "diag: with no workers each picture is named, the record written and the badge told");
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
-    probe_page("<img src=file:///out.png>",true);
+    probe_file_page("<img src=file:///out.png>",true);
     pictures_start(&g.page);        /* the table, before the record exists */
     g.page.diag=diag_new_claimed("http://w.test/",2);
     g.page.pics[0].state=PIC_WAITING; g.page.waiting=g.page.in_flight=1;
@@ -10517,7 +10571,7 @@ static void diag_picture_workerless_case(void) {
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
     /* One with the workers and one still queued behind them: both named. */
-    probe_page("<img src=file:///with.png><img src=file:///behind.png>",true);
+    probe_file_page("<img src=file:///with.png><img src=file:///behind.png>",true);
     pictures_start(&g.page);
     g.page.diag=diag_new_claimed("http://w.test/",3);
     g.page.pics[0].state=PIC_WAITING; g.page.pics[1].state=PIC_QUEUED;
@@ -10536,7 +10590,7 @@ static void diag_picture_workerless_case(void) {
  * those still coming when the page is left are counted; a layout that
  * stopped partway is one standing failure however often it is written. */
 static void diag_picture_unasked_case(void) {
-    probe_page("<img src='ftp://pictures.test/a.png'><img src='http://[bad'>"
+    probe_file_page("<img src='ftp://pictures.test/a.png'><img src='http://[bad'>"
         "<img src=file:///slow.png><img src='x:asset'>",true);
     g.page.diag=diag_new_claimed("http://u.test/",1);
     pictures_start(&g.page);        /* no workers: slow.png is refused too */
@@ -11110,7 +11164,7 @@ static void picture_tick_cases(void) {
 }
 
 static void diag_picture_moves_case(void) {
-    probe_page("<img src=file:///grows.png>",true);
+    probe_file_page("<img src=file:///grows.png>",true);
     pictures_start(&g.page);
     g.page.diag=diag_new_claimed("http://m.test/",1);
     g.page.pics[0].state=PIC_WAITING; g.page.waiting=g.page.in_flight=1;
@@ -15016,10 +15070,107 @@ static void storage_cases(void) {
     storage_modern_off_cases();
 }
 
+/* The file written on departure must include work done after arrival,
+ * even when the next navigation retires the runtime before page_clear. */
+static void ledger_departure_cases(void)
+{
+    enum { CLOSE_PROFILE, NAVIGATE_AFTER_READING, CLOSE_LEDGER, CLOSE_OFF };
+    const yonder_ledger_t modes[] = {YONDER_LEDGER_PROFILE, YONDER_LEDGER_PROFILE, YONDER_LEDGER_ON, YONDER_LEDGER_OFF};
+    int64_t started = s_started_us;
+    s_started_us = os64_micros(); // Use the sampling fallback on the stationary host clock.
+    os64_dom_name_host_functions(true);
+    for (unsigned route = CLOSE_PROFILE; route <= CLOSE_OFF; ++route) {
+        s_ledger = modes[route];
+        loop_page("<p id=out>waiting</p><script>var ready=true</script>");
+        check(loop_settle() && g.page.diag && g.page.scripts, "departure: page ready");
+        char name[64];
+        yonder_diag_file_name(g.page.diag, name, sizeof(name));
+        if (route == NAVIGATE_AFTER_READING) {
+            diag_paint_reading(&g.page, 1);
+            yonder_scripts_ledger_reset(g.page.scripts);
+        }
+        check(frames_js("function lateSpin(){let n=0;for(let i=0;i<1000000;i++)n+=i%7;return n}"
+                        "document.getElementById('out').textContent=String(lateSpin())") &&
+              probe_text_is("out", "2999997"), "departure: late script ran");
+        os64_js_ledger_totals_t totals = {0};
+        if (route != CLOSE_OFF)
+            check(os64_js_ledger_totals(yonder_scripts_ledger(g.page.scripts), &totals) &&
+                  (route == CLOSE_LEDGER || totals.samples > 0), "departure: late work reached the live ledger");
+        if (route == NAVIGATE_AFTER_READING) page_departs();
+        loop_drop();
+        const char *file = diag_file("/tmp/diag", name);
+        check(has(file, "\nwritten: when the page was left\n"), "departure: final file written");
+        if (route == CLOSE_OFF) {
+            check(!has(file, "\nscript ledger") && !has(file, "\nscript profile"), "departure: ledger stays off");
+            continue;
+        }
+        check(has(file, "\nscript ledger calls: ") && has(file, "set textContent: 1 calls"), "departure: late host call in the final ledger");
+        if (route == CLOSE_LEDGER) {
+            check(!has(file, "\nscript profile:"), "departure: plain ledger stays unprofiled");
+        } else {
+            char count[80];
+            snprintf(count, sizeof(count), "\nscript profile: %lu samples", (unsigned long)totals.samples);
+            check(has(file, count) && has(file, "lateSpin at "), "departure: profile includes the late function");
+            if (route == NAVIGATE_AFTER_READING)
+                check(has(file, "\nscript profile reading 1: ") && has(file, "ms since the last reading: script "),
+                      "departure: numbered reading survives and the final span starts at reset");
+        }
+    }
+    s_ledger = YONDER_LEDGER_OFF;
+    s_started_us = started;
+    os64_dom_name_host_functions(false);
+}
+
+/* Retain a late, high-cost row and account for the rows outside the
+ * printed list. Give the stationary clock a short sampling period. */
+static void wide_profile_case(void)
+{
+    int64_t started = s_started_us;
+    uint64_t cycles_at_start = s_started_cycles;
+    s_started_us = os64_micros() - 100000000;
+    s_started_cycles = os64_js_ledger_now() - 100000000;
+    s_ledger = YONDER_LEDGER_PROFILE;
+    loop_page("<p id=out>waiting</p><script>var batch=[]</script>");
+    check(loop_settle() && g.page.diag && g.page.scripts, "wide profile: page ready");
+    check(frames_js("for(let i=0;i<640;i++)batch.push(Function('for(let j=0;j<20000;j++);return '+i));"
+                    "for(let i=0;i<640;i++)if(batch[i]()!==i)throw i;"
+                    "function finalLoop(){let x=0;for(let i=0;i<2000000;i++)x+=i%7;return x}"
+                    "document.getElementById('out').textContent=String(finalLoop())") &&
+          probe_text_is("out", "5999995"), "wide profile: late function ran");
+    const os64_js_runtime_t *rt = yonder_scripts_ledger(g.page.scripts);
+    os64_js_ledger_totals_t totals = {0};
+    check(os64_js_ledger_totals(rt, &totals) && !totals.samples_lost, "wide profile: no losses");
+    size_t cursor = 0, pairs = 0;
+    os64_js_ledger_sample_t row;
+    while (os64_js_ledger_sample(rt, &cursor, &row)) pairs++;
+    check(pairs > 640, "wide profile: runtime retained distinct rows");
+    diag_profile_reading(&g.page, 1);
+    const char *text = yonder_diag_fact_value(g.page.diag, "script profile reading 1");
+    char expected[96];
+    snprintf(expected, sizeof(expected), "; %zu pairs recorded, 0 unplaced samples", pairs);
+    check(has(text, "finalLoop at ") && has(text, expected), "wide profile: rank over the whole table");
+    unsigned long sum = 0, count;
+    unsigned groups = 0;
+    for (const char *at = text; at && (at = strstr(at, " ms, ")); at += 5) {
+        if (sscanf(at, " ms, %lu samples", &count) == 1) {
+            sum += count;
+            groups++;
+        }
+    }
+    check(groups == LEDGER_SAMPLES_SHOWN + 1 && sum == totals.samples,
+          "wide profile: displayed pairs and remainder account for all samples");
+    loop_drop();
+    s_ledger = YONDER_LEDGER_OFF;
+    s_started_us = started;
+    s_started_cycles = cycles_at_start;
+}
+
 static void diag_cases(void) {
     diag_unit_cases();
     diag_setting_cases();
     diag_page_cases();
+    ledger_departure_cases();
+    wide_profile_case();
     memory_census_cases();
     diag_bytes_case();
     diag_picture_case();
@@ -15762,7 +15913,7 @@ static void ledger_case(void)
     check(k.count[OS64_JS_LEDGER_LAYOUT] >= 5, "ledger: the forced layouts are frames of their own");
     Page *p = page_of_host(host);
     if (p != NULL && p->diag != NULL) {
-        diag_ledger(p);
+        diag_ledger(p->diag, page_scripts(p));
         check(yonder_diag_fact_value(p->diag, "script ledger") != NULL && yonder_diag_fact_value(p->diag, "script ledger calls") != NULL,
               "ledger: the record's ledger lines are written");
     }
@@ -20744,6 +20895,7 @@ static void frames_load_event_cases(void) {
      * (page_clear takes it before they go), not as the empty tree after. */
     {
         __typeof__(s_diag) diag_was=s_diag;
+        fake_reset();  // Supply /tmp even when the frame events suite runs in isolation.
         snprintf(saved_diagnostics,sizeof(saved_diagnostics),"/tmp/diag/");
         (void)diag_dir_open();
         saved_diagnostics[0]='\0';
@@ -24172,8 +24324,10 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_csp_sandbox.inc"
 #include "test_yonder_link_asks.inc"
 #include "test_yonder_script_asks.inc"
+#include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_frames_local.inc"
+#include "test_yonder_frames_pictures.inc"
 #include "test_yonder_svg_measure.inc"
 #include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
@@ -24187,6 +24341,14 @@ int main(void)
     /* YONDER_FRAMES=on runs every case with yonder.conf's frames switch on
      * (test_yonder_scripts_host.sh runs the binary both ways). */
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
+    if (getenv("YONDER_DIAG_ONLY")) {
+        diag_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK, "diagnostics: text released");
+        check(live==0, "diagnostics: heap empty");
+        printf("Yonder diagnostics: %u checks, %u failures\n", checks, failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
          * turns, loads, subresources, layouts, paints, web fonts, geometry
@@ -24200,7 +24362,8 @@ int main(void)
          * data: and blob: documents, the abort of its document at a
          * navigation's start and the page's parser building into it, and
          * getBBox answered from the layout, alone; =abort that abort alone;
-         * =input the input a frame takes alone; =nav a frame's navigations
+         * =input the input a frame takes alone; =followed a frame's own
+         * links and forms alone; =nav a frame's navigations
          * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
@@ -24213,6 +24376,7 @@ int main(void)
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
+         * =pictures what a frame's scripts are told of its pictures,
          * =svg getBBox answered from the layout, =javascript a frame's
          * javascript: address and the document its string makes, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
@@ -24227,6 +24391,8 @@ int main(void)
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"into")) {
             frames_into_cases();
+        } else if (os64_streq(only,"followed")) {
+            frames_followed_cases();
         } else if (os64_streq(only,"fragments")) {
             fragment_door_cases();
         } else if (os64_streq(only,"input")) {
@@ -24256,6 +24422,8 @@ int main(void)
             frames_blob_cases();
         } else if (os64_streq(only,"local")) {
             frames_local_cases();
+        } else if (os64_streq(only,"pictures")) {
+            frames_pictures_cases();
         } else if (os64_streq(only,"svg")) {
             frames_svg_measure_cases();
         } else if (os64_streq(only,"events")) {
@@ -24311,6 +24479,7 @@ int main(void)
             csp_sandbox_cases();
             frames_blob_cases();
             frames_local_cases();
+            frames_pictures_cases();
             frames_svg_measure_cases();
             frames_abort_cases();
             frames_into_cases();
@@ -24861,6 +25030,7 @@ int main(void)
     stopped_cases();
     link_ask_yonder_cases();
     script_ask_cases();
+    frames_followed_cases();
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();
@@ -24871,6 +25041,7 @@ int main(void)
     csp_sandbox_cases();
     frames_blob_cases();
     frames_local_cases();
+    frames_pictures_cases();
     frames_svg_measure_cases();
     frames_abort_cases();
     frames_into_cases();

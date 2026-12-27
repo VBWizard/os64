@@ -1,0 +1,142 @@
+# WPT's html/semantics/links/links-created-by-a-and-area-elements in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/semantics/links/links-created-by-a-and-area-elements --update
+# rewrites [passing].
+[required]
+[excluded]
+[passing]
+a-href-javascript-url-carriage-return.html	a.getAttribute('href') with CR entity after scheme
+a-href-javascript-url-carriage-return.html	a.getAttribute('href') with CR entity within scheme
+a-href-javascript-url-carriage-return.html	a.href with CR entity after scheme
+a-href-javascript-url-carriage-return.html	a.href with CR entity within scheme
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(0):hash
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(1):hash
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(10):search
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(11):search
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(12):search
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(13):search
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(2):host
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(3):hostname
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(4):href
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(6):pathname
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(7):port
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(8):protocol
+htmlanchorelement_attribute-getter-setter.html	Getter and setter for attribute of anchor element(9):protocol
+htmlanchorelement_getter.html	Getter for attribute of anchor element(0):search
+htmlanchorelement_getter.html	Getter for attribute of anchor element(1):hash
+htmlanchorelement_getter.html	Getter for attribute of anchor element(2):host
+htmlanchorelement_getter.html	Getter for attribute of anchor element(3):hostname
+htmlanchorelement_getter.html	Getter for attribute of anchor element(4):href
+htmlanchorelement_getter.html	Getter for attribute of anchor element(6):pathname
+htmlanchorelement_getter.html	Getter for attribute of anchor element(7):port
+htmlanchorelement_getter.html	Getter for attribute of anchor element(8):protocol
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.hash getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.hash setter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.host getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.host setter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.hostname getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.hostname setter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.origin getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.password getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.password setter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.pathname getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.pathname setter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.port getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.port setter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.protocol getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.protocol setter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.search getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.search setter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.username getter
+non-parsable-url-getter-setter.window.html	<a href="http://test:test/">.username setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.hash getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.hash setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.host getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.host setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.hostname getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.hostname setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.origin getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.password getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.password setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.pathname getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.pathname setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.port getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.port setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.protocol getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.protocol setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.search getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.search setter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.username getter
+non-parsable-url-getter-setter.window.html	<area href="http://test:test/">.username setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.hash getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.hash setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.host getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.host setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.hostname getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.hostname setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.origin getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.password getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.password setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.pathname getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.pathname setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.port getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.port setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.protocol getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.protocol setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.search getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.search setter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.username getter
+non-special-opaque-path-url-getter-setter.window.html	<a href="non-special:opaque">.username setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.hash getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.hash setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.host getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.host setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.hostname getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.hostname setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.origin getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.password getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.password setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.pathname getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.pathname setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.port getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.port setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.protocol getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.protocol setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.search getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.search setter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.username getter
+non-special-opaque-path-url-getter-setter.window.html	<area href="non-special:opaque">.username setter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.hash getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.hash setter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.host getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.host setter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.hostname getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.hostname setter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.origin getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.password getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.pathname getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.pathname setter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.port getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.port setter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.protocol getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.protocol setter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.search getter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.search setter
+non-special-url-getter-setter.window.html	<a href="non-special://test:9001/">.username getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.hash getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.hash setter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.host getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.host setter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.hostname getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.hostname setter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.origin getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.password getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.pathname getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.pathname setter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.port getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.port setter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.protocol getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.protocol setter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.search getter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.search setter
+non-special-url-getter-setter.window.html	<area href="non-special://test:9001/">.username getter

@@ -581,8 +581,7 @@ static bool barred(const os64_page_control_t *c)
            (c->element == OS64_PAGE_EL_BUTTON && !c->submits);
 }
 
-static void read_overrides(os64_page_t *page, const os64_html_node_t *n,
-                           os64_page_overrides_t *out)
+void p_overrides(os64_page_t *page, const os64_html_node_t *n, os64_page_overrides_t *out)
 {
     p_resolve_action(page, p_attr(n, "formaction"), &out->action);
     const char *method = p_attr(n, "formmethod");
@@ -989,7 +988,7 @@ static void add_control(os64_page_t *page, const os64_html_node_t *n, os64_page_
     pressing(n, element, c->input, &c->submits, &c->resets);
     c->barred_from_validation = barred(c);
     if (c->submits)
-        read_overrides(page, n, &c->overrides);
+        p_overrides(page, n, &c->overrides);
     if (element == OS64_PAGE_EL_SELECT) {
         os64_page_option_t *items = NULL;
         int32_t count = 0, cap = 0;

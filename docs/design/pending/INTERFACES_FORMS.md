@@ -739,7 +739,7 @@ The lean for each is stated. All of them are Chris's.
    in every browser. The lean is the standard, with the corpus replay
    watching for new FAILED lines.
 5. **`reportValidity`'s report.** The lean is what yonder does for a refused
-   submission now (`form_send_as`: the control focused, the reason on the
+   submission now (`form_refusal_say`: the control focused, the reason on the
    status line), with the control's validation message as the reason. A
    bubble is a later toolkit question.
 6. **`HTMLDataListElement` and `input.list` without suggestions.** The lean

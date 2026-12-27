@@ -116,9 +116,11 @@ void d_image_changed(os64_dom_t *,const os64_html_change_t *);
 /* An img wrapper's source changed: its decode() promises are rejected
  * (canvas_image.c). */
 void d_image_decodes_changed(DValue *e);
-/* `root`'s tree, `from`'s, has moved to another document: the decode()
- * promises its imgs keep are rejected, as a change of source rejects them. */
-void d_image_decodes_adopted(os64_dom_t *from, const os64_html_node_t *root);
+/* `root`'s tree, `from`'s, has moved to another document, where HTML updates
+ * each img's image data again: each is owed its load or error there, and the
+ * decode() promises it keeps are rejected, as a change of source rejects
+ * them. */
+void d_images_adopted(os64_dom_t *from, const os64_html_node_t *root);
 JSValue d_image_dimension(os64_dom_t *, JSContext *, const os64_html_node_t *, bool height);
 int d_canvas_images_install(os64_dom_t *,JSContext *,JSValueConst);
 JSValue d_canvas_result(JSContext *,canvas_status_t);
@@ -645,11 +647,12 @@ struct DMadeWriter {
 };
 typedef struct {
     os64_dom_navigation_kind_t kind;
-    const os64_html_node_t *node, *submitter;
+    const os64_html_node_t *node;   /* os64_dom_navigation_t.node, held */
     int32_t delta;
     bool user_activated;
     char url[OS64_DOM_URL_MAX];
-    os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link, owned */
+    os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link and .form, owned */
+    os64_page_form_ask_t *form;
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
 } DNavigation;
 /* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was
@@ -986,6 +989,7 @@ struct os64_dom {
     os64_dom_web_audio_provider_t web_audio;
     const os64_dom_audio_live_t *audio_live;
     const os64_dom_audio_graph_t *audio_graph;
+    void (*audio_render_observer)(void *handle, int status);
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     struct DAudioDecode *audio_jobs;
@@ -1285,12 +1289,6 @@ struct os64_dom {
      * call. */
     DValue *reveals;
     uint32_t reveals_owed;
-    /* How many img wrappers made in this window keep decode() promises
-     * (canvas_image.c), whatever document their img is in now: a wrapper's
-     * decodes are counted on the binding that made it. A move of a tree
-     * to another document looks for them only while there are some, which
-     * misses a wrapper adopted from another window (DEBTS.md). */
-    uint32_t image_decoders;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
     /* getComputedStyle's provider, and the snapshot it writes into, made
@@ -2792,8 +2790,13 @@ JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
  * whichever prototype the method is installed on. */
 JSValue d_element_focus(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
                         JSValueConst *argv);
-void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
-                const os64_html_node_t *submitter, const char *url, int32_t delta);
+/* The binding's own queue (window.c): an ask to navigate kept for
+ * os64_dom_take_navigation, or NONE to let go of the one waiting. */
+void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const char *url, int32_t delta);
+/* A link followed (`submitter` NULL), or a form sent, by `node`'s document
+ * `dom`: read, and handed to the host or kept (os64_dom_follow_t). */
+void d_follow(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
+              const os64_html_node_t *submitter, bool native);
 int d_collection_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
 void d_query_free(os64_dom_t *dom, DQuery *query);
 int d_static_list_install(os64_dom_t *dom, JSContext *ctx);

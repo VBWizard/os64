@@ -810,9 +810,11 @@ in a second case, before it):
 | a srcdoc document, set | the same | the same, then the load's head (`FrameLoad.head.csp`) | `queued` src; `births` |
 | a data: or blob: document, by `src` | the same | the same | `queued` src; `births` |
 | about:blank, a data: or a blob: document, by the frame's `location` | the asking script's document's, at the ask, the page or the frame itself | the request (`os64_dom_frame_nav_request_t.policies`), then as above | `queued` location, own; `inherit` |
+| about:blank, a data: or a blob: document, by a link followed or a form sent inside a frame: into the frame itself, its parent (`target=_parent`) or the page | the document's the link or form is in, at the click or the submission; not that of the document it is aimed at | the ask on the Page it is aimed at (`Followed.policies`), then as above | `queued` followed |
+| about:srcdoc, by such a link | the document's that holds the iframe, at the ask | the same | `queued` followed |
 | a reload of about:blank or a blob: document | the frame's own document's, at the ask: a policy the page gained does not reach it | the request | `queued` reload |
 | a reload of a srcdoc document, or about:srcdoc asked for by address | the document's that holds the iframe, at the ask, whoever asked | the request | `queued` reload |
-| the document a `javascript:` address's string makes | the document's it replaces, when the script has run: a `<meta>` it gains between the ask and the run counts | the load's head | `queued` string; `jsstring` |
+| the document a `javascript:` address's string makes, a frame's own link's among them | the document's it replaces, when the script has run: a `<meta>` it gains between the ask and the run counts | the load's head | `queued` string, followed; `jsstring` |
 | the about:blank of a frame the bounds refuse (too deep, too many) | the asking document's, at the ask | `frame_navigate_to`'s `policies` | `frames_local_cases` of the scripted host |
 | the empty document of a load that failed, or of a body yonder does not show | none: it is of another origin, or of its own | | |
 

@@ -3,8 +3,8 @@
  *
  *   test_yonder_wpt_host --wpt <checkout> --dir <dir> --expect <file>
  *                        [--pages <file>] [--update] [--only <substring>]
- *                        [--report <file>] [--modern-off] [--fault]
- *                        [--short-read <path>]
+ *                        [--report <file>] [--modern-off] [--frames]
+ *                        [--fault] [--short-read <path>]
  *
  * The window is the scripted-page host's (that file is included whole,
  * without its main, for its fakes of the OS: the pool, the mailbox, the
@@ -16,7 +16,10 @@
  * how a slice shows its required tests are its own surface's: then every
  * [required] test that passes is listed as LEAKED and fails the run, the
  * baseline is not compared (it is the switch on's), and --update is
- * refused.
+ * refused. The frames switch is off, as an untouched yonder.conf leaves it,
+ * but for trusted-types, whose baseline is taken with it on; --frames turns
+ * it on, so a page's frames are loaded from the checkout and run. The run is
+ * then compared with the same baseline, and --update is refused.
  *
  * WHAT IS RUN: with --pages, the pages that file lists, which
  * tools/wpt/pages.py makes from WPT's own MANIFEST.json (the suite's list of
@@ -55,9 +58,8 @@
  * answered as WPT's server answers a static file, with the headers of its
  * `.headers` sidecar; one for a file that is not there is a 404. The
  * page's own head carries of its sidecar what a document is given from its
- * head: Last-Modified and Content-Security-Policy. A run of trusted-types
- * loads its pages' frames, whose documents are fetched as scripts are; any
- * other leaves them unloaded. Pictures use the real
+ * head: Last-Modified and Content-Security-Policy. A frame's document, with
+ * the frames switch on, is fetched as a script is. Pictures use the real
  * worker with the host's PNG/SVG decoders; other raster formats and fonts fail. The bytes are served as they are on disk, which
  * WPT writes in UTF-8, but for a `.sub.` file and one asked for with
  * `pipe=sub`, whose host, port and query templates are filled in
@@ -189,6 +191,8 @@ static size_t wpt_npages, wpt_pages_cap;
 static bool wpt_navigated;
 /* The window's modern switch is off (--modern-off). */
 static bool wpt_modern_off;
+/* The window's frames switch is on (--frames). */
+static bool wpt_frames;
 /* --fault: a fault in the fakes after the last page, as if one had been
  * met, for the selftest to prove a faulted run rewrites nothing. */
 static bool wpt_fault;
@@ -1077,19 +1081,21 @@ static bool wpt_turns(void) {
         bool quiet=yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
         workers_turn();
         bool more=stream_turn();
+        if(s_frames_switch) more=frames_load_turn() || more;
         more=coming_turn() || more;
         if (s_web_audio) more=media_turn() || more;
         more=script_turn() || more;
-        if(s_frames_switch) {
-            frames_turn();
-            more=frames_load_turn() || s_frame_queued!=0 || more;
-        }
         more=bodies_turn() || more;
         motion_tick();
         /* The rendering step's intersection observations, where the window
          * loop takes them: before the frame's (here unpainted) paint. */
         more=resizes_turn() || more;
         more=intersections_turn() || more;
+        if(s_frames_switch) {
+            frames_turn();
+            frames_resources();
+            more=frames_lay_out() || s_frame_queued!=0 || more;
+        }
         /* This headless runner presents no pixels, but completes the same
          * frame boundary so subsequent animation requests can become due. */
         motion_painted();
@@ -1283,7 +1289,7 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     g.modern=!wpt_modern_off;
     s_web_audio = !strncmp(wpt_dir, "webaudio/", 9);
     if (s_web_audio) yonder_audio_graph_init(offline_ready);
-    s_frames_switch = !strcmp(wpt_dir, "trusted-types");
+    s_frames_switch = wpt_frames || !strcmp(wpt_dir, "trusted-types");
     s_ranges=true;
     s_shadow_dom=true;
     wpt_navigated=false;
@@ -1545,8 +1551,8 @@ static bool wpt_pages_sound(void) {
 #ifndef WPT_HOST_NO_MAIN    /* a suite built on this runner has its own */
 static int wpt_usage(void) {
     fprintf(stderr,"usage: test_yonder_wpt_host --wpt <checkout> --dir <dir> --expect <file>"
-        " [--pages <file>] [--update] [--only <substring>] [--report <file>] [--modern-off] [--fault]"
-        " [--short-read <path>]\n");
+        " [--pages <file>] [--update] [--only <substring>] [--report <file>] [--modern-off] [--frames]"
+        " [--fault] [--short-read <path>]\n");
     return 2;
 }
 
@@ -1562,6 +1568,7 @@ int main(int argc, char **argv) {
         else if(i+1<argc && !strcmp(argv[i],"--only")) only=argv[++i];
         else if(i+1<argc && !strcmp(argv[i],"--report")) wpt_report=argv[++i];
         else if(!strcmp(argv[i],"--modern-off")) wpt_modern_off=true;
+        else if(!strcmp(argv[i],"--frames")) wpt_frames=true;
         else if(!strcmp(argv[i],"--fault")) wpt_fault=true;
         else if(i+1<argc && !strcmp(argv[i],"--short-read")) wpt_short_read=argv[++i];
         else return wpt_usage();
@@ -1569,6 +1576,10 @@ int main(int argc, char **argv) {
     if(wpt_root==NULL || wpt_dir==NULL || expect==NULL) return wpt_usage();
     if(update && wpt_modern_off) {
         fprintf(stderr,"wpt: --update writes the switch on's baseline, and --modern-off turns it off\n");
+        return 2;
+    }
+    if(update && wpt_frames) {
+        fprintf(stderr,"wpt: --update writes the baseline without frames, and --frames turns them on\n");
         return 2;
     }
     if(wpt_bad_name(wpt_dir)!=NULL) {

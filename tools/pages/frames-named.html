@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Links and forms, and where they go</title>
+<!--
+  A frame's own links and forms (IFRAME.md § As built, F.10.3), judged by
+  eye. The frames are frames-named-kid.html; the second is sandboxed so
+  that it may not move this page. Served, because a form's answer needs a
+  server (tools/pages_serve.py's ?echo=1 shows the body it was sent).
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:860px;margin:20px auto;padding:0 24px}
+h1{font-size:28px;margin:6px 0 8px}h2{font-size:21px;margin:20px 0 6px}
+li{margin:7px 0}
+iframe{display:block;width:620px;height:210px;border:2px solid #7a6f5c;margin:8px 0}
+iframe.small{height:130px}
+#file{display:none;background:#ffe2b8;padding:8px 12px}
+</style>
+<main>
+<h1>Links and forms, and where they go</h1>
+<p id="file"><b>This page was opened as a file.</b> It needs the page
+server: the forms below have nobody to answer them here.</p>
+<p>The boxes with a brown edge are pages inside this page. Do the steps in
+order. This text should stay put until the last step.</p>
+
+<h2>1. A page inside this page follows its own links and forms</h2>
+<ol>
+<li>In the blue box, press <b>Turn green</b>. The box turns green, and only
+the box. In it, press <b>Turn blue</b> to come back.</li>
+<li>Type a word in the first field and press <b>Send</b>. The box turns
+yellow and shows your word. Press <b>Back to the start</b> in it.</li>
+<li>Type a word in the second field and press <b>Post</b>. The box turns
+pink, says <i>Asked by POST</i>, and shows <i>word=</i> and your word. Press
+<b>Back to the start</b> in it.</li>
+</ol>
+<iframe id="a" src="frames-named-kid.html"></iframe>
+<ol start="4">
+<li>In the box below, which is not allowed to move this page, press
+<b>Move the whole page</b>. <b>Nothing should happen.</b></li>
+</ol>
+<iframe id="b" class="small" sandbox="allow-forms" src="frames-named-kid.html"></iframe>
+<ol start="5">
+<li>Last: in the <b>first</b> box, press <b>Move the whole page</b>. This
+whole page should go, and a green page should fill the window. Then press the
+browser's <b>Back</b>: this page should return.</li>
+</ol>
+<p>It is <b>wrong</b> if a press does nothing in steps 1 to 3 or 5, or if this
+page disappears before step 5.</p>
+</main>
+<script>
+if (location.protocol === 'file:') document.getElementById('file').style.display = 'block';
+</script>

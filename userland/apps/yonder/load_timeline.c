@@ -217,7 +217,7 @@ void yonder_lt_layout(yonder_lt_t *t, int64_t from_us, uint64_t us, yonder_lt_wh
 }
 
 void yonder_lt_task(yonder_lt_t *t, int64_t at_us, const char *what, uint64_t us, uint32_t layouts,
-                    uint64_t layout_us)
+                    uint64_t layout_us, const char *detail)
 {
     if (!t->on)
         return;
@@ -234,6 +234,7 @@ void yonder_lt_task(yonder_lt_t *t, int64_t at_us, const char *what, uint64_t us
     t->now.forced += layouts;
     t->now.forced_us += layout_us;
     if (us > t->now.task_us) {
+        copy_name(t->now.detail, sizeof(t->now.detail), detail);
         copy_name(t->now.task, sizeof(t->now.task), what);
         t->now.task_us = us;
         t->now.task_layouts = layouts;
@@ -906,6 +907,7 @@ void yonder_lt_long_line(const yonder_lt_t *t, uint32_t i, char *out, size_t cap
         put_u(&o, l->task_layouts);
         put(&o, " layouts in ");
         put_ms(&o, l->task_layout_us);
+        put(&o, l->detail);
     }
 }
 

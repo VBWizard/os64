@@ -112,13 +112,13 @@ mutants = [
      '    }\n    return page_referrer_address(&g.page);',
      '    (void)storage;\n    return g.page.way.url;', CSP),
     ('root-form-validates-first', YONDER,
-     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
-     '            !input_holds(hold))',
-     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
-     '            !input_holds(hold))', CSP),
+     '    if (form_sandbox_refuses(p) || !page_validates_in(p, control, how, &validated)',
+     '    if ((how != OS64_PAGE_ACTIVATE_CONTROL && form_sandbox_refuses(p)) ||\n'
+     '        !page_validates_in(p, control, how, &validated)', CSP),
     ('root-implicit-validates-first', YONDER,
-     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||', CSP),
+     '    if (form_sandbox_refuses(p) || !page_validates_in(p, control, how, &validated)',
+     '    if ((how != OS64_PAGE_ACTIVATE_IMPLICIT && form_sandbox_refuses(p)) ||\n'
+     '        !page_validates_in(p, control, how, &validated)', CSP),
     ('implicit-sandbox-stops-the-click', YONDER,
      '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {\n',
      '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {\n'
@@ -181,14 +181,14 @@ mutants = [
      '    bool scripts_own_it = scripts_live() && page_scripting(p) &&',
      '    bool scripts_own_it = scripts_live() &&', CSP),
     ('formless-button-stops-short', YONDER,
-     '        if (c->submits)\n            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL,',
-     '        if (false)\n            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL,', CSP),
+     '        if (c->submits)\n            form_send(p, control, OS64_PAGE_ACTIVATE_CONTROL)',
+     '        if (false)\n            form_send(p, control, OS64_PAGE_ACTIVATE_CONTROL)', CSP),
     ('formless-reset-goes-to-the-door', YONDER,
-     '        if (c->submits)\n            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL,',
-     '        if (true)\n            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL,', CSP),
+     '        if (c->submits)\n            form_send(p, control, OS64_PAGE_ACTIVATE_CONTROL)',
+     '        if (true)\n            form_send(p, control, OS64_PAGE_ACTIVATE_CONTROL)', CSP),
     ('formless-click-quiet-in-a-frame', FRAMES_INPUT,
-     '                             bound && control->form >= 0);',
-     '                             bound);', CSP),
+     '                !(bound && control->form >= 0))',
+     '                !bound)', CSP),
 ]
 
 caught, missed, unbuilt = [], [], []

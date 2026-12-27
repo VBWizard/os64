@@ -445,6 +445,9 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     }
     /* A template's markup is its contents'. */
     if (parent == node && node->template_contents != NULL) parent = node->template_contents;
+    /* The conversion may have moved the node to another document: that
+     * one's from here, but for the string, the converting binding's. */
+    os64_dom_t *converted_by = dom;
     dom = d_owner(dom, node);
     int64_t status = OS64_HTML_OK;
     const os64_html_node_t *parse_context = d_fragment_context(dom, context, &status);
@@ -455,7 +458,7 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
                                                d_scripting(dom, context), &declarative, &status)
         : os64_html_parse_fragment(dom->document, parse_context, markup.data, markup.length,
                                    d_scripting(dom, context), &status);
-    d_string_free(dom, &markup);
+    d_string_free(converted_by, &markup);
     if (fragment == NULL) return d_html_error(ctx, status);
     os64_html_hold(dom->document, fragment);
     int placed = -1;

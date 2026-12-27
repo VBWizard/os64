@@ -229,7 +229,7 @@ static void keep_swap(os64_dom_keep_t *keep)
     dom->sandbox_told = 0;
     dom->readiness = OS64_DOM_LOADING;
     /* A navigation the old document asked for is void: one is under way. */
-    d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
+    d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, 0);
     /* The new document replaced the entry: its state is null, it has a name
      * of its own, and scroll restoration is the entry's, so auto. */
     d_free(dom, dom->entry_state);
