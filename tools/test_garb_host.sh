@@ -32,7 +32,9 @@ trap cleanup EXIT
 # float-cast-overflow is not in GCC's `undefined`: a double cast to an
 # integer it does not fit is the undefined behaviour a number parser invites.
 . tools/host_build.sh
+# trace-pc is the long run's measure of work (test_garb_updates.inc).
 host_flags=(-std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined,float-cast-overflow
+   -fsanitize-coverage=trace-pc
    -fno-sanitize-recover=all -fno-builtin -fno-tree-loop-distribute-patterns -DGARB_MEDIA_COUNT
    -I userland/libgarb/include -I userland/libgarb -I userland/libhtml/include
    -I userland/libos64/include -I userland -I abi/include

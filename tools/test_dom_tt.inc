@@ -346,6 +346,9 @@ static const char kTtPageCompare[] =
      * names the callback and the method both. */
     "['arguments','^createHTML answering a symbol throws ','Chrome\\'s nested prefix',"
     "function(c,h){return h==='createHTML answering a symbol throws TypeError: Cannot convert a Symbol value to a string';}],"
+    /* TRUSTED_TYPES.md § 3.3: a window that has gone makes no family. */
+    "['unread','^(trustedTypes|by this window)','nothing is made for a window that has gone',"
+    "function(c,h){return c.replace('[object TrustedTypePolicyFactory]','undefined')===h;}],"
     "];"
     "var want=capture.split('\\n').filter(function(l){return l.indexOf(__ttpage+'|')===0;})"
     ".map(function(l){return l.slice(__ttpage.length+1);}),got=document.body.textContent.split('\\n'),bad=[],used={};"
@@ -356,9 +359,71 @@ static const char kTtPageCompare[] =
     "named.forEach(function(d,n){if(d[0]===__ttpage&&!used[n])bad.push(__ttpage+': a difference named that matches no line: '+d[1]);});"
     "globalThis.__ttresult=want.length?bad.join('\\n'):'no line of '+__ttpage+' in the capture';})()";
 
-/* The one-off page `name` (tools/tt_captures/tt_hand_<name>.html) run in a
- * window as yonder's are, under Chrome's agent, its body held to the
- * capture. */
+/* The one-off page `name` (tools/tt_captures/tt_hand_<name>.html) run in
+ * `realm` after `before` (NULL for nothing), under Chrome's agent, its body
+ * held to the capture. */
+static void tt_page_run(const char *name, const TtScript *script, os64_dom_t *dom, os64_js_realm_t *realm,
+                        const char *before, const char *capture, size_t capture_length)
+{
+    char label[160];
+    os64_dom_set_user_agent(dom, chrome_agent_of, NULL);
+    os64_js_outcome_t out;
+    JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, &out);
+    JSValue global = JS_GetGlobalObject(ctx);
+    snprintf(label, sizeof(label), "tt page %s: runs, and its body is Chrome's", name);
+    bool same = JS_SetPropertyStr(ctx, global, "capture", JS_NewStringLen(ctx, capture, capture_length)) >= 0 &&
+                JS_SetPropertyStr(ctx, global, "__ttpage", JS_NewString(ctx, name)) >= 0 &&
+                (before == NULL || tt_run(realm, ctx, before, strlen(before), label)) &&
+                tt_run(realm, ctx, script->text, script->length, label) &&
+                tt_run(realm, ctx, kTtPageCompare, sizeof(kTtPageCompare) - 1, label);
+    JSValue answer = same ? JS_GetPropertyStr(ctx, global, "__ttresult") : JS_UNDEFINED;
+    const char *bad = JS_IsString(answer) ? JS_ToCString(ctx, answer) : NULL;
+    if (bad != NULL && bad[0] != 0) fprintf(stderr, "tt page: %s\n", bad);
+    check(bad != NULL && bad[0] == 0, label);
+    if (bad != NULL) JS_FreeCString(ctx, bad);
+    JS_FreeValue(ctx, answer);
+    JS_FreeValue(ctx, global);
+}
+
+/* Before a page that makes one iframe and removes it: the frame is
+ * identity_open's page C (its proxy PC), and its removal retires C's realm,
+ * as a removed frame's is. */
+static const char kTtFrameThatGoes[] =
+    "(function(){var make=document.createElement.bind(document),add=document.body.appendChild.bind(document.body),"
+    "frame={contentWindow:PC,remove:retireC};"
+    "document.createElement=function(n){return n==='iframe'?frame:make(n);};"
+    "document.body.appendChild=function(n){return n===frame?n:add(n);};})();";
+
+/* tt_page_run for a page that removes its iframe. */
+static void tt_frame_page_case(const char *name, const char *capture, size_t capture_length)
+{
+    char path[160], label[160];
+    snprintf(path, sizeof(path), "tools/tt_captures/tt_hand_%s.html", name);
+    size_t length = 0;
+    char *page = tt_read(path, &length);
+    TtScript script;
+    CeFixture c;
+    DBrowsingContext *contexts[5];
+    snprintf(label, sizeof(label), "tt page %s: the page's script and its fixture", name);
+    bool ready = page != NULL && tt_hand_script(page, &script);
+    ready = identity_open_mode(&c, OS64_JS_TEARDOWN_FATAL, contexts, 5) && ready;
+    if (ready) {
+        JSValue global = JS_GetGlobalObject(ce_contexts[0]);
+        ready = JS_SetPropertyStr(ce_contexts[0], global, "retireC",
+                                  JS_NewCFunctionMagic(ce_contexts[0], ce_retire, "retireC", 0,
+                                                       JS_CFUNC_generic_magic, 2)) >= 0;
+        JS_FreeValue(ce_contexts[0], global);
+    }
+    check(ready, label);
+    if (ready) {
+        os64_dom_set_user_agent(c.bindings[2], chrome_agent_of, NULL);
+        tt_page_run(name, &script, c.bindings[0], ce_realms[0], kTtFrameThatGoes, capture, capture_length);
+    }
+    ce_close(&c);
+    free(page);
+}
+
+/* tt_page_run in a window as yonder's are. */
 static void tt_page_case(const char *name, const char *capture, size_t capture_length)
 {
     char path[160], label[160];
@@ -374,24 +439,62 @@ static void tt_page_case(const char *name, const char *capture, size_t capture_l
     options.ranges = true;
     DomFixture f = fixture_new(&options);
     if (page != NULL && fixture_ready(&f)) {
-        os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+        os64_js_outcome_t out;
+        tt_page_run(name, &script, f.binding, os64_js_primary_realm(f.runtime, OS64_JS_ABI_ID, &out), NULL, capture,
+                    capture_length);
+    }
+    fixture_free(&f);
+    free(page);
+}
+
+/* What the parse of a page is given by document.write, kept as text. */
+typedef struct {
+    char text[256];
+    size_t length;
+} TtWritten;
+
+static int64_t tt_write(void *opaque, const char *text, size_t length)
+{
+    TtWritten *w = opaque;
+    if (length >= sizeof(w->text) - w->length) return OS64_HTML_NO_MEMORY;
+    memcpy(w->text + w->length, text, length);
+    w->length += length;
+    w->text[w->length] = 0;
+    return OS64_HTML_OK;
+}
+
+/* tt_hand_written.html, whose script writes into its own parse: what it
+ * writes is the text of Chrome's body. */
+static void tt_written_case(const char *capture)
+{
+    size_t length = 0;
+    char *page = tt_read("tools/tt_captures/tt_hand_written.html", &length);
+    TtScript script;
+    TtWritten written = {{0}, 0};
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    options.write = tt_write;
+    options.host_opaque = &written;
+    DomFixture f = fixture_new(&options);
+    static const char label[] = "tt page written: document.write writes Chrome's text";
+    bool same = false;
+    if (page != NULL && tt_hand_script(page, &script) && fixture_ready(&f)) {
         os64_js_outcome_t out;
         os64_js_realm_t *realm = os64_js_primary_realm(f.runtime, OS64_JS_ABI_ID, &out);
-        JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, &out);
-        JSValue global = JS_GetGlobalObject(ctx);
-        snprintf(label, sizeof(label), "tt page %s: runs, and its body is Chrome's", name);
-        bool same = JS_SetPropertyStr(ctx, global, "capture", JS_NewStringLen(ctx, capture, capture_length)) >= 0 &&
-                    JS_SetPropertyStr(ctx, global, "__ttpage", JS_NewString(ctx, name)) >= 0 &&
-                    tt_run(realm, ctx, script.text, script.length, label) &&
-                    tt_run(realm, ctx, kTtPageCompare, sizeof(kTtPageCompare) - 1, label);
-        JSValue answer = same ? JS_GetPropertyStr(ctx, global, "__ttresult") : JS_UNDEFINED;
-        const char *bad = JS_IsString(answer) ? JS_ToCString(ctx, answer) : NULL;
-        if (bad != NULL && bad[0] != 0) fprintf(stderr, "tt page: %s\n", bad);
-        check(bad != NULL && bad[0] == 0, label);
-        if (bad != NULL) JS_FreeCString(ctx, bad);
-        JS_FreeValue(ctx, answer);
-        JS_FreeValue(ctx, global);
+        same = tt_run(realm, os64_js_realm_context(realm, OS64_JS_ABI_ID, &out), script.text, script.length, label);
+        unsigned lines = 0;
+        const char *at = written.text;
+        for (const char *row = strstr(capture, "\nwritten|"); same && row != NULL; row = strstr(row, "\nwritten|")) {
+            row += strlen("\nwritten|");
+            size_t n = strcspn(row, "\n");
+            same = strncmp(at, row, n) == 0 && at[n] == '\n';
+            at += n + 1;
+            lines++;
+        }
+        same = same && lines == 2 && *at == 0;
+        if (!same) fprintf(stderr, "tt page: written: %s\n", written.text);
     }
+    check(same, label);
     fixture_free(&f);
     free(page);
 }
@@ -524,6 +627,11 @@ static void dom_tt_cases(void)
         tt_page_case("lookups", capture, capture_length);
         tt_page_case("arguments", capture, capture_length);
         tt_page_case("options", capture, capture_length);
+        tt_page_case("kept", capture, capture_length);
+        tt_page_case("members", capture, capture_length);
+        tt_frame_page_case("gone", capture, capture_length);
+        tt_frame_page_case("unread", capture, capture_length);
+        tt_written_case(capture);
         chrome_agent = agent;
     }
     free(capture);

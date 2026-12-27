@@ -175,15 +175,12 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
     if (property == D_INNER_HTML && context->kind != OS64_HTML_ELEMENT)
         return JS_ThrowTypeError(ctx, "innerHTML requires an element");
     DString string = {0};
-    /* Two of the properties are Trusted Types sinks (TRUSTED_TYPES.md
-     * § 3.1, rows 1, 4 and 14): innerHTML, and a script's textContent. A
-     * trusted value of their kind is its kept text. */
-    bool script = node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
-                  node->tag == OS64_HTML_TAG_SCRIPT;
+    /* innerHTML is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, rows 1
+     * and 4). textContent's is Node's member's (node.c): this function is
+     * other members' way to set an element's text too, whose value is a
+     * plain string. */
     JSValue own = property == D_INNER_HTML
         ? d_trusted_text(ctx, value, D_TRUSTED_HTML, context != node ? "ShadowRoot innerHTML" : "Element innerHTML")
-        : property == D_TEXT_CONTENT && script
-        ? d_trusted_text(ctx, value, D_TRUSTED_SCRIPT, "HTMLScriptElement textContent")
         : JS_DupValue(ctx, value);
     value = own;
     JSValue empty = JS_UNDEFINED;
@@ -232,8 +229,9 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
     }
     d_string_free(dom, &string);
     if (status < 0) return d_html_error(ctx, status);
-    /* A connected script's own content, set. */
-    return script && node->first_child != NULL && d_script_filled(dom, node) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    /* A connected script's own content, set (d_script_filled answers for a
+     * node that is none). */
+    return node->first_child != NULL && d_script_filled(dom, node) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
 /* ── setHTMLUnsafe, its partials, and getHTML (HTML § 8.5) ──────────────
@@ -709,13 +707,12 @@ static JSValue outer_html_set(os64_dom_t *dom, JSContext *ctx, const os64_html_n
 static JSValue rendered_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst value,
                             bool outer)
 {
-    /* A script's innerText and outerText are Trusted Types sinks
-     * (TRUSTED_TYPES.md § 3.1, row 15). [LegacyNullToEmptyString]: null
-     * is "", anything else a string. */
+    /* innerText takes a TrustedScript, and a script's is a Trusted Types
+     * sink (TRUSTED_TYPES.md § 3.1, row 15); outerText takes a string.
+     * [LegacyNullToEmptyString]: null is "", anything else a string. */
     bool script = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_SCRIPT;
-    JSValue given = script ? d_trusted_text(ctx, value, D_TRUSTED_SCRIPT,
-                                            outer ? "HTMLScriptElement outerText" : "HTMLScriptElement innerText")
-                           : JS_DupValue(ctx, value);
+    JSValue given = outer ? JS_DupValue(ctx, value)
+                          : d_trusted_text(ctx, value, D_TRUSTED_SCRIPT, script ? "HTMLScriptElement innerText" : NULL);
     JSValue text = JS_IsNull(given) ? JS_NewString(ctx, "") : JS_ToString(ctx, given);
     JS_FreeValue(ctx, given);
     if (JS_IsException(text)) return text;

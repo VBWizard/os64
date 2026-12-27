@@ -44,7 +44,8 @@ the empty frame's two lines run, and read what other browsers do there
 sandboxed without <code>allow-scripts</code> runs nothing, one without
 <code>allow-same-origin</code> has no origin and may not move the page,
 and two forms you press Send in, one without <code>allow-forms</code>
-(nothing submits) and one with it. Opened as a local file the first frame
+(nothing submits) and one with it, and two fields you press Enter in,
+whose buttons answer though nothing may submit. Opened as a local file the first frame
 is another origin, which the page may not read, so its first two lines
 say they are not checked (the frame's own text says what it did) and the
 title counts the other lines.</li>
@@ -178,5 +179,12 @@ a link, and where a key's click says it is; it says what to press.</li>
 <li><a href="scripts-later.html">scripts-later.html</a>: empty scripts
 filled after the page was read, outerHTML set, and markup that may run its
 scripts; one button to press.</li>
+<li><a href="hover.html">hover.html</a>: styles that follow the pointer: a
+menu that opens, a press held and dragged off, a label's tick box, a fade,
+a list under the wheel, a box that comes to a still pointer, and a frame;
+it says what to do and what to see.</li>
+<li><a href="trusted-types.html">trusted-types.html</a>: a button that turns
+the markup you type into a trusted value and shows it, and twelve checks of
+its own at the foot; it says what to press and what to see.</li>
 </ul>
 </main>

@@ -555,6 +555,17 @@ static JSValue property(JSContext *ctx, JSValueConst self, int argc,
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
+    if (set && magic == D_TEXT_CONTENT) {
+        /* Node.textContent takes a TrustedScript whatever the node, and a
+         * script's is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
+         * 14). */
+        bool script = node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
+                      node->tag == OS64_HTML_TAG_SCRIPT;
+        JSValue own = d_trusted_text(ctx, value, D_TRUSTED_SCRIPT, script ? "HTMLScriptElement textContent" : NULL);
+        JSValue result = d_content_set(dom, ctx, node, magic, own);
+        JS_FreeValue(ctx, own);
+        return result;
+    }
     if (magic >= D_TEXT_CONTENT && magic <= D_OUTER_HTML)
         return set ? d_content_set(dom, ctx, node, magic, value) : d_content_get(dom, ctx, node, magic);
     if (magic == D_ID || magic == D_CLASS) {

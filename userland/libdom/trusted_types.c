@@ -351,8 +351,9 @@ static void policy_discard(JSContext *ctx, DTrustedPolicy *policy)
 /* createPolicy(policyName, policyOptions) (§ 2.3.2): the name converted,
  * then the options read in WebIDL's order, each callback member a function
  * or absent; then the policy is made; only then is the name taken, so a
- * refusal anywhere before takes nothing. A second policy named "default"
- * is refused. */
+ * refusal anywhere before takes nothing. A window that has gone (its
+ * iframe removed) makes no policy, whatever its name (the capture's `gone`
+ * rows); a second policy named "default" is refused. */
 static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFactory *factory, int argc,
                                      JSValueConst *argv)
 {
@@ -393,6 +394,11 @@ static JSValue factory_create_policy(os64_dom_t *dom, JSContext *ctx, DTrustedFa
         failed = name == NULL;
         is_default = name != NULL && length == 7 && os64_memcmp(name, "default", 7) == 0;
         if (name != NULL) JS_FreeCString(ctx, name);
+    }
+    if (!failed && dom->realm != NULL && os64_js_realm_is_retired(dom->realm)) {
+        d_error(ctx, "InvalidStateError",
+                "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.");
+        failed = true;
     }
     if (!failed && is_default && !JS_IsNull(factory->default_policy)) {
         d_failed_to(ctx, op, interface, "Policy with name \"default\" already exists.");

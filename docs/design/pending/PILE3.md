@@ -1915,8 +1915,9 @@ thread busy all the time):
   took more than MOTION_COST_MS (200) lays out for no animation: its
   animations show what they were at the last layout made for another
   reason, but for those that tick, which are held to their own cost (§
-  Animations in place, What a tick may cost). One whose layout fails is its
-  last, as though it had cost too much. A frame over the limit is the
+  Animations in place, What a tick may cost). Its transitions are
+  finished, their ends shown (TRANSITIONS.md § 10). One whose layout fails
+  is its last, as though it had cost too much. A frame over the limit is the
   page's last too: nothing measures a cheaper one after it, so its
   animations stay still until the page is left. A page the cost rule
   stops is SAID, for a page whose animations stopped looks like a page
@@ -2133,8 +2134,10 @@ half the time — and then for a frame of the display, and a tick
 frame over MOTION_COST_MS stops the ticks as a layout over it stops the
 layouts. A frame of either half waiting for its paint is the only frame:
 no next one, of either half, is due until it is painted and its cost is
-whole, so no batch of events makes frames nobody sees. So a page whose layouts cost too much — danlegt's took 223 ms
-on the P5 — keeps its ticking animations moving. Each stopped half is
+whole, so no batch of events makes frames nobody sees. So a page whose
+layouts cost too much — danlegt's took 223 ms on the P5 — keeps its
+ticking CSS animations moving; its transitions are over at once, those
+that tick with them (TRANSITIONS.md § 10). Each stopped half is
 said by the status row's mode, naming its kind of frame — `SOME
 ANIMATIONS PAUSED: a layout's frame took 223 ms, over 200 | ` while the
 other half still has changes to show and runs, `ANIMATIONS PAUSED: …`
@@ -2298,8 +2301,9 @@ never a computed style. When transitions are built, a read N2 answers must
 leave a checkpoint of the judged elements' inline styles (or restyle them),
 so that the before-change style is the one at the read.
 
-What starts transitions in yonder today is almost nothing. `:hover`
-never matches (libgarb's `P_USER_ACTION`); scripts are off unless the
+(As this was written; transitions are TRANSITIONS.md's now, and `:hover`
+HOVER.md's.) What starts transitions in yonder is almost nothing. `:hover`
+never matches; scripts are off unless the
 person turns them on; a resize or a zoom remains. The census's
 transitions are on elements a hover restyles — a third of them at the
 least — and name the properties a hover changes (§ What the pages ask);
@@ -2312,7 +2316,7 @@ the perf slice.
 
 | Debt | Why it waits | Trigger |
 |---|---|---|
-| Transitions, and `:hover` with them | § Transitions: their trigger is hover, and hover is a restyle and a layout per move | the perf slice: they are the slice after it (Chris, 10/14: "as long as we don't forget") |
+| ~~Transitions, and `:hover` with them~~ **PAID 2026-12-21** (transitions, TRANSITIONS.md) **and 2026-12-26** (`:hover` and `:active`, HOVER.md) | — | — |
 | ~~The animation events and the Web Animations API~~ **PAID 2026-11-09** (WEB_ANIMATIONS.md slices A, B1 and B2: `animate()`, `getAnimations()` with `CSSAnimation`, and the four CSS animation events) | — | — |
 | `animation-composition`, `animation-timeline` (scroll-driven), `animation-range`, view transitions | newer levels. GitHub writes `animation-timeline: scroll(self)` 15 times, outside `@supports`, on animations of no duration that set custom properties: run on the clock they end as they start and show nothing, as in a browser without scroll timelines | a page that runs on scroll |
 | `display` in a keyframe | ignored: an animated display builds and unbuilds boxes, and browsers began animating it only lately | a page that animates it |

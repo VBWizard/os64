@@ -30,6 +30,9 @@
     setTimeout(function () { row('meta', 'timeout', 'worker did not answer'); send(); }, 20000);
     function run() {
         var A = document.getElementById('a').contentWindow, B = window;
+        // Before anything of A's is read: B's getter makes A's factory in A.
+        ev('realm', 'B\'s getter called on A makes A\'s factory', function () { return Object.getPrototypeOf(Object.getOwnPropertyDescriptor(B, 'trustedTypes').get.call(A)) === A.TrustedTypePolicyFactory.prototype; });
+        ev('realm', 'the interfaces made so are functions of A', function () { return Object.getPrototypeOf(A.TrustedTypePolicyFactory) === A.Function.prototype; });
         var pa = A.trustedTypes.createPolicy('a', {createScript: function (s) { return s; }, createHTML: function (s) { return s; }});
         var pb = B.trustedTypes.createPolicy('b', {createScript: function (s) { return s; }, createHTML: function (s) { return s; }, createScriptURL: function (s) { return s; }});
         A.where = 'A'; B.where = 'B';
@@ -64,6 +67,10 @@
             var e = new SecurityPolicyViolationEvent('securitypolicyviolation', {violatedDirective: 'v', effectiveDirective: 'e', originalPolicy: 'o', disposition: 'enforce', statusCode: 7, sample: 's', blockedURI: 'b'});
             return [e.type, e.violatedDirective, e.effectiveDirective, e.originalPolicy, e.disposition, e.statusCode, e.sample, e.blockedURI, e.documentURI, e.referrer, e.sourceFile, e.lineNumber, e.columnNumber, e.bubbles, e.isTrusted].join(',');
         });
+        [65535, 65537, -1, 200.9, 2147483648, 4294967297].forEach(function (n) {
+            ev('spve', 'statusCode, lineNumber and columnNumber ' + n, function () { var e = new SecurityPolicyViolationEvent('x', {statusCode: n, lineNumber: n, columnNumber: n}); return [e.statusCode, e.lineNumber, e.columnNumber].join(','); });
+        });
+        ev('spve', 'its sample getter called on a plain Event', function () { return Object.getOwnPropertyDescriptor(SecurityPolicyViolationEvent.prototype, 'sample').get.call(new Event('x')); });
         ev('spve', 'missing disposition', function () { return new SecurityPolicyViolationEvent('x', {violatedDirective: 'v', effectiveDirective: 'e', originalPolicy: 'o', statusCode: 0}).disposition; });
         ev('spve', 'missing statusCode', function () { return new SecurityPolicyViolationEvent('x', {violatedDirective: 'v', effectiveDirective: 'e', originalPolicy: 'o', disposition: 'report'}).statusCode; });
         ev('spve', 'disposition "nonsense"', function () { return new SecurityPolicyViolationEvent('x', {violatedDirective: 'v', effectiveDirective: 'e', originalPolicy: 'o', disposition: 'nonsense', statusCode: 0}).disposition; });

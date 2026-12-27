@@ -1835,6 +1835,9 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
         outcome->status = OS64_JS_HOST_FAILURE;
         return NULL;
     }
+    dom->focus_chain = (DStateChain)D_FOCUS_CHAIN;
+    dom->pointer.hover = (DStateChain)D_HOVER_CHAIN;
+    dom->pointer.active = (DStateChain)D_ACTIVE_CHAIN;
     dom->bytes = sizeof(*dom);
     dom->memory[OS64_DOM_MEM_OTHER] = (os64_dom_mem_t){sizeof(*dom), 1, 1};
     dom->anchor_class = os64_js_class_id(&anchor_slot);

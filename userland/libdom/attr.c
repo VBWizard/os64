@@ -556,11 +556,14 @@ static JSValue attr_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (set) {
         /* The value converted first (it may run page code), then the Attr
          * looked at: `value` is a DOMString, and nodeValue and textContent
-         * are nullable ones, null and undefined the empty string. */
+         * are nullable ones, null and undefined the empty string.
+         * textContent, Node's, takes a TrustedScript too. */
         if (JS_GetOpaque(self, dom->attr_class) == NULL) return JS_ThrowTypeError(ctx, "Expected an Attr");
         DString text = {0};
         bool empty = magic != A_VALUE && (JS_IsNull(arg) || JS_IsUndefined(arg));
-        if (!empty && !d_string(dom, ctx, arg, &text)) return JS_EXCEPTION;
+        if (!empty && !(magic == A_TEXT_CONTENT ? d_trusted_string(dom, ctx, arg, D_TRUSTED_SCRIPT, NULL, &text)
+                                                : d_string(dom, ctx, arg, &text)))
+            return JS_EXCEPTION;
         DAttr *rec = attr_receiver(ctx, self);
         JSValue result = rec == NULL ? JS_EXCEPTION : attr_value_set(dom, ctx, rec, &text);
         d_string_free(dom, &text);

@@ -467,9 +467,10 @@ static void input_release(const Input *in);
 // hover chain (the hit's memo too) forgets its level and the levels under
 // it, which name its frames; a gesture in it ends (gesture_end), the rest
 // of the gesture draining as a page replaced under it drains
-// (s_pointer_draining); its classic press and queued inputs are let go;
-// its controls' widgets go (forms_scrub), and the focused control, when it
-// is one of its document's, is let go with no event. A FREED frame that
+// (s_pointer_draining); its classic press and queued inputs are let go, and
+// its record of :hover and :active (pointer_states_scrub); its controls'
+// widgets go (forms_scrub), and the focused control, when it is one of its
+// document's, is let go with no event. A FREED frame that
 // holds the focus gives it to its parent's document with no event (HTML's
 // focus fixup fires none); one whose document only changes keeps it.
 // Nothing stale is left owed: the next document has a binding of its own
@@ -510,6 +511,7 @@ static void input_scrub(Page *c, bool freed)
         s_focus_page = c->parent == &g.page ? NULL : c->parent;
     c->frame_handlers_scanned = false;
     c->frame_pointer_stale = false;
+    pointer_states_scrub(c);
 }
 
 // The press types: a press of a button, its release and the click it makes.
