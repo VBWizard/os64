@@ -198,16 +198,18 @@ static Page *named_under(const NameAsk *ask, Page *p)
     return NULL;
 }
 
-// NULL for a name nobody has, and for every name while a page's frames are
-// not Pages (`frames` off).
+// NULL for a name nobody has, and for every name but the page's own while
+// its frames are not Pages (`frames` off).
 static Page *named_target(Page *asker, const char *name, size_t length)
 {
-    if (!s_frames_switch || length == 0)
+    if (length == 0)
         return NULL;
     NameAsk ask = {.asker = asker, .name = name, .length = length};
     frame_js_origin(asker, &ask.origin);
     if (name_names(&ask, asker))
         return asker;
+    if (!s_frames_switch)
+        return NULL;
     Page *found = named_under(&ask, asker);
     Page *root = page_root(asker);
     if (found == NULL && root != asker)

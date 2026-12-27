@@ -376,15 +376,27 @@ static void fn_pressed(int input) {
     }
 }
 
-/* With `frames` off an iframe is no window, and a name is nobody's. */
+/* With `frames` off an iframe is no window, and the page's own name is the
+ * one name there is. */
 static void fn_frames_off(void) {
-    frames_load_page("<p id=out></p>" FN_PAGE FN_N,FW_ORIGIN "/page",true);
-    fi_settle();
-    fw_from=nfake_requests;
-    bool told=frames_js("l.target='n';l.click()");
-    fi_settle();
-    fw_check(told && os64_streq(fw_went(),"page GET /to from /page"),"named (frames off): a link goes in place");
-    fw_drop();
+    static const struct { const char *act, *out, *name; } rows[]={
+        {"l.target='n';l.click()","","a link aimed at an iframe's name goes in place"},
+        {"window.name='me';l.target='me';l.click()","","a link aimed at the page's own"},
+        {"window.name='me';document.getElementById('out').textContent=open('/to','me')===window","true",
+         "open() with the page's own name is the page"},
+    };
+    char name[200];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        frames_load_page("<p id=out></p>" FN_PAGE FN_N,FW_ORIGIN "/page",true);
+        fi_settle();
+        fw_from=nfake_requests;
+        bool told=frames_js(rows[i].act);
+        snprintf(name,sizeof(name),"named (frames off): %s",rows[i].name);
+        const bool answered=os64_streq(probe_text_of("out"),rows[i].out);
+        fi_settle();
+        fw_check(told && answered && os64_streq(fw_went(),"page GET /to from /page"),name);
+        fw_drop();
+    }
 }
 
 /* NO MEMORY: each allocation refused in turn, from a frame put in the page
