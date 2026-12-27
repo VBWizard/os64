@@ -17,7 +17,7 @@ typedef enum {
 
 typedef struct {
     admit_door_t door;
-    bool noreferrer;       // rel=noreferrer: the new window is sent no Referer
+    bool noreferrer;       // rel=noreferrer: a new window, or a link followed here, sends no Referer
 } admit_t;
 
 // The door a follow or a submit takes. Each target is NULL where the

@@ -144,11 +144,13 @@ static void dom_blob_cases(void)
     check(asked && ask.kind == OS64_DOM_NAVIGATE_FOLLOW && ask.blob != NULL &&
           os64_dom_blob_length(ask.blob) == 7 && !memcmp(os64_dom_blob_bytes(ask.blob), "save me", 7),
           "blob: the followed link's ask holds the entry taken in the click");
-    check(asked && strncmp(ask.url, "blob:https://example.test/", 26) == 0,
+    check(asked && ask.link != NULL && ask.link->href.url != NULL &&
+          strncmp(ask.link->href.url, "blob:https://example.test/", 26) == 0 &&
+          ask.link->download != NULL && !strcmp(ask.link->download, "x.txt"),
           "blob: the followed link's ask names the address its entry was taken for");
     if (asked) {
         os64_dom_blob_release(ask.blob);
-        if (ask.node != NULL) os64_html_release(f.document, ask.node);
+        os64_page_link_ask_free(ask.link);
     }
     dom_script(&f, "location.href=URL.createObjectURL(new Blob(['p']));", "blob: a URL assigned");
     asked = os64_dom_take_navigation(f.binding, &ask);

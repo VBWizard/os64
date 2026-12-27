@@ -291,8 +291,10 @@ static void retirement_no_navigation(RetirementProvider *p, const char *label)
     os64_dom_navigation_t ask;
     bool taken = os64_dom_take_navigation(p->binding, &ask);
     check(!taken && ask.kind == OS64_DOM_NAVIGATE_NONE, label);
-    /* A failing implementation can return held nodes; release those so the
-     * assertion, rather than fixture teardown, diagnoses the regression. */
+    /* A failing implementation can return held nodes, or a link's record;
+     * give those back so the assertion, rather than fixture teardown,
+     * diagnoses the regression. */
+    os64_page_link_ask_free(ask.link);
     if (ask.node) os64_html_release(p->base.document, ask.node);
     if (ask.submitter) os64_html_release(p->base.document, ask.submitter);
 }

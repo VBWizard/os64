@@ -13702,7 +13702,7 @@ static void click_back(os64_ui_widget_t *w, void *user);
 static void click_forward(os64_ui_widget_t *w, void *user);
 static void click_reload(os64_ui_widget_t *w, void *user);
 static void reload_as(way_initiator_t by);
-static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by);
+static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by);
 static void follow_link(int32_t link);
 static void download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
                          const char *disposition, os64_dom_blob_t *blob);
@@ -14789,7 +14789,8 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // NULL, the origin of `referrer`, for a navigation the page on screen
     // or the browser asks for whose origin is its address's (a page on
     // screen its sandbox refuses an origin hands its opaque one down,
-    // page_navigation_from).
+    // page_navigation_from, and a noreferrer link hands down the origin
+    // its hidden address has, link_followed).
     char named[OS64_FETCH_URL_MAX];
     os64_strcopy(named, sizeof(named), request != NULL && kind != NAV_RELOAD && referrer != NULL ? referrer : "");
     way_origin_t from;
@@ -28578,44 +28579,33 @@ static void blob_page_refused(const char *url)
 }
 
 // A followed link to a blob: address: with a `download` attribute it is a
-// download of the entry the binding took inside the click (ask->blob, at
-// the address it was taken for, ask->url), or, with no entry taken (a
-// revoked address, or none named), the href resolved now as the binding
-// resolves it; without the attribute it is a page, refused. False for a
-// link to any other address.
-static bool blob_follow(const os64_dom_navigation_t *ask)
+// download of the entry the binding took inside the click (`blob`), which
+// is none for an address that named nothing then; without the attribute it
+// is a page, refused. False for a link to any other address.
+static bool blob_follow(const os64_page_link_ask_t *link, os64_dom_blob_t *blob)
 {
-    const os64_html_attr_t *href = ask->node != NULL ? os64_html_attr(ask->node, "href") : NULL;
-    char url[OS64_DOM_URL_MAX];
-    if (ask->blob != NULL)
-        os64_strcopy(url, sizeof(url), ask->url);
-    else if (href == NULL ||
-             !os64_dom_resolve(page_doc(&g.page), g.page.way.url, href->value, url, sizeof(url)))
+    const char *url = link->href.url;
+    if (url == NULL || !blob_scheme(url))
         return false;
-    if (!blob_scheme(url))
-        return false;
-    const os64_html_attr_t *download = os64_html_attr(ask->node, "download");
-    if (download == NULL) {
+    if (link->download == NULL) {
         blob_page_refused(url);
         return true;
     }
-    os64_dom_blob_t *blob = ask->blob != NULL ? os64_dom_blob_hold(ask->blob)
-                                              : yonder_scripts_blob_take(g.page.scripts, url, NULL);
+    if (blob == NULL) {
+        status_rest("That blob: address names nothing here: it was revoked, never made, or another origin's.");
+        return true;
+    }
     // The attribute's name, given to the naming rules as a server's would
     // be; a quote or a backslash in it would end or escape the parameter.
     char disposition[YONDER_DOWNLOAD_NAME_MAX + 32];
     size_t at = (size_t)os64_snprintf(disposition, sizeof(disposition), "attachment; filename=\"");
-    for (const char *c = download->value; *c != '\0' && at + 2 < sizeof(disposition); c++)
+    for (const char *c = link->download; *c != '\0' && at + 2 < sizeof(disposition); c++)
         disposition[at++] = *c == '"' || *c == '\\' ? '_' : *c;
     disposition[at++] = '"';
     disposition[at] = '\0';
     way_metadata_t asked;
     const char *from = page_download_asked(&asked);
-    if (blob != NULL)
-        download_ask(url, from, &asked, download->value[0] != '\0' ? disposition : NULL, blob);
-    else
-        status_rest("That blob: address names nothing here: it was revoked, never made, or another origin's.");
-    os64_dom_blob_release(blob);
+    download_ask(url, from, &asked, link->download[0] != '\0' ? disposition : NULL, blob);
     return true;
 }
 
@@ -28729,14 +28719,9 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
         return;
     }
     case OS64_DOM_NAVIGATE_FOLLOW:
-        if (shown) {
-            if (blob_follow(ask))
-                return;
-            int32_t link = os64_page_link_for(page_model(&g.page), ask->node);
-            if (link >= 0)
-                follow_link_asked(link, ask->user_activated ? WAY_ASK_NEVER : WAY_ASK_GO,
-                                  ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE);
-        }
+        if (shown && (ask->link == NULL || !blob_follow(ask->link, ask->blob)))
+            follow_link_ask(ask->link, ask->user_activated ? WAY_ASK_NEVER : WAY_ASK_GO,
+                            ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE);
         return;
     case OS64_DOM_NAVIGATE_SUBMIT:
         if (shown) {
@@ -29027,8 +29012,15 @@ static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_d
             os64_html_release(doc, fallback);
             return;
         }
-        ask = (os64_dom_navigation_t){.kind = OS64_DOM_NAVIGATE_FOLLOW,
-            .node = fallback, .user_activated = true};
+        // A frame's stand-in is followed by the row the model gives it.
+        int32_t link = os64_page_link_for(page_model(&g.page), fallback);
+        if (link >= 0)
+            follow_link(link);
+        // Following it may have replaced the page, its document freed with
+        // the node.
+        if (page_doc(&g.page) == doc)
+            os64_html_release(doc, fallback);
+        return;
     }
     os64_dom_navigation_t held = ask;
     if (!shown) {
@@ -29038,10 +29030,12 @@ static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_d
             os64_html_release(doc, ask.submitter);
         held.node = held.submitter = NULL;
         navigation_perform(host, &held, false);
+        os64_page_link_ask_free(ask.link);
         os64_dom_blob_release(ask.blob);
         return;
     }
     navigation_perform(host, &held, true);
+    os64_page_link_ask_free(ask.link);
     os64_dom_blob_release(ask.blob);
     // A shown page's model was read while the nodes were held; the page
     // may since have been replaced, and its document freed with them.
@@ -38428,16 +38422,13 @@ static int32_t link_at(int32_t x, int32_t y)
 }
 
 // The door a link's own `target` and `rel`, and the document's `<base
-// target>`, aim it at (admit.h): one attribute lookup and one compare for a
-// link aimed nowhere.
+// target>`, aim it at (admit.h).
 static admit_t link_door(const os64_page_t *model, const os64_html_node_t *node)
 {
     const os64_html_attr_t *target = node != NULL ? os64_html_attr(node, "target") : NULL;
-    const char *base = os64_page_base_target(model);
-    if (target == NULL && base == NULL)
-        return (admit_t){ADMIT_IN_PLACE, false};
-    const os64_html_attr_t *rel = os64_html_attr(node, "rel");
-    return admit_door(NULL, target != NULL ? target->value : NULL, base, rel != NULL ? rel->value : NULL);
+    const os64_html_attr_t *rel = node != NULL ? os64_html_attr(node, "rel") : NULL;
+    return admit_door(NULL, target != NULL ? target->value : NULL, os64_page_base_target(model),
+                      rel != NULL ? rel->value : NULL);
 }
 
 // The address a link or a form aimed at _blank opens a window at:
@@ -38459,36 +38450,33 @@ static bool blank_address(const char *url, const char *fragment, bool has_fragme
            (size_t)os64_snprintf(out + n, cap - n, "#%s", fragment) < cap - n;
 }
 
-// A link followed: libpage says what it is — a place in this page is a
-// move, a `javascript:` address is the page's own script, anywhere else is
-// judged by libway with `ask`. A person pressing it is never asked about
-// (WAY_ASK_NEVER); a script's click() is judged as the page's own choice
-// (WAY_ASK_GO), and `by` says which of the two it was. A link aimed at
-// _blank opens a new window instead, wherever it points, a place in this
-// page included (WINDOW_OPEN.md § 4); a `javascript:` one runs here
-// (DIVERGENCES.md), and every one is followed here under `popups = off`.
-static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by)
+// A LINK FOLLOWED, a row of the model a person pressed or one as its click
+// left it, which may be gone since: libpage's `verdict` says what it is
+// — a place in this page is a move, a `javascript:` address is the page's
+// own script, anywhere else is judged by libway with `ask`. A person
+// pressing it is never asked about (WAY_ASK_NEVER); a script's click() is
+// judged as the page's own choice (WAY_ASK_GO), and `by` says which of the
+// two it was. A link aimed at _blank (`door`) opens a new window instead,
+// wherever it points, a place in this page included (WINDOW_OPEN.md § 4); a
+// `javascript:` one runs here (DIVERGENCES.md), and every one is followed
+// here under `popups = off`. What `request` owns goes with it.
+static void link_followed(os64_page_verdict_t verdict, os64_page_request_t request, admit_t door, way_ask_t ask,
+                          way_initiator_t by)
 {
-    os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, link, 0, 0};
-    os64_page_request_t request;
-    os64_page_verdict_t verdict = os64_page_activate(page_model(&g.page), what, &request);
     bool script = verdict == OS64_PAGE_NAVIGATE && os64_streq(request.scheme, "javascript");
     bool place = verdict == OS64_PAGE_FRAGMENT ||
                  (verdict == OS64_PAGE_NOTHING && request.reason == OS64_PAGE_REASON_NO_ANCHOR &&
                   request.has_fragment && request.fragment != NULL);
-    if ((verdict == OS64_PAGE_NAVIGATE && !script) || place) {
-        const os64_page_link_t *l = os64_page_link(page_model(&g.page), link);
-        admit_t door = link_door(page_model(&g.page), l != NULL ? l->node : NULL);
-        if (door.door == ADMIT_BLANK_UNLINKED || door.door == ADMIT_BLANK_LINKED) {
-            char address[OS64_FETCH_URL_MAX];
-            if (s_popups == LINKS_POPUPS_OFF) {
-                s_blank_in_place++;
-            } else if (blank_address(verdict == OS64_PAGE_NAVIGATE ? request.url : NULL, request.fragment,
-                                     request.has_fragment, address, sizeof(address))) {
-                os64_page_request_free(&request);
-                windows_blank(&g.page, address, door, ask == WAY_ASK_NEVER);
-                return;
-            }
+    if (((verdict == OS64_PAGE_NAVIGATE && !script) || place) &&
+        (door.door == ADMIT_BLANK_UNLINKED || door.door == ADMIT_BLANK_LINKED)) {
+        char address[OS64_FETCH_URL_MAX];
+        if (s_popups == LINKS_POPUPS_OFF) {
+            s_blank_in_place++;
+        } else if (blank_address(verdict == OS64_PAGE_NAVIGATE ? request.url : NULL, request.fragment,
+                                 request.has_fragment, address, sizeof(address))) {
+            os64_page_request_free(&request);
+            windows_blank(&g.page, address, door, ask == WAY_ASK_NEVER);
+            return;
         }
     }
     // A place in this page is a fragment navigation (MODERN_WEB.md § Slice
@@ -38526,6 +38514,17 @@ static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by)
         way_origin_t storage;
         const way_origin_t *initiator;
         const char *from = page_navigation_from(&storage, &initiator);
+        // rel=noreferrer hides the page's address and not its origin, which
+        // the request's site is still judged from (Chrome 159). A local
+        // page sends no Referer, and its address is what lets it name
+        // another file (request_navigate).
+        if (door.noreferrer && !(os64_strlen(from) >= 7 && os64_memcmp(from, "file://", 7) == 0)) {
+            if (initiator == NULL) {
+                way_origin_of(from, 0, &storage);
+                initiator = &storage;
+            }
+            from = "";
+        }
         request_navigate(&request, NAV_GO, ask, from, initiator, by, g.page.diag);
     } else {
         if (reason_refuses(request.reason))
@@ -38536,9 +38535,26 @@ static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by)
     }
 }
 
+// A row of the model, pressed by a person.
 static void follow_link(int32_t link)
 {
-    follow_link_asked(link, WAY_ASK_NEVER, WAY_BY_PERSON);
+    os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, link, 0, 0};
+    os64_page_request_t request;
+    os64_page_verdict_t verdict = os64_page_activate(page_model(&g.page), what, &request);
+    const os64_page_link_t *l = os64_page_link(page_model(&g.page), link);
+    link_followed(verdict, request, link_door(page_model(&g.page), l != NULL ? l->node : NULL), WAY_ASK_NEVER,
+                  WAY_BY_PERSON);
+}
+
+// A link whose click libdom made, a person's or a script's, as that click
+// read it; NULL, a click that had no memory to read it, follows nothing and
+// says so.
+static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by)
+{
+    os64_page_request_t request;
+    os64_page_verdict_t verdict = os64_page_activate_link_ask(page_model(&g.page), link, &request);
+    admit_t door = link != NULL ? admit_door(NULL, link->target, NULL, link->rel) : (admit_t){ADMIT_IN_PLACE, false};
+    link_followed(verdict, request, door, ask, by);
 }
 
 // An `input type=image` is a picture that sends its form: libflow gave it

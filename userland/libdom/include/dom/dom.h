@@ -513,27 +513,33 @@ typedef enum {
     OS64_DOM_NAVIGATE_REPLACE,   /* location.replace() */
     OS64_DOM_NAVIGATE_RELOAD,
     OS64_DOM_NAVIGATE_HISTORY,   /* history.back/forward/go: delta */
-    OS64_DOM_NAVIGATE_FOLLOW,    /* an uncanceled link activation: node */
+    OS64_DOM_NAVIGATE_FOLLOW,    /* an uncanceled link activation: link */
     OS64_DOM_NAVIGATE_SUBMIT     /* form.submit(), or a submit button's click()
                                   * and submit event not cancelled: node is the
                                   * form, submitter the button or NULL */
 } os64_dom_navigation_kind_t;
 
 /* The last script navigation request or native activation. Nodes arrive HELD: the taker
- * releases them with os64_html_release when it is done with them. `blob`
- * is the entry a blob: address named when the ask was made — the URL
+ * releases them with os64_html_release when it is done with them. `link` is
+ * a FOLLOW's whole answer: what the link said (its address, target, rel and
+ * download) once its click's listeners had run, as HTML reads it there and
+ * as Chrome 159 follows it whatever the page then does to the link, or with
+ * it. No node is carried, so a link taken out and collected is still
+ * followed. The taker owns it, os64_page_link_ask_free; NULL in a FOLLOW
+ * when there was no memory to read it, and then nothing is to be followed.
+ * `blob` is the entry a blob: address named when the ask was made — the URL
  * assigned, or the followed link's href — taken there, inside the call,
  * as the standard parses it (BLOB_URLS.md § 1.3), so a download clicked
  * and revoked on the next line still has its bytes; it arrives held too,
  * released with os64_dom_blob_release, and is NULL for any other ask.
- * `url` is the address assigned, or for a followed link the blob: address
- * its entry was taken for (empty when no entry was). */
+ * `url` is the address assigned; empty for a FOLLOW. */
 typedef struct {
     os64_dom_navigation_kind_t kind;
     const os64_html_node_t *node, *submitter;
     int32_t delta;
     bool user_activated; /* the default of a trusted native click, not a script request */
     char url[OS64_DOM_URL_MAX];
+    os64_page_link_ask_t *link;
     struct os64_dom_blob *blob;
 } os64_dom_navigation_t;
 
