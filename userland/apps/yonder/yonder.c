@@ -21963,11 +21963,13 @@ static void forms_flush(void)
 static void form_refusal_say(Page *p, const os64_page_request_t *request)
 {
     // A button with no form, or one whose type submits nothing, does
-    // nothing by HTML's own rule: on a page whose scripts run, what it
-    // does is theirs, and saying it refused would be wrong. Without
-    // scripts the sentence is why nothing happened.
-    bool scripts_own_it = scripts_live() && (request->reason == OS64_PAGE_REASON_NO_FORM ||
-                                             request->reason == OS64_PAGE_REASON_NO_SUBMISSION);
+    // nothing by HTML's own rule: in a document whose own scripts run
+    // (page_scripting), what it does is theirs, and saying it refused
+    // would be wrong. Without them, a sandboxed frame's under a page that
+    // runs its own among those, the sentence is why nothing happened.
+    bool scripts_own_it = scripts_live() && page_scripting(p) &&
+                          (request->reason == OS64_PAGE_REASON_NO_FORM ||
+                           request->reason == OS64_PAGE_REASON_NO_SUBMISSION);
     const os64_page_control_t *invalid = request->reason == OS64_PAGE_REASON_INVALID
         ? os64_page_control(page_model(p), request->control) : NULL;
     char sentence[256];
@@ -22005,7 +22007,7 @@ static void form_refusal_say(Page *p, const os64_page_request_t *request)
 // nothing. A refusal is said in the document it is of (form_refusal_say),
 // the focus on an invalid control's widget in a frame as at the root,
 // unless `quiet`: a frame's binding ran the click's activation and
-// reported its own validation (frame_click_record). `validated`: the page's
+// reported what it refused (frame_click_record). `validated`: the page's
 // scripts validated it before its submit event, and the model does not
 // again.
 static void frame_form_record(Page *c, os64_page_activation_t how);
@@ -33379,9 +33381,11 @@ static bool input_holds(const InputHold *h)
 // the click's listeners and judges the button as the tree has it then. So
 // `button` is the node the click was at, found again by node after each
 // dispatch: a listener that disabled it, made it no submit or reset button,
-// or took it out of the tree leaves nothing to do, as a button with no form
-// has nothing to do, and one that put another submit button before it
-// changes nothing (the submitter is this one).
+// or took it out of the tree leaves nothing to do, and one that put another
+// submit button before it changes nothing (the submitter is this one). A
+// button in no form fires nothing: a reset button is done, and a submit
+// button goes to the form's door, where a document whose scripts cannot
+// answer the click has that said (form_refusal_say).
 // Then its form's reset, or its submission validated before its submit
 // event, none in a sandbox without allow-forms (form_sandbox_refuses).
 // Nothing is done once `hold` says the document no longer stands for the
@@ -33390,8 +33394,13 @@ static void button_activate(Page *p, const os64_html_node_t *button, const Input
 {
     int32_t control = os64_page_control_for(page_model(p), button);
     const os64_page_control_t *c = os64_page_control(page_model(p), control);
-    if (c == NULL || c->disabled || (!c->resets && !c->submits) || control_form_in(p, control) == NULL)
+    if (c == NULL || c->disabled || (!c->resets && !c->submits))
         return;
+    if (control_form_in(p, control) == NULL) {
+        if (c->submits)
+            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, false, false);
+        return;
+    }
     bool resets = c->resets, validated = false;
     if (!resets) {
         if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
