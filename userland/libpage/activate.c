@@ -561,8 +561,7 @@ static os64_page_form_ask_t *form_ask(const os64_page_t *page, os64_page_what_t 
         read.target = p_attr(sent.submitter, "formtarget");
     if (read.target == NULL && form != NULL)
         read.target = p_attr(form->node, "target");
-    if (read.target == NULL)
-        read.target = os64_page_base_target(page);
+    read.target = os64_page_target(read.target, os64_page_base_target(page));
     if (form != NULL)
         read.rel = p_attr(form->node, "rel");
     // The two texts are the tree's: copied behind the record.
