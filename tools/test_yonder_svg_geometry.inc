@@ -334,6 +334,13 @@ static unsigned geometry_no_box_cases(void)
             fprintf(stderr, "%s: %s\n", key, got), ++wrong;
         geometry_close(&r);
     }
+    // The offset is scaled with the dashes: half a dash of ten, then a gap.
+    GeometryRead offset;
+    geometry_open(&offset, "<!doctype html><body><svg width=200 height=50><path id=t d='M0 20h100' stroke-width=10 "
+                           "stroke-dasharray='1 1' stroke-dashoffset='0.5' pathLength=10 /></svg>");
+    assert(geometry_hit(&offset, "t", 4.5, 20) && !geometry_hit(&offset, "t", 5.5, 20) &&
+           !geometry_hit(&offset, "t", 14.5, 20) && geometry_hit(&offset, "t", 15.5, 20));
+    geometry_close(&offset);
     static const char *const effects[] = {"non-scaling-stroke", "non-scaling-size", "non-rotation", "fixed-position",
                                           "none"};
     for (size_t i = 0; i < sizeof(effects) / sizeof(effects[0]); ++i, ++rows) {
