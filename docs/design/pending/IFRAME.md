@@ -3120,9 +3120,14 @@ eye, served: `tools/pages/frames-data-blob.html`.
 *A frame's pictures take the page's path (as built 2026-12-27). The rules
 are HTML's "update the image data", the `Image()` constructor and
 `decode()` (§ 4.8.3 and 4.8.4.3); the answers are Chrome 159's and Firefox
-161's, which agree in every kind of frame: same origin, another origin,
-sandboxed with and without an origin, `srcdoc`, an about:blank its parent
-writes, and a frame in a frame (`framepics/` in the frames-f3 kit).*
+161's in every kind of frame: same origin, another origin, sandboxed with
+and without an origin, `srcdoc`, an about:blank its parent writes, and a
+frame in a frame (`framepics/` in the frames-f3 kit). They differ from each
+other in little: the order of a `load` and a decode's settling, a decode
+out when its img is moved (Chrome refuses it, and so does yonder), a blob
+URL revoked in the task that set it (an error in Chrome and yonder), and
+the `currentSrc` of an address that will not parse (empty in Firefox and
+yonder).*
 
 THE RULE: an img belongs to the document it is in now. Its source is
 chosen for that document's view, asked for as that document's request, and
