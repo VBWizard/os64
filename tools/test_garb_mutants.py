@@ -467,7 +467,7 @@ mutants = [
      '    return (e->state_moved & (d->state_left |', UPDATES),
     ('state-unread-forgets-slotted', CASCADE,
      '| d->state_slotted | d->state_counted |\n',
-     '| d->state_counted |\n', 'tools/test_garb_host.sh --shadow'),
+     '| d->state_counted |\n', UPDATES),
     ('state-unread-forgets-counted', CASCADE,
      '| d->state_slotted | d->state_counted |\n',
      '| d->state_slotted |\n', UPDATES),

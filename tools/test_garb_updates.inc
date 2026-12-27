@@ -734,6 +734,7 @@ static void update_advance(void)
         {"body:has(:hover) q{margin:0}",OS64_HTML_STATE_HOVER,false,"inside :has()"},
         {"p:nth-child(1 of :hover){margin:0}",OS64_HTML_STATE_HOVER,false,"counted by of S"},
         {"::slotted(p):hover{margin:0} ::slotted(p:hover){margin:0}",OS64_HTML_STATE_HOVER,false,"in ::slotted()"},
+        {"slot:hover::slotted(p){margin:0}",OS64_HTML_STATE_HOVER,false,"at the slot of a ::slotted()"},
         {"@media print{p:hover{margin:0}}",OS64_HTML_STATE_HOVER,true,"a rule whose media does not match"},
     };
     for(size_t i=0;i<sizeof(kStates)/sizeof(kStates[0]);i++) {
