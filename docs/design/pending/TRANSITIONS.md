@@ -1034,20 +1034,21 @@ events, which are the born-finished ones.
 A page that shows every end at once looks broken to a person who expects a
 fade, so it says why, where a pause is said: a mode of the status row
 before every message (PILE3.md § Animations), and the record's
-`animations:` line. The page keeps one bit, `Motion.ended_early`: a layout
-made while a half was stopped ended a transition for it, one under way or
-one it started (`flow_transitions_ended`). `motion_says` is the rule:
+`animations:` line. The page keeps which halves a layout has ended a
+transition for while they were stopped, one under way or one it started
+(`Motion.ended_by`, `flow_transitions_ended`); a half a layout finds
+within the rule again is out of it. `motion_says` is the rule:
 
 | The page | The status row | The record's `animations:` |
 |---|---|---|
 | Within the rule | nothing | nothing new |
 | Stopped, no transition ended by it | nothing | nothing new |
-| Stopped, the layout that ends its transitions still to come (`motion_finish_due`) | what it said before | the same |
+| Stopped, the layout that ends its transitions still to come (`motion_finish_owed`), a covered window's among them | what it said before | the same |
 | Stopped, one ended by the stop, or born finished since (by a script's read too) | `TOO SLOW TO ANIMATE: a layout's frame took 412 ms, over 200` | `too slow: …` |
 | The same, the ticks alone stopped, or the layouts alone while a CSS animation still ticks | `TOO SLOW FOR SOME ANIMATIONS: a tick's frame took …` | `some too slow: …` |
 | The same, stopped by a frame that FAILED (no memory) and not by what one cost | nothing: there is no time to name | `stopped: a frame failed` (`some stopped: …`), beside the failure's own entry, which says what failed and not that nothing will fade |
-| Also holding a CSS or script animation still | `ANIMATIONS PAUSED: …` alone: a picture stands part of the way in front of the person | `paused: …` |
-| That animation gone, the half still stopped | `TOO SLOW TO ANIMATE: …` again | `too slow: …` |
+| Also holding something still, a CSS or script animation, or a transition whose ending layout was refused | `ANIMATIONS PAUSED: …` alone: a picture stands part of the way in front of the person | `paused: …` |
+| That gone, the half still stopped | `TOO SLOW TO ANIMATE: …` again | `too slow: …` |
 | A frame of the page, any of these | nothing: the row is the page's | its own line, `animations in frame <address>: …` |
 
 What the line names is what stopped the page:
@@ -1057,22 +1058,22 @@ What the line names is what stopped the page:
 | Its cost before its first animation frame, which is its last layout as a page: its load, a resize, a zoom, a picture or a font that came. A hover's or a script's change does not renew it (`say_laid_out`), so a page slow to load says this from its first hover on | `the layout took 300 ms, over 200` |
 | A frame's cost before its first animation frame: its last layout, whatever that was for | the same, on the record |
 | An animation frame whose layout was measured | `a layout's frame took 412 ms, over 200` |
-| An animation frame that ticked, with the layouts not stopped | `a tick's frame took 412 ms, over 200` |
+| An animation frame that ticked, with the layouts ending none, or stopped by one that failed | `a tick's frame took 412 ms, over 200` |
 
 | It ends by | What the page says after |
 |---|---|
-| A quick layout, before a first animation frame, of those that stand for its cost (the table above): of a frame any, of the page on screen one of its own | nothing. The next layout, made with nothing stopped, clears the bit |
+| A quick layout, before a first animation frame, of those that stand for its cost (the table above): of a frame any, of the page on screen one of its own | nothing. The next layout, made with nothing stopped, forgets what was ended |
 | A quick layout after an animation frame that cost too much | the same as before it: the page is stopped until it is left |
 | A reload, a navigation, Back, a frame's next document | nothing (`Motion` starts over) |
 | Animations turned off | nothing; `off` on the record |
-| Animations turned on again, the half still stopped | said again: the bit is kept |
-| A zoom | as after any layout of the page itself. What it ends it ends on any page (§ 6), so it sets no bit |
+| Animations turned on again, the half still stopped | said again: what was ended is kept |
+| A zoom | as after any layout of the page itself. What it ends it ends on any page (§ 6), so that is not the stop's and is not kept |
 
 - **An ended transition nobody could see**, of an element scrolled away or
   hidden, is said too: telling those apart is a walk of the page at each
   layout, and the next hover in view ends the same way.
-- **It costs nothing between layouts**: the bit is set where a layout's
-  tree is taken, and read where a pause's costs are already compared.
+- **It costs nothing between layouts**: the halves are kept where a
+  layout's tree is taken, and read where a pause's costs are already compared.
 
 **yonder's reading** (Ctrl+Shift+D) gains a `transitions:` line beside
 the motion lines: transitions started, finished, cancelled and born

@@ -239,11 +239,35 @@ static void stopped_said_case(int way, bool framed, int by) {
     st_look(&t);
     st_says_slow(&t,by,by==ST_BY_TICK,"and says it again once they are on");
     st_close();
-    st_open(&t,way,framed,ST_BODY("still"));
-    if (t.p!=NULL && t.p->tree!=NULL) st_stop(&t,by);
+}
+
+/* A page that says it is too slow, left for another as a navigation leaves
+ * it: the new one says nothing, stopped by none of the old one's cost, and
+ * nothing of the old one's endings once its own cost stops it. */
+static void stopped_left_case(void) {
+    static const char kBody[]=ST_STYLE ST_BODY("still");
+    StPage t={.way=HV_MODERN,.p=&g.page,.at=20000,.where="left for another page"};
+    loop_page(kBody);
+    now_ms=20000;
+    check(loop_settle() && g.page.tree!=NULL,"stopped (left for another page): the first page arrives");
+    st_stop(&t,ST_BY_FRAME);
+    st_class(&t,"x","on");
+    st_pass(&t); st_look(&t);
+    st_says_slow(&t,ST_BY_FRAME,false,"the first page is too slow");
+    start_trip("http://fixture.test/second",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)kBody,strlen(kBody),YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    check(loop_settle() && g.page.tree!=NULL,"stopped (left for another page): the second page arrives");
+    g.laid_ms=0;
     st_look(&t);
-    st_check(&t,st_said(&t)[0]=='\0',"loaded again, it says nothing");
-    st_close();
+    st_says(&t,"",NULL,"the second says nothing");
+    st_check(&t,motion_stopped(&g.page)==0,"and is not stopped");
+    st_stop(&t,ST_BY_FRAME);
+    st_look(&t);
+    st_says(&t,"",NULL,"nor once its own cost stops it, with none of its transitions ended");
+    loop_drop();
 }
 
 /* The half stopped by a frame that failed, not by what one cost: it took
@@ -260,6 +284,34 @@ static void stopped_failed_case(int way, bool framed, int by) {
     st_check(&t,st_back(&t)==ST_RED,"stopped by a frame that failed, the end is shown");
     st_says(&t,"",by==ST_BY_TICK ? "some stopped: a frame failed" : "stopped: a frame failed",
             "and the record alone says a frame failed");
+    st_close();
+}
+
+/* Both halves stopped, the layouts by a frame that failed and the ticks by
+ * what one cost: the ticks' is a time to name, so it is what is said. And
+ * the ticks alone still stopped once the layouts are let go, a page that
+ * ended nothing for them says nothing. */
+static void stopped_both_case(bool framed) {
+    StPage t;
+    st_open(&t,HV_MODERN,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_stop(&t,ST_BY_FRAME);
+    st_stop(&t,ST_BY_TICK);
+    t.p->motion.layout.us=UINT64_MAX;
+    st_class(&t,"x","on");
+    st_pass(&t); st_look(&t);
+    st_says_slow(&t,ST_BY_TICK,false,"of a failed frame and a costly one, the costly one is named");
+    st_close();
+    st_open(&t,HV_MODERN,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_stop(&t,ST_BY_FRAME);
+    st_class(&t,"w","on");
+    st_pass(&t); st_look(&t);
+    st_says_slow(&t,ST_BY_FRAME,false,"a width the layouts ended is said");
+    t.p->motion.layout=(MotionFrame){0};
+    st_stop(&t,ST_BY_TICK);
+    st_look(&t);
+    st_check(&t,st_said(&t)[0]=='\0',"the ticks stopped in their place ended none, and nothing is said");
     st_close();
 }
 
@@ -450,6 +502,8 @@ static void stopped_refused_case(int way) {
     st_stop(&t,ST_BY_FRAME);
     g.covered=true;
     st_check(&t,!motion_finish_due(t.p),"covered, it waits");
+    st_look(&t);
+    st_check(&t,st_said(&t)[0]=='\0',"and is not called paused meanwhile");
     g.covered=false;
     st_check(&t,motion_finish_due(t.p) && frame_work_due()==0,"seen, it is due at once");
     geometry_refuse_layout=true;
@@ -459,8 +513,12 @@ static void stopped_refused_case(int way) {
     uint64_t trees=t.p->tree_given;
     st_pass(&t);
     st_check(&t,st_wide(&t,"w")==w && t.p->tree_given==trees,"and nothing is laid out for it");
+    st_says(&t,"ANIMATIONS PAUSED: a layout's frame took 250 ms, over 200 | ",
+            "paused: a layout's frame took 250 ms, over 200","a transition held part of the way is a pause");
     st_class(&t,"x","on");
     st_check(&t,st_wide(&t,"w")==90 && st_back(&t)==ST_RED,"the page's next layout finishes it");
+    st_look(&t);
+    st_says_slow(&t,ST_BY_FRAME,false,"and the page is too slow");
     st_close();
 }
 
@@ -489,6 +547,8 @@ static void stopped_cases(void) {
         stopped_read_case(framed!=0,false);
         stopped_chain_case(framed!=0);
         stopped_zoom_case(framed!=0);
+        stopped_both_case(framed!=0);
     }
+    stopped_left_case();
     s_animations=was_animations;
 }

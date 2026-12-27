@@ -203,8 +203,8 @@ mutants = [
      '', CASES),
     # A frame's pause is said on the root's record.
     ('frames-pause-not-said', YONDER,
-     '    frames_pause_said();\n    if (motion_finish_due',
-     '    (void)frames_pause_said;\n    if (motion_finish_due', CASES),
+     '    frames_pause_said();\n    if (motion_finish_owed',
+     '    (void)frames_pause_said;\n    if (motion_finish_owed', CASES),
     # A frame's layout for its animations is the walk's, and their frame.
     ('motion-layout-not-owed', YONDER,
      'c->frame_owed || c->motion_owed || c->frame_laid_at',

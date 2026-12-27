@@ -1144,14 +1144,15 @@ typedef struct {
 // last layout's frame and its last tick's, judged apart (motion_says).
 // `finished_for` is the tree (Page.tree_given) whose transitions of a
 // stopped half had their layout asked for (motion_finish_due): one that
-// failed is not asked for again. `ended_early`: a layout made while a half
-// was stopped ended a transition for it, one under way or one it started,
-// and none has been made since with neither half stopped
-// (page_lay_out_over): what the page then says of itself is motion_says'.
+// failed is not asked for again. `ended_by` is the halves (STOPPED_LAYOUTS,
+// STOPPED_TICKS) a layout ended a transition for, one under way or one it
+// started, while they were stopped, and that every layout since has found
+// stopped too (page_lay_out_over): what the page then says of itself is
+// motion_says'.
 typedef struct {
     MotionFrame layout, tick;
     uint64_t finished_for;
-    bool ended_early;
+    uint32_t ended_by;
 } Motion;
 // The halves of it the cost rule has stopped (motion_stopped).
 enum { STOPPED_LAYOUTS = 1, STOPPED_TICKS = 2 };
@@ -3931,10 +3932,9 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     // rule; with animations off no layout does.
     if (s_animations && !p->measuring) {
         Motion *motion = reclaim != NULL ? &reclaim->motion : &p->motion;
-        if (stopped == 0)
-            motion->ended_early = false;
-        else if (!zoomed && flow_transitions_ended(fresh))
-            motion->ended_early = true;
+        motion->ended_by &= stopped;
+        if (stopped != 0 && !zoomed && flow_transitions_ended(fresh))
+            motion->ended_by |= stopped;
     }
     // A box keeps where it was scrolled to, as near as the new layout lets
     // it: the range may have shrunk, and the element may make no scroll
@@ -19956,7 +19956,7 @@ static bool motion_refused(Page *p)
 
 // What the cost rule does to page `p`'s animations now (motion_says):
 // nothing a person need be told; some are held still (PAUSED); none is, but
-// it ended transitions at once (Motion.ended_early), because their frames
+// it ended transitions at once (Motion.ended_by), because their frames
 // cost too much (SLOW) or because one could not be made (FAILED).
 typedef enum { MOTION_SAYS_NOTHING, MOTION_SAYS_PAUSED, MOTION_SAYS_SLOW, MOTION_SAYS_FAILED } MotionSays;
 
@@ -19995,7 +19995,9 @@ static MotionSays motion_says(Page *p, char *out, size_t cap, bool *some)
     bool tick_may = tick_over && tick_us != UINT64_MAX;
     // A refused layout ends no transition (motion_stopped).
     bool lay_ends = !m->layout.painting && lay_us > limit;
-    bool ended = m->ended_early && (lay_ends || tick_over);
+    bool lay_ended = lay_ends && (m->ended_by & STOPPED_LAYOUTS) != 0;
+    bool tick_ended = tick_over && (m->ended_by & STOPPED_TICKS) != 0;
+    bool ended = lay_ended || tick_ended;
     if (!lay_may && !tick_may && !ended)
         return MOTION_SAYS_NOTHING;
     bool lay_owed = flow_motion_pending_in(p->tree, false);
@@ -20013,10 +20015,11 @@ static MotionSays motion_says(Page *p, char *out, size_t cap, bool *some)
     } else if (ended) {
         // Stopped layouts end every transition, whatever moves it between,
         // and leave the ticks a CSS animation of theirs; stopped ticks end
-        // those that tick.
+        // those that tick. Of two halves that ended some, the one named is
+        // the layouts', or the ticks' when only theirs has a cost to name.
         says = MOTION_SAYS_SLOW;
         *some = !lay_ends || (tick_owed && !tick_over);
-        lay_stopped = lay_ends;
+        lay_stopped = lay_ended && !(lay_us == UINT64_MAX && tick_ended && tick_may);
     } else {
         return MOTION_SAYS_NOTHING;
     }
@@ -20049,20 +20052,25 @@ static bool frame_unpainted(void)
 // page `p` shows a transition short of its end that nothing will move on,
 // because the cost rule has stopped the half that would (motion_stopped).
 // One layout finishes them all (flow_env_t.transitions_finish,
-// ticks_stopped; page_lay_out_over sets them), in the display's next frame
-// and unpaced, since it is no frame of an animation's; the CSS animations
-// it brings to its time stay paused there. It waits for what a layout for
-// an animation waits for (motion_next_of), and is asked for once a tree
+// ticks_stopped; page_lay_out_over sets them), asked for once a tree
 // (Motion.finished_for). A page within the rule costs compares.
-static bool motion_finish_due(Page *p)
+static bool motion_finish_owed(Page *p)
 {
-    if (!s_animations || g.covered || p->tree == NULL)
+    if (!s_animations || p->tree == NULL)
         return false;
     uint32_t stopped = motion_stopped(p);
-    if (stopped == 0 || p->motion.finished_for == p->tree_given || page_rebuild_owed(p) || motion_unpainted(p) ||
-        p->motion_owed || motion_refused(p))
+    if (stopped == 0 || p->motion.finished_for == p->tree_given || motion_refused(p))
         return false;
     return flow_transitions_shown(p->tree, (stopped & STOPPED_LAYOUTS) == 0);
+}
+
+// Whether that layout is to be made now: in the display's next frame and
+// unpaced, since it is no frame of an animation's; the CSS animations it
+// brings to its time stay paused there. It waits for what a layout for an
+// animation waits for (motion_next_of).
+static bool motion_finish_due(Page *p)
+{
+    return !g.covered && !page_rebuild_owed(p) && !motion_unpainted(p) && !p->motion_owed && motion_finish_owed(p);
 }
 
 // When page `p` is next laid out for an animation: when libflow says what
@@ -21070,14 +21078,14 @@ static void frames_pause_said(void);
 // which may be the page's last — whatever changed it, a frame, a layout, a
 // script's rebuild, the settings, the page — and what stays so stays said,
 // whatever message the row shows. While the transitions of a stopped half
-// are about to be finished (motion_finish_due) it says what it said: what
-// stays paused is known once they are. A half stopped by a frame that
-// failed is on the record alone, and so is what the page's frames say
-// (frames_pause_said).
+// are still to be finished (motion_finish_owed), in a covered window too,
+// it says what it said: what stays paused is known once they are. A half
+// stopped by a frame that failed is on the record alone, and so is what
+// the page's frames say (frames_pause_said).
 static bool motion_pause_said(void)
 {
     frames_pause_said();
-    if (motion_finish_due(&g.page))
+    if (motion_finish_owed(&g.page))
         return false;
     char why[64], now[sizeof(g.motion_pause)] = "";
     MotionSays says;
@@ -21097,7 +21105,7 @@ static bool motion_pause_said(void)
 
 // What the cost rule does to frame `c`, said as a line of its own on its
 // page's record (motion_recorded), and nothing new while its stopped
-// transitions are about to be finished, as the page's (motion_pause_said).
+// transitions are still to be finished, as the page's (motion_pause_said).
 // The status row stays the page's.
 static void frame_pause_said(Page *c)
 {
@@ -21105,7 +21113,7 @@ static void frame_pause_said(Page *c)
     MotionSays says;
     bool some;
     char why[64];
-    if (diag != NULL && !motion_finish_due(c) && !c->motion_owed_finish)
+    if (diag != NULL && !motion_finish_owed(c) && !c->motion_owed_finish)
         (void)motion_recorded(c, diag, &says, &some, why, sizeof(why));
 }
 

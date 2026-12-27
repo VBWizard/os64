@@ -2140,8 +2140,10 @@ no next one, of either half, is due until it is painted and its cost is
 whole, so no batch of events makes frames nobody sees. So a page whose
 layouts cost too much — danlegt's took 223 ms on the P5 — keeps its
 ticking CSS animations moving; its transitions are over at once, those
-that tick with them (TRANSITIONS.md § 10). Each stopped half is
-said by the status row's mode, naming its kind of frame — `SOME
+that tick with them (TRANSITIONS.md § 10, which also has what a page says
+when it holds nothing still and only ended transitions). A stopped half
+that holds something still is said by the status row's mode, naming its
+kind of frame — `SOME
 ANIMATIONS PAUSED: a layout's frame took 223 ms, over 200 | ` while the
 other half still has changes to show and runs, `ANIMATIONS PAUSED: …`
 when nothing that has one runs (`a tick's frame took`, and before a
