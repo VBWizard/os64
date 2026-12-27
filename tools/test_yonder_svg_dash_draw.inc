@@ -16,7 +16,7 @@ static const char *const kDashDrawDots[] = {"dotmix", "dotmix.plain"};
 static const struct {
     const char *name;
     double x, y;
-} kDashDrawScaled[] = {{"scaled", 2, 2}, {"skewed", 2, 1}};
+} kDashDrawScaled[] = {{"scaled", 2, 2}, {"skewed", 2, 1}, {"tiny.scaled", 4, 4}};
 
 static void dash_draw_cases(void)
 {
@@ -82,7 +82,7 @@ static void dash_draw_cases(void)
         geometry_close(&r);
     }
     free(capture);
-    assert(!wrong && rows == 70 && over == sizeof(kDashDrawOver) / sizeof(kDashDrawOver[0]));
+    assert(!wrong && rows == 84 && over == sizeof(kDashDrawOver) / sizeof(kDashDrawOver[0]));
     printf("SVG dashes under pathLength: %u captured cases, %u points asked and drawn alike, %u past the limit\n", rows,
            asked, over);
 }

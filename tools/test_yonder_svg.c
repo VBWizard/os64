@@ -413,6 +413,8 @@ static void shape_cases(const char *dir)
            sizeof(cases) / sizeof(cases[0]), count);
 }
 
+#define SVG_4(x) x x x x
+#define SVG_24(x) SVG_4(x) SVG_4(x) SVG_4(x) SVG_4(x) SVG_4(x) SVG_4(x)
 static void stroke_cases(const char *dir)
 {
     /* Explicit solid paths independently specify dash boundaries and joins.
@@ -510,6 +512,11 @@ static void stroke_cases(const char *dir)
         {"<path d='M8 8H56V32H8Z' fill='red' stroke-dasharray='8 4' stroke-dashoffset='500' pathLength='1e6'/>"
          "<path d='M4 48H60'/>",
          "<path d='M8 8H56V32H8Z' fill='red' stroke='none'/><path d='M4 48H60'/>", true},
+        // Dashes a geometry holds, past the engine's work once the svg's
+        // other paints have their share of it.
+        {"<path d='M8 8H56V32H8Z' fill='red' stroke-dasharray='1' stroke-linecap='round' pathLength='1500'/>"
+         SVG_24("<path d='M4 48H60'/>"),
+         "<path d='M8 8H56V32H8Z' fill='red' stroke='none'/>" SVG_24("<path d='M4 48H60'/>"), true},
         {"<g pathLength='28'><path d='M4 16H60' stroke-dasharray='8 4'/></g>",
          "<path d='M4 16H12M16 16H24M28 16H36M40 16H48M52 16H60'/>", true},
     };

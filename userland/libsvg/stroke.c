@@ -35,19 +35,19 @@ static bool simple(Context *c, svg_geometry_t *g, os64_geometry_verb_t verb, Poi
 {
     return emit(c, g, (Command){.verb = verb, .p = {p}});
 }
-static bool cap(Context *c, svg_geometry_t *caps, Point p, const svg_style_t *style, const Map *map,
-                double error)
+/* A square stands along the unit vector `along`, a disc has no direction. */
+static bool cap(Context *c, svg_geometry_t *caps, Point p, Point along, const svg_style_t *style,
+                const Map *map, double error)
 {
     if (style->stroke_style.cap == OS64_GEOMETRY_BUTT)
         return true;
     double radius = style->stroke_style.width * .5;
     if (style->stroke_style.cap == OS64_GEOMETRY_SQUARE) {
-        // A zero-length subpath has no direction; its effective tangent is +x.
-        // Zero-length dash squares use the same user-axis convention as Chromium.
-        return simple(c, caps, OS64_GEOMETRY_MOVE, (Point){p.x - radius, p.y - radius}) &&
-               simple(c, caps, OS64_GEOMETRY_LINE, (Point){p.x + radius, p.y - radius}) &&
-               simple(c, caps, OS64_GEOMETRY_LINE, (Point){p.x + radius, p.y + radius}) &&
-               simple(c, caps, OS64_GEOMETRY_LINE, (Point){p.x - radius, p.y + radius}) &&
+        double x = along.x * radius, y = along.y * radius;
+        return simple(c, caps, OS64_GEOMETRY_MOVE, (Point){p.x - x + y, p.y - y - x}) &&
+               simple(c, caps, OS64_GEOMETRY_LINE, (Point){p.x + x + y, p.y + y - x}) &&
+               simple(c, caps, OS64_GEOMETRY_LINE, (Point){p.x + x - y, p.y + y + x}) &&
+               simple(c, caps, OS64_GEOMETRY_LINE, (Point){p.x - x - y, p.y - y + x}) &&
                simple(c, caps, OS64_GEOMETRY_CLOSE, (Point){0});
     }
     svg_shape_t shape = {.kind = SVG_SHAPE_ELLIPSE, .x = p.x, .y = p.y, .rx = radius, .ry = radius};
@@ -90,7 +90,14 @@ static void cut_free(void *p,void *v) { Cut *a=p;svg_free(a->c,v); }
 static os64_geometry_status_t cut_emit(void *p,bool caps,const Command *v)
 { Cut *a=p;emit(a->c,caps?a->caps:a->center,*v);return status(a->c); }
 static os64_geometry_status_t cut_cap(void *p,Point point,Point tangent)
-{ (void)tangent; Cut *a=p;cap(a->c,a->caps,point,a->style,a->map,a->error);return status(a->c); }
+{
+    /* A zero-length subpath has no direction, and Chromium stands a zero-length
+     * dash's square on the user axes too, whatever the path's direction. */
+    (void)tangent;
+    Cut *a = p;
+    cap(a->c, a->caps, point, (Point){1, 0}, a->style, a->map, a->error);
+    return status(a->c);
+}
 Status svg_stroke_geometry(Context *c, const svg_geometry_t *source, const Map *map, double error,
                            const svg_style_t *style, svg_geometry_t **centerline,
                            svg_geometry_t **cap_geometry)
@@ -113,6 +120,12 @@ Status svg_stroke_geometry(Context *c, const svg_geometry_t *source, const Map *
         draw2d_stroke_style_t s={{dash.values,dash.count,dash.offset}};
         os64_geometry_status_t result=draw2d_stroke_cut(&ops,source->commands,source->count,map,error,&s);
         if (result!=OS64_GEOMETRY_OK && c->why==SVG_OK) c->why=SVG_LIMIT;
+        /* A page that lengthens a dash from nothing, as one filling a ring
+         * does, passes through dashes the engine's grid cannot hold. */
+        if (calibrated && c->why == SVG_OK) {
+            double stretch = fmax(fabs(map->a) + fabs(map->c), fabs(map->b) + fabs(map->d));
+            svg_stroke_dots(c, a.center, a.caps, style, map, SVG_DOT_REACH / fmax(1, stretch), error);
+        }
         /* A page chooses the number of dashes with one attribute, and too many
          * of them are one element's missing stroke, not a picture refused. */
         size_t limit = command_limit(c), most = a.center->count > a.caps->count ? a.center->count : a.caps->count;
@@ -163,15 +176,14 @@ Status svg_scaled_dash(Context *c, const svg_dash_t *in, double scale, svg_dash_
     return SVG_OK;
 }
 Status svg_stroke_dots(Context *c, svg_geometry_t *centerline, svg_geometry_t *caps, const svg_style_t *style,
-                       double near, double error)
+                       const Map *map, double near, double error)
 {
-    static const Map identity = {1, 0, 0, 1, 0, 0};
     if (style->stroke_style.cap == OS64_GEOMETRY_BUTT)
         return c->why;
     size_t kept = 0;
     for (size_t first = 0, finish; first < centerline->count && svg_spend(c, 1); first = finish) {
         const Command *v = centerline->commands;
-        Point p = v[first].p[0];
+        Point p = v[first].p[0], along = {0, 0};
         bool dot = true;
         for (finish = first + 1; finish < centerline->count && v[finish].verb != OS64_GEOMETRY_MOVE; ++finish) {
             if (!svg_spend(c, 1))
@@ -180,11 +192,18 @@ Status svg_stroke_dots(Context *c, svg_geometry_t *centerline, svg_geometry_t *c
                          : v[finish].verb == OS64_GEOMETRY_CUBIC     ? 3
                          : v[finish].verb == OS64_GEOMETRY_QUADRATIC ? 2
                                                                      : 1;
-            for (unsigned j = 0; j < n; ++j)
-                dot = dot && fabs(v[finish].p[j].x - p.x) <= near && fabs(v[finish].p[j].y - p.y) <= near;
+            for (unsigned j = 0; j < n; ++j) {
+                Point to = {v[finish].p[j].x - p.x, v[finish].p[j].y - p.y};
+                dot = dot && fabs(to.x) <= near && fabs(to.y) <= near;
+                if (!along.x && !along.y)
+                    along = to;
+            }
         }
         if (dot) {
-            if (!cap(c, caps, p, style, &identity, error))
+            /* However short, a dash points along its path. */
+            double length = hypot(along.x, along.y);
+            along = length > 0 ? (Point){along.x / length, along.y / length} : (Point){1, 0};
+            if (!cap(c, caps, p, along, style, map, error))
                 return c->why;
         } else {
             for (size_t i = first; i < finish; ++i)

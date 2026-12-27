@@ -745,6 +745,52 @@ static void calibrated_dashes(void)
     s = prepare(c, &d);
     CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK && !pixels[16 * 68 + 30]);
     CHECK(svg_scene_release(c, s) == SVG_OK);
+    /* Each paint has a share of the engine's work. Round dashes that the
+     * geometry holds outgrow a small share: that stroke goes, no other. */
+    const double one[] = {1, 1};
+    for (size_t paints = 2; paints <= 24; paints += 22) {
+        d = (Document){0};
+        add(&d, SIZE_MAX, NULL, 0);
+        add(&d, 0, "M4 16H60", 0);
+        stroke(&d.nodes[1], 0xff2091de, 4);
+        d.nodes[1].style.dash = (svg_dash_t){one, 2, 0, 1500};
+        d.nodes[1].style.stroke_style.cap = OS64_GEOMETRY_ROUND_CAP;
+        while (d.count < 1 + paints)
+            add(&d, 0, "M4 40H60V60H4Z", 0xff2091de);
+        s = prepare(c, &d);
+        CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK && pixels[50 * 68 + 30] == 0xff2091de);
+        CHECK((pixels[16 * 68 + 30] != 0) == (paints == 2));
+        CHECK(svg_scene_release(c, s) == SVG_OK);
+    }
+    /* A dash growing from nothing through the engine's grid, a quarter of a
+     * step at a time, on a line and on a curve. */
+    static const char *const paths[] = {"M16 16H48", "M16 16C24 8 40 24 48 16"};
+    for (int step = 0; step <= 80; ++step)
+        for (int i = 0; i < 2 * 2 * 3; ++i) {
+            static const double scales[] = {.25, 1, 3};
+            double scale = scales[i / 4], user[] = {step / 1024.0 / fmax(1, scale), 1000};
+            d = (Document){0};
+            add(&d, SIZE_MAX, NULL, 0);
+            add(&d, 0, paths[i & 1], 0);
+            stroke(&d.nodes[1], 0xff2091de, 8 / scale);
+            d.nodes[1].style.dash = (svg_dash_t){user, 2, 0, 32};
+            d.nodes[1].style.stroke_style.cap = i & 2 ? OS64_GEOMETRY_ROUND_CAP : OS64_GEOMETRY_SQUARE;
+            svg_render_options_t scaled = o;
+            scaled.viewport_to_device = (os64_geometry_map_t){scale, 0, 0, scale, 16 - 16 * scale, 16 - 16 * scale};
+            s = prepare(c, &d);
+            svg_status_t status = svg_scene_render(c, s, &scaled, &t, NULL);
+            /* Square caps turn with the piece's direction, which the grid
+             * rounds on a curve this short, with or without a path length:
+             * those are held to ink at the dash and none past it. */
+            bool turned = (i & 1) && !(i & 2);
+            bool dot = status == SVG_OK && !pixels[16 * 68 + 26] &&
+                       (turned ? pixels[16 * 68 + 16] != 0 : pixels[16 * 68 + 16] == 0xff2091de);
+            if (!dot)
+                fprintf(stderr, "growing dash %d case %d: %d %08x %08x\n", step, i, status,
+                        pixels[16 * 68 + 16], pixels[16 * 68 + 26]);
+            CHECK(dot);
+            CHECK(svg_scene_release(c, s) == SVG_OK);
+        }
     CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }
 static void dashed_circle(void)

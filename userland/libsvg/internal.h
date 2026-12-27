@@ -91,8 +91,13 @@ Status svg_stroke_length(Context *, const svg_geometry_t *, const Map *, double 
  * that is not finite is SVG_LIMIT. */
 Status svg_scaled_dash(Context *, const svg_dash_t *in, double scale, svg_dash_t *out);
 /* Under round and square caps, each centreline contour that stays within
- * `near` of its first point moves to `caps` as the dot a zero-length one is:
- * an engine whose grid cannot hold the contour refuses the whole stroke. */
+ * `near` of its first point moves to `caps` as a dot, a square one standing
+ * along the contour: an engine whose grid cannot hold the contour refuses the
+ * whole stroke. The dots are lowered under map and error, as
+ * svg_stroke_geometry's are. */
 Status svg_stroke_dots(Context *, svg_geometry_t *centerline, svg_geometry_t *caps, const svg_style_t *,
-                       double near, double error);
+                       const Map *, double near, double error);
+/* `near` for an engine whose grid is 1/256 of a unit, or of a device pixel
+ * where that is finer: four steps of it. */
+#define SVG_DOT_REACH (1.0 / 64)
 #endif

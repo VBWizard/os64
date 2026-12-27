@@ -58,6 +58,7 @@ GEOMETRY = 'userland/libdom/svg_geometry.c'
 OUTLINE = 'userland/libsvg/measure.c'
 STROKE = 'userland/libsvg/stroke.c'
 PATH = 'userland/libsvg/path.c'
+PAINT = 'userland/libsvg/paint.c'
 CASES = 'YONDER_SVG_ONLY=1 YONDER_FRAMES=on bash tools/test_yonder_scripts_host.sh'
 # The SVG host's run for a 'text' row, its builds under the tree's own tmp/
 # (ignored by git; a mutants_parallel worker's TMPDIR). Spelled whole and
@@ -211,13 +212,18 @@ mutants = [
     ('draw-length-on-text', SVG, [('out->dash.count && !glyphs && ', 'out->dash.count && ')], 'text'),
     ('dash-length-below-zero-solid', SVG, [('return length != 0;', 'return length > 0;')], 'text'),
     ('draw-length-after-the-map', STROKE, [('svg_stroke_length(c, source, map, error, &length) != SVG_OK ||',
-                                             'svg_stroke_length(c, source, map, error, &length) != SVG_OK || !(length *= map->xx) ||')],
+                                             'svg_stroke_length(c, source, map, error, &length) != SVG_OK || !(length *= map->a) ||')],
      'text'),
     ('draw-too-many-refuses', STROKE, [('if (calibrated && over) {', 'if (false && over) {')], 'text'),
     ('draw-too-many-in-part', STROKE, [('            a.center->count = a.caps->count = 0;\n', '')], 'text'),
     ('number-comma-unread', PATH, [("text.data[p.at] == ','", "text.data[p.at] == ',' && false")], 'text'),
-    ('outline-dots-refused', OUTLINE, [('        svg_stroke_dots(c, center, caps, &style, DOT_REACH, DASH_ERROR);',
-                                        '        (void)DOT_REACH;')]),
+    ('outline-dots-refused', OUTLINE, [('        svg_stroke_dots(c, center, caps, &style, &identity, SVG_DOT_REACH, DASH_ERROR);',
+                                        '        (void)0;')]),
+    ('dash-dot-upright', STROKE, [('along = length > 0 ? (Point){along.x / length, along.y / length} : (Point){1, 0};',
+                                   'along = (Point){1, 0}; (void)length;')], 'text'),
+    ('draw-dots-refused', STROKE, [('if (calibrated && c->why == SVG_OK) {', 'if (false && c->why == SVG_OK) {')], 'text'),
+    ('draw-engine-limit-refuses', PAINT, [('        if (result == OS64_GEOMETRY_LIMIT && !r->refused &&',
+                                            '        if (false && result == OS64_GEOMETRY_LIMIT && !r->refused &&')], 'text'),
     ('chain-unreadable-view-refuses', SVG, [('if(status==SVG_PENDING||status==SVG_MALFORMED)status=SVG_OK;',
                                              'if(status==SVG_PENDING)status=SVG_OK;')]),
     ('chain-viewport-without-an-svg', SVG, [('.memory=*memory,\n        .cancelled',

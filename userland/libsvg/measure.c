@@ -350,9 +350,8 @@ Status svg_measure_point(Context *c, const svg_measure_t *m, double along, bool 
  * It is worked out at 1024 to 2048 units across, on an engine whose grid is
  * 1/256 of one. A dash may begin and end DASH_ERROR from its place, which is
  * a sixteenth of what a dash cut to the grid would cost on a curve. A
- * contour that stays within DOT_REACH, four steps of the grid, is a dot. */
+ * contour that stays within SVG_DOT_REACH is a dot. */
 #define DASH_ERROR 0.25
-#define DOT_REACH (1.0 / 64)
 static Point mapped(const Map *m, Point p)
 {
     return (Point){m->a * p.x + m->c * p.y + m->tx, m->b * p.x + m->d * p.y + m->ty};
@@ -478,7 +477,7 @@ static void stroke_outline(Context *c, const svg_path_t *path, const svg_stroke_
     if (c->why == SVG_OK)
         svg_stroke_geometry(c, path_geometry, &identity, DASH_ERROR, &style, &center, &caps);
     if (c->why == SVG_OK)
-        svg_stroke_dots(c, center, caps, &style, DOT_REACH, DASH_ERROR);
+        svg_stroke_dots(c, center, caps, &style, &identity, SVG_DOT_REACH, DASH_ERROR);
     if (c->why == SVG_OK && (center->count || caps->count)) {
         os64_geometry_options_t options = {c->options.memory, o->max_geometry_work, c,
                                            svg_engine_cancelled};

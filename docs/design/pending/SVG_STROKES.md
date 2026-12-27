@@ -45,8 +45,12 @@ use the native ellipse/arc lowering with the current device error allowance.
 Squares are aligned with the user axes before transformation. For explicit
 zero-length dashes this follows Chromium's behavior, including on a diagonal
 path, rather than claiming a tangent-oriented square interpretation.
-Nonzero curves that collapse below the backend's working grid can still
-return `SVG_UNSUPPORTED` for non-butt caps.
+
+A nonzero dash too short for the backend's working grid is a dot as well when
+the pattern has a `pathLength` (`svg_stroke_dots`), its square turned along
+the path as in Chrome and Firefox: a ring filled by lengthening its dash
+passes through such dashes. Without one, a nonzero piece that collapses below
+the grid can still return `SVG_UNSUPPORTED` for non-butt caps.
 
 ## One paint operation for overlapping pieces
 
@@ -84,11 +88,14 @@ text. Where browsers differ we follow Chrome: a value that is no number is 0,
 so the stroke is solid, and `10,` is 10, where Firefox ignores both and draws
 the dashes as written.
 One attribute can ask for any number of dashes. Past what a geometry holds
-(`OS64_GEOMETRY_COMMAND_MAX`: about 2,000 straight dashes, or 800 square dots)
-that element's stroke is
-not drawn and answers false, its fill and the rest of the svg drawn as ever;
-browsers draw a shade there, and nothing once a dash is a small enough part
-of a pixel. A pattern that dense without a `pathLength` refuses the svg.
+(`OS64_GEOMETRY_COMMAND_MAX`: about 2,000 straight dashes, or 800 square dots),
+or past the engine's work for one paint, which round caps, curves and an svg
+of many paints reach sooner, that element's stroke is not drawn, its fill and
+the rest of the svg drawn as ever; browsers draw a shade there, and nothing
+once a dash is a small enough part of a pixel. A pattern that dense without a
+`pathLength` refuses the svg. `isPointInStroke` answers false past the same
+geometry limit; its work limits are its own (DEBTS.md), so between the two a
+dense stroke can be drawn and answer false, or the reverse.
 
 Relative/calc dash values remain outside the adapter's profile. Non-scaling stroke,
 markers, additional join modes, animation and the other static SVG feature
@@ -130,7 +137,7 @@ row that differs.
   filling the path a whole number of times leaves no sliver of one more
   dash, with its caps, past the end.
 - **A dash or subpath too short** for the backend's grid is a dot under a
-  round or square cap (`svg_stroke_dots`), as a zero-length one is.
+  round or square cap (`svg_stroke_dots`), the square turned along the path.
 - **`non-scaling-stroke`** outlines the path as mapped to its outermost
   svg's viewport and tests the mapped point. The map leaves out the
   transform of a container that is not drawn (`local_ctm`'s `stroke`).

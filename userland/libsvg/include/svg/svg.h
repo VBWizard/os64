@@ -124,7 +124,8 @@ typedef struct {
      * That length is the one the dashes are cut along, not
      * svg_measure_length's, which is short on a circle: a whole number of
      * periods ends where the path does. In a scene, more of these dashes than
-     * a geometry holds paint no stroke, where a pattern without it is LIMIT.
+     * a geometry holds, or than the engine strokes in one paint's share of its
+     * work, paint no stroke, where a pattern without it is LIMIT.
      * Zero leaves the values as they are; one below zero or not finite is
      * refused. */
     double path_length;
