@@ -15,6 +15,12 @@ r.push('worker|listing|Object.keys(self) has it||' + (Object.keys(self).indexOf(
 var forin = false; for (var k in self) if (k === 'trustedTypes') forin = true;
 r.push('worker|listing|for-in self has it||' + forin);
 r.push('worker|listing|same object on every read||' + (self.trustedTypes === self.trustedTypes));
+// The getter called on what is no worker's global.
+var get = Object.getOwnPropertyDescriptor(WorkerGlobalScope.prototype, 'trustedTypes').get;
+[['undefined', undefined], ['null', null], ['{}', {}], ['WorkerGlobalScope.prototype', WorkerGlobalScope.prototype]].forEach(function (c) {
+    var line; try { line = get.call(c[1]) === self.trustedTypes; } catch (e) { line = 'throws ' + e.name + ': ' + e.message; }
+    r.push('worker|descriptor|getter called on ' + c[0] + '||' + line);
+});
 // The kept text is no URL and what toString answers is one, so the refusal
 // says which was read.
 var u = trustedTypes.createPolicy('kept', {createScriptURL: function (s) { return s; }}).createScriptURL('http://[');

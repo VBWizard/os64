@@ -20,6 +20,8 @@ strings|div innerHTML TrustedHTML = kept-html
 strings|createPolicy default NUL x = "default\u0000x" defaultPolicy null
 strings|createPolicy default after it = default default
 strings|SecurityPolicyViolationEvent disposition enforce NUL x throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': Failed to read the 'disposition' property from 'SecurityPolicyViolationEventInit': The provided value 'enforce\0x' is not a valid enum value of type SecurityPolicyViolationEventDisposition.
+strings|a script URL of a lone surrogate = fffd
+strings|a script of a lone surrogate = TrustedScript
 lookups|property x-45 innerHTML = TrustedHTML
 lookups|property x-45 outerHTML = TrustedHTML
 lookups|property X-45 upper case innerHTML = TrustedHTML
@@ -91,6 +93,10 @@ lookups|attribute script href, svg, xlink then 5000 = null
 lookups|attribute script href, svg, xlink upper case = null
 lookups|attribute div onclick, html, 5000 letters = null
 lookups|attribute div onclick, html, NUL = null
+lookups|attribute script src, namespaces "" = TrustedScriptURL
+lookups|attribute script src, attribute namespace "" = TrustedScriptURL
+lookups|attribute div onclick, namespaces "" = TrustedScript
+lookups|property script src, namespace "" = TrustedScriptURL
 lookups|property script src, html namespace NUL = null
 lookups|property div innerHTML, html namespace NUL = TrustedHTML
 lookups|property script src, namespace of NUL = null
@@ -792,3 +798,20 @@ kept|createPolicy options null = o
 kept|createPolicy options undefined = o
 kept|createPolicy options a function = o
 kept|createPolicy options an array = o
+gone|trustedTypes is the one read before = true
+gone|by this window's getter = true
+gone|createPolicy throws InvalidStateError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+gone|createPolicy, nothing given throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+gone|createPolicy, options 5 throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+gone|createPolicy, createHTML 5 throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+gone|createPolicy, a second default throws InvalidStateError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+gone|its policy's createHTML = q!
+gone|isHTML = true
+gone|emptyHTML = ""
+gone|defaultPolicy = true
+gone|getAttributeType = TrustedScriptURL
+gone|its value at this window's innerHTML = <i>v</i>!
+unread|trustedTypes = [object TrustedTypePolicyFactory]
+unread|by this window's getter = [object TrustedTypePolicyFactory]
+unread|typeof TrustedHTML = undefined
+unread|typeof TrustedTypePolicyFactory = undefined

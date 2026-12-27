@@ -126,6 +126,7 @@ is left out of the count:
 | D4 | A `javascript:` URL in a frame does not run under enforcement, even with the parent's default policy: it runs in the child document, whose factory has none. Firefox ran it through the parent's default policy | to be read in TT-2's design | `req` rows, sink `iframe.src javascript:` |
 | D5 | The 364 event-handler attributes Chrome knows are the attributes `getAttributeType` answers TrustedScript for | the specification asks the element's event-handler content attributes | `chrome_type_mapping.json` |
 | D6 | A SecurityPolicyViolationEvent a script constructs has `bubbles` true, `cancelable` false and `composed` true, whatever its init says. A plain `new Event` in the same run obeys its init | EventInit's members, false unless given | `chrome_hand_realms.txt`, section `spve` |
+| D6a | Its `lineNumber` and `columnNumber` are signed 32-bit numbers: -1 reads back as -1, 2147483648 as -2147483648 | `unsigned long` both (CSP3) | `chrome_hand_realms.txt`, section `spve` |
 | D7 | `Function`, and the generator, async and async-generator constructors, read each TrustedScript argument's text from its slot: a replaced `TrustedScript.prototype.toString` is never called. Other arguments go through ToString, left to right | ECMA-262's CreateDynamicFunction converts each argument with ToString, as this document reads it; to be confirmed against the text in TT-2's design | `chrome_hand_realms.txt`, sections `tostring` and `order` |
 
 The specification has TrustedHTMLParserOptions and `createParserOptions`
@@ -397,7 +398,14 @@ is an accessor, and an autoinit is a data property until it is touched. So:
   the family (the factory's prototype is one of its interfaces). Every
   later call answers the same factory.
 - Called with `this` another window of the same agent, it answers that
-  window's factory, making it there if it is the first call.
+  window's factory, making it there if it is the first call. In a worker,
+  `this` is the global, undefined or null, and anything else is a TypeError.
+- A window that has gone, its iframe removed (`tt_hand_gone.html`,
+  `tt_hand_unread.html`): a factory read before still answers, its policies
+  still make values, and createPolicy throws InvalidStateError once its
+  arguments are converted. Never read before, Chrome answers a factory,
+  which could make no policy; yonder makes no family there and answers
+  undefined, as its interface names do in both.
 - The capture's rows hold it to Chrome's: the descriptor, the listings
   (`Object.keys(window)` lists it, `Object.keys(self)` in a worker does
   not, for-in lists it in both), and the same object on every read.

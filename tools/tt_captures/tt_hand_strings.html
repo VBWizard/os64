@@ -19,5 +19,7 @@ t('div innerHTML TrustedHTML', function () { var d = document.createElement('div
 t('createPolicy default NUL x', function () { var q = trustedTypes.createPolicy('default\u0000x', {}); return JSON.stringify(q.name) + ' defaultPolicy ' + trustedTypes.defaultPolicy; });
 t('createPolicy default after it', function () { return trustedTypes.createPolicy('default', {}).name + ' ' + (trustedTypes.defaultPolicy && trustedTypes.defaultPolicy.name); });
 t('SecurityPolicyViolationEvent disposition enforce NUL x', function () { return new SecurityPolicyViolationEvent('x', {disposition: 'enforce\u0000x'}).disposition; });
+t('a script URL of a lone surrogate', function () { return p.createScriptURL('a\ud800b').toString().charCodeAt(1).toString(16); });
+t('a script of a lone surrogate', function () { return p.createScript('a\ud800b').constructor.name; });
 document.body.textContent = out.join('\n');
 </script></body>

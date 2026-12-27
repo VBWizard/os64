@@ -4235,8 +4235,9 @@ static const struct {
 _Static_assert(sizeof(kSpveInit) / sizeof(kSpveInit[0]) == D_SPVE_FIELDS, "every field is an init member");
 
 /* One member of the init, converted: a new reference, or JS_EXCEPTION. An
- * absent member is its default. statusCode is an unsigned short and the
- * two positions unsigned longs; WebIDL's ToUint16 and ToUint32 wrap. */
+ * absent member is its default. statusCode is an unsigned short, and the
+ * two positions are signed longs as Chrome has them (CSP3 writes unsigned
+ * long; the capture's `spve` rows). Each wraps. */
 static JSValue spve_init_member(os64_dom_t *dom, JSContext *ctx, JSValueConst init, int i)
 {
     JSValue value = JS_IsObject(init) ? d_dictionary_get(ctx, init, kSpveInit[i].name) : JS_UNDEFINED;
@@ -4247,9 +4248,9 @@ static JSValue spve_init_member(os64_dom_t *dom, JSContext *ctx, JSValueConst in
     }
     JSValue answer;
     if (kSpveInit[i].type == SPVE_COUNT) {
-        uint32_t n = 0;
-        answer = JS_ToUint32(ctx, &n, value) < 0 ? JS_EXCEPTION
-            : JS_NewUint32(ctx, kSpveInit[i].field == D_SPVE_STATUS_CODE ? (uint16_t)n : n);
+        int32_t n = 0;
+        answer = JS_ToInt32(ctx, &n, value) < 0 ? JS_EXCEPTION
+            : JS_NewInt32(ctx, kSpveInit[i].field == D_SPVE_STATUS_CODE ? (uint16_t)n : n);
     } else if (kSpveInit[i].type == SPVE_USV) {
         DString text;
         bool converted = d_string_text(dom, ctx, value, &text, true);

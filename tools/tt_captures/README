@@ -157,6 +157,15 @@ tt_hand_members.html         Every member that sets text on a node, on every
     a TrustedScript's kept text. Every other member calls its toString, and
     none takes a TrustedHTML's kept text.
 
+tt_hand_gone.html            A frame's factory, default policy and value,
+    made before the frame is removed. The factory and the policy answer as
+    before; createPolicy converts its arguments and then throws
+    InvalidStateError, a second "default" too.
+
+tt_hand_unread.html          A frame removed before anything of its Trusted
+    Types was read: trustedTypes answers a factory, and typeof TrustedHTML
+    is undefined.
+
 Each runs headless from file:// with --dump-dom. chrome_hand_pages.txt is
 the lines each left in its body, one a line, each led by the page's name
 (`strings|` for tt_hand_strings.html).
@@ -167,11 +176,12 @@ tt_hand_realms.html and chrome_hand_realms.txt
 
 A hand page for what the probe does not reach, served by tt_serve.py in
 modes none and req (PAGE=tt_hand_realms.html). It loads tt_hand_empty.html
-as frame A and starts tt_hand_w.js as its worker. 78 rows a mode, by
-section:
+as frame A and starts tt_hand_w.js as its worker. Its rows, by section:
 
-  realm       A value made by frame A's policy is accepted in the window:
-              isScript is true, instanceof the window's TrustedScript is
+  realm       The window's trustedTypes getter called on frame A, before
+              anything of A's is read, makes A's factory with A's
+              prototype. A value made by frame A's policy is accepted in
+              the window: isScript is true, instanceof the window's TrustedScript is
               false, and the window's sinks take it.
   eval        eval evaluates in the eval function's own realm: A.eval(v)
               called from the window runs in A, whoever made v; the
@@ -180,7 +190,9 @@ section:
   descriptor  trustedTypes is an accessor `get trustedTypes`, no setter,
               enumerable and configurable; the window's own property; in
               the worker WorkerGlobalScope.prototype's. The getter called
-              on frame A answers A's factory.
+              on frame A answers A's factory. In the worker, called on
+              undefined or null it answers the worker's, and on any other
+              object it throws TypeError.
   listing     Object.keys(window) lists trustedTypes; Object.keys(self) in
               the worker does not; for-in lists it in both. The same object
               on every read.
@@ -205,5 +217,8 @@ section:
               outside its enum throws TypeError; bubbles, cancelable and
               composed are true, false and true whatever the init says. A
               plain new Event in the same run obeys its init (the control).
+              statusCode wraps to 16 bits unsigned, lineNumber and
+              columnNumber to 32 bits signed; a getter called on a plain
+              Event throws TypeError.
   sink        The window's script.text, innerHTML and setTimeout take frame
               A's values, and A's innerHTML takes the window's.
