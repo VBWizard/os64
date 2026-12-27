@@ -992,8 +992,9 @@ static bool inline_module(const char *name)
 
 /* The address the frame at `file` has, for the event's filename to say the
  * file its line and column count in: a module is compiled under its own
- * address, which has a scheme; a script of the binding's is named by its
- * record. Any other name (eval'd code's, an inline module's) is `script`'s,
+ * address, which has a scheme and no space after it; a script of the
+ * binding's is named by its record. Any other name (eval'd code's, an
+ * inline module's, a host's own words for a script) is `script`'s,
  * whose failure it is, as another site's script is. */
 static void frame_filename(os64_dom_t *dom, JSContext *ctx, JSAtom file, uint32_t script, ErrorFacts *f)
 {
@@ -1008,7 +1009,7 @@ static void frame_filename(os64_dom_t *dom, JSContext *ctx, JSAtom file, uint32_
     while ((name[scheme] | 32) >= 'a' && (name[scheme] | 32) <= 'z') scheme++;
     if (framed != D_NO_SCRIPT) {
         if (!script_muted(dom, framed)) f->filename = script_address(dom, framed);
-    } else if (scheme > 1 && name[scheme] == ':' && !inline_module(name)) {
+    } else if (scheme > 1 && name[scheme] == ':' && name[scheme + 1] > ' ' && !inline_module(name)) {
         size_t length = os64_strlen(name) + 1;
         f->module = d_alloc(dom, length);
         if (f->module != NULL) {
