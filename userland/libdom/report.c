@@ -348,7 +348,8 @@ static uint32_t running_script_of(os64_dom_t *dom, JSContext *ctx, os64_dom_t **
 
 /* running_script_of in `dom`'s own numbers. Another window's script is
  * known here by its address and whether its errors are muted, recorded once
- * however often it is met; with no room for the record it is the page's. */
+ * however often it is met; one at this page's address, or with no room for
+ * its record, is the page's. */
 static uint32_t running_script(os64_dom_t *dom, JSContext *ctx)
 {
     os64_dom_t *its;
@@ -356,6 +357,7 @@ static uint32_t running_script(os64_dom_t *dom, JSContext *ctx)
     if (its == dom) return script;
     if (script_muted(its, script)) return D_SCRIPT_FOREIGN;
     const char *address = script_address(its, script);
+    if (os64_streq(address, script_address(dom, D_SCRIPT_PAGE))) return D_SCRIPT_PAGE;
     for (uint32_t i = D_SCRIPT_FOREIGN + 1; i < dom->script_name_count; i++)
         if (!dom->script_names[i].muted && dom->script_names[i].address != NULL &&
             os64_streq(dom->script_names[i].address, address))
