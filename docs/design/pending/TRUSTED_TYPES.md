@@ -767,25 +767,27 @@ a list handed to a child stays what it was.
 | a `<meta>` outside `head`, in a made document, or `Content-Security-Policy-Report-Only` | nothing |
 | that `<meta>` changed or removed | the policies it added stay |
 | the document a `javascript:` address's string makes | a reference to the list of the document it replaces, whoever gave the address, beside the sandbox word it takes from it. The window is a new one, with a new factory: no default policy, and no name taken (`chrome_hand_jsstring.txt`) |
-| about:blank, about:srcdoc, data:, blob: commits | a reference to the list, as it stands at the commit, of: the document that asked for the navigation; for srcdoc, the one holding the iframe. Not the blob's maker. A `<meta>` the parent gains later does not reach the child |
+| about:blank, data:, blob: commits | a reference to the asking document's list as it stood when it asked: the request holds it, so the asker may gain a policy or go before the commit. A frame's `src` is asked by the document holding it. Not the blob's maker |
+| about:srcdoc commits, and a frame's first about:blank | a reference to the list of the document holding the iframe, as it stands when the load or the document is made. A `<meta>` the parent gains later does not reach the child |
+| a data: or blob: page opened in a new window | none: the request to the other window's process carries no policies (DEBTS.md) |
 | a frame's response from the network | its own alone |
 | `document.open()` | unchanged, whoever calls it |
 | a made document (createHTMLDocument, DOMParser, a template's) | has none; its sinks ask the document that made it (§ 5.6) |
 | the window kept across a first navigation (`frame_commit_kept`) | the new document's own list judges. The factory, its default policy and its names stay with the window, as Chrome's do: `chrome_hand_during.txt`, section `kept` (after about:blank then `list`, the old default policy still answers, and a name taken before is "already exists"). The frame's second navigation makes a new window and a new factory |
 | that kept window, when a list it had before named `require-trusted-types-for 'script'` and the new document's does not | nothing is enforced and nothing is reported, but every libdom sink, a script's prepare, a string timer and a `javascript:` address still ask its default policy, and a string it answers is used; null leaves the input as it was; a throw is the sink's own, and the script or the address does not run. eval and Function do not ask. So the window keeps a bit, "asks", set by the first such list and never cleared (`chrome_hand_reuse.txt`; a window made new has it clear) |
-| a worker's response | its own head's lines |
+| a worker's response | its own head's lines. An enforce line past `HTTP_LINE_MAX` closes the list, and the worker does not start (§ 5.2). A kept reply answers a worker's request only when its entry says it was heard and named no policy (`way_entry_t.no_policy`); any other is asked for again |
 | a data: or blob: worker | a COPY of the text of its creator's list: it crosses to the worker's thread. No memory for it: the worker does not start |
 | importScripts, module and classic script responses | nothing |
 | the document's teardown | its reference dropped |
 
-**When a `<meta>` is heard.** One a verb connects or sets is read before the
-verb returns, at the connecting walk and at the attribute's door. One the
-page's own parser places is read at the parser's next stop, before the
-script it stopped for runs; no script can look sooner. libhtml counts the
-`<meta http-equiv>` elements it places, as it does the iframes owed a birth
-load (`births_placed`), so a stop with the count unmoved does no walk. A
-bit in the node's binding byte says the parser's copy was read (bits are the
-element kind's own: a script's two are § 5.10's).
+**When a `<meta>` is heard.** Every change to a document's tree is told to
+its binding, a parser's as well as a verb's, so one rule serves both: a
+`<meta>` that comes under `head`, or whose `content` or `http-equiv` is set
+there, is read at that change. A binding made for a tree that already stands
+(a page whose first script comes late, a window kept for its frame's next
+document) reads the head as it finds it, once. A document with no binding
+has no script to ask a sink; what its frames take from it is its born list
+with its head's metas read then (`os64_dom_head_policies`).
 
 Both hosts already carry the sandbox word along this exact route (Page,
 FrameLoad, `yonder_frame_document_t`, `os64_dom_options_t`), so the list
@@ -1051,24 +1053,24 @@ violates this document's Trusted Type assignment requirements."
 The slot is "the text a compliant sink or the parser gave this script". Only
 an unstarted script's slot is ever read. Keeping a second copy of every
 inline script would cost each page its scripts' size again, so it is kept as
-a state, in the two free bits of the node's binding byte, and a copy of the
-text only once the two differ:
+a state: one bit of the node's binding byte, and an entry in the binding's
+table only once the two differ:
 
 | state | means |
 |---|---|
-| EMPTY | the slot is ""; a script a page creates, and any clone |
-| SAME | the slot is the child text as it stands |
-| KEPT | the slot is some other text: a copy of it is in the binding's table, keyed by the node and charged to the binding's budget |
+| SAME: the bit clear | the slot is the child text as it stands |
+| EMPTY: the bit set, no entry | the slot is ""; a script a page creates, and any clone |
+| KEPT: the bit set, an entry | the slot is some other text: a copy of it is in the binding's table, keyed by the node. The table holds 64 scripts not yet started; the oldest goes to EMPTY to make room, so it is asked about |
 
 | event | the slot becomes |
 |---|---|
 | the parser ends a script (a page's, write's, a fragment's, DOMParser's) | SAME |
-| `text`, `textContent`, `innerText` set through § 5.5, policy or none | SAME |
+| `text`, `textContent`, `innerText` set through § 5.5, policy or none | SAME. `innerText` given a line break makes `<br>` elements, which are no child text, so there it is KEPT: the text given |
 | a clone or an import of it | EMPTY; "already started" is copied, so a run script's clone neither runs nor asks |
 | its child text about to change by anything else, `innerHTML = TrustedHTML` included | an unstarted script's SAME becomes KEPT, the text copied before the change; EMPTY and KEPT stay, so a script is copied once however often it changes |
 | `append`, `prepend`, `replaceChildren` on it, or `before`, `after`, `replaceWith` inside it, given a string or a TrustedScript | as the row above: Chrome checks nothing at these members, and a TrustedScript given to one does not make the script's text trusted (`chrome_hand_nodes.txt`) |
 | a comment added, `split`, `normalize` | as the row above; the texts compare equal at prepare |
-| adoption | the state goes with the node. Into another window's document the KEPT entry moves to that binding, or the slot becomes EMPTY if it has no room |
+| adoption | the state goes with the node. Into another window's document a KEPT slot becomes EMPTY, the entry being the first binding's |
 | the script starts, or its node is freed | the table's entry goes |
 
 No memory for the KEPT entry: EMPTY, so the script is asked about. An SVG

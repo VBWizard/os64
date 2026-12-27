@@ -54,8 +54,10 @@
  * fails as a fetch that did not arrive does. A script's request is
  * answered as WPT's server answers a static file, with the headers of its
  * `.headers` sidecar; one for a file that is not there is a 404. The
- * page's own head carries its sidecar's Last-Modified, the one header of
- * its head a document reads (document.lastModified). Pictures use the real
+ * page's own head carries of its sidecar what a document is given from its
+ * head: Last-Modified and Content-Security-Policy. A run of trusted-types
+ * loads its pages' frames, whose documents are fetched as scripts are; any
+ * other leaves them unloaded. Pictures use the real
  * worker with the host's PNG/SVG decoders; other raster formats and fonts fail. The bytes are served as they are on disk, which
  * WPT writes in UTF-8, but for a `.sub.` file and one asked for with
  * `pipe=sub`, whose host, port and query templates are filled in
@@ -699,7 +701,16 @@ static char *wpt_any_worker_js(const char *src, const char *path);
  * checkout, the worker script WPT's server generates for an .any.js, or
  * the report script this runner serves in place of the suite's; NULL for anything this runner does not serve, and for a file
  * that is there and does not read whole, which sets wpt_serve_broken. */
+/* What a suite built on this runner serves in the checkout's place: an
+ * address's bytes and its response's lines after its type, both malloc'd,
+ * NULL for one it does not know. */
+static char *(*wpt_serve_own)(const char *url, size_t *len, char **headers);
 static char *wpt_serve(const char *url, size_t *len) {
+    if(wpt_serve_own!=NULL) {
+        char *headers=NULL, *bytes=wpt_serve_own(url,len,&headers);
+        free(headers);
+        return bytes;
+    }
     const char *from=wpt_path_of(url);
     if(from==NULL) return NULL;
     size_t cap=strlen(url)+1, n=0;
@@ -800,21 +811,25 @@ static void wpt_sidecar(const char *file, char **head, size_t *n, size_t *cap) {
     }
     free(text);
 }
-static bool wpt_fetch_resolve(const char *method, const char *url, fake_answer_t *out, char **scratch) {
-    (void)method;
+/* The header lines `url`'s file is served with beside its type: its
+ * directory's, then its own. Malloc'd, "" for none, NULL for an address
+ * the checkout does not answer. */
+static char *wpt_headers(const char *url) {
+    char *head=NULL;
+    size_t cap=256, n=0;
+    if(wpt_serve_own!=NULL) {
+        size_t len=0;
+        free(wpt_serve_own(url,&len,&head));
+        return head;
+    }
     const char *from=wpt_path_of(url);
-    if(from==NULL) return false;
+    if(from==NULL) return NULL;
     size_t plen=strcspn(from,"?#");
     char *path=wpt_must(malloc(plen+1));
     memcpy(path,from,plen); path[plen]='\0';
-    if(wpt_ends(path,".py") || wpt_bad_name(path)!=NULL) { free(path); return false; }
-    size_t len=0;
-    char *bytes=wpt_serve(url,&len);
-    size_t cap=256, n=0;
-    char *head=wpt_must(malloc(cap));
-    head[0]='\0';
-    if(bytes!=NULL) {
-        n=(size_t)snprintf(head,cap,"Content-Type: %s\r\n",wpt_type_of(path));
+    if(!wpt_ends(path,".py") && wpt_bad_name(path)==NULL) {
+        head=wpt_must(malloc(cap));
+        head[0]='\0';
         char *file=wpt_join(wpt_root,path), *slash=strrchr(path,'/');
         char *dirfile=slash!=NULL ? wpt_fmt("%s/%.*s/__dir__.headers",wpt_root,(int)(slash-path),path)
                                   : wpt_fmt("%s/__dir__.headers",wpt_root);
@@ -823,6 +838,35 @@ static bool wpt_fetch_resolve(const char *method, const char *url, fake_answer_t
         wpt_sidecar(side,&head,&n,&cap);
         free(file); free(dirfile); free(side);
     }
+    free(path);
+    return head;
+}
+/* The policies and, when asked for, the sandbox word those lines give a
+ * document or a worker, read as a load's leg reads them (load.c
+ * leg_header). */
+static way_csp_list_t *wpt_policies(const char *lines, uint32_t *sandbox) {
+    way_csp_list_t *list=NULL;
+    for(const char *at=lines;at!=NULL && *at;at+=strcspn(at,"\r\n"),at+=strspn(at,"\r\n")) {
+        size_t nn=strcspn(at,":\r\n");
+        if(at[nn]!=':') continue;
+        const char *v=at+nn+1+strspn(at+nn+1," \t");
+        size_t vn=strcspn(v,"\r\n");
+        list=way_csp_hear(list,at,nn,v,vn);
+        if(sandbox!=NULL) *sandbox=way_csp_sandbox_hear(*sandbox,at,nn,v,vn);
+    }
+    return list;
+}
+static bool wpt_fetch_resolve(const char *method, const char *url, fake_answer_t *out, char **scratch) {
+    (void)method;
+    char *lines=wpt_headers(url);
+    if(lines==NULL) return false;
+    size_t len=0, plen=strcspn(url,"?#");
+    char *path=wpt_must(malloc(plen+1));
+    memcpy(path,url,plen); path[plen]='\0';
+    char *bytes=wpt_serve(url,&len);
+    char *head=bytes!=NULL ? wpt_fmt("Content-Type: %s\r\n%s",wpt_type_of(path),lines) : wpt_strdup("");
+    size_t n=strlen(head);
+    free(lines);
     /* One block the fake frees after the fetch: the head, then the body. */
     char *block=wpt_must(malloc(n+1+len+1));
     memcpy(block,head,n+1);
@@ -869,6 +913,7 @@ static bool wpt_cancel_image(os64_work_id_t id)
     return false;
 }
 
+static bool wpt_never_cancelled(void *ctx) { (void)ctx; return false; }
 /* The worker's answer to every fetch the window has out, as the pool would
  * reap them: true when there was one. */
 static bool wpt_answer(void) {
@@ -902,6 +947,12 @@ static bool wpt_answer(void) {
         if(bytes!=NULL) {
             got->ok=true; got->length=len; got->source=wpt_product(len+1);
             memcpy(got->source,bytes,len+1);
+            /* A worker's own script brings what its response names. */
+            if(job->worker!=0 && !job->import && job->blob==NULL && strncmp(job->url,"data:",5)!=0) {
+                char *lines=wpt_headers(job->url);
+                got->policies=wpt_policies(lines,NULL);
+                free(lines);
+            }
         }
         free(bytes);
         os64_strcopy(got->url,sizeof(got->url),job->url);
@@ -944,6 +995,17 @@ static bool wpt_answer(void) {
         wpt_images[0]=wpt_images[--wpt_nimages];void *got=NULL;
         work.run(work.job,NULL,NULL,&got);reaped(id,work.job,got);any=true;
     }
+    /* A frame's document: the real trip, whose libfetch (faked) the checkout
+     * answers as it answers a script's request, its sidecar's headers with
+     * it. */
+    while(nframe_jobs>0) {
+        os64_work_id_t id=frame_jobs[0].id; yonder_trip_t *job=frame_jobs[0].job;
+        frame_jobs[0]=frame_jobs[--nframe_jobs];
+        void *got=NULL;
+        (void)yonder_trip_run(job,wpt_never_cancelled,NULL,&got);
+        reaped(id,job,got);
+        any=true;
+    }
     if(pool_work.job && *(const uint32_t *)pool_work.job==YONDER_JOB_TRIP)
         wpt_navigated=true;
     return any;
@@ -972,6 +1034,10 @@ static bool wpt_turns(void) {
         more=coming_turn() || more;
         if (s_web_audio) more=media_turn() || more;
         more=script_turn() || more;
+        if(s_frames_switch) {
+            frames_turn();
+            more=frames_load_turn() || s_frame_queued!=0 || more;
+        }
         more=bodies_turn() || more;
         motion_tick();
         /* The rendering step's intersection observations, where the window
@@ -1148,6 +1214,88 @@ static char *wpt_results_text(void) {
     return NULL;
 }
 
+/* `url` visited in a window of its own: `html` posted as its load's bytes
+ * under a head of `lines`, and the loop turned until `result` answers a
+ * text (malloc'd, the answer here), the page is done for, or `budget`
+ * milliseconds of its clock are spent; NULL then, with `out->why` saying
+ * which. The window and every job of it are gone on the return. */
+static char *wpt_visit(const char *url, const char *html, size_t len, const char *lines, uint64_t budget,
+                       char *(*result)(void), wpt_outcome_t *out) {
+    wpt_serve_broken=false;
+    fake_fetch_reset();
+    fake_resolve=wpt_fetch_resolve;
+    stream_window();
+    pool_submit_hook=wpt_submit;pool_cancel_hook=wpt_cancel_image;
+    g.scripts_on=true; g.script_ms=5000; now_ms=100; clock_step=1000;
+    now_us_read_ms=WPT_READ_MS;
+    /* Each page's frames start from none: the clock starts again, and a
+     * frame plan that remembered the last page's times would hand this
+     * page's animations a time from that page's end. */
+    s_frames=(frame_plan_t){0};
+    g.modern=!wpt_modern_off;
+    s_web_audio = !strncmp(wpt_dir, "webaudio/", 9);
+    if (s_web_audio) yonder_audio_graph_init(offline_ready);
+    s_frames_switch = !strcmp(wpt_dir, "trusted-types");
+    s_ranges=true;
+    s_shadow_dom=true;
+    wpt_navigated=false;
+    /* The window's dedicated workers, made as yonder makes them, and left
+     * at the page's end as its leave leaves them. */
+    workers_begin();
+    s_worker_reads_move=true;
+    start_trip(url,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    if(pool_work.job==NULL || !g.stream.active) {
+        out->unjudged=true;
+        out->why="the window did not start the navigation";
+        workers_leave(); stream_window_drop(); clock_step=0; now_us_read_ms=0;
+        return NULL;
+    }
+    way_head_t h=stream_head("text/html","",false);
+    os64_strcopy(h.url,sizeof(h.url),url);
+    /* What a document is given from its head's lines: Last-Modified
+     * (document.lastModified), its sandbox word and its policies. */
+    h.csp=wpt_policies(lines,&h.sandbox);
+    for(const char *at=lines;at!=NULL && *at;at+=strcspn(at,"\r\n"),at+=strspn(at,"\r\n"))
+        if(strncasecmp(at,"Last-Modified:",14)==0) {
+            const char *v=at+14+strspn(at+14," \t");
+            size_t vn=strcspn(v,"\r\n");
+            if(vn<sizeof(h.last_modified)) { memcpy(h.last_modified,v,vn); h.last_modified[vn]='\0'; }
+        }
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,len,YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    /* The fetch has said everything it will; the pool lets its job go, as
+     * it does a worker's that returned. */
+    void *trip=pool_work.job;
+    memset(&pool_work,0,sizeof(pool_work));
+    reaped(pool_work_id,trip,NULL);
+    uint64_t began=now_ms;
+    char *text=NULL;
+    for(;;) {
+        if(!wpt_turns()) { out->why="the loop never came to rest"; break; }
+        if((text=result())!=NULL) break;
+        if(wpt_navigated) { out->why="the page navigated away"; break; }
+        if(now_ms-began>=budget) {
+            bool stopped=g.page.scripts!=NULL && !yonder_scripts_alive(g.page.scripts);
+            out->why=stopped ? "its scripts were stopped (time or memory)" : "the harness never reported";
+            break;
+        }
+        if (s_web_audio) nanosleep(&(struct timespec){.tv_nsec=100000}, NULL);
+        now_ms+=WPT_TICK_MS;
+        clock_us+=(int64_t)WPT_TICK_MS*1000;
+        wpt_frame();
+    }
+    while(wpt_answer()) {}
+    workers_leave();
+    stream_window_drop();
+    pool_submit_hook=NULL;pool_cancel_hook=NULL;
+    check(wpt_nimages==0,"wpt: image jobs released");
+    check(nscript_jobs==0,"wpt: every script fetch was answered or cancelled");
+    nscript_jobs=0;
+    clock_step=0; now_us_read_ms=0;
+    return text;
+}
+
 static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
     memset(out,0,sizeof(*out));
     bool long_timeout=false;
@@ -1173,91 +1321,15 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
      * a secure context's members ([SecureContext]) need. */
     char *url=wpt_fmt("%s%s/%s",strstr(page->name,".https.")!=NULL ? WPT_ORIGIN_HTTPS : WPT_ORIGIN,
                       wpt_dir,page->name);
-    wpt_serve_broken=false;
-    fake_fetch_reset();
-    fake_resolve=wpt_fetch_resolve;
-    stream_window();
-    pool_submit_hook=wpt_submit;pool_cancel_hook=wpt_cancel_image;
-    g.scripts_on=true; g.script_ms=5000; now_ms=100; clock_step=1000;
-    now_us_read_ms=WPT_READ_MS;
-    /* Each page's frames start from none: the clock starts again, and a
-     * frame plan that remembered the last page's times would hand this
-     * page's animations a time from that page's end. */
-    s_frames=(frame_plan_t){0};
-    g.modern=!wpt_modern_off;
-    s_web_audio = !strncmp(wpt_dir, "webaudio/", 9);
-    if (s_web_audio) yonder_audio_graph_init(offline_ready);
-    s_ranges=true;
-    s_shadow_dom=true;
-    wpt_navigated=false;
-    /* The window's dedicated workers, made as yonder makes them, and left
-     * at the page's end as its leave leaves them. */
-    workers_begin();
-    s_worker_reads_move=true;
-    start_trip(url,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
-    if(pool_work.job==NULL || !g.stream.active) {
-        out->unjudged=true;
-        out->why="the window did not start the navigation";
-        free(html); free(url); workers_leave(); stream_window_drop(); clock_step=0; now_us_read_ms=0;
-        return;
-    }
-    way_head_t h=stream_head("text/html","",false);
-    os64_strcopy(h.url,sizeof(h.url),url);
-    /* The page's own head says what its `.headers` sidecar says of the
-     * one header a document reads from its head, Last-Modified
-     * (document.lastModified). */
-    if(page->kind==WPT_HTML) {
-        size_t sn=0, scap=64;
-        char *side=wpt_fmt("%s.headers",page->source), *lines=wpt_must(malloc(scap));
-        lines[0]='\0';
-        wpt_sidecar(side,&lines,&sn,&scap);
-        for(char *at=lines;*at;at+=strcspn(at,"\r\n"),at+=strspn(at,"\r\n"))
-            if(strncasecmp(at,"Last-Modified:",14)==0) {
-                const char *v=at+14+strspn(at+14," \t");
-                size_t vn=strcspn(v,"\r\n");
-                if(vn<sizeof(h.last_modified)) { memcpy(h.last_modified,v,vn); h.last_modified[vn]='\0'; }
-            }
-        free(side); free(lines);
-    }
-    yonder_mail_post_head(g.stream.mail,&h);
-    stream_post_body((const uint8_t *)html,len,YONDER_STREAM_CHUNK);
-    stream_post_verdict(true,OS64_FETCH_OK,"");
-    free(html); free(url);
-    /* The fetch has said everything it will; the pool lets its job go, as
-     * it does a worker's that returned. */
-    void *trip=pool_work.job;
-    memset(&pool_work,0,sizeof(pool_work));
-    reaped(pool_work_id,trip,NULL);
-    uint64_t budget=long_timeout ? WPT_LONG_BUDGET_MS : WPT_BUDGET_MS, began=now_ms;
-    char *text=NULL;
-    for(;;) {
-        if(!wpt_turns()) { out->why="the loop never came to rest"; break; }
-        if((text=wpt_results_text())!=NULL) break;
-        if(wpt_navigated) { out->why="the page navigated away"; break; }
-        if(now_ms-began>=budget) {
-            bool stopped=g.page.scripts!=NULL && !yonder_scripts_alive(g.page.scripts);
-            out->why=stopped ? "its scripts were stopped (time or memory)" : "the harness never reported";
-            break;
-        }
-        if (s_web_audio) nanosleep(&(struct timespec){.tv_nsec=100000}, NULL);
-        now_ms+=WPT_TICK_MS;
-        clock_us+=(int64_t)WPT_TICK_MS*1000;
-        wpt_frame();
-    }
+    char *lines=page->kind==WPT_HTML ? wpt_headers(url) : NULL;
+    char *text=wpt_visit(url,html,len,lines,long_timeout?WPT_LONG_BUDGET_MS:WPT_BUDGET_MS,wpt_results_text,out);
+    free(html); free(url); free(lines);
     if(text!=NULL) {
         out->reported=true;
         for(char *save=NULL,*line=strtok_r(text,"\n",&save);line;line=strtok_r(NULL,"\n",&save))
             wpt_list_add(&out->lines,wpt_strdup(line));
         free(text);
     }
-    while(wpt_answer()) {}
-    workers_leave();
-    stream_window_drop();
-    pool_submit_hook=NULL;pool_cancel_hook=NULL;
-    check(wpt_nimages==0,"wpt: image jobs released");
-    check(nscript_jobs==0,"wpt: every script fetch was answered or cancelled");
-    nscript_jobs=0;
-    clock_step=0; now_us_read_ms=0;
     if(wpt_serve_broken) {
         wpt_list_free(&out->lines);
         out->reported=false;
@@ -1419,6 +1491,7 @@ static bool wpt_pages_sound(void) {
     return ok;
 }
 
+#ifndef WPT_HOST_NO_MAIN    /* a suite built on this runner has its own */
 static int wpt_usage(void) {
     fprintf(stderr,"usage: test_yonder_wpt_host --wpt <checkout> --dir <dir> --expect <file>"
         " [--pages <file>] [--update] [--only <substring>] [--report <file>] [--modern-off] [--fault]"
@@ -1659,3 +1732,4 @@ int main(int argc, char **argv) {
     wpt_list_free(&passes);
     return rc;
 }
+#endif

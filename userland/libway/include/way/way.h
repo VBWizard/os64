@@ -518,6 +518,8 @@ typedef struct {
     // asked for; and what the permanent ones said about keeping them.
     bool passing_hop;
     way_chain_t chain;
+    // The policies the head just heard gave (csp.h), a redirect's let go.
+    way_csp_list_t *policies;
     // The cookies the fetch's hops left out for want of room (jar.h), for
     // the face's record of the page that asked.
     way_cookies_short_t cookies_short;
@@ -544,6 +546,10 @@ typedef struct {
     // asked for only then.
     bool kept;
     os64_fetch_status_t fetch;              // the fetch's verdict, when there was one
+    // For a worker's own script (WAY_DEST_WORKER) alone, its response's
+    // policies, the caller's to release (way_csp_release): NULL for none,
+    // and for every other body.
+    way_csp_list_t *policies;
 } way_whole_t;
 
 // A GET of `url` read whole, of at most `cap` bytes, through the hooks'
@@ -552,7 +558,9 @@ typedef struct {
 // redirects), kept when the reply allows. A request whose metadata is mode
 // same-origin follows no redirect off its origin: that 3xx is the answer
 // (Fetch § 4.1). `opt` carries the rest of the request — agent, accept,
-// extra headers — and is the caller's; the hooks are set on it here. True
+// extra headers — and is the caller's; the hooks are set on it here, its
+// on_header among them. A worker's own script is served from the cache only
+// when the kept reply is known to have named no policy (way_entry_t). True
 // when there is a body whole, whatever its status: a 404's page is a
 // body. False with `out->fetch` saying why when there is none, or when it
 // was longer than `cap`; `out` holds no bytes then.

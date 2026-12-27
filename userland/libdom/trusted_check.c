@@ -585,38 +585,71 @@ void d_script_given_end(os64_dom_t *dom, const DScriptGiven *given)
     if (dom->script_given == given) dom->script_given = given->before;
 }
 
-/* Where the document asks, a script's text at prepare that is not its slot's
- * is judged (§ 5.10): what throws is dropped, for a script that does not run
- * tells the page nothing but its event. */
-int d_script_judged(os64_dom_t *dom, const os64_html_node_t *script, char **text, size_t *length)
+/* A text about to run, asked about as `sink`: 1 with `*text` what runs, an
+ * os64_malloc'd copy; 0, refused; -1 with an exception nothing may catch
+ * pending. What a policy throws is dropped: a text that does not run tells
+ * the page nothing but its event. */
+static int run_judged(os64_dom_t *dom, JSContext *ctx, const char *source, size_t source_length, const char *sink,
+                      char **text, size_t *length)
 {
     *text = NULL;
-    if (!d_trusted_asks(dom) || slot_matches(dom, script)) return 1;
-    JSContext *ctx = os64_js_query_realm_context(&dom->query, dom->realm);
-    if (ctx == NULL) return 0;
-    Gather own = {0};
-    static const os64_html_change_t kNone = {.kind = OS64_HTML_CHANGE_ATTR};
-    gather_before(&own, script, &kNone);
-    char *copy = js_malloc(ctx, own.length + 1);
-    JSValue source = JS_EXCEPTION, answer = JS_UNDEFINED;
-    if (copy != NULL) {
-        own = (Gather){.out = copy};
-        gather_before(&own, script, &kNone);
-        source = JS_NewStringLen(ctx, copy, own.length);
-        js_free(ctx, copy);
-    }
+    JSValue asked = JS_NewStringLen(ctx, source, source_length), answer = JS_UNDEFINED;
     DTrustedDefault how;
-    DTrustedVerdict verdict = JS_IsException(source) ? D_TRUSTED_FAILED
-        : d_trusted_judge(dom, ctx, source, D_TRUSTED_SCRIPT, "HTMLScriptElement text", &answer, &how);
-    JS_FreeValue(ctx, source);
+    DTrustedVerdict verdict = JS_IsException(asked) ? D_TRUSTED_FAILED
+        : d_trusted_judge(dom, ctx, asked, D_TRUSTED_SCRIPT, sink, &answer, &how);
+    JS_FreeValue(ctx, asked);
     const char *bytes = verdict == D_TRUSTED_TAKEN ? JS_ToCStringLen(ctx, length, answer) : NULL;
     if (bytes != NULL) *text = os64_malloc(*length + 1);
     if (*text != NULL) os64_memcpy(*text, bytes, *length + 1);
     if (bytes != NULL) JS_FreeCString(ctx, bytes);
     JS_FreeValue(ctx, answer);
     if (JS_HasException(ctx)) {
-        if (!d_exception_catchable(ctx)) return -1;
+        if (!d_exception_catchable(ctx)) {
+            os64_free(*text);
+            *text = NULL;
+            return -1;
+        }
         JS_FreeValue(ctx, JS_GetException(ctx));
     }
     return *text != NULL;
+}
+
+/* Where the document asks, a script's text at prepare that is not its
+ * slot's is judged (§ 5.10). */
+int d_script_judged(os64_dom_t *dom, const os64_html_node_t *script, char **text, size_t *length)
+{
+    *text = NULL;
+    if (!d_trusted_asks(dom) || slot_matches(dom, script)) return 1;
+    JSContext *ctx = os64_js_query_realm_context(&dom->query, dom->realm);
+    if (ctx == NULL) return 0;
+    static const os64_html_change_t kNone = {.kind = OS64_HTML_CHANGE_ATTR};
+    Gather own = {0};
+    gather_before(&own, script, &kNone);
+    char *copy = os64_malloc(own.length + 1);
+    if (copy == NULL) return 0;
+    own = (Gather){.out = copy};
+    gather_before(&own, script, &kNone);
+    int judged = run_judged(dom, ctx, copy, own.length, "HTMLScriptElement text", text, length);
+    os64_free(copy);
+    return judged;
+}
+
+/* A `javascript:` address's code, about to run in this document (§ 5.6, row
+ * 28): judged as a task of its own, since a policy's callback may run. */
+bool os64_dom_address_judged(os64_dom_t *dom, const char *source, size_t source_length, char **text, size_t *length,
+                             os64_js_outcome_t *outcome)
+{
+    *text = NULL;
+    os64_memset(outcome, 0, sizeof(*outcome));
+    if (dom == NULL || dom->closed || !d_trusted_asks(dom)) return true;
+    if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, "javascript: address", outcome) != OS64_JS_OK)
+        return false;
+    os64_js_outcome_t access;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+    int judged = ctx == NULL ? 0 : run_judged(dom, ctx, source, source_length, "Location href", text, length);
+    os64_js_status_t status = d_task_finish(dom, outcome);
+    if (judged > 0 && (status == OS64_JS_OK || status == OS64_JS_EXCEPTION)) return true;
+    os64_free(*text);
+    *text = NULL;
+    return false;
 }

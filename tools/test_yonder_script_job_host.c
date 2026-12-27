@@ -86,9 +86,20 @@ void os64_yield(void)
 {
 }
 
-/* The fetch: this body, the cache holding it or not. */
+/* libdom's judgement of a type, for an imported script, which no job here
+ * is: libdom's tests hold it. */
+bool os64_dom_javascript_mime(const char *value, size_t length)
+{
+    (void)value; (void)length;
+    return true;
+}
+
+/* The fetch: this body, the cache holding it or not, its response's
+ * policies and its status. */
 static const char *s_body;
 static bool s_kept;
+static way_csp_list_t *s_policies;
+static int32_t s_status = 200;
 bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *opt, size_t cap,
                      way_whole_t *out)
 {
@@ -98,7 +109,8 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
     out->bytes = os64_malloc(n);
     memcpy(out->bytes, s_body, n);
     out->len = n;
-    out->status = 200;
+    out->status = s_status;
+    out->policies = way_csp_hold(s_policies);
     snprintf(out->url, sizeof(out->url), "%s", url);
     snprintf(out->charset, sizeof(out->charset), "utf-8");
     out->kept = s_kept;
@@ -232,6 +244,21 @@ int main(void)
     release(got);
     s_no_jar = false;
     s_kept = false;
+
+    // A response's policies (a worker's script has them) go with the script,
+    // and its release lets them go, whether the body was usable or not.
+    s_policies = way_csp_hear(NULL, "content-security-policy", 23, "require-trusted-types-for 'script'", 34);
+    got = run("http://x.test/w.js");
+    expect("policies: carried with the script", got != NULL && got->ok && got->policies == s_policies &&
+                                                    way_csp_requires(got->policies));
+    release(got);
+    s_status = 404;
+    got = run("http://x.test/w.js");
+    expect("policies: a script refused by its status leaks none", got != NULL && !got->ok);
+    release(got);
+    s_status = 200;
+    way_csp_release(s_policies);
+    s_policies = NULL;
 
     // The write job writes what it holds, and its release frees it.
     yonder_bytecode_job_t *job = os64_calloc(1, sizeof(*job));

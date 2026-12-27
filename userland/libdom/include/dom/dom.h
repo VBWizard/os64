@@ -864,6 +864,10 @@ os64_dom_cluster_limits_t os64_dom_cluster_bytes(const os64_dom_cluster_t *);
  * that inherits its list is given. Borrowed until a task next runs or the
  * binding goes; NULL for none. */
 struct way_csp_list *os64_dom_policies(const os64_dom_t *);
+/* The same for a document with no binding: `list`, whose hold is consumed,
+ * with the policies of the `<meta>` elements in its head as it stands. The
+ * answer's hold is the caller's; NULL for none. */
+struct way_csp_list *os64_dom_head_policies(const os64_html_document_t *document, struct way_csp_list *list);
 
 /* Owner-thread document departure. Mark is allocation-free and idempotent;
  * it stops new activity, including when called from a native callback, but
@@ -2431,6 +2435,15 @@ bool os64_dom_script_parsed(const os64_html_node_t *node);
  * answered for it (TRUSTED_TYPES.md § 5.10), `*length` bytes ending in a NUL
  * and borrowed for the call. */
 const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *script, size_t *length);
+/* Asked before the code of a `javascript:` address (`source`, decoded) runs
+ * in this document, as one task (TRUSTED_TYPES.md § 5.6): whether it runs.
+ * `*text` is what runs instead, os64_malloc'd and the caller's, `*length`
+ * bytes ending in a NUL, or NULL for the source as it was. False when the
+ * document's policies refuse it, its default policy throws, or the task
+ * could not run (`outcome` says which); true at once, with no task, for a
+ * document that asks nothing. Owner thread, between tasks. */
+bool os64_dom_address_judged(os64_dom_t *dom, const char *source, size_t source_length, char **text, size_t *length,
+                             os64_js_outcome_t *outcome);
 /* Whether a Content-Type value (`length` bytes) names JavaScript: its
  * essence, before any `;` and without the white space around it, in any
  * case, is one of the same sixteen essences a script's type is judged by.

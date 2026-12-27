@@ -19,6 +19,7 @@
 #include "flow/flow.h"
 #include "garb/cascade.h"
 #include "way/way.h"
+#include "way/csp.h"
 #include "way/sandbox.h"
 #include "image/icon_theme.h"
 #include "image/image.h"
@@ -1346,8 +1347,16 @@ typedef struct Page {
     // request_origin, and its scripts host's frames_origin and
     // yonder_scripts_requester); id 0 when no token was left, an opaque
     // origin equal to nothing.
+    // THE POLICIES (TRUSTED_TYPES.md § 5.3): `policies`, a hold on the list
+    // the document was born with (NULL for none): its response's, or for a
+    // document made of another's the one that document had then. What its
+    // `<meta>` elements add is its binding's (page_policies answers both).
+    // `response_status` is its response's, 0 for a document no response
+    // made. Both fixed at its commit, as the sandbox word is.
     struct FrameLoad *load;
     uint32_t sandbox;
+    way_csp_list_t *policies;
+    uint16_t response_status;
     way_origin_t frame_origin, sandbox_origin;
     bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed, frame_srcdoc;
     bool frame_memory, frame_born;
@@ -2335,6 +2344,7 @@ static void page_clear(Page *p)
     way_page_clear(&p->way);
     os64_page_request_free(&p->sent);
     os64_free(p->box_scrolls);
+    way_csp_release(p->policies);
     bool audit = s_script_audit && p->scripting;
     os64_memset(p, 0, sizeof(*p));
     if (audit) {
@@ -5165,6 +5175,8 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // `blob`, the blob: entry taken at the ask for a blob: address
 // (yonder_navigation_t.blob), borrowed: a frame's load holds its own
 // (FrameLoad.blob); NULL for none, or for an ask that took none.
+// `policies`, the asking document's at the ask, borrowed, for the
+// about:blank, data: or blob: document it asks a frame for.
 typedef struct {
     const char *from;
     const way_origin_t *origin;
@@ -5173,7 +5185,10 @@ typedef struct {
     bool encrypted;
     uint64_t at_us;
     os64_dom_blob_t *blob;
+    way_csp_list_t *policies;
 } PageAsk;
+
+static way_csp_list_t *page_policies(Page *p);
 
 static void frame_navigate(Page *c, uint64_t at_us);
 static void page_origin(Page *p, way_origin_t *out);
@@ -5299,6 +5314,7 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     os64_strcopy(child->way.url, sizeof(child->way.url), "about:blank");
     child->frame_seen = true;
     child->sandbox = word;
+    child->policies = page_policies(p);
     page_origin(p, &child->frame_origin);
     if (child->sandbox & WAY_SANDBOX_ORIGIN)
         child->frame_origin = (way_origin_t){.opaque = true};
@@ -5945,6 +5961,18 @@ static void page_origin(Page *p, way_origin_t *out)
         way_origin_of(page_address(p, &cap), 0, out);
 }
 
+// The policies of the document `p` shows, as they stand now
+// (TRUSTED_TYPES.md § 5.3), a hold of the caller's: its binding's, or while
+// it has none, since only a script adds one unseen, those it was born with
+// and what the `<meta>` elements in its head add.
+static way_csp_list_t *page_policies(Page *p)
+{
+    const os64_dom_t *binding = yonder_scripts_binding(page_host(p));
+    if (binding != NULL)
+        return way_csp_hold(os64_dom_policies(binding));
+    return os64_dom_head_policies(frames_doc(p), way_csp_hold(p->policies));
+}
+
 // Whether `p`'s document arrived encrypted (Page.encrypted), an inheriting
 // document's as the document it inherits from.
 static bool page_encrypted(Page *p)
@@ -6037,6 +6065,8 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_
     document->loaded = c->load_begun || !c->frame_navigated || c->frame_aborted;
     document->last_modified = c->frame_modified;
     document->sandbox = c->sandbox;
+    document->policies = c->policies;
+    document->response_status = c->response_status;
     document->timing = &c->frame_timing;
 }
 
@@ -6263,7 +6293,10 @@ static char *text_copy(const char *text)
 // refuses it an origin makes its origin opaque with no identity whatever
 // `origin` said, the binding minting it a new one (frame_bound_origin),
 // while a document of NULL `origin` still inherits its creator's base and
-// encryption.
+// encryption. Its policies are its load's (`head`'s, which a load from
+// memory carries too: frame_navigate_to, frame_js_commit); with no load,
+// the asker's, or the parent's for a document that inherits; and none for
+// an empty document of an origin of its own.
 static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head,
                                const PageAsk *asked, uint32_t word)
 {
@@ -6271,6 +6304,11 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     c->frame_timing = c->frame_next;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
     c->sandbox = word;
+    way_csp_list_t *policies = head != NULL ? way_csp_hold(head->csp) : asked != NULL ? way_csp_hold(asked->policies)
+                             : origin == NULL ? page_policies(c->parent) : NULL;
+    way_csp_release(c->policies);
+    c->policies = policies;
+    c->response_status = head != NULL && head->status > 0 ? (uint16_t)head->status : 0;
     c->frame_inherits = origin == NULL;
     c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;
     c->frame_memory = head != NULL && c->load != NULL && c->load->memory;
@@ -6488,6 +6526,7 @@ static void frame_load_end(Page *c, bool keep)
     yonder_mail_drop(l->mail);
     os64_free(l->bytes);
     os64_free(l->base);
+    way_csp_release(l->head.csp);
     os64_dom_blob_release(l->blob);
     if (l->parser != NULL && keep) {
         page_doc_set(c, os64_html_parser_finish(l->parser));
@@ -6954,6 +6993,8 @@ static bool frame_js_commit(Page *c, char *text, size_t length)
     // and W; Firefox keeps the response's refusals and reads the attribute
     // again).
     l->sandbox = c->sandbox;
+    // Its policies too, as they stand, its `<meta>` elements' among them.
+    l->head.csp = page_policies(c);
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), c->way.url);
     os64_strcopy(l->referrer, sizeof(l->referrer), facts.referrer);
@@ -7254,6 +7295,13 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         page_origin(c->parent, &l->initiator);
     }
     l->asker = ask != NULL && ask->from != NULL;
+    // A document made here takes a list as its response would have brought
+    // one: a srcdoc one its parent's, whoever set the attribute, a data: or
+    // blob: one the asker's.
+    if (l->srcdoc || (l->memory && !l->asker))
+        l->head.csp = page_policies(c->parent);
+    else if (l->memory)
+        l->head.csp = way_csp_hold(ask->policies);
     c->load = l;
     s_frame_loads++;
     s_frame_queued++;
@@ -7625,7 +7673,8 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
     bool based = l->srcdoc && parent_doc != NULL && page_base_address(c->parent, fallback, sizeof(fallback)) &&
                  os64_page_base_in(parent_doc, fallback, inherited, sizeof(inherited));
     const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, based ? inherited : NULL,
-                                             &c->frame_next, l->sandbox};
+                                             &c->frame_next, l->sandbox, l->head.csp,
+                                             l->head.status > 0 ? (uint16_t)l->head.status : 0};
     os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
     int64_t status;
     os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;
@@ -14502,6 +14551,7 @@ static void stream_drop(void)
     yonder_mail_drop(g.stream.mail);
     if (g.stream.has_sent)
         os64_page_request_free(&g.stream.sent);
+    way_csp_release(g.stream.page.policies);
     os64_memset(&g.stream, 0, sizeof(g.stream));
 }
 
@@ -27341,12 +27391,12 @@ static bool navigation_source(void *opaque, const yonder_scripts_t *source, os64
     return os64_strcopy(out->source_url, sizeof(out->source_url), page_referrer_address(p)) < sizeof(out->source_url);
 }
 
-// The root's scripts host for `doc`, its response's word `sandbox` and the
-// opaque identity minted with it (Page.sandbox_origin).
+// The root's scripts host for `doc`, with what its response gave its page
+// `p`: its word, the opaque identity minted with it
+// (Page.sandbox_origin), its policies and its status.
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
                                       const char *url, bool encrypted, uint64_t serial,
-                                      yonder_diag_t *diag, bool modern, uint32_t sandbox,
-                                      way_origin_t sandbox_origin)
+                                      yonder_diag_t *diag, bool modern, const Page *p)
 {
     char referrer[OS64_URL_REF_MAX];
     int64_t modified;
@@ -27387,8 +27437,9 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .navigation_loaded = navigation_loaded, .navigation_source = navigation_source,
         .windows = kWindows, .opened = windows_opened, .window_name_take = windows_name_take,
         .retiring = windows_retiring, .workers = kWorkers,
-        .keyboard_at = script_keyboard_at, .window_word = script_window_word, .sandbox = sandbox,
-        .sandbox_origin = sandbox_origin, .address_string = s_frames_switch ? frame_js_answer : NULL};
+        .keyboard_at = script_keyboard_at, .window_word = script_window_word, .sandbox = p->sandbox,
+        .sandbox_origin = p->sandbox_origin, .policies = p->policies,
+        .response_status = p->response_status, .address_string = s_frames_switch ? frame_js_answer : NULL};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -27428,9 +27479,11 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
             diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                       came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
         yonder_workers_script(s_workers, job->worker, came, came ? got->source : NULL, came ? got->length : 0,
-                              came ? got->url : NULL);
-        if (came)
+                              came ? got->url : NULL, came ? got->policies : NULL);
+        if (came) {
             got->source = NULL;
+            got->policies = NULL;
+        }
         return;
     }
     yonder_scripts_t *host = scripts_for_document(job->page);
@@ -28830,6 +28883,7 @@ static void frames_navigations(Page *root)
     if (top_owed) {
         frames_navigation_perform(root, &top);
         os64_dom_blob_release(top.blob);
+        way_csp_release(top.policies);
     }
 }
 
@@ -28848,6 +28902,7 @@ static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yo
         return false;
     frames_navigation_perform(p, nav);
     os64_dom_blob_release(nav->blob);
+    way_csp_release(nav->policies);
     return true;
 }
 
@@ -28857,7 +28912,7 @@ static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yo
 static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
     PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,
-                   nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted, nav->asked_us, nav->blob};
+                   nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted, nav->asked_us, nav->blob, nav->policies};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
         page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
@@ -34169,8 +34224,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         g.stream.state = os64_page_state_create(doc, 0);
         g.stream.scripts = g.stream.state != NULL
             ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
-                           g.stream.diag, g.stream.modern, g.stream.page.sandbox,
-                           g.stream.page.sandbox_origin) : NULL;
+                           g.stream.diag, g.stream.modern, &g.stream.page) : NULL;
         if (g.stream.scripts == NULL) {
             os64_page_state_free(g.stream.state);
             g.stream.state = NULL;
@@ -34266,6 +34320,9 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     fresh.encrypted = found->encrypted;
     fresh.sandbox = found->sandbox;
     fresh.sandbox_origin = found->sandbox_origin;
+    fresh.policies = found->policies;
+    found->policies = NULL;
+    fresh.response_status = found->response_status;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
     fresh.document = found->document;
@@ -34448,8 +34505,7 @@ static bool stream_host_make(void)
     g.stream.state = os64_page_state_create(doc, 0);
     g.stream.scripts = g.stream.state != NULL
         ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
-                       g.stream.diag, g.stream.modern, g.stream.page.sandbox,
-                       g.stream.page.sandbox_origin) : NULL;
+                       g.stream.diag, g.stream.modern, &g.stream.page) : NULL;
     if (g.stream.scripts == NULL) {
         os64_page_state_free(g.stream.state);
         g.stream.state = NULL;
@@ -34720,6 +34776,10 @@ static bool stream_turn(void)
         stream_join();
         g.stream.page.encrypted = g.stream.head.encrypted;
         stream_take_word(g.stream.head.sandbox);
+        // The head's policies are the page's from here.
+        g.stream.page.policies = g.stream.head.csp;
+        g.stream.head.csp = NULL;
+        g.stream.page.response_status = g.stream.head.status > 0 ? (uint16_t)g.stream.head.status : 0;
         // Before the old page departs or any of the new one's scripts run:
         // the links a policy cuts go now, whatever the body does.
         coop_commit(&g.stream.head, true);
@@ -40411,10 +40471,11 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     bool replace = (navigate->bits & OWL_NAVIGATE_REPLACE) != 0;
     // The asker's base and encryption do not cross the pipe: an
     // about:blank it asks a frame here for resolves no relative reference
-    // and reads as in the clear (DEBTS.md).
+    // and reads as in the clear, and its policies do not either, so a
+    // document made of it has none (DEBTS.md).
     PageAsk ask = {from, &origin, false,
                    replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace,
-                   NULL, false, 0, NULL};
+                   NULL, false, 0, NULL, NULL};
     page_navigate(p, address, &ask);
 }
 
@@ -40746,7 +40807,9 @@ static void workers_missing(void *opaque, os64_dom_t *owner, const char *kind, c
 
 // The provider's start (dom/workers.h): the record, with what the worker
 // is born under — the window's agent, the page's memory and task budget,
-// the console its lines go to, the page's blob store.
+// the console its lines go to, the page's blob store, and the policies of
+// the document that made it for a worker with no response of its own
+// (TRUSTED_TYPES.md § 5.3).
 static os64_dom_link_t workers_start(void *opaque, os64_dom_t *source, const char *url, const char *name,
                                      size_t name_length, os64_dom_credentials_t credentials)
 {
@@ -40754,10 +40817,12 @@ static os64_dom_link_t workers_start(void *opaque, os64_dom_t *source, const cha
     yonder_scripts_t *host = workers_host(source);
     if (s_workers == NULL || host == NULL)
         return OS64_DOM_NO_LINK;
+    bool local = os64_strlen(url) > 5 && (os64_memcmp(url, "data:", 5) == 0 || os64_memcmp(url, "blob:", 5) == 0);
     const yonder_worker_spec_t spec = {
         .owner = source, .url = url, .name = name, .name_length = name_length, .credentials = credentials,
         .agent = script_user_agent(NULL), .memory = s_memory, .execution_ms = yonder_scripts_execution_ms(host),
-        .console = yonder_scripts_console_handle(), .blobs = yonder_scripts_blobs(host)};
+        .console = yonder_scripts_console_handle(), .blobs = yonder_scripts_blobs(host),
+        .policies = local ? os64_dom_policies(source) : NULL};
     return yonder_workers_start(s_workers, &spec);
 }
 

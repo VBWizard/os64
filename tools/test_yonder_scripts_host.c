@@ -1396,7 +1396,7 @@ static void probe_page(const char *html, bool scripts) {
         /* A finished document's inline scripts are queued as CONNECTED
          * scripts, in tree order: the shown page's ready list, one a turn. */
         g.page.scripts=scripts_host(g.page.way.doc,g.page.state,
-            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox,g.page.sandbox_origin);
+            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,&g.page);
         for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
                 yonder_scripts_connected(g.page.scripts,n);
@@ -3470,8 +3470,8 @@ static void bounded_resources(void) {
     probe_page("<script>var held=document.body;</script><script>document.body.id='later';</script>",true);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     cut_arm(&engine_cut, attempts+1);
-    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true,0,
-                       (way_origin_t){.opaque=true})==NULL,
+    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true,
+                       &g.page)==NULL,
         "a script host the heap refuses publishes nothing");
     cut_disarm(&engine_cut);
     probe_drop();
@@ -4264,7 +4264,7 @@ static void javascript_page(const char *html, bool scripts) {
     if(!scripts) return;
     yonder_scripts_free(g.page.scripts);
     g.page.scripts=scripts_host(g.page.way.doc,os64_page_shared_state(g.page.way.model),
-        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox,g.page.sandbox_origin);
+        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,&g.page);
     for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
         if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
             yonder_scripts_connected(g.page.scripts,n);

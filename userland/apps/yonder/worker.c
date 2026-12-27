@@ -115,6 +115,9 @@ struct Record {
     uint64_t memory, execution_ms;
     int32_t console;
     os64_dom_blob_store_t *blobs;
+    // What the binding is held to (way/csp.h): the window's until the
+    // serving thread is given the record, that thread's until it ends.
+    way_csp_list_t *policies;
     // The origin the worker's binding names and takes blob URLs as
     // (os64_dom_blob_origin), written by the serving thread when the
     // binding is made, before it posts any request, and read by the window
@@ -566,6 +569,7 @@ static void record_free(yonder_workers_t *w, Record *r)
     inbox_free(&r->inbox[0]);
     inbox_free(&r->inbox[1]);
     os64_dom_blob_store_free(r->blobs);
+    way_csp_release(r->policies);
     os64_free(r->url);
     os64_free(r->name);
     os64_free(r->agent);
@@ -617,7 +621,9 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
     r->url = copy_text(spec->url);
     r->name = copy_span(spec->name != NULL ? spec->name : "", spec->name != NULL ? spec->name_length : 0);
     r->agent = spec->agent != NULL ? copy_text(spec->agent) : NULL;
-    if (r->url == NULL || r->name == NULL || (spec->agent != NULL && r->agent == NULL)) {
+    bool copied = way_csp_copy(spec->policies, &r->policies);
+    if (r->url == NULL || r->name == NULL || (spec->agent != NULL && r->agent == NULL) || !copied) {
+        way_csp_release(r->policies);
         os64_free(r->url);
         os64_free(r->name);
         os64_free(r->agent);
@@ -653,28 +659,37 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
 }
 
 void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, char *source, size_t length,
-                           const char *final_url)
+                           const char *final_url, way_csp_list_t *policies)
 {
     Record *r = w != NULL ? record_find(w, token) : NULL;
     // script_ready first: a record with no script was given no thread, so
     // its state is the window's alone and read here without the lock.
     if (r == NULL || r->script_ready || r->state != W_WAITING) {
         os64_free(source);
+        way_csp_release(policies);
         return;
     }
     r->job = 0;
     char *final = ok ? copy_text(final_url != NULL ? final_url : r->url) : NULL;
-    if (!ok || source == NULL || final == NULL) {
+    bool unread = way_csp_closed(policies);
+    if (!ok || source == NULL || final == NULL || unread) {
         os64_free(source);
         os64_free(final);
+        way_csp_release(policies);
         record_end_waiting(r, YONDER_WORKER_END_FAILED,
-                           ok ? "no memory for its script" : "its script could not be fetched");
+                           !ok ? "its script could not be fetched"
+                               : unread ? "its response's Content-Security-Policy could not be kept whole"
+                                        : "no memory for its script");
         w->env.ring(w->env.opaque);
         return;
     }
     r->source = source;
     r->length = length;
     r->final_url = final;
+    if (policies != NULL) {
+        way_csp_release(r->policies);
+        r->policies = policies;
+    }
     r->script_ready = true;
     w->env.ring(w->env.opaque);
 }
@@ -1467,6 +1482,7 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
     options.failed = serving_failed;
     options.host_opaque = s;
     options.blobs = r->blobs;
+    options.policies = r->policies;
     os64_dom_worker_settings_t settings = {&options, r->name, r->name_length, r->token};
     os64_js_outcome_t out;
     os64_dom_t *dom = os64_dom_create_worker(runtime, &settings, &out);

@@ -811,7 +811,7 @@ static os64_dom_link_t start(yonder_workers_t *w, os64_dom_t *owner, const char 
 
 static void give_script(yonder_workers_t *w, os64_dom_link_t token, const char *word)
 {
-    yonder_workers_script(w, token, true, strdup(word), strlen(word), "http://test/w.js");
+    yonder_workers_script(w, token, true, strdup(word), strlen(word), "http://test/w.js", NULL);
 }
 
 // The owner's link, as libdom's provider asks it: a POST (with the
@@ -1061,7 +1061,7 @@ static void case_spin_terminate(yonder_workers_t *w)
 static void case_refusals(yonder_workers_t *w)
 {
     os64_dom_link_t t = start(w, kOwner, "http://test/missing.js");
-    yonder_workers_script(w, t, false, NULL, 0, NULL);
+    yonder_workers_script(w, t, false, NULL, 0, NULL, NULL);
     expect_end(w, t, true, "a script that could not be fetched ends the worker FAILED");
     check(said("FAILED worker http://test/missing.js: its script could not be fetched"),
           "its FAILED line says why");

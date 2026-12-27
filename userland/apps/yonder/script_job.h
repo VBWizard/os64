@@ -63,6 +63,9 @@ typedef struct {
     // no-cors answer from another origin is opaque, and a script run from
     // it says nothing of its errors.
     bool muted;
+    // A worker's own script's: its response's policies (way/csp.h), held;
+    // NULL for none, and for every other script.
+    way_csp_list_t *policies;
 } yonder_script_t;
 
 int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);

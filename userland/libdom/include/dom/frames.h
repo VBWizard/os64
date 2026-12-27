@@ -515,7 +515,9 @@ typedef struct {
  * accepted ask, taken as the source's blob origin, else NULL: the request
  * holds it until a later ask replaces it, the ask is cancelled or the
  * context's request is freed, and lends it to `consume` for that call (a
- * host that keeps it takes a hold of its own). */
+ * host that keeps it takes a hold of its own). `policies` is the source
+ * document's as it stood then (os64_dom_policies; NULL for none), held and
+ * lent as `blob` is. */
 typedef struct {
     os64_dom_t *source, *entry, *target;
     os64_dom_context_t *source_context, *entry_context, *target_context;
@@ -526,6 +528,7 @@ typedef struct {
     char url[OS64_DOM_URL_MAX];
     uint64_t asked_us;
     os64_dom_blob_t *blob;
+    struct way_csp_list *policies;
 } os64_dom_frame_nav_request_t;
 /* `snapshot` fills the activation, the policy inputs and the source's record
  * for an ask; `allow` answers it at enqueue and again at dispatch, when the

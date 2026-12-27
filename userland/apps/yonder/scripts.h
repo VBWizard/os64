@@ -283,6 +283,13 @@ typedef struct {
     // no sandbox); a frame's member takes its document's
     // (yonder_frame_document_t.sandbox).
     uint32_t sandbox;
+    // The policies the document was born with and its response's status
+    // (os64_dom_options_t.policies and response_status): a root's are its
+    // response's, a frame's member takes its document's
+    // (yonder_frame_document_t). Borrowed for the call: the host holds the
+    // list for the binding it makes later.
+    struct way_csp_list *policies;
+    uint16_t response_status;
     // A root's own opaque origin when `sandbox` refuses it one: the host
     // token its page minted with the word (dom/frames.h,
     // os64_dom_host_opaque_origin), which its requests carry before its
@@ -506,6 +513,10 @@ typedef struct {
     // member's binding is made with (os64_dom_options_t.sandbox) and a
     // kept window's arrival carries; 0 for none.
     uint32_t sandbox;
+    // The policies it was born with, borrowed (the member holds its own),
+    // and its response's status, 0 for a document no response made.
+    struct way_csp_list *policies;
+    uint16_t response_status;
     // Its navigation timing as far as it has gone, copied at admission and
     // at a renew: its origin is when the navigation that made it began, so
     // a window made late reads the clock one made at once reads; later
@@ -703,7 +714,9 @@ void yonder_frame_free(yonder_frame_t *frame);
 // when the ask was made on yonder's clock (`asked_us`, where its
 // navigation's time origin is), and the blob: entry libdom took at the ask
 // for a blob: address (`blob`, frames.h's request.blob), a hold of this
-// copy's own that its taker releases (NULL for none). It names no window
+// copy's own that its taker releases (NULL for none), and the asking
+// document's policies then (`policies`, held as the blob is), which a
+// document made of the asker's takes. It names no window
 // of the source's: a request outlives its source (frames.h § NAVIGATION),
 // which may have been removed, replaced or navigated since.
 typedef struct {
@@ -715,6 +728,7 @@ typedef struct {
     way_origin_t origin;
     uint64_t asked_us;
     os64_dom_blob_t *blob;
+    struct way_csp_list *policies;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
 // last cleared, which the frames' turn does before it takes them: a field

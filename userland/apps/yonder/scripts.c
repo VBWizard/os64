@@ -12,6 +12,7 @@
 #include "os64/str.h"
 #include "os64/io.h"
 #include "tls/tls.h"
+#include "way/csp.h"
 #include "way/sandbox.h"
 
 /* Read on the window owner thread, including after a page owner is freed. */
@@ -935,8 +936,9 @@ static os64_dom_script_answer_t connected(void *opaque, const os64_html_node_t *
     // At most the source a runtime is created with (ensure_runtime), as
     // inline_source counts it; libdom copies the text for the run.
     size_t length = 0;
-    bool fits = true;
-    for (const os64_html_node_t *n = script->first_child; n != NULL && fits; n = n->next)
+    bool given = os64_dom_script_text(s->dom, script, &length) != NULL;
+    bool fits = length <= SCRIPT_SOURCE_MAX;
+    for (const os64_html_node_t *n = given ? NULL : script->first_child; n != NULL && fits; n = n->next)
         if (n->kind == OS64_HTML_TEXT) {
             fits = n->text_len <= SCRIPT_SOURCE_MAX - length;
             length += fits ? n->text_len : 0;
@@ -1623,6 +1625,8 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->refused = refused;
     options->sandbox_refused = sandbox_refused;
     options->sandbox = s->options.sandbox;
+    options->policies = s->options.policies;
+    options->response_status = s->options.response_status;
     options->failed = failed;
     options->entropy = entropy;
     options->readiness = s->readiness;
@@ -1929,6 +1933,7 @@ yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_
     s->living_next = s_living;
     s_living = s;
     s->options = *options;
+    s->options.policies = way_csp_hold(options->policies);
     s->window_serial = options->serial;
     s->blobs = os64_dom_blob_store_new(0);
     s->options.url = NULL;
@@ -2034,6 +2039,7 @@ void yonder_scripts_free(yonder_scripts_t *s)
     // Last, once every hold this host had on the document is released: the
     // cluster may free the document now, if the page has let go of it.
     Kept *kept = s->kept;
+    way_csp_release(s->options.policies);
     os64_free(s);
     if (kept != NULL) {
         kept->host_gone = true;
@@ -2328,7 +2334,9 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     out->origin = r->snapshot.source_origin;
     out->asked_us = r->asked_us;
     out->encrypted = r->snapshot.source_encrypted;
-    out->blob = os64_dom_blob_hold(r->blob);    // the request's is lent for this call only
+    // The request's are lent for this call only.
+    out->blob = os64_dom_blob_hold(r->blob);
+    out->policies = way_csp_hold(r->policies);
     take->taken = true;
 }
 
@@ -2481,6 +2489,8 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->window_serial = m->options.serial;
     m->options.encrypted = document != NULL && document->encrypted;
     m->options.sandbox = document != NULL ? document->sandbox : 0;
+    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;
+    m->options.response_status = document != NULL ? document->response_status : 0;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = document == NULL  ? OS64_DOM_LOADING
                  : document->loaded  ? OS64_DOM_COMPLETE
@@ -2590,6 +2600,7 @@ static void member_free(yonder_scripts_t *m)
     os64_free(m->referrer);
     os64_free(m->base);
     os64_free(m->requester);
+    way_csp_release(m->options.policies);
     os64_free(m);
 }
 
@@ -2796,6 +2807,9 @@ static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, co
     m->options.serial = document != NULL ? document->serial : 0;
     m->options.encrypted = document != NULL && document->encrypted;
     m->options.sandbox = document != NULL ? document->sandbox : 0;
+    way_csp_release(m->options.policies);
+    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;
+    m->options.response_status = document != NULL ? document->response_status : 0;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = OS64_DOM_LOADING;
     if (document != NULL && document->timing != NULL) {
@@ -3236,13 +3250,23 @@ static void inline_name(yonder_scripts_t *s, Item *it)
                   s->url, ++s->inline_count);
 }
 
-// An inline script's source: its text children, copied now, as HTML takes
-// a script's source text when it is prepared.
+// An inline script's source: the text its document's default policy gave
+// for it, else its text children, copied now, as HTML takes a script's
+// source text when it is prepared.
 static bool inline_source(yonder_scripts_t *s, Item *it)
 {
     inline_name(s, it);
     // At most the source a runtime is created with (ensure_runtime).
     size_t cap = SCRIPT_SOURCE_MAX, length = 0;
+    const char *given = os64_dom_script_text(s->dom, it->node, &length);
+    if (given != NULL) {
+        it->source = length <= cap ? os64_malloc(length + 1) : NULL;
+        if (it->source == NULL)
+            return false;
+        os64_memcpy(it->source, given, length + 1);
+        it->length = length;
+        return true;
+    }
     for (const os64_html_node_t *n = it->node->first_child; n != NULL; n = n->next)
         if (n->kind == OS64_HTML_TEXT) {
             if (n->text_len > cap - length)
@@ -3895,6 +3919,27 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         yonder_bytecode_t *bytecode = it->bytecode;
         it->source = NULL;
         it->bytecode = NULL;
+        // A javascript: address's code is judged first, whoever gave the
+        // address, in the document it is about to run in; refused, or its
+        // document gone by what the policy did, it runs nothing and leaves
+        // nothing.
+        if (it->mode == MODE_ADDRESS) {
+            char *text;
+            size_t text_length;
+            bool lets = os64_dom_address_judged(s->dom, source, length, &text, &text_length, out);
+            it = &s->items[index];
+            if (text != NULL) {
+                os64_free(source);
+                source = text;
+                length = text_length;
+            }
+            if (!lets || s->dead) {
+                os64_free(source);
+                yonder_bytecode_free(bytecode);
+                judged(s, out);
+                goto over;
+            }
+        }
         // The engine's whole evaluation, compiling the source or reading its
         // kept bytecode included: the number the bytecode cache makes
         // smaller (BYTECODE_CACHE.md).
@@ -3960,6 +4005,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         os64_strcopy(out->source_name, sizeof(out->source_name), name);
         retire(s);
     }
+over:
     s->running = running;
     (void)destructive_end(s, holds);
     if (!s->dead)

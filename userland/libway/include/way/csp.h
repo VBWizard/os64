@@ -73,6 +73,9 @@ bool way_csp_copy(const way_csp_list_t *list, way_csp_list_t **out);
 // The policies in the order they were heard; false at `index` past the last.
 bool way_csp_at(const way_csp_list_t *list, size_t index, way_csp_policy_t *out);
 
+// Whether the list is CLOSED: something it was asked to keep is not known.
+bool way_csp_closed(const way_csp_list_t *list);
+
 // Whether any policy, of either disposition, requires 'script'.
 bool way_csp_requires(const way_csp_list_t *list);
 

@@ -691,6 +691,107 @@ static void same_origin_redirects(void)
     free(w.bytes);
 }
 
+// A request for a script, a worker's own (WAY_DEST_WORKER) or a page's.
+static bool script_asked(const char *url, bool worker, way_whole_t *w)
+{
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    way_origin_t page;
+    way_origin_of("http://page.test/", 0, &page);
+    way_metadata_request(&hooks.metadata, &page, worker ? WAY_DEST_WORKER : WAY_DEST_SCRIPT,
+                         worker ? WAY_MODE_SAME_ORIGIN : WAY_MODE_NO_CORS);
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    return way_fetch_whole(&hooks, url, &opt, 1 << 20, w);
+}
+
+// A worker is held to what its own response asks for (TRUSTED_TYPES.md
+// § 5.3), so its script's request answers the final response's policies,
+// and is served from the cache only a reply known to have named none.
+static void worker_policies(void)
+{
+#define REQUIRES "Content-Security-Policy: require-trusted-types-for 'script'\r\n"
+#define KEPT_OK "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=600\r\n"
+    way_whole_t w;
+    fresh();
+    script("page.test", KEPT_OK REQUIRES "\r\nok");
+    script("page.test", KEPT_OK REQUIRES "\r\nre");
+    expect("policies: a page's script answers none", script_asked("http://page.test/w.js", false, &w) && w.kept &&
+                                                         w.policies == NULL, NULL);
+    free(w.bytes);
+    int before = s_dials;
+    expect("policies: a worker's is not served the kept reply that named one, and answers the network's",
+           script_asked("http://page.test/w.js", true, &w) && w.served == WAY_SERVED_NETWORK &&
+               s_dials == before + 1 && body_is(&w, "re") && way_csp_requires(w.policies), NULL);
+    way_csp_release(w.policies);
+    free(w.bytes);
+    before = s_dials;
+    expect("policies: a page's script still is", script_asked("http://page.test/w.js", false, &w) &&
+                                                     w.served == WAY_SERVED_KEPT && s_dials == before, NULL);
+    free(w.bytes);
+
+    fresh();
+    script("page.test", KEPT_OK "\r\nok");
+    expect("no policy: a worker's script is kept", script_asked("http://page.test/w.js", true, &w) && w.kept &&
+                                                       w.policies == NULL, NULL);
+    free(w.bytes);
+    before = s_dials;
+    expect("no policy: and served to the next", script_asked("http://page.test/w.js", true, &w) &&
+                                                    w.served == WAY_SERVED_KEPT && s_dials == before &&
+                                                    w.policies == NULL, NULL);
+    free(w.bytes);
+
+    // Kept by a request that did not listen: what it named is not known.
+    fresh();
+    script("page.test", KEPT_OK "\r\nok");
+    script("page.test", KEPT_OK "\r\nre");
+    (void)script_asked("http://page.test/w.js", true, &w);
+    free(w.bytes);
+    const way_cache_key_t key = {"http page.test", true, "http://page.test/w.js"};
+    way_entry_t e;
+    uint8_t *body = NULL;
+    size_t len = 0;
+    bool found = way_cache_find(s_cache, &key, &e, &body, &len, NULL, 1 << 20);
+    expect("unheard: the entry says its response was heard, and is kept again saying it was not",
+           found && e.no_policy && (e.no_policy = false, way_cache_put(s_cache, &e, NULL, body, len)), NULL);
+    free(body);
+    before = s_dials;
+    expect("unheard: a worker's request asks the network", script_asked("http://page.test/w.js", true, &w) &&
+                                                               w.served == WAY_SERVED_NETWORK && s_dials == before + 1,
+           NULL);
+    free(w.bytes);
+
+    // A redirect's policies are not the script's, and a 304's are.
+    fresh();
+    script("page.test", "HTTP/1.1 302 Found\r\nLocation: http://page.test/b.js\r\n" REQUIRES
+                        "Content-Length: 0\r\n\r\n");
+    script("page.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    expect("policies: a redirect's are let go", script_asked("http://page.test/a.js", true, &w) &&
+                                                    body_is(&w, "ok") && w.policies == NULL, NULL);
+    free(w.bytes);
+    fresh();
+    script("page.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nETag: \"1\"\r\nCache-Control: no-cache\r\n\r\nok");
+    script("page.test", "HTTP/1.1 304 Not Modified\r\nETag: \"1\"\r\n" REQUIRES "\r\n");
+    script("page.test", KEPT_OK "\r\nre");
+    (void)script_asked("http://page.test/w.js", true, &w);
+    free(w.bytes);
+    expect("policies: a 304's are the answer's", script_asked("http://page.test/w.js", true, &w) &&
+                                                     w.served == WAY_SERVED_CONFIRMED && way_csp_requires(w.policies),
+           NULL);
+    way_csp_release(w.policies);
+    free(w.bytes);
+    before = s_dials;
+    expect("policies: and the entry is a worker's no more", script_asked("http://page.test/w.js", true, &w) &&
+                                                                w.served == WAY_SERVED_NETWORK && w.policies == NULL,
+           NULL);
+    free(w.bytes);
+#undef REQUIRES
+#undef KEPT_OK
+}
+
 static void redirect_restrictions(void)
 {
     fresh();
@@ -2236,6 +2337,7 @@ int main(void)
     varied_entries();
     redirect_restrictions();
     same_origin_redirects();
+    worker_policies();
     field_too_long();
     who_is_asking();
     how_it_asks();

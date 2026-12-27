@@ -178,6 +178,10 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
      * fragment's navigation loads nothing and takes nothing. */
     request.blob = action != D_NAV_HASH ? d_blob_url_take(source, request.url) : NULL;
     os64_dom_blob_release(context->navigation->blob);
+    /* So are the source's policies, which a document made of the source's
+     * takes (TRUSTED_TYPES.md § 5.3). */
+    request.policies = way_csp_hold(source->policies);
+    way_csp_release(context->navigation->policies);
     *context->navigation = request;
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
      * it came through (dom/frames.h § NAVIGATION). HTML starts a navigation
@@ -192,13 +196,15 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     return JS_UNDEFINED;
 }
 
-/* A request's entry is held exactly while it waits (kind not NONE): each way
+/* A request's entry, and its source's policies, are held exactly while it waits (kind not NONE): each way
  * it stops waiting lets it go. */
 static void navigation_forget(DNavigationRequest *request)
 {
     request->kind = OS64_DOM_NAVIGATE_NONE;
     os64_dom_blob_release(request->blob);
     request->blob = NULL;
+    way_csp_release(request->policies);
+    request->policies = NULL;
 }
 
 void d_navigation_cancel(DBrowsingContext *context)
@@ -244,11 +250,13 @@ bool d_navigation_dispatch(DBrowsingContext *context,
     if (!consume) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
     if (!context->navigation || context->navigation->kind==OS64_DOM_NAVIGATE_NONE) return false;
     DNavigationRequest request = *context->navigation;
-    /* The entry's hold passes to this copy, let go on every way out. */
+    /* The holds pass to this copy, let go on every way out. */
     context->navigation->kind = OS64_DOM_NAVIGATE_NONE;
     context->navigation->blob = NULL;
+    context->navigation->policies = NULL;
     bool consumed = navigation_consume(cluster, &request, consume, opaque, outcome);
     os64_dom_blob_release(request.blob);
+    way_csp_release(request.policies);
     return consumed;
 }
 
