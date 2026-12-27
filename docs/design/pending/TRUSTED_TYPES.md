@@ -308,7 +308,7 @@ that hands its value to a shared function.
 | 4 | ShadowRoot.innerHTML | H, `ShadowRoot innerHTML` | `shadow.c` `shadow_member`, then `d_content_set` | as row 1 | as row 1 |
 | 5 | the HTMLUnsafe methods libdom has: set, append and prepend on Element and ShadowRoot; before, after and replaceWith on Element and CharacterData | H, `Element setHTMLUnsafe`, `ShadowRoot appendHTMLUnsafe` and so on; `Node beforeHTMLUnsafe`, `Node afterHTMLUnsafe` and `Node replaceWithHTMLUnsafe`, an Element's too | `members.c` `member`, then `d_html_member` | `d_trusted_string` H, by the verb | the same place |
 | 6 | Document.parseHTMLUnsafe | H, `Document parseHTMLUnsafe` | `implementation.c` `parse_html_unsafe`, `d_string` | `d_trusted_text` H | the entry |
-| 7 | DOMParser.parseFromString | H, `DOMParser parseFromString` | `implementation.c` `parse_from_string`, `d_string` | `d_trusted_text` H | the entry (whether Chrome checks before judging the type is a capture owed) |
+| 7 | DOMParser.parseFromString | H, `DOMParser parseFromString` | `implementation.c` `parse_from_string`, `d_string` | `d_trusted_text` H | the entry, once the type is judged (§ 5.1) |
 | 8 | Range.createContextualFragment | H, `Range createContextualFragment` | `range.c` `range_member`, `d_string` | `d_trusted_text` H | the entry |
 | 9 | document.write, writeln | H, `Document write` | `window.c` `window_member`, then one of three writers (a live document's, a made document's, a retired window's) | `d_trusted_text` H, per argument, in each writer: `window.c` `document_write` (a live document's), `implementation.c` `d_made_write` (a made document's), and `window_member`'s retired path | once, on the joined text, where the writers share it |
 | 10 | execCommand('insertHTML') | H, `Document execCommand` | absent: libdom has no execCommand | nothing | its entry, the day it is built |
@@ -338,8 +338,8 @@ that hands its value to a shared function.
 - Rows 1 and 12 depend on the type table (§ 3.2).
 - Row 12's entries that reach the attribute store include NamedNodeMap's
   setNamedItem and setNamedItemNS and an attached Attr's nodeValue and
-  textContent. Whether Chrome treats each as a sink is a capture owed
-  (§ 4); TT-2's design gives each its answer.
+  textContent. Each is a sink in Chrome while the Attr has an element
+  (§ 5.1).
 - Row 28's two callers and its one check are § 5.6's.
 
 ### 3.2 One type table
@@ -461,8 +461,8 @@ text; "toString" is what the replaced toString answered.
 
 createTextNode, createComment, the Text and Comment constructors and
 document.title call toString. A TrustedHTML is its toString at every one of
-these members. These rows are taken with no policy enforced; what append and
-its kin do on a script under one is a capture TT-2 owes.
+these members. These rows are taken with no policy enforced; under one,
+append and its kin check nothing and leave a script's text untrusted (§ 5.10).
 
 ### 3.3b Whose window a member answers for
 
@@ -1201,8 +1201,9 @@ slice until each miss is explained.
 - a refusal sweep over: a list's making and copying, a refused sink's event,
   the names set, the KEPT entry;
 - a page with no policy measured before and after: make time and window
-  bytes, and `js-bench-dom.html`'s innerHTML and setAttribute rows on the host
-  (named as host numbers) and on the P5 (the number that counts). What a
+  bytes, and a page of `tools/pages/js-bench.js` whose rounds are innerHTML,
+  setAttribute and eval (a part `sinks`, since its others touch no sink), on
+  the host (named as host numbers) and on the P5 (the number that counts). What a
   sink costs, said in one sentence with both measured: with no list, one
   pointer test; with a list that requires nothing, that and one flag, since
   a list keeps "some policy requires" as a flag of its own;
