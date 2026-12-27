@@ -2037,7 +2037,7 @@ static os64_js_status_t settings_call_admits(os64_js_runtime_t *runtime, os64_js
 }
 
 /* The scope itself: publishes the call to settings queries, then runs body
- * under entry and incumbent. False when the engine's nesting limit refuses. */
+ * under entry and incumbent. False when the engine refuses the scope. */
 static bool settings_scope_run(os64_js_runtime_t *runtime, os64_js_realm_t *entry,
     os64_js_realm_t *incumbent, os64_js_outcome_t *outcome, os64_js_settings_body_t *body,
     void *opaque, JSValue *value)
@@ -2069,7 +2069,7 @@ JS_PUBLIC os64_js_status_t os64_js_realm_with_settings(os64_js_realm_t *entry,
         if (result != OS64_JS_OK) return result;
     }
     bool admitted = settings_scope_run(runtime, entry, incumbent, outcome, body, opaque, value);
-    if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "settings scope nesting limit reached");
+    if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "the engine refused the settings scope");
     else if (JS_IsException(*value)) outcome->status = OS64_JS_EXCEPTION;
     if (observe(runtime)) sticky(runtime, outcome);
     outcome->jobs_pending = JS_IsJobPending(runtime->engine);
@@ -2229,7 +2229,7 @@ static JSValue host_settings_dispatch(os64_js_realm_t *entry, os64_js_realm_t *i
                                       scoped ? scoped_settings_body : settings_body, &call, &value);
     runtime->settings_calls = call.previous;
     if (!admitted)
-        return JS_ThrowInternalError(entry->context, "settings scope nesting limit reached");
+        return JS_ThrowInternalError(entry->context, "the engine refused the settings scope");
     return value;
 }
 
@@ -2458,7 +2458,7 @@ JS_PUBLIC os64_js_status_t os64_js_query_callback_with_settings(const os64_js_qu
                                        callback_settings_body, &invocation, value);
     os64_js_status_t result = !admitted ? OS64_JS_ADMISSION_REFUSED
         : JS_IsException(*value) ? OS64_JS_EXCEPTION : OS64_JS_OK;
-    if (!admitted) *why = "settings scope nesting limit reached";
+    if (!admitted) *why = "the engine refused the settings scope";
     if (observe_sticky(runtime)) {
         *why = "runtime has failed";
         result = runtime->failure;
@@ -3653,7 +3653,7 @@ static os64_js_status_t owner_with_settings(os64_js_runtime_t *runtime, const ch
             metadata->callback_invocations--;
         }
         runtime->settings_calls = call.previous;
-        if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "settings scope nesting limit reached");
+        if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "the engine refused the settings scope");
         if (observe(runtime)) sticky(runtime, outcome);
         outcome->jobs_pending = JS_IsJobPending(runtime->engine);
         outcome->jobs_executed = runtime->jobs;

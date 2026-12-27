@@ -428,6 +428,10 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(source.count('= JS_EvalObject(ctx, '), 2)
         self.assertEqual(source.count('host_can_compile(ctx, code, JS_HOST_COMPILE_EVAL, trusted, '), 1)
         self.assertEqual(source.count('host_can_compile(ctx, s, JS_HOST_COMPILE_FUNCTION, FALSE, '), 1)
+        # 0073: a settings scope is refused for the barrier and a bad
+        # argument, never for its depth.
+        self.assertNotIn('SCOPE_LIMIT', source)
+        self.assertEqual(source.count('rt->settings_depth++;'), 2)
         # 0071: each Function-constructor argument goes through the one
         # helper, which asks the host only for an object with a callback set
         # and otherwise takes upstream's ToString.

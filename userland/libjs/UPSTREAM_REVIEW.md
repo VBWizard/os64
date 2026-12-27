@@ -701,3 +701,10 @@ question and this one, then calls `JS_EvalObject`, whose text is upstream's.
 HostEnsureCanCompileStrings of its own replaces this patch. Covered by
 `tools/test_js_runtime_host.c`'s can compile cases, and pinned by
 `tools/test_js_prepare.py`, which holds `JS_EvalObject` to upstream's text.
+
+Patch 0073 takes out the count 0026 and 0037 put on nested settings scopes.
+What bounds them is upstream's stack check in `JS_CallInternal` and
+`js_call_c_function`. To be re-read at every engine update: a way into script
+that skips that check would leave a recursion through scopes unbounded.
+Covered by `userland/libjs/tests/settings_scopes.h`'s callback that calls
+itself, and pinned by `tools/test_js_prepare.py`.

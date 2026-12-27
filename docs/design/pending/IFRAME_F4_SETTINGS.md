@@ -93,7 +93,6 @@ switch, caller substitution or browser exposure.
 Patch `0026-settings-scopes.patch` adds:
 
 ```c
-#define JS_SETTINGS_SCOPE_LIMIT 64
 typedef JSValue JSSettingsBody(JSContext *entry, void *opaque);
 JS_BOOL JS_RunWithSettings(JSContext *entry, JSContext *incumbent,
                           JSSettingsBody *body, void *opaque, JSValue *out);
@@ -118,12 +117,13 @@ and suppression before transferring its result to `out`, including when the
 result is `JS_EXCEPTION`. Bodies must return normally in C; nonlocal jumps and
 runtime destruction while the body is active violate the raw contract.
 
-Null entry/body/output, a foreign-runtime incumbent, and nesting beyond 64
+Null entry/body/output and a foreign-runtime incumbent
 are refused before the body runs. Refusal returns false and preserves output
 and the pending exception; it does not manufacture a JS exception. True means
 the scope was admitted, not that its body succeeded. The scope bookkeeping
 allocates nothing and adds no retained roots. Each nested call saves its state
-on the native stack. Runtime depth remains nonzero throughout the native
+on the native stack, and the stack is the nesting's one bound (patch 0073):
+the engine's check at each call a body makes ends a recursion. Runtime depth remains nonzero throughout the native
 body, including intervals without JS frames; F.16 quiescence must account for
 this state before recovery can commit.
 
