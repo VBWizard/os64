@@ -5,14 +5,16 @@ frame paths of pointer_input.inc and yonder.c, a frame's controls'
 widgets in yonder.c's forms section, and the counters libpage and libhtml
 keep of states and documents moved, which gate the frames' compare, and
 the page's activation across its windows in scripts.c), against the scripted-page host's frames
-input cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
+input cases; and to what a frame's scripts are told of its pictures
+(IFRAME.md § A picture's events; the `pic-` mutants, against
+YONDER_FRAMES_ONLY=pictures). A mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 Each verdict names the first case that failed, so a catch says which rule's
 case saw it.
 
 The shape is test_yonder_frame_scripts_mutants.py's: each mutant is applied
 to the worktree's copy of its file, the cases are run with the frames
-switch on (YONDER_FRAMES_ONLY=input runs them alone, in both input modes),
+switch on (YONDER_FRAMES_ONLY=input runs input's alone, in both input modes),
 and the file is put back from the bytes read before the change, checked
 byte for byte, whatever happens. Run it from a clean tree, through
 tools/mutants_parallel.py; the per-mutant logs are in --logs.
@@ -37,6 +39,9 @@ LIBPAGE_STATE = 'userland/libpage/state.c'
 LIBHTML_CORE = 'userland/libhtml/core.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
+IMAGES = 'userland/apps/yonder/image_sources.inc'
+CANVAS_IMAGE = 'userland/libdom/canvas_image.c'
+PICTURES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=pictures bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule input in a frame
 # keeps; none supplies a replacement expectation. A rule kept in two places
@@ -66,6 +71,33 @@ CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_script
 # frame_input_still, which refuses it too, so a frame's input run past the
 # pass-over does nothing a case can see.
 mutants = [
+    # A frame's pictures: answered for the page's documents alone, told in
+    # no turn, a first choice for no view, an empty src taken for none, a
+    # src set again not told, an img moved there and back not told, a
+    # document no window shows loading, and the record's lines.
+    ('pic-page-alone', IMAGES,
+     '    return p==&g.page || (p->parent && !p->frame_going && !page_root(p)->frames_departed);',
+     '    return p==&g.page;', PICTURES),
+    ('pic-turn-never-due', SCRIPTS,
+     '        yonder_scripts_images_pending(f->own) || yonder_scripts_media_pending(f->own))',
+     '        yonder_scripts_media_pending(f->own))', PICTURES),
+    ('pic-turn-runs-none', YONDER,
+     '    if (yonder_frame_image_fire(f, out))',
+     '    if (false && yonder_frame_image_fire(f, out))', PICTURES),
+    ('pic-choice-for-no-view', IMAGES,
+     ' && !image_view_known(p))return;', ' && false)return;', PICTURES),
+    ('pic-empty-src-is-none', IMAGES,
+     'authored=os64_html_attr(s->node,"src")!=NULL', 'authored=*image_attr(s->node,"src")', PICTURES),
+    ('pic-src-again-untold', CANVAS_IMAGE,
+     '    if(!e->image_generation||!os64_strcmp(name,"src"))e->image_reported=false;',
+     '    if(!e->image_generation)e->image_reported=false;', PICTURES),
+    ('pic-there-and-back-untold', CANVAS_IMAGE,
+     '        // Its new document may be one it was reported in before.\n        e->image_reported=false;\n',
+     '', PICTURES),
+    ('pic-windowless-loads', CANVAS_IMAGE,
+     '{view->empty=true;return OS64_DOM_IMAGE_PENDING;}', '{}', PICTURES),
+    ('pic-record-no-counts', YONDER,
+     '    diag_frame_pictures(p);', '    (void)diag_frame_pictures;', PICTURES),
     # The deep hit goes down into a laid-out frame.
     ('frame-hit-no-descent', FRAMES,
      '    if (g.page.frames_count == 0)\n        return;\n    while (h->n <= FRAME_PAINT_DEPTH) {',
