@@ -2127,9 +2127,8 @@ static JSValue key_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (magic == W_SUBTLE) {
-        /* The receiver's window's SubtleCrypto (d_receiver_binding);
-         * undefined for a window that is no secure context, which makes
-         * none. */
+        /* The receiver's own global's SubtleCrypto (d_receiver_binding);
+         * undefined for one that is no secure context, which makes none. */
         if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_CRYPTO)) == NULL) return JS_EXCEPTION;
         return dom->subtle != NULL ? JS_DupValue(ctx, dom->subtle->value) : JS_UNDEFINED;
     }

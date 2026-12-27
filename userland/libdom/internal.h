@@ -3019,9 +3019,9 @@ int d_implementation_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
  * `external` (the same file), and `crypto` (crypto.c). */
 int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* top, parent and length, every page's (browsing.c), asked of the window's
- * browsing context as P1-W's members are; and whether that context is a
- * secure context, the answer isSecureContext and every [SecureContext]
- * member read. */
+ * browsing context as P1-W's members are; and whether a binding, a
+ * window's or a worker's, is a secure context, the answer isSecureContext
+ * and every [SecureContext] member read. */
 int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 bool d_secure_context(const os64_dom_t *context);
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -3441,7 +3441,7 @@ bool d_blob_names(const os64_dom_blob_t *blob, const char *url);
  * symbol-keyed properties keep theirs. */
 int d_idl_members(JSContext *ctx, JSValueConst prototype);
 /* crypto.subtle, SubtleCrypto and CryptoKey on `crypto_prototype`
- * (subtle.c); crypto.c calls it on a secure page only. */
+ * (subtle.c); crypto.c calls it in a secure context only. */
 int d_subtle_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSValueConst crypto_prototype);
 /* DOCUMENTS OF THEIR OWN (implementation.c). document.implementation and
  * DOMImplementation's prototype, which every page has (classic), and the

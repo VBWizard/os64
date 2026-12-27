@@ -1,9 +1,9 @@
 /* A WORKER'S SECURE CONTEXT IS ITS OWNER'S (WORKERS.md § Secure contexts):
  * yonder's half of it, included by test_yonder_scripts_host.c after the
  * workers' page cases, whose helpers it uses. The answers are Chrome 159's
- * and Firefox's (the frames-f3 kit's chrome_f37wc_*.txt and
- * firefox_f37wc_*.txt), which agree on every row here; the bytes and the
- * errors are Chrome's in the same captures. */
+ * and Firefox's, which agree on every row here: the frames-f3 kit's
+ * chrome_f37wc_*.txt and firefox_f37wc_*.txt, and *_f37sf_*.txt for a frame
+ * that owns the worker. The bytes and the errors are Chrome's in the first. */
 
 typedef enum { SECURE_BY_PAGE, SECURE_BY_BLANK, SECURE_BY_SRCDOC, SECURE_BY_SANDBOXED } SecureOwner;
 typedef enum { SECURE_AT_OWN, SECURE_AT_BLOB, SECURE_AT_DATA } SecureAddress;
@@ -88,8 +88,8 @@ static void secure_frame_is(Page *holder, const char *id, const char *page, bool
 /* A FRAME'S DOCUMENT WITH NO ADDRESS OF ITS OWN takes its holder's answer,
  * its origin opaque or not (Chrome 159's and Firefox's: the frames-f3 kit's
  * chrome_f37sf_*.txt and firefox_f37sf_*.txt, a row a frame here): made
- * with its frame (`blank`) or by a navigation of it (the rest). What a
- * script in one finds is told to the page. */
+ * with its frame (`blank` and `asked`) or by a navigation of it (the rest).
+ * What a script in one finds is told to the page. */
 static void frames_secure_case(const char *page, bool want) {
 #define SECURE_SAYS "<script>top.postMessage(isSecureContext+' '+typeof crypto.subtle,'*')</script>"
 /* A frame with no script of its own has a window once one is asked for. */
@@ -119,6 +119,33 @@ static void frames_secure_case(const char *page, bool want) {
     for(size_t i=0;i<sizeof(inner)/sizeof(*inner);i++) secure_frame_is(holder,inner[i],page,want);
     check(probe_text_is("out",said),"frames secure: each script finds isSecureContext and crypto.subtle to agree");
     if(!probe_text_is("out",said)) fprintf(stderr,"frames secure: %s read [%s]\n",page,probe_text_of("out"));
+    workers_page_drop();
+}
+
+/* The holder answers, not the page at the top: a data: document in a
+ * secure page's frame is no secure context, and neither are the srcdoc and
+ * the about:blank it holds, the srcdoc its script takes a frame to
+ * (`went`), nor a worker it starts (Chrome 159's; Firefox calls them all
+ * secure). */
+static void frames_secure_held_case(void) {
+    probe_url="https://fixture.test/page";
+    workers_page("<p id=out></p><script>onmessage=function(e){document.getElementById('out').textContent=e.data}</script>"
+        "<iframe id=data src=\"data:text/html,<p>x<iframe id=srcdoc srcdoc='<p>x'></iframe>"
+        "<iframe id=blank></iframe><iframe id=went></iframe><script>frames[0].closed;frames[1].closed;"
+        "frames[2].closed;document.getElementById('went').srcdoc='<p>y';"
+        "var w=new Worker('data:text/javascript,0');w.onmessage=function(e){top.postMessage(e.data,'*')}</script>\"></iframe>");
+    probe_url=NULL;
+    while(script_turn()) {}
+    frames_scripts_settle();
+    check(secure_land(SECURE_AT_DATA,"postMessage(isSecureContext+' '+typeof crypto.subtle)"),
+        "frames secure: a data: document's worker is asked for");
+    check(workers_settle(),"frames secure: a data: document's worker comes to rest");
+    check(probe_text_is("out","false undefined"),"frames secure: a data: document's worker is no secure context");
+    secure_frame_is(&g.page,"data","https://fixture.test/page",false);
+    Page *holder=frames_of(&g.page,"data");
+    secure_frame_is(holder,"srcdoc","a data: document",false);
+    secure_frame_is(holder,"blank","a data: document",false);
+    secure_frame_is(holder,"went","a data: document",false);
     workers_page_drop();
 }
 
@@ -232,9 +259,10 @@ static void workers_secure_subtle_case(void) {
 }
 
 /* terminate() with an answer queued: the digest is done and its promise
- * waits for the worker's next turn, which never comes, so the page hears
- * nothing after it terminated the worker. The worker holds its own turn
- * until then, so that the answer cannot be given first. */
+ * waits for the worker's next task, which never comes: the worker has run
+ * its script and nothing after it. That count is what says so, since the
+ * page would hear nothing of a terminated worker's either way. The worker
+ * holds its own turn until then, so that the answer cannot be given first. */
 static void workers_secure_terminate_case(void) {
     workers_page("<p id=out>before</p><script>var heard=[],w=new Worker(URL.createObjectURL(new Blob(['0'])));"
         "w.onmessage=function(e){heard.push(e.data);w.terminate();"
@@ -242,7 +270,9 @@ static void workers_secure_terminate_case(void) {
     check(secure_land(SECURE_AT_BLOB,"crypto.subtle.digest('SHA-1',new Uint8Array(1)).then(function(){postMessage('settled')});"
         "postMessage('asked');for(;;){}"),"workers secure: the asking script is landed");
     check(workers_settle(),"workers secure: the terminated worker comes to rest");
-    check(probe_text_is("out","asked"),"workers secure: a worker terminated with an answer queued posts nothing more");
+    check(probe_text_is("out","asked"),"workers secure: the page hears nothing after it terminated the worker");
+    check(javascript_record_has(": ran 1 tasks in "),
+        "workers secure: a worker terminated with an answer queued runs no task to give it");
     check(javascript_record_has("1 terminated"),"workers secure: and its end is a termination");
     workers_page_drop();
 }
@@ -269,6 +299,7 @@ static void workers_secure_cases(void) {
     if(s_frames_switch) {
         frames_secure_case("https://fixture.test/page",true);
         frames_secure_case("http://fixture.test/page",false);
+        frames_secure_held_case();
     }
     secure_census("https://fixture.test/page","0 deviceMemory,0 userAgentData,3 randomUUID,3 subtle,4 digest,4 wrapKey");
     secure_census("http://fixture.test/page","none");

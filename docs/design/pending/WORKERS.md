@@ -713,8 +713,10 @@ under the Chrome agent `navigator.deviceMemory` and
 has the members the same owner's worker at its server's address has, name
 for name.
 
-Read in Chrome 159 and Firefox (the frames-f3 kit's `chrome_f37wc_*.txt`
-and `firefox_f37wc_*.txt`), and answered here:
+Read in Chrome 159 and Firefox (the frames-f3 kit's `*_f37wc_*.txt`, and
+`*_f37sf_*.txt` for the frames, each asked from the page's own server), and
+answered here for such a page. (A `file:` page is a secure context too, but
+its origin is opaque, so the one worker it can make is a data: one.)
 
 | Owner | Worker's address | Chrome 159 | Firefox | yonder |
 |---|---|---|---|---|
@@ -727,8 +729,9 @@ and `firefox_f37wc_*.txt`), and answered here:
 
 **What a `crypto.subtle` operation meets at a worker's end.** The work is
 done on the call, on the worker's thread, and its promise is settled by a
-timer of the worker's binding, so an answer never leaves the thread that
-made it and none can reach a realm that is gone.
+timer of the worker's binding, or on the call too when no timer can be had
+(`settle_later`), so an answer never leaves the thread that made it and
+none can reach a realm that is gone. The table is the timer's.
 
 | State | The realm's crypto objects | An operation under way | Its promise |
 |---|---|---|---|
