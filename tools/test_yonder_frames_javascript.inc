@@ -322,6 +322,8 @@ static void fjs_sandboxed_cases(void) {
 #undef FJS_PUT
 }
 
+#include "test_yonder_frames_javascript_sandbox.inc"
+
 /* A check; a failure shows the log and what each frame holds. */
 static void fjs_check(bool ok, const char *name) {
     check(ok, name);
@@ -362,6 +364,7 @@ static void frames_javascript_cases(void) {
     }
     fjs_origin_cases();
     fjs_sandboxed_cases();
+    fjs_response_cases();
 
     /* J2, K21: born with one. Its string's document, about:blank, one load
      * before the page's; the sandbox rows; nothing but a string commits. */

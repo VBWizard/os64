@@ -3102,8 +3102,8 @@ eye, served: `tools/pages/frames-data-blob.html`.
 `src` or its `location`, runs the code in its document, and a string the
 code leaves becomes the frame's next document, as Chrome 159 and Firefox
 do; the frames-f3 kit's `F37_JS_DESIGN_STATE.md` is the design (rules R1
-to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37u.txt`
-(rows J to U, Firefox beside them) the record. A top-level `javascript:`
+to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37x.txt`
+(rows J to X, Firefox beside them) the record. A top-level `javascript:`
 address is unchanged (DECLINED.md).
 
 - **Who may ask.** The code runs only when the asker's origin is the
@@ -3122,9 +3122,13 @@ address is unchanged (DECLINED.md).
   HTML's text and Firefox run nothing. It is so only for the address the
   iframe was inserted with, the one ask its birth makes: one its `src`
   gives it in a later task, or its `location` at any time, runs nothing,
-  whatever the first address came to (`chrome_f37u7.txt`). The iframe's
-  own `sandbox` decides too, as in "At the birth" below, and so does the
-  document's: without `allow-scripts` nothing runs.
+  whatever the first address came to (`chrome_f37u7.txt`).
+  **The iframe's own `sandbox`, as it reads now, must allow an origin**
+  (`frame_js_boxed`): while it lacks `allow-same-origin` no code runs in
+  the frame, whoever asks, its own document among them, and nothing is
+  said (`chrome_f37x.txt`, 99 rows of what the attribute was and has
+  become; Firefox runs the same ones). Whether scripts run is the
+  document's word alone: without `allow-scripts` there nothing runs.
   Otherwise a `location.href` or `location.replace()` from another origin
   throws a SecurityError in the setter, before anything is queued (libdom
   `context_navigate`); a `src` set from another origin runs nothing and
@@ -3150,7 +3154,7 @@ address is unchanged (DECLINED.md).
   page a new one of a file's, as a `file:` frame has: the page and the
   string's document do not reach each other, and a second `src` runs
   nothing; Chrome's, rows U, where Firefox keeps the document's), the
-  frame's sandbox as it stands, a new window, and the replaced document's
+  replaced document's sandbox, a new window, and the replaced document's
   referrer (Chrome's; none where that is the about:blank a frame inserted
   with an address was born with, which has none itself, rows T), encryption
   and fallback base, the last a copy as it was then, when that was not the
@@ -3158,6 +3162,16 @@ address is unchanged (DECLINED.md).
   the base its page had). Its cookies are its
   address's, so an about:blank's string has none, as in Chrome (Firefox
   gives it the page's); a srcdoc document's string keeps the page's (both).
+  **The sandbox is the replaced document's whole word**, whatever refused
+  it: a string has no response, so what a `Content-Security-Policy: sandbox`
+  refused the document it replaces it is refused too, and a second string
+  after it, until the frame is sent to a page or to about:blank
+  (`chrome_f37v.txt`, Firefox the same). The iframe's `sandbox` is not read
+  again: tokens it has gained or lost since that document was made wait for
+  a navigation (`chrome_f37w.txt`; Firefox reads it again). The rest of a
+  response's CSP and its `Referrer-Policy` go to Chrome's string document
+  too, and to none in yonder, which reads neither for any document
+  (DEBTS.md).
   A string over a document the code itself reopened navigates too, though
   that parse is still open (Chrome; Firefox drops the string). A longer
   string, or one there is no memory to keep or to load, navigates nothing

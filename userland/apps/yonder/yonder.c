@@ -1326,8 +1326,10 @@ typedef struct Page {
     // (frame_sandbox_snapshot) with its response's Content-Security-Policy
     // sandbox ORed in (frame_load_step), a root's its response's alone
     // (stream_take_word); fixed at its commit and never changed while it
-    // is shown. With WAY_SANDBOX_ORIGIN set a frame's
-    // `frame_origin` is opaque, whatever its address or its inheriting says
+    // is shown; the document of a javascript: address's string takes the
+    // whole word of the one it replaces (frame_js_commit).
+    // With WAY_SANDBOX_ORIGIN set a frame's `frame_origin` is opaque,
+    // whatever its address or its inheriting says
     // (frame_commit_facts, frames_birth), while `frame_inherits` keeps
     // saying its base and encryption are its creator's; a reopened document
     // keeps its word (frame_reopen_commit keeps the document). A ROOT whose
@@ -5643,9 +5645,10 @@ typedef struct FrameLoad {
     // (frame_sandbox_snapshot), until its head is in, and from then the
     // snapshot with what its response's Content-Security-Policy refuses
     // ORed in (frame_load_step). A `sandbox` changed while it is out does
-    // not reach its document. Every commit and failure reads this field, so
-    // a path that commits before the head, or without it, commits the
-    // snapshot alone.
+    // not reach its document. A javascript: address's string takes the word
+    // of the document it replaces instead (frame_js_commit). Every commit
+    // and failure reads this field, so a path that commits before the head,
+    // or without it, commits the snapshot alone.
     uint32_t sandbox;
     yonder_mail_t *mail;                // the window's reference; NULL for a local file
     os64_work_id_t job;                 // 0 once reaped
@@ -6137,10 +6140,10 @@ static char *text_copy(const char *text)
 // window is kept for no later document (frame_keepable), and it has
 // committed one document more (frame_commits). The navigation's timing
 // is the document's now (Page.frame_next, Page.frame_timing). Its sandbox
-// is `word`, the navigation's snapshot (Page.sandbox): one that refuses it
-// an origin makes its origin opaque with no identity whatever `origin`
-// said, the binding minting it a new one (frame_bound_origin), while a
-// document of NULL `origin` still inherits its creator's base and
+// is `word`, the navigation's (FrameLoad.sandbox; Page.sandbox): one that
+// refuses it an origin makes its origin opaque with no identity whatever
+// `origin` said, the binding minting it a new one (frame_bound_origin),
+// while a document of NULL `origin` still inherits its creator's base and
 // encryption.
 static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head,
                                const PageAsk *asked, uint32_t word)
@@ -6565,13 +6568,14 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // HTML's "navigate to a javascript: URL", for a frame: the code runs as a
 // task of the frame's document, and a string it leaves becomes the
 // frame's next document. Chrome 159 and Firefox were captured for every
-// rule (the frames-f3 kit's f37j probes, rows J to U); where the two
+// rule (the frames-f3 kit's f37j probes, rows J to X); where the two
 // differ, the rule is Chrome's, but for what DEBTS.md books.
 //
 // - WHO MAY ASK: the asker is the parent for a `src`, the asking document
 //   (PageAsk) for a location. The parent may by what the frame's document
 //   takes from it (frame_js_parents), and any asker may when the two
-//   documents' origins are the same (frame_js_origin). Otherwise nothing
+//   documents' origins are the same (frame_js_origin), unless the iframe's
+//   `sandbox` refuses an origin by now (frame_js_boxed). Otherwise nothing
 //   happens: no line, and at the frame's birth no load either.
 // - WHEN IT RUNS: queued in the frame's document's host
 //   (yonder_scripts_address_string), after the asking task. Its scripts
@@ -6588,8 +6592,8 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 //   (frames_javascript), with no navigation's load in hand and the same
 //   document shown: a memory load of the string as UTF-8 HTML at the
 //   frame's current address, of the current document's origin (a file's, of
-//   a new one: frame_js_commit), referrer, encryption and, when that was
-//   not its own address, fallback base, in a new window
+//   a new one: frame_js_commit), referrer, encryption, sandbox and,
+//   when that was not its own address, fallback base, in a new window
 //   (FrameLoad.javascript). A navigation's load in hand drops it (DEBTS.md:
 //   Chrome shows the string's document first, then the load's); a parse
 //   document.open() left open does not, and ends. A string longer than a
@@ -6666,13 +6670,21 @@ static void frame_js_birth_settled(Page *c, bool owed)
 // no later one, whatever that address came to. The code then runs in `c`'s
 // own opaque origin, which reaches nothing of the parent's. Chrome 159 does
 // so (rows U4 and U7); HTML's text and Firefox refuse it.
+// Asked only when that attribute allows an origin (frame_js_boxed).
 static bool frame_js_parents(const Page *c)
 {
-    if (frame_bound_origin(c) == NULL)
-        return true;
+    return frame_bound_origin(c) == NULL || (!c->frame_born && os64_html_iframe_addressed(c->frame));
+}
+
+// Whether the `sandbox` of `c`'s iframe, as it reads now, refuses an origin.
+// No code runs in `c` then, whoever asks and whatever its document is
+// allowed, itself among the askers (rows X, Chrome 159 and Firefox alike):
+// what the attribute says would hold for a document navigated to, and a
+// string's is of the origin of the one it replaces.
+static bool frame_js_boxed(const Page *c)
+{
     const os64_html_attr_t *own = os64_html_attr(c->frame, "sandbox");
-    return !c->frame_born && os64_html_iframe_addressed(c->frame) &&
-           (own == NULL || !(way_sandbox_parse(own->value, os64_strlen(own->value)) & WAY_SANDBOX_ORIGIN));
+    return own != NULL && (way_sandbox_parse(own->value, os64_strlen(own->value)) & WAY_SANDBOX_ORIGIN) != 0;
 }
 
 // `c` is asked to go to `url`, a javascript: address, by `ask` (NULL: its
@@ -6684,6 +6696,11 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
     if (c->js_token != 0 && c->js_commits == c->frame_commits)
         return;
     frame_js_forget(c);
+    if (frame_js_boxed(c)) {
+        if (birth)
+            frame_js_birth_settled(c, false);
+        return;
+    }
     bool parents = ask == NULL || ask->origin == NULL;
     if (!(parents && frame_js_parents(c))) {
         way_origin_t asker, own;
@@ -6810,7 +6827,12 @@ static bool frame_js_commit(Page *c, char *text, size_t length)
     os64_strcopy(l->head.content_type, sizeof(l->head.content_type), "text/html");
     os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
     l->state = FRAME_LOAD_QUEUED;
-    l->sandbox = frame_sandbox_snapshot(c);
+    // The word of the document replaced, whole: its response's refusals with
+    // it, which no attribute has, and nothing of what the iframe's `sandbox`
+    // has become since, which waits for a navigation (Chrome 159, rows V
+    // and W; Firefox keeps the response's refusals and reads the attribute
+    // again).
+    l->sandbox = c->sandbox;
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), c->way.url);
     os64_strcopy(l->referrer, sizeof(l->referrer), facts.referrer);
