@@ -23,6 +23,9 @@ static size_t fail_size;
  * should already have been stopped would make, where nothing else in a
  * fixture is that large. */
 static size_t large_asks;
+/* While set, shown each block just before it is given back, as it was left:
+ * for a test of what a wipe left in one. */
+static void (*free_watch)(const uint8_t *block, size_t size);
 os64_time_t js_test_clock = {.epoch = 1700000000, .tz_offset_minutes = 330,
                             .ticks_into_second = 37, .ticks_per_second = 100};
 int js_test_clock_failed;
@@ -113,6 +116,7 @@ size_t os64_malloc_size(const void *p) { return ((const Block *)p)[-1].meta.size
 void os64_free(void *p)
 {
     if (p) {
+        if (free_watch) free_watch(p, os64_malloc_size(p));
         __atomic_sub_fetch(&live, 1, __ATOMIC_RELAXED);
         __atomic_sub_fetch(&live_bytes, os64_malloc_size(p), __ATOMIC_RELAXED);
         free((Block *)p - 1);

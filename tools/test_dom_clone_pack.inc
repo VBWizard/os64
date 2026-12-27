@@ -21,8 +21,10 @@ typedef DUnpackRefusal PackRefusal;
 #define PR_CHILD D_UNPACK_CHILD
 #define PR_SHAPE D_UNPACK_SHAPE
 #define PR_LANE D_UNPACK_LANE
+#define PR_CRYPTO_KEY D_UNPACK_CRYPTO_KEY
 static const char *const kPackRules[] = {"none", "too long", "header", "short", "varint", "bound", "tag", "text",
-                                         "key", "reference", "view", "child", "shape", "lane"};
+                                         "key", "reference", "view", "child", "shape", "lane", "CryptoKey"};
+#define PACK_RULES (sizeof(kPackRules) / sizeof(kPackRules[0]))
 #define PACK_MAX ((size_t)D_CLONE_PACK_MAX)
 /* The engine both fixtures run with: the cases at the bounds hold a 16 MiB
  * buffer, a million-item record or a 200,000-deep graph. */
@@ -141,7 +143,7 @@ static PackRefusal pack_probe(DomFixture *f, JSContext *ctx, const uint8_t *byte
     if (value != NULL) *value = JS_UNDEFINED;
     DClone *clone = d_clone_unpack(f->binding, ctx, bytes, length, NULL, &refusal);
     if (clone == NULL) {
-        check(refusal.rule > PR_NONE && refusal.rule <= PR_LANE && !JS_HasException(ctx),
+        check(refusal.rule > PR_NONE && refusal.rule < PACK_RULES && !JS_HasException(ctx),
               "clone pack: a refused pack names its rule and throws nothing");
         if (refusal.rule == PR_NONE) {
             char name[64];
@@ -185,7 +187,7 @@ static bool pack_receive(DomFixture *f, const char *name, const uint8_t *bytes, 
     PackRefusal refusal = pack_probe(f, ctx, bytes, length, true, &copy, &threw);
     bool taken = refusal.rule == PR_NONE && !threw;
     if (!taken) fprintf(stderr, "clone pack %s: refused (%s at %zu) or threw on read\n", name,
-                        (unsigned)refusal.rule <= PR_LANE ? kPackRules[refusal.rule] : "?", refusal.at);
+                        (unsigned)refusal.rule < PACK_RULES ? kPackRules[refusal.rule] : "?", refusal.at);
     check(taken, name);
     JSValue global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "got", taken ? copy : JS_UNDEFINED);
@@ -396,6 +398,12 @@ typedef struct {
 #define ONE "OCP1\x00\x01"
 #define TWO "OCP1\x00\x02"
 #define THREE "OCP1\x00\x03"
+/* A CryptoKey's bytes, and P-256's order but for its last eight. */
+#define KEY_8 "\x11\x12\x13\x14\x15\x16\x17\x18"
+#define KEY_16 KEY_8 KEY_8
+#define KEY_32 KEY_16 KEY_16
+#define P256_ORDER_LESS_8 "\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff" \
+    "\xbc\xe6\xfa\xad\xa7\x17\x9e\x84"
 
 static const PackForged kPackForged[] = {
     PF("empty", "", PR_SHORT, 0),
@@ -597,6 +605,70 @@ static const PackForged kPackForged[] = {
     PF("a blob's bytes cut", ONE "\x1b\x00\x00\x03" "zz", PR_SHORT, 10),
     PF("a DOMException", ONE "\x1c\x01" "N" "\x01" "m", PR_NONE, 0),
     PF("a DOMException's name holding a NUL", ONE "\x1c\x02" "N\x00" "\x00", PR_TEXT, 7),
+    /* CryptoKeys. The algorithm's byte is at 7, the flags' at 8, the
+     * usages at 9. */
+    PF("an AES-GCM key", ONE "\x1e\x02\x05\x03\x80\x01" KEY_16, PR_NONE, 0),
+    PF("an AES-GCM key of every usage it may have", ONE "\x1e\x02\x01\xc3\x01\x80\x01" KEY_16, PR_NONE, 0),
+    PF("an AES-CTR key of 192 bits", ONE "\x1e\x00\x01\x01\xc0\x01" KEY_16 KEY_8, PR_NONE, 0),
+    PF("an AES-CBC key of 256 bits", ONE "\x1e\x01\x01\x02\x80\x02" KEY_16 KEY_16, PR_NONE, 0),
+    PF("an AES-KW key", ONE "\x1e\x03\x05\xc0\x01\x80\x01" KEY_16, PR_NONE, 0),
+    PF("a key of no algorithm", ONE "\x1e", PR_SHORT, 7),
+    PF("a key of an unknown algorithm", ONE "\x1e\x09\x05\x03\x80\x01" KEY_16, PR_TAG, 7),
+    PF("a key of algorithm 255", ONE "\x1e\xff\x05\x03\x80\x01" KEY_16, PR_TAG, 7),
+    PF("a key of a spare flag", ONE "\x1e\x02\x0d\x03\x80\x01" KEY_16, PR_TAG, 8),
+    PF("a key of the highest flag", ONE "\x1e\x02\x85\x03\x80\x01" KEY_16, PR_TAG, 8),
+    PF("a key of no type", ONE "\x1e\x02\x04\x03\x80\x01" KEY_16, PR_CRYPTO_KEY, 7),
+    PF("a public AES key", ONE "\x1e\x02\x06\x03\x80\x01" KEY_16, PR_CRYPTO_KEY, 7),
+    PF("a private AES key", ONE "\x1e\x02\x07\x03\x80\x01" KEY_16, PR_CRYPTO_KEY, 7),
+    PF("an AES key of no usage", ONE "\x1e\x02\x05\x00\x80\x01" KEY_16, PR_CRYPTO_KEY, 7),
+    PF("an AES key that signs", ONE "\x1e\x02\x05\x07\x80\x01" KEY_16, PR_CRYPTO_KEY, 7),
+    PF("an AES-KW key that encrypts", ONE "\x1e\x03\x05\xc1\x01\x80\x01" KEY_16, PR_CRYPTO_KEY, 7),
+    PF("a key of a usage past the list's end", ONE "\x1e\x02\x05\x83\x20\x80\x01" KEY_16, PR_CRYPTO_KEY, 7),
+    PF("a key's usages cut", ONE "\x1e\x02\x05", PR_SHORT, 9),
+    PF("an AES key of 64 bits", ONE "\x1e\x02\x05\x03\x40" KEY_8, PR_CRYPTO_KEY, 7),
+    PF("an AES key of 129 bits", ONE "\x1e\x02\x05\x03\x81\x01" KEY_16 "\x00", PR_CRYPTO_KEY, 7),
+    PF("an AES key of 512 bits", ONE "\x1e\x02\x05\x03\x80\x04" KEY_16 KEY_16 KEY_16 KEY_16, PR_CRYPTO_KEY, 7),
+    PF("an AES key's bytes cut", ONE "\x1e\x02\x05\x03\x80\x01" KEY_8 "\x01\x02\x03\x04\x05\x06\x07", PR_SHORT, 12),
+    PF("an HMAC key", ONE "\x1e\x04\x05\x0c\x01\x40" KEY_8, PR_NONE, 0),
+    PF("an HMAC key of the last hash", ONE "\x1e\x04\x01\x08\x03\x08" "\xff", PR_NONE, 0),
+    PF("an HMAC key of an unknown hash", ONE "\x1e\x04\x05\x0c\x04\x40" KEY_8, PR_TAG, 10),
+    PF("an HMAC key that encrypts", ONE "\x1e\x04\x05\x0d\x01\x40" KEY_8, PR_CRYPTO_KEY, 7),
+    PF("an HMAC key of no bits", ONE "\x1e\x04\x05\x0c\x01\x00", PR_CRYPTO_KEY, 7),
+    PF("an HMAC key of one bit", ONE "\x1e\x04\x05\x0c\x01\x01" "\x80", PR_NONE, 0),
+    PF("an HMAC key of nine bits", ONE "\x1e\x04\x05\x0c\x01\x09" "\xab\x80", PR_NONE, 0),
+    PF("an HMAC key of nine bits and a tenth", ONE "\x1e\x04\x05\x0c\x01\x09" "\xab\x40", PR_CRYPTO_KEY, 7),
+    PF("an HMAC key of nine bits and a sixteenth", ONE "\x1e\x04\x05\x0c\x01\x09" "\xab\x81", PR_CRYPTO_KEY, 7),
+    PF("an HMAC key past the bytes", ONE "\x1e\x04\x05\x0c\x01\xff\xff\xff\xff\x0f" KEY_8, PR_SHORT, 16),
+    PF("an HKDF key of no bytes", ONE "\x1e\x05\x01\x30\x00", PR_NONE, 0),
+    PF("a PBKDF2 key", ONE "\x1e\x06\x01\x20\x08" "p", PR_NONE, 0),
+    PF("an HKDF key that can be exported", ONE "\x1e\x05\x05\x30\x08" "p", PR_CRYPTO_KEY, 7),
+    PF("a PBKDF2 key of nine bits", ONE "\x1e\x06\x01\x30\x09" "p\x00", PR_CRYPTO_KEY, 7),
+    PF("a public ECDSA key off its curve", ONE "\x1e\x07\x06\x08\x00" "\x04" KEY_32 KEY_32, PR_NONE, 0),
+    PF("a public ECDSA key of no usage", ONE "\x1e\x07\x06\x00\x00" "\x04" KEY_32 KEY_32, PR_NONE, 0),
+    PF("a public ECDSA key that signs", ONE "\x1e\x07\x06\x0c\x00" "\x04" KEY_32 KEY_32, PR_CRYPTO_KEY, 7),
+    PF("a secret ECDSA key", ONE "\x1e\x07\x05\x08\x00" "\x04" KEY_32 KEY_32, PR_CRYPTO_KEY, 7),
+    PF("an ECDSA key of no type", ONE "\x1e\x07\x04\x08\x00" "\x04" KEY_32 KEY_32, PR_CRYPTO_KEY, 7),
+    PF("a public ECDSA key of an unknown curve", ONE "\x1e\x07\x06\x08\x03" "\x04" KEY_32 KEY_32, PR_TAG, 10),
+    PF("a compressed point", ONE "\x1e\x07\x06\x08\x00" "\x02" KEY_32 KEY_32, PR_CRYPTO_KEY, 7),
+    PF("a public ECDSA key cut", ONE "\x1e\x07\x06\x08\x00" "\x04" KEY_32 KEY_16 KEY_8, PR_SHORT, 11),
+    PF("a public ECDH key", ONE "\x1e\x08\x02\x00\x01" "\x04" KEY_32 KEY_32 KEY_32, PR_NONE, 0),
+    PF("a public ECDH key that derives", ONE "\x1e\x08\x02\x10\x01" "\x04" KEY_32 KEY_32 KEY_32, PR_CRYPTO_KEY, 7),
+    PF("a private ECDH key, its scalar the order less one",
+       ONE "\x1e\x08\x03\x30\x00" P256_ORDER_LESS_8 "\xf3\xb9\xca\xc2\xfc\x63\x25\x50" "\x04" KEY_32 KEY_32, PR_NONE, 0),
+    PF("a private ECDH key, its scalar the order",
+       ONE "\x1e\x08\x03\x30\x00" P256_ORDER_LESS_8 "\xf3\xb9\xca\xc2\xfc\x63\x25\x51" "\x04" KEY_32 KEY_32,
+       PR_CRYPTO_KEY, 7),
+    PF("a private ECDSA key, its scalar zero",
+       ONE "\x1e\x07\x03\x04\x00" "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+       "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" "\x04" KEY_32 KEY_32, PR_CRYPTO_KEY, 7),
+    PF("a private ECDSA key of a compressed point", ONE "\x1e\x07\x03\x04\x00" KEY_32 "\x03" KEY_32 KEY_32,
+       PR_CRYPTO_KEY, 7),
+    PF("a private ECDSA key of no usage", ONE "\x1e\x07\x03\x00\x00" KEY_32 "\x04" KEY_32 KEY_32, PR_CRYPTO_KEY, 7),
+    PF("a private ECDSA key that verifies", ONE "\x1e\x07\x03\x0c\x00" KEY_32 "\x04" KEY_32 KEY_32, PR_CRYPTO_KEY,
+       7),
+    PF("one key twice", THREE "\x12\x02\x02" "\x00\x00\x1e\x05\x01\x30\x00" "\x00\x01\x10\x01", PR_NONE, 0),
+    PF("a view over a key", TWO "\x17\x02\x00\x00" "\x1e\x05\x01\x30\x00", PR_CHILD, 10),
+    PF("a wrapper of a key", ONE "\x13\x1e\x05\x01\x30\x00", PR_TAG, 7),
 };
 #define PACK_FORGED (sizeof(kPackForged) / sizeof(kPackForged[0]))
 
@@ -614,7 +686,7 @@ static void pack_forged_one(DomFixture *f, const char *name, const uint8_t *lite
     bool right = (int)refusal.rule == rule && (rule == PR_NONE ? threw == read_throws : refusal.at == at);
     if (!right)
         fprintf(stderr, "%s: %s at %zu%s, wanted %s at %zu\n", name,
-                (unsigned)refusal.rule <= PR_LANE ? kPackRules[refusal.rule] : "?", refusal.at,
+                (unsigned)refusal.rule < PACK_RULES ? kPackRules[refusal.rule] : "?", refusal.at,
                 threw ? " (its read threw)" : "", kPackRules[rule], at);
     check(right, name);
     free(bytes);
@@ -726,7 +798,7 @@ static void pack_forged_built(DomFixture *f)
     }
     /* Every kind byte the form does not name, as a value's. */
     for (unsigned kind = 0; kind < 256; kind++) {
-        if (kind <= 0x08 || (kind >= 0x10 && kind <= 0x1d)) continue;
+        if (kind <= 0x08 || (kind >= 0x10 && kind <= 0x1e)) continue;
         uint8_t pack[8];
         memcpy(pack, ONE, 6);
         pack[6] = (uint8_t)kind;
