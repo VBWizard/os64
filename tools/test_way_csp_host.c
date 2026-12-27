@@ -461,6 +461,16 @@ static void lists(void)
     wide = meta(way_csp_hold(list), over, WAY_CSP_META_MAX / 2 + 1);
     expect(is_closed(wide, 1), "one byte past it does", NULL);
     way_csp_release(wide);
+    wide = hear(NULL, CSP, other, WAY_CSP_META_MAX * 2);
+    way_csp_release(wide);
+    expect(wide == NULL, "a header's long policy that asks for neither is passed by", NULL);
+    char *sent = repeated("trusted-types ", 'a', WAY_CSP_META_MAX * 2);
+    wide = hear(NULL, CSP, sent, WAY_CSP_META_MAX * 2);
+    way_csp_policy_t whole;
+    expect(count(wide) == 1 && way_csp_at(wide, 0, &whole) && whole.text_len == WAY_CSP_META_MAX * 2,
+           "the bound is not a header's: its policy is kept whole at twice that", NULL);
+    way_csp_release(wide);
+    free(sent);
     way_csp_release(list);
     free(half);
     free(other);

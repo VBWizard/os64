@@ -187,7 +187,7 @@ static const struct {
     {34, "s:350,130,20,20 g:350,130,60,20", "an unreadable transform is measured as none"},
     {35, "s:R g:400,160,10,10", "a transform in em refuses the rect alone"},
     {36, "s:R g:400,190,10,10", "a use of another document refuses the use alone"},
-    {37, "s:R i:0,0,10,10 g:400,220,10,10", "an unreadable viewBox refuses the svg alone, its rect answering its own"},
+    {37, "s:0,0,10,10 i:0,0,10,10 g:350,220,60,10", "an unreadable viewBox is measured as none"},
     {38, "s:R g:400,250,10,10", "transform-origin refuses the rect alone"},
     {40, "s:R g:260,200,10,10", "a var() inside a use's instance refuses the use"},
     {41, "s:R i:R r:200,230,10,10 g:260,230,10,10", "a group under a refused group refuses with it, a rect answers its own"},
@@ -264,12 +264,12 @@ static void svg_measure_limit_cases(void)
  * kit's svgt_slice3.html, Chrome 159's answers in chrome_slice3.txt (the
  * ctm. and sctm. rows), and from cptr on svgt_ctm4.html's (chrome_ctm4.txt),
  * each row "id:getCTM/getScreenCTM" rounded to four places as the capture
- * is. Two rows are yonder's refusals where Chrome answers, booked with
- * getBBox's (DEBTS, "getBBox refuses an element whose geometry yonder
- * cannot resolve"): css2's transform-origin, and vbbad's root viewBox of
- * negative width, which refuses every element of its root. A viewBox of
- * zero width draws nothing, and its matrices and boxes are measured as
- * under no viewBox, as Chrome measures them (zr, zn, znr, bbox.zero).
+ * is. css2's transform-origin is yonder's refusal where Chrome answers,
+ * booked with getBBox's (DEBTS, "getBBox refuses an element whose geometry
+ * yonder cannot resolve"). vbbad's root viewBox of negative width is no
+ * viewBox. One of zero width draws nothing, and its matrices and boxes are
+ * measured as under no viewBox, as Chrome measures them (zr, zn, znr,
+ * bbox.zero).
  * CSS zoom is a property yonder does not know (sctm.zoom is not asked). */
 #define SVG_CTM_PAGE \
     "<!doctype html><style>body{margin:0;height:3000px}#root{position:absolute;left:30px;top:50px}" \
@@ -362,7 +362,7 @@ static void svg_ctm_cases(void)
         "want('sctm.fixed',a+' then '+mx(el('fxr').getScreenCTM()),'1,0,0,1,900,20 then 1,0,0,1,900,20');"
         "window.scrollTo(0,0);"
         "root.setAttribute('viewBox','0 0 -5 10');"
-        "want('ctm.vbbad',ask(()=>el('r0').getCTM())+' '+ask(()=>el('r0').getScreenCTM()),'InvalidStateError InvalidStateError');"
+        "want('ctm.vbbad',ask(()=>el('r0').getCTM())+' '+ask(()=>el('r0').getScreenCTM()),'1,0,0,1,0,0 1,0,0,1,30,50');"
         "root.setAttribute('viewBox','0 0 200 150');"
         "function bb(id){var b=el(id).getBBox();return [b.x,b.y,b.width,b.height].map(r4).join()}"
         "want('bbox.zero',['zr','zg','znr','zn','zg2'].map(bb).join(' '),'1,1,10,4 3,4,10,4 1,1,5,4 3,4,5,4 11,14,74,71');"
@@ -560,9 +560,9 @@ static void svg_ctm_cases(void)
     "dng:2,0,0,2,10,12/2,0,0,2,20,32 dna:2,0,0,2,12,16/2,0,0,2,22,36 dns:2,0,0,2,20,20/2,0,0,2,30,40 " \
     "dnsr:1,0,0,1,10,10/2,0,0,2,30,40 dnsi:2,0,0,2,20,20/2,0,0,2,30,40 dnsir:1,0,0,1,10,10/2,0,0,2,30,40 " \
     "zw:2,0,0,2,26,48/2,0,0,2,36,68 zwr:1,0,0,1,14,26/2,0,0,2,38,72 zh:2,0,0,2,26,48/2,0,0,2,36,68 " \
-    "zhr:1,0,0,1,14,26/2,0,0,2,38,72 mvb:InvalidStateError/InvalidStateError " \
-    "mvbr:InvalidStateError/InvalidStateError mvbh:InvalidStateError/InvalidStateError " \
-    "mvbhr:InvalidStateError/InvalidStateError mvbn:2,0,0,2,20,40/2,0,0,2,30,60 mvbnr:1,0,0,1,10,20/2,0,0,2,30,60 " \
+    "zhr:1,0,0,1,14,26/2,0,0,2,38,72 mvb:2,0,0,2,20,40/2,0,0,2,30,60 " \
+    "mvbr:1,0,0,1,11,22/2,0,0,2,32,64 mvbh:2,0,0,2,20,40/2,0,0,2,30,60 " \
+    "mvbhr:1,0,0,1,11,22/2,0,0,2,32,64 mvbn:2,0,0,2,20,40/2,0,0,2,30,60 mvbnr:1,0,0,1,10,20/2,0,0,2,30,60 " \
     "zvb:2,0,0,2,20,40/2,0,0,2,30,60 zvbr:1,0,0,1,11,22/2,0,0,2,32,64 zvbh:2,0,0,2,20,40/2,0,0,2,30,60 " \
     "zvbhr:1,0,0,1,11,22/2,0,0,2,32,64 tp1:InvalidStateError/InvalidStateError " \
     "tp2:InvalidStateError/InvalidStateError tp3:InvalidStateError/InvalidStateError " \
