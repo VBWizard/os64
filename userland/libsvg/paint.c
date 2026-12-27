@@ -98,10 +98,6 @@ static bool raster_work(Render *r, uint64_t count)
     r->stats.raster_work += count;
     return true;
 }
-static bool engine_cancelled(void *context)
-{
-    return !svg_spend(context, 1);
-}
 static Status operation(Render *r, os64_geometry_status_t result)
 {
     if (r->engine) {
@@ -112,22 +108,7 @@ static Status operation(Render *r, os64_geometry_status_t result)
             return SVG_ENGINE_ERROR;
         r->stats.geometry_work += stats.last_work;
     }
-    if (r->c->why != SVG_OK)
-        return r->c->why;
-    switch (result) {
-    case OS64_GEOMETRY_OK:
-        return SVG_OK;
-    case OS64_GEOMETRY_LIMIT:
-        return SVG_LIMIT;
-    case OS64_GEOMETRY_NO_MEMORY:
-        return SVG_NO_MEMORY;
-    case OS64_GEOMETRY_CANCELLED:
-        return SVG_CANCELLED;
-    case OS64_GEOMETRY_UNSUPPORTED:
-        return SVG_UNSUPPORTED;
-    default:
-        return SVG_ENGINE_ERROR;
-    }
+    return svg_engine_status(r->c, result);
 }
 static Status clip_bounds(Render *r, os64_geometry_bounds_t b, Rect *out)
 {
@@ -157,7 +138,7 @@ static Status stroke_outline(Render *r, const svg_geometry_t *geometry, const sv
     if (status == SVG_OK && (center->count || caps->count)) {
         os64_geometry_status_t result;
         if (caps->count) {
-            if (r->backend->struct_size < sizeof(*r->backend) || !r->backend->stroke_with_caps) {
+            if (!OS64_GEOMETRY_HAS(r->backend, stroke_with_caps)) {
                 status = SVG_UNSUPPORTED;
                 goto done;
             }
@@ -323,7 +304,7 @@ static Status prepare_outlines(Render *r, const svg_scene_t *scene, Item *items)
     os64_geometry_options_t options = {.memory = r->c->options.memory,
                                        .max_work = r->quota,
                                        .cancel_context = r->c,
-                                       .cancelled = engine_cancelled};
+                                       .cancelled = svg_engine_cancelled};
     Status status = operation(r, r->backend->create(&options, &r->engine));
     if (status != SVG_OK)
         return status;

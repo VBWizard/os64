@@ -149,7 +149,25 @@ typedef struct {
         const os64_geometry_command_t *caps, size_t cap_count,
         const os64_geometry_map_t *planned_map, double quantization_error,
         const os64_geometry_stroke_t *, os64_geometry_outline_t **);
+    /* Optional v1 tail: the outline's contours as commands in the caller's
+     * coordinates, so a point can be tested against the very shape raster
+     * fills. A contour is a MOVE and segments, the last of which ends where
+     * the MOVE began; no CLOSE is written. The coordinates are those of the
+     * working grid. *count is always the number the whole outline needs.
+     * Zero capacity (commands may be NULL) only counts; a capacity too small
+     * writes nothing and returns LIMIT. No allocation; charges a visit for
+     * each command counted and each one written. */
+    os64_geometry_status_t (*outline_commands)(os64_geometry_context_t *,
+                                               const os64_geometry_outline_t *,
+                                               os64_geometry_command_t *commands, size_t capacity,
+                                               size_t *count);
 } os64_geometry_backend_t;
+/* Whether a table is long enough to hold the member, and has it: the test a
+ * caller makes before it reads any optional tail. */
+#define OS64_GEOMETRY_HAS(table, member)                                                           \
+    ((table)->struct_size >=                                                                       \
+         offsetof(os64_geometry_backend_t, member) + sizeof((table)->member) &&                    \
+     (table)->member)
 
 /* Width zero produces an empty outline. A positive radius that rounds to zero
  * on the planned grid contributes no centerline ink. ARCS joins and non-butt degenerate

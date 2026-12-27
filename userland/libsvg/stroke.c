@@ -1,7 +1,7 @@
 #include "internal.h"
 #include <draw2d/stroke.h>
 typedef os64_geometry_command_t Command;
-static svg_geometry_t *geometry(Context *c)
+svg_geometry_t *svg_new_geometry(Context *c)
 {
     svg_geometry_t *g = svg_alloc(c, sizeof(*g));
     if (g) {
@@ -86,7 +86,7 @@ Status svg_stroke_geometry(Context *c, const svg_geometry_t *source, const Map *
                            svg_geometry_t **cap_geometry)
 {
     *centerline=*cap_geometry=NULL;
-    Cut a={c,geometry(c),geometry(c),style,map,error};
+    Cut a={c,svg_new_geometry(c),svg_new_geometry(c),style,map,error};
     if (a.center && a.caps) {
         draw2d_stroke_ops_t ops={&a,c->options.limits.geometry_commands,
             cut_spend,cut_grow,cut_free,cut_emit,cut_cap};

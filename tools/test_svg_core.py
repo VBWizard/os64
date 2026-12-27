@@ -23,6 +23,7 @@ def main():
     profile.add_argument('--canvas', action='store_true', help='run native Canvas paths against production geometry')
     profile.add_argument('--paint', action='store_true', help='run scene painting tests and write fixtures')
     profile.add_argument('--yonder', action='store_true', help='run the real HTML/CSS/layout SVG adapter')
+    profile.add_argument('--bench', action='store_true', help='time stroke outlines and path measures, without sanitizers; checks nothing')
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -31,8 +32,9 @@ def main():
     common = ['-O2', '-g', '-std=c11', '-fcf-protection=none', '-fno-builtin',
               '-fno-tree-loop-distribute-patterns', '-fno-fast-math', '-ffp-contract=off',
               '-fexcess-precision=standard', '-mno-avx', '-mno-fma',
-              '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
-              '-fno-omit-frame-pointer', '-Wall', '-Wextra', '-Werror']
+              '-Wall', '-Wextra', '-Werror']
+    if not args.bench:
+        common += ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-fno-omit-frame-pointer']
     includes = ['-I'+str(ROOT/'userland/libdraw2d/include'),
                 '-I'+str(ROOT/'userland/libsvg/include'),
                 '-I'+str(ROOT/'userland/libmath/include'),
@@ -82,8 +84,9 @@ def main():
         entries += [(ROOT/'userland/libway/suffix.c', way), (table, way)]
         entries += [(ROOT/p, includes) for p in ('userland/apps/yonder/svg.c',
             'userland/apps/yonder/svg_document.c', 'userland/libhtml/xml.c', 'userland/libxml/xml.c')]
-    harness = 'test_canvas_paths.c' if args.canvas else 'test_yonder_svg.c' if args.yonder else 'test_svg_paint.c' if args.paint else 'test_svg_core.c'
-    entries.append((ROOT/'tools'/harness, includes))
+    harness = 'test_canvas_paths.c' if args.canvas else 'test_yonder_svg.c' if args.yonder else 'test_svg_paint.c' if args.paint else 'svg_stroke_bench.c' if args.bench else 'test_svg_core.c'
+    captures = ROOT/'tools/svg_captures'
+    entries.append((ROOT/'tools'/harness, [*includes, f'-DSVG_CAPTURES="{captures}"']))
 
     def compile_one(entry):
         source, extra = entry
@@ -98,7 +101,7 @@ def main():
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
         objects = list(workers.map(compile_one, entries))
-    binary = build/('canvas-paths' if args.canvas else 'svg-yonder' if args.yonder else 'svg-paint' if args.paint else 'svg-core')
+    binary = build/('canvas-paths' if args.canvas else 'svg-yonder' if args.yonder else 'svg-paint' if args.paint else 'svg-bench' if args.bench else 'svg-core')
     subprocess.run([cc, *common, *map(str, objects), '-o', str(binary)], check=True)
     # A generated source is recorded by what it was generated from.
     inputs = {p for p, _ in entries if p.is_relative_to(ROOT)}
@@ -106,7 +109,8 @@ def main():
         inputs.update([ROOT/'userland/tools/psl_table.py', ROOT/'userland/libway/psl/public_suffix_list.dat'])
     if args.canvas:
         inputs.update([ROOT/'tools/test_draw2d_texels.inc', ROOT/'tools/test_canvas_core.c', ROOT/'tools/test_canvas_images.inc', ROOT/'userland/libcanvas/include/canvas/canvas.h', ROOT/'userland/libcanvas/internal.h'])
-    inputs.add(ROOT/'tools/test_svg_hit.inc')
+    inputs.update([ROOT/'tools/test_svg_hit.inc', ROOT/'tools/test_svg_measure.inc', ROOT/'tools/test_svg_stroke_grid.inc'])
+    inputs.update(captures.glob('svg_*_headless159.txt'))
     inputs.update([ROOT/'tools/test_svg_gradient_sampler.inc', ROOT/'tools/test_svg_radial_sampler.inc'])
     if args.paint:
         inputs.add(ROOT/'tools/test_svg_cache.inc')

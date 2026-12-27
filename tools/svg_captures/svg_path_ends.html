@@ -1,0 +1,62 @@
+<!DOCTYPE html><meta charset="utf-8"><title>F37: lengths and points at a path's ends</title>
+<!-- Builder F37, SVG 3c+3d: moves, zero lengths, flat shapes; a non-scaling stroke's chain. Served by svgt_cap.sh. -->
+<body style="margin:0"><svg id="root" width="400" height="300" viewBox="0 0 200 150"></svg><script>
+var who=new URLSearchParams(location.search).get('c')||'x', out=[], NS='http://www.w3.org/2000/svg', root=document.getElementById('root');
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+function mk(n,a,p){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);(p||root).append(e);return e}
+function row(id,e,at,hits){ var s=[id,e.getTotalLength()]; s.push(at.map(function(d){try{var p=e.getPointAtLength(d);return p.x+','+p.y}catch(x){return 'T:'+x.name}}).join(' '));
+ s.push((hits||[]).map(function(q){return e.isPointInStroke({x:q[0],y:q[1]})}).join(' ')); out.push(s.join('|')); }
+function P(d,a){a=a||{};a.d=d;a['stroke-width']=a['stroke-width']||4;return mk('path',a)}
+function run(){
+ row('lead',P('M5 5 M10 10 h10'),[0,1,10,20],[[5,5],[10,10]]);
+ row('trail',P('M0 0 h10 M50 50'),[0,10,11,99],[[50,50]]);
+ row('mid',P('M0 0 h10 M50 50 M70 70 h10'),[10,10.00001,10.5,20]);
+ row('zeroline',P('M5 5 L5 5'),[0,1],[[5,5]]);
+ row('zeroround',P('M5 5 L5 5',{'stroke-linecap':'round'}),[0,1],[[5,5],[6,6],[7.5,5]]);
+ row('zerosquare',P('M5 5 h0',{'stroke-linecap':'square'}),[0],[[5,5],[6.5,6.5]]);
+ row('closealone',P('M5 5 Z',{'stroke-linecap':'round'}),[0,1],[[5,5],[6,6]]);
+ row('moveround',P('M5 5',{'stroke-linecap':'round'}),[0],[[5,5]]);
+ row('zmid',P('M0 0 h10 v10 Z h5'),[20,34.14,34.2,39.2]);
+ row('zz',P('M0 0 h10 Z Z'),[20,25]);
+ row('zclosed',P('M0 0 h10 v10 L0 0 Z'),[34.14,35]);
+ row('zerothen',P('M0 0 L0 0 h10'),[0,5]);
+ row('curve0',P('M5 5 C5 5 5 5 5 5'),[0,1],[[5,5]]);
+ row('cubicline',P('M0 0 C0 0 30 0 30 0'),[0,3,15,30]);
+ row('cuspback',P('M0 0 C40 0 -10 0 30 0'),[0,10,20,40]);
+ row('tail0',P('M0 0 h10 l0 0'),[10,11]);
+ row('exp',P('M1e20 0 h1e20'),[0,1e20,2e20]);
+ row('huge',P('M0 0 h1e38 h1e38'),[0,1e38]);
+ row('big',P('M0 0 h2e38 h2e38'),[0,1]);
+ row('frac',P('M0 0 h0.1 h0.2'),[0.1,0.3,0.05]);
+ row('errfirst',P('L5 5'),[0],[[5,5]]);
+ row('ellx',mk('ellipse',{rx:10,ry:0,cx:20,cy:20}),[0,5],[[20,20]]);
+ row('elly',mk('ellipse',{rx:0,ry:10,cx:20,cy:20}),[0,5],[[20,20]]);
+ row('circ0',mk('circle',{r:0,cx:20,cy:20}),[0]);
+ row('rect0h',mk('rect',{x:3,y:4,width:30,height:0}),[0,10,40],[[10,4],[10,4.4]]);
+ row('rect0w',mk('rect',{x:3,y:4,width:0,height:30}),[0,10,40],[[3,10],[3.4,10]]);
+ row('rect0wr',mk('rect',{x:3,y:4,width:0,height:30,rx:5}),[0,10,40],[[3,10]]);
+ row('rect00',mk('rect',{x:3,y:4}),[0],[[3,4]]);
+ row('rrect',mk('rect',{x:3,y:4,width:30,height:20,rx:5}),[0,1,20,21,1e9]);
+ row('rrx',mk('rect',{x:3,y:4,width:30,height:20,rx:5,ry:0}),[0,1]);
+ row('pill',mk('rect',{width:30,height:20,rx:15,ry:10}),[0,1]);
+ row('circ',mk('circle',{r:10,cx:20,cy:20}),[0,1,1e9]);
+ row('line0',mk('line',{x1:3,y1:4,x2:3,y2:4}),[0,3],[[3,4]]);
+ row('poly1',mk('polygon',{points:'3,4'}),[0],[[3,4]]);
+ row('pline0',mk('polyline',{points:''}),[0]);
+ row('pline1',mk('polyline',{points:'3,4'}),[0],[[3,4]]);
+ row('gon2',mk('polygon',{points:'0,0 10,0'}),[5,15,20]);
+ row('widthneg',P('M0 0 h10',{'stroke-width':-3}),[],[[5,0],[5,.4]]);
+ row('miterbig',P('M0 0 h50 L0 1',{'stroke-miterlimit':5000}),[],[[100,0.5],[200,.5],[250,.5],[45,0]]);
+ var inner=mk('svg',{x:10,y:10,width:100,height:100,viewBox:'0 0 25 25'}), g=mk('g',{transform:'scale(3)'},inner);
+ function half(e,x,y){if(!e.isPointInStroke({x:x,y:y}))return 'out';var a=0,b=64;for(var i=0;i<40;i++){var m=(a+b)/2;if(e.isPointInStroke({x:x,y:y+m}))a=m;else b=m}return a.toFixed(4)}
+ function N(p,a){a=a||{};a.d='M1 5 h6';a['stroke-width']=12;a['vector-effect']='non-scaling-stroke';return mk('path',a,p)}
+ out.push('nse.chain|'+half(N(g),3,5));
+ var gn=mk('g',{style:'display:none',transform:'scale(2)'}); out.push('nse.gnone.own|'+half(N(gn,{transform:'scale(3)'}),3,5));
+ var sy=mk('symbol',{viewBox:'0 0 10 10'}), df=mk('defs',{transform:'scale(5)'}), cp=mk('clipPath',{transform:'scale(5)'});
+ out.push('nse.symbol|'+half(N(sy,{transform:'scale(3)'}),3,5)); out.push('nse.defs|'+half(N(df,{transform:'scale(3)'}),3,5)); out.push('nse.clip|'+half(N(cp,{transform:'scale(3)'}),3,5));
+ var D=mk('path',{d:'M0 0 h10','stroke-width':4}); D.remove(); out.push('det|'+D.isPointInStroke({x:5,y:0})+' '+D.getTotalLength());
+ out.push('END|'+out.length);
+ var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n');
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+</script>
