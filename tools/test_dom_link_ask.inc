@@ -61,9 +61,9 @@ static void link_read_cases(void)
         {"a base's target, for a link with none",
          "const e=document.createElement('base');e.target='v';document.head.appendChild(e);b.click();e.remove()",
          "https://example.test/dir/second", "v", NULL, NULL},
-        {"an empty target of its own over a base's",
+        {"a base's target over an empty one of its own (DIVERGENCES.md)",
          "const e=document.createElement('base');e.target='v';document.head.appendChild(e);b.target='';b.click()",
-         "https://example.test/dir/second", "", NULL, NULL},
+         "https://example.test/dir/second", "v", NULL, NULL},
         {"a script's address, changed after", "a.href='javascript:one()';a.click();a.href='javascript:two()'",
          "javascript:one()", "t", "nofollow NoReferrer", "n.txt"},
         {"an area", "const n=document.createElement('area');n.href='map';n.rel='noreferrer';document.body.appendChild(n);"
