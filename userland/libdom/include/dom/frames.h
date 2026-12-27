@@ -572,7 +572,8 @@ void os64_dom_context_navigation_cancel(os64_dom_context_t *);
 void os64_dom_context_navigation_held(os64_dom_context_t *);
 /* Whether an ask waits at the binding, its own or its context's, that takes
  * its window to another document: not a place in this one, code of its own,
- * a step in its history, a download or a new window. A link to a
+ * a step in its history, a download, a new window, or a form that is sent
+ * nowhere (a dialog's, one that failed its checks). A link to a
  * place in the document, followed after such an ask, leaves the document no
  * less (`<a href="#" onclick="location='/next'">` goes to /next in Chrome 159
  * and Firefox), so a host asks this before it lets one replace the other. */

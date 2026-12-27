@@ -1836,16 +1836,21 @@ static void door_follow_cases(door_settled_fn settled)
         {"a link to a new window", "link.target='_BLANK';link.click()", false},
         {"a download", "link.download='x';link.click()", false},
         {"a link with an address that is none", "link.href='http://[';link.click()", false},
-        {"a form", "document.getElementById('send').click()", true},
+        {"a form", "send.click()", true},
+        {"a form to a new window", "form.target='_BLANK';send.click()", false},
+        {"a POST to a new window, which goes in this one", "form.method='post';form.target='_blank';send.click()", true},
+        {"a form that is code", "form.action='JavaScript:void 0';send.click()", false},
+        {"a dialog's form", "form.method='dialog';send.click()", false},
         {"a location, then a link to a place", "location.href='/next';link.href='#p';link.click()", false},
         {"a child asking of it", NULL, true},
     };
     for (size_t i = 0; i < sizeof(leaving) / sizeof(*leaving); i++) {
-        char name[160], script[256];
+        char name[160], script[512];
         snprintf(name, sizeof(name), "frames door leaves: %s: the script", leaving[i].name);
         if (leaving[i].script != NULL) {
             snprintf(script, sizeof(script), "{const link=document.createElement('a');link.href='/linked';"
-                "document.body.append(link);%s}", leaving[i].script);
+                "document.body.append(link);const send=document.getElementById('send'),form=send.form;"
+                "form.target='';form.method='get';form.action='/sent';%s}", leaving[i].script);
             door_run(page.realm, script, name);
         } else {
             door_run(child.realm, "parent.location.href='/from-child';", name);

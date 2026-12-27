@@ -184,9 +184,10 @@ typedef struct {
     // not encrypted.
     bool (*navigation_source)(void *opaque, const yonder_scripts_t *source, os64_dom_frame_nav_snapshot_t *out);
     // With `frames`, asked as navigation_loaded is: the policy accepted an
-    // ask to navigate the document of `target`, so an older ask the window
-    // itself holds for it is over. NULL is a window that holds none.
-    void (*navigation_accepted)(void *opaque, const yonder_scripts_t *target);
+    // ask to navigate the document of `target` to `url` (NULL: a reload), so
+    // an older ask the window itself holds for it is over, unless the two
+    // can both be performed. NULL is a window that holds none.
+    void (*navigation_accepted)(void *opaque, const yonder_scripts_t *target, const char *url);
     // A link followed or a form sent in the document of `source` (the root
     // host or a member), given `opaque`: libdom's `follow` option (dom.h),
     // whose rules are this one's.

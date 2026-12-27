@@ -2312,7 +2312,7 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
 
 // At the ask, after a snapshot that found both windows, the verdict is
 // said (a refusal's line; an acceptance marks the root, navs_owed, and the
-// window lets go of an older ask of its own, navigation_accepted). At the
+// window is told of it for an older ask of its own, navigation_accepted). At the
 // take the request is allowed as it stands: the ask judged it, and libdom
 // hands the take a request naming its target alone (frames.h § NAVIGATION,
 // A REQUEST OUTLIVES ITS SOURCE), which libdom has already checked is the
@@ -2326,7 +2326,8 @@ static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r
     if (verdict == YONDER_NAV_ALLOWED) {
         s->navs_owed = true;
         if (s->options.navigation_accepted != NULL)
-            s->options.navigation_accepted(s->options.opaque, host_of_binding(s, r->target));
+            s->options.navigation_accepted(s->options.opaque, host_of_binding(s, r->target),
+                                           r->action == OS64_DOM_FRAME_NAV_RELOAD ? NULL : r->url);
         return true;
     }
     yonder_diag_failed(s->options.diag, "navigation", yonder_nav_refusal(verdict));

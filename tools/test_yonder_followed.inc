@@ -97,6 +97,7 @@ typedef struct {
     const char *name, *act, *went;
     const char *says;       /* a line of the record, NULL for none looked for */
     const char *log;        /* what the kid's log reads after, NULL not asked */
+    const char *out;        /* and the page's `out` */
     const char *attrs, *url;
     bool by_page;
 } FwRow;
@@ -194,13 +195,33 @@ static const FwRow kFwRows[]={
     {.name="the page's own #p beside a frame's link to it goes nowhere",.by_page=true,
      .act="w.l.target='_top';w.l.click();var n=document.createElement('a');n.href='#out';n.click()",
      .went="page GET /to from /k.html"},
+    /* And a script's own move within the document beside a link that leaves
+     * it (chrome_nt_js2.txt). */
+    {.name="a link, then location.hash: the link",.act="l.click();location.hash='p'",.went="GET /to from /k.html"},
+    {.name="a link, then replace() of a place: the link",.act="l.click();location.replace('#p')",.went="GET /to from /k.html"},
+    {.name="a location, then location.hash: the place, where browsers go to the location (DEBTS.md)",
+     .act="onhashchange=function(){L(location.hash)};location.href='/loc';location.hash='p'",.went="",.log="#p"},
+    {.name="a link to #p, then location.hash: the last",
+     .act="onhashchange=function(){L(location.hash)};l.href='#p';l.click();location.hash='log'",.went="",.log="#log"},
+    {.name="a link, then a reload of a document at a place: the reload",
+     .act="history.replaceState(null,'','#p');l.click();location.reload()",.went="GET /k.html from /k.html"},
+    {.name="a link, then a location of code: both",
+     .act="l.click();location.href='javascript:void(parent.document.getElementById(\\\\'out\\\\').textContent=\\\\'ran\\\\')'",
+     .went="GET /to from /k.html",.out="ran"},
+    {.name="a link to the page, then the page's location.hash: the link",.by_page=true,
+     .act="w.l.target='_top';w.l.click();location.hash='out'",.went="page GET /to from /k.html"},
+    {.name="and the frame's of the page: the link",.act="l.target='_top';l.click();top.location.hash='out'",
+     .went="page GET /to from /k.html"},
+    {.name="a link to the page, then the page's form that goes nowhere: the link",.by_page=true,
+     .act="w.l.target='_top';w.l.click();var n=document.createElement('form');n.method='dialog';"
+          "document.body.appendChild(n);n.submit()",.went="page GET /to from /k.html"},
 
     /* A script's address. */
     {.name="javascript: runs in the frame",.act="l.href='javascript:void L(1)';l.click()",.went="",.log="1"},
     {.name="as a form's action too",.act="f.action='javascript:void L(1)';f.submit()",.went="",.log="1"},
     {.name="aimed at a page of its origin it runs there",
      .act="l.href='javascript:void(document.getElementById(\\\\'out\\\\').textContent=\\\\'top\\\\')';l.target='_top';l.click()",
-     .went="",.log=""},
+     .went="",.log="",.out="top"},
     {.name="aimed at a page of another origin it runs nowhere",.url=FW_OTHER,
      .act="l.href='javascript:void L(1)';l.target='_top';l.click()",.went="",.log=""},
     {.name="aimed at _blank it runs in the frame (DIVERGENCES.md)",.act="l.href='javascript:void L(1)';l.target='_blank';l.click()",
@@ -258,12 +279,10 @@ static void fw_rows(void) {
         snprintf(name,sizeof(name),"followed: %s",r->name);
         const char *log=r->log!=NULL ? frames_text_in(frames_of(&g.page,"a"),"log") : NULL;
         bool ok=a!=NULL && told && waited && os64_streq(fw_went(),r->went) && (r->says==NULL || frames_record_has(r->says)) &&
-                (log==NULL || os64_streq(log,r->log)) && s_pages_followed==0;
+                (log==NULL || os64_streq(log,r->log)) && (r->out==NULL || probe_text_is("out",r->out)) && s_pages_followed==0;
         if (!ok) fprintf(stderr,"%s: want [%s], told %d, waited %d, waiting %d, log [%s]\n",name,r->went,told,waited,
                          (int)s_pages_followed,log!=NULL ? log : "(not asked)");
         fw_check(ok,name);
-        if (strstr(r->name,"a page of its origin")!=NULL)
-            fw_check(probe_text_is("out","top"),"followed: the page's document heard the frame's javascript: address");
         fw_drop();
     }
 }
@@ -302,6 +321,38 @@ static void fw_depth(void) {
     fi_settle();
     fw_check(told && fw_went()[0]=='\0' && frames_record_has("its sandbox does not allow"),
              "followed: a sandboxed frame's _parent that is not the page is refused, whatever its tokens");
+    fw_drop();
+    /* The frame between taken away in the click's task: the grandchild goes
+     * with it. */
+    fake_answer(NULL,FW_ORIGIN "/k.html",200,FI_HTML_TYPE,FW_KID);
+    (void)fw_open(FW_ORIGIN "/m.html","","<iframe id=g src=/k.html></iframe>","",true);
+    fi_settle();
+    told=frames_js("frames[0].frames[0].l.click();document.getElementById('a').remove()");
+    bool waited=s_pages_followed==1;
+    fi_settle();
+    fw_check(told && waited && fw_went()[0]=='\0' && s_pages_followed==0,
+             "followed: a link in a frame whose parent frame is removed after it: nothing");
+    fw_drop();
+}
+
+/* A person's javascript: link in a frame of an opaque origin whose document
+ * no script has run in: it asks itself, and runs. */
+static void fw_opaque(bool modern) {
+    probe_modern_off=!modern;
+    frames_load_page(FI_PARENT "<iframe id=a src=\"data:text/html,<style>html,body{margin:0}a{display:block;width:100px;"
+        "height:25px}</style><a href='javascript:void(document.getElementById(`x`).textContent=`ran`)'>l</a><p id=x>-</p>\">"
+        "</iframe>",FW_ORIGIN "/page",true);
+    probe_modern_off=false;
+    fi_settle();
+    fi_settle();
+    fw_from=nfake_requests;
+    Page *a=frames_of(&g.page,"a");
+    bool bare=a!=NULL && a->frame_host==NULL && os64_streq(frames_text_in(a,"x"),"-");
+    fi_ui_click(110,60);
+    fi_settle();
+    fw_check(bare && os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"ran"),
+             modern ? "followed (modern): a javascript: link in a data: frame no script has run in runs"
+                    : "followed (classic): a javascript: link in a data: frame no script has run in runs");
     fw_drop();
 }
 
@@ -523,6 +574,23 @@ static void fw_early(void) {
         fw_check(os64_streq(fw_went(),rows[i].went),name);
         fw_drop();
     }
+    /* A frame's link to the page clicked as the last bytes of the page are
+     * read: it waits on the page arriving and goes with it onto the screen. */
+    fake_answer(NULL,FW_ORIGIN "/k.html",200,FI_HTML_TYPE,FW_KID);
+    fake_resolve=fw_answer;
+    frames_load_page("<p id=out></p><iframe id=a srcdoc=\"<a id=l href=/to target=_top>l</a>\"></iframe>"
+                     "<script>frames[0].document.getElementById('l').click()</script>",FW_ORIGIN "/page",true);
+    fi_settle();
+    fw_from=0;
+    fw_check(strncmp(fw_went(),"page GET /to",12)==0 && s_pages_followed==0,
+             "followed: a link to the page clicked as the page's last bytes are read goes");
+    fw_drop();
+    /* One that waits on a page arriving when somewhere else is asked for. */
+    Followed *f=os64_calloc(1,sizeof(*f)+1);
+    g.stream.page.followed=f;
+    s_pages_followed++;
+    stream_drop();
+    check(f!=NULL && s_pages_followed==0,"followed: what waits on a page still arriving goes when the page is given up");
 }
 
 /* WHO MAY NAVIGATE WHOM, the rule alone (scripts.h), over every sandbox
@@ -599,6 +667,7 @@ static void frames_followed_cases(void) {
         for (int modern=1;modern>=0;modern--) {
             fw_pressed(modern);
             fw_handler(modern);
+            fw_opaque(modern);
         }
         fw_answers();
         fw_blank();

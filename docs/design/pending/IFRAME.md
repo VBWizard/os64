@@ -1544,11 +1544,13 @@ person's press into the frame's load (`FrameLoad`). One waits a Page.
 |---|---|---|
 | another follow into the same Page | replaced, the last asked goes | "two links: the last", "a link and a form: the last" |
 | a `location` accepted for the Page after it | dropped | "a link and then a location: the location" |
+| that `location` a place in the document, or a `javascript:` address | both are performed, and the document goes where the link did | "a link, then location.hash: the link", "a link, then a location of code: both", "a link to the page, then the page's location.hash: the link" |
 | a `location` waiting when it is asked | that one is dropped | "a location and then a link: the link" |
 | a `src` or `srcdoc` set after it; before it | dropped; the mark is cleared | "a src set after a link: the src", "a srcdoc set after a link: the srcdoc", "a link after a src: the link" |
 | `document.open()` on the frame | dropped | "document.open() on the frame lets go of it" |
 | the page's own ask after it; before it | dropped; that one is dropped | "a frame's link to the page, then the page's own link: the page's", "the page's own link, then a frame's to it: the frame's" |
-| its Page's element removed | freed with the Page | "the frame removed after a link in it: nothing" |
+| its Page's element removed, or that of a frame round it | freed with the Page | "the frame removed after a link in it: nothing", "a link in a frame whose parent frame is removed after it: nothing" |
+| the page it waits on arrives, or is given up while arriving | it goes with the page; freed | "a link to the page clicked as the page's last bytes are read goes", "what waits on a page still arriving goes when the page is given up" |
 | its asker removed | nothing: it holds nothing of it | "the frame removed after its link to the page: the page goes" |
 | its asker removed by the click's own listener | never asked | "the frame removed by the click's own listener: nothing" |
 | no memory for it, at any allocation | nothing goes, or it goes whole | `fw_refusals`, each of the first eighty refused in turn |
@@ -1558,8 +1560,9 @@ BESIDE A NAVIGATION THAT WAITS, three kinds of ask let go of nothing
 document goes nowhere while something waits that leaves the document (so
 `<a href="#" onclick="location='/next'">` goes to `/next`), a `javascript:`
 address has its code queued at once beside it, and a `blob:` address with
-`download` is a download. The page's own links obey the same rule
-(`root_link_beside`).
+`download` is a download. The page's own links obey the first two
+(`root_link_beside`); its own download and `_blank` link take the place of
+a `location` that waits (DEBTS.md).
 
 WHO MAY. `yonder_may_navigate` (scripts.h) is the one rule for a script's
 `location` and for these, pure over the asker's sandbox word, the target's
@@ -1571,9 +1574,9 @@ capture's headless Chrome followed the link with no press, and
 `top.location` too, and its answer is not taken as Chrome's: Firefox
 refuses both (`firefox_nt_toplocation.txt`), and so does yonder. A
 `javascript:` address
-runs in the document it is aimed at when that is of the asker's origin, by
-that document's own policy (§ A frame's javascript: address), and nowhere
-otherwise.
+runs in the document it is aimed at when that is the asker, whatever its
+origin, or of the asker's origin, by that document's own policy (§ A
+frame's javascript: address), and nowhere otherwise.
 
 THE REST. A link's `rel=noreferrer` sends no Referer and a form's sends it,
 as Chrome does; a sandboxed frame without `allow-same-origin` names no

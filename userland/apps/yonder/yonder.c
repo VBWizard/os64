@@ -5210,6 +5210,8 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // a load wants of it moved out: its method, body and type, and `way`, how
 // libway judges it for a root. NULL is an address alone: a GET, judged as
 // the page's own (WAY_ASK_GO).
+// `own`, the target's document asks this of itself, so a javascript:
+// address has no two origins to compare (frame_js_ask).
 typedef struct {
     const char *from;
     const way_origin_t *origin;
@@ -5220,6 +5222,7 @@ typedef struct {
     os64_dom_blob_t *blob;
     os64_page_request_t *request;
     way_ask_t way;
+    bool own;
 } PageAsk;
 
 static void frame_navigate(Page *c, uint64_t at_us);
@@ -6753,7 +6756,8 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 //
 // - WHO MAY ASK: the asker is the parent for a `src`, the asking document
 //   (PageAsk) for a location. The parent may by what the frame's document
-//   takes from it (frame_js_parents), and any asker may when the two
+//   takes from it (frame_js_parents), the document itself may (PageAsk.own),
+//   and any asker may when the two
 //   documents' origins are the same (frame_js_origin), unless the iframe's
 //   `sandbox` refuses an origin by now (frame_js_boxed). Otherwise nothing
 //   happens: no line, and at the frame's birth no load either.
@@ -6883,8 +6887,10 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
             frame_js_birth_settled(c, false);
         return;
     }
+    // A document asking itself has one origin, whether or not an opaque one
+    // has an identity yet to be compared by.
     bool parents = ask == NULL || ask->origin == NULL;
-    if (!(parents && frame_js_parents(c))) {
+    if (!(parents && frame_js_parents(c)) && !(ask != NULL && ask->own)) {
         way_origin_t asker, own;
         if (parents)
             frame_js_origin(c->parent, &asker);
@@ -14578,6 +14584,7 @@ static void stream_drop(void)
     if (g.stream.page.first_child != NULL)
         yonder_scripts_depart(g.stream.scripts);
     page_children_free(&g.stream.page);
+    followed_drop(&g.stream.page);
     // The sheets it sent for are not wanted; their holds are on the
     // document, which goes last.
     sheets_leave(&g.stream.page);
@@ -27479,7 +27486,7 @@ static bool navigation_source(void *opaque, const yonder_scripts_t *source, os64
 }
 
 static bool script_follow(void *opaque, const yonder_scripts_t *source, const os64_dom_follow_t *ask);
-static void script_navigation_accepted(void *opaque, const yonder_scripts_t *target);
+static void script_navigation_accepted(void *opaque, const yonder_scripts_t *target, const char *url);
 
 // The root's scripts host for `doc`, its response's word `sandbox` and the
 // opaque identity minted with it (Page.sandbox_origin).
@@ -28854,9 +28861,19 @@ static bool frame_hashchange_task(Page *c, const char **what, os64_js_outcome_t 
 // layout. No entry is added: a frame's navigations step no history
 // (DEBTS.md).
 static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names);
+
+// Whether the page `p` is of still runs scripts, judged from its own root,
+// which may be a page arriving behind the one on screen. One whose root no
+// script has needed yet does: a frame's first makes the root its host.
+static bool page_runs_scripts(Page *p)
+{
+    const yonder_scripts_t *host = page_scripts(page_root(p));
+    return g.scripts_on && (host == NULL || yonder_scripts_alive(host));
+}
+
 static void frame_fragment_go(Page *c, const char *url)
 {
-    if (scripts_live())
+    if (page_runs_scripts(c))
         (void)frame_door(c, os64_dom_handler_bit("hashchange"));
     if (yonder_frame_serves(c->frame_host) && !yonder_frame_fragment(c->frame_host, url))
         return;
@@ -28938,7 +28955,9 @@ static void root_navigate(Page *p, const char *url, const PageAsk *ask)
 // here), taken from each context and performed in the frames' turn, after
 // the asking task has ended, and with them the links and forms followed
 // from inside a frame, which wait on their targets' Pages (Page.followed).
-// A target has one or the other, the later asked. A context holds the last
+// A target has one or the other, the later asked, or both where a place in
+// the target's document or code of its own was asked of it beside a link
+// that leaves it (script_navigation_accepted). A context holds the last
 // ask made of it, through any door (frames.h § NAVIGATION: an accepted
 // request lets go of the page's own ask and of a frame's `src` mark, and
 // each of those lets go of a request). A request carries what it needs of
@@ -28969,12 +28988,14 @@ static void frames_navigations(Page *root)
     bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);
     while (frames_navigation_in(root, host, root, &nav)) {
     }
+    // Where both wait the request stays in the document, and the link
+    // leaves it, so the link goes last.
     if (top_owed) {
         frames_navigation_perform(root, &top);
         os64_dom_blob_release(top.blob);
-    } else if (root->followed != NULL) {
-        followed_perform(root);
     }
+    if (root->followed != NULL)
+        followed_perform(root);
 }
 
 // The first frame in `p`'s tree, frames before their Page, holding an
@@ -28982,17 +29003,20 @@ static void frames_navigations(Page *root)
 // request is taken into `nav` (one record for the whole walk, so the
 // recursion's frames hold none), its blob entry let go after
 // (a load that wants it held its own): true when one was (the walk goes
-// again), false for none.
+// again), false for none. A frame that is going, and all inside it, which
+// goes with it, performs nothing.
 static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yonder_navigation_t *nav)
 {
+    if (p != root && p->frame_going)
+        return false;
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
         if (frames_navigation_in(root, host, c, nav))
             return true;
-    if (p != root && !p->frame_going && p->followed != NULL) {
+    if (p != root && p->followed != NULL) {
         followed_perform(p);
         return true;
     }
-    os64_dom_context_t *context = p == root || p->frame_going ? NULL : yonder_frame_context(p->frame_host);
+    os64_dom_context_t *context = p == root ? NULL : yonder_frame_context(p->frame_host);
     if (context == NULL || !yonder_scripts_navigation_take(host, context, nav))
         return false;
     frames_navigation_perform(p, nav);
@@ -29007,7 +29031,7 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
     PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,
                    nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted, nav->asked_us, nav->blob, NULL,
-                   WAY_ASK_GO};
+                   WAY_ASK_GO, false};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
         page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
@@ -34515,10 +34539,13 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     Page *found = &g.stream.page;
     // Its place in the session moves with it: its document's name, the
     // current entry's state, the entries its scripts made, the events it
-    // owes, a scroll it asked for. So do its frames, and whether it arrived
+    // owes, a scroll it asked for. So do its frames, with what one of them
+    // has sent into the page (Page.followed), and whether it arrived
     // encrypted, which an about:blank frame admitted after this inherits
     // (page_encrypted).
     page_children_move(&fresh, found);
+    fresh.followed = found->followed;
+    found->followed = NULL;
     fresh.encrypted = found->encrypted;
     fresh.sandbox = found->sandbox;
     fresh.sandbox_origin = found->sandbox_origin;
@@ -40691,7 +40718,7 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     // and reads as in the clear (DEBTS.md).
     PageAsk ask = {from, &origin, false,
                    replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace,
-                   NULL, false, 0, NULL, NULL, WAY_ASK_GO};
+                   NULL, false, 0, NULL, NULL, WAY_ASK_GO, false};
     page_navigate(p, address, &ask);
 }
 

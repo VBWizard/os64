@@ -300,6 +300,11 @@ static bool address_leaves(const os64_dom_t *dom, os64_dom_navigation_kind_t kin
     return url[keep] != '#' || keep != before_fragment(own) || os64_memcmp(url, own, keep) != 0;
 }
 
+static bool new_window(const char *target)
+{
+    return target && os64_streq_nocase(target, "_blank");
+}
+
 bool os64_dom_navigation_leaves(const os64_dom_t *dom)
 {
     if (!dom) return false;
@@ -308,7 +313,14 @@ bool os64_dom_navigation_leaves(const os64_dom_t *dom)
     if (own->kind == OS64_DOM_NAVIGATE_FOLLOW) {
         const os64_page_link_ask_t *link = own->link;
         return link && link->href.url && !link->download && !(link->same_document && link->href.has_fragment) &&
-               !(link->target && os64_streq_nocase(link->target, "_blank")) && !javascript_address(link->href.url);
+               !new_window(link->target) && !javascript_address(link->href.url);
+    }
+    if (own->kind == OS64_DOM_NAVIGATE_SUBMIT) {
+        /* A POST has a body no new window's start carries, so it goes in
+         * its own window whatever its target. */
+        const os64_page_form_ask_t *form = own->form;
+        return form && form->verdict == OS64_PAGE_NAVIGATE && !os64_streq(form->request.scheme, "javascript") &&
+               (form->request.method == OS64_PAGE_METHOD_POST || !new_window(form->target));
     }
     if (own->kind != OS64_DOM_NAVIGATE_NONE) return address_leaves(dom, own->kind, own->url);
     return asked && asked->kind != OS64_DOM_NAVIGATE_NONE && address_leaves(dom, asked->kind, asked->url);

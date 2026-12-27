@@ -12,8 +12,11 @@
 //   what happens to one that waits       what becomes of it
 //   another follow into the same Page    replaced: the last one asked goes
 //   a `location` accepted for the Page   let go (script_navigation_accepted)
+//   one that is a place in the document  nothing when this one leaves the
+//   or a javascript: address             document: both are performed
 //   a `src` or `srcdoc` set after it     let go as the mark is followed
-//   document.open() on the Page          let go (frame_reopen_commit)
+//   document.open() on a frame's         let go (frame_reopen_commit); the
+//                                        page's own is refused (scripts.c)
 //   the page's own ask made after it,    let go as that one is taken
 //   to leave its document
 //   its Page freed or departed           freed with it
@@ -75,11 +78,23 @@ static void followed_perform(Page *p)
     followed_free(f);
 }
 
+// Whether `url`, resolved, which writes its scheme small, is code.
+static bool code_scheme(const char *url)
+{
+    return os64_strlen(url) >= 11 && os64_memcmp(url, "javascript:", 11) == 0;
+}
+
+// Whether the link or form that waits on `p` takes it to another document.
+static bool followed_leaves(const Page *p)
+{
+    return p->followed != NULL && (p->followed->request.method == OS64_PAGE_METHOD_POST ||
+                                   !page_place(p, p->followed->url));
+}
+
 // Whether something waits that takes `p` to another document.
 static bool page_leaving(const Page *p)
 {
-    if (p->followed != NULL && (p->followed->request.method == OS64_PAGE_METHOD_POST ||
-                                !page_place(p, p->followed->url)))
+    if (followed_leaves(p))
         return true;
     if (p->parent != NULL && os64_html_iframe_navigate_marked(p->frame))
         return true;
@@ -100,18 +115,18 @@ static bool page_familiar(Page *target, const way_origin_t *origin)
     return false;
 }
 
-// `address`, a javascript: address of the document `from` describes, asked
-// of `target`'s document.
-static void followed_code(Page *target, const char *address, const os64_dom_frame_nav_snapshot_t *from,
+// `address`, a javascript: address of the document `from` describes, that
+// of `asker`, asked of `target`'s document.
+static void followed_code(Page *asker, Page *target, const char *address, const os64_dom_frame_nav_snapshot_t *from,
                           bool by_person)
 {
-    if (!scripts_live()) {
+    if (!page_runs_scripts(target) || (target->parent == NULL && page_scripts(target) == NULL)) {
         if (by_person)
             status_rest("That runs a script, and this page's scripts are off or have stopped.");
         return;
     }
     if (target->parent != NULL) {
-        PageAsk ask = {.origin = &from->source_origin, .by_person = by_person};
+        PageAsk ask = {.origin = &from->source_origin, .by_person = by_person, .own = asker == target};
         frame_js_ask(target, address, &ask, false);
         return;
     }
@@ -191,7 +206,7 @@ static void frame_followed(Page *c, os64_page_request_t *request, admit_t door, 
         return;
     }
     if (code) {
-        followed_code(target, f->url, &f->from, by_person);
+        followed_code(c, target, f->url, &f->from, by_person);
         followed_free(f);
         return;
     }
@@ -252,7 +267,7 @@ static bool root_link_beside(yonder_scripts_t *host, Page *p, const os64_page_li
 {
     if (link == NULL || link->href.url == NULL || !page_leaving(p))
         return false;
-    if (os64_strlen(link->href.url) >= 11 && os64_memcmp(link->href.url, "javascript:", 11) == 0) {
+    if (code_scheme(link->href.url)) {
         if (!yonder_scripts_address(host, link->href.url, link->href.has_fragment ? link->href.fragment : NULL))
             say_failed(frames_diag(p), "script javascript:", "the link's script could not be queued");
         return true;
@@ -288,11 +303,14 @@ static bool script_follow(void *opaque, const yonder_scripts_t *source, const os
 }
 
 // scripts.h's navigation_accepted: a script's `location` for `target`'s
-// document is newer than what waits on its Page.
-static void script_navigation_accepted(void *opaque, const yonder_scripts_t *target)
+// document is newer than what waits on its Page, and takes its place, but
+// for code of that document's, which only runs there, and a place in it,
+// when what waits leaves the document: that one is performed too, and the
+// document goes where the link did (Chrome 159 and Firefox 161).
+static void script_navigation_accepted(void *opaque, const yonder_scripts_t *target, const char *url)
 {
     (void)opaque;
     Page *p = s_pages_followed > 0 ? page_of_host(target) : NULL;
-    if (p != NULL)
+    if (p != NULL && !(url != NULL && (code_scheme(url) || (page_place(p, url) && followed_leaves(p)))))
         followed_drop(p);
 }
