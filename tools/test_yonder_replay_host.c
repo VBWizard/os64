@@ -110,13 +110,13 @@
  *
  * --self-test is the proof (run by tools/test_yonder_replay_host.sh): the
  * fixture pages the scripted-page host's fixtures serve
- * (tools/yonder_loop_fixture, tools/yonder_script_fixture, tools/pages) and
- * hand-made ones are loaded with keep_pages on, as a person browsing would,
- * in a child of their own, their sub-resources served by the runner; what
- * yonder kept is written out to WORK-DIR/kept beside the records it wrote,
- * replayed into WORK-DIR/out by the path above, and each replayed record
- * must be the page's own (rp_same: both were read in this harness, which
- * answers no picture or font either way). Each replays complete, except a
+ * (tools/yonder_loop_fixture, tools/yonder_script_fixture, tools/pages, but
+ * for a page that draws what its process decides) and hand-made ones are
+ * loaded with keep_pages on, as a person browsing would, in a child of
+ * their own, their sub-resources served by the runner; what yonder kept is
+ * written out to WORK-DIR/kept beside the records it wrote, replayed into
+ * WORK-DIR/out by the path above, and each replayed record must be the
+ * page's own (rp_same: both were read in this harness, which answers no picture or font either way). Each replays complete, except a
  * page that went elsewhere by itself where it was kept: its replay goes as
  * far as going, there, and is incomplete for that alone, and those are
  * counted apart (rp_went_as_kept); and a page whose window asked for a
@@ -124,7 +124,8 @@
  * there, each unjudged for it (rp_windows_why); and a page that never
  * arrived, waiting on a module this harness does not fetch, whose record
  * alone is written, to WORK-DIR/modules, and is not a kept page
- * (rp_module_asked). Then copies of one, and pages
+ * (rp_module_asked). The pages with workers are replayed again with slow
+ * ones (rp_slow_worker_cases). Then copies of one, and pages
  * written here, are replayed as corpora that must not pass silently
  * (rp_corpus_cases), each refusal checked by the reason its one rule
  * gives; tools/test_yonder_replay_mutants.py breaks each rule in turn and
@@ -1361,10 +1362,10 @@ static bool rp_workers_settle(void) {
     }
 }
 /* The loop turned as main turns it when nobody touches the page (no input
- * is dispatched: REPLAY.md § 5), each turn once the page's workers have
- * settled (rp_workers_settle), and the clock moved a tick at a time when
- * a turn finds nothing to do and wakes no worker, until the page is quiet,
- * the budget is spent, it asks for the next turn for ever, a worker never
+ * is dispatched: REPLAY.md § 5), each stage of a turn once the page's
+ * workers have settled (rp_workers_settle), and the clock moved a tick at a
+ * time when a turn finds nothing to do and wakes no worker, until the page
+ * is quiet, the budget is spent, it asks for the next turn for ever, a worker never
  * comes to rest, or it starts a navigation of its own. A navigation to a
  * file takes no job (open_local reads it at once), so it shows as a load
  * the replay did not start: the record sequence (`next`, where it stood
@@ -1373,7 +1374,9 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
     uint64_t waited=0, framed=0; unsigned busy=0; bool any_frame=false;
     for(;;) {
         if(!rp_workers_settle()) return RP_WORKER;
+        uint64_t rings=s_window_rings;
         rp_answer();
+        if(!rp_workers_settle()) return RP_WORKER;
         /* The display's frame, answered at the window's time in a turn
          * that finds frame work due, and closed when the turn is done
          * (REPLAY.md § 3, the window's frames). A display gives one frame a
@@ -1386,12 +1389,20 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
             host_frame();
             framed=yonder_now_ms(); any_frame=true;
         }
+        /* Each stage once the workers the last one woke have settled: what
+         * a stage takes of theirs is then the same however fast they ran.
+         * One that never settles ends the replay when the turn is done. */
         workers_turn();
-        bool more=stream_turn();
+        bool settled=rp_workers_settle(), more=stream_turn();
+        settled=settled && rp_workers_settle();
         more=coming_turn() || more;
+        settled=settled && rp_workers_settle();
         more=script_turn() || more;
+        settled=settled && rp_workers_settle();
         more=bodies_turn() || more;
         frame_close();
+        settled=settled && rp_workers_settle();
+        if(!settled) return RP_WORKER;
         /* The window paints at the end of every turn and then says so
          * (motion_painted), which is what clears the frame's painting
          * marks: left set, raf_painting keeps the next display frame from
@@ -1407,16 +1418,16 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         }
         if(rp_navigated)
             return RP_NAVIGATED;
-        /* A turn with more to do, or one after which a worker runs (a
-         * message the turn gave it, a port's record its take handed on, a
-         * timer of its own already due), is followed by another before the
-         * clock moves, once the workers have settled again. */
-        yonder_workers_state_t workers=yonder_workers_state(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
-        if(more || workers==YONDER_WORKERS_RUNNING) {
+        /* A turn with more to do, or one that woke a worker (a message it
+         * gave one, a port's record its take handed on, an answer), is
+         * followed by another before the clock moves. Woken is what the
+         * window rang, not whether a worker still runs: a quick one is
+         * done before this line, a slow one is not. */
+        if(more || s_window_rings!=rings) {
             if(++busy>=RP_BUSY_MAX) return RP_BUSY;
             continue;
         }
-        if(rp_quiet(workers==YONDER_WORKERS_AT_REST)) return RP_QUIET;
+        if(rp_quiet(yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED)))) return RP_QUIET;
         if(waited>=budget_ms) return RP_SPENT;
         busy=0;
         now_ms+=RP_TICK_MS; clock_us+=RP_TICK_MS*1000; waited+=RP_TICK_MS;
@@ -3870,6 +3881,43 @@ static unsigned rp_paint_cases(void) {
     return bad;
 }
 
+/* HOW FAST A WORKER'S THREAD RUNS IS NOT IN THE RECORD (rp_settle): each
+ * kept page that started a worker, replayed again with every thread slow to
+ * go on once it is rung, comes to the page's own record. A worker is
+ * otherwise nearly always done before the window looks, and a turn that did
+ * not wait for it would differ once in many runs. The problems found; no
+ * page having a worker is one. The wait is longer than a turn takes, so a
+ * window that does not wait has gone on without the worker. */
+#define RP_SLOW_WAKE_MS 50
+static unsigned rp_slow_worker_cases(const char *work, const char *kept) {
+    unsigned bad=0, pages=0;
+    char **records=NULL; size_t n=0;
+    RpFault fault;
+    char *slow=rp_cat(work,"/slow-workers","");
+    if(rp_fs_list(kept,".txt",&records,&n,&fault)!=RP_FS_OK) bad++;
+    for(size_t i=0;i<n;i++) {
+        char *k=rp_cat(kept,"/",records[i]), *text=rp_file(k,NULL);
+        if(text!=NULL && strstr(text,"\nworkers: ")!=NULL) {
+            RpTally t={0};
+            pages++;
+            s_link_slow_wake_ms=RP_SLOW_WAKE_MS;
+            (void)rp_replay_dir(kept,slow,60000,records[i],&t);
+            s_link_slow_wake_ms=0;
+            char *b=rp_cat(slow,"/",records[i]), *y=rp_file(b,NULL), *going=rp_going(y);
+            if(y==NULL || !rp_same(records[i],text,y,going)) {
+                printf("  %s: replayed with slow workers, it came to another record\n",records[i]);
+                bad++;
+            }
+            free(going); free(y); free(b);
+        }
+        free(text); free(k);
+    }
+    rp_fs_names_free(records,n);
+    free(slow);
+    if(pages==0) { printf("  no kept page started a worker\n"); bad++; }
+    return bad;
+}
+
 static int rp_self_test(const char *work) {
     char kept[4096], out[4096], apart_dir[4096], waiting_dir[4096];
     snprintf(kept,sizeof(kept),"%s/kept",work); snprintf(out,sizeof(out),"%s/out",work);
@@ -4082,6 +4130,9 @@ static int rp_self_test(const char *work) {
             }
             size_t count=set<3 ? nfiles : sizeof(hand)/sizeof(hand[0]);
             for(size_t i=0;i<count;i++) {
+                /* It draws its heap's live readings, which are another
+                 * process's in a replay (REPLAY.md § 3). */
+                if(set<3 && !strcmp(files[i],"performance-memory.html")) continue;
                 char address[512], *file=NULL; size_t len=0;
                 RpLoad load={0};
                 RpSite site={set<3 ? dirs[set] : NULL,kServed};
@@ -4275,6 +4326,7 @@ static int rp_self_test(const char *work) {
     rp_fs_names_free(records,nrecords);
     free(text);
     if(rc!=0 || rp_replayed(&t)!=judged || t.states[RP_INCOMPLETE]!=gone || t.states[RP_UNFINISHED]!=0) bad++;
+    bad+=rp_slow_worker_cases(work,kept);
     bad+=rp_corpus_cases(work,kept,first_hand,other_hand);
     bad+=rp_grammar_vectors();
     bad+=rp_window_cases();

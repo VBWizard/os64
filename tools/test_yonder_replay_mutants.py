@@ -80,6 +80,10 @@ mutants = [
     ('defaulted-line-unwritten', RUNNER,
      '        if(rp_any_taken(o)) {',
      '        if(false && rp_any_taken(o)) {', PROOF),
+    # § 3: a page's workers are waited for.
+    ('workers-not-waited-for', RUNNER,
+     '__ATOMIC_RELAXED))!=YONDER_WORKERS_RUNNING)\n            return true;',
+     '__ATOMIC_RELAXED))!=YONDER_WORKERS_RUNNING || true)\n            return true;', PROOF),
     # § 3 and § 4: versions.
     ('unknown-version-read', RUNNER,
      '            else if(l.n[0]!=1 && l.n[0]!=YONDER_DIAG_INDEX_VERSION) {',
