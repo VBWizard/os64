@@ -21,7 +21,7 @@
  * One row of the Modern Web table, naming nothing of window's: the
  * interfaces row (classic.c) names the interfaces. */
 
-/* What a link's `as` reflects: the destinations Chrome 159 preloads
+/* What a link's `as` reflects: the values Chrome 159 answers
  * (tools/members/chrome159_link_as.txt). HTML's list is longer, and a page
  * reads this to learn what a preload may be for (DIVERGENCES.md). The
  * loaders read the attribute, not this. */

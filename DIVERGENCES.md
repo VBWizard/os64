@@ -539,9 +539,11 @@ page's script can see them.
   document on the same window, which fires the window's
   `DOMContentLoaded` and `load` again. yonder keeps the born about:blank
   for that navigation, as it does for every `src` of about:blank a frame
-  that never navigated is given, and fires nothing at that window, unless
-  the frame's sandbox has changed since its birth: then a new about:blank
-  with the new sandbox is committed, in a new window. The frame's next
+  that never navigated is given, and fires nothing at that window (the
+  iframe has its `load`), unless the frame's sandbox has changed since its
+  birth: then a new about:blank with the new sandbox is committed, in a
+  new window. An about:blank with a fragment keeps the document whatever
+  the sandbox, as Chrome keeps one no script wrote. The frame's next
   document gets a new realm in both (yonder.c `frame_navigate_to`); what a
   script put in the born document stays here and goes there (DEBTS.md, "A
   frame that never navigated keeps its document").
@@ -576,7 +578,9 @@ page's script can see them.
   (`tools/members/chrome159_link_as.txt`), because a page reads it back to
   learn what a preload may be for. WPT's `preload/reflected-as-value.html`
   asks for `audio`, `video`, `json` and `text` too, and Firefox 161
-  answers them (`firefox161_link_as.txt`). The attribute keeps what was
+  answers them (`firefox161_link_as.txt`); its
+  `html/dom/reflection-metadata.html` asks for HTML's whole list, `worker`
+  and `sharedworker` among it. The attribute keeps what was
   written, and it is the attribute the loaders read.
 
 ## The console's text (libjs, CHROME_LIKE.md CL.37)
