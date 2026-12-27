@@ -332,7 +332,7 @@ that hands its value to a shared function.
 | 25 | new Worker | U, `Worker constructor` | `worker.c` `worker_constructor`, `d_string_text` | `d_trusted_input`, `d_trusted_check` U once the options have converted | the entry |
 | 26 | importScripts | U, `WorkerGlobalScope importScripts` | `worker.c` `import_scripts`, then `d_url_parse` (shared with fetch and XHR) | `d_trusted_input` per argument, then `d_trusted_check` U per argument | the entry, per argument |
 | 27 | SharedWorker, ServiceWorker | U | absent | nothing | their entries, the day they are built |
-| 28 | a `javascript:` URL | S | `scripts.c` `yonder_scripts_address`, for an anchor or area followed on the top page and, since F.12.5, for a frame's `javascript:` address (its src set by the page, its location set by anyone) and a link or form of a frame's own, aimed at itself, its parent or the page; one aimed at another window and `window.open` run nothing | nothing: an address is a string | the queued address's own turn, on the decoded source, by the document that would run it (§ 5.6) |
+| 28 | a `javascript:` URL | S | `scripts.c` `yonder_scripts_address`, for an anchor or area followed on the top page and, since F.12.5, for a frame's `javascript:` address (its src set by the page, its location set by anyone) a link or form of a frame's own, and one of any document's aimed at a frame by its name (one aimed at a new window: WINDOW_OPEN.md § 9) | nothing: an address is a string | the queued address's own turn, on the decoded source, by the document that would run it (§ 5.6) |
 | 29 | Element.setHTML, the stream*HTMLUnsafe methods, XSLT | — | absent | nothing | their entries, the day they are built |
 
 - A sink libdom does not have needs no check. Each gets its check the day it
@@ -810,7 +810,7 @@ in a second case, before it):
 | a srcdoc document, set | the same | the same, then the load's head (`FrameLoad.head.csp`) | `queued` src; `births` |
 | a data: or blob: document, by `src` | the same | the same | `queued` src; `births` |
 | about:blank, a data: or a blob: document, by the frame's `location` | the asking script's document's, at the ask, the page or the frame itself | the request (`os64_dom_frame_nav_request_t.policies`), then as above | `queued` location, own; `inherit` |
-| about:blank, a data: or a blob: document, by a link followed or a form sent inside a frame: into the frame itself, its parent (`target=_parent`) or the page | the document's the link or form is in, at the click or the submission; not that of the document it is aimed at | the ask on the Page it is aimed at (`Followed.policies`), then as above | `queued` followed, aimed |
+| about:blank, a data: or a blob: document, by a link followed or a form sent inside a frame (into the frame itself, its parent, the page or a frame it names), or by the page's own aimed at a frame by its name | the document's the link or form is in, at the click or the submission; not that of the document it is aimed at | the ask on the Page it is aimed at (`Followed.policies`), then as above | `queued` followed, aimed, named |
 | about:srcdoc, by such a link | the document's that holds the iframe, at the ask | the same | `queued` followed |
 | a reload of about:blank or a blob: document | the frame's own document's, at the ask: a policy the page gained does not reach it | the request | `queued` reload |
 | a reload of a srcdoc document, or about:srcdoc asked for by address | the document's that holds the iframe, at the ask, whoever asked | the request | `queued` reload |
@@ -937,13 +937,8 @@ page and the frame each with and without the policy); here:
 |---|---|
 | a link or an area of the page, followed (`yonder_scripts_address`) | the page's document |
 | a frame's `src`, set by the page, or its `location`, set by anyone (`yonder_scripts_address_string`) | the frame's document |
-| a link of the page aimed by name at a frame or a window, clicked by script | the page's document; Chrome runs it in the window it names |
-| a link or a form inside a frame (`frame_followed`) | the document it is aimed at: the frame's own, its parent's or the page's |
+| a link or a form inside a frame, or the page's own aimed at a frame by its name (`frame_followed`) | the document it is aimed at |
 | the page's own `location` | nothing runs (DEBTS.md); Chrome runs it in the page |
-
-A link aimed by name is judged by its own page's policies, and not by those
-of the frame or window it names: that is the open DEBTS.md row "A link or a
-form whose `target` names a window is followed in the document it is in".
 
 - The document that would run it decides, the frame's own for a frame, with
   that window's own factory and default policy. Its parent's default policy

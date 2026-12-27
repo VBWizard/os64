@@ -62,6 +62,26 @@ none|hand|aimed|an inner frame's link to about:blank, aimed at its parent, the i
 none|hand|aimed|the meta, then an inner frame's link to about:blank, aimed at its parent, the inner frame||refused; page given
 none|hand|aimed|an inner frame's link to about:blank, aimed at its parent, the frame, then the meta||given; page given
 none|hand|aimed|the meta, then an inner frame's link to about:blank, aimed at its parent, the frame||given; page given
+none|hand|named|a link by name to about:blank, then the meta||given; page refused
+none|hand|named|the meta, then a link by name to about:blank||refused; page refused
+none|hand|named|a link by name to about:blank, the frame, then the meta||given; page given
+none|hand|named|the meta, then a link by name to about:blank, the frame||given; page given
+none|hand|named|a link by name to a data: address, then the meta||out of reach; inside allowed; page refused
+none|hand|named|the meta, then a link by name to a data: address||out of reach; inside refused; page refused
+none|hand|named|a link by name to a blob: address, then the meta||given; inside allowed; page refused
+none|hand|named|the meta, then a link by name to a blob: address||refused; inside refused; page refused
+none|hand|named|a link by name to about:srcdoc, then the meta||given; inside allowed; inside allowed; page refused
+none|hand|named|the meta, then a link by name to about:srcdoc||refused; inside allowed; inside refused; page refused
+none|hand|named|a link by name to a string's address, then the meta||given; page refused
+none|hand|named|the meta, then a link by name to a string's address||given; page refused
+none|hand|named|a link by name to a string's address, the frame, then the meta||refused; page given
+none|hand|named|the meta, then a link by name to a string's address, the frame||refused; page given
+none|hand|named|a form by name to a data: address, then the meta||out of reach; inside allowed; page refused
+none|hand|named|the meta, then a form by name to a data: address||out of reach; inside refused; page refused
+none|hand|named|window.open by name to about:blank, then the meta||given; page refused
+none|hand|named|the meta, then window.open by name to about:blank||refused; page refused
+none|hand|named|window.open by name to about:blank, the frame, then the meta||given; page given
+none|hand|named|the meta, then window.open by name to about:blank, the frame||given; page given
 none|hand|reload|a srcdoc document reloaded, then the meta||given; inside allowed; inside allowed; page refused
 none|hand|reload|the meta, then a srcdoc document reloaded||refused; inside allowed; inside refused; page refused
 none|hand|reload|a blob: document reloaded, then the meta||given; inside allowed; inside allowed; page refused

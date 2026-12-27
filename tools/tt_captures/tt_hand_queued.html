@@ -75,6 +75,21 @@
         cases.push(['aimed', name + ', then the meta', doc("start(held('x'),function(f){" + deep + GO + add + end)]);
         cases.push(['aimed', 'the meta, then ' + name, doc("start(held('x'),function(f){" + deep + add + GO + end)]);
     });
+    // The asker's own link, form and window.open, aimed at the frame by its
+    // name: the asker is the page round the frame, and not in it.
+    var BY = "(function(){var x=", NAMED = ";x.name='aim';return x})()", LINK = "(function(u){var a=document.createElement('a');a.href=u;a.target='aim';document.body.appendChild(a).click()})",
+        FORM = "(function(u){var a=document.createElement('form');a.action=u;a.target='aim';document.body.appendChild(a).submit()})";
+    function named(x) { return BY + x + NAMED; }
+    pair('named', 'a link by name to about:blank', named("frame(E)"), LINK + "('about:blank')");
+    pair('named', 'a link by name to about:blank, the frame', named("frame(E)"), LINK + "('about:blank')", "f.contentDocument");
+    pair('named', 'a link by name to a data: address', named("frame(E)"), LINK + "(" + DATA + ")");
+    pair('named', 'a link by name to a blob: address', named("frame(E)"), LINK + "(" + BLOB + ")");
+    pair('named', 'a link by name to about:srcdoc', named("held(\"" + IN + "\")"), LINK + "('about:srcdoc')");
+    pair('named', 'a link by name to a string\'s address', named("frame(E)"), LINK + "(" + DOC + ")");
+    pair('named', 'a link by name to a string\'s address, the frame', named("frame(E)"), OWNED + LINK + "(" + DOC + ")", "f.contentDocument");
+    pair('named', 'a form by name to a data: address', named("frame(E)"), FORM + "(" + DATA + ")");
+    pair('named', 'window.open by name to about:blank', named("frame(E)"), "window.open('about:blank','aim')");
+    pair('named', 'window.open by name to about:blank, the frame', named("frame(E)"), "window.open('about:blank','aim')", "f.contentDocument");
     pair('reload', 'a srcdoc document reloaded', "held(\"" + IN + "\")", "f.contentWindow.location.reload()");
     pair('reload', 'a blob: document reloaded', "frame(" + BLOB + ")", "f.contentWindow.location.reload()");
     pair('reload', 'a srcdoc document reloaded, the frame', "held(\"" + IN + "\")", "f.contentWindow.location.reload()", "f.contentDocument");
