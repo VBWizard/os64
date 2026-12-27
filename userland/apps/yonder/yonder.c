@@ -272,9 +272,9 @@ static links_t *s_links;
 // line's sentence when the key was there and could not be taken.
 static links_popups_t s_popups = LINKS_POPUPS_ASK;
 static const char *s_popups_refused;
-// Links and forms with target=_blank read in place under `popups = off`,
-// for the record.
-static uint64_t s_blank_in_place;
+// Links and forms aimed at a new window that went in their own under
+// `popups = off`, for the record.
+static uint64_t s_aimed_in_place;
 
 // WHAT YONDER SAYS OF ITSELF, a line on its own terminal (slot 1). An
 // opened window's slot 1 is its link to its opener, where a stray line
@@ -1920,8 +1920,8 @@ static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
 static void window_host_going(const yonder_scripts_t *host);
 static void window_question_raise(void);
-static void windows_blank(Page *p, const char *address, admit_t door, bool pressed);
-static bool blank_address(const char *url, const char *fragment, bool has_fragment, char *out, size_t cap);
+static void windows_aimed(Page *p, const char *address, admit_t door, bool pressed);
+static bool windows_finds(Page *p, const char *name);
 
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out)
 {
@@ -22221,16 +22221,14 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 // A FORM OF DOCUMENT `p` AS IT WAS SENT (`ask`, freed here), the root's or a
 // frame's, by a person or by the page's script (`by`): read whole at its
 // submission, so nothing the page does to it since changes what goes.
-// `target` is where it was aimed as it was sent (form_aimed). A frame's, and
-// the root's aimed at a frame, is followed as a link there is
-// (frame_followed). The root's other goes to libway, which judges it; `kind`
-// is how the reply comes, a new way or a refresh when a script sends the
-// form before its page has completely loaded (navigation_perform). A GET
-// aimed at _blank opens a new window while windows are allowed
-// (WINDOW_OPEN.md § 4); under `popups = off` it is sent here, and so is a
-// POST, whose body no window's start can carry (§ 9). What libpage refused
-// is said in the document it is of (form_refusal_say), the focus on an
-// invalid control's widget in a frame as at the root.
+// `target` is where it was aimed as it was sent (form_aimed), NULL a window.
+// A frame's, and the root's aimed anywhere but at itself, is followed as a
+// link there is (frame_followed). The root's own goes to libway, which
+// judges it; `kind` is how the reply comes, a new way or a refresh when a
+// script sends the form before its page has completely loaded
+// (navigation_perform). What libpage refused is said in the document it is
+// of (form_refusal_say), the focus on an invalid control's widget in a frame
+// as at the root.
 static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
 {
     if (ask == NULL) {
@@ -22244,24 +22242,13 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     }
     os64_page_request_t request = ask->request;
     os64_memset(&ask->request, 0, sizeof(ask->request));
-    admit_t door = admit_door(ask->target, ask->rel);
-    door.name = NULL;           // borrowed of the ask
+    if (p->parent != NULL || target != p) {
+        // The door's name is the ask's.
+        frame_followed(p, target, &request, admit_door(ask->target, ask->rel), false, NULL, by == WAY_BY_PERSON);
+        os64_page_form_ask_free(ask);
+        return;
+    }
     os64_page_form_ask_free(ask);
-    if (p->parent != NULL || (target != NULL && target != p)) {
-        frame_followed(p, target, &request, door, false, NULL, by == WAY_BY_PERSON);
-        return;
-    }
-    char address[OS64_FETCH_URL_MAX];
-    if ((door.door != ADMIT_BLANK_UNLINKED && door.door != ADMIT_BLANK_LINKED) ||
-        request.method != OS64_PAGE_METHOD_GET || os64_streq(request.scheme, "javascript")) {
-        // In place, or a name nobody has.
-    } else if (s_popups == LINKS_POPUPS_OFF) {
-        s_blank_in_place++;
-    } else if (blank_address(request.url, request.fragment, request.has_fragment, address, sizeof(address))) {
-        os64_page_request_free(&request);
-        windows_blank(p, address, door, by == WAY_BY_PERSON);
-        return;
-    }
     g.chain = 0;
     way_origin_t storage;
     const way_origin_t *initiator;
@@ -29255,8 +29242,7 @@ static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_d
     }
     g.nasks = 0;
     os64_dom_navigation_t ask;
-    const bool leaves = s_pages_followed > 0 && os64_dom_navigation_leaves(yonder_scripts_binding(host),
-                                                                           s_popups != LINKS_POPUPS_OFF);
+    const bool leaves = s_pages_followed > 0 && os64_dom_navigation_leaves(yonder_scripts_binding(host));
     if (yonder_scripts_take_navigation(host, &ask)) {
         // A link or a form a frame of the page's sent here let go of what the
         // page itself had asked (frame_followed), so this ask is the newer.
@@ -38736,64 +38722,19 @@ static int32_t link_at(int32_t x, int32_t y)
     return node != NULL ? os64_page_link_for(page_model(&g.page), node) : -1;
 }
 
-// The door a link's own `target` and `rel`, and the document's `<base
-// target>`, aim it at (admit.h).
-static admit_t link_door(const os64_page_t *model, const os64_html_node_t *node)
-{
-    const os64_html_attr_t *target = node != NULL ? os64_html_attr(node, "target") : NULL;
-    const os64_html_attr_t *rel = node != NULL ? os64_html_attr(node, "rel") : NULL;
-    return admit_door(os64_page_target(target != NULL ? target->value : NULL, os64_page_base_target(model)),
-                      rel != NULL ? rel->value : NULL);
-}
-
-// The address a link or a form aimed at _blank opens a window at:
-// `url` (NULL for this page's own, as a fragment's request has none)
-// with `fragment` behind a '#'. False when it does not fit.
-static bool blank_address(const char *url, const char *fragment, bool has_fragment, char *out, size_t cap)
-{
-    if (url == NULL) {
-        size_t keep = before_fragment(g.page.way.url);
-        if (keep >= cap)
-            return false;
-        os64_memcpy(out, g.page.way.url, keep);
-        out[keep] = '\0';
-    } else if (os64_strcopy(out, cap, url) >= cap) {
-        return false;
-    }
-    size_t n = os64_strlen(out);
-    return !has_fragment || fragment == NULL ||
-           (size_t)os64_snprintf(out + n, cap - n, "#%s", fragment) < cap - n;
-}
-
-// A LINK FOLLOWED, a row of the model a person pressed or one as its click
-// left it, which may be gone since: libpage's `verdict` says what it is
-// — a place in this page is a move, a `javascript:` address is the page's
-// own script, anywhere else is judged by libway with `ask`. A person
-// pressing it is never asked about (WAY_ASK_NEVER); a script's click() is
-// judged as the page's own choice (WAY_ASK_GO), and `by` says which of the
-// two it was. A link aimed at _blank (`door`) opens a new window instead,
-// wherever it points, a place in this page included (WINDOW_OPEN.md § 4); a
-// `javascript:` one runs here (DIVERGENCES.md), and every one is followed
-// here under `popups = off`. What `request` owns goes with it.
-static void link_followed(os64_page_verdict_t verdict, os64_page_request_t request, admit_t door, way_ask_t ask,
+// A LINK FOLLOWED IN THIS PAGE, a row of the model a person pressed or one
+// as its click left it, which may be gone since: libpage's `verdict` says
+// what it is — a place in this page is a move, a `javascript:` address is
+// the page's own script, anywhere else is judged by libway with `ask`. A
+// person pressing it is never asked about (WAY_ASK_NEVER); a script's
+// click() is judged as the page's own choice (WAY_ASK_GO), and `by` says
+// which of the two it was. One that goes to a frame or a window was taken
+// before this (link_aimed), so `noreferrer` is all that is left to know of
+// what it was aimed at. What `request` owns goes with it.
+static void link_followed(os64_page_verdict_t verdict, os64_page_request_t request, bool noreferrer, way_ask_t ask,
                           way_initiator_t by)
 {
     bool script = verdict == OS64_PAGE_NAVIGATE && os64_streq(request.scheme, "javascript");
-    bool place = verdict == OS64_PAGE_FRAGMENT ||
-                 (verdict == OS64_PAGE_NOTHING && request.reason == OS64_PAGE_REASON_NO_ANCHOR &&
-                  request.has_fragment && request.fragment != NULL);
-    if (((verdict == OS64_PAGE_NAVIGATE && !script) || place) &&
-        (door.door == ADMIT_BLANK_UNLINKED || door.door == ADMIT_BLANK_LINKED)) {
-        char address[OS64_FETCH_URL_MAX];
-        if (s_popups == LINKS_POPUPS_OFF) {
-            s_blank_in_place++;
-        } else if (blank_address(verdict == OS64_PAGE_NAVIGATE ? request.url : NULL, request.fragment,
-                                 request.has_fragment, address, sizeof(address))) {
-            os64_page_request_free(&request);
-            windows_blank(&g.page, address, door, ask == WAY_ASK_NEVER);
-            return;
-        }
-    }
     // A place in this page is a fragment navigation (MODERN_WEB.md § Slice
     // 1b): an entry, the scroll, and the page's popstate, then hashchange
     // when the fragment moved. A
@@ -38833,7 +38774,7 @@ static void link_followed(os64_page_verdict_t verdict, os64_page_request_t reque
         // the request's site is still judged from (Chrome 159). A local
         // page sends no Referer, and its address is what lets it name
         // another file (request_navigate).
-        if (door.noreferrer && !(os64_strlen(from) >= 7 && os64_memcmp(from, "file://", 7) == 0)) {
+        if (noreferrer && !(os64_strlen(from) >= 7 && os64_memcmp(from, "file://", 7) == 0)) {
             if (initiator == NULL) {
                 way_origin_of(from, 0, &storage);
                 initiator = &storage;
@@ -38862,23 +38803,24 @@ static os64_page_link_ask_t *page_link_read(Page *p, const os64_html_node_t *nod
 }
 
 // A row of the model, pressed by a person: followed here, or in the frame
-// it is aimed at.
+// or the window it is aimed at. One that cannot be read is refused by
+// frame_link_followed, never followed without what its `rel` says.
 static void follow_link(int32_t link)
 {
     const os64_page_link_t *l = os64_page_link(page_model(&g.page), link);
-    const os64_html_node_t *node = l != NULL ? l->node : NULL;
-    const admit_t door = link_door(page_model(&g.page), node);
-    Page *target = aimed_page(&g.page, door);
-    if (target != NULL && target != &g.page) {
-        os64_page_link_ask_t *ask = page_link_read(&g.page, node);
-        frame_link_followed(&g.page, target, ask, NULL, true);
-        os64_page_link_ask_free(ask);
+    os64_page_link_ask_t *read = l != NULL ? page_link_read(&g.page, l->node) : NULL;
+    Page *target = link_aimed(&g.page, read);
+    if (target != &g.page || (l != NULL && read == NULL)) {
+        frame_link_followed(&g.page, target, read, NULL, true);
+        os64_page_link_ask_free(read);
         return;
     }
+    const bool noreferrer = read != NULL && admit_door(read->target, read->rel).noreferrer;
+    os64_page_link_ask_free(read);
     os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, link, 0, 0};
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate(page_model(&g.page), what, &request);
-    link_followed(verdict, request, door, WAY_ASK_NEVER, WAY_BY_PERSON);
+    link_followed(verdict, request, noreferrer, WAY_ASK_NEVER, WAY_BY_PERSON);
 }
 
 // A link whose click libdom made, a person's or a script's, as that click
@@ -38888,8 +38830,7 @@ static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way
 {
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate_link_ask(page_model(&g.page), link, &request);
-    admit_t door = link != NULL ? admit_door(link->target, link->rel) : (admit_t){.door = ADMIT_IN_PLACE};
-    link_followed(verdict, request, door, ask, by);
+    link_followed(verdict, request, link != NULL && admit_door(link->target, link->rel).noreferrer, ask, by);
 }
 
 // An `input type=image` is a picture that sends its form: libflow gave it
@@ -40549,8 +40490,37 @@ static void windows_mirror_read(MirrorOrigin *o)
     o->serial = m.serial;
 }
 
+// What the links file a window `p`'s document opens under: NULL for the
+// page's own, as libdom files window.open's, and a frame's context. A frame
+// that has none (no script has touched it, or none can) is its Page's
+// address, which is no context's: nothing but its own asks is filed there.
+static const void *windows_filed(const Page *p)
+{
+    if (p->parent == NULL)
+        return NULL;
+    const void *context = p->frame_host != NULL ? yonder_frame_context(p->frame_host) : NULL;
+    return context != NULL ? context : p;
+}
+
+// The question under `token` says where its window goes: `address` is new,
+// asked by `p`'s document (NULL: one not known) while the question is up or
+// owed, and is said on a bar raised again, which takes no answer until it
+// has been seen. The same words leave the bar as it is.
+static void window_question_readdress(Page *p, links_token_t token, const char *address)
+{
+    if (address[0] == '\0' || token == LINKS_NO_TOKEN || token != g.window_token || !links_asking(s_links, token))
+        return;
+    char origin[OWL_ORIGIN_MAX + 1] = "null", words[WAY_SENTENCE_MAX];
+    if (p != NULL)
+        windows_origin_text(p, origin, sizeof(origin));
+    admit_words(words, sizeof(words), origin, address);
+    const bool up = g.asker == ASK_WINDOW;
+    if (!up || !os64_streq(g.qtext, words))
+        window_question_ask(token, g.window_host, up, words);
+}
+
 // A window asked for by `p`'s document (WINDOW_OPEN.md § 4), by a script's
-// window.open or by a link or a form aimed at _blank (windows_blank): `ask`
+// window.open or by a link or a form aimed at one (windows_aimed): `ask`
 // says what it asks, and the rest is read here, the moment it asks — the
 // initiator snapshot, the referrer, the person's activation, the top
 // document's use and its No, and whether a question is up. An open that
@@ -40604,6 +40574,7 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
     page_bound_origin(p, &creator);
     page_bound_origin(root, &top_origin);
     ask->cluster = top;
+    ask->own_only = (p->sandbox & WAY_SANDBOX_NAVIGATION) != 0;
     ask->popups = s_popups;
     ask->cookies = (uint8_t)(s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked);
     ask->document_address = document_address;
@@ -40632,6 +40603,7 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
         (void)yonder_scripts_activation_consume(host, (int64_t)yonder_now_us());
         break;
     case LINKS_FOUND:
+        window_question_readdress(p, *token, ask->address);
         break;
     case LINKS_REFUSED:
         windows_refused_said(&before, &after);
@@ -40640,22 +40612,44 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
     return answer;
 }
 
-// A link or a form aimed at _blank (admit.h): a new window at `address`,
-// with no name and no features, linked to `p`'s browsing context only for
-// rel=opener on a document with scripts (one without has no one for the
-// new window's opener to be), and no handle held. `pressed`: the person's
-// own press or submit, never asked about.
-static void windows_blank(Page *p, const char *address, admit_t door, bool pressed)
+// A link or a form aimed at a window (admit.h): the one open by its name
+// goes to `address`, or a new one opens there, with no features and no
+// handle held. A new one is linked as `door` says, to `p`'s browsing
+// context, which a frame no script has touched is given here (frame_join).
+// A frame that can be given none opens it unlinked, as nothing could be its
+// opener, and its name is not found again (DEBTS.md). A page without
+// scripts links a named window all the same, which is what finds it the
+// next time, and none for rel=opener, there being no one to be its opener.
+// `pressed`: the person's own press or submit, never asked about, and shown
+// where it went when that is a window already open.
+static void windows_aimed(Page *p, const char *address, admit_t door, bool pressed)
 {
-    yonder_scripts_t *host = page_host(p);
-    const void *context = p->frame_host != NULL ? (const void *)yonder_frame_context(p->frame_host)
-                                                : (const void *)yonder_scripts_context(host);
+    const bool named = door.door == ADMIT_NAMED;
+    bool linked = door.linked;
+    if (linked && p->parent != NULL)
+        linked = frame_join(p) != NULL && yonder_frame_context(p->frame_host) != NULL;
+    else if (linked)
+        linked = named || page_host(p) != NULL;
+    if (p->parent != NULL && p->frame_host != NULL)
+        os64_dom_context_asked_window(yonder_frame_context(p->frame_host));
     links_open_ask_t ask = {
-        .context = context, .address = address, .name = "", .width = -1, .height = -1,
-        .noopener = door.door != ADMIT_BLANK_LINKED || host == NULL, .noreferrer = door.noreferrer,
-        .pressed = pressed};
+        .context = windows_filed(p), .address = address, .name = named ? door.name : "",
+        .name_length = named ? os64_strlen(door.name) : 0, .width = -1, .height = -1,
+        .noopener = !linked, .noreferrer = door.noreferrer, .pressed = pressed};
     links_token_t token;
-    (void)windows_ask(p, &ask, &token);
+    if (windows_ask(p, &ask, &token) == LINKS_FOUND && pressed)
+        (void)links_focus(s_links, token);
+}
+
+// Whether a window `name` names for `p`'s document is open: what a link
+// aimed at it finds even while no window may be opened.
+static bool windows_finds(Page *p, const char *name)
+{
+    char origin[OWL_ORIGIN_MAX + 1];
+    windows_origin_text(p, origin, sizeof(origin));
+    links_open_ask_t ask = {.context = windows_filed(p), .name = name, .name_length = os64_strlen(name),
+                            .own_only = (p->sandbox & WAY_SANDBOX_NAVIGATION) != 0, .document_origin = origin};
+    return links_named(s_links, &ask);
 }
 
 // window.open, for a new window or a name the page's own frames do not
@@ -40704,18 +40698,10 @@ _Static_assert(sizeof(os64_dom_port_record_t) == sizeof(links_port_record_t) &&
                    offsetof(os64_dom_port_record_t, pack_length) == offsetof(links_port_record_t, pack_length),
                "a port record is one layout on both sides");
 
-// The context `p`'s document is the window of: its frame's, or its host's
-// (the one windows_ask files a window it opens under).
-static const void *page_window_context(Page *p)
-{
-    return p->frame_host != NULL ? (const void *)yonder_frame_context(p->frame_host)
-                                 : (const void *)yonder_scripts_context(page_host(p));
-}
-
 // THE SANDBOX'S GATE for another window (yonder_sandbox_lets_navigate):
 // whether document `p` may navigate or close the window `link` names. The
-// window is one its own context opened when the links filed it under that
-// context, which is HTML's "one permitted sandboxed navigator" for a
+// window is one its own context opened when the links filed it there
+// (windows_filed), which is HTML's "one permitted sandboxed navigator" for a
 // sandboxed opener (DEBTS.md: yonder also counts a window opened before the
 // opener was sandboxed); the parent link, its opener, and a window another
 // context opened are another window. A refusal is said on the record under
@@ -40729,7 +40715,7 @@ static bool windows_sandbox_lets(Page *p, os64_dom_link_t link, const char *verb
     if (link != links_parent(s_links) && slot < LINKS_SLOTS) {
         links_info_t info;
         links_info(s_links, slot, &info);
-        if (info.token == link && info.context != NULL && info.context == page_window_context(p))
+        if (info.token == link && info.context == windows_filed(p))
             to = YONDER_NAV_OPENED;
     }
     if (yonder_sandbox_lets_navigate(p->sandbox, to, false))
@@ -40788,6 +40774,8 @@ static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, c
             status_rest("A page asked another window to go to a javascript: address; it was refused.");
             return OS64_DOM_LINK_OK;
         }
+        if (a == LINKS_OK)
+            window_question_readdress(p, link, ask->address);
         break;
     }
     case OS64_DOM_LINK_DISOWN:
@@ -41631,10 +41619,10 @@ static void diag_windows(Page *p)
     // The person's answers (WINDOW_OPEN.md § 4), and the asks refused.
     os64_snprintf(line, sizeof(line),
                   "asked %lu: yes %lu, no %lu, withdrawn %lu; refused: off %lu, a question up %lu, after a No %lu, "
-                  "the limit %lu; target=_blank read in place %lu",
+                  "the limit %lu; aimed at a window, read in place %lu",
                   (unsigned long)c.asked, (unsigned long)c.answered_yes, (unsigned long)c.answered_no,
                   (unsigned long)c.withdrawn, (unsigned long)c.refused_popups, (unsigned long)c.refused_busy,
-                  (unsigned long)c.refused_after_no, (unsigned long)c.refused_limit, (unsigned long)s_blank_in_place);
+                  (unsigned long)c.refused_after_no, (unsigned long)c.refused_limit, (unsigned long)s_aimed_in_place);
     yonder_diag_windows_fact(p->diag, "questions", line);
     // The first load's wait for the opener's cookies, by how it ended (a
     // late one is a slow first sync; a superseded one was replaced by a

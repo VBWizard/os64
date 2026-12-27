@@ -415,7 +415,7 @@ page's ask came to is none of its inputs. So a kept record whose
 another (`windows: opened by ...`) is UNJUDGED "it is a window another
 opened, and a replay is one window alone"; one whose block counts any
 window asked for, whatever came of it (opened, found, unlinked, a
-question asked, an ask refused, a `_blank` read in place), is UNJUDGED
+question asked, an ask refused, one read in place), is UNJUDGED
 "its window asked for a window, and a replay is one window alone"; and
 one whose block lacks one of those counts is UNJUDGED as not counting
 what its window asked for. None is compared or counted clean. A block

@@ -187,9 +187,9 @@ static void link_ask_blank_cases(void) {
      * without a second yonder started. */
     s_popups=LINKS_POPUPS_OFF;
     link_ask_page("<base target=_blank><p id=out>-</p><a id=a href=/first>a link</a>");
-    uint64_t in_place=s_blank_in_place;
+    uint64_t in_place=s_aimed_in_place;
     follow_link(os64_page_link_for(page_model(&g.page),probe_id("a")));
-    check(s_blank_in_place==in_place+1 && os64_streq(link_ask_went(),"/first"),
+    check(s_aimed_in_place==in_place+1 && os64_streq(link_ask_went(),"/first"),
           "link asks: aimed at _blank by the base's target, the row pressed, no windows allowed: counted, and followed here");
     load_drop();
     s_popups=popups;

@@ -140,16 +140,16 @@ it): `open` returns `null` whatever the answer, as the standard says, and
 the window that starts has no opener. It is started the same way as a
 linked one, its start records written into a pipe of which no end is kept
 (§ 6), so it is counted, asked about, and given the initiator and the
-cookies the same way. A link with `rel=opener` is linked, and no handle
-to it is held.
+cookies the same way. A link with `rel=opener` is linked, and so is one
+aimed at a NAME without `noopener` or `noreferrer`; no handle to either is
+held.
 
-An `open` that names an open child link's name navigates that window
-instead of making another, when the asking context is the one that opened
-it; that passes steps 2 and 4 and not 3.
+An ask that names an open child link's name, `window.open`'s or a link's
+or a form's, navigates that window instead of making another; that passes
+steps 2 and 4 and not 3. Who finds it is § WO.5's, as built (A name).
 
-A `target=_blank` link or GET form opening a new window is new behaviour
-(it replaced the page before WO.5); a POST aimed at `_blank` is still sent
-in place (§ 9).
+A link or GET form aimed at `_blank`, or at a name no frame and no window
+has, opens a new window; a POST aimed at either is sent in place (§ 9).
 
 ## 5. The pipe
 
@@ -577,11 +577,12 @@ refused a new window unless its sandbox has both `allow-popups` and
   detached at the sender, as a transfer is.
 - `sessionStorage` copied into the opened window, as the standard copies it.
 - A `storage` event in one window for a change made in another.
-- A link or form whose `target` names a window: the page's own is followed
-  in the page, as before windows existed, and a frame's is recorded and
-  goes nowhere.
-- A POST form aimed at `_blank`: it is sent in the document it is in, the
-  page's or a frame's, since a window's start carries no body.
+- A name that crosses the pipe: a window finds by name the windows it
+  opened itself, and not its opener, its opener's other windows, or a
+  frame of any of them.
+- A POST form aimed at a window, `_blank` or a name: it is sent in the
+  document it is in, the page's or a frame's, since a window's start
+  carries no body.
 - A message sent by a FRAME of the opened window arrives with `source` the
   window's handle, not the frame's.
 - "Always allow this site": the setting is one answer for every site.
@@ -1901,7 +1902,7 @@ question is up or owed. In order:
 | Step | Refused with | Counted | The status line |
 |---|---|---|---|
 | a `javascript:` address | null | `refused_javascript` | — |
-| a name of an open child link in this context | the found window, navigated | `found` | — |
+| the name of an open child link this document finds (A name, below) | the found window, navigated | `found` | — |
 | `off` | null | `refused_popups` | "A page asked to open a window; Settings has windows off." |
 | 8 processes live, an asked slot counting as one | null | `refused_limit` | "A page asked for more windows than eight; the ninth was refused." |
 | a name over 255 bytes | null | `refused_name` | "... by a name over 255 bytes; it was refused." |
@@ -1920,21 +1921,48 @@ own.
 | Door | Where | `pressed` | Linked |
 |---|---|---|---|
 | `window.open` | `windows_open`, the seam | no | unless `noopener` / `noreferrer` |
-| a link aimed at `_blank` (its `target`, else `<base target>`), the person's press or Enter | `link_followed`, its door read by `follow_link` or `follow_link_ask` | yes | `rel=opener` without `noopener` / `noreferrer`, on a page with scripts |
+| a link aimed at a window (its `target`, else `<base target>`: `_blank`, or a name no frame has), the person's press or Enter | `windows_aimed`, by way of `frame_followed` | yes | `_blank`: `rel=opener` without `noopener` / `noreferrer`, on a page with scripts. A name: unless `noopener` / `noreferrer`, scripts or none |
 | the same link, a script's `click()` (`user_activated` false) | the same | no | the same |
-| a GET form aimed at `_blank` (the submitter's `formtarget`, else the form's `target`, else `<base target>`; Enter takes the form's first submitting control's) sent by the person | `form_sent` | yes | as a link |
+| a GET form aimed at a window (the submitter's `formtarget`, else the form's `target`, else `<base target>`; Enter takes the form's first submitting control's) sent by the person | the same | yes | as a link |
 | the same form, a script's `submit()` or `requestSubmit()` | the same | no | as a link |
-| a link or a GET form aimed at `_blank` in a frame, the person's or a script's (IFRAME.md § As built, F.10.3) | `frame_followed` | the person's, yes; a script's, no | as a link |
+| any of the four in a frame (IFRAME.md § As built, F.10.3) | the same | the person's, yes; a script's, no | as a link, when the frame has a context or can be given one |
 
-A POST aimed at `_blank` is sent in the document it is in. A `target`
-naming a frame of the page is followed in that frame (IFRAME.md § As built,
-F.10.3), and one naming a window where the element is, or in a frame
-nowhere (§ 9). A `javascript:` link aimed at `_blank` runs in the document that
-holds it (DIVERGENCES.md). Under `off` a link or a
-GET form aimed at `_blank` is followed in the document it is in, counted
-`target=_blank read in place`. `<base target>` is libpage's
+Where a link or a form goes is decided once, as it acts (`aimed_page`,
+followed.inc): the document of a Page, or a window. A window is asked for
+in that task, so two links clicked in one task ask twice, and the page's
+own `location` beside one still goes. A POST aimed at a window is sent in
+the document it is in, and a `javascript:` address runs there
+(DIVERGENCES.md). A `target` naming a frame of the page is followed in that
+frame (IFRAME.md § As built, F.10.3); with `frames` off no frame is looked
+for, so no name can be known to be nobody's, and one is followed in place.
+Under `popups = off` a link or a GET form aimed at `_blank`, or at a name
+with no open window, is followed in the document it is in, counted `aimed
+at a window, read in place`. `<base target>` is libpage's
 `os64_page_base_target`, read from the first `base` with a `target` as
 the model is built, in the walk that finds the base URL.
+
+**A name** (`find_named`, links.c, for `window.open`, a link and a form
+alike). The asker finds an open window of that name when its origin is the
+one the window was opened for, and either that origin is not opaque or the
+asking context is the one that opened it. A document sandboxed without
+navigation finds only what its own context opened. A link or a form that
+finds one sends it the address; a person's press raises it too, or nothing
+would be seen to happen, and a script's does not. `noopener` finds a window
+as other browsers do, and the one it opens is not found again.
+
+| What | Becomes of the ask |
+|---|---|
+| the name's window is open | navigated, whatever `popups` says |
+| its question is still up | the question's address changes, and Yes opens that one |
+| it was closed, or the question answered No | asked for again, as a new window |
+| `off`, and none open | in place, counted |
+| refused (a sandbox without popups, the limit, a name over 255 bytes, after a No, a question up, no memory) | nothing is followed, never in place, and the status line says why |
+| the frame that opened it is removed | the window stays, unlinked, and its name is not found |
+
+A window is filed under the page (no context) or under the frame's context
+that asked for it, which is where its messages and its `opener` go
+(`windows_filed`). A frame that can be given no context, on a page with
+scripts off, opens an unlinked one each time (DEBTS.md).
 
 **The question's lifecycle** (yonder.c § the bar; the slot's own states
 are § 6's ASKING row):
@@ -1960,8 +1988,8 @@ question up, the question is withdrawn and the status line says so.
 
 **The record.** The page record's `windows:` line names the setting, and
 a `questions:` line follows: `asked N: yes N, no N, withdrawn N; refused:
-off N, a question up N, after a No N, the limit N; target=_blank read in
-place N`.
+off N, a question up N, after a No N, the limit N; aimed at a window,
+read in place N`.
 
 **What a page that never asks pays.** Nothing at a turn: the table is
 still made at the first open. Following a link reads its `target` and

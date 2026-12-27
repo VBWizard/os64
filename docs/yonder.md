@@ -444,9 +444,10 @@ from; each check costs a whole restyle of the page.
   Modern Web surface on; with either off, neither plays).
 - **Frames.** A page inside a page (`<iframe>`) is not loaded; a panel
   naming its address stands in for it, and is a link to it.
-- **New windows a page opens.** A script cannot open a window, so a
-  "Sign in with ..." button that opens one fails, and a link meant for a
-  new window opens in this one.
+- **A form's answer in a new window, when the form is sent by POST.** It
+  replaces the page the form is in. Every other link or form meant for a new
+  window opens one, and one meant for a window by name goes to that window
+  when it is open. Settings, "Let pages open windows", turns them off.
 - **Selecting and copying a page's text.** Text in a field can be
   selected; of a page, only the address of a link or a picture can be
   copied.

@@ -1165,6 +1165,11 @@ done:
     return result;
 }
 
+void os64_dom_context_asked_window(os64_dom_context_t *context)
+{
+    if (context && context->parent) context->asked_window = true;
+}
+
 /* ── The opened window's own members ─────────────────────────────────── */
 
 static bool window_top(const os64_dom_t *dom)

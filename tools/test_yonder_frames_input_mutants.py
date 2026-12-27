@@ -45,7 +45,7 @@ FOLLOW = 'userland/apps/yonder/followed.inc'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
 FOLLOWED = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=followed bash tools/test_yonder_scripts_host.sh'
 FRAMES_OFF = 'YONDER_FRAMES=off YONDER_FRAMES_ONLY=followed bash tools/test_yonder_scripts_host.sh'
-NAVAUTH = 'userland/libdom/navigation_authority.inc'
+WINDOWS = 'YONDER_FRAMES=on YONDER_WINDOWS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 WINDOW_OPEN = 'userland/libdom/window_open.inc'
 LIBPAGE = 'bash tools/test_libpage_host.sh'
 IMAGES = 'userland/apps/yonder/image_sources.inc'
@@ -465,14 +465,6 @@ mutants = [
     ('followed-root-link-replaces', FOLLOW,
      '    if (link == NULL || link->href.url == NULL || !page_leaving(p))',
      '    if (true || link == NULL || link->href.url == NULL || !page_leaving(p))', FOLLOWED),
-    # With popups off what is aimed at _blank goes in its own window.
-    ('followed-blank-link-in-place-forgotten', NAVAUTH,
-     '!(windows && blank_target(link->target))', '!blank_target(link->target)', FOLLOWED),
-    ('followed-blank-form-in-place-forgotten', NAVAUTH,
-     '!(windows && blank_target(form->target))', '!blank_target(form->target)', FOLLOWED),
-    ('followed-blank-place-in-place-replaces', FOLLOW,
-     '(s_popups == LINKS_POPUPS_OFF || (door != ADMIT_BLANK_UNLINKED', '(false || (door != ADMIT_BLANK_UNLINKED',
-     FOLLOWED),
     ('named-own-name-with-no-context-opens', WINDOW_OPEN,
      '    else if (!frameless_named(dom, name, name_length)) {', '    else {', FRAMES_OFF),
     # A TARGET THAT IS A NAME (followed.inc § A name): the order it is
@@ -516,12 +508,42 @@ mutants = [
      '    const os64_html_attr_t *now = os64_html_attr(element, "name");\n'
      '    const char *named = now != NULL ? now->value : NULL;\n', FOLLOWED),
     ('named-root-link-stays', FOLLOW,
-     '        if (p->parent == NULL && (target == NULL || target == p)) {', '        if (p->parent == NULL) {', FOLLOWED),
+     '        if (p->parent == NULL && target == p) {', '        if (p->parent == NULL) {', FOLLOWED),
     ('named-pressed-link-stays', YONDER,
-     '    if (target != NULL && target != &g.page) {\n        os64_page_link_ask_t *ask = page_link_read',
-     '    if (false) {\n        os64_page_link_ask_t *ask = page_link_read', FOLLOWED),
+     '    if (target != &g.page || (l != NULL && read == NULL)) {', '    if (l != NULL && read == NULL) {', FOLLOWED),
     ('named-root-form-stays', YONDER,
-     '    if (p->parent != NULL || (target != NULL && target != p)) {', '    if (p->parent != NULL) {', FOLLOWED),
+     '    if (p->parent != NULL || target != p) {', '    if (p->parent != NULL) {', FOLLOWED),
+    # A NAME NOBODY HAS, AND _blank (aimed_page, windows_aimed): what goes in
+    # a window and what in place, whose window it is, who finds it again,
+    # and what a person sees of it.
+    ('window-taken-with-no-frames-looked-in', FOLLOW,
+     '        if (!s_frames_switch)\n            return p;\n        break;', '        break;', FRAMES_OFF),
+    ('window-given-what-it-cannot-carry', FOLLOW,
+     '    if (!carried)\n        return p;\n', '    (void)carried;\n', FOLLOWED),
+    ('window-given-a-pages-code', FOLLOW, 'url != NULL && !code_scheme(url) &&', 'url != NULL &&', FOLLOWED),
+    ('window-open-not-found-with-popups-off', FOLLOW,
+     '(door.door == ADMIT_NAMED && windows_finds(p, door.name))', 'false', WINDOWS),
+    ('window-opened-with-popups-off', FOLLOW,
+     '    if (s_popups != LINKS_POPUPS_OFF ||', '    if (true || s_popups != LINKS_POPUPS_OFF ||', FOLLOWED),
+    ('window-of-the-page-filed-under-its-context', YONDER,
+     '    if (p->parent == NULL)\n        return NULL;\n    const void *context = p->frame_host != NULL',
+     '    if (p->parent == NULL)\n        return yonder_scripts_context(page_scripts(p));\n    const void *context = p->frame_host != NULL',
+     WINDOWS),
+    ('window-of-a-link-outlives-its-frame', YONDER,
+     '        os64_dom_context_asked_window(yonder_frame_context(p->frame_host));\n', '        (void)0;\n', WINDOWS),
+    ('window-found-by-a-press-stays-behind', YONDER,
+     '== LINKS_FOUND && pressed)\n        (void)links_focus(s_links, token);',
+     '== LINKS_FOUND && pressed)\n        (void)0;', WINDOWS),
+    ('window-found-by-a-script-comes-forward', YONDER,
+     '== LINKS_FOUND && pressed)', '== LINKS_FOUND)', WINDOWS),
+    ('window-found-by-a-sandboxed-stranger', YONDER,
+     '    ask->own_only = (p->sandbox & WAY_SANDBOX_NAVIGATION) != 0;\n', '    ask->own_only = false;\n', WINDOWS),
+    ('window-question-keeps-the-first-address', YONDER,
+     '        window_question_readdress(p, *token, ask->address);\n', '', WINDOWS),
+    ('window-question-answers-before-it-is-seen', YONDER,
+     '        window_question_ask(token, g.window_host, up, words);',
+     '        { if (up) os64_strcopy(g.qtext, sizeof(g.qtext), words); else window_question_ask(token, g.window_host, up, words); }',
+     WINDOWS),
     ('named-found-frame-not-admitted', YONDER, '    (void)frame_join(found);\n', '', FOLLOWED),
     ('target-empty-leaves-the-base', LIBPAGE_CORE,
      "own != NULL && (own[0] != '\\0' || base == NULL) ? own : base;", 'own != NULL ? own : base;', LIBPAGE),

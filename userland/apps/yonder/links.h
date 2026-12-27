@@ -222,7 +222,7 @@ links_t *links_make(const links_env_t *env);
 
 // The window's `popups` setting (WINDOW_OPEN.md § 4).
 typedef enum {
-    LINKS_POPUPS_OFF,    // every open refused (yonder follows a link or GET form aimed at _blank in place)
+    LINKS_POPUPS_OFF,    // every open refused (yonder follows a link or GET form aimed at a new window in place)
     LINKS_POPUPS_ALLOW,  // opened, but a top document not yet used is asked about
     LINKS_POPUPS_ASK,    // each window asked about, but for the person's own press
 } links_popups_t;
@@ -234,6 +234,8 @@ typedef struct {
     const char *address;    // absolute, "" for about:blank
     const char *name;       // `name_length` bytes, none for _blank
     size_t name_length;
+    bool own_only;          // the name finds a window this context opened and no other (its sandbox may
+                            // navigate no other)
     int32_t width, height;  // -1: not asked
     bool popup, noopener, noreferrer;
     uint8_t cookies;        // below OWL_COOKIE_MODES
@@ -272,6 +274,11 @@ typedef enum {
 // document, is ASKED, or refused while another question is up; anything
 // else starts.
 links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_token_t *token);
+// Whether links_open would find a window by the ask's name: one still open,
+// opened linked by that name for a document of the asker's origin, and,
+// where that origin is opaque or the ask is `own_only`, by the same
+// context. Reads those four of the ask, and changes nothing.
+bool links_named(const links_t *t, const links_open_ask_t *ask);
 
 typedef enum {
     LINKS_SAY_NO,        // the person's No: nothing starts

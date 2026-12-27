@@ -1,15 +1,17 @@
 // followed.inc: a frame's own links and forms, the page's own aimed at one
-// of its frames, and which frame a name names (IFRAME.md § As built,
-// F.10.3). Included by yonder.c; the scripted host includes yonder.c whole.
+// of its frames or at a window, and which frame a name names (IFRAME.md
+// § As built, F.10.3). Included by yonder.c; the scripted host includes
+// yonder.c whole.
 //
-// A LINK FOLLOWED OR A FORM SENT IN A FRAME, or in the page and aimed at a
-// frame, is read whole as its click or its submission acts, by libdom (the
-// `follow` option) or by yonder where the click has no activation of
+// A LINK FOLLOWED OR A FORM SENT IN A FRAME, or in the page and aimed
+// elsewhere, is read whole as its click or its submission acts, by libdom
+// (the `follow` option) or by yonder where the click has no activation of
 // libdom's, and aimed there and then: at its own document, that document's
 // parent or the page (admit.h), at the frame its target names (§ A name),
-// or at a new window. It waits on the Page it is aimed at and is performed
-// in the frames' turn, after the asking task, by the door a script's
-// `location` takes (page_navigate).
+// or at a window, new or opened by that name, which is asked for at once
+// (windows_aimed). Aimed at a Page it waits there and is performed in the
+// frames' turn, after the asking task, by the door a script's `location`
+// takes (page_navigate).
 //
 //   what happens to one that waits       what becomes of it
 //   another follow into the same Page    replaced: the last one asked goes
@@ -101,8 +103,7 @@ static bool page_leaving(const Page *p)
     if (p->parent != NULL && os64_html_iframe_navigate_marked(p->frame))
         return true;
     return os64_dom_navigation_leaves(p->parent != NULL ? yonder_frame_binding(p->frame_host)
-                                                        : yonder_scripts_binding(page_scripts(p)),
-                                      s_popups != LINKS_POPUPS_OFF);
+                                                        : yonder_scripts_binding(page_scripts(p)));
 }
 
 // Whether `asker`'s document, of `origin`, may navigate `target`
@@ -224,34 +225,62 @@ static Page *named_target(Page *asker, const char *name, size_t length)
     return found;
 }
 
-// The Page a link or a form of document `p` goes to through `door`, the
-// document's own for one aimed at a new window; NULL for a name nobody has.
-// Asked as the link or the form acts, so a page's own ask that waits in its
-// binding is not looked up again when it is performed.
-static Page *aimed_page(Page *p, admit_t door)
+// The Page a link or a form of document `p` goes to through `door`; NULL
+// for a window, a new one or the one opened by its name. Decided once, as
+// the link or the form acts: a page's own ask that waits in its binding is
+// not looked up again when it is performed. What is aimed at a window goes
+// in `p` itself where no window can take it (`carried` false: what a
+// window's start holds is a GET's address, WINDOW_OPEN.md § 9), and, under
+// `popups = off`, where none of its name is open. With `frames` off a
+// name is not looked up (named_target), so a window opened for it might
+// take what a frame of the page should have, and `p` keeps it.
+static Page *aimed_page(Page *p, admit_t door, bool carried)
 {
     switch (door.door) {
     case ADMIT_PARENT:
         return p->parent != NULL ? p->parent : p;
     case ADMIT_TOP:
         return page_root(p);
-    case ADMIT_NAMED:
-        return named_target(p, door.name, os64_strlen(door.name));
+    case ADMIT_NAMED: {
+        Page *found = named_target(p, door.name, os64_strlen(door.name));
+        if (found != NULL)
+            return found;
+        if (!s_frames_switch)
+            return p;
+        break;
+    }
+    case ADMIT_BLANK:
+        break;
     default:
         return p;
     }
+    if (!carried)
+        return p;
+    if (s_popups != LINKS_POPUPS_OFF || (door.door == ADMIT_NAMED && windows_finds(p, door.name)))
+        return NULL;
+    s_aimed_in_place++;
+    return p;
 }
 
 // The Page a link read as its click left it goes to, or a form as it was
-// sent: the document's own for one that goes nowhere.
+// sent: the document's own for one that goes nowhere. A window runs no
+// javascript: address (links_open), and a blob: one names an entry of this
+// process's: the page's own refuses it or downloads it (blob_follow).
 static Page *link_aimed(Page *p, const os64_page_link_ask_t *link)
 {
-    return link != NULL ? aimed_page(p, admit_door(link->target, link->rel)) : p;
+    if (link == NULL)
+        return p;
+    const char *url = link->href.refused == OS64_PAGE_REASON_OK ? link->href.url : NULL;
+    return aimed_page(p, admit_door(link->target, link->rel),
+                      url != NULL && !code_scheme(url) && !(p->parent == NULL && blob_scheme(url)));
 }
 
 static Page *form_aimed(Page *p, const os64_page_form_ask_t *ask)
 {
-    return ask != NULL && ask->verdict == OS64_PAGE_NAVIGATE ? aimed_page(p, admit_door(ask->target, ask->rel)) : p;
+    if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE)
+        return p;
+    return aimed_page(p, admit_door(ask->target, ask->rel),
+                      ask->request.method == OS64_PAGE_METHOD_GET && !os64_streq(ask->request.scheme, "javascript"));
 }
 
 // `address`, a javascript: address of the document `from` describes, that
@@ -276,14 +305,21 @@ static void followed_code(Page *asker, Page *target, const char *address, const 
         say_failed(frames_diag(target), "script javascript:", "the link's script could not be queued");
 }
 
+// `url` with `fragment` behind a '#', in `out`. False when it does not fit.
+static bool followed_address(const char *url, const char *fragment, bool has_fragment, char *out, size_t cap)
+{
+    if (os64_strcopy(out, cap, url) >= cap)
+        return false;
+    size_t n = os64_strlen(out);
+    return !has_fragment || fragment == NULL ||
+           (size_t)os64_snprintf(out + n, cap - n, "#%s", fragment) < cap - n;
+}
+
 // A link (`link`) or a form of document `c`, a frame's or the page's own
-// aimed at a frame, read as it acted, goes to `target` (aimed_page of
-// `door`; NULL, a name nobody has, goes nowhere): `request`, taken here,
-// `blob` the entry a blob: address named, `by_person` a press or a
-// submission of theirs. A POST aimed at _blank, whose
-// body no window's start can carry, a javascript: address aimed there, and
-// anything aimed there under `popups = off`, goes to the frame itself
-// (WINDOW_OPEN.md § 9). `rel=noreferrer` empties a link's Referer, and not
+// aimed elsewhere, read as it acted, goes to `target` (aimed_page of
+// `door`), or, for NULL, to a window (windows_aimed): `request`, taken
+// here, `blob` the entry a blob: address named, `by_person` a press or a
+// submission of theirs. `rel=noreferrer` empties a link's Referer, and not
 // a form's, as Chrome 159 sends them; a local page's address is not a
 // Referer and stays, being what lets it name another file.
 static void frame_followed(Page *c, Page *target, os64_page_request_t *request, admit_t door, bool link,
@@ -291,28 +327,17 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 {
     const bool code = os64_streq(request->scheme, "javascript");
     char address[OS64_FETCH_URL_MAX];
-    if (target == NULL) {
-        yonder_diag_missing(frames_diag(c), "frame",
-                            link ? "link in a frame aimed at a name no frame has"
-                                 : "form in a frame aimed at a name no frame has", 1);
-        os64_page_request_free(request);
-        return;
-    }
     if (request->url == NULL ||
-        !blank_address(request->url, request->fragment, request->has_fragment, address, sizeof(address))) {
+        !followed_address(request->url, request->fragment, request->has_fragment, address, sizeof(address))) {
         say_failed(frames_diag(c), link ? "link refused" : "form refused",
                    os64_page_reason_name(OS64_PAGE_REASON_TOO_LONG));
         os64_page_request_free(request);
         return;
     }
-    if ((door.door == ADMIT_BLANK_UNLINKED || door.door == ADMIT_BLANK_LINKED) && !code &&
-        request->method == OS64_PAGE_METHOD_GET) {
-        if (s_popups != LINKS_POPUPS_OFF) {
-            os64_page_request_free(request);
-            windows_blank(c, address, door, by_person);
-            return;
-        }
-        s_blank_in_place++;
+    if (target == NULL) {
+        os64_page_request_free(request);
+        windows_aimed(c, address, door, by_person);
+        return;
     }
     Followed *f = os64_malloc(sizeof(*f) + os64_strlen(address) + 1);
     if (f == NULL) {
@@ -412,14 +437,12 @@ static bool root_link_beside(yonder_scripts_t *host, Page *p, const os64_page_li
             say_failed(frames_diag(p), "script javascript:", "the link's script could not be queued");
         return true;
     }
-    const admit_door_t door = admit_door(link->target, link->rel).door;
-    return link->same_document && link->href.has_fragment &&
-           (s_popups == LINKS_POPUPS_OFF || (door != ADMIT_BLANK_UNLINKED && door != ADMIT_BLANK_LINKED));
+    return link->same_document && link->href.has_fragment;
 }
 
 // libdom's `follow` (dom.h), of the document of `source`: a frame's is
 // taken here whatever comes of it, and so is the page's own aimed at one of
-// its frames; the rest of the page's own is its binding's. A
+// its frames or at a window; the rest of the page's own is its binding's. A
 // frame its own click's listener took away or put elsewhere (going, though
 // its element may stand in the page again) follows nothing.
 static bool script_follow(void *opaque, const yonder_scripts_t *source, const os64_dom_follow_t *ask)
@@ -433,7 +456,7 @@ static bool script_follow(void *opaque, const yonder_scripts_t *source, const os
         os64_page_form_ask_free(ask->form);
     } else {
         Page *target = form ? form_aimed(p, ask->form) : link_aimed(p, ask->link);
-        if (p->parent == NULL && (target == NULL || target == p)) {
+        if (p->parent == NULL && target == p) {
             if (form || !root_link_beside(page_scripts(p), p, ask->link))
                 return false;
         } else if (form) {

@@ -1514,10 +1514,9 @@ without, goes where its target says when that is a keyword: the frame (no
 target, `_self`), the frame or page round it (`_parent`), the page
 (`_top`), or a new window (`_blank`, WINDOW_OPEN.md § 4); and the page's
 links and forms and a frame's alike go to the frame whose NAME their target
-is (A NAME, below). A name nobody has is followed in place by the page
-and, in a frame, recorded ("link in a frame aimed at a name no frame has",
-"form in a frame aimed at a name no frame has") and followed nowhere
-(DEBTS.md). `frames` is the only switch;
+is (A NAME, below). A name no frame has is a window's: the one open by it,
+or a new one, for the page's elements and a frame's alike (WINDOW_OPEN.md
+§ WO.5, as built, A name). `frames` and `popups` are the only switches;
 `modern` changes nothing here. What the browsers do was captured first, in
 Chrome 159 and Firefox 161 (kit `frames-f3/named`: `chrome_nt*.txt`,
 `firefox_nt*.txt`), and Chrome's answer is the one followed but where a row
@@ -1565,8 +1564,9 @@ document goes nowhere while something waits that leaves the document (so
 `<a href="#" onclick="location='/next'">` goes to `/next`), a `javascript:`
 address has its code queued at once beside it, and a `blob:` address with
 `download` is a download. The page's own links obey the first two
-(`root_link_beside`); its own download and `_blank` link take the place of
-a `location` that waits (DEBTS.md).
+(`root_link_beside`); its own download takes the place of a `location` that
+waits (DEBTS.md). What is aimed at a window waits nowhere: the window is
+asked for as the element acts, and lets go of nothing.
 
 WHO MAY. `yonder_may_navigate` (scripts.h) is the one rule for a script's
 `location` and for these, pure over the asker's sandbox word, the target's
@@ -1626,7 +1626,7 @@ form of its own that goes in place (DEBTS.md). A frame saves nothing: a
 link or a form aimed at one and answered with a file is a load of the
 frame's that fails, where one the page follows in place offers the file to
 save (DEBTS.md, "A frame downloads nothing"). Not built, each a DEBTS.md
-row: a name of another window's or of none, a POST into a window, the
+row: a name of a window this one did not open, a POST into a window, the
 reload of a POST's document as a POST, a stand-in clicked in a frame.
 
 Cases: `tools/test_yonder_followed.inc` (the table, both inputs' presses, a
@@ -1634,7 +1634,8 @@ frame in a frame, windows, scripts off, a page still loading, the policy
 over every word and relation, no memory), `tools/test_yonder_named.inc`
 (names: where each is found and by whom, `window.open` by the same rule,
 what happens between the click and the turn, presses with scripts off and
-on, no memory), the DOM host's link-ask part (the
+on, no memory), `tools/test_yonder_windows.inc` (a name a window has, from
+the page and from a frame), the DOM host's link-ask part (the
 reading) and frames-door part (`follow`, `os64_dom_navigation_leaves`), and
 `tools/test_libpage_host.c`. Page for the eye, served:
 `tools/pages/frames-named.html`.
@@ -2063,11 +2064,10 @@ kept.
 `_top` navigates that ancestor (subject to the sandbox); `_self` and no
 target navigate the frame; a name that matches a frame's `name` in the
 tree (nearest first, then the whole tree) navigates that frame;
-`_blank` opens a new window (WINDOW_OPEN.md § 4). Built (F.10.3, as built,
-which says how a name is looked for); an unknown name, which other browsers
-open a new window for, is DEBTS.md's. `window.open` with
-`_self`, `_parent`, `_top` or a frame's name is the same navigation ask
-(P3a already leans this way); anything else answers `null`.
+`_blank`, and a name no frame has, are a window's (WINDOW_OPEN.md § 4 and
+§ WO.5, as built, A name). Built (F.10.3, as built, which says how a name is
+looked for). `window.open` with `_self`, `_parent`, `_top` or a frame's
+name is the same navigation ask; with anything else it asks for a window.
 
 **The right-click menu** (YONDER_HONEY_DO.md § 5, built; its verbs are
 chosen by what is under the pointer) gains three verbs when the pointer
