@@ -539,10 +539,12 @@ page's script can see them.
   document on the same window, which fires the window's
   `DOMContentLoaded` and `load` again. yonder keeps the born about:blank
   for that navigation, as it does for every `src` of about:blank a frame
-  that never navigated is given, and fires nothing, unless the frame's
-  sandbox has changed since its birth: then a new about:blank with the new
-  sandbox is committed, in a new window. Both end the same: the
-  frame's next document gets a new realm (yonder.c `frame_navigate_to`).
+  that never navigated is given, and fires nothing at that window, unless
+  the frame's sandbox has changed since its birth: then a new about:blank
+  with the new sandbox is committed, in a new window. The frame's next
+  document gets a new realm in both (yonder.c `frame_navigate_to`); what a
+  script put in the born document stays here and goes there (DEBTS.md, "A
+  frame that never navigated keeps its document").
   An about:blank a script asks for by the frame's `location` is a new
   document in a new window, as in Chrome: of the asker's origin, except
   that one a local file's document asks for is a new opaque origin the
