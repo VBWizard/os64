@@ -29254,7 +29254,8 @@ static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_d
     }
     g.nasks = 0;
     os64_dom_navigation_t ask;
-    const bool leaves = s_pages_followed > 0 && os64_dom_navigation_leaves(yonder_scripts_binding(host));
+    const bool leaves = s_pages_followed > 0 && os64_dom_navigation_leaves(yonder_scripts_binding(host),
+                                                                           s_popups != LINKS_POPUPS_OFF);
     if (yonder_scripts_take_navigation(host, &ask)) {
         // A link or a form a frame of the page's sent here let go of what the
         // page itself had asked (frame_followed), so this ask is the newer.

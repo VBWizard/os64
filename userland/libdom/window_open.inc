@@ -1046,6 +1046,15 @@ static bool context_by_name(os64_dom_t *asker, const char *name, size_t length, 
     return true;
 }
 
+/* Whether `name` is the own name of `dom`'s window, one that shows no
+ * browsing context for the host to answer with. */
+static bool frameless_named(const os64_dom_t *dom, const char *name, size_t length)
+{
+    size_t own;
+    const char *called = dom->browsing_context ? NULL : os64_dom_window_name(dom, &own);
+    return called && own == length && os64_memcmp(called, name, length) == 0;
+}
+
 /* An existing context navigated as `<its window>.location.href = address`
  * is: the same door and its permission. `window` is the window a
  * standalone binding opens in, which has no context. */
@@ -1080,8 +1089,10 @@ static bool window_fully_active(os64_dom_t *dom)
  * active answered null; the address resolved against the entry document,
  * which is also the initiator the host snapshots; the target one of
  * `dom`'s window's own contexts, by keyword or by the name the host finds
- * (context_by_name); anything else a window asked of the host, and the
- * handle for its link filed where `dom` files them (handle_list). */
+ * (context_by_name), or a window with no context itself, by its own name
+ * as by `_self` (frameless_named); anything else a window asked of the
+ * host, and the handle for its link filed where `dom` files them
+ * (handle_list). */
 JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
 {
     DString url = {0}, target = {0}, features = {0};
@@ -1120,7 +1131,7 @@ JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     else if (span_is(name, name_length, "_parent")) chosen = current && current->parent ? current->parent : current;
     else if (span_is(name, name_length, "_top")) chosen = current ? d_browsing_context_top(current) : NULL;
     else if (span_is(name, name_length, "_blank")) keyword = false, name_length = 0;
-    else {
+    else if (!frameless_named(dom, name, name_length)) {
         keyword = false;
         if (!context_by_name(dom, name, name_length, &chosen)) goto done;
     }

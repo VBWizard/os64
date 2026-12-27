@@ -1819,8 +1819,9 @@ static void door_follow_cases(door_settled_fn settled)
     os64_dom_context_navigation_held(NULL);
 
     /* WHAT LEAVES THE DOCUMENT (os64_dom_navigation_leaves), asked of a root,
-     * whose binding keeps its own link, and of a child's context. */
-    static const struct { const char *name, *script; bool leaves; } leaving[] = {
+     * whose binding keeps its own link, and of a child's context; `in_place`,
+     * an ask that leaves only where no window is opened for `_blank`. */
+    static const struct { const char *name, *script; bool leaves, in_place; } leaving[] = {
         {"nothing asked", "", false},
         {"a location", "location.href='/next'", true},
         {"a location in this document", "location.href='#p'", false},
@@ -1833,11 +1834,13 @@ static void door_follow_cases(door_settled_fn settled)
         {"a link to its own address", "link.href='';link.click()", true},
         {"a link to a place in it", "link.href='#p';link.click()", false},
         {"a link to code", "link.href='JavaScript:void 0';link.click()", false},
-        {"a link to a new window", "link.target='_BLANK';link.click()", false},
+        {"a link to a new window", "link.target='_BLANK';link.click()", false, true},
+        {"a place to a new window", "link.target='_blank';link.href='#p';link.click()", false},
+        {"code to a new window", "link.target='_blank';link.href='javascript:void 0';link.click()", false},
         {"a download", "link.download='x';link.click()", false},
         {"a link with an address that is none", "link.href='http://[';link.click()", false},
         {"a form", "send.click()", true},
-        {"a form to a new window", "form.target='_BLANK';send.click()", false},
+        {"a form to a new window", "form.target='_BLANK';send.click()", false, true},
         {"a POST to a new window, which goes in this one", "form.method='post';form.target='_blank';send.click()", true},
         {"a form that is code", "form.action='JavaScript:void 0';send.click()", false},
         {"a dialog's form", "form.method='dialog';send.click()", false},
@@ -1856,15 +1859,19 @@ static void door_follow_cases(door_settled_fn settled)
             door_run(child.realm, "parent.location.href='/from-child';", name);
         }
         snprintf(name, sizeof(name), "frames door leaves: %s: %s", leaving[i].name, leaving[i].leaves ? "it does" : "it does not");
-        door_check(os64_dom_navigation_leaves(page.binding) == leaving[i].leaves, name);
+        door_check(os64_dom_navigation_leaves(page.binding, true) == leaving[i].leaves, name);
+        const bool leaves = leaving[i].leaves || leaving[i].in_place;
+        snprintf(name, sizeof(name), "frames door leaves: %s, no window opened: %s", leaving[i].name,
+                 leaves ? "it does" : "it does not");
+        door_check(os64_dom_navigation_leaves(page.binding, false) == leaves, name);
         (void)door_take(page.binding, page.document);
         os64_dom_context_navigation_held(page.context);
     }
     door_run(page.realm, "frames[0].location.href='/to-child';", "frames door leaves: a child's location set");
-    door_check(os64_dom_navigation_leaves(child.binding), "frames door leaves: a child's, its request waiting: it does");
+    door_check(os64_dom_navigation_leaves(child.binding, true), "frames door leaves: a child's, its request waiting: it does");
     door_run(page.realm, "frames[0].location.href='/child#p';", "frames door leaves: a child's place set");
-    door_check(!os64_dom_navigation_leaves(child.binding), "frames door leaves: a child's, a place in it: it does not");
-    door_check(!os64_dom_navigation_leaves(NULL), "frames door leaves: no document");
+    door_check(!os64_dom_navigation_leaves(child.binding, true), "frames door leaves: a child's, a place in it: it does not");
+    door_check(!os64_dom_navigation_leaves(NULL, true), "frames door leaves: no document");
     door_close(&page);
     door_check(settled(), "frames door follow: teardown returns every allocation");
 }

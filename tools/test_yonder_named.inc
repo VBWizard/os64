@@ -195,8 +195,8 @@ static const FnRow kFnRows[]={
     {.name="a name given after the click is too late",.more=FN_N,.act="l.target='late';l.click();W('n').name='late'",
      .went="page GET /to from /page"},
     {.name="the frame removed after it: nothing",.more=FN_N,.act="l.target='n';l.click();E('n').remove()",.went=""},
-    {.name="removed and put back: nothing",.more=FN_N,
-     .act="l.target='n';l.click();var e=E('n');e.remove();document.body.appendChild(e)",.went=""},
+    {.name="removed and put back: nothing, once a script has touched it (DEBTS.md)",.more=FN_N,
+     .act="l.target='n';l.click();var e=E('n');W('n');e.remove();document.body.appendChild(e)",.went=""},
     {.name="a frame taken out and put back before it is a new frame, found",.more=FN_N,
      .act="W('n').name='old';var e=E('n');e.remove();document.body.appendChild(e);l.target='n';l.click()",
      .went="GET /to from /page",.lands="n"},
@@ -268,6 +268,12 @@ static int fn_shown(const Page *p) {
     return n;
 }
 
+/* The case's page gone, and the name its window would carry to the next. */
+static void fn_drop(void) {
+    fw_drop();
+    window_name_keep(NULL,0);
+}
+
 static void fn_documents(void) {
     fake_answer(NULL,FW_ORIGIN "/m.html",200,FI_HTML_TYPE,"<iframe id=g name=g></iframe>");
     fake_answer(NULL,"https://other.test/m.html",200,FI_HTML_TYPE,"<iframe id=g name=g></iframe>");
@@ -277,7 +283,9 @@ static void fn_documents(void) {
 static void fn_rows(void) {
     char name[256], more[2048];
     links_popups_t popups=s_popups;
+    bool shadow=s_shadow_dom;
     s_popups=LINKS_POPUPS_ASK;
+    s_shadow_dom=true;
     for (size_t i=0;i<sizeof(kFnRows)/sizeof(kFnRows[0]);i++) {
         const FnRow *r=&kFnRows[i];
         snprintf(more,sizeof(more),"%s%s",FN_PAGE,r->more!=NULL ? r->more : "");
@@ -302,10 +310,11 @@ static void fn_rows(void) {
                          log!=NULL ? log : "(not asked)");
         fw_check(ok,name);
         if (g.asker==ASK_WINDOW) bar_answered(false);
-        fw_drop();
+        fn_drop();
         if (s_links!=NULL) windows_table_free();
     }
     s_popups=popups;
+    s_shadow_dom=shadow;
 }
 
 /* A name open() finds nobody for asks for a window: one nobody has, and one
@@ -315,7 +324,7 @@ static void fn_open_asks(void) {
         {"open('/to','w')","a name nobody has",false,""},
         {"open('/to','n')","a name only the page's own frame has, asked from another origin's",true,""},
         {"open('/to','n')","a name only a frame its sandbox keeps it from has",false,
-         " sandbox='allow-scripts allow-same-origin allow-popups'"},
+         " sandbox='allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox'"},
     };
     char name[200];
     links_popups_t popups=s_popups;
@@ -328,6 +337,35 @@ static void fn_open_asks(void) {
         fi_settle();
         snprintf(name,sizeof(name),"named: open() asks for a window for %s",rows[i].name);
         fw_check(told && asked && fw_went()[0]=='\0',name);
+        fw_drop();
+        if (s_links!=NULL) windows_table_free();
+    }
+    s_popups=popups;
+}
+
+/* With `popups = off` what the page aims at _blank goes in the page itself:
+ * it is not let go for a place in the document followed after it, and a
+ * place aimed there is one in this document. */
+static void fn_popups_off(void) {
+    static const struct { const char *act, *went, *name; } rows[]={
+        {"l.target='_blank';l.click();l.target='';l.href='#out';l.click()","page GET /to from /page",
+         "a _blank link, then one to a place: the first"},
+        {"f.target='_blank';f.submit();l.href='#out';l.click()","page GET /send?q=one from /page",
+         "a _blank form, then a link to a place: the form"},
+        {"location.href='/loc';l.target='_blank';l.href='#out';l.click()","page GET /loc from /page",
+         "a location, then a _blank link to a place: the location"},
+        {"l.target='_blank';l.href='#out';l.click()","","a _blank link to a place alone moves in the page"},
+    };
+    char name[200];
+    links_popups_t popups=s_popups;
+    s_popups=LINKS_POPUPS_OFF;
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        (void)fw_open(FW_ORIGIN "/k.html","",FW_KID,FN_PAGE,true);
+        bool told=frames_js(rows[i].act);
+        fi_settle();
+        snprintf(name,sizeof(name),"named: with popups off, %s",rows[i].name);
+        fw_check(told && os64_streq(fw_went(),rows[i].went) && g.asker!=ASK_WINDOW &&
+                 (strstr(g.page.way.url,"#out")!=NULL)==(rows[i].went[0]=='\0'),name);
         fw_drop();
         if (s_links!=NULL) windows_table_free();
     }
@@ -395,7 +433,7 @@ static void fn_frames_off(void) {
         const bool answered=os64_streq(probe_text_of("out"),rows[i].out);
         fi_settle();
         fw_check(told && answered && os64_streq(fw_went(),"page GET /to from /page"),name);
-        fw_drop();
+        fn_drop();
     }
 }
 
@@ -441,6 +479,7 @@ static void frames_named_cases(void) {
     }
     fn_rows();
     fn_open_asks();
+    fn_popups_off();
     for (int input=0;input<3;input++) fn_pressed(input);
     fn_refusals();
 }

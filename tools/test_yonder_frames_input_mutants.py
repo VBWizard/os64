@@ -44,6 +44,9 @@ SCRIPTS = 'userland/apps/yonder/scripts.c'
 FOLLOW = 'userland/apps/yonder/followed.inc'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
 FOLLOWED = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=followed bash tools/test_yonder_scripts_host.sh'
+FRAMES_OFF = 'YONDER_FRAMES=off YONDER_FRAMES_ONLY=followed bash tools/test_yonder_scripts_host.sh'
+NAVAUTH = 'userland/libdom/navigation_authority.inc'
+WINDOW_OPEN = 'userland/libdom/window_open.inc'
 LIBPAGE = 'bash tools/test_libpage_host.sh'
 IMAGES = 'userland/apps/yonder/image_sources.inc'
 CANVAS_IMAGE = 'userland/libdom/canvas_image.c'
@@ -462,6 +465,16 @@ mutants = [
     ('followed-root-link-replaces', FOLLOW,
      '    if (link == NULL || link->href.url == NULL || !page_leaving(p))',
      '    if (true || link == NULL || link->href.url == NULL || !page_leaving(p))', FOLLOWED),
+    # With popups off what is aimed at _blank goes in its own window.
+    ('followed-blank-link-in-place-forgotten', NAVAUTH,
+     '!(windows && blank_target(link->target))', '!blank_target(link->target)', FOLLOWED),
+    ('followed-blank-form-in-place-forgotten', NAVAUTH,
+     '!(windows && blank_target(form->target))', '!blank_target(form->target)', FOLLOWED),
+    ('followed-blank-place-in-place-replaces', FOLLOW,
+     '(s_popups == LINKS_POPUPS_OFF || (door != ADMIT_BLANK_UNLINKED', '(false || (door != ADMIT_BLANK_UNLINKED',
+     FOLLOWED),
+    ('named-own-name-with-no-context-opens', WINDOW_OPEN,
+     '    else if (!frameless_named(dom, name, name_length)) {', '    else {', FRAMES_OFF),
     # A TARGET THAT IS A NAME (followed.inc § A name): the order it is
     # looked for in, who is passed over, what a frame is called, and that
     # the lookup is made as the click acts.

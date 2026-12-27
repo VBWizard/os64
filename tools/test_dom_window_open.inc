@@ -76,7 +76,7 @@ typedef struct {
     bool ended_after_commit;
     /* What `named` answers: the row of its asker and name, else what
      * `name_make` finds and may admit then and there. Which window a name
-     * names is yonder's to know (test_yonder_followed.inc). */
+     * names is yonder's to know (test_yonder_named.inc). */
     struct {
         os64_dom_t *asker;
         const char *name;

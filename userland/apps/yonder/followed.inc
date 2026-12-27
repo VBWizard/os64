@@ -101,7 +101,8 @@ static bool page_leaving(const Page *p)
     if (p->parent != NULL && os64_html_iframe_navigate_marked(p->frame))
         return true;
     return os64_dom_navigation_leaves(p->parent != NULL ? yonder_frame_binding(p->frame_host)
-                                                        : yonder_scripts_binding(page_scripts(p)));
+                                                        : yonder_scripts_binding(page_scripts(p)),
+                                      s_popups != LINKS_POPUPS_OFF);
 }
 
 // Whether `asker`'s document, of `origin`, may navigate `target`
@@ -406,8 +407,8 @@ static bool root_link_beside(yonder_scripts_t *host, Page *p, const os64_page_li
         return true;
     }
     const admit_door_t door = admit_door(link->target, link->rel).door;
-    return link->same_document && link->href.has_fragment && door != ADMIT_BLANK_UNLINKED &&
-           door != ADMIT_BLANK_LINKED;
+    return link->same_document && link->href.has_fragment &&
+           (s_popups == LINKS_POPUPS_OFF || (door != ADMIT_BLANK_UNLINKED && door != ADMIT_BLANK_LINKED));
 }
 
 // libdom's `follow` (dom.h), of the document of `source`: a frame's is

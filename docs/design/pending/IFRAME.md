@@ -1596,10 +1596,12 @@ What a frame is called is its element's `name` as the frame was BORN
 (`Page.frame_name`), then whatever its `window.name` is set to; the
 attribute changed later names nothing, whether or not a script has touched
 the frame, and a frame taken out and put back is a new one, named by the
-attribute again. A frame put into the page by the task that clicks is born
-by the lookup, since the frames' turn has not come to it; one that an
-insertion under way has not reached (`os64_dom_frame_unturned`) is no
-window and is not found. No script runs in a lookup.
+attribute again (one no script has touched is not: DEBTS.md, "A P frame
+moved within its document keeps its Page"). A frame put into the page by
+the task that clicks is born by the lookup, since the frames' turn has not
+come to it; one that an insertion under way has not reached
+(`os64_dom_frame_unturned`) is no window and is not found. No script runs
+in a lookup.
 
 The target itself is `os64_page_target`'s (libpage): the element's own, or
 the `<base>`'s when it has none or an empty one, and `_blank` for one that
