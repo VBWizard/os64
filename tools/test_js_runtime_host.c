@@ -4396,9 +4396,9 @@ static void module_cases(void)
     check(module_task(runtime, again, &outcome) == OS64_JS_EXCEPTION && !strcmp(host_heard, "exception:Error: again"),
           "a module fails its first run");
     host_heard[0] = '\0';
-    os64_js_status_t second = module_task(runtime, again, &outcome);
+    os64_js_status_t rerun = module_task(runtime, again, &outcome);
     JSValue runs = task_global(runtime, "runs");
-    check(second == OS64_JS_EXCEPTION && strstr(outcome.message, "again") != NULL &&
+    check(rerun == OS64_JS_EXCEPTION && strstr(outcome.message, "again") != NULL &&
           !strcmp(host_heard, "exception:Error: again") && host_value_is(runs, "1"),
           "run again it throws its failure again, its body not evaluated twice");
     task_free(runtime, runs);

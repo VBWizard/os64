@@ -5703,7 +5703,8 @@ JS_PUBLIC os64_js_status_t os64_js_realm_module_run(os64_js_realm_t *realm, cons
         return refuse(runtime, outcome, realm->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED, "realm has retired");
     if (realm->staged)
         return refuse(runtime, outcome, OS64_JS_REALM_INSTALLING, "realm is installing");
-    if (!module_owned(realm, module) || (module->run && !module->rejected))
+    if (!module_owned(realm, module) ||
+        (module->run && os64_js_realm_module_state(realm, module, NULL) != OS64_JS_MODULE_REJECTED))
         return refuse(runtime, outcome, OS64_JS_BAD_ARGUMENT, "a module is run once, and again only when it failed");
     if (observe(runtime)) return leave(runtime, outcome);
     if (module->run && JS_VALUE_GET_TAG(module->promise) == JS_TAG_OBJECT) {
@@ -5711,8 +5712,7 @@ JS_PUBLIC os64_js_status_t os64_js_realm_module_run(os64_js_realm_t *realm, cons
         JSValue reason = JS_PromiseResult(realm->context, module->promise);
         caught(runtime, realm->context, reason);
         JS_FreeValue(realm->context, reason);
-        *outcome = module->failure;
-        outcome->status = OS64_JS_EXCEPTION;
+        (void)os64_js_realm_module_state(realm, module, outcome);
         return leave(runtime, outcome);
     }
     module->run = true;
