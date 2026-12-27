@@ -1,5 +1,6 @@
 #include "internal.h"
 #include <math.h>
+#include <svg/svg.h>
 
 bool d_svg_geometry_node(const os64_html_node_t *n)
 {
@@ -139,6 +140,8 @@ static JSValue contains(JSContext *ctx,JSValueConst self,int argc,JSValueConst *
     double p[4];if(d_point_dictionary(ctx,argc?argv[0]:JS_UNDEFINED,p)<0)return JS_EXCEPTION;
     if(!isfinite(p[0])||!isfinite(p[1]))return JS_FALSE;
     dom=d_owner(dom,n);
+    // A window gone draws nothing, so no point is inside (measured's rule).
+    if(!dom||d_window_gone(dom))return JS_FALSE;
     if(!dom->svg_hit)return d_error(ctx,"InvalidStateError","No SVG geometry provider");
     if(cancelled(dom))return d_error(ctx,"InvalidStateError","SVG query requires a live script budget");
     /* A retired window has no layout, so no point is inside. */
@@ -624,7 +627,8 @@ static JSValue svg_point_transform(JSContext *ctx, JSValueConst self, int argc, 
 }
 
 /* What a measuring member asks, and the arguments it takes for the asking:
- * `indices` unsigned longs (index, then count), or a point dictionary. */
+ * `indices` unsigned longs (index, then count), or a point dictionary; a
+ * point along an outline takes its distance, one float. */
 typedef struct {
     const char *name, *brand;
     os64_dom_svg_ask_t ask;
@@ -637,11 +641,11 @@ typedef struct {
  * door, into *out: JS_UNDEFINED, or the exception that refused it. The
  * receiver is checked first, then the arguments are converted, as WebIDL
  * orders an operation's steps. A retired window (INERT) draws nothing and
- * is answered zeros, no characters and identity, as the provider answers an element
- * that draws nothing, and so is one whose window has gone (its frame
- * removed, from the task that removed it on); an owner the door refuses
- * throws, and a live window with no provider is the host's omission and
- * throws. */
+ * is answered zeros, no characters, no outline and identity, as the
+ * provider answers an element that draws nothing, and so is one whose
+ * window has gone (its frame removed, from the task that removed it on);
+ * an owner the door refuses throws, and a live window with no provider is
+ * the host's omission and throws. */
 static JSValue measured(JSContext *ctx, JSValueConst self, JSValue *data, const MeasureAsk *how, int argc,
                         JSValueConst *argv, os64_dom_svg_answer_t *out)
 {
@@ -652,10 +656,10 @@ static JSValue measured(JSContext *ctx, JSValueConst self, JSValue *data, const 
     if (!n) return JS_EXCEPTION;
     if (!d_name_only_inherits(tag_row(dom, n), how->brand))
         return JS_ThrowTypeError(ctx, "Illegal invocation");
-    if (argc < how->indices)
-        return JS_ThrowTypeError(ctx, "Failed to execute '%s' on '%s': %d argument%s required, but only %d present.",
-                                 how->name, how->brand, how->indices, how->indices == 1 ? "" : "s", argc);
+    bool distance = how->ask == OS64_DOM_SVG_POINT_AT;
+    if (!svg_arity(ctx, argc, distance ? 1 : how->indices, how->name, how->brand)) return JS_EXCEPTION;
     os64_dom_svg_query_t query = {.ask = how->ask};
+    if (distance && !svg_float_arguments(ctx, argv, 1, &query.x, how->name, how->brand)) return JS_EXCEPTION;
     uint32_t *indices[] = {&query.index, &query.count};
     for (int i = 0; i < how->indices; i++)
         if (JS_ToUint32(ctx, indices[i], argv[i]) < 0) return JS_EXCEPTION;
@@ -664,6 +668,8 @@ static JSValue measured(JSContext *ctx, JSValueConst self, JSValue *data, const 
         if (d_point_dictionary(ctx, argc ? argv[0] : JS_UNDEFINED, p) < 0) return JS_EXCEPTION;
         query.x = p[0];
         query.y = p[1];
+        // No stroke covers a point that is nowhere.
+        if (how->ask == OS64_DOM_SVG_STROKE && (!isfinite(p[0]) || !isfinite(p[1]))) return JS_UNDEFINED;
     }
     // The window deciding is the one whose document holds the element
     // (d_owner), whichever realm the receiver was made in.
@@ -723,6 +729,129 @@ static JSValue ctm(JSContext *ctx, JSValueConst self, int argc, JSValueConst *ar
     os64_dom_svg_answer_t answer;
     if (JS_IsException(measured(ctx, self, data, &asks[magic], argc, argv, &answer))) return JS_EXCEPTION;
     return svg_matrix_new(ctx, answer.matrix);
+}
+
+/* getTotalLength, getPointAtLength and isPointInStroke (SVG 2 § 7.11): an
+ * SVGGeometryElement's outline and its stroke (measured). An element with
+ * no outline to ask about throws in Chrome's words: a shape outside the
+ * document or either in a retired window (`none`), and, for a point, an
+ * outline with nothing in it (`empty`). isPointInStroke answers false for
+ * all of them. */
+enum { OUTLINE_LENGTH, OUTLINE_POINT, OUTLINE_STROKE };
+static const MeasureAsk kOutlineAsks[] = {
+    [OUTLINE_LENGTH] = {"getTotalLength", "SVGGeometryElement", OS64_DOM_SVG_LENGTH, 0, false},
+    [OUTLINE_POINT] = {"getPointAtLength", "SVGGeometryElement", OS64_DOM_SVG_POINT_AT, 0, false},
+    [OUTLINE_STROKE] = {"isPointInStroke", "SVGGeometryElement", OS64_DOM_SVG_STROKE, 0, true},
+};
+static JSValue outline_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                              JSValue *data)
+{
+    os64_dom_svg_answer_t a;
+    if (JS_IsException(measured(ctx, self, data, &kOutlineAsks[magic], argc, argv, &a))) return JS_EXCEPTION;
+    if (magic == OUTLINE_STROKE) return JS_NewBool(ctx, a.inside);
+    if (magic == OUTLINE_LENGTH)
+        return a.none ? d_error(ctx, "InvalidStateError",
+                                "Failed to execute 'getTotalLength' on 'SVGGeometryElement': "
+                                "This element is non-rendered element.")
+                      : JS_NewFloat64(ctx, (double)(float)a.length);
+    if (a.none || a.empty)
+        return d_error(ctx, "InvalidStateError",
+                       a.none ? "Failed to execute 'getPointAtLength' on 'SVGGeometryElement': "
+                                "The element is in an inactive document."
+                              : "Failed to execute 'getPointAtLength' on 'SVGGeometryElement': "
+                                "The element's path is empty.");
+    return svg_point_new(ctx, a.start);
+}
+
+/* SVGANIMATEDNUMBER (SVG 2 § 4.6.2), as an SVGGeometryElement's pathLength
+ * answers it: a view of the element that keeps no number of its own. Both
+ * values read the attribute as it is now, and a write to baseVal writes
+ * it, so setAttribute shows through the object a page holds and the other
+ * way round. yonder animates no attribute, so animVal is baseVal. An
+ * attribute that is absent or is not one number (`5px`, `7 8`, one past a
+ * float) reads 0. Neither value asks for a layout or for the window, so
+ * they answer in a retired one, as Chrome's do. */
+static JSClassID svg_number_slot;
+enum { NUMBER_BASE, NUMBER_ANIMATED };
+
+/* `v`, a float, as Chrome writes it to the attribute: toPrecision(6) with
+ * the zeros that end a plain decimal taken off, and one with an exponent as
+ * it stands (0.1, 123457, 1.00000e+21). */
+static int64_t svg_number_store(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n, float v)
+{
+    JSValue number = JS_NewFloat64(ctx, (double)v), digits = JS_NewInt32(ctx, 6);
+    JSValue text = JS_Call(ctx, dom->number_to_precision->value, number, 1, (JSValueConst *)&digits);
+    JS_FreeValue(ctx, number);
+    if (JS_IsException(text)) return -1;
+    size_t length;
+    const char *s = JS_ToCStringLen(ctx, &length, text);
+    JS_FreeValue(ctx, text);
+    if (s == NULL) return -1;
+    if (memchr(s, 'e', length) == NULL && memchr(s, '.', length) != NULL) {
+        while (s[length - 1] == '0') length--;
+        if (s[length - 1] == '.') length--;
+    }
+    int64_t status = d_set_attr(dom, n, "pathLength", s, length, false);
+    JS_FreeCString(ctx, s);
+    if (status >= 0) return 0;
+    d_html_error(ctx, status);
+    return -1;
+}
+
+static JSValue svg_number_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    DValue *entry = JS_GetOpaque(self, os64_js_class_id(&svg_number_slot));
+    if (entry == NULL || entry->target == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    if (magic & D_SET) {
+        double v;
+        if (JS_ToFloat64(ctx, &v, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) return JS_EXCEPTION;
+        if (!svg_float_finite(v))
+            return JS_ThrowTypeError(ctx, "Failed to set the 'baseVal' property on 'SVGAnimatedNumber': "
+                                          "The provided float value is non-finite.");
+        return svg_number_store(dom, ctx, entry->target, (float)v) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    }
+    const os64_html_attr_t *attr = os64_html_attr(entry->target, "pathLength");
+    double v = 0;
+    if (attr != NULL && attr->value != NULL)
+        svg_number_attribute((svg_string_t){attr->value, os64_strlen(attr->value)}, &v);
+    return JS_NewFloat64(ctx, v);
+}
+
+/* pathLength: the element's one SVGAnimatedNumber, made at the first read
+ * in the element's own window, whichever window's getter is called. */
+static JSValue path_length(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                           JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    const os64_html_node_t *n = d_node(dom, ctx, self);
+    if (n == NULL) return JS_EXCEPTION;
+    if (!d_name_only_inherits(tag_row(dom, n), "SVGGeometryElement"))
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
+    DValue *owner = d_find(dom, n);
+    if (owner == NULL) return JS_ThrowTypeError(ctx, "Missing node wrapper");
+    if (d_more_peek(owner)->path_length != NULL)
+        return JS_DupValue(ctx, d_more_peek(owner)->path_length->value);
+    dom = owner->dom;
+    os64_js_outcome_t access;
+    ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+    if (ctx == NULL) return JS_EXCEPTION;
+    DValueMore *more = d_more(dom, ctx, owner);
+    if (more == NULL) return JS_EXCEPTION;
+    JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&svg_number_slot));
+    DValue *entry = d_retain(dom, ctx, object);
+    if (entry == NULL) return JS_EXCEPTION;
+    entry->dom = dom;
+    entry->target = n;
+    os64_html_hold(dom->document, n);
+    d_view_keep(owner, entry);
+    JS_SetOpaque(object, entry);
+    more->path_length = entry;
+    return JS_DupValue(ctx, object);
 }
 
 /* SVGTextContentElement's measuring members (SVG 2 § 11.10.2), each a
@@ -819,7 +948,6 @@ static JSValue create_transform(JSContext *ctx, JSValueConst self, int argc, JSV
 
 int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
 {
-    (void)global;
     JSValueConst geometry=d_name_only_prototype(dom,"SVGGeometryElement");
     JSValueConst graphics=d_name_only_prototype(dom,"SVGGraphicsElement");
     JSValueConst svg=d_name_only_prototype(dom,"SVGSVGElement");
@@ -828,8 +956,10 @@ int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
     JSValueConst point=d_name_only_prototype(dom,"SVGPoint");
     JSValueConst matrix=d_name_only_prototype(dom,"SVGMatrix");
     JSValueConst transform=d_name_only_prototype(dom,"SVGTransform");
+    JSValueConst animated=d_name_only_prototype(dom,"SVGAnimatedNumber");
     if(!JS_IsObject(geometry)||!JS_IsObject(graphics)||!JS_IsObject(svg)||!JS_IsObject(rect)||
-       !JS_IsObject(text)||!JS_IsObject(point)||!JS_IsObject(matrix)||!JS_IsObject(transform)) {
+       !JS_IsObject(text)||!JS_IsObject(point)||!JS_IsObject(matrix)||!JS_IsObject(transform)||
+       !JS_IsObject(animated)) {
         JS_ThrowInternalError(ctx,"no SVG geometry prototypes");
         return -1;
     }
@@ -865,7 +995,27 @@ int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
     for(int i=0;i<(int)(sizeof(kTransformSetters)/sizeof(*kTransformSetters));i++)
         if(d_method(dom,ctx,transform,kTransformSetters[i].name,svg_transform_set,
                     i==T_SET_MATRIX?1:kTransformSetters[i].floats,i)<0)return -1;
-    if(d_method(dom,ctx,geometry,"isPointInFill",contains,0,0)<0)return -1;
+    id=os64_js_class_id(&svg_number_slot);
+    static const JSClassDef number_definition={.class_name="SVGAnimatedNumber",.finalizer=d_view_class_finalize,
+                                               .gc_mark=d_view_class_mark};
+    if(!JS_IsRegisteredClass(dom->engine,id)&&JS_NewClass(dom->engine,id,&number_definition)<0)return -1;
+    JS_SetClassProto(ctx,id,JS_DupValue(ctx,animated));
+    JSValue number=JS_GetPropertyStr(ctx,global,"Number");
+    if(JS_IsException(number))return -1;
+    JSValue number_prototype=JS_GetPropertyStr(ctx,number,"prototype");
+    JS_FreeValue(ctx,number);
+    if(JS_IsException(number_prototype))return -1;
+    dom->number_to_precision=d_intrinsic(dom,ctx,number_prototype,"toPrecision");
+    JS_FreeValue(ctx,number_prototype);
+    if(dom->number_to_precision==NULL)return -1;
+    if(d_accessor(dom,ctx,animated,"baseVal",svg_number_member,NUMBER_BASE,true)<0||
+       d_accessor(dom,ctx,animated,"animVal",svg_number_member,NUMBER_ANIMATED,false)<0)return -1;
+    // In the order Chrome's prototype lists them.
+    if(d_accessor(dom,ctx,geometry,"pathLength",path_length,0,false)<0||
+       d_method(dom,ctx,geometry,"getPointAtLength",outline_member,1,OUTLINE_POINT)<0||
+       d_method(dom,ctx,geometry,"getTotalLength",outline_member,0,OUTLINE_LENGTH)<0||
+       d_method(dom,ctx,geometry,"isPointInFill",contains,0,0)<0||
+       d_method(dom,ctx,geometry,"isPointInStroke",outline_member,0,OUTLINE_STROKE)<0)return -1;
     if(d_method(dom,ctx,graphics,"getBBox",bbox,0,0)<0)return -1;
     if(d_method(dom,ctx,graphics,"getCTM",ctm,0,0)<0||d_method(dom,ctx,graphics,"getScreenCTM",ctm,0,1)<0)return -1;
     for(int i=0;i<(int)(sizeof(kTextAsks)/sizeof(*kTextAsks));i++)

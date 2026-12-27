@@ -1,0 +1,49 @@
+plen.same|true
+plen.same.base|100
+plen.own|pathLength,getPointAtLength,getTotalLength,isPointInFill,isPointInStroke,constructor
+plen.anim.own|baseVal,animVal,constructor
+plen.anim.set|THROW TypeError: Cannot set property animVal of #<SVGAnimatedNumber> which has only a getter
+plen.desc|function undefined true
+plen.attr 0.1|0.10000000149011612 0.10000000149011612
+plen.attr -5|-5 -5
+plen.attr 1e3|1000 1000
+plen.attr abc|0 0
+plen.attr |0 0
+plen.attr NaN|0 0
+plen.attr 5px|0 0
+plen.attr 1e40|0 0
+plen.attr 7 8|0 0
+plen.write 0.1|0.10000000149011612 [0.1]
+plen.write -3|-3 [-3]
+plen.write NaN|THROW TypeError: Failed to set the 'baseVal' property on 'SVGAnimatedNumber': The provided float value is non-finite.
+plen.write Infinity|THROW TypeError: Failed to set the 'baseVal' property on 'SVGAnimatedNumber': The provided float value is non-finite.
+plen.write 1e+40|THROW TypeError: Failed to set the 'baseVal' property on 'SVGAnimatedNumber': The provided float value is non-finite.
+plen.write 8|8 [8]
+plen.write x|THROW TypeError: Failed to set the 'baseVal' property on 'SVGAnimatedNumber': The provided float value is non-finite.
+plen.write 1e+21|1.0000000200408773e+21 [1.00000e+21]
+plen.write 1e-7|1.0000000116860974e-7 [1.00000e-7]
+plen.write 123456.789|123456.7890625 [123457]
+plen.removed|0 false
+plen.brand|THROW TypeError: Illegal invocation
+plen.brand2|THROW TypeError: Illegal invocation
+plen.kept|7
+plen.expando|4
+len.brand|THROW TypeError: Illegal invocation
+at.brand.order|THROW TypeError: Illegal invocation
+at.empty.words|THROW DOMException InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty.
+at.nod.words|THROW DOMException InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty.
+at.empty.nan|THROW TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.
+at.det.nan|THROW TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.
+at.det.path|6,0 12
+at.huge|THROW TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.
+at.big|30,40
+at.args|1 0 0
+len.css.d|77
+stroke.nan|false false
+stroke.brand|THROW TypeError: Illegal invocation
+stroke.plen|true true false false true true
+stroke.pct|true true false false false false
+stroke.miterlow|true
+stroke.detstyle|false
+len.removed|0 5,5
+END|48
