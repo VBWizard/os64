@@ -24413,6 +24413,20 @@ int main(void)
         printf("yonder enter: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
+    if(getenv("YONDER_LOOP_ONLY")) {
+        /* The loop (DOM_D7.md): a page's scripts from their start to their
+         * end, the window's inputs, the stream's turns, and the layouts and
+         * sheets a script waits for. */
+        script_lifecycle(); native_refusals(); input_cases(); stream_cases(); reporting_teardown(); join_cases();
+        load_event_cases(); window_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"loop: text released");
+        yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+        unseen_canvases_release();
+        check(live==0,"loop: heap empty");
+        printf("yonder loop: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
     if(getenv("YONDER_CANVAS_ONLY")) {
         canvas_window_cases();
         os64_text_font_release(probe_font);

@@ -230,7 +230,8 @@ mutants = [
      '    os64_free(s->requester);\n    s->requester = NULL;\n    s->options.reopen->commit(',
      '    s->options.reopen->commit(', WRITTEN),
     ('reopen-is-no-srcdoc-document', YONDER,
-     '    c->frame_inherits = c->frame_srcdoc = false;', '    c->frame_inherits = false;', WRITTEN),
+     '    c->frame_inherits = c->frame_srcdoc = c->frame_memory = false;',
+     '    c->frame_inherits = c->frame_memory = false;', WRITTEN),
     ('reopen-keeps-its-inherited-encryption', YONDER,
      '    c->encrypted = page_encrypted(c);\n    os64_free(c->frame_base);', '    os64_free(c->frame_base);', WRITTEN),
 ]

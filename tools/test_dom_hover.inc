@@ -218,8 +218,13 @@ static void dom_hover_tree_cases(void)
     dom_script(&f, "is(st(ai),'','what the host took out');is(H()+' '+A(),'html,body,w,b html,body,w,a','the held press at what is left')",
                "hover tree: a removal by the host");
     pointer_send(&f, "b", OS64_DOM_POINTER_UP, 0, 0);
-    /* The binding ends with both records standing. */
+    /* The binding ends with both records standing, and the document stays. */
     pointer_send(&f, "b", OS64_DOM_POINTER_DOWN, 0, 1);
+    os64_dom_drain(f.binding);
+    check(hover_bits(f.document, f.document->document, OS64_HTML_STATE_HOVER) == 0,
+          "hover tree: a binding that ends leaves no :hover");
+    check(hover_bits(f.document, f.document->document, OS64_HTML_STATE_ACTIVE) == 0,
+          "hover tree: a binding that ends leaves no :active");
     fixture_free(&f);
 }
 

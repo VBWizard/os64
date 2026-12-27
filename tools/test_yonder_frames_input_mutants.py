@@ -210,7 +210,7 @@ mutants = [
     # A frame's widget is placed up the climb of the frames above it, each
     # level's view scroll taken off.
     ('forms-frame-no-climb', YONDER,
-     '        if (in)\n            place = frame_climb_place(&k, place);\n', '', CASES),
+     '        if (climbed)\n            place = frame_climb_place(&k, place);\n', '', CASES),
     ('forms-climb-skips-scroll', YONDER,
      '        flow_point_t s = page_scroll(c);\n        os64_gui_rect_t local = {clamp32(',
      '        flow_point_t s = {0, 0};\n        os64_gui_rect_t local = {clamp32(', CASES),
