@@ -380,6 +380,30 @@ static void ff_shown(void) {
     frames_load_drop();
 }
 
+/* The question takes the window out of full screen, where the person could
+ * not see it. A file nothing can be asked about leaves full screen as it
+ * is: there is nothing to come back for. */
+static void ff_full_screen(void) {
+    static const struct { const char *src; bool asks; } rows[]={{"data:application/zip,abc",false},{"/f.zip",true}};
+    for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        Page *a=nc_frame_page();
+        check(a!=NULL,"frame files: a frame in a page shown full screen");
+        fake_answer(NULL,"https://fixture.test/f.zip",200,FF_ZIP,"PK");
+        char code[120];
+        snprintf(code,sizeof(code),"document.getElementById('a').src='%s'",rows[i].src);
+        s_fs.active=true;
+        check(frames_js(code),"frame files: the frame is sent to a file");
+        ff_settle();
+        ff_check(s_fs.active!=rows[i].asks && (s_ask.url!=NULL)==rows[i].asks &&
+                 frames_record_has("FAILED frame: a file, not saved (no address yonder saves from)")!=rows[i].asks,
+                 rows[i].asks ? "frame files: a file asked about brings the window back from full screen"
+                              : "frame files: a file that cannot be asked about leaves the page full screen");
+        s_fs.active=false;
+        ff_forget();
+        frames_load_drop();
+    }
+}
+
 static void frame_file_cases(void) {
     if (!s_frames_switch) return;
     ff_dirs=csp_downloads_folder();
@@ -395,5 +419,6 @@ static void frame_file_cases(void) {
     ff_post();
     ff_made_here();
     ff_shown();
+    ff_full_screen();
     nfake_dirs=ff_dirs;
 }

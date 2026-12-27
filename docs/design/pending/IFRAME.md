@@ -1650,7 +1650,9 @@ Fetch Metadata, its initiator and Referer, and activation when a person's
 press asked. Chrome 159 saves it whoever asked and pressed or not, a
 frame's own `src` as its page loads included, so yonder asks in all of
 them, and in a frame of another site, one not displayed or 0 by 0, and
-after a redirect.
+after a redirect. A PDF is where the two part: Chrome shows it in the frame
+and asks nothing (`named/chrome_door_disp.txt`), and yonder, which has no
+viewer, asks to save it as any file (DEBTS.md).
 
 | what came | what happens |
 |---|---|
