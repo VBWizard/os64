@@ -15,8 +15,9 @@ tree's copy of its file, its judges are run, and the file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 A libjs patch is pinned by its hash in libjs/manifest.json, so a mutant of
 one writes the manifest's hash for it, and both files are put back. Run it
-through tools/mutants_parallel.py, never beside another harness that edits
-the same tree; the per-mutant logs are in --logs.
+through tools/mutants_parallel.py with `--with kernel` (yonder's hosts
+compile a file of the kernel's), never beside another harness that edits the
+same tree; the per-mutant logs are in --logs.
 """
 import argparse
 import hashlib
