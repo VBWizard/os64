@@ -872,7 +872,8 @@ RUN, for a classic script with no `src`, runs it inside the verb, before
 the verb returns, in the realm of the document it was connected to, and
 tells the host how it ended through `options.script_ran`
 (docs/design/pending/SCRIPT_INSIDE.md). A script with no `src` and no text
-is neither marked nor told;
+is neither marked nor told, nor is one whose text the document's Trusted
+Types policies refuse;
 moving a started script tells nobody, and one connected to a document of
 its own (§ Documents of their own) is marked and tells nobody. A host that
 sets no callback gets no notices and no marks.

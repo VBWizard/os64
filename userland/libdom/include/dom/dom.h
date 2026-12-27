@@ -284,7 +284,8 @@ typedef struct {
      * started and has a `src` or text, which the binding has now marked
      * started (NULL: nothing is marked and nothing is told). HTML returns
      * before that mark for a script with neither, which waits unmarked to
-     * be filled or connected again. The answer is RUN for a classic script
+     * be filled or connected again; so does one whose text the document's
+     * policies refuse (TRUSTED_TYPES.md). The answer is RUN for a classic script
      * with no `src` the host wants run: the binding runs its text in the
      * realm of the document it was connected to, inside the verb, under the open
      * turn's budget, with document.currentScript set to it, and reports

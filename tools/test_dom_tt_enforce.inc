@@ -30,7 +30,8 @@ static os64_dom_script_answer_t tt_script_runs(void *opaque, const os64_html_nod
 
 /* `depth` connects inside the check, by one inside the other; `outer` what
  * the outermost check answers; `runs` and `heard` Chrome's counts
- * (chrome_hand_during.txt); -1 for as many runs as there were calls. */
+ * (chrome_hand_during.txt); -1 for as many runs as there were calls, or
+ * one fewer: the innermost call may be the one the stack ends. */
 static void tt_nested_case(const char *name, int depth, const char *outer, int runs, int heard)
 {
     char source[1024], label[160];
@@ -50,7 +51,7 @@ static void tt_nested_case(const char *name, int depth, const char *outer, int r
                  GPU_ASSERT, depth, outer);
         snprintf(label, sizeof(label), "tt nested connect: %s: the page's appendChild returns", name);
         dom_script(&f, source, label);
-        snprintf(source, sizeof(source), "assert(%s,'ran '+ran+' of '+calls);", runs < 0 ? "ran===calls&&ran>1" : "ran===want");
+        snprintf(source, sizeof(source), "assert(%s,'ran '+ran+' of '+calls);", runs < 0 ? "ran>1&&(ran===calls||ran===calls-1)" : "ran===want");
         char counted[1200];
         snprintf(counted, sizeof(counted), "%svar want=%d;%s", GPU_ASSERT, runs, source);
         snprintf(label, sizeof(label), "tt nested connect: %s: each answered prepare ran once", name);
@@ -61,6 +62,8 @@ static void tt_nested_case(const char *name, int depth, const char *outer, int r
             if (n->tag == OS64_HTML_TAG_SCRIPT) script = n, scripts++;
         snprintf(label, sizeof(label), "tt nested connect: %s: one script, started, with no slot kept", name);
         check(scripts == 1 && (script->binding & D_BINDING_STARTED) && f.binding->kept_script_count == 0, label);
+        os64_js_outcome_t fired;
+        while (os64_dom_message_fire(f.binding, &fired)) { }
         snprintf(source, sizeof(source),
                  "%svar before=calls;document.body.appendChild(nested);nested.remove();document.body.appendChild(nested);"
                  "assert(calls===before,'asked again');assert(heard===%d,'heard '+heard);",
@@ -102,6 +105,33 @@ static void tt_asked_case(bool asked)
     fixture_free(&f);
 }
 
+/* A handler attribute's body is judged at its set and not at its compile
+ * (TRUSTED_TYPES.md § 5.9, the rule for row 21), and the compile exempts
+ * nothing else. */
+static void tt_handler_case(void)
+{
+    static const char source[] = GPU_ASSERT
+        "function evil(f){try{f();return false;}catch(e){return e instanceof EvalError;}}"
+        "var ran=[],d=document.createElement('div');d.setAttribute('onclick',\"ran.push('before')\");"
+        "var m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';"
+        "m.content=\"require-trusted-types-for 'script'\";document.head.appendChild(m);"
+        "d.click();assert(ran.join()==='before','one set before the policy: '+ran);"
+        "var no=false;try{d.setAttribute('onclick','ran.push(1)')}catch(e){no=e instanceof TypeError}"
+        "assert(no,'a string set after it');"
+        "var P=trustedTypes.createPolicy('p',{createScript:function(s){return s}});ran=[];"
+        "d.setAttribute('onclick',P.createScript(\"ran.push(evil(function(){eval('1')}),evil(function(){Function('1')}))\"));"
+        "d.click();assert(ran.join()==='true,true','eval and Function in a handler: '+ran);"
+        "assert(evil(function(){Function('1')}),'Function after a compile');"
+        "d.setAttribute('onclick',P.createScript('}{'));window.onerror=function(){return true};"
+        "assert(d.onclick===null,'a body that is no function body');"
+        "assert(evil(function(){Function('1')}),'Function after a compile that threw');";
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    DomFixture f = fixture_new(&options);
+    if (fixture_ready(&f)) dom_script(&f, source, "tt a handler's body is judged once, at its set");
+    fixture_free(&f);
+}
+
 static void tt_enforce_cases(void)
 {
     tt_nested_case("one deep", 1, "t", 2, 0);
@@ -110,4 +140,5 @@ static void tt_enforce_cases(void)
     tt_nested_case("without end", -1, "t", -1, 0);
     tt_asked_case(true);
     tt_asked_case(false);
+    tt_handler_case();
 }

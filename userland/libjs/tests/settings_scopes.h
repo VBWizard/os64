@@ -143,7 +143,13 @@ static void settings_run(JSContext *entry, JSContext *incumbent, JSContext *code
     JSValue result = JS_UNDEFINED;
     check(JS_RunWithSettings(entry, incumbent, settings_eval, &eval, &result), "script entry admitted");
     check(!JS_IsException(result), label);
-    if (JS_IsException(result)) JS_FreeValue(code, JS_GetException(code));
+    if (JS_IsException(result)) {
+        JSValue thrown = JS_GetException(code);
+        const char *words = JS_ToCString(code, thrown);
+        check(false, words != NULL ? words : "what it threw has no words");
+        JS_FreeCString(code, words);
+        JS_FreeValue(code, thrown);
+    }
     JS_FreeValue(code, result);
     check(!JS_GetEntryContext(JS_GetRuntime(entry)) && !JS_GetIncumbentContext(JS_GetRuntime(entry)),
           "settings absent after script leaves scope");
@@ -267,7 +273,11 @@ static void settings_scope_cases(void)
               "if(deep()!==123||settings()!==11)throw 11;"
               "let calls=0,ended;const again=()=>{calls++;callback(again)};"
               "try{callback(again)}catch(e){ended=e}"
-              "if(calls<=200||!(ended instanceof Error)||settings()!==11||callback(bound)!==23)throw 13;",
+              /* How deep it goes and whose realm runs out first are the
+               * stack's to say: a sanitized frame is a large one. deep()
+               * is the case that no count ends them. */
+              "if(calls<2)throw 13;if(!/Error$/.test(ended&&ended.name))throw 14;"
+              "if(settings()!==11)throw 15;if(callback(bound)!==23)throw 16;",
               JS_EVAL_TYPE_GLOBAL, false, "three distinct roles survive calls callbacks eval generators and nested suppression");
         settings_run(a, c, b, "if(finalPair!==12)throw 1", JS_EVAL_TYPE_GLOBAL, false,
                      "generator return resumes script-bearing finally and restores frame");

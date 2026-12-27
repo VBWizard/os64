@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""One deliberate break at a time to TRUSTED TYPES' ENFORCEMENT
+(docs/design/pending/TRUSTED_TYPES.md § 5): the check and its violation
+events (userland/libdom/trusted_check.c), the sinks that ask it, the
+policies a document is born with and hands on (yonder.c, load.c, libdom
+browsing_context.inc), and the settings scope a policy's callback runs in
+(libjs patch 0073). The judges are the replay of Chrome 159's enforcement
+captures (tools/test_yonder_tt_enforce.sh, the pages a mutant names), the
+DOM host's `tt` and `frames-door` parts, and the JS runtime host. A mutant
+is CAUGHT when a judge fails, MISSED when all pass, which means a test is
+missing and gets written. A build failure is neither.
+
+The shape is test_trusted_types_mutants.py's: a mutant is applied to the
+tree's copy of its file, its judges are run, and the file is put back from
+the bytes read before the change, checked byte for byte, whatever happens.
+A libjs patch is pinned by its hash in libjs/manifest.json, so a mutant of
+one writes the manifest's hash for it, and both files are put back. Run it
+through tools/mutants_parallel.py, never beside another harness that edits
+the same tree; the per-mutant logs are in --logs.
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--logs', type=pathlib.Path, default=pathlib.Path('/tmp/tt-enforce-mutants'))
+parser.add_argument('--only', help='run the mutants whose name contains this')
+args = parser.parse_args()
+root = pathlib.Path(__file__).resolve().parent.parent
+args.logs.mkdir(parents=True, exist_ok=True)
+
+TT = 'tools/test_dom_host.sh --part tt'
+DOOR = 'tools/test_dom_host.sh --part frames-door'
+JS = 'tools/test_js_runtime_host.sh'
+REPLAY = 'tools/test_yonder_tt_enforce.sh'
+SINKS = (REPLAY, 'enforce/req')
+SINKS_RO = (REPLAY, 'enforce/req_ro')
+OPTIONS = (REPLAY, 'enforce_opt/req')
+POLICIES = (REPLAY, 'policies')
+DURING = (REPLAY, 'during')
+NODES = (REPLAY, 'nodes')
+REUSE = (REPLAY, 'reuse')
+BIRTHS = (REPLAY, 'births')
+DOCUMENTS = (REPLAY, 'documents')
+INHERIT = (REPLAY, 'inherit')
+JSURL = (REPLAY, 'jsurl')
+JSSTRING = (REPLAY, 'jsstring')
+
+CHECK_C = 'userland/libdom/trusted_check.c'
+TYPES_C = 'userland/libdom/trusted_types.c'
+WINDOW_C = 'userland/libdom/window.c'
+ATTR_C = 'userland/libdom/attr.c'
+CORE_C = 'userland/libdom/core.c'
+CONTEXT_INC = 'userland/libdom/browsing_context.inc'
+YONDER_C = 'userland/apps/yonder/yonder.c'
+SCRIPTS_C = 'userland/apps/yonder/scripts.c'
+LOAD_C = 'userland/libway/load.c'
+SCOPE_PATCH = 'userland/libjs/patches/0073-settings-scope-depth.patch'
+MANIFEST = 'userland/libjs/manifest.json'
+
+mutants = [
+    # The events.
+    ('event-for-a-document-gone', CHECK_C, ' || violation->epoch != dom->trusted_epoch) return;', ' || violation->dom != dom) return;', (REUSE,)),
+    ('event-address-keeps-its-fragment', CHECK_C, "url[length] != '\\0' && url[length] != '#'", "url[length] != '\\0'",
+     (SINKS, POLICIES)),
+    ('event-address-of-any-scheme', CHECK_C, '    if (!web) return scheme;\n', '    if (!web) return os64_strlen(url);\n',
+     (INHERIT, BIRTHS)),
+    ('sample-keeps-its-white-space', CHECK_C,
+     "    while (at < length && (text[at] == ' ' || (text[at] >= '\\t' && text[at] <= '\\r'))) at++;\n", '', (SINKS,)),
+    ('sample-a-unit-long', CHECK_C, '#define SAMPLE_UNITS 40', '#define SAMPLE_UNITS 41', (SINKS,)),
+    ('sample-pair-counted-once', CHECK_C, 'units += size == 4 ? 2 : 1;', 'units += 1;', (SINKS,)),
+    ('sample-cuts-a-pair-off', CHECK_C, '            os64_memcpy(out + wrote, "\\xef\\xbf\\xbd", 3);\n            return wrote + 3;',
+     '            return wrote;', (SINKS,)),
+    ('function-sample-from-its-name', CHECK_C, 'os64_streq(sink, "Function")', 'os64_streq(sink, "function")', (SINKS,)),
+    ('report-only-says-enforce', CHECK_C, '.enforce = policy->enforce,', '.enforce = true,', (SINKS_RO,)),
+    ('events-for-the-first-policy', CHECK_C, 'violation_raise(judge, ctx, &policy, sink, text, length);\n',
+     'if (!enforced) violation_raise(judge, ctx, &policy, sink, text, length);\n', (POLICIES,)),
+    # The check.
+    ('report-only-refuses', CHECK_C, 'enforced = enforced || policy.enforce;', 'enforced = true;', (SINKS_RO,)),
+    ('any-policy-refuses', CHECK_C, '        if (!policy.requires) continue;\n', '', (POLICIES,)),
+    ('a-throw-is-a-refusal', CHECK_C, 'if (*how == D_DEFAULT_THREW) return D_TRUSTED_FAILED;',
+     'if (*how == D_DEFAULT_THREW) JS_FreeValue(ctx, JS_GetException(ctx));', (SINKS,)),
+    ('default-policy-not-asked', CHECK_C, '    *how = d_trusted_default(judge, ctx, kind, text, sink, answer);',
+     '    (void)kind; *how = D_DEFAULT_NO_POLICY;', (SINKS,)),
+    ('answer-is-the-input', CHECK_C, '    if (*how == D_DEFAULT_ANSWERED) return D_TRUSTED_TAKEN;',
+     '    if (*how == D_DEFAULT_ANSWERED) {\n'
+     '        JS_FreeValue(ctx, *answer);\n'
+     '        *answer = JS_DupValue(ctx, text);\n'
+     '        return D_TRUSTED_TAKEN;\n    }', (SINKS,)),
+    ('refusal-says-no-policy', CHECK_C, '    else if (how == D_DEFAULT_NO_CALLBACK)', '    else if (false)', (SINKS,)),
+    ('window-gone-still-asks', CHECK_C, '!d_trusted_asks(judge) || d_window_gone(judge)) return text;',
+     '!d_trusted_asks(judge)) return text;', (INHERIT, BIRTHS)),
+    ('null-callback-is-an-answer', TYPES_C, 'if (JS_IsNull(given) || JS_IsUndefined(given)) return D_DEFAULT_NULL;',
+     'if (JS_IsNull(given)) return D_DEFAULT_NULL;', (SINKS,)),
+    ('sink-names-swapped', TYPES_C, 'JS_NewString(ctx, kKindNames[kind]), JS_NewString(ctx, sink)};',
+     'JS_NewString(ctx, sink), JS_NewString(ctx, kKindNames[kind])};', (SINKS,)),
+    ('null-is-its-name', TYPES_C, '(sink->empty != D_EMPTY_NONE && JS_IsNull(value))',
+     '(sink->empty == D_EMPTY_NULLISH && JS_IsNull(value))', (SINKS,)),
+    ('attribute-any-kind-passes', TYPES_C, 'trusted != NULL && (int)trusted->kind == kind)', 'trusted != NULL)', (SINKS,)),
+    ('attribute-says-its-member', TYPES_C, '    sink.name = name_of;\n', '', (SINKS,)),
+    ('attr-node-not-judged', ATTR_C, '    bool asked = d_trusted_asks(d_owner(dom, element));', '    bool asked = false;',
+     (SINKS, DOCUMENTS)),
+    ('attr-value-not-judged', ATTR_C, '    if (!d_trusted_asks(judge)) return true;', '    if (judge != NULL) return true;',
+     (SINKS,)),
+    ('write-each-on-its-own', TYPES_C, '    if (all || !d_trusted_asks(judge)) return JS_UNDEFINED;',
+     '    if (all || argc > 1 || !d_trusted_asks(judge)) return JS_UNDEFINED;', (SINKS,)),
+    # Parser options.
+    ('trusted-options-asked', CHECK_C, '    if (options->from == D_OPTIONS_TRUSTED) return 1;\n', '', (OPTIONS,)),
+    ('trusted-options-judge-markup', CHECK_C, 'if (options->from == D_OPTIONS_TRUSTED) return 1;',
+     'if (options->from == D_OPTIONS_TRUSTED) return 0;', (OPTIONS,)),
+    ('options-that-run-let-through', CHECK_C,
+     'if (how != D_DEFAULT_NULL && !(options->from == D_OPTIONS_READ && options->run)) return 0;',
+     'if (how != D_DEFAULT_NULL) return 0;', (OPTIONS,)),
+    ('options-answer-unread', CHECK_C, 'read = d_html_options_value(ctx, answer, &options->run);', 'read = 0;', (OPTIONS,)),
+    ('xml-document-asks-for-options', TYPES_C,
+     'if (!node->xml_document && d_document_type(judge, d_node_document(judge, node)) == D_DOCUMENT_HTML)',
+     'if (judge != NULL)', (DOCUMENTS,)),
+    # eval and Function.
+    ('eval-changed-source-runs', CHECK_C, 'verdict == D_TRUSTED_TAKEN && JS_StrictEq(ctx, answer, source)',
+     'verdict == D_TRUSTED_TAKEN', (SINKS,)),
+    ('eval-trusted-judged', CHECK_C, 'judge == NULL || trusted || judge->trusted_handler', 'judge == NULL || (trusted && false) || judge->trusted_handler',
+     (SINKS,)),
+    ('eval-handler-judged-twice', CHECK_C, 'trusted || judge->trusted_handler ||', 'trusted ||', (SINKS,)),
+    ('eval-asks-the-kept-bit', CHECK_C, '!way_csp_requires(judge->policies) ||\n        d_window_gone(judge)) return 0;',
+     '!d_trusted_asks(judge) ||\n        d_window_gone(judge)) return 0;', (TT, REUSE)),
+    # Names.
+    ('name-report-only-refused', CHECK_C, '        if (!policy.enforce || answer == D_NAME_REFUSED) continue;',
+     '        if (answer == D_NAME_REFUSED) continue;', (POLICIES,)),
+    ('name-taken-says-disallowed', CHECK_C, 'false) ? D_NAME_TAKEN : D_NAME_REFUSED;', 'false) ? D_NAME_REFUSED : D_NAME_REFUSED;',
+     (POLICIES,)),
+    # <meta>.
+    ('meta-anywhere', CHECK_C, '        if (node->tag == OS64_HTML_TAG_BODY) return NULL;\n',
+     '        if (node->tag == OS64_HTML_TAG_BODY) return node;\n', (POLICIES,)),
+    ('meta-attribute-set-unheard', CHECK_C, '        metas_heard(dom, target);\n        return;', '        return;', (POLICIES,)),
+    ('meta-report-only-heard', CHECK_C, 'os64_streq_nocase(equiv->value, "Content-Security-Policy")',
+     '(os64_streq_nocase(equiv->value, "Content-Security-Policy") ||\n'
+     '                             os64_streq_nocase(equiv->value, "Content-Security-Policy-Report-Only"))', (POLICIES,)),
+    ('meta-before-the-binding-unheard', CORE_C, '        d_metas_first(dom);\n', '', (POLICIES, BIRTHS)),
+    # A script's text.
+    ('script-slot-never-kept', CHECK_C, '    slot_keep(dom, script, copy, was.length);\n}\n\nvoid d_trusted_changed',
+     '    d_free(dom, copy);\n}\n\nvoid d_trusted_changed', (NODES,)),
+    ('script-made-has-its-text', CHECK_C, '        if (html_script(at)) slot_keep(dom, at, NULL, 0);', '        (void)dom;',
+     (NODES, SINKS)),
+    ('script-given-not-heard', CHECK_C, '    if (given != NULL && given->script == script) {',
+     '    if (given != NULL && given->script == script && false) {', (NODES, SINKS)),
+    ('script-gone-from-its-tree-runs', WINDOW_C, 'if (kind == OS64_DOM_SCRIPT_NONE || !d_in_window_tree(owner, script) ||',
+     'if (kind == OS64_DOM_SCRIPT_NONE ||', (DURING,)),
+    ('script-moved-asked-by-its-first-window', WINDOW_C,
+     '    os64_dom_script_kind_t kind = os64_dom_script_kind(script);\n    owner = d_owner(owner, script);\n',
+     '    os64_dom_script_kind_t kind = os64_dom_script_kind(script);\n', (DURING,)),
+    ('script-own-text-runs', WINDOW_C, 'run_inside(owner, script, text != NULL ? &prepared : NULL)',
+     'run_inside(owner, script, NULL)', (NODES, SINKS)),
+    ('script-of-no-window-unasked', WINDOW_C, 'int judged = d_script_judged(owner, script, &text, &length);\n                os64_free(text);',
+     'int judged = 1; text = NULL; length = 0; (void)length;\n                os64_free(text);', (DOCUMENTS,)),
+    ('script-of-no-type-unasked', WINDOW_C, '} else if ((runs || d_trusted_asks(owner)) && script_prepare(',
+     '} else if (runs && script_prepare(', (NODES, SINKS)),
+    ('script-inline-own-text', SCRIPTS_C, '    if (given != NULL) {\n        it->source = length <= cap',
+     '    if (given != NULL && false) {\n        it->source = length <= cap', (NODES, SINKS)),
+    # An address's code.
+    ('address-not-judged', CHECK_C, 'if (dom == NULL || dom->closed || !d_trusted_asks(dom)) return true;\n    if (os64_js_realm_task_begin',
+     'if (dom == NULL || !dom->closed) return true;\n    if (os64_js_realm_task_begin', (JSURL,)),
+    # Which policies a document has.
+    ('window-forgets-it-asked', CORE_C, 'dom->trusted_asks = dom->trusted_asks || selected.policies_asked;',
+     '(void)selected.policies_asked;', (TT, BIRTHS)),
+    ('first-window-forgets', YONDER_C, 'way_origin_same(origin, &c->frame_origin)) && way_csp_requires(c->policies);',
+     'way_origin_same(origin, &c->frame_origin)) && way_csp_requires(c->policies) && false;', (BIRTHS,)),
+    ('birth-policies-of-now', YONDER_C, '    child->policies = frame_policies(p, element, true);',
+     '    child->policies = page_policies(p);', (BIRTHS,)),
+    ('ask-policies-of-now', YONDER_C, 'way_csp_list_t *policies = frame_policies(c->parent, c->frame, false);',
+     'way_csp_list_t *policies = page_policies(c->parent);', (BIRTHS,)),
+    ('ask-not-noted', CONTEXT_INC, '    dom->frame_policies.at[i].asked = way_csp_hold(dom->policies);',
+     '    dom->frame_policies.at[i].asked = NULL;', (DOOR, BIRTHS)),
+    ('row-outlives-its-iframe', CONTEXT_INC, '        else frame_policies_drop_at(dom, i);', '        else i++;', (DOOR,)),
+    ('row-born-twice', CONTEXT_INC, '        if (row->born_taken) return false;\n', '', (DOOR,)),
+    ('javascript-document-has-none', YONDER_C, '    l->head.csp = page_policies(c);\n', '', (JSSTRING,)),
+    ('memory-document-has-none', YONDER_C, '    else if (l->srcdoc || l->memory)\n', '    else if (l->srcdoc)\n', (INHERIT,)),
+    ('srcdoc-has-none', YONDER_C, '    else if (l->srcdoc || l->memory)\n', '    else if (l->memory && !l->srcdoc)\n', (INHERIT,)),
+    ('head-policies-unheard', LOAD_C, '    s->csp = way_csp_hear(s->csp, name, name_len, value, value_len);\n', '', (POLICIES,)),
+    ('page-status-unsaid', CORE_C, '    dom->options.policies = NULL;\n',
+     '    dom->options.policies = NULL;\n    dom->options.response_status = 0;\n', (SINKS,)),
+    # The scope a callback runs in.
+    ('settings-scopes-still-counted', SCOPE_PATCH,
+     '@@ -3823,8 +3821,6 @@\n     rt = entry->rt;\n     if (rt->recovery_barrier)\n         return FALSE;\n'
+     '-    if (rt->settings_depth == JS_SETTINGS_SCOPE_LIMIT)\n-        return FALSE;\n',
+     '@@ -3823,8 +3821,8 @@\n     rt = entry->rt;\n     if (rt->recovery_barrier)\n         return FALSE;\n'
+     '-    if (rt->settings_depth == JS_SETTINGS_SCOPE_LIMIT)\n+    if (rt->settings_depth == 64)\n         return FALSE;\n', (JS,)),
+]
+
+
+def pin(manifest_text, rel, patch_bytes):
+    """The manifest with the patch's hash made the given bytes', as written."""
+    manifest = json.loads(manifest_text)
+    for entry in manifest['patches']:
+        if rel.endswith(entry['path']):
+            entry['sha256'] = hashlib.sha256(patch_bytes).hexdigest()
+    return json.dumps(manifest, indent=2, ensure_ascii=False) + ('\n' if manifest_text.endswith('\n') else '')
+
+
+caught, missed, unbuilt = [], [], []
+manifest_path = root / MANIFEST
+manifest_original = manifest_path.read_bytes()
+for name, rel, old, new, suites in mutants:
+    if args.only and args.only not in name:
+        continue
+    path = root / rel
+    original = path.read_bytes()
+    text = original.decode()
+    if text.count(old) != 1:
+        print(f'{name}: the text to break is not found once in {rel}', file=sys.stderr)
+        unbuilt.append(name)
+        continue
+    log = args.logs / f'{name}.log'
+    codes = []
+    try:
+        broken = text.replace(old, new)
+        path.write_text(broken)
+        if rel.endswith('.patch'):
+            manifest_path.write_text(pin(manifest_original.decode(), rel, broken.encode()))
+        with log.open('w') as out:
+            for suite in suites:
+                script, *words = suite.split() if isinstance(suite, str) else suite
+                try:
+                    result = subprocess.run(['bash', str(root / script), *words], cwd=root, stdout=out, stderr=out,
+                                            timeout=2400)
+                    codes.append(result.returncode)
+                except subprocess.TimeoutExpired:
+                    codes.append('timeout')
+                if codes[-1] != 0:
+                    break
+    finally:
+        path.write_bytes(original)
+        manifest_path.write_bytes(manifest_original)
+        if path.read_bytes() != original or manifest_path.read_bytes() != manifest_original:
+            print(f'{name}: {rel} or the manifest WAS NOT RESTORED', file=sys.stderr)
+            sys.exit(2)
+    body = log.read_text(errors='replace')
+    # A compiler's error, not a sanitizer's "runtime error:", which is a catch.
+    built = (re.search(r'\.(c|h|inc):\d+:\d+: error:', body) is None and 'undefined reference' not in body
+             and 'QuickJS patch failed' not in body and 'QuickJS source hash mismatch' not in body)
+    if not built:
+        unbuilt.append(name)
+        verdict = 'did not build'
+    elif any(code != 0 for code in codes):
+        caught.append(name)
+        verdict = 'caught'
+    else:
+        missed.append(name)
+        verdict = 'MISSED'
+    print(f'{name}: {verdict}', flush=True)
+
+print(f'\ntrusted types enforcement mutants: {len(caught)} caught, {len(missed)} missed, {len(unbuilt)} did not build')
+if missed:
+    print('missed: ' + ', '.join(missed))
+if unbuilt:
+    print('did not build: ' + ', '.join(unbuilt))
+sys.exit(1 if missed or unbuilt else 0)
