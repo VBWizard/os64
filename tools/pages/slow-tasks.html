@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Yonder slow tasks</title>
+<style>
+body { font: 18px sans-serif; margin: 2em; color: #183447; background: #f4f7fb }
+h1 { font-size: 26px }
+#result { font-weight: bold; color: #075a65 }
+pre { line-height: 1.6; white-space: pre-wrap }
+</style>
+<h1>Slow tasks</h1>
+<p id="result">Waiting for scripts</p>
+<pre id="report"></pre>
+<p>Enable scripts, modern, diagnostics and <code>--web-audio=live</code>.
+Both offline renders are silent. In the page record, look for a long callback
+at 4,800 frames and a long finish at 9,600 frames. Allocation churn can
+trigger collection, but the number of collections may vary.</p>
+<p>PASS checks the workload. Compare the timings below with the record.
+With <code>--exit-when-loaded</code>, check for the final PASS in the console.
+Yonder can leave before pending timers or audio complete.</p>
+<script>
+(function () {
+    const result = document.getElementById("result");
+    const report = document.getElementById("report");
+    function log(line) {
+        report.textContent += line + "\n";
+        console.log("slow tasks " + line);
+    }
+
+    // Check the clock between batches so that the script case mostly runs
+    // arithmetic. Bound the work even if the clock stops advancing.
+    function work(ms, churn) {
+        const begin = performance.now();
+        // Spread discarded cycles across the sampling window, including
+        // on fast machines. Allow 128 more for each millisecond begun.
+        let x = 1, cycles = 0, allowance = 128;
+        for (let batch = 0; batch < 262144; ++batch) {
+            for (let i = 0; i < 1024; ++i) {
+                x = (x * 1664525 + 1013904223) | 0;
+                if (churn && (i & 15) === 0 && cycles < allowance) {
+                    const pair = {value:x};
+                    pair.self = pair;
+                    x ^= pair.self.value >>> 8;
+                    ++cycles;
+                }
+            }
+            const elapsed = performance.now() - begin;
+            if (elapsed >= ms)
+                return elapsed.toFixed(1) + " ms, " + (batch + 1) + " batches, checksum " + x +
+                    (churn ? ", " + cycles + " discarded cycles" : "");
+            if (churn) allowance = 128 * (1 + Math.floor(elapsed));
+        }
+        throw Error("Work limit reached before " + ms + " ms");
+    }
+
+    async function render(inEvent) {
+        const frames = inEvent ? 4800 : 9600;
+        const context = new OfflineAudioContext(1, frames, 48000);
+        let completion, measured, calls = 0;
+        context.oncomplete = function (event) {
+            ++calls;
+            completion = event.renderedBuffer;
+            if (inEvent) measured = work(300, false);
+        };
+        const buffer = await context.startRendering();
+        if (!inEvent) measured = work(325, false);
+        if (calls !== 1 || completion !== buffer || context.state !== "closed" ||
+            buffer.length !== frames || !measured)
+            throw Error("Unexpected completion for " + frames + " frames");
+        return measured;
+    }
+
+    const cases = [
+        ["Script", () => work(250, false)],
+        ["Allocation churn", () => work(275, true)],
+        ["Complete event (4800 frames)", () => render(true)],
+        ["Promise continuation (9600 frames)", () => render(false)]
+    ];
+    let index = 0, expired = false;
+    async function next() {
+        if (expired) return;
+        const [name, run] = cases[index];
+        result.textContent = "Running " + name;
+        try {
+            const measured = await run();
+            if (expired) return;
+            log(name + "   " + measured);
+            // Give each workload a separate turn in the diagnostics.
+            if (++index < cases.length) {
+                setTimeout(next, 80);
+                return;
+            }
+            result.textContent = "PASS";
+        } catch (error) {
+            if (expired) return;
+            result.textContent = "FAIL " + name + "  " + error;
+        }
+        clearTimeout(watchdog);
+        console.log("slow tasks " + result.textContent);
+    }
+    result.textContent = "Starting";
+    const watchdog = setTimeout(function () {
+        expired = true;
+        result.textContent = "FAIL timeout during " + cases[index][0];
+        console.log("slow tasks " + result.textContent);
+    }, 15000);
+    setTimeout(next, 80);
+})();
+</script>
