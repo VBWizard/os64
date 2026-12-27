@@ -186,6 +186,7 @@ static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
 static void fi_form_door(bool modern);
 static void fi_sandbox_forms(bool modern);
+static void fi_reset_no_form(bool modern);
 static void fi_bars(bool modern);
 static void fi_chain(bool modern);
 static void fi_drag(bool modern);
@@ -228,6 +229,7 @@ static void fi_round(bool modern) {
     fi_validate(modern);
     fi_form_door(modern);
     fi_sandbox_forms(modern);
+    fi_reset_no_form(modern);
     fi_bars(modern);
     fi_chain(modern);
     fi_drag(modern);
@@ -2851,7 +2853,8 @@ static const char *fd_form(int kind, const char *pre) {
     return o;
 }
 /* A PERSON'S SUBMISSION IN A SANDBOX WITHOUT allow-forms (yonder.c
- * form_sandbox_refuses): the submit button, Enter in the field, an image
+ * form_sandbox_refuses): the submit button, Enter in the field with and
+ * without a submit button in the form, an image
  * button and a button aimed at _blank in a sandboxed frame each submit
  * nothing, fire no submit event, never reach the blank door and say one
  * line on the record; with allow-forms each goes to the door as before
@@ -2860,12 +2863,12 @@ static const char *fd_form(int kind, const char *pre) {
  * hear). */
 static void fi_sandbox_forms(bool modern) {
     static const char *const kinds[]={"the submit button","Enter in the field","an image button",
-                                      "a button aimed at _blank"};
+                                      "a button aimed at _blank","Enter in a field with a submit button"};
     static const char *const refused_line="FAILED sandbox: a form's submission (the sandbox has no allow-forms)";
     char name[240], what[240];
     for (int scripted=0;scripted<2;scripted++)
         for (int forms=0;forms<2;forms++)
-            for (int kind=0;kind<4;kind++) {
+            for (int kind=0;kind<5;kind++) {
                 static char child[1024], html[1024];
                 snprintf(child,sizeof(child),"<style>html,body{margin:0}input{display:block;width:100px;height:25px;"
                          "margin:0;border:0}</style><p id=log style=position:absolute;left:300px;top:0></p>"
@@ -2873,7 +2876,7 @@ static void fi_sandbox_forms(bool modern) {
                          "o.textContent+='submit'})</script>"
                          "<form action=/send%s><input id=f name=q value=v>%s</form>",
                          kind==3 ? " target=_blank" : "",
-                         kind==0 || kind==3 ? "<input type=submit id=s>" : kind==2 ? "<input type=image alt=go id=s>" : "");
+                         kind==0 || kind>=3 ? "<input type=submit id=s>" : kind==2 ? "<input type=image alt=go id=s>" : "");
                 fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
                 snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-same-origin%s%s' src=f.html></iframe>",
                          scripted ? " allow-scripts allow-popups allow-popups-to-escape-sandbox" : "",
@@ -2893,7 +2896,7 @@ static void fi_sandbox_forms(bool modern) {
                 if (kind==3) s_popups=LINKS_POPUPS_OFF;
                 uint64_t in_place=s_blank_in_place;
                 fi_ui_click(110,60);
-                if (kind==1) fi_key('\r'); else fi_ui_click(110,85);
+                if (kind==1 || kind==4) fi_key('\r'); else fi_ui_click(110,85);
                 fi_settle();
                 bool heard=a!=NULL && fi_log_is(a,"submit");
                 unsigned long now_refused=frames_record_times(refused_line);
@@ -2920,6 +2923,52 @@ static void fi_sandbox_forms(bool modern) {
                 if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
                 frames_load_drop();
             }
+}
+
+/* A reset button in no form resets nothing and fires no reset event, in a
+ * frame and at the root, with scripts and without: the edit typed into the
+ * field beside it, in no form either, stays. */
+static void fi_reset_no_form(bool modern) {
+    static const char *const fields="<input id=%sf value=v><input type=reset id=%ss>";
+    static const char *const style="input{display:block;width:100px;height:25px;margin:0;border:0}";
+    static const char *const heard="<script>addEventListener('reset',()=>{document.getElementById('%s').textContent"
+                                   "+='reset'})</script>";
+    char name[240], what[240], child[1024], html[2048], own[256], root[256], said[256];
+    for (int on=0;on<2;on++) {
+        snprintf(own,sizeof(own),fields,"","");
+        snprintf(said,sizeof(said),heard,"log");
+        snprintf(child,sizeof(child),"<style>html,body{margin:0}%s</style>%s<p id=log></p>%s",style,own,said);
+        fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
+        snprintf(root,sizeof(root),fields,"r","r");
+        snprintf(said,sizeof(said),heard,"out");
+        snprintf(html,sizeof(html),FI_PARENT "<style>%s</style><div style=position:absolute;left:400px;top:20px>%s</div>"
+                 "<iframe id=a src=f.html></iframe>%s",style,root,said);
+        probe_modern_off=!modern;
+        frames_load_page(html,"https://fixture.test/page",on);
+        probe_modern_off=false;
+        fi_settle();
+        fi_settle();
+        Page *a=frames_of(&g.page,"a");
+        for (int at_root=0;at_root<2;at_root++) {
+            Page *p=at_root ? &g.page : a;
+            int32_t x=at_root ? 410 : 110, y=at_root ? 25 : 60;
+            fi_view();
+            fi_ui_click(x,y);
+            fi_key('x');
+            FormWidget *f=fi_widget(p,at_root ? "rf" : "f");
+            char typed[64]="";
+            if (f!=NULL) os64_strcopy(typed,sizeof(typed),f->text);
+            fi_ui_click(x,y+25);
+            fi_settle();
+            f=fi_widget(p,at_root ? "rf" : "f");
+            bool ok=f!=NULL && strlen(typed)==2 && os64_streq(f->text,typed) && (at_root ? fi_out_is("") : fi_log_is(a,""));
+            snprintf(what,sizeof(what),"a reset button in no form, %s, scripts %s: resets nothing and fires no reset",
+                     at_root ? "at the root" : "in a frame",on ? "on" : "off");
+            check(ok,fi_name(name,sizeof(name),what));
+            if (!ok) fprintf(stderr,"%s: typed [%s] left [%s]\n",what,typed,f!=NULL ? f->text : "(no widget)");
+        }
+        frames_load_drop();
+    }
 }
 
 static void fi_form_door(bool modern) {

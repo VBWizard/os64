@@ -153,6 +153,12 @@ rule reads the bits the frame's tree is current as it stands
 it has, its cascade updated. No restyle is kept in a frame's shown tree, so
 a colour that turns costs the frame a layout (DEBTS.md).
 
+**A hover rule on a property with a transition** starts one, and what that
+costs is TRANSITIONS.md § 10's. On a page or a frame where the cost rule
+(`MOTION_COST_MS`) has stopped what would move it, its layouts or its
+ticks, the move's own layout shows the end value: a page too slow to fade
+still shows what is hovered.
+
 A quirks-mode page with a hover rule is laid out whole at each move that
 turns it, as it is for any change (DEBTS.md).
 
@@ -175,4 +181,7 @@ it, and not at all with the layout profile off. `tools/hovercost_host.sh` and
   rule reads, the quirk.
 - `tools/test_libflow_host.sh --graft`: a hovered page's layout reused, the
   pending verdicts. `tools/test_html_dom_host.sh`: the log's merging.
-- `tools/pages/hover.html`: by hand, its steps on the page.
+- `YONDER_STOPPED_ONLY=1 tools/test_yonder_scripts_host.sh`: a hover, and a
+  class's change, on a page or a frame the cost rule has stopped.
+- `tools/pages/hover.html`, and `slow-page.html` for a page too slow to
+  animate: by hand, their steps on the page.

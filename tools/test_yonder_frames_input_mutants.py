@@ -188,7 +188,7 @@ mutants = [
     # A press's activation is the frame Page's, so a host born after it is
     # born activated.
     ('frame-activation-not-seeded', YONDER,
-     '    else if (c->touched)\n        yonder_scripts_activate_since(yonder_frame_member(a.frame), c->touched_us);\n',
+     '    if (c->frame_host != NULL && c->touched)\n        yonder_scripts_activate_since(yonder_frame_member(c->frame_host), c->touched_us);\n',
      '', CASES),
     # A scroll key with the focus in a frame scrolls the frame, on the axes
     # a person may scroll it, and never the page round it.
@@ -297,15 +297,16 @@ mutants = [
      '    if (g.ui.grab == fw->w)\n        os64_ui_cancel_gestures(&g.ui);\n    else if (g.ui.hover == fw->w)',
      '    if (g.ui.grab != NULL)\n        os64_ui_cancel_gestures(&g.ui);\n    else if (g.ui.hover == fw->w)', CASES),
     # What follows a frame's dispatch asks whether the frame is still the
-    # input's (frame_input_still): Enter's steps after its change handler,
-    # and the click's record after the click's task.
+    # input's (input_holds, frame_input_still): Enter's steps after its
+    # change handler, its invalid events and its submit, and the click's
+    # record after the click's task.
     ('frame-still-implicit', YONDER,
-     ('        change_if_edited(p, in->node);\n        if (!frame_input_still(p, id, doc))\n            break;\n'
-      '        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
-      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||\n                !frame_input_still(p, id, doc))',
-      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||\n                !frame_input_still(p, id, doc))'),
-     ('        change_if_edited(p, in->node);\n'
-      '        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
+     ('    change_if_edited(p, in->node);\n    if (!input_holds(&hold))\n        return;\n'
+      '    int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
+      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||\n            !input_holds(&hold))',
+      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) || !input_holds(&hold))'),
+     ('    change_if_edited(p, in->node);\n'
+      '    int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
       '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))',
       'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT))'), CASES),
     ('frame-still-click-record', POINTER,
@@ -330,8 +331,8 @@ mutants = [
      '            !input_holds(hold))',
      '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', CASES),
     ('frame-implicit-unvalidated', YONDER,
-     '        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '        if (control < 0 || !(validated = true) ||', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (form_sandbox_refuses(p, false) || !(validated = true) ||', CASES),
     # A frame's form has the root's door: what the model refuses is said
     # in the frame and recorded nowhere, with scripts and without, and
     # every start reaches it.
@@ -355,8 +356,20 @@ mutants = [
     # submit event, said once; a document that runs no scripts of its own
     # admits no frame's input to its binding.
     ('form-door-sandbox-ignored', YONDER,
-     '    if (form_sandbox_refuses(p, quiet))\n        return;',
-     '    if (form_sandbox_refuses(p, quiet) && false)\n        return;', CASES),
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet))\n        return;',
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet) && false)\n        return;', CASES),
+    # A control with no form: its submission is not one the sandbox
+    # refuses, at the door and before a button's activation, and its reset
+    # button resets no control, with scripts and without.
+    ('form-door-sandbox-says-formless', YONDER,
+     '    if ((c == NULL || c->form >= 0) && form_sandbox_refuses(p, quiet))\n        return;',
+     '    if (form_sandbox_refuses(p, quiet))\n        return;', CASES),
+    ('button-activates-formless', YONDER,
+     '    if (c == NULL || c->disabled || (!c->resets && !c->submits) || control_form_in(p, control) == NULL)\n',
+     '    if (c == NULL || c->disabled || (!c->resets && !c->submits))\n', CASES),
+    ('button-clicked-resets-formless', YONDER,
+     '        if (c->form >= 0)\n            form_reset(fw->page, c->form);',
+     '        form_reset(fw->page, c->form);', CASES),
     ('form-door-sandbox-said-twice', YONDER,
      '    if (!quiet)\n        yonder_diag_failed(frames_diag(p), "sandbox",',
      '    if ((void)quiet, true)\n        yonder_diag_failed(frames_diag(p), "sandbox",', CASES),
@@ -366,8 +379,8 @@ mutants = [
      '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
      '            !input_holds(hold))', CASES),
     ('frame-implicit-sandbox-late', YONDER,
-     '        if (form_sandbox_refuses(p, false))\n            return;\n        const os64_page_control_t *button',
-     '        if (false)\n            return;\n        const os64_page_control_t *button', CASES),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||', CASES),
     # Enter in a frame: the default button's keyed click, which a cancel
     # ends, then the clicked button's own activation (fi_enter's row t3: a
     # click listener puts a submit button before it, and it still submits),
@@ -376,8 +389,9 @@ mutants = [
      '        if (false) {\n            // From the click on,', CASES),
     ('frame-default-found-again', YONDER,
      '                button_activate(p, node, &hold);\n            activating_let_go(NULL);\n            return;\n        }',
-     '                control = os64_page_control_for(page_model(p), in->node);\n            else\n'
-     '                control = -1;\n            activating_let_go(NULL);\n        }', CASES),
+     '                control = os64_page_control_for(page_model(p), in->node);\n            else {\n'
+     '                activating_let_go(NULL);\n                return;\n            }\n'
+     '            activating_let_go(NULL);\n        }', CASES),
     ('frame-beforeinput-cancel-ignored', YONDER,
      '        if (page_event_in(p, &input, focused, control_types()) || !input_holds(&hold))\n            return true;',
      '        if ((page_event_in(p, &input, focused, control_types()) && false) || !input_holds(&hold))\n'

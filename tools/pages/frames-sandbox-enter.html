@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - sandbox, Enter</title>
+<!-- frames-sandbox.html's Enter child, sandboxed with allow-scripts and no
+     allow-forms. Enter in a field clicks its form's button, whose listener
+     answers here; the submission the click would make is refused. Were one
+     let through, the frame would go to its form's action, another page. -->
+<style>
+body{margin:0;background:#d5e2ef;color:#2f2b25;font:16px sans-serif}
+form{margin:8px 10px}input{width:150px;font:16px sans-serif}button{font:16px sans-serif}
+</style>
+<form id="a" action="frames-sandbox-child.html">
+<b>A</b> <input name="q" autocomplete="off"> <button>Count</button>
+<span id="count">pressed 0 times</span>
+</form>
+<form id="b" action="frames-sandbox-child.html">
+<b>B</b> <input name="q" autocomplete="off"> <button>Empty</button>
+<span id="emptied">not emptied yet</span>
+</form>
+<script>
+var a = document.getElementById('a'), b = document.getElementById('b'), times = 0;
+function tell(form, e, ok) {
+    parent.postMessage({who: 'enter', form: form, keyed: e.detail === 0, ok: ok}, '*');
+}
+a.elements[1].addEventListener('click', function (e) {
+    times++;
+    document.getElementById('count').textContent = 'pressed ' + times + (times === 1 ? ' time' : ' times');
+    tell('A', e, true);
+});
+b.elements[1].addEventListener('click', function (e) {
+    var button = this, field = b.elements[0], had = field.value;
+    button.type = 'reset';
+    setTimeout(function () {
+        var ok = had !== '' && field.value === '';
+        document.getElementById('emptied').textContent =
+            had === '' ? 'type a word first' : ok ? 'emptied' : 'NOT emptied';
+        button.type = 'submit';     // so that Enter can be tried again
+        if (had !== '') tell('B', e, ok);
+    }, 0);
+});
+</script>

@@ -654,6 +654,9 @@ double f_easing_overshoot(const garb_easing_t *e);
 // and size, the mask's position and size, the border colours,
 // `box-shadow` (PILE3.md § Animations in place).
 bool f_motion_ticks(const FMotion *m);
+// Whether longhand `p`, set by an animation, leaves its element's values
+// moving between layouts: one of the tick set, or one that never moves.
+bool f_prop_ticks(garb_prop_t p);
 // Whether any property `m`'s animations set has another value in `a` than
 // in `b`: a blend in a transform is the same only as itself, so two worked
 // apart differ.

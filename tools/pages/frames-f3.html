@@ -44,7 +44,8 @@ the empty frame's two lines run, and read what other browsers do there
 sandboxed without <code>allow-scripts</code> runs nothing, one without
 <code>allow-same-origin</code> has no origin and may not move the page,
 and two forms you press Send in, one without <code>allow-forms</code>
-(nothing submits) and one with it. Opened as a local file the first frame
+(nothing submits) and one with it, and two fields you press Enter in,
+whose buttons answer though nothing may submit. Opened as a local file the first frame
 is another origin, which the page may not read, so its first two lines
 say they are not checked (the frame's own text says what it did) and the
 title counts the other lines.</li>
@@ -61,6 +62,15 @@ addresses, read from the address or from this page's own bytes instead of
 a server. After about three seconds it shows ten lines. As a local file
 it shows two of them and two lines saying what was not checked; with
 <code>frames = off</code> one line says nothing was checked.</li>
+<li><a href="frames-javascript.html">frames-javascript.html</a>
+(<i>served</i>): three frames given <code>javascript:</code> addresses.
+The first shows the green line its code's text made, the second (code
+ending with a number) and the third (sandboxed, no scripts) stay empty.
+After about two seconds it shows five lines; then press <b>Change the
+first frame</b> and its text counts your presses. As a local file
+one line says the first frame's text was not checked, and three lines are
+checked; with <code>frames = off</code>
+one line says nothing was checked.</li>
 <li><a href="frames-born-load.html">frames-born-load.html</a>: an
 iframe with no address (none, empty, spaces or <code>about:blank</code>)
 hears its blank document's load where it is inserted, one inserted with an

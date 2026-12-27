@@ -20619,10 +20619,12 @@ static void frames_load_event_cases(void) {
     /* AN IFRAME'S LOAD NOBODY CAN HEAR RUNS NO TASK: a root with no `load`
      * listener hands the pass on, so its timers run one a pass as with no
      * frame. A javascript: src at the birth owes its iframe a load of the
-     * frame's turn (a born blank's is libdom's, at its insertion). */
+     * frames' turn once its code has run (a born blank's is libdom's, at
+     * its insertion). */
     probe_page("<p id=out>-</p><iframe id=p src=\"javascript:void 0\"></iframe><script>var log=[];function note(n){log.push(n);"
                "document.getElementById('out').textContent=log.join('|')}"
                "for(var i=0;i<3;i++)setTimeout(function(){note('r')},10)</script>",true);
+    script_turn(); frames_turn();
     script_turn(); frames_turn();
     now_ms+=10;
     Page *p=frames_of(&g.page,"p");
@@ -20895,8 +20897,9 @@ static void frames_load_event_cases(void) {
           "frame load owed: a load and a refusal before its delivery each give the iframe its own load");
     load_drop();
 
-    /* A javascript: src at birth is the no-src case: one load, a task of
-     * the page's; set on a frame that has loaded, nothing and no load. */
+    /* A javascript: src at birth gives '', an empty document whose load is
+     * the frame's one, a task of the page's; a number set on a frame that
+     * has loaded navigates nothing, and no load follows. */
     load_open(FLOAD_LOG "<iframe id=j src=\"javascript:''\"></iframe><script>hear('j')</script>");
     fload_settle();
     Page *j=frames_of(load_root(),"j");
@@ -20905,7 +20908,7 @@ static void frames_load_event_cases(void) {
     check(frames_js("document.getElementById('j').src='javascript:1'"),"frame load javascript: set again");
     fload_settle();
     check(os64_streq(load_log(),"j,page") && load_count_true(load_root()),
-          "frame load javascript: a javascript: src on a loaded frame does nothing, and no load follows");
+          "frame load javascript: a number from a javascript: src on a loaded frame navigates nothing, and no load follows");
     load_drop();
 
     /* A DEADLINE EXISTS ONLY WHILE ITS WAIT IS ON (raw 3B): a frame whose
@@ -21266,14 +21269,17 @@ static void frames_navigation_cases(void) {
     a=frames_of(&g.page,"a");
     check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-"),"frame navigation: and the new document hears none");
 
-    /* javascript: IN A FRAME runs nothing, and says so (DIVERGENCES). */
-    check(frames_js("document.getElementById('a').contentWindow.location.href='javascript:void 0'"),
+    /* javascript: IN A FRAME runs in its document (test_yonder_frames_
+     * javascript.inc has the rest): void 0 leaves it as it is. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href="
+                    "'javascript:void(document.getElementById(\\'x\\').textContent=\\'js\\')'"),
           "frame navigation: the page sends frame a to a javascript: address");
     fnav_rounds();
+    frames_scripts_settle();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && nframe_jobs==0 &&
-          frames_record_has("FAILED navigation: not run: a script asked a frame to go to a javascript: address"),
-          "frame navigation: a javascript: address in a frame runs nothing and is said on the record");
+    check(a!=NULL && a->load==NULL && nframe_jobs==0 && os64_streq(frames_text_in(a,"x"),"js") &&
+          os64_streq(a->way.url,"https://fixture.test/a3.html") && !frames_record_has("javascript: address"),
+          "frame navigation: a javascript: address runs in the frame's document, and void navigates nothing");
 
     /* c SENDS ITS SIBLING a ON, both of the page's origin: the document a
      * shows then reads c's address as its referrer. */
@@ -24047,6 +24053,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_focus_frame_ring.inc"
 #include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
+#include "test_yonder_stopped.inc"
 #include "test_yonder_sheet_rules.inc"
 #include "test_yonder_workers_page.inc"
 
@@ -24060,6 +24067,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_svg_measure.inc"
 #include "test_yonder_frames_into.inc"
+#include "test_yonder_frames_javascript.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -24095,7 +24103,8 @@ int main(void)
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
-         * =svg getBBox answered from the layout, =events a frame's load and its
+         * =svg getBBox answered from the layout, =javascript a frame's
+         * javascript: address and the document its string makes, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
@@ -24195,6 +24204,9 @@ int main(void)
             frames_svg_measure_cases();
             frames_abort_cases();
             frames_into_cases();
+            frames_javascript_cases();
+        } else if (os64_streq(only,"javascript")) {
+            frames_javascript_cases();
         } else if (os64_streq(only,"abort")) {
             frames_abort_cases();
         } else if (os64_streq(only,"load")) {
@@ -24272,6 +24284,17 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"hover: text released");
         check(live==0,"hover: heap empty");
         printf("Yonder hover (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_STOPPED_ONLY")) {
+        /* A transition where the cost rule has stopped the motion
+         * (TRANSITIONS.md § 10), alone; in a frame too with
+         * YONDER_FRAMES=on. */
+        stopped_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"stopped: text released");
+        check(live==0,"stopped: heap empty");
+        printf("Yonder stopped (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_INSIDE_ONLY")) {
@@ -24685,6 +24708,7 @@ int main(void)
     focus_frame_ring_cases();
     forms_cost_cases();
     frames_motion_cases();
+    stopped_cases();
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();
@@ -24698,6 +24722,7 @@ int main(void)
     frames_svg_measure_cases();
     frames_abort_cases();
     frames_into_cases();
+    frames_javascript_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
