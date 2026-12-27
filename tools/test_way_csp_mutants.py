@@ -45,7 +45,7 @@ mutants = [
     ('form-feed-no-space', CSP_C, "c == '\\n' || c == '\\f' ||", "c == '\\n' ||", (CSP,)),
     ('directive-past-ascii-read', CSP_C,
      'if (!ascii(directive) || !token(&directive, &name)) continue;',
-     'if (!token(&directive, &name)) continue;', (CSP,)),
+     'if ((ascii(directive) && false) || !token(&directive, &name)) continue;', (CSP,)),
     ('ascii-only-first-byte', CSP_C,
      '    for (size_t i = 0; i < s.length; i++)\n        if ((unsigned char)s.at[i] > 0x7F) return false;',
      '    for (size_t i = 0; i < s.length && i < 1; i++)\n        if ((unsigned char)s.at[i] > 0x7F) return false;',
