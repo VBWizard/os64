@@ -761,9 +761,13 @@ static void let_go_held_case(bool framed, bool resized) {
     st_load_ms=0;
     if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); motion_rate_unpin(); return; }
     st_look(&t);
-    /* 300 and the host's own work, which the words round up. */
-    st_says(&t,"ANIMATIONS PAUSED: the layout took 301 ms, over 200 | ","paused: the layout took 301 ms, over 200",
-            "an animation held since the load is said to be paused");
+    /* 300, or 301 where the host's own work comes to a microsecond: the words
+     * round the cost up. */
+    char why[60], row[100], fact[100];
+    snprintf(why,sizeof(why),"the layout took %d ms, over 200",counter_us(t.p->least_ticks)>300000 ? 301 : 300);
+    snprintf(row,sizeof(row),"ANIMATIONS PAUSED: %s | ",why);
+    snprintf(fact,sizeof(fact),"paused: %s",why);
+    st_says(&t,row,fact,"an animation held since the load is said to be paused");
     if (resized && !framed) relayout(true);
     else st_layout(&t,0,"width:11px");
     st_look(&t);
