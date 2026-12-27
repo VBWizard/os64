@@ -486,6 +486,19 @@ Status svg_make_shape(Context *c, const svg_shape_t *shape, svg_path_t **out,
     return status;
 }
 
+bool svg_number_attribute(svg_string_t text, double *out)
+{
+    /* The scanner charges its work to a context; this one allocates nothing. */
+    Context c = {.work_limit = UINT64_MAX};
+    Parser p = {.context = &c, .text = text};
+    double v;
+    *out = 0;
+    if (!whitespace(&p) || !number(&p, &v) || !whitespace(&p) || p.at != text.size ||
+        fabs(v) >= 0x1.ffffffp+127)
+        return false;
+    *out = (float)v;
+    return true;
+}
 Status svg_path_from_shape(Context *c, const svg_shape_t *shape, svg_path_t **out,
                            svg_parse_result_t *result)
 {

@@ -515,8 +515,27 @@ static void stroke_refusals(void)
     CHECK(svg_path_release(c, p) == SVG_OK);
     CHECK(svg_destroy(c) == SVG_OK && !l.live);
 }
+/* pathLength's text, as svg_box0.html read it back. */
+static void number_attributes(void)
+{
+    static const struct {
+        const char *text;
+        bool good;
+        double value;
+    } rows[] = {{"10", true, 10},   {"0", true, 0},    {"-10", true, -10}, {"abc", false, 0},
+                {"10px", false, 0}, {"", false, 0},    {" 10 ", true, 10}, {"1e1", true, 10},
+                {"1e40", false, 0}, {"0.5", true, .5}, {"50%", false, 0},  {"0.1", true, 0.1f},
+                {"10 10", false, 0}, {"1e999", false, 0}};
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        double v = 7;
+        CHECK(svg_number_attribute((svg_string_t){rows[i].text, strlen(rows[i].text)}, &v) ==
+              rows[i].good);
+        CHECK(v == rows[i].value);
+    }
+}
 static void measures(void)
 {
+    number_attributes();
     curve_lengths();
     path_ends();
     measure_limits();

@@ -355,6 +355,10 @@ svg_status_t svg_path_parse(svg_context_t *, svg_string_t, svg_path_t **, svg_pa
  * lists retain complete coordinate pairs with the same prefix ownership as d. */
 svg_status_t svg_path_from_shape(svg_context_t *, const svg_shape_t *, svg_path_t **,
                                  svg_parse_result_t *);
+/* An attribute that is one number (pathLength): the path scanner's number with
+ * white space around it, as the float it is stored as. Zero and false for any
+ * other text, a unit or a value past a float among them. */
+bool svg_number_attribute(svg_string_t, double *out);
 const svg_command_t *svg_path_commands(const svg_path_t *, size_t *count);
 svg_status_t svg_path_release(svg_context_t *, svg_path_t *);
 /* Analytic geometric extrema in the supplied coordinate space, evaluated in
