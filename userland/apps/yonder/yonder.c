@@ -41272,7 +41272,8 @@ static void workers_cancel(void *opaque, uint64_t job)
 // A worker's request (WORKERS.md § Fetch), submitted as its owner's page
 // submits its own (request_job_as), with what is the worker's: its origin,
 // its address's (a blob: address's inner origin, a data: address's
-// opaque), and the referrer its binding resolved against its own address.
+// opaque), the referrer its binding resolved against its own address, and
+// the token, by which the job says a worker asks and sends no client hints.
 // Its answer comes back to the workers at the reap (workers_reaped).
 static uint64_t workers_request(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
                                 const char *worker_url, const os64_dom_request_t *q, yonder_fetch_pipe_t *pipe)
@@ -41353,6 +41354,7 @@ static uint64_t workers_import(void *opaque, os64_dom_t *owner, os64_dom_link_t 
     way_origin_of(worker_url, 0, &from);
     job->hooks.identity = g.way.identity;
     way_metadata_request(&job->hooks.metadata, &from, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+    job->hooks.metadata.from_worker = true;
     char words[160];
     yonder_diag_t *diag = yonder_scripts_diag(host);
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a worker's imported script", words, sizeof(words)));

@@ -954,6 +954,9 @@ mutants = [
      'os64_dom_blob_url_take(yonder_scripts_blobs(host), url, blob_as, NULL)',
      'os64_dom_blob_url_take(yonder_scripts_blobs(host), url, blob_as != NULL ? &(way_origin_t){.opaque = true} : NULL, NULL)',
      WORKERS),
+    # An import says a worker asks, so no client hints go with it.
+    ('worker-import-as-the-pages', YONDER,
+     '    job->hooks.metadata.from_worker = true;\n', '', WORKERS),
 ]
 # Nor has windows_ask's creator compared as bound (page_bound_origin, not
 # page_origin): the two differ only for a file: page, which no COOP header

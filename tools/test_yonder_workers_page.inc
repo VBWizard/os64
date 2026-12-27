@@ -253,6 +253,29 @@ static void workers_frame_case(void) {
     workers_page_drop();
 }
 
+/* The window's turns until a worker's request ending with `tail` is out,
+ * then that request run for real against the fake network and reaped
+ * (request_land). A worker asks from its own thread, so the request
+ * arrives at some turn: false when it never did. */
+static bool workers_request_land(const char *tail) {
+    for(int i=0;i<200000;i++) {
+        windows_turn(); workers_turn();
+        if(request_land(tail)) return true;
+        link_nap();
+    }
+    return false;
+}
+
+/* The same for a worker's importScripts, landed as a script's fetch is. */
+static bool workers_import_land(const char *tail, const char *source) {
+    for(int i=0;i<200000;i++) {
+        windows_turn(); workers_turn();
+        if(script_land(tail,source)) return true;
+        link_nap();
+    }
+    return false;
+}
+
 /* The serial a pending script job whose address ends with `tail` carries
  * back (job->page); 0 for none. */
 static uint64_t script_job_serial(const char *tail) {
@@ -289,8 +312,14 @@ static void workers_frame_owner_case(void) {
         "workers frame owner: that serial finds the frame's host");
     check(script_land("/page.js","postMessage('from the page worker')"),
         "workers frame owner: the page's worker's script is landed");
-    check(script_land("/owner.js","postMessage('from the frame worker')"),
+    char hints[96];
+    fake_fetch_reset();
+    fake_answer("GET","https://fixture.test/owned",200,"Content-Type: text/plain\r\n","x");
+    check(script_land("/owner.js","fetch('/owned').then(function(){postMessage('from the frame worker')})"),
         "workers frame owner: the frame's worker's script is landed");
+    check(workers_request_land("/owned") && nfake_requests==1 &&
+          fake_field(0,"sec-ch-ua",hints,sizeof(hints))[0]=='\0',
+        "workers frame owner: the frame's worker's request has no client hints");
     check(workers_settle(),"workers frame owner: the workers come to rest");
     check(frames_js("var g=document.getElementById('a').contentWindow.got;"
                     "document.getElementById('f').textContent=g===undefined?'nothing':g"),
@@ -299,29 +328,7 @@ static void workers_frame_owner_case(void) {
     check(probe_text_is("out","page heard from the page worker"),
         "workers frame owner: the page's handler hears its own worker and not the frame's");
     workers_page_drop();
-}
-
-/* The window's turns until a worker's request ending with `tail` is out,
- * then that request run for real against the fake network and reaped
- * (request_land). A worker asks from its own thread, so the request
- * arrives at some turn: false when it never did. */
-static bool workers_request_land(const char *tail) {
-    for(int i=0;i<200000;i++) {
-        windows_turn(); workers_turn();
-        if(request_land(tail)) return true;
-        link_nap();
-    }
-    return false;
-}
-
-/* The same for a worker's importScripts, landed as a script's fetch is. */
-static bool workers_import_land(const char *tail, const char *source) {
-    for(int i=0;i<200000;i++) {
-        windows_turn(); workers_turn();
-        if(script_land(tail,source)) return true;
-        link_nap();
-    }
-    return false;
+    fake_fetch_reset();
 }
 
 /* A worker's fetch(), end to end: the real fetch job against the fake
@@ -339,13 +346,62 @@ static void workers_fetch_case(void) {
     check(workers_settle(),"workers fetch: the answer comes to rest");
     check(probe_text_is("out","200 https://fixture.test/data.txt from the wire"),
         "workers fetch: the worker reads the answer and its body");
-    char referer[96];
+    char referer[96], hints[96];
+    check(nfake_requests==1 && fake_field(0,"sec-ch-ua",hints,sizeof(hints))[0]=='\0',
+        "workers fetch: it carries no client hints");
     check(nfake_requests==1 && strcmp(fake_field(0,"Referer",referer,sizeof(referer)),"https://fixture.test/fetcher.js")==0,
         "workers fetch: its referrer is the worker's address");
     check(javascript_record_has("request GET https://fixture.test/data.txt (worker): 200 basic"),
         "workers fetch: the owner's record has the request's line, marked the worker's");
     workers_page_drop();
     fake_fetch_reset();
+}
+
+/* Whose client hints go (WORKERS.md § Fetch): the page's fetch, a module
+ * it imports and that module's own import have the agent's while its worker
+ * lives, and its fetch after the worker is terminated; the worker's fetch
+ * and its XMLHttpRequests, asynchronous and synchronous, have none. */
+static void workers_hints_case(void) {
+    char hints[96];
+    fake_fetch_reset();
+    fake_answer("GET","https://fixture.test/hints",200,"Content-Type: text/plain\r\n","x");
+    fake_answer("GET","https://fixture.test/mod.js",200,"Content-Type: text/javascript\r\n","import './dep.js';");
+    fake_answer("GET","https://fixture.test/dep.js",200,"Content-Type: text/javascript\r\n","0");
+    workers_page("<p id=out>before</p><script>var w=new Worker('asker.js');"
+        "w.onmessage=function(e){document.getElementById('out').textContent=e.data};"
+        "fetch('hints');import('/mod.js')</script>");
+    /* import() is fetched inside its task (module_dynamic_case). */
+    check(nfake_requests==2 && strstr(fake_requests[0].url,"/mod.js")!=NULL && strstr(fake_requests[1].url,"/dep.js")!=NULL,
+        "workers hints: the page's modules are fetched");
+    check(workers_request_land("/hints"),"workers hints: the page's request runs");
+    check(script_land("/asker.js","onmessage=function(){fetch('hints').then(function(){"
+        "var a=new XMLHttpRequest();a.open('GET','hints');a.onload=function(){"
+        "var x=new XMLHttpRequest();x.open('GET','hints',false);x.send();postMessage('asked '+a.status+' '+x.status)};"
+        "a.send()})}"),
+        "workers hints: the asking script is landed");
+    check(frames_js("w.postMessage(0)"),"workers hints: the page tells it to ask");
+    check(workers_request_land("/hints"),"workers hints: the worker's fetch runs");
+    check(workers_request_land("/hints"),"workers hints: and its asynchronous XMLHttpRequest");
+    check(workers_request_land("/hints"),"workers hints: and its synchronous one");
+    check(workers_settle() && probe_text_is("out","asked 200 200"),"workers hints: the worker has asked");
+    check(frames_js("w.terminate();fetch('hints')") && workers_request_land("/hints"),
+        "workers hints: the page asks again, its worker terminated");
+    check(nfake_requests==7,"workers hints: seven requests went");
+    for(int i=0;i<7 && i<nfake_requests;i++) {
+        bool page=i<3 || i==6;
+        check(strcmp(fake_field(i,"sec-ch-ua",hints,sizeof(hints)),page ? "\"Window\";v=\"1\"" : "")==0,
+            page ? "workers hints: the page's request has the hints" : "workers hints: the worker's has none");
+    }
+    check(workers_settle(),"workers hints: the page comes to rest");
+    workers_page_drop();
+    fake_fetch_reset();
+
+    /* With the modern switch off a page has no Worker to ask through. */
+    probe_modern_off=true;
+    workers_page("<p id=out>before</p><script>document.getElementById('out').textContent=typeof Worker</script>");
+    probe_modern_off=false;
+    check(probe_text_is("out","undefined") && nscript_jobs==0,"workers hints: no Worker with the modern switch off");
+    workers_page_drop();
 }
 
 /* A worker's synchronous XMLHttpRequest: its task waits on its own thread
@@ -369,9 +425,18 @@ static void workers_sync_case(void) {
 static void workers_import_case(void) {
     workers_page("<p id=out>before</p><script>var w=new Worker('importer.js');"
         "w.onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    check(nscript_jobs==1 && !script_jobs[0].job->hooks.metadata.from_worker &&
+          script_jobs[0].job->hooks.metadata.dest==WAY_DEST_WORKER,
+        "workers import: the worker's own script is the page's request, for a worker");
     check(script_land("/importer.js","importScripts('lib.js');var said=libValue;"
         "try{importScripts('gone.js')}catch(e){said+=' '+e.name}postMessage(said)"),
         "workers import: the importing script is landed");
+    /* The import's own metadata says a worker asks, which is what keeps the
+     * client hints off it; the worker's script's request is its owner's. */
+    bool asks=false;
+    for(int i=0;i<200000 && nscript_jobs==0;i++) { windows_turn(); workers_turn(); link_nap(); }
+    if(nscript_jobs==1) asks=script_jobs[0].job->hooks.metadata.from_worker;
+    check(asks,"workers import: the import's request says a worker asks");
     check(workers_import_land("/lib.js","var libValue='from lib'"),"workers import: the import is fetched");
     check(workers_import_land("/gone.js",NULL),"workers import: the failing import is fetched");
     check(workers_settle(),"workers import: the worker comes to rest");
@@ -439,6 +504,7 @@ static void worker_page_cases(void) {
     workers_missing_case();
     workers_leave_case();
     workers_fetch_case();
+    workers_hints_case();
     workers_sync_case();
     workers_import_case();
     workers_port_case();
