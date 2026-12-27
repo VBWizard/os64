@@ -173,7 +173,7 @@ static JSValue element_member(JSContext *ctx, JSValueConst this_value, int argc,
      * are Trusted Types sinks (TRUSTED_TYPES.md § 3.1, rows 13 and 14). */
     bool script = magic == E_SCRIPT_TEXT || magic == E_SCRIPT_CONTENT;
     JSValue given = !script ? JS_DupValue(ctx, value)
-        : d_trusted_text(d_owner(dom, node), ctx, value, D_TRUSTED_SCRIPT, magic == E_SCRIPT_TEXT
+        : d_trusted_text(dom, node, ctx, value, D_TRUSTED_SCRIPT, magic == E_SCRIPT_TEXT
                          ? D_SINK_OF("HTMLScriptElement", "text", D_SINK_SET, D_EMPTY_NONE)
                          : D_SINK_OF("HTMLScriptElement", "textContent", D_SINK_SET, D_EMPTY_NULLISH));
     if (JS_IsException(given)) return given;

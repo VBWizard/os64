@@ -283,7 +283,7 @@ section by section. The parts that decide the design follow.
 ### 3.1 One helper at every sink
 
 At every sink in libdom, the binding entry converts its value through one
-helper, `d_trusted_text(ctx, value, kind, sink)`:
+helper, `d_trusted_text`, by the value, its kind and the sink:
 
 - a trusted value of the sink's own kind gives its kept text, read from the
   value's slot, never through its toString;
@@ -294,7 +294,7 @@ inside the same helper, so no sink is touched twice.
 
 libdom's two conversion helpers, `d_string` and `d_string_text`, do not
 know which sink called them, so the check cannot live inside them. It lives
-at each binding entry, before its conversion, or at one shared entry where
+at each binding entry, after its conversions, or at one shared entry where
 one exists.
 
 The sinks, against libdom. Kind is H (TrustedHTML), S (TrustedScript) or U
@@ -780,7 +780,7 @@ a list handed to a child stays what it was.
 | a `<meta>` outside `head`, in a made document, or `Content-Security-Policy-Report-Only` | nothing |
 | that `<meta>` changed or removed | the policies it added stay |
 | the document a `javascript:` address's string makes | a reference to the list of the document it replaces, whoever gave the address, beside the sandbox word it takes from it. The window is a new one, with a new factory: no default policy, and no name taken (`chrome_hand_jsstring.txt`) |
-| about:blank, data:, blob: commits | a reference to the asking document's list as it stood when it asked: the request holds it, so the asker may gain a policy or go before the commit. A frame's `src` is asked by the document holding it. Not the blob's maker |
+| about:blank, data:, blob: commits | a reference to the asking document's list as it stood when it asked (A queued navigation, below). A frame's `src` is asked by the document holding it, and a reload by the document reloaded. Not the blob's maker |
 | about:srcdoc commits, and a frame's first about:blank | a reference to the list of the document holding the iframe: for the about:blank as it stood when the iframe was inserted, by a script or by the parser, and for the srcdoc as it stood when it was asked for. A `<meta>` the parent gains after that does not reach the child, touched or not (`chrome_hand_births.txt`). The host meets the frame later, so libdom keeps what each iframe there had when the list changes (`os64_dom_frame_policies_take`) |
 | a data: or blob: page opened in a new window | none: the request to the other window's process carries no policies (DEBTS.md) |
 | a frame's response from the network | its own alone |
@@ -792,6 +792,29 @@ a list handed to a child stays what it was.
 | a data: or blob: worker | a COPY of the text of its creator's list: it crosses to the worker's thread. No memory for it: the worker does not start |
 | importScripts, module and classic script responses | nothing |
 | the document's teardown | its reference dropped |
+
+**A queued navigation keeps the policies it was asked under.** In yonder a
+navigation is asked for in a script's task and performed at a later frames'
+turn, and its document commits later still. By either time the document that
+asked may have gained a policy or be gone, so no commit reads another
+document's list: the ask takes a hold of it, and the hold travels to the
+commit. One row a commit that inherits, each with its case (`queued`,
+`births` and `inherit` are `chrome_hand_<page>.txt`; every `queued` row is a
+frame that had navigated already, with the `<meta>` added after the ask and,
+in a second case, before it):
+
+| the commit | whose list, and when | what holds it until the commit | cases |
+|---|---|---|---|
+| the about:blank a frame is born with | the holding document's, at the insertion | libdom's row for the iframe (`born`), once the list has changed since | `births` |
+| about:blank from the iframe's attributes: `src` about:blank, empty or one that does not parse, or a `srcdoc` removed | the holding document's, when the attribute was set or removed | the same row (`asked`), then `frame_navigate_to`'s `policies` | `queued` src; `births` |
+| a srcdoc document, set | the same | the same, then the load's head (`FrameLoad.head.csp`) | `queued` src; `births` |
+| a data: or blob: document, by `src` | the same | the same | `queued` src; `births` |
+| about:blank, a data: or a blob: document, by the frame's `location` | the asking script's document's, at the ask, the page or the frame itself | the request (`os64_dom_frame_nav_request_t.policies`), then as above | `queued` location, own; `inherit` |
+| a reload of about:blank or a blob: document | the frame's own document's, at the ask: a policy the page gained does not reach it | the request | `queued` reload |
+| a reload of a srcdoc document, or about:srcdoc asked for by address | the document's that holds the iframe, at the ask, whoever asked | the request | `queued` reload |
+| the document a `javascript:` address's string makes | the document's it replaces, when the script has run: a `<meta>` it gains between the ask and the run counts | the load's head | `queued` string; `jsstring` |
+| the about:blank of a frame the bounds refuse (too deep, too many) | the asking document's, at the ask | `frame_navigate_to`'s `policies` | `frames_local_cases` of the scripted host |
+| the empty document of a load that failed, or of a body yonder does not show | none: it is of another origin, or of its own | | |
 
 **When a `<meta>` is heard.** Every change to a document's tree is told to
 its binding, a parser's as well as a verb's, so one rule serves both: a
@@ -830,9 +853,10 @@ for a taken name, `Policy with name "one" already exists.`
 in order:
 
 1. A value of the sink's kind: its kept text. No list is looked at.
-2. Anything else converts, as today. A throw there is the sink's, and no
-   event is raised.
-3. **The deciding document is fixed** (§ 5.6) and held to the end. No policy
+2. Anything else converts, and so does every other argument of the member. A
+   throw there is the sink's, and no event is raised.
+3. **The deciding document is fixed** (§ 5.6), now that nothing is left to
+   convert, and held to the end. No policy
    of its list `requires`, now: the string.
 4. The default policy's callback is called with (string, type name, sink
    name). It throws: that error, and no event. It answers a value: that
@@ -883,7 +907,8 @@ no value a sink would take, so it is never held to one:
 | sink | the deciding document |
 |---|---|
 | a node's member or method | the node's document, or for a made document the one that made it. An adopted element follows its new document |
-| parseFromString, parseHTMLUnsafe, createContextualFragment | the method's own realm's |
+| parseFromString, parseHTMLUnsafe | the method's own realm's |
+| createContextualFragment | the document of the node the range starts in |
 | a timer | the window or worker it was called on |
 | eval, Function | the function's own realm's (§ 5.9) |
 | new Worker, importScripts | the constructor's or global's realm's |
@@ -893,8 +918,8 @@ no value a sink would take, so it is never held to one:
 § 3.1's rows stand, with these settled. Row 9: one check on the joined text.
 Row 12: each entry calls `d_trusted_attribute_text` with the element, the
 namespace and the stored name. Row 20: Chrome names both forms (D9);
-libdom has only the attribute. Row 26: every argument is checked before any
-URL is parsed.
+libdom has only the attribute. Row 26: every argument is converted, then
+every one checked, before any URL is parsed.
 
 **Row 28, with F.12.5** (a frame's `javascript:` address runs; its rules are
 named R1 to R6 in IFRAME.md's record of it). `scripts.c`'s `address_queue`
@@ -929,6 +954,36 @@ form whose `target` names a window is followed in the document it is in".
 - A changed string is what runs, and its string result is the document.
 - The task holds the frame by its id, as F.12.5's run does, so a default
   policy that removes its own frame leaves nothing to run in.
+
+**Nothing is decided until every argument has converted.** WebIDL converts a
+member's arguments, in order, before its steps begin, and a conversion runs
+the page's code as a default policy does: a toString or a getter that adds
+the document's first policy, moves the element into another document, or
+moves the range. So which document decides, whether it asks, and whether the
+attribute named is a sink are read after the last conversion, and Chrome 159
+answers so at every sink (`chrome_hand_converted.txt`: each row the first
+policy added by the conversion, with a default policy and without). An
+argument that is a string already runs nothing.
+
+| the place | converted first | then read | cases (`converted`) |
+|---|---|---|---|
+| `innerHTML`, a shadow root's, `outerHTML`, `insertAdjacentHTML` | the position, the markup | the node's document, whether it is an HTML one, whether it asks | markup; moved |
+| the HTMLUnsafe family, `parseHTMLUnsafe` | the markup, then the options' members | the node's document, or the method's | markup; moved |
+| `parseFromString` | the string, the type | whether the window asks | markup |
+| `createContextualFragment` | the markup | where the range starts now, that node's document | markup; moved |
+| `document.write`, `writeln`, a made document's too | every argument, in order, joined | whether the document asks | write |
+| a script's `text`, `textContent`, `innerText`, `src`; `srcdoc`; an object's `data`, an embed's `src` | the value | the element's document, whether it asks | text; write; moved |
+| `setAttribute`, `setAttributeNS` | the namespace, the name, the value | the element's document, whether it asks, whether the attribute is a sink there | attribute; moved |
+| an attached Attr's `value`, `nodeValue`, `textContent` | the value | whose Attr it is, that element's document | attribute; moved |
+| `setAttributeNode` and the map's | nothing: an Attr has a string | | |
+| `setTimeout`, `setInterval` | the handler, then the delay | whether the window or worker asks | code |
+| `new Worker` | the address, then the options' members | whether the window asks | code |
+| `importScripts` | every address, in order | whether the worker asks | code |
+| `eval` | nothing: an object is answered back, not converted | whether the function's realm asks | code |
+| `Function` and its kin | every argument, into one source | the same | code |
+| `append` and its kin on a script | the values | nothing here; the script's prepare asks its document | text |
+
+A `javascript:` address and a script at prepare have nothing to convert.
 
 **After a callback, nothing learned before it holds.** The default policy is
 page script. Most sinks ask where they convert today, which already lets a

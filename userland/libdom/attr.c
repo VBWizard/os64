@@ -556,7 +556,7 @@ static bool attr_text_judged(os64_dom_t *dom, JSContext *ctx, const DAttr *rec, 
     if (!d_trusted_asks(judge)) return true;
     JSValue string = JS_NewStringLen(ctx, text->data != NULL ? text->data : "", text->length);
     if (JS_IsException(string)) return false;
-    JSValue given = d_trusted_attribute_text(judge, ctx, element, rec->ns, d_attr_local(rec->name, rec->ns), string,
+    JSValue given = d_trusted_attribute_text(dom, ctx, element, rec->ns, d_attr_local(rec->name, rec->ns), string,
                                              sink);
     JS_FreeValue(ctx, string);
     if (JS_IsException(given)) return false;
@@ -875,7 +875,7 @@ static JSValue set_attribute_ns(os64_dom_t *dom, JSContext *ctx, const os64_html
          * sink (TRUSTED_TYPES.md § 3.1, row 12), looked up by its local
          * name. */
         const char *colon = os64_strchr(name.data, ':');
-        JSValue given = d_trusted_attribute_text(d_owner(dom, element), ctx, element, has_ns ? ns.data : NULL,
+        JSValue given = d_trusted_attribute_text(dom, ctx, element, has_ns ? ns.data : NULL,
                                                  colon != NULL ? colon + 1 : name.data, argv[2],
                                                  D_SINK_OF("Element", "setAttributeNS", D_SINK_CALL,
                                                            D_EMPTY_NONE));

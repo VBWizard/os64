@@ -1116,12 +1116,18 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         if (argc < 1) return JS_ThrowTypeError(ctx, "Missing markup argument");
         DString markup = {0};
         /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 8). Its scripts
-         * run unless a default policy's parser options say otherwise. */
+         * run unless a default policy's parser options say otherwise. The
+         * markup is converted first, since that may move the range: the
+         * node it starts in is read after. */
         DHtmlOptions options = {.run = true};
-        if (!d_trusted_fragment(dom, bounds_of(r).start, ctx,
-                                D_SINK_OF("Range", "createContextualFragment", D_SINK_CALL, D_EMPTY_NONE), argv[0],
-                                &options, &markup))
-            return JS_EXCEPTION;
+        bool trusted;
+        JSValue given = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);
+        bool judged = !JS_IsException(given) &&
+            d_trusted_fragment(dom, bounds_of(r).start, ctx,
+                               D_SINK_OF("Range", "createContextualFragment", D_SINK_CALL, D_EMPTY_NONE),
+                               trusted ? argv[0] : given, &options, &markup);
+        JS_FreeValue(ctx, given);
+        if (!judged) return JS_EXCEPTION;
         JSValue result = contextual_fragment(dom, ctx, r, &markup, options.run);
         d_string_free(dom, &markup);
         return result;

@@ -560,7 +560,7 @@ static JSValue property(JSContext *ctx, JSValueConst self, int argc,
          * checks nothing: a script has a textContent of its own, which is
          * the sink (elements.c). Called on a script, this one leaves it a
          * text no sink gave it. */
-        JSValue own = d_trusted_text(dom, ctx, value, D_TRUSTED_SCRIPT, NULL);
+        JSValue own = d_trusted_text(dom, node, ctx, value, D_TRUSTED_SCRIPT, NULL);
         if (JS_IsException(own)) return own;
         JSValue result = d_content_set(dom, ctx, node, magic, own);
         JS_FreeValue(ctx, own);
@@ -688,7 +688,7 @@ static JSValue attribute(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
     /* The value of an attribute the Trusted Types table names is a sink
      * (TRUSTED_TYPES.md § 3.1, row 12). */
     if (magic == D_SET_ATTR) {
-        JSValue given = d_trusted_attribute_text(d_owner(dom, node), ctx, node, NULL, name.data, argv[1],
+        JSValue given = d_trusted_attribute_text(dom, ctx, node, NULL, name.data, argv[1],
                                                  D_SINK_OF("Element", "setAttribute", D_SINK_CALL, D_EMPTY_NONE));
         bool converted = !JS_IsException(given) && d_string(dom, ctx, given, &value);
         JS_FreeValue(ctx, given);

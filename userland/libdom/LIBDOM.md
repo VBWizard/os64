@@ -1770,7 +1770,11 @@ the sink's kind its own text, read from its slot (so a replaced
 `toString` is never called), and any other value converted as the sink
 always did; setAttribute and setAttributeNS read through
 `d_trusted_attribute_text`, which gives a trusted value of any kind its
-text, as their `(TrustedType or DOMString)` value does in Chrome.
+text, as their `(TrustedType or DOMString)` value does in Chrome. Each
+converts first and reads the deciding document after, since the conversion
+is the page's code; a member that converts another argument after the value
+takes `d_trusted_input` for the one and `d_trusted_check` once all have
+converted (TRUSTED_TYPES.md § 5.6).
 The engine's eval and Function and its kin ask
 `d_trusted_types_install`'s callback for an object's text (libjs patch
 0071).

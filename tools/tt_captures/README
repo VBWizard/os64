@@ -332,6 +332,24 @@ tt_hand_births.html (chrome_hand_births.txt; mode none)
     anything touched it. Then which first documents keep the window that
     asks: one an address asked for at the insertion, and no other.
 
+tt_hand_queued.html (chrome_hand_queued.txt; mode none)
+    The same for a frame that had navigated already, given an address, a
+    srcdoc or a javascript: address's string, or reloaded, with a policy
+    added in the same task, before the ask and after it: to the page, or to
+    the frame's own document (own, string, reload). A document made of its
+    asker's has the policies of the ask, a javascript: address's string
+    those its frame has when the script has run. ?which= gives one section's
+    rows.
+
+tt_hand_converted.html, tt_hand_converted_w.js (chrome_hand_converted.txt;
+mode none)
+    A sink given an object whose toString adds the document's first policy,
+    or adding it while another argument converts, without a default policy
+    and with one: every sink asks, about the converted string, once every
+    argument has converted. Then an element moved while the value converts,
+    into a document that asks and out of one (moved): the one it is in by
+    then decides. ?which= gives one section's rows.
+
 tt_hand_documents.html (chrome_hand_documents.txt; mode req)
     What a default policy is asked by each markup member, by the kind of
     document its element is in: outside an HTML document never for options,

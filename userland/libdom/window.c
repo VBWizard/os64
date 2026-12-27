@@ -844,7 +844,7 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (door.is == D_OWNER_THROWN) return JS_EXCEPTION;
         if (door.is == D_OWNER_INERT) {
             for (int i = 0; magic <= W_WRITELN && i < argc; i++) {
-                JSValue given = d_trusted_text(NULL, ctx, argv[i], D_TRUSTED_HTML, NULL);
+                JSValue given = d_trusted_text(dom, NULL, ctx, argv[i], D_TRUSTED_HTML, NULL);
                 JSValue text = JS_ToString(ctx, given);
                 JS_FreeValue(ctx, given);
                 if (JS_IsException(text)) return text;

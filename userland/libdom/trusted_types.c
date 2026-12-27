@@ -210,75 +210,96 @@ bool d_trusted_is(JSValueConst value, DTrustedKind kind)
     return trusted != NULL && trusted->kind == kind;
 }
 
-/* `value` as the string a sink of `kind` is given, and whether it was a
- * trusted value of that kind. */
-static JSValue sink_input(JSContext *ctx, JSValueConst value, DTrustedKind kind, const DTrustedSink *sink,
-                          bool *trusted)
+JSValue d_trusted_input(JSContext *ctx, JSValueConst value, DTrustedKind kind, const DTrustedSink *sink, bool *trusted)
 {
     *trusted = d_trusted_is(value, kind);
     if (*trusted) return JS_DupValue(ctx, value_of(value)->text);
-    bool empty = (sink->empty != D_EMPTY_NONE && JS_IsNull(value)) ||
-                 (sink->empty == D_EMPTY_NULLISH && JS_IsUndefined(value));
+    DSinkEmpty word = sink != NULL ? sink->empty : D_EMPTY_NONE;
+    bool empty = (word != D_EMPTY_NONE && JS_IsNull(value)) || (word == D_EMPTY_NULLISH && JS_IsUndefined(value));
     return empty ? JS_NewString(ctx, "") : JS_ToString(ctx, value);
 }
 
-JSValue d_trusted_text(os64_dom_t *judge, JSContext *ctx, JSValueConst value, DTrustedKind kind,
-                       const DTrustedSink *sink)
+/* The binding of the document that decides for a sink of `node`, or of
+ * `dom`'s window with no node (TRUSTED_TYPES.md § 5.6). Converting an
+ * argument runs the page's code, which may add a policy or move the node, so
+ * this is read, and what it answers asked, after every argument's
+ * conversion. */
+static os64_dom_t *judge_of(os64_dom_t *dom, const os64_html_node_t *node)
 {
-    if (d_trusted_is(value, kind)) return JS_DupValue(ctx, value_of(value)->text);
-    if (sink == NULL || !d_trusted_asks(judge)) return JS_DupValue(ctx, value);
-    bool trusted;
-    return d_trusted_check(judge, ctx, sink_input(ctx, value, kind, sink, &trusted), kind, sink);
+    return node != NULL ? d_owner(dom, node) : dom;
 }
 
-bool d_trusted_markup(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, const DTrustedSink *sink, int argc,
-                      JSValueConst *argv, DHtmlOptions *options, DString *out)
+JSValue d_trusted_text(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, JSValueConst value,
+                       DTrustedKind kind, const DTrustedSink *sink)
+{
+    if (d_trusted_is(value, kind)) return JS_DupValue(ctx, value_of(value)->text);
+    if (sink == NULL) return JS_DupValue(ctx, value);
+    bool trusted;
+    JSValue text = JS_IsString(value) ? JS_DupValue(ctx, value) : d_trusted_input(ctx, value, kind, sink, &trusted);
+    return d_trusted_check(judge_of(dom, node), ctx, text, kind, sink);
+}
+
+/* Markup converted, `text`, taken: judged by `judge` with the options, or
+ * with none to judge (`options` NULL) alone, then `out`. */
+static bool markup_judged(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, const DTrustedSink *sink, JSValue text,
+                          bool trusted, DHtmlOptions *options, DString *out)
+{
+    if (d_trusted_asks(judge)) {
+        if (options != NULL) text = d_trusted_markup_check(judge, ctx, text, trusted, sink, options);
+        else if (!trusted) text = d_trusted_check(judge, ctx, text, D_TRUSTED_HTML, sink);
+    }
+    if (JS_IsException(text)) return false;
+    bool converted = d_string(dom, ctx, text, out);
+    JS_FreeValue(ctx, text);
+    return converted;
+}
+
+bool d_trusted_markup(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, const DTrustedSink *sink,
+                      int argc, JSValueConst *argv, DHtmlOptions *options, DString *out)
 {
     bool trusted;
-    JSValue text = sink_input(ctx, argv[0], D_TRUSTED_HTML, sink, &trusted);
+    JSValue text = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, sink, &trusted);
     if (JS_IsException(text)) return false;
     if (options->from != D_OPTIONS_NONE && d_html_options(ctx, sink->member, sink->interface, argc, argv, options) < 0) {
         JS_FreeValue(ctx, text);
         return false;
     }
-    if (d_trusted_asks(judge)) text = d_trusted_markup_check(judge, ctx, text, trusted, sink, options);
-    if (JS_IsException(text)) return false;
-    bool converted = d_string(dom, ctx, text, out);
-    JS_FreeValue(ctx, text);
-    return converted;
+    return markup_judged(dom, judge_of(dom, node), ctx, sink, text, trusted, options, out);
 }
 
 bool d_trusted_fragment(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, const DTrustedSink *sink,
                         JSValueConst value, DHtmlOptions *options, DString *out)
 {
-    os64_dom_t *judge = d_owner(dom, node);
-    if (!node->xml_document && d_document_type(judge, d_node_document(judge, node)) == D_DOCUMENT_HTML)
-        return d_trusted_markup(dom, judge, ctx, sink, 1, &value, options, out);
     bool trusted;
-    JSValue text = sink_input(ctx, value, D_TRUSTED_HTML, sink, &trusted);
-    if (!trusted && d_trusted_asks(judge)) text = d_trusted_check(judge, ctx, text, D_TRUSTED_HTML, sink);
+    JSValue text = d_trusted_input(ctx, value, D_TRUSTED_HTML, sink, &trusted);
     if (JS_IsException(text)) return false;
-    bool converted = d_string(dom, ctx, text, out);
-    JS_FreeValue(ctx, text);
-    return converted;
+    os64_dom_t *judge = d_owner(dom, node);
+    bool html = !node->xml_document && d_document_type(judge, d_node_document(judge, node)) == D_DOCUMENT_HTML;
+    return markup_judged(dom, judge, ctx, sink, text, trusted, html ? options : NULL, out);
 }
 
-/* document.write's and writeln's arguments, where `judge`'s document asks
- * and one of them is no TrustedHTML: each converted, in order, and one
- * check made of them joined. The string to write in their place, or
- * JS_UNDEFINED when the arguments are to be written as they are. */
+/* document.write's and writeln's arguments, one of them no TrustedHTML:
+ * each converted, in order, and one check made of them joined. The string
+ * to write in their place, or JS_UNDEFINED when the arguments are to be
+ * written as they are: every one is trusted, or none is an object, whose
+ * conversion could change the answer, and `judge`'s document asks
+ * nothing. */
 JSValue d_trusted_written(os64_dom_t *judge, JSContext *ctx, int argc, JSValueConst *argv, bool line)
 {
     static const DTrustedSink kWrite = {"Document write", "Document", "write", D_SINK_CALL, D_EMPTY_NONE},
                               kWriteln = {"Document writeln", "Document", "writeln", D_SINK_CALL, D_EMPTY_NONE};
-    bool all = true;
-    for (int i = 0; i < argc; i++) all = all && d_trusted_is(argv[i], D_TRUSTED_HTML);
-    if (all || !d_trusted_asks(judge)) return JS_UNDEFINED;
+    bool all = true, objects = false;
+    for (int i = 0; i < argc; i++) {
+        bool trusted = d_trusted_is(argv[i], D_TRUSTED_HTML);
+        all = all && trusted;
+        objects = objects || (!trusted && JS_IsObject(argv[i]));
+    }
+    if (all || (!objects && !d_trusted_asks(judge))) return JS_UNDEFINED;
     char *joined = NULL;
     size_t length = 0;
     for (int i = 0; i < argc; i++) {
         bool trusted;
-        JSValue text = sink_input(ctx, argv[i], D_TRUSTED_HTML, &kWrite, &trusted);
+        JSValue text = d_trusted_input(ctx, argv[i], D_TRUSTED_HTML, &kWrite, &trusted);
         size_t more = 0;
         const char *bytes = JS_IsException(text) ? NULL : JS_ToCStringLen(ctx, &more, text);
         JS_FreeValue(ctx, text);
@@ -299,10 +320,10 @@ JSValue d_trusted_written(os64_dom_t *judge, JSContext *ctx, int argc, JSValueCo
     return d_trusted_check(judge, ctx, text, D_TRUSTED_HTML, line ? &kWriteln : &kWrite);
 }
 
-bool d_trusted_string(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, JSValueConst value, DTrustedKind kind,
-                      const DTrustedSink *sink, DString *out)
+bool d_trusted_string(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, JSValueConst value,
+                      DTrustedKind kind, const DTrustedSink *sink, DString *out)
 {
-    JSValue given = d_trusted_text(judge, ctx, value, kind, sink);
+    JSValue given = d_trusted_text(dom, node, ctx, value, kind, sink);
     if (JS_IsException(given)) return false;
     bool converted = d_string(dom, ctx, given, out);
     JS_FreeValue(ctx, given);
@@ -850,19 +871,21 @@ static int attribute_sink(const os64_html_node_t *element, const char *attr_ns, 
  * so while nothing is asked a trusted value of any kind is its kept text,
  * whatever the attribute, and its toString is never called (Chrome 159: the
  * strings page of tools/tt_captures). Where the document asks, one of the
- * attribute's own kind passes and any other value is a string judged. */
-JSValue d_trusted_attribute_text(os64_dom_t *judge, JSContext *ctx, const os64_html_node_t *element,
+ * attribute's own kind passes and any other value is a string judged. The
+ * element's document is read once the value is a string (judge_of). */
+JSValue d_trusted_attribute_text(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
                                  const char *attr_ns, const char *name, JSValueConst value, const DTrustedSink *by)
 {
     DTrustedValue *trusted = value_of(value);
-    JSValueConst text = trusted != NULL ? trusted->text : value;
-    if (!d_trusted_asks(judge)) return JS_DupValue(ctx, text);
+    JSValue text = trusted != NULL ? JS_DupValue(ctx, trusted->text) : JS_ToString(ctx, value);
+    os64_dom_t *judge = judge_of(dom, element);
+    if (JS_IsException(text) || !d_trusted_asks(judge)) return text;
     char name_of[80];
     int kind = attribute_sink(element, attr_ns, name, name_of, sizeof(name_of));
-    if (kind < 0 || (trusted != NULL && (int)trusted->kind == kind)) return JS_DupValue(ctx, text);
+    if (kind < 0 || (trusted != NULL && (int)trusted->kind == kind)) return text;
     DTrustedSink sink = *by;
     sink.name = name_of;
-    return d_trusted_check(judge, ctx, JS_ToString(ctx, text), (DTrustedKind)kind, &sink);
+    return d_trusted_check(judge, ctx, text, (DTrustedKind)kind, &sink);
 }
 
 /* getPropertyType(tagName, property, elementNs) (§ 2.3.2): the tag

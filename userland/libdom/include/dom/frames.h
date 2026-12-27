@@ -531,7 +531,8 @@ typedef struct {
  * context's request is freed, and lends it to `consume` for that call (a
  * host that keeps it takes a hold of its own). `policies` is the source
  * document's as it stood then (os64_dom_policies; NULL for none), held and
- * lent as `blob` is. */
+ * lent as `blob` is; for an about:srcdoc address, a srcdoc document's
+ * reload among them, those of the document holding the iframe. */
 typedef struct {
     os64_dom_t *source, *entry, *target;
     os64_dom_context_t *source_context, *entry_context, *target_context;

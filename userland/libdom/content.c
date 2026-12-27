@@ -429,7 +429,7 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     os64_snprintf(name, sizeof(name), "%s %s", beside ? "Node" : interface, kOps[magic]);
     const DTrustedSink sink = {name, interface, kOps[magic], D_SINK_CALL, D_EMPTY_NONE};
     DHtmlOptions options = {.from = D_OPTIONS_READ};
-    if (!d_trusted_markup(dom, d_owner(dom, node), ctx, &sink, argc, argv, &options, &markup)) return JS_EXCEPTION;
+    if (!d_trusted_markup(dom, node, ctx, &sink, argc, argv, &options, &markup)) return JS_EXCEPTION;
     const os64_html_node_t *host = os64_html_shadow_host(node);
     const os64_html_node_t *parent = node, *context = host != NULL ? host : node;
     int place = 1;
@@ -723,7 +723,7 @@ static JSValue rendered_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
      * [LegacyNullToEmptyString]: null is "", anything else a string. */
     bool outer = member == D_RENDERED_OUTER, script = member == D_RENDERED_SCRIPT;
     JSValue given = outer ? JS_DupValue(ctx, value)
-                          : d_trusted_text(d_owner(dom, node), ctx, value, D_TRUSTED_SCRIPT, script
+                          : d_trusted_text(dom, node, ctx, value, D_TRUSTED_SCRIPT, script
                               ? D_SINK_OF("HTMLScriptElement", "innerText", D_SINK_SET, D_EMPTY_NULL) : NULL);
     if (JS_IsException(given)) return given;
     JSValue text = JS_IsNull(given) ? JS_NewString(ctx, "") : JS_ToString(ctx, given);

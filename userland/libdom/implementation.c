@@ -338,7 +338,7 @@ JSValue d_made_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *do
     for (; made < argc; made++) {
         /* A TrustedHTML is its kept text; the check is the caller's
          * (d_trusted_written). */
-        JSValue given = d_trusted_text(NULL, ctx, argv[made], D_TRUSTED_HTML, NULL);
+        JSValue given = d_trusted_text(dom, NULL, ctx, argv[made], D_TRUSTED_HTML, NULL);
         pieces[made] = JS_ToString(ctx, given);
         JS_FreeValue(ctx, given);
         if (JS_IsException(pieces[made])) {
@@ -948,9 +948,8 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
     DString text = {0}, type = {0};
     /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 7), judged once
      * both arguments have converted and the type is one of the five. */
-    bool trusted = d_trusted_is(argv[0], D_TRUSTED_HTML);
-    JSValue given = d_trusted_text(NULL, ctx, argv[0], D_TRUSTED_HTML, NULL), string = JS_ToString(ctx, given);
-    JS_FreeValue(ctx, given);
+    bool trusted;
+    JSValue string = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);
     if (JS_IsException(string)) return string;
     if (!d_string(dom, ctx, argv[1], &type)) {
         JS_FreeValue(ctx, string);
@@ -1010,7 +1009,7 @@ static JSValue parse_html_unsafe(JSContext *ctx, JSValueConst self, int argc, JS
     /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 6). The document
      * has no window, so no script in it runs whatever the options say. */
     DHtmlOptions options = {.from = D_OPTIONS_UNREAD};
-    if (!d_trusted_markup(dom, dom, ctx, D_SINK_OF("Document", "parseHTMLUnsafe", D_SINK_CALL, D_EMPTY_NONE), argc,
+    if (!d_trusted_markup(dom, NULL, ctx, D_SINK_OF("Document", "parseHTMLUnsafe", D_SINK_CALL, D_EMPTY_NONE), argc,
                           argv, &options, &text))
         return JS_EXCEPTION;
     int64_t status = OS64_HTML_OK;

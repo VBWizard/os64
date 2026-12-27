@@ -5203,7 +5203,8 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // (yonder_navigation_t.blob), borrowed: a frame's load holds its own
 // (FrameLoad.blob); NULL for none, or for an ask that took none.
 // `policies`, the asking document's at the ask, borrowed, for the
-// about:blank, data: or blob: document it asks a frame for.
+// about:blank, data: or blob: document it asks a frame for; for
+// about:srcdoc, those of the document holding the iframe.
 typedef struct {
     const char *from;
     const way_origin_t *origin;
@@ -6333,18 +6334,18 @@ static char *text_copy(const char *text)
 // `origin` said, the binding minting it a new one (frame_bound_origin),
 // while a document of NULL `origin` still inherits its creator's base and
 // encryption. Its policies are its load's (`head`'s, which a load from
-// memory carries too: frame_navigate_to, frame_js_commit); with no load,
-// the asker's, or the parent's for a document that inherits; and none for
-// an empty document of an origin of its own.
+// memory carries too: frame_navigate_to, frame_js_commit), or with no load
+// `policies`, a loan: the ones its asker had at the ask, NULL for none. No
+// document's are read here, since what they are by now is not what was asked
+// (TRUSTED_TYPES.md § 5.3).
 static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head,
-                               const PageAsk *asked, uint32_t word)
+                               const PageAsk *asked, way_csp_list_t *policies, uint32_t word)
 {
     c->frame_commits++;
     c->frame_timing = c->frame_next;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
     c->sandbox = word;
-    way_csp_list_t *policies = head != NULL ? way_csp_hold(head->csp) : asked != NULL ? way_csp_hold(asked->policies)
-                             : origin == NULL ? page_policies(c->parent) : NULL;
+    policies = way_csp_hold(head != NULL ? head->csp : policies);
     way_csp_release(c->policies);
     c->policies = policies;
     c->response_status = head != NULL && head->status > 0 ? (uint16_t)head->status : 0;
@@ -6418,7 +6419,8 @@ static bool frame_window_asked(Page *c, const way_origin_t *origin, const way_he
 // it is bound with frame_bound_origin's. False, nothing changed, while its
 // frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
-                         const way_origin_t *origin, const way_head_t *head, const PageAsk *asked, uint32_t word)
+                         const way_origin_t *origin, const way_head_t *head, const PageAsk *asked,
+                         way_csp_list_t *policies, uint32_t word)
 {
     if (!frames_drop(c))
         return false;
@@ -6433,7 +6435,7 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     page_doc_set(c, doc);
     c->state = state;
     c->frame_doc_cluster = false;
-    frame_commit_facts(c, url, origin, head, asked, word);
+    frame_commit_facts(c, url, origin, head, asked, policies, word);
     c->policies_asked = policies_asked;
     // A person's touch is the window's (HTML's activation is a Window's): a
     // commit that makes a new window starts it over, and a host made for it
@@ -6492,7 +6494,7 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
     frame_document_leave(c);
     os64_page_free(c->way.model);
     c->way.model = NULL;
-    frame_commit_facts(c, url, origin, head, NULL, word);
+    frame_commit_facts(c, url, origin, head, NULL, NULL, word);
     yonder_frame_document_t document;
     frame_document_text_t text;
     frame_document_of(c, &document, &text);
@@ -6515,8 +6517,10 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
 // it there cannot be seen, since the blank runs no script and its asker
 // cannot reach it. Its sandbox is `word`, its navigation's snapshot; one
 // that refuses it an origin wins over the asker's (frame_commit_facts), so
-// an asker cannot reach a blank it asked a sandboxed frame for.
-static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked, uint32_t word)
+// an asker cannot reach a blank it asked a sandboxed frame for. Its
+// policies are `policies`, a loan: the asking document's at the ask.
+static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked, way_csp_list_t *policies,
+                        uint32_t word)
 {
     static const way_origin_t fresh = {.opaque = true};
     timing_blank(&c->frame_next, yonder_now_us(), false);
@@ -6524,7 +6528,7 @@ static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *aske
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
     if (asked != NULL)
         origin = asked->origin->opaque && asked->origin->file ? &fresh : asked->origin;
-    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL, asked, word)) {
+    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL, asked, policies, word)) {
         os64_page_state_free(state);
         os64_html_document_free(doc);
         return false;
@@ -6543,12 +6547,14 @@ static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *aske
 // refused (`heard`), whose iframe heard its load at its insertion
 // (frames.h § THE BORN BLANK'S LOAD) and leaves its parent's count here.
 // The empty document is as sandboxed as the one asked for would have
-// been: `word`, the navigation's snapshot.
-static void frame_fails(Page *c, const char *why, bool inherit, uint32_t word, bool heard)
+// been: `word`, the navigation's snapshot. One of the parent's origin has
+// `policies`, the ones its navigation was asked under; an error page's has
+// none.
+static void frame_fails(Page *c, const char *why, bool inherit, way_csp_list_t *policies, uint32_t word, bool heard)
 {
     static const way_origin_t opaque = {.opaque = true};
     yonder_diag_failed(frames_diag(c), "frame", why);
-    (void)frame_blank(c, inherit ? NULL : &opaque, NULL, word);
+    (void)frame_blank(c, inherit ? NULL : &opaque, NULL, inherit ? policies : NULL, word);
     c->frame_failed = true;
     if (heard)
         frame_count_leave(c, FRAME_LEAVES_LOADED);
@@ -7127,9 +7133,9 @@ static void frames_javascript(Page *p)
 // about:blank when it is empty or spaces (frame_src_empty), and a FAILED
 // frame when it is longer than an address may be here. An
 // about:srcdoc address is a srcdoc document of no bytes. Asked as `ask`
-// says (NULL: by its parent's document, its page's own ask, under
-// `policies`, that document's at the ask, borrowed, which is otherwise the
-// asker's own): judged, then
+// says (NULL: by its parent's document, its page's own ask) under
+// `policies`, a loan, which a document made of its asker's has whenever it
+// commits (TRUSTED_TYPES.md § 5.3): judged, then
 // committed now or QUEUED (this section's head), a QUEUED load keeping the
 // asking document's address and origin for its request; a data: or blob:
 // document is made ready from memory before anything is aborted
@@ -7246,7 +7252,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     if (too_long && verdict == WAY_FRAME_ALLOWED) {
         os64_snprintf(line, sizeof(line), "too-long-address: longer than the %lu bytes an address may have here: "
                       "%.64s...", (unsigned long)OS64_URL_REF_MAX - 1, address != NULL ? address : src->value);
-        frame_fails(c, line, false, word, born);
+        frame_fails(c, line, false, NULL, word, born);
         return;
     }
     switch (verdict) {
@@ -7269,7 +7275,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         // for once its parent's policies are not the ones it was born with
         // is a new document too, which has the new ones.
         if (address != NULL && ask != NULL && ask->from != NULL) {
-            frame_owe(c, frame_blank(c, NULL, ask, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
+            frame_owe(c, frame_blank(c, NULL, ask, policies, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
         } else if (!c->frame_navigated &&
                    (policies == c->policies || yonder_scripts_binding(page_realm(c->parent)) == NULL) &&
                    (word == c->sandbox || (resolved && url[before_fragment(url)] == '#'))) {
@@ -7285,7 +7291,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
                 frame_count_leave(c, FRAME_LEAVES_LOADED);
             else
                 frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
-        } else if (frame_blank(c, NULL, NULL, word)) {
+        } else if (frame_blank(c, NULL, NULL, policies, word)) {
             frame_owe(c, FRAME_OWES_LOAD);
         } else {
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
@@ -7294,7 +7300,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     case WAY_FRAME_DATA:
     case WAY_FRAME_BLOB:
         if (memory_answer == MEMORY_FAILS) {
-            frame_fails(c, line, false, word, born);
+            frame_fails(c, line, false, NULL, word, born);
             return;
         }
         break;
@@ -7304,7 +7310,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         break;
     default:
         os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(verdict), asked);
-        frame_fails(c, line, verdict == WAY_FRAME_TOO_DEEP || verdict == WAY_FRAME_TOO_MANY, word, born);
+        frame_fails(c, line, verdict == WAY_FRAME_TOO_DEEP || verdict == WAY_FRAME_TOO_MANY, policies, word, born);
         return;
     }
     // The document shown until the load commits was aborted above
@@ -7325,7 +7331,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
             os64_dom_blob_release(memory.blob);
         }
         os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
-        frame_fails(c, line, false, word, false);
+        frame_fails(c, line, false, NULL, word, false);
         return;
     }
     if (bytes != NULL)
@@ -7357,13 +7363,10 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         page_origin(c->parent, &l->initiator);
     }
     l->asker = ask != NULL && ask->from != NULL;
-    // A document made here takes a list as its response would have brought
-    // one: a data: or blob: one the asking document's at the ask, and a
-    // srcdoc one its parent's, which is that document unless it reloads.
-    if (l->srcdoc && ask != NULL)
-        l->head.csp = page_policies(c->parent);
-    else if (l->srcdoc || l->memory)
-        l->head.csp = way_csp_hold(ask != NULL ? ask->policies : policies);
+    // A document made here, a srcdoc, data: or blob: one, takes the list as
+    // its response would have brought one.
+    if (l->srcdoc || l->memory)
+        l->head.csp = way_csp_hold(policies);
     c->load = l;
     s_frame_loads++;
     s_frame_queued++;
@@ -7387,7 +7390,7 @@ static void frame_load_fails(Page *c, const char *why)
     os64_snprintf(line, sizeof(line), "failed (%s): %s", why, c->load->url);
     uint32_t word = c->load->sandbox;
     frame_load_end(c, true);
-    frame_fails(c, line, false, word, false);
+    frame_fails(c, line, false, NULL, word, false);
 }
 
 // The load in hand stops part way with `why`: once its document is the
@@ -7807,7 +7810,7 @@ static const char *frame_open(Page *c, const void *first, size_t n)
         os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
         os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
         why = state == NULL ? "no memory to read it"
-            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, l->sandbox)
+            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, NULL, l->sandbox)
             ? "the frames in its document could not leave"
             : NULL;
         if (why != NULL) {
@@ -7971,7 +7974,7 @@ static void frame_load_done(Page *c)
             os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(l->verdict.frame), l->verdict.frame_at);
             uint32_t word = l->sandbox;
             frame_load_end(c, true);
-            frame_fails(c, line, false, word, false);
+            frame_fails(c, line, false, NULL, word, false);
         } else {
             frame_load_fails(c, trim(l->verdict.reason));
         }
@@ -8406,7 +8409,7 @@ static void frame_load_step(Page *c)
             way_origin_of(l->head.url, 0, &origin);
             uint32_t word = l->sandbox;
             frame_load_end(c, true);
-            frame_owe(c, frame_blank(c, &origin, NULL, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
+            frame_owe(c, frame_blank(c, &origin, NULL, NULL, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
             return;
         }
         const char *why = l->head.body != WAY_BODY_TEXT ? frame_open(c, NULL, 0) : NULL;
@@ -28931,7 +28934,7 @@ static void page_navigate(Page *p, const char *url, const PageAsk *ask)
         if (url[n] == '#' && n == before_fragment(p->way.url) && os64_memcmp(url, p->way.url, n) == 0)
             frame_fragment_go(p, url);
         else
-            frame_navigate_to(p, url, ask, ask->at_us, NULL);
+            frame_navigate_to(p, url, ask, ask->at_us, ask->policies);
         return;
     }
     root_navigate(p, url, ask);
@@ -29036,12 +29039,12 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
         // address, an empty about:srcdoc), and for a document an
         // about:srcdoc address made (DEBTS.md).
         if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {
-            frame_navigate_to(p, NULL, &ask, ask.at_us, NULL);
+            frame_navigate_to(p, NULL, &ask, ask.at_us, ask.policies);
             return;
         }
         char again[OS64_FETCH_URL_MAX];
         os64_strcopy(again, sizeof(again), p->way.url);
-        frame_navigate_to(p, again, &ask, ask.at_us, NULL);
+        frame_navigate_to(p, again, &ask, ask.at_us, ask.policies);
     } else if (p == &g.page) {
         // The page's reload; a page not yet shown reloads nothing, as when
         // it asks for its own (navigation_perform).

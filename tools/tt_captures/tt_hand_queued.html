@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a queued navigation's policies capture</title></head><body>
+<p>The queued capture (README). Run in mode none: each case is a srcdoc document whose frame has navigated already, is given another address, and meets a policy in the same task.</p>
+<script>
+// Whose policies the document a queued navigation commits has, when the page
+// that asked for it, or the frame's own document, gains one in the task that
+// asked: after the ask ("then the meta") and before it ("the meta, then").
+// A row has what the page finds at the frame's load, then what the document
+// says from inside of each there was, then what the page itself has.
+(function () {
+    var A = "var out=[],inside=[],E='" + location.origin + "/none/tt_hand_empty.html';" +
+        "var P=trustedTypes.createPolicy('page',{createHTML:function(s){return s}});" +
+        "function add(d){d=d||document;var m=d.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"require-trusted-types-for 'script'\";d.head.appendChild(m)}" +
+        "function look(w){try{var d=w.document.createElement('div');d.innerHTML='given';return d.innerHTML}catch(e){return e.name==='SecurityError'?'out of reach':'refused'}}" +
+        "function next(f,then){f.onload=function(){f.onload=null;then(f)}}" +
+        "function seen(f){next(f,function(){out.push(look(f.contentWindow))})}" +
+        "function start(f,then){next(f,then);document.body.appendChild(f)}" +
+        "function frame(src){var f=document.createElement('iframe');f.src=src;return f}" +
+        "function held(html){var f=document.createElement('iframe');f.srcdoc=P.createHTML(html);return f}" +
+        "addEventListener('message',function(e){if(typeof e.data==='string')inside.push(e.data)});" +
+        "setTimeout(function(){parent.postMessage({rows:out.concat(inside,'page '+look(window))},'*')},1500);";
+    var IN = "<script>var r;try{document.createElement('div').innerHTML='q';r='allowed'}catch(e){r='refused'}parent.postMessage('inside '+r,'*')<\\/script>";
+    var OWN = "<script>function go(u){location.href=u}<\\/script>";
+    var DATA = "'data:text/html,'+encodeURIComponent(\"" + IN + "\")";
+    var BLOB = "URL.createObjectURL(new Blob([\"" + IN + "\"],{type:'text/html'}))";
+    var DOC = "\"javascript:'<p>made</p>'\"";
+    function doc(x) { return '<!DOCTYPE html><html><head><script>' + A + '<\/script></head><body><script>' + x + '<\/script></body></html>'; }
+    var cases = [];
+    // `make` a frame, and `ask` what is done with it once it has loaded:
+    // the asker's meta after the ask, and before it.
+    function pair(section, name, make, ask, of) {
+        of = of || '';
+        cases.push([section, name + ', then the meta', doc("start(" + make + ",function(f){seen(f);" + ask + ";add(" + of + ")})")]);
+        cases.push([section, 'the meta, then ' + name, doc("start(" + make + ",function(f){seen(f);add(" + of + ");" + ask + "})")]);
+    }
+    pair('src', 'src about:blank', "frame(E)", "f.src='about:blank'");
+    pair('src', 'the src attribute about:blank', "frame(E)", "f.setAttribute('src','about:blank')");
+    pair('src', 'an empty src', "frame(E)", "f.src=''");
+    pair('src', 'a src that does not parse', "frame(E)", "f.src='http://['");
+    pair('src', 'a srcdoc', "frame(E)", "f.srcdoc=P.createHTML(\"" + IN + "\")");
+    pair('src', 'the srcdoc removed', "held('x')", "f.removeAttribute('srcdoc')");
+    pair('src', 'a data: src', "frame(E)", "f.src=" + DATA);
+    pair('src', 'a blob: src', "frame(E)", "f.src=" + BLOB);
+    pair('src', 'a page\'s src', "frame(E)", "f.src=E+'?2'");
+    pair('location', 'its location about:blank', "frame(E)", "f.contentWindow.location.href='about:blank'");
+    pair('location', 'its location replaced by about:blank', "frame(E)", "f.contentWindow.location.replace('about:blank')");
+    pair('location', 'its location a data: address', "frame(E)", "f.contentWindow.location.href=" + DATA);
+    pair('location', 'its location a blob: address', "frame(E)", "f.contentWindow.location.href=" + BLOB);
+    pair('own', 'its own location about:blank', "held(\"" + OWN + "\")", "f.contentWindow.go('about:blank')", "f.contentDocument");
+    pair('own', 'its own location a data: address', "held(\"" + OWN + "\")", "f.contentWindow.go(" + DATA + ")", "f.contentDocument");
+    pair('own', 'its own location about:blank, the page', "held(\"" + OWN + "\")", "f.contentWindow.go('about:blank')");
+    pair('own', 'src about:blank, the frame', "frame(E)", "f.src='about:blank'", "f.contentDocument");
+    pair('string', 'src a string\'s address, the page', "frame(E)", "f.src=" + DOC);
+    pair('string', 'its location a string\'s address, the page', "frame(E)", "f.contentWindow.location.href=" + DOC);
+    pair('string', 'src a string\'s address, the frame', "frame(E)", "f.contentWindow.trustedTypes.createPolicy('default',{createScript:function(s){return s}});f.src=" + DOC, "f.contentDocument");
+    pair('string', 'its location a string\'s address, the frame', "frame(E)", "f.contentWindow.trustedTypes.createPolicy('default',{createScript:function(s){return s}});f.contentWindow.location.href=" + DOC, "f.contentDocument");
+    pair('reload', 'a srcdoc document reloaded', "held(\"" + IN + "\")", "f.contentWindow.location.reload()");
+    pair('reload', 'a blob: document reloaded', "frame(" + BLOB + ")", "f.contentWindow.location.reload()");
+    pair('reload', 'a srcdoc document reloaded, the frame', "held(\"" + IN + "\")", "f.contentWindow.location.reload()", "f.contentDocument");
+    pair('reload', 'a blob: document reloaded, the frame', "frame(" + BLOB + ")", "f.contentWindow.location.reload()", "f.contentDocument");
+    pair('reload', 'an about:blank its src gave, reloaded', "frame('about:blank')", "f.contentWindow.location.reload()");
+    pair('reload', 'an about:blank its src gave, reloaded, the frame', "frame('about:blank')", "f.contentWindow.location.reload()", "f.contentDocument");
+    var which = new URLSearchParams(location.search).get('which');
+    if (which) cases = cases.filter(function (c) { return c[0] === which; });
+    var rows = [], i = 0;
+    function next() {
+        if (i >= cases.length) {
+            fetch('/report?c=none', {method: 'POST', body: rows.join('\n') + '\nDONE\n'});
+            return;
+        }
+        var c = cases[i++], f = document.createElement('iframe'), over = false;
+        function finish(list) {
+            if (over) return;
+            over = true;
+            removeEventListener('message', got);
+            clearTimeout(late);
+            rows.push(['none', 'hand', c[0], c[1], '', list.join('; ')].join('|'));
+            f.remove();
+            next();
+        }
+        function got(e) { if (e.source === f.contentWindow && e.data && e.data.rows) finish(e.data.rows); }
+        addEventListener('message', got);
+        var late = setTimeout(function () { finish(['no answer']); }, 6000);
+        f.srcdoc = c[2];
+        document.body.appendChild(f);
+    }
+    next();
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

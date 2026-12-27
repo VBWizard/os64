@@ -562,7 +562,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
     /* A script's src is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
      * 17). */
     bool converted = magic == R_URL && is_html(self, OS64_HTML_TAG_SCRIPT)
-        ? d_trusted_string(dom, d_owner(dom, self), ctx, value, D_TRUSTED_SCRIPT_URL,
+        ? d_trusted_string(dom, self, ctx, value, D_TRUSTED_SCRIPT_URL,
                            D_SINK_OF("HTMLScriptElement", "src", D_SINK_SET, D_EMPTY_NONE), &text)
         : d_string(dom, ctx, value, &text);
     if (!converted) return JS_EXCEPTION;

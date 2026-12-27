@@ -193,22 +193,35 @@ static d_owner_t timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCon
         }
     }
     // The old web's setTimeout("tick()", 1000): a string is a script, and
-    // a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 24).
-    if (!function &&
-        !d_trusted_string(dom, dom, ctx, handler, D_TRUSTED_SCRIPT,
-                          d_is_worker(dom)
-                              ? (magic == T_INTERVAL
-                                 ? D_SINK_OF("WorkerGlobalScope", "setInterval", D_SINK_CALL, D_EMPTY_NONE)
-                                 : D_SINK_OF("WorkerGlobalScope", "setTimeout", D_SINK_CALL, D_EMPTY_NONE))
-                              : (magic == T_INTERVAL
-                                 ? D_SINK_OF("Window", "setInterval", D_SINK_CALL, D_EMPTY_NONE)
-                                 : D_SINK_OF("Window", "setTimeout", D_SINK_CALL, D_EMPTY_NONE)),
-                          &source))
-        return owner;
+    // a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 24), judged once the
+    // delay has converted too.
+    JSValue code = JS_UNDEFINED;
+    bool trusted = true;
+    if (!function) {
+        code = d_trusted_input(ctx, handler, D_TRUSTED_SCRIPT, NULL, &trusted);
+        if (JS_IsException(code)) return owner;
+    }
     /* WebIDL's long wraps as a 32-bit integer; negative delays become zero. */
     int32_t delay = 0;
-    if (argc > 1 && JS_ToInt32(ctx, &delay, argv[1]) < 0) goto fail;
+    if (argc > 1 && JS_ToInt32(ctx, &delay, argv[1]) < 0) {
+        JS_FreeValue(ctx, code);
+        goto fail;
+    }
     if (delay < 0) delay = 0;
+    if (!trusted)
+        code = d_trusted_check(dom, ctx, code, D_TRUSTED_SCRIPT,
+                               d_is_worker(dom)
+                                   ? (magic == T_INTERVAL
+                                      ? D_SINK_OF("WorkerGlobalScope", "setInterval", D_SINK_CALL, D_EMPTY_NONE)
+                                      : D_SINK_OF("WorkerGlobalScope", "setTimeout", D_SINK_CALL, D_EMPTY_NONE))
+                                   : (magic == T_INTERVAL
+                                      ? D_SINK_OF("Window", "setInterval", D_SINK_CALL, D_EMPTY_NONE)
+                                      : D_SINK_OF("Window", "setTimeout", D_SINK_CALL, D_EMPTY_NONE)));
+    if (!function) {
+        bool converted = !JS_IsException(code) && d_string(dom, ctx, code, &source);
+        JS_FreeValue(ctx, code);
+        if (!converted) return owner;
+    }
     d_owner_t door = d_owner_live(dom, ctx);
     if (door.is != D_OWNER_LIVE) {
         owner = door;

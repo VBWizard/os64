@@ -3939,26 +3939,33 @@ static inline void d_policies_take(os64_dom_t *dom, way_csp_list_t *list)
 }
 /* A sink's value (TRUSTED_TYPES.md §§ 3.1, 5.5), a new reference. A trusted
  * value of `kind` gives its kept text, never through its toString. Anything
- * else is answered as it is, for the sink's own conversion, while `judge`,
- * the binding of the document that decides (§ 5.6), asks nothing; where it
- * asks, the value is converted here and judged, and what is answered is the
- * string to use, or JS_EXCEPTION. `sink` NULL is a member whose type takes a
- * trusted value and which is no sink: nothing is asked. */
-JSValue d_trusted_text(os64_dom_t *judge, JSContext *ctx, JSValueConst value, DTrustedKind kind,
-                       const DTrustedSink *sink);
+ * else is converted here, null and undefined by the sink's own words, and
+ * then judged: what is answered is the string to use, or JS_EXCEPTION. The
+ * document that decides (§ 5.6) is `node`'s, or `dom`'s window's with no
+ * node, read after the conversion, which runs the page's code. `sink` NULL
+ * is a member whose type takes a trusted value and which is no sink: nothing
+ * is converted or asked, and `node` is not read. */
+JSValue d_trusted_text(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, JSValueConst value,
+                       DTrustedKind kind, const DTrustedSink *sink);
 /* The same, then converted by d_string, the string `dom`'s: false with an
  * exception pending. */
-bool d_trusted_string(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, JSValueConst value, DTrustedKind kind,
-                      const DTrustedSink *sink, DString *out);
+bool d_trusted_string(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, JSValueConst value,
+                      DTrustedKind kind, const DTrustedSink *sink, DString *out);
+/* The conversion alone, for a member that converts another argument before
+ * the check (d_trusted_check): the string, a new reference, or JS_EXCEPTION,
+ * and whether it was a trusted value of `kind`, which is not judged. `sink`
+ * NULL has no word for null or undefined. */
+JSValue d_trusted_input(JSContext *ctx, JSValueConst value, DTrustedKind kind, const DTrustedSink *sink, bool *trusted);
 /* The check alone (trusted_check.c), for a string already converted, which
  * it takes: the string to use, or JS_EXCEPTION. JS_EXCEPTION passes. */
 JSValue d_trusted_check(os64_dom_t *judge, JSContext *ctx, JSValue text, DTrustedKind kind, const DTrustedSink *sink);
 /* The markup of an HTML fragment sink, argv[0], and its parser options
  * (TRUSTED_TYPES.md § 5.7): converted in WebIDL's order, the options judged,
- * then the markup. `*options` goes in as the member has them and comes out
- * as the parse is to have them. False with an exception pending. */
-bool d_trusted_markup(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, const DTrustedSink *sink, int argc,
-                      JSValueConst *argv, DHtmlOptions *options, DString *out);
+ * then the markup, by the document d_trusted_text says. `*options` goes in
+ * as the member has them and comes out as the parse is to have them. False
+ * with an exception pending. */
+bool d_trusted_markup(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, const DTrustedSink *sink,
+                      int argc, JSValueConst *argv, DHtmlOptions *options, DString *out);
 /* The same for `value`, given to a member that parses it as `node`'s
  * markup and reads no options: in a document that is no HTML document the
  * default policy is asked about the markup and never for options, as in
@@ -4040,11 +4047,11 @@ bool d_trusted_parser_options(JSValueConst value, bool *run);
 JSValue d_failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason);
 /* An attribute's value from setAttribute or setAttributeNS (or an Attr's
  * string, for the verbs that set one): a trusted value of any kind gives
- * its kept text, anything else a new reference to itself, until `judge`'s
- * document asks: then the type table says whether the attribute is a sink
+ * its kept text, anything else is converted. Where the element's document,
+ * read after that, asks, the type table says whether the attribute is a sink
  * and of what, and the answer is d_trusted_text's. `by` names the member;
  * its own `name` is not read, since the attribute says the sink's. */
-JSValue d_trusted_attribute_text(os64_dom_t *judge, JSContext *ctx, const os64_html_node_t *element,
+JSValue d_trusted_attribute_text(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
                                  const char *attr_ns, const char *name, JSValueConst value, const DTrustedSink *by);
 uint32_t d_data_transfer_file_count(JSValueConst owner);
 JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index);

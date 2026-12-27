@@ -55,6 +55,8 @@ SLOTS = (REPLAY, 'slots/req')
 SEVERAL = (REPLAY, 'several')
 MOVES = (REPLAY, 'moves')
 WHERE = (REPLAY, 'where')
+QUEUED = (REPLAY, 'queued')
+CONVERTED = (REPLAY, 'converted')
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 
 CHECK_C = 'userland/libdom/trusted_check.c'
@@ -65,6 +67,10 @@ ATTR_C = 'userland/libdom/attr.c'
 CORE_C = 'userland/libdom/core.c'
 CONTENT_C = 'userland/libdom/content.c'
 ELEMENTS_C = 'userland/libdom/elements.c'
+RANGE_C = 'userland/libdom/range.c'
+TIMER_C = 'userland/libdom/timer.c'
+WORKER_C = 'userland/libdom/worker.c'
+NAVIGATION_INC = 'userland/libdom/navigation_authority.inc'
 HTML_DOM_C = 'userland/libhtml/dom.c'
 CONTEXT_INC = 'userland/libdom/browsing_context.inc'
 YONDER_C = 'userland/apps/yonder/yonder.c'
@@ -109,16 +115,16 @@ mutants = [
      'if (JS_IsNull(given)) return D_DEFAULT_NULL;', (SINKS,)),
     ('sink-names-swapped', TYPES_C, 'JS_NewString(ctx, kKindNames[kind]), JS_NewString(ctx, sink)};',
      'JS_NewString(ctx, sink), JS_NewString(ctx, kKindNames[kind])};', (SINKS,)),
-    ('null-is-its-name', TYPES_C, '(sink->empty != D_EMPTY_NONE && JS_IsNull(value))',
-     '(sink->empty == D_EMPTY_NULLISH && JS_IsNull(value))', (SINKS,)),
+    ('null-is-its-name', TYPES_C, '(word != D_EMPTY_NONE && JS_IsNull(value))',
+     '(word == D_EMPTY_NULLISH && JS_IsNull(value))', (SINKS,)),
     ('attribute-any-kind-passes', TYPES_C, 'trusted != NULL && (int)trusted->kind == kind)', 'trusted != NULL)', (SINKS,)),
     ('attribute-says-its-member', TYPES_C, '    sink.name = name_of;\n', '', (SINKS,)),
     ('attr-node-not-judged', ATTR_C, '    bool asked = d_trusted_asks(d_owner(dom, element));', '    bool asked = false;',
      (SINKS, DOCUMENTS)),
     ('attr-value-not-judged', ATTR_C, '    if (!d_trusted_asks(judge)) return true;', '    if (judge != NULL) return true;',
      (SINKS,)),
-    ('write-each-on-its-own', TYPES_C, '    if (all || !d_trusted_asks(judge)) return JS_UNDEFINED;',
-     '    if (all || argc > 1 || !d_trusted_asks(judge)) return JS_UNDEFINED;', (SINKS,)),
+    ('write-each-on-its-own', TYPES_C, '    if (all || (!objects && !d_trusted_asks(judge))) return JS_UNDEFINED;',
+     '    if (all || argc > 1 || (!objects && !d_trusted_asks(judge))) return JS_UNDEFINED;', (SINKS,)),
     # Parser options.
     ('trusted-options-asked', CHECK_C, '    if (options->from == D_OPTIONS_TRUSTED) return 1;\n', '', (OPTIONS,)),
     ('trusted-options-judge-markup', CHECK_C, 'if (options->from == D_OPTIONS_TRUSTED) return 1;',
@@ -128,8 +134,8 @@ mutants = [
      'if (how != D_DEFAULT_NULL) return 0;', (OPTIONS,)),
     ('options-answer-unread', CHECK_C, 'read = d_html_options_value(ctx, answer, &options->run);', 'read = 0;', (OPTIONS,)),
     ('xml-document-asks-for-options', TYPES_C,
-     'if (!node->xml_document && d_document_type(judge, d_node_document(judge, node)) == D_DOCUMENT_HTML)',
-     'if (judge != NULL)', (DOCUMENTS,)),
+     'bool html = !node->xml_document && d_document_type(judge, d_node_document(judge, node)) == D_DOCUMENT_HTML;',
+     'bool html = true;', (DOCUMENTS,)),
     # eval and Function.
     ('eval-changed-source-runs', CHECK_C, 'verdict == D_TRUSTED_TAKEN && JS_StrictEq(ctx, answer, source)',
      'verdict == D_TRUSTED_TAKEN', (SINKS,)),
@@ -239,11 +245,73 @@ mutants = [
     ('row-outlives-its-iframe', CONTEXT_INC, '        else frame_policies_drop_at(dom, i);', '        else i++;', (DOOR,)),
     ('row-born-twice', CONTEXT_INC, '        if (row->born_taken) return false;\n', '', (DOOR,)),
     ('javascript-document-has-none', YONDER_C, '    l->head.csp = page_policies(c);\n', '', (JSSTRING,)),
-    ('memory-document-has-none', YONDER_C, '    else if (l->srcdoc || l->memory)\n', '    else if (l->srcdoc)\n', (INHERIT,)),
-    ('srcdoc-has-none', YONDER_C, '    else if (l->srcdoc || l->memory)\n', '    else if (l->memory && !l->srcdoc)\n', (INHERIT,)),
+    ('memory-document-has-none', YONDER_C, '    if (l->srcdoc || l->memory)\n        l->head.csp', '    if (l->srcdoc)\n        l->head.csp', (INHERIT,)),
+    ('srcdoc-has-none', YONDER_C, '    if (l->srcdoc || l->memory)\n        l->head.csp',
+     '    if (l->memory && !l->srcdoc)\n        l->head.csp', (INHERIT,)),
     ('head-policies-unheard', LOAD_C, '    s->csp = way_csp_hear(s->csp, name, name_len, value, value_len);\n', '', (POLICIES,)),
     ('page-status-unsaid', CORE_C, '    dom->options.policies = NULL;\n',
      '    dom->options.policies = NULL;\n    dom->options.response_status = 0;\n', (SINKS,)),
+    # A queued navigation keeps the policies it was asked under.
+    ('blank-policies-of-now', YONDER_C, '    policies = way_csp_hold(head != NULL ? head->csp : policies);',
+     '    policies = head == NULL && origin == NULL ? page_policies(c->parent)\n'
+     '                                              : way_csp_hold(head != NULL ? head->csp : policies);', (QUEUED,)),
+    ('blank-of-the-attributes-has-none', YONDER_C, '} else if (frame_blank(c, NULL, NULL, policies, word)) {',
+     '} else if (frame_blank(c, NULL, NULL, NULL, word)) {', (QUEUED,)),
+    ('asked-blank-has-none', YONDER_C, 'frame_owe(c, frame_blank(c, NULL, ask, policies, word)',
+     'frame_owe(c, frame_blank(c, NULL, ask, NULL, word)', (QUEUED,)),
+    ('refused-frame-has-none', YONDER_C, 'NULL, inherit ? policies : NULL, word);', 'NULL, NULL, word);\n    (void)policies;',
+     (SCRIPTS,)),
+    ('reload-of-an-address-has-none', YONDER_C, 'frame_navigate_to(p, again, &ask, ask.at_us, ask.policies);',
+     'frame_navigate_to(p, again, &ask, ask.at_us, NULL);', (QUEUED,)),
+    ('reload-of-a-srcdoc-has-none', YONDER_C, 'frame_navigate_to(p, NULL, &ask, ask.at_us, ask.policies);',
+     'frame_navigate_to(p, NULL, &ask, ask.at_us, NULL);', (QUEUED,)),
+    ('reload-of-a-srcdoc-by-itself', NAVIGATION_INC, '    return srcdoc && parent != NULL', '    return false && srcdoc && parent != NULL',
+     (QUEUED,)),
+    # Every argument converts, then the document is read and asked.
+    ('text-asked-before-it-converts', TYPES_C, '    if (sink == NULL) return JS_DupValue(ctx, value);\n',
+     '    if (sink == NULL || !d_trusted_asks(judge_of(dom, node))) return JS_DupValue(ctx, value);\n', (CONVERTED,)),
+    ('text-judged-where-it-was', TYPES_C,
+     '    bool trusted;\n    JSValue text = JS_IsString(value) ? JS_DupValue(ctx, value) : d_trusted_input(ctx, value, kind, sink, &trusted);\n'
+     '    return d_trusted_check(judge_of(dom, node), ctx',
+     '    bool trusted;\n    os64_dom_t *before = judge_of(dom, node);\n'
+     '    JSValue text = JS_IsString(value) ? JS_DupValue(ctx, value) : d_trusted_input(ctx, value, kind, sink, &trusted);\n'
+     '    return d_trusted_check(before, ctx', (CONVERTED,)),
+    ('markup-judged-where-it-was', TYPES_C,
+     '    bool trusted;\n    JSValue text = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, sink, &trusted);\n',
+     '    bool trusted;\n    if (node != NULL) dom = d_owner(dom, node);\n    node = NULL;\n'
+     '    JSValue text = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, sink, &trusted);\n', (CONVERTED,)),
+    ('fragment-judged-where-it-was', TYPES_C,
+     '    bool trusted;\n    JSValue text = d_trusted_input(ctx, value, D_TRUSTED_HTML, sink, &trusted);\n'
+     '    if (JS_IsException(text)) return false;\n    os64_dom_t *judge = d_owner(dom, node);\n',
+     '    bool trusted;\n    os64_dom_t *judge = d_owner(dom, node);\n'
+     '    JSValue text = d_trusted_input(ctx, value, D_TRUSTED_HTML, sink, &trusted);\n'
+     '    if (JS_IsException(text)) return false;\n', (CONVERTED,)),
+    ('attribute-judged-where-it-was', TYPES_C,
+     '    JSValue text = trusted != NULL ? JS_DupValue(ctx, trusted->text) : JS_ToString(ctx, value);\n'
+     '    os64_dom_t *judge = judge_of(dom, element);\n',
+     '    os64_dom_t *judge = judge_of(dom, element);\n'
+     '    JSValue text = trusted != NULL ? JS_DupValue(ctx, trusted->text) : JS_ToString(ctx, value);\n', (CONVERTED,)),
+    ('attribute-asked-before-it-converts', TYPES_C, '    DTrustedValue *trusted = value_of(value);\n    JSValue text = trusted != NULL ?',
+     '    DTrustedValue *trusted = value_of(value);\n'
+     '    if (trusted == NULL && !d_trusted_asks(judge_of(dom, element))) return JS_DupValue(ctx, value);\n'
+     '    JSValue text = trusted != NULL ?', (CONVERTED,)),
+    ('write-asked-before-it-converts', TYPES_C, 'if (all || (!objects && !d_trusted_asks(judge)))',
+     '(void)objects;\n    if (all || !d_trusted_asks(judge))', (CONVERTED,)),
+    ('timer-asked-before-its-delay', TIMER_C, '    int32_t delay = 0;\n    if (argc > 1',
+     '    int32_t delay = 0;\n    if (!trusted && !d_trusted_asks(dom)) trusted = true;\n    if (argc > 1', (CONVERTED,)),
+    ('worker-asked-before-its-options', WORKER_C, '    int dictionary = JS_IsException(given) ? -1',
+     '    if (!trusted && !d_trusted_asks(dom)) trusted = true;\n    int dictionary = JS_IsException(given) ? -1', (CONVERTED,)),
+    ('import-asked-one-at-a-time', WORKER_C,
+     '        if (JS_IsException(each[i].given)) result = JS_EXCEPTION;\n    }\n'
+     '    for (int i = 0; i < argc && !JS_IsException(result); i++) {\n        if (each[i].trusted) continue;\n',
+     '        if (JS_IsException(each[i].given)) { result = JS_EXCEPTION; continue; }\n        if (each[i].trusted) continue;\n',
+     (CONVERTED,)),
+    ('range-start-read-before', RANGE_C,
+     '        JSValue given = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);\n'
+     '        bool judged = !JS_IsException(given) &&\n            d_trusted_fragment(dom, bounds_of(r).start, ctx,\n',
+     '        const os64_html_node_t *start = bounds_of(r).start;\n'
+     '        JSValue given = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);\n'
+     '        bool judged = !JS_IsException(given) &&\n            d_trusted_fragment(dom, start, ctx,\n', (CONVERTED,)),
     # The scope a callback runs in.
     ('settings-scopes-still-counted', SCOPE_PATCH,
      '@@ -3823,8 +3821,6 @@\n     rt = entry->rt;\n     if (rt->recovery_barrier)\n         return FALSE;\n'
