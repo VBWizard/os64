@@ -204,8 +204,8 @@ mutants = [
      '        return JS_NULL;', (DOM,)),
     ('parser-takes-xml', IMPLEMENTATION_C, '    else if (kind > 0) result = d_error(ctx, "NotSupportedError"',
      '    else if (kind > 9) result = d_error(ctx, "NotSupportedError"', (DOM,)),
-    ('parser-scripts-unmarked', IMPLEMENTATION_C, '        if (built && d_script_mark_tree(dom, html) < 0)',
-     '        if (built && false && d_script_mark_tree(dom, html) < 0)', (DOM,)),
+    ('parser-scripts-unmarked', IMPLEMENTATION_C, '        if (built && d_script_mark_tree(dom, html, false) < 0)',
+     '        if (built && false && d_script_mark_tree(dom, html, false) < 0)', (DOM,)),
     ('parser-root-a-fragment', FRAGMENT_C,
      '    return h_parse_fragment(doc, context, utf8, len, scripting, true, budget, NULL, status);',
      '    return h_parse_fragment(doc, context, utf8, len, scripting, false, budget, NULL, status);', (DOM, HTML)),
@@ -701,8 +701,8 @@ mutants = [
      '            !input_holds(hold))',
      '        if (form_sandbox_refuses(p, false) || !(validated = true) ||\n            !input_holds(hold))', (SCRIPTS,)),
     ('enter-unvalidated', YONDER_C,
-     '        if (control < 0 || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '        if (control < 0 || (false && !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)) ||',
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (form_sandbox_refuses(p, false) || (false && !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated)) ||',
      (SCRIPTS,)),
     ('report-unfocused', YONDER_C,
      '                if (fw != NULL && !fw->w->hidden)\n                    os64_ui_set_focus(&g.ui, fw->w);\n'
@@ -1144,8 +1144,9 @@ mutants = [
     # it submits (insert at click, rmbutton at click).
     ('implicit-default-found-again', YONDER_C,
      '                button_activate(p, node, &hold);\n            activating_let_go(NULL);\n            return;\n        }',
-     '                control = os64_page_control_for(page_model(p), in->node);\n            else\n'
-     '                control = -1;\n            activating_let_go(NULL);\n        }', (SCRIPTS,)),
+     '                control = os64_page_control_for(page_model(p), in->node);\n            else {\n'
+     '                activating_let_go(NULL);\n                return;\n            }\n'
+     '            activating_let_go(NULL);\n        }', (SCRIPTS,)),
     # The clicked node held from the click to the end of its activation:
     # never taken, the let-go releases a node not held; never let go, the
     # page is freed with it held. libhtml's own guard ends the run at the

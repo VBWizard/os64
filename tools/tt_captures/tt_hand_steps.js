@@ -68,7 +68,7 @@ var TTS = (function () {
                     if (heard.length) row(s[0], s[1], 'events', heard.join(' ; '));
                     if (G.__ran) row(s[0], s[1], 'ran', G.__ran);
                     next();
-                }, s[0] === 'load' || s[0] === 'jsurl' || s[0] === 'inherit' || s[0] === 'meta' || s[0] === 'during' || s[0] === 'kept' ? 400 : 15); }, 0);
+                }, s[0] === 'load' || s[0] === 'jsurl' || s[0] === 'inherit' || s[0] === 'meta' || s[0] === 'during' || s[0] === 'kept' ? 400 : s[0] === 'what' || s[0] === 'compare' || s[0] === 'door' ? 120 : 15); }, 0);
             });
         }
         next();

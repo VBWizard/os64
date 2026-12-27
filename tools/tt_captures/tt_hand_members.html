@@ -1,0 +1,69 @@
+<!DOCTYPE html><body><script>
+// Every member that sets text on a node, on every kind of node that has it,
+// given a TrustedScript whose toString is replaced, a plain string and, on
+// four of the kinds, a TrustedHTML whose toString is replaced: what the
+// node (or, for a member that works beside it, its parent) then holds;
+// `value` is read back by itself.
+var out = [];
+var policy = trustedTypes.createPolicy('mp', {createHTML: function (s) { return s; }, createScript: function (s) { return s; }});
+var script = policy.createScript('kept'), html = policy.createHTML('kept');
+TrustedScript.prototype.toString = TrustedHTML.prototype.toString = function () { return 'replaced'; };
+var svg = 'http://www.w3.org/2000/svg', math = 'http://www.w3.org/1998/Math/MathML';
+var kinds = [
+    ['script', function () { return document.createElement('script'); }],
+    ['div', function () { return document.createElement('div'); }],
+    ['style', function () { return document.createElement('style'); }],
+    ['title', function () { return document.createElement('title'); }],
+    ['a', function () { return document.createElement('a'); }],
+    ['option', function () { return document.createElement('option'); }],
+    ['textarea', function () { return document.createElement('textarea'); }],
+    ['output', function () { return document.createElement('output'); }],
+    ['svg script', function () { return document.createElementNS(svg, 'script'); }],
+    ['svg g', function () { return document.createElementNS(svg, 'g'); }],
+    ['math mi', function () { return document.createElementNS(math, 'mi'); }],
+    ['fragment', function () { return document.createDocumentFragment(); }],
+    ['shadow root', function () { return document.createElement('div').attachShadow({mode: 'open'}); }],
+    ['text', function () { return document.createTextNode('old'); }],
+    ['comment', function () { return document.createComment('old'); }],
+    ['instruction', function () { return document.createProcessingInstruction('x', 'old'); }],
+    ['doctype', function () { return document.implementation.createDocumentType('html', '', ''); }],
+    ['document', function () { return document.implementation.createHTMLDocument('t'); }],
+    ['attribute', function () { return document.createAttribute('title'); }],
+    ['onclick attribute', function () { var d = document.createElement('div'); d.setAttribute('onclick', ''); return d.getAttributeNode('onclick'); }]
+];
+function holds(n) { return n.nodeType === 2 ? n.value : n.nodeType === 9 ? n.documentElement.textContent : n.textContent; }
+function set(name) { return function (n, v) { n[name] = v; return holds(n); }; }
+function call(name) { return function (n, v) { n[name](v); return holds(n); }; }
+function beside(name) { return function (n, v) { var p = document.createElement('div'); p.appendChild(n); n[name](v); return holds(p); }; }
+var members = [
+    ['textContent', set('textContent')], ['innerText', set('innerText')],
+    ['outerText', function (n, v) { var p = document.createElement('div'); p.appendChild(n); n.outerText = v; return holds(p); }],
+    ['text', set('text')], ['nodeValue', set('nodeValue')], ['data', set('data')], ['value', function (n, v) { n.value = v; return n.value; }],
+    ['defaultValue', set('defaultValue')],
+    ['append', call('append')], ['prepend', call('prepend')], ['replaceChildren', call('replaceChildren')],
+    ['before', beside('before')], ['after', beside('after')], ['replaceWith', beside('replaceWith')],
+    ['insertAdjacentText', function (n, v) { n.insertAdjacentText('beforeend', v); return holds(n); }],
+    ['appendData', call('appendData')],
+    ['insertData', function (n, v) { n.insertData(0, v); return holds(n); }],
+    ['replaceData', function (n, v) { n.replaceData(0, 3, v); return holds(n); }]
+];
+function row(name, f) { var line; try { line = name + ' = ' + JSON.stringify(String(f())); } catch (e) { line = name + ' throws ' + e.name; } out.push(line); }
+members.forEach(function (m) {
+    kinds.forEach(function (k) {
+        if (!(m[0] in k[1]())) return;
+        row(m[0] + '|' + k[0] + '|TrustedScript', function () { return m[1](k[1](), script); });
+        row(m[0] + '|' + k[0] + '|string', function () { return m[1](k[1](), 'plain'); });
+        if (/^(script|div|text|attribute)$/.test(k[0]))
+            row(m[0] + '|' + k[0] + '|TrustedHTML', function () { return m[1](k[1](), html); });
+    });
+});
+[['TrustedScript', script], ['string', 'plain']].forEach(function (v) {
+    row('createTextNode|document|' + v[0], function () { return document.createTextNode(v[1]).data; });
+    row('createComment|document|' + v[0], function () { return document.createComment(v[1]).data; });
+    row('new Text||' + v[0], function () { return new Text(v[1]).data; });
+    row('new Comment||' + v[0], function () { return new Comment(v[1]).data; });
+    row('document.title||' + v[0], function () { var d = document.implementation.createHTMLDocument(''); d.title = v[1]; return d.title; });
+    row('append, two of them|script|' + v[0], function () { var s = document.createElement('script'); s.append(v[1], v[1]); return s.childNodes.length + s.textContent; });
+});
+document.body.textContent = out.join('\n');
+</script></body>

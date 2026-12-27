@@ -177,7 +177,9 @@ make it current, and the rebuild after a script's changes on a window that
 is seen), asks `flow_pending_advance` before it stages a layout. Offset and
 client reads answer from the tree with nothing made current, as before, and
 a covered window owes its step. NONE there (inline
-styles written back to what the cascade parsed, and nothing else since the
+styles written back to what the cascade parsed, or an element's `:hover`,
+`:active` or focus bits moved with no rule reading one that moved, and
+nothing else since the
 tree; the same text is no change at all, libhtml keeps the version) brings
 the cascade to the document's version with nothing restyled
 (`garb_cascade_advance`) and the tree with it, and lays out nothing. The

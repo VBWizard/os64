@@ -20,6 +20,8 @@ strings|div innerHTML TrustedHTML = kept-html
 strings|createPolicy default NUL x = "default\u0000x" defaultPolicy null
 strings|createPolicy default after it = default default
 strings|SecurityPolicyViolationEvent disposition enforce NUL x throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': Failed to read the 'disposition' property from 'SecurityPolicyViolationEventInit': The provided value 'enforce\0x' is not a valid enum value of type SecurityPolicyViolationEventDisposition.
+strings|a script URL of a lone surrogate = fffd
+strings|a script of a lone surrogate = TrustedScript
 lookups|property x-45 innerHTML = TrustedHTML
 lookups|property x-45 outerHTML = TrustedHTML
 lookups|property X-45 upper case innerHTML = TrustedHTML
@@ -91,6 +93,10 @@ lookups|attribute script href, svg, xlink then 5000 = null
 lookups|attribute script href, svg, xlink upper case = null
 lookups|attribute div onclick, html, 5000 letters = null
 lookups|attribute div onclick, html, NUL = null
+lookups|attribute script src, namespaces "" = TrustedScriptURL
+lookups|attribute script src, attribute namespace "" = TrustedScriptURL
+lookups|attribute div onclick, namespaces "" = TrustedScript
+lookups|property script src, namespace "" = TrustedScriptURL
 lookups|property script src, html namespace NUL = null
 lookups|property div innerHTML, html namespace NUL = TrustedHTML
 lookups|property script src, namespace of NUL = null
@@ -357,3 +363,1170 @@ options|ShadowRoot.prependHTMLUnsafe of a TrustedHTML, toString replaced = <b>ke
 options|Text.beforeHTMLUnsafe of a TrustedHTML, toString replaced = <i></i><b>kept</b>t
 options|Text.afterHTMLUnsafe of a TrustedHTML, toString replaced = <i></i>t<b>kept</b>
 options|Text.replaceWithHTMLUnsafe of a TrustedHTML, toString replaced = <i></i><b>kept</b>
+members|textContent|script|TrustedScript = "kept"
+members|textContent|script|string = "plain"
+members|textContent|script|TrustedHTML = "replaced"
+members|textContent|div|TrustedScript = "kept"
+members|textContent|div|string = "plain"
+members|textContent|div|TrustedHTML = "replaced"
+members|textContent|style|TrustedScript = "kept"
+members|textContent|style|string = "plain"
+members|textContent|title|TrustedScript = "kept"
+members|textContent|title|string = "plain"
+members|textContent|a|TrustedScript = "kept"
+members|textContent|a|string = "plain"
+members|textContent|option|TrustedScript = "kept"
+members|textContent|option|string = "plain"
+members|textContent|textarea|TrustedScript = "kept"
+members|textContent|textarea|string = "plain"
+members|textContent|output|TrustedScript = "kept"
+members|textContent|output|string = "plain"
+members|textContent|svg script|TrustedScript = "kept"
+members|textContent|svg script|string = "plain"
+members|textContent|svg g|TrustedScript = "kept"
+members|textContent|svg g|string = "plain"
+members|textContent|math mi|TrustedScript = "kept"
+members|textContent|math mi|string = "plain"
+members|textContent|fragment|TrustedScript = "kept"
+members|textContent|fragment|string = "plain"
+members|textContent|shadow root|TrustedScript = "kept"
+members|textContent|shadow root|string = "plain"
+members|textContent|text|TrustedScript = "kept"
+members|textContent|text|string = "plain"
+members|textContent|text|TrustedHTML = "replaced"
+members|textContent|comment|TrustedScript = "kept"
+members|textContent|comment|string = "plain"
+members|textContent|instruction|TrustedScript = "kept"
+members|textContent|instruction|string = "plain"
+members|textContent|doctype|TrustedScript = "null"
+members|textContent|doctype|string = "null"
+members|textContent|document|TrustedScript = "t"
+members|textContent|document|string = "t"
+members|textContent|attribute|TrustedScript = "kept"
+members|textContent|attribute|string = "plain"
+members|textContent|attribute|TrustedHTML = "replaced"
+members|textContent|onclick attribute|TrustedScript = "kept"
+members|textContent|onclick attribute|string = "plain"
+members|innerText|script|TrustedScript = "kept"
+members|innerText|script|string = "plain"
+members|innerText|script|TrustedHTML = "replaced"
+members|innerText|div|TrustedScript = "kept"
+members|innerText|div|string = "plain"
+members|innerText|div|TrustedHTML = "replaced"
+members|innerText|style|TrustedScript = "kept"
+members|innerText|style|string = "plain"
+members|innerText|title|TrustedScript = "kept"
+members|innerText|title|string = "plain"
+members|innerText|a|TrustedScript = "kept"
+members|innerText|a|string = "plain"
+members|innerText|option|TrustedScript = "kept"
+members|innerText|option|string = "plain"
+members|innerText|textarea|TrustedScript = "kept"
+members|innerText|textarea|string = "plain"
+members|innerText|output|TrustedScript = "kept"
+members|innerText|output|string = "plain"
+members|outerText|script|TrustedScript = "replaced"
+members|outerText|script|string = "plain"
+members|outerText|script|TrustedHTML = "replaced"
+members|outerText|div|TrustedScript = "replaced"
+members|outerText|div|string = "plain"
+members|outerText|div|TrustedHTML = "replaced"
+members|outerText|style|TrustedScript = "replaced"
+members|outerText|style|string = "plain"
+members|outerText|title|TrustedScript = "replaced"
+members|outerText|title|string = "plain"
+members|outerText|a|TrustedScript = "replaced"
+members|outerText|a|string = "plain"
+members|outerText|option|TrustedScript = "replaced"
+members|outerText|option|string = "plain"
+members|outerText|textarea|TrustedScript = "replaced"
+members|outerText|textarea|string = "plain"
+members|outerText|output|TrustedScript = "replaced"
+members|outerText|output|string = "plain"
+members|text|script|TrustedScript = "kept"
+members|text|script|string = "plain"
+members|text|script|TrustedHTML = "replaced"
+members|text|title|TrustedScript = "replaced"
+members|text|title|string = "plain"
+members|text|a|TrustedScript = "replaced"
+members|text|a|string = "plain"
+members|text|option|TrustedScript = "replaced"
+members|text|option|string = "plain"
+members|nodeValue|script|TrustedScript = ""
+members|nodeValue|script|string = ""
+members|nodeValue|script|TrustedHTML = ""
+members|nodeValue|div|TrustedScript = ""
+members|nodeValue|div|string = ""
+members|nodeValue|div|TrustedHTML = ""
+members|nodeValue|style|TrustedScript = ""
+members|nodeValue|style|string = ""
+members|nodeValue|title|TrustedScript = ""
+members|nodeValue|title|string = ""
+members|nodeValue|a|TrustedScript = ""
+members|nodeValue|a|string = ""
+members|nodeValue|option|TrustedScript = ""
+members|nodeValue|option|string = ""
+members|nodeValue|textarea|TrustedScript = ""
+members|nodeValue|textarea|string = ""
+members|nodeValue|output|TrustedScript = ""
+members|nodeValue|output|string = ""
+members|nodeValue|svg script|TrustedScript = ""
+members|nodeValue|svg script|string = ""
+members|nodeValue|svg g|TrustedScript = ""
+members|nodeValue|svg g|string = ""
+members|nodeValue|math mi|TrustedScript = ""
+members|nodeValue|math mi|string = ""
+members|nodeValue|fragment|TrustedScript = ""
+members|nodeValue|fragment|string = ""
+members|nodeValue|shadow root|TrustedScript = ""
+members|nodeValue|shadow root|string = ""
+members|nodeValue|text|TrustedScript = "replaced"
+members|nodeValue|text|string = "plain"
+members|nodeValue|text|TrustedHTML = "replaced"
+members|nodeValue|comment|TrustedScript = "replaced"
+members|nodeValue|comment|string = "plain"
+members|nodeValue|instruction|TrustedScript = "replaced"
+members|nodeValue|instruction|string = "plain"
+members|nodeValue|doctype|TrustedScript = "null"
+members|nodeValue|doctype|string = "null"
+members|nodeValue|document|TrustedScript = "t"
+members|nodeValue|document|string = "t"
+members|nodeValue|attribute|TrustedScript = "replaced"
+members|nodeValue|attribute|string = "plain"
+members|nodeValue|attribute|TrustedHTML = "replaced"
+members|nodeValue|onclick attribute|TrustedScript = "replaced"
+members|nodeValue|onclick attribute|string = "plain"
+members|data|text|TrustedScript = "replaced"
+members|data|text|string = "plain"
+members|data|text|TrustedHTML = "replaced"
+members|data|comment|TrustedScript = "replaced"
+members|data|comment|string = "plain"
+members|data|instruction|TrustedScript = "replaced"
+members|data|instruction|string = "plain"
+members|value|option|TrustedScript = "replaced"
+members|value|option|string = "plain"
+members|value|textarea|TrustedScript = "replaced"
+members|value|textarea|string = "plain"
+members|value|output|TrustedScript = "replaced"
+members|value|output|string = "plain"
+members|value|attribute|TrustedScript = "replaced"
+members|value|attribute|string = "plain"
+members|value|attribute|TrustedHTML = "replaced"
+members|value|onclick attribute|TrustedScript = "replaced"
+members|value|onclick attribute|string = "plain"
+members|defaultValue|textarea|TrustedScript = "replaced"
+members|defaultValue|textarea|string = "plain"
+members|defaultValue|output|TrustedScript = "replaced"
+members|defaultValue|output|string = "plain"
+members|append|script|TrustedScript = "kept"
+members|append|script|string = "plain"
+members|append|script|TrustedHTML = "replaced"
+members|append|div|TrustedScript = "kept"
+members|append|div|string = "plain"
+members|append|div|TrustedHTML = "replaced"
+members|append|style|TrustedScript = "kept"
+members|append|style|string = "plain"
+members|append|title|TrustedScript = "kept"
+members|append|title|string = "plain"
+members|append|a|TrustedScript = "kept"
+members|append|a|string = "plain"
+members|append|option|TrustedScript = "kept"
+members|append|option|string = "plain"
+members|append|textarea|TrustedScript = "kept"
+members|append|textarea|string = "plain"
+members|append|output|TrustedScript = "kept"
+members|append|output|string = "plain"
+members|append|svg script|TrustedScript = "kept"
+members|append|svg script|string = "plain"
+members|append|svg g|TrustedScript = "kept"
+members|append|svg g|string = "plain"
+members|append|math mi|TrustedScript = "kept"
+members|append|math mi|string = "plain"
+members|append|fragment|TrustedScript = "kept"
+members|append|fragment|string = "plain"
+members|append|shadow root|TrustedScript = "kept"
+members|append|shadow root|string = "plain"
+members|append|document|TrustedScript throws HierarchyRequestError
+members|append|document|string throws HierarchyRequestError
+members|prepend|script|TrustedScript = "kept"
+members|prepend|script|string = "plain"
+members|prepend|script|TrustedHTML = "replaced"
+members|prepend|div|TrustedScript = "kept"
+members|prepend|div|string = "plain"
+members|prepend|div|TrustedHTML = "replaced"
+members|prepend|style|TrustedScript = "kept"
+members|prepend|style|string = "plain"
+members|prepend|title|TrustedScript = "kept"
+members|prepend|title|string = "plain"
+members|prepend|a|TrustedScript = "kept"
+members|prepend|a|string = "plain"
+members|prepend|option|TrustedScript = "kept"
+members|prepend|option|string = "plain"
+members|prepend|textarea|TrustedScript = "kept"
+members|prepend|textarea|string = "plain"
+members|prepend|output|TrustedScript = "kept"
+members|prepend|output|string = "plain"
+members|prepend|svg script|TrustedScript = "kept"
+members|prepend|svg script|string = "plain"
+members|prepend|svg g|TrustedScript = "kept"
+members|prepend|svg g|string = "plain"
+members|prepend|math mi|TrustedScript = "kept"
+members|prepend|math mi|string = "plain"
+members|prepend|fragment|TrustedScript = "kept"
+members|prepend|fragment|string = "plain"
+members|prepend|shadow root|TrustedScript = "kept"
+members|prepend|shadow root|string = "plain"
+members|prepend|document|TrustedScript throws HierarchyRequestError
+members|prepend|document|string throws HierarchyRequestError
+members|replaceChildren|script|TrustedScript = "kept"
+members|replaceChildren|script|string = "plain"
+members|replaceChildren|script|TrustedHTML = "replaced"
+members|replaceChildren|div|TrustedScript = "kept"
+members|replaceChildren|div|string = "plain"
+members|replaceChildren|div|TrustedHTML = "replaced"
+members|replaceChildren|style|TrustedScript = "kept"
+members|replaceChildren|style|string = "plain"
+members|replaceChildren|title|TrustedScript = "kept"
+members|replaceChildren|title|string = "plain"
+members|replaceChildren|a|TrustedScript = "kept"
+members|replaceChildren|a|string = "plain"
+members|replaceChildren|option|TrustedScript = "kept"
+members|replaceChildren|option|string = "plain"
+members|replaceChildren|textarea|TrustedScript = "kept"
+members|replaceChildren|textarea|string = "plain"
+members|replaceChildren|output|TrustedScript = "kept"
+members|replaceChildren|output|string = "plain"
+members|replaceChildren|svg script|TrustedScript = "kept"
+members|replaceChildren|svg script|string = "plain"
+members|replaceChildren|svg g|TrustedScript = "kept"
+members|replaceChildren|svg g|string = "plain"
+members|replaceChildren|math mi|TrustedScript = "kept"
+members|replaceChildren|math mi|string = "plain"
+members|replaceChildren|fragment|TrustedScript = "kept"
+members|replaceChildren|fragment|string = "plain"
+members|replaceChildren|shadow root|TrustedScript = "kept"
+members|replaceChildren|shadow root|string = "plain"
+members|replaceChildren|document|TrustedScript throws HierarchyRequestError
+members|replaceChildren|document|string throws HierarchyRequestError
+members|before|script|TrustedScript = "kept"
+members|before|script|string = "plain"
+members|before|script|TrustedHTML = "replaced"
+members|before|div|TrustedScript = "kept"
+members|before|div|string = "plain"
+members|before|div|TrustedHTML = "replaced"
+members|before|style|TrustedScript = "kept"
+members|before|style|string = "plain"
+members|before|title|TrustedScript = "kept"
+members|before|title|string = "plain"
+members|before|a|TrustedScript = "kept"
+members|before|a|string = "plain"
+members|before|option|TrustedScript = "kept"
+members|before|option|string = "plain"
+members|before|textarea|TrustedScript = "kept"
+members|before|textarea|string = "plain"
+members|before|output|TrustedScript = "kept"
+members|before|output|string = "plain"
+members|before|svg script|TrustedScript = "kept"
+members|before|svg script|string = "plain"
+members|before|svg g|TrustedScript = "kept"
+members|before|svg g|string = "plain"
+members|before|math mi|TrustedScript = "kept"
+members|before|math mi|string = "plain"
+members|before|text|TrustedScript = "keptold"
+members|before|text|string = "plainold"
+members|before|text|TrustedHTML = "replacedold"
+members|before|comment|TrustedScript = "kept"
+members|before|comment|string = "plain"
+members|before|instruction|TrustedScript = "kept"
+members|before|instruction|string = "plain"
+members|before|doctype|TrustedScript throws HierarchyRequestError
+members|before|doctype|string throws HierarchyRequestError
+members|after|script|TrustedScript = "kept"
+members|after|script|string = "plain"
+members|after|script|TrustedHTML = "replaced"
+members|after|div|TrustedScript = "kept"
+members|after|div|string = "plain"
+members|after|div|TrustedHTML = "replaced"
+members|after|style|TrustedScript = "kept"
+members|after|style|string = "plain"
+members|after|title|TrustedScript = "kept"
+members|after|title|string = "plain"
+members|after|a|TrustedScript = "kept"
+members|after|a|string = "plain"
+members|after|option|TrustedScript = "kept"
+members|after|option|string = "plain"
+members|after|textarea|TrustedScript = "kept"
+members|after|textarea|string = "plain"
+members|after|output|TrustedScript = "kept"
+members|after|output|string = "plain"
+members|after|svg script|TrustedScript = "kept"
+members|after|svg script|string = "plain"
+members|after|svg g|TrustedScript = "kept"
+members|after|svg g|string = "plain"
+members|after|math mi|TrustedScript = "kept"
+members|after|math mi|string = "plain"
+members|after|text|TrustedScript = "oldkept"
+members|after|text|string = "oldplain"
+members|after|text|TrustedHTML = "oldreplaced"
+members|after|comment|TrustedScript = "kept"
+members|after|comment|string = "plain"
+members|after|instruction|TrustedScript = "kept"
+members|after|instruction|string = "plain"
+members|after|doctype|TrustedScript throws HierarchyRequestError
+members|after|doctype|string throws HierarchyRequestError
+members|replaceWith|script|TrustedScript = "kept"
+members|replaceWith|script|string = "plain"
+members|replaceWith|script|TrustedHTML = "replaced"
+members|replaceWith|div|TrustedScript = "kept"
+members|replaceWith|div|string = "plain"
+members|replaceWith|div|TrustedHTML = "replaced"
+members|replaceWith|style|TrustedScript = "kept"
+members|replaceWith|style|string = "plain"
+members|replaceWith|title|TrustedScript = "kept"
+members|replaceWith|title|string = "plain"
+members|replaceWith|a|TrustedScript = "kept"
+members|replaceWith|a|string = "plain"
+members|replaceWith|option|TrustedScript = "kept"
+members|replaceWith|option|string = "plain"
+members|replaceWith|textarea|TrustedScript = "kept"
+members|replaceWith|textarea|string = "plain"
+members|replaceWith|output|TrustedScript = "kept"
+members|replaceWith|output|string = "plain"
+members|replaceWith|svg script|TrustedScript = "kept"
+members|replaceWith|svg script|string = "plain"
+members|replaceWith|svg g|TrustedScript = "kept"
+members|replaceWith|svg g|string = "plain"
+members|replaceWith|math mi|TrustedScript = "kept"
+members|replaceWith|math mi|string = "plain"
+members|replaceWith|text|TrustedScript = "kept"
+members|replaceWith|text|string = "plain"
+members|replaceWith|text|TrustedHTML = "replaced"
+members|replaceWith|comment|TrustedScript = "kept"
+members|replaceWith|comment|string = "plain"
+members|replaceWith|instruction|TrustedScript = "kept"
+members|replaceWith|instruction|string = "plain"
+members|replaceWith|doctype|TrustedScript throws HierarchyRequestError
+members|replaceWith|doctype|string throws HierarchyRequestError
+members|insertAdjacentText|script|TrustedScript = "replaced"
+members|insertAdjacentText|script|string = "plain"
+members|insertAdjacentText|script|TrustedHTML = "replaced"
+members|insertAdjacentText|div|TrustedScript = "replaced"
+members|insertAdjacentText|div|string = "plain"
+members|insertAdjacentText|div|TrustedHTML = "replaced"
+members|insertAdjacentText|style|TrustedScript = "replaced"
+members|insertAdjacentText|style|string = "plain"
+members|insertAdjacentText|title|TrustedScript = "replaced"
+members|insertAdjacentText|title|string = "plain"
+members|insertAdjacentText|a|TrustedScript = "replaced"
+members|insertAdjacentText|a|string = "plain"
+members|insertAdjacentText|option|TrustedScript = "replaced"
+members|insertAdjacentText|option|string = "plain"
+members|insertAdjacentText|textarea|TrustedScript = "replaced"
+members|insertAdjacentText|textarea|string = "plain"
+members|insertAdjacentText|output|TrustedScript = "replaced"
+members|insertAdjacentText|output|string = "plain"
+members|insertAdjacentText|svg script|TrustedScript = "replaced"
+members|insertAdjacentText|svg script|string = "plain"
+members|insertAdjacentText|svg g|TrustedScript = "replaced"
+members|insertAdjacentText|svg g|string = "plain"
+members|insertAdjacentText|math mi|TrustedScript = "replaced"
+members|insertAdjacentText|math mi|string = "plain"
+members|appendData|text|TrustedScript = "oldreplaced"
+members|appendData|text|string = "oldplain"
+members|appendData|text|TrustedHTML = "oldreplaced"
+members|appendData|comment|TrustedScript = "oldreplaced"
+members|appendData|comment|string = "oldplain"
+members|appendData|instruction|TrustedScript = "oldreplaced"
+members|appendData|instruction|string = "oldplain"
+members|insertData|text|TrustedScript = "replacedold"
+members|insertData|text|string = "plainold"
+members|insertData|text|TrustedHTML = "replacedold"
+members|insertData|comment|TrustedScript = "replacedold"
+members|insertData|comment|string = "plainold"
+members|insertData|instruction|TrustedScript = "replacedold"
+members|insertData|instruction|string = "plainold"
+members|replaceData|text|TrustedScript = "replaced"
+members|replaceData|text|string = "plain"
+members|replaceData|text|TrustedHTML = "replaced"
+members|replaceData|comment|TrustedScript = "replaced"
+members|replaceData|comment|string = "plain"
+members|replaceData|instruction|TrustedScript = "replaced"
+members|replaceData|instruction|string = "plain"
+members|createTextNode|document|TrustedScript = "replaced"
+members|createComment|document|TrustedScript = "replaced"
+members|new Text||TrustedScript = "replaced"
+members|new Comment||TrustedScript = "replaced"
+members|document.title||TrustedScript = "replaced"
+members|append, two of them|script|TrustedScript = "2keptkept"
+members|createTextNode|document|string = "plain"
+members|createComment|document|string = "plain"
+members|new Text||string = "plain"
+members|new Comment||string = "plain"
+members|document.title||string = "plain"
+members|append, two of them|script|string = "2plainplain"
+kept|TrustedHTML.prototype.toString called on a TrustedHTML = <i>kept</i>
+kept|TrustedHTML.prototype.toString called on a TrustedScript throws TypeError: Illegal invocation
+kept|TrustedHTML.prototype.toString called on a TrustedScriptURL throws TypeError: Illegal invocation
+kept|TrustedHTML.prototype.toJSON called on a TrustedHTML = <i>kept</i>
+kept|TrustedHTML.prototype.toJSON called on a TrustedScript throws TypeError: Illegal invocation
+kept|TrustedHTML.prototype.toJSON called on a TrustedScriptURL throws TypeError: Illegal invocation
+kept|TrustedScript.prototype.toString called on a TrustedHTML throws TypeError: Illegal invocation
+kept|TrustedScript.prototype.toString called on a TrustedScript = "kept"
+kept|TrustedScript.prototype.toString called on a TrustedScriptURL throws TypeError: Illegal invocation
+kept|TrustedScript.prototype.toJSON called on a TrustedHTML throws TypeError: Illegal invocation
+kept|TrustedScript.prototype.toJSON called on a TrustedScript = "kept"
+kept|TrustedScript.prototype.toJSON called on a TrustedScriptURL throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toString called on a TrustedHTML throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toString called on a TrustedScript throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toString called on a TrustedScriptURL = data:text/plain,kept
+kept|TrustedScriptURL.prototype.toJSON called on a TrustedHTML throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toJSON called on a TrustedScript throws TypeError: Illegal invocation
+kept|TrustedScriptURL.prototype.toJSON called on a TrustedScriptURL = data:text/plain,kept
+kept|ShadowRoot innerHTML TrustedScript = "replaced"
+kept|insertAdjacentHTML TrustedScript = "replaced"
+kept|setHTMLUnsafe TrustedScript = "replaced"
+kept|createContextualFragment TrustedScript = "replaced"
+kept|DOMParser TrustedScript = "replaced"
+kept|parseHTMLUnsafe TrustedScript = "replaced"
+kept|a made document write TrustedScript = "replaced""replaced"
+kept|iframe srcdoc TrustedScript = "replaced"
+kept|ShadowRoot innerHTML TrustedHTML = <i>kept</i>
+kept|insertAdjacentHTML TrustedHTML = <i>kept</i>
+kept|setHTMLUnsafe TrustedHTML = <i>kept</i>
+kept|createContextualFragment TrustedHTML = <i>kept</i>
+kept|DOMParser TrustedHTML = <i>kept</i>
+kept|parseHTMLUnsafe TrustedHTML = <i>kept</i>
+kept|a made document write TrustedHTML = <i>kept</i><i>kept</i>
+kept|iframe srcdoc TrustedHTML = <i>kept</i>
+kept|script src TrustedScriptURL = data:text/plain,kept
+kept|embed src TrustedScriptURL = data:text/plain,kept
+kept|object data TrustedScriptURL = data:text/plain,kept
+kept|img src TrustedScriptURL = data:text/plain,replaced
+kept|script src TrustedScript = "replaced"
+kept|embed src TrustedScript = "replaced"
+kept|object data TrustedScript = "replaced"
+kept|img src TrustedScript = "replaced"
+kept|new Worker, its text no URL = SyntaxError
+kept|createPolicy options 5 throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+kept|createPolicy options a string throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+kept|createPolicy options true throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+kept|createPolicy options a symbol throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+kept|createPolicy options a bigint throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+kept|createPolicy options null = o
+kept|createPolicy options undefined = o
+kept|createPolicy options a function = o
+kept|createPolicy options an array = o
+gone|trustedTypes is the one read before = true
+gone|by this window's getter = true
+gone|createPolicy throws InvalidStateError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+gone|createPolicy, nothing given throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+gone|createPolicy, options 5 throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+gone|createPolicy, createHTML 5 throws TypeError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+gone|createPolicy, a second default throws InvalidStateError: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+gone|its policy's createHTML = q!
+gone|isHTML = true
+gone|emptyHTML = ""
+gone|defaultPolicy = true
+gone|getAttributeType = TrustedScriptURL
+gone|its value at this window's innerHTML = <i>v</i>!
+unread|trustedTypes = [object TrustedTypePolicyFactory]
+unread|by this window's getter = [object TrustedTypePolicyFactory]
+unread|typeof TrustedHTML = undefined
+unread|typeof TrustedTypePolicyFactory = undefined
+written|write = kept kept replaced s
+written|writeln = kept kept replaced s
+borrowed|live, the page's member on the frame's object: createPolicy = [object TrustedTypePolicy] of the frame
+borrowed|live, the page's member on the frame's object: the createHTML of the policy made so = [object TrustedHTML] of the frame
+borrowed|live, the page's member on the frame's object: createPolicy, nothing given throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|live, the page's member on the frame's object: createPolicy, options 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|live, the page's member on the frame's object: createPolicy, createHTML 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|live, the page's member on the frame's object: createPolicy default = [object TrustedTypePolicy] of the frame
+borrowed|live, the page's member on the frame's object: whose defaultPolicy that set = the frame's true
+borrowed|live, the page's member on the frame's object: createPolicy default again throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+borrowed|live, the page's member on the frame's object: defaultPolicy = [object TrustedTypePolicy] of the frame
+borrowed|live, the page's member on the frame's object: emptyHTML = [object TrustedHTML] of the frame
+borrowed|live, the page's member on the frame's object: emptyHTML is the object its own getter answers = true
+borrowed|live, the page's member on the frame's object: emptyScript = [object TrustedScript] of the frame
+borrowed|live, the page's member on the frame's object: emptyScript is the object its own getter answers = true
+borrowed|live, the page's member on the frame's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the page's member on the frame's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the page's member on the frame's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the page's member on the frame's object: isHTML, nothing given throws TypeError of the page: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|live, the page's member on the frame's object: getAttributeType = TrustedScriptURL
+borrowed|live, the page's member on the frame's object: getAttributeType, one given throws TypeError of the page: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|live, the page's member on the frame's object: getPropertyType = TrustedScript
+borrowed|live, the page's member on the frame's object: getTypeMapping = [object Object] of the page
+borrowed|live, the page's member on the frame's object: getTypeMapping, its script's = [object Object] of the page
+borrowed|live, the page's member on the frame's object: policy name = own
+borrowed|live, the page's member on the frame's object: policy createHTML = [object TrustedHTML] of the frame
+borrowed|live, the page's member on the frame's object: policy createHTML it has no callback for throws TypeError of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|live, the page's member on the frame's object: policy createScript = [object TrustedScript] of the frame
+borrowed|live, the page's member on the frame's object: policy createScript it has no callback for throws TypeError of the page: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|live, the page's member on the frame's object: policy createScriptURL = [object TrustedScriptURL] of the frame
+borrowed|live, the page's member on the frame's object: policy createScriptURL it has no callback for throws TypeError of the page: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|live, the page's member on the frame's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the frame
+borrowed|live, the page's member on the frame's object: policy createParserOptions it has no callback for throws TypeError of the page: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|live, the page's member on the frame's object: policy createHTML, nothing given throws TypeError of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|live, the page's member on the frame's object: policy createParserOptions, given 5 throws TypeError of the page: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|live, the page's member on the frame's object: a value's toString = <i>v</i>!
+borrowed|live, the page's member on the frame's object: a value's toJSON = <i>v</i>!
+borrowed|live, the page's member on the frame's object: createPolicy on a plain object throws TypeError of the page: Illegal invocation
+borrowed|live, the page's member on the frame's object: a policy's createHTML on the factory throws TypeError of the page: Illegal invocation
+borrowed|live, the frame's member on the page's object: createPolicy = [object TrustedTypePolicy] of the page
+borrowed|live, the frame's member on the page's object: the createHTML of the policy made so = [object TrustedHTML] of the page
+borrowed|live, the frame's member on the page's object: createPolicy, nothing given throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|live, the frame's member on the page's object: createPolicy, options 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|live, the frame's member on the page's object: createPolicy, createHTML 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|live, the frame's member on the page's object: createPolicy default = [object TrustedTypePolicy] of the page
+borrowed|live, the frame's member on the page's object: whose defaultPolicy that set = the page's true
+borrowed|live, the frame's member on the page's object: createPolicy default again throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+borrowed|live, the frame's member on the page's object: defaultPolicy = [object TrustedTypePolicy] of the page
+borrowed|live, the frame's member on the page's object: emptyHTML = [object TrustedHTML] of the page
+borrowed|live, the frame's member on the page's object: emptyHTML is the object its own getter answers = true
+borrowed|live, the frame's member on the page's object: emptyScript = [object TrustedScript] of the page
+borrowed|live, the frame's member on the page's object: emptyScript is the object its own getter answers = true
+borrowed|live, the frame's member on the page's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the frame's member on the page's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the frame's member on the page's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|live, the frame's member on the page's object: isHTML, nothing given throws TypeError of the frame: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|live, the frame's member on the page's object: getAttributeType = TrustedScriptURL
+borrowed|live, the frame's member on the page's object: getAttributeType, one given throws TypeError of the frame: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|live, the frame's member on the page's object: getPropertyType = TrustedScript
+borrowed|live, the frame's member on the page's object: getTypeMapping = [object Object] of the frame
+borrowed|live, the frame's member on the page's object: getTypeMapping, its script's = [object Object] of the frame
+borrowed|live, the frame's member on the page's object: policy name = own
+borrowed|live, the frame's member on the page's object: policy createHTML = [object TrustedHTML] of the page
+borrowed|live, the frame's member on the page's object: policy createHTML it has no callback for throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|live, the frame's member on the page's object: policy createScript = [object TrustedScript] of the page
+borrowed|live, the frame's member on the page's object: policy createScript it has no callback for throws TypeError of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|live, the frame's member on the page's object: policy createScriptURL = [object TrustedScriptURL] of the page
+borrowed|live, the frame's member on the page's object: policy createScriptURL it has no callback for throws TypeError of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|live, the frame's member on the page's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the page
+borrowed|live, the frame's member on the page's object: policy createParserOptions it has no callback for throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|live, the frame's member on the page's object: policy createHTML, nothing given throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|live, the frame's member on the page's object: policy createParserOptions, given 5 throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|live, the frame's member on the page's object: a value's toString = <i>v</i>!
+borrowed|live, the frame's member on the page's object: a value's toJSON = <i>v</i>!
+borrowed|live, the frame's member on the page's object: createPolicy on a plain object throws TypeError of the frame: Illegal invocation
+borrowed|live, the frame's member on the page's object: a policy's createHTML on the factory throws TypeError of the frame: Illegal invocation
+borrowed|gone, the page's member on the frame's object: createPolicy throws InvalidStateError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the page's member on the frame's object: the createHTML of the policy made so throws TypeError of the page: Cannot read properties of undefined (reading 'createHTML')
+borrowed|gone, the page's member on the frame's object: createPolicy, nothing given throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the page's member on the frame's object: createPolicy, options 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|gone, the page's member on the frame's object: createPolicy, createHTML 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|gone, the page's member on the frame's object: createPolicy default throws InvalidStateError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the page's member on the frame's object: whose defaultPolicy that set = false
+borrowed|gone, the page's member on the frame's object: createPolicy default again throws InvalidStateError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the page's member on the frame's object: defaultPolicy = [object TrustedTypePolicy] of the frame
+borrowed|gone, the page's member on the frame's object: emptyHTML = [object TrustedHTML] of the frame
+borrowed|gone, the page's member on the frame's object: emptyHTML is the object its own getter answers = true
+borrowed|gone, the page's member on the frame's object: emptyScript = [object TrustedScript] of the frame
+borrowed|gone, the page's member on the frame's object: emptyScript is the object its own getter answers = true
+borrowed|gone, the page's member on the frame's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the page's member on the frame's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the page's member on the frame's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the page's member on the frame's object: isHTML, nothing given throws TypeError of the page: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the page's member on the frame's object: getAttributeType = TrustedScriptURL
+borrowed|gone, the page's member on the frame's object: getAttributeType, one given throws TypeError of the page: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|gone, the page's member on the frame's object: getPropertyType = TrustedScript
+borrowed|gone, the page's member on the frame's object: getTypeMapping = [object Object] of the page
+borrowed|gone, the page's member on the frame's object: getTypeMapping, its script's = [object Object] of the page
+borrowed|gone, the page's member on the frame's object: policy name = own
+borrowed|gone, the page's member on the frame's object: policy createHTML = [object TrustedHTML] of the frame
+borrowed|gone, the page's member on the frame's object: policy createHTML it has no callback for throws TypeError of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|gone, the page's member on the frame's object: policy createScript = [object TrustedScript] of the frame
+borrowed|gone, the page's member on the frame's object: policy createScript it has no callback for throws TypeError of the page: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|gone, the page's member on the frame's object: policy createScriptURL = [object TrustedScriptURL] of the frame
+borrowed|gone, the page's member on the frame's object: policy createScriptURL it has no callback for throws TypeError of the page: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|gone, the page's member on the frame's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the frame
+borrowed|gone, the page's member on the frame's object: policy createParserOptions it has no callback for throws TypeError of the page: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|gone, the page's member on the frame's object: policy createHTML, nothing given throws TypeError of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|gone, the page's member on the frame's object: policy createParserOptions, given 5 throws TypeError of the page: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|gone, the page's member on the frame's object: a value's toString = <i>v</i>!
+borrowed|gone, the page's member on the frame's object: a value's toJSON = <i>v</i>!
+borrowed|gone, the page's member on the frame's object: createPolicy on a plain object throws TypeError of the page: Illegal invocation
+borrowed|gone, the page's member on the frame's object: a policy's createHTML on the factory throws TypeError of the page: Illegal invocation
+borrowed|gone, the frame's member on the page's object: createPolicy = [object TrustedTypePolicy] of the page
+borrowed|gone, the frame's member on the page's object: the createHTML of the policy made so = [object TrustedHTML] of the page
+borrowed|gone, the frame's member on the page's object: createPolicy, nothing given throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the page's object: createPolicy, options 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|gone, the frame's member on the page's object: createPolicy, createHTML 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|gone, the frame's member on the page's object: createPolicy default throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+borrowed|gone, the frame's member on the page's object: whose defaultPolicy that set = false
+borrowed|gone, the frame's member on the page's object: createPolicy default again throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name "default" already exists.
+borrowed|gone, the frame's member on the page's object: defaultPolicy = [object TrustedTypePolicy] of the page
+borrowed|gone, the frame's member on the page's object: emptyHTML = [object TrustedHTML] of the page
+borrowed|gone, the frame's member on the page's object: emptyHTML is the object its own getter answers = true
+borrowed|gone, the frame's member on the page's object: emptyScript = [object TrustedScript] of the page
+borrowed|gone, the frame's member on the page's object: emptyScript is the object its own getter answers = true
+borrowed|gone, the frame's member on the page's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the page's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the page's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the page's object: isHTML, nothing given throws TypeError of the frame: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the page's object: getAttributeType = TrustedScriptURL
+borrowed|gone, the frame's member on the page's object: getAttributeType, one given throws TypeError of the frame: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|gone, the frame's member on the page's object: getPropertyType = TrustedScript
+borrowed|gone, the frame's member on the page's object: getTypeMapping = [object Object] of the frame
+borrowed|gone, the frame's member on the page's object: getTypeMapping, its script's = [object Object] of the frame
+borrowed|gone, the frame's member on the page's object: policy name = own
+borrowed|gone, the frame's member on the page's object: policy createHTML = [object TrustedHTML] of the page
+borrowed|gone, the frame's member on the page's object: policy createHTML it has no callback for throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|gone, the frame's member on the page's object: policy createScript = [object TrustedScript] of the page
+borrowed|gone, the frame's member on the page's object: policy createScript it has no callback for throws TypeError of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|gone, the frame's member on the page's object: policy createScriptURL = [object TrustedScriptURL] of the page
+borrowed|gone, the frame's member on the page's object: policy createScriptURL it has no callback for throws TypeError of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|gone, the frame's member on the page's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the page
+borrowed|gone, the frame's member on the page's object: policy createParserOptions it has no callback for throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|gone, the frame's member on the page's object: policy createHTML, nothing given throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the page's object: policy createParserOptions, given 5 throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|gone, the frame's member on the page's object: a value's toString = <i>v</i>!
+borrowed|gone, the frame's member on the page's object: a value's toJSON = <i>v</i>!
+borrowed|gone, the frame's member on the page's object: createPolicy on a plain object throws TypeError of the frame: Illegal invocation
+borrowed|gone, the frame's member on the page's object: a policy's createHTML on the factory throws TypeError of the frame: Illegal invocation
+borrowed|gone, the frame's member on the frame's object: createPolicy throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the frame's member on the frame's object: the createHTML of the policy made so throws TypeError of the page: Cannot read properties of undefined (reading 'createHTML')
+borrowed|gone, the frame's member on the frame's object: createPolicy, nothing given throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the frame's object: createPolicy, options 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.
+borrowed|gone, the frame's member on the frame's object: createPolicy, createHTML 5 throws TypeError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+borrowed|gone, the frame's member on the frame's object: createPolicy default throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the frame's member on the frame's object: whose defaultPolicy that set = false
+borrowed|gone, the frame's member on the frame's object: createPolicy default again throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+borrowed|gone, the frame's member on the frame's object: defaultPolicy = [object TrustedTypePolicy] of the frame
+borrowed|gone, the frame's member on the frame's object: emptyHTML = [object TrustedHTML] of the frame
+borrowed|gone, the frame's member on the frame's object: emptyHTML is the object its own getter answers = true
+borrowed|gone, the frame's member on the frame's object: emptyScript = [object TrustedScript] of the frame
+borrowed|gone, the frame's member on the frame's object: emptyScript is the object its own getter answers = true
+borrowed|gone, the frame's member on the frame's object: isHTML, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the frame's object: isScript, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the frame's object: isScriptURL, a value of the page's, one of the frame's and a string = true,true,false
+borrowed|gone, the frame's member on the frame's object: isHTML, nothing given throws TypeError of the frame: Failed to execute 'isHTML' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the frame's object: getAttributeType = TrustedScriptURL
+borrowed|gone, the frame's member on the frame's object: getAttributeType, one given throws TypeError of the frame: Failed to execute 'getAttributeType' on 'TrustedTypePolicyFactory': 2 arguments required, but only 1 present.
+borrowed|gone, the frame's member on the frame's object: getPropertyType = TrustedScript
+borrowed|gone, the frame's member on the frame's object: getTypeMapping = [object Object] of the frame
+borrowed|gone, the frame's member on the frame's object: getTypeMapping, its script's = [object Object] of the frame
+borrowed|gone, the frame's member on the frame's object: policy name = own
+borrowed|gone, the frame's member on the frame's object: policy createHTML = [object TrustedHTML] of the frame
+borrowed|gone, the frame's member on the frame's object: policy createHTML it has no callback for throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createHTML' member.
+borrowed|gone, the frame's member on the frame's object: policy createScript = [object TrustedScript] of the frame
+borrowed|gone, the frame's member on the frame's object: policy createScript it has no callback for throws TypeError of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScript' member.
+borrowed|gone, the frame's member on the frame's object: policy createScriptURL = [object TrustedScriptURL] of the frame
+borrowed|gone, the frame's member on the frame's object: policy createScriptURL it has no callback for throws TypeError of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createScriptURL' member.
+borrowed|gone, the frame's member on the frame's object: policy createParserOptions = [object TrustedHTMLParserOptions] of the frame
+borrowed|gone, the frame's member on the frame's object: policy createParserOptions it has no callback for throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy bare's TrustedTypePolicyOptions did not specify a 'createParserOptions' member.
+borrowed|gone, the frame's member on the frame's object: policy createHTML, nothing given throws TypeError of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.
+borrowed|gone, the frame's member on the frame's object: policy createParserOptions, given 5 throws TypeError of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided value is not of type 'SetHTMLUnsafeOptions'.
+borrowed|gone, the frame's member on the frame's object: a value's toString = <i>v</i>!
+borrowed|gone, the frame's member on the frame's object: a value's toJSON = <i>v</i>!
+borrowed|gone, the frame's member on the frame's object: createPolicy on a plain object throws TypeError of the frame: Illegal invocation
+borrowed|gone, the frame's member on the frame's object: a policy's createHTML on the factory throws TypeError of the frame: Illegal invocation
+callbacks|live, the page's policy, createHTML = [object TrustedHTML] of the page
+callbacks|live, the page's policy, createScript = [object TrustedScript] of the page
+callbacks|live, the page's policy, createScriptURL = [object TrustedScriptURL] of the page
+callbacks|live, the page's policy, createParserOptions = [object TrustedHTMLParserOptions] of the page
+callbacks|live, the page's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks|live, the frame's policy, createHTML = [object TrustedHTML] of the frame
+callbacks|live, the frame's policy, createScript = [object TrustedScript] of the frame
+callbacks|live, the frame's policy, createScriptURL = [object TrustedScriptURL] of the frame
+callbacks|live, the frame's policy, createParserOptions = [object TrustedHTMLParserOptions] of the frame
+callbacks|live, the frame's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks|live, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks|live, its createHTML = [object TrustedHTML] of the page
+callbacks|live, a policy the frame's code made earlier of the page's functions, createHTML = [object TrustedHTML] of the page
+callbacks|live, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks|live, its createHTML = [object TrustedHTML] of the page
+callbacks|live, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks|live, the frame's code asking the frame's factory = [object TrustedTypePolicy] of the frame
+callbacks|removed by its callback, createHTML = [object TrustedHTML] of the page
+callbacks|removed by its callback, createHTML's text throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the page's policy, what createParserOptions handed its callback = undefined
+callbacks|removed, the frame's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's policy, what createParserOptions handed its callback = undefined
+callbacks|removed, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks|removed, its createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, a policy the frame's code made earlier of the page's functions, createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks|removed, its createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks|removed, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks|removed, the frame's code asking the frame's factory throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+callbacks navigated|live, the page's policy, createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, the page's policy, createScript = [object TrustedScript] of the page
+callbacks navigated|live, the page's policy, createScriptURL = [object TrustedScriptURL] of the page
+callbacks navigated|live, the page's policy, createParserOptions = [object TrustedHTMLParserOptions] of the page
+callbacks navigated|live, the page's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks navigated|live, the frame's policy, createHTML = [object TrustedHTML] of the frame
+callbacks navigated|live, the frame's policy, createScript = [object TrustedScript] of the frame
+callbacks navigated|live, the frame's policy, createScriptURL = [object TrustedScriptURL] of the frame
+callbacks navigated|live, the frame's policy, createParserOptions = [object TrustedHTMLParserOptions] of the frame
+callbacks navigated|live, the frame's policy, what createParserOptions handed its callback = [object Object] of the frame
+callbacks navigated|live, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks navigated|live, its createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, a policy the frame's code made earlier of the page's functions, createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks navigated|live, its createHTML = [object TrustedHTML] of the page
+callbacks navigated|live, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks navigated|live, the frame's code asking the frame's factory = [object TrustedTypePolicy] of the frame
+callbacks navigated|navigated, the page's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the page's policy, what createParserOptions handed its callback = undefined
+callbacks navigated|navigated, the frame's policy, createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createScript throws Error of the frame: Failed to execute 'createScript' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createScriptURL throws Error of the frame: Failed to execute 'createScriptURL' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, createParserOptions throws Error of the frame: Failed to execute 'createParserOptions' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's policy, what createParserOptions handed its callback = undefined
+callbacks navigated|navigated, a policy made now of those callbacks = [object TrustedTypePolicy] of the page
+callbacks navigated|navigated, its createHTML throws Error of the frame: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, a policy the frame's code made earlier of the page's functions, createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, a policy the frame's code makes now of the page's functions = [object TrustedTypePolicy] of the page
+callbacks navigated|navigated, its createHTML throws Error of the page: Failed to execute 'createHTML' on 'TrustedTypePolicy': The provided callback is no longer runnable.
+callbacks navigated|navigated, the frame's code asking for a policy whose createHTML is 5 throws TypeError of the page: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Failed to read the 'createHTML' property from 'TrustedTypePolicyOptions': The given value is not a function.
+callbacks navigated|navigated, the frame's code asking the frame's factory throws InvalidStateError of the frame: Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The document is detached.
+handed|live, the frame's code, TreeWalker, a function, made earlier, nextNode = P, ran filter
+handed|live, the frame's code, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed|live, the frame's code, TreeWalker, a function, its filter = true, none ran
+handed|live, the frame's code, TreeWalker, a function, its nextNode = P, ran filter
+handed|live, the frame's code, TreeWalker, an object, made earlier, nextNode = P, ran acceptNode
+handed|live, the frame's code, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed|live, the frame's code, TreeWalker, an object, its filter = true, none ran
+handed|live, the frame's code, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed|live, the frame's code, NodeIterator, a function, made earlier, nextNode = DIV, ran filter
+handed|live, the frame's code, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed|live, the frame's code, NodeIterator, a function, its filter = true, none ran
+handed|live, the frame's code, NodeIterator, a function, its nextNode = DIV, ran filter
+handed|live, the frame's code, NodeIterator, an object, made earlier, nextNode = DIV, ran acceptNode
+handed|live, the frame's code, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed|live, the frame's code, NodeIterator, an object, its filter = true, none ran
+handed|live, the frame's code, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed|live, the frame's code, URLSearchParams, forEach = undefined, ran pair pair
+handed|live, the frame's code, Headers, forEach = undefined, ran pair pair
+handed|live, the frame's code, FormData, forEach = undefined, ran pair pair
+handed|live, the frame's code, a source, read, made now = {chunk, false}, ran pull
+handed|live, the frame's code, a source, read, made now, then its closed = pending, none ran
+handed|live, the frame's code, a source, cancel, made now = undefined, ran cancel
+handed|live, the frame's code, a source, cancel, made now, then its closed = undefined, none ran
+handed|live, the frame's code, a byte source, read, made now = false, ran pull
+handed|live, the frame's code, a byte source, read, made now, then its closed = pending, none ran
+handed|live, the frame's code, a byte source, cancel, made now = undefined, ran cancel
+handed|live, the frame's code, a byte source, cancel, made now, then its closed = undefined, none ran
+handed|live, the frame's code, a sink, write, made now = undefined, ran write
+handed|live, the frame's code, a sink, write, made now, then its closed = pending, none ran
+handed|live, the frame's code, a sink, close, made now = undefined, ran close
+handed|live, the frame's code, a sink, close, made now, then its closed = undefined, none ran
+handed|live, the frame's code, a sink, abort, made now = undefined, ran abort
+handed|live, the frame's code, a sink, abort, made now, then its closed rejects why, none ran
+handed|live, the frame's code, a sink with a size, write, made now = undefined, ran size
+handed|live, the frame's code, a sink with a size, write, made now, then its closed = pending, none ran
+handed|live, the frame's code, a transformer, write, made now = undefined, ran transform
+handed|live, the frame's code, a transformer, write, made now, then its closed = pending, none ran
+handed|live, the frame's code, a transformer, close, made now = undefined, ran flush
+handed|live, the frame's code, a transformer, close, made now, then its closed = undefined, none ran
+handed|live, the frame's code, a transformer, cancel, made now = undefined, none ran
+handed|live, the frame's code, a transformer, cancel, made now, then its closed rejects why, none ran
+handed|live, the frame's code, a source with a start, made = [object ReadableStream], ran start
+handed|live, the frame's code, a sink with a start, made = [object WritableStream], ran start
+handed|live, the frame's code, a transformer with a start, made = [object TransformStream], ran start
+handed|live, the frame's functions, TreeWalker, a function, made earlier, nextNode = P, ran filter
+handed|live, the frame's functions, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed|live, the frame's functions, TreeWalker, a function, its filter = true, none ran
+handed|live, the frame's functions, TreeWalker, a function, its nextNode = P, ran filter
+handed|live, the frame's functions, TreeWalker, an object, made earlier, nextNode = P, ran acceptNode
+handed|live, the frame's functions, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed|live, the frame's functions, TreeWalker, an object, its filter = true, none ran
+handed|live, the frame's functions, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed|live, the frame's functions, NodeIterator, a function, made earlier, nextNode = DIV, ran filter
+handed|live, the frame's functions, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed|live, the frame's functions, NodeIterator, a function, its filter = true, none ran
+handed|live, the frame's functions, NodeIterator, a function, its nextNode = DIV, ran filter
+handed|live, the frame's functions, NodeIterator, an object, made earlier, nextNode = DIV, ran acceptNode
+handed|live, the frame's functions, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed|live, the frame's functions, NodeIterator, an object, its filter = true, none ran
+handed|live, the frame's functions, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed|live, the frame's functions, URLSearchParams, forEach = undefined, ran pair pair
+handed|live, the frame's functions, Headers, forEach = undefined, ran pair pair
+handed|live, the frame's functions, FormData, forEach = undefined, ran pair pair
+handed|live, the frame's functions, a source, read, made now = {chunk, false}, ran pull
+handed|live, the frame's functions, a source, read, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a source, cancel, made now = undefined, ran cancel
+handed|live, the frame's functions, a source, cancel, made now, then its closed = undefined, none ran
+handed|live, the frame's functions, a byte source, read, made now = false, ran pull
+handed|live, the frame's functions, a byte source, read, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a byte source, cancel, made now = undefined, ran cancel
+handed|live, the frame's functions, a byte source, cancel, made now, then its closed = undefined, none ran
+handed|live, the frame's functions, a sink, write, made now = undefined, ran write
+handed|live, the frame's functions, a sink, write, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a sink, close, made now = undefined, ran close
+handed|live, the frame's functions, a sink, close, made now, then its closed = undefined, none ran
+handed|live, the frame's functions, a sink, abort, made now = undefined, ran abort
+handed|live, the frame's functions, a sink, abort, made now, then its closed rejects why, none ran
+handed|live, the frame's functions, a sink with a size, write, made now = undefined, ran size
+handed|live, the frame's functions, a sink with a size, write, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a transformer, write, made now = undefined, ran transform
+handed|live, the frame's functions, a transformer, write, made now, then its closed = pending, none ran
+handed|live, the frame's functions, a transformer, close, made now = undefined, ran flush
+handed|live, the frame's functions, a transformer, close, made now, then its closed = undefined, none ran
+handed|live, the frame's functions, a transformer, cancel, made now = undefined, none ran
+handed|live, the frame's functions, a transformer, cancel, made now, then its closed rejects why, none ran
+handed|live, the frame's functions, a source with a start, made = [object ReadableStream], ran start
+handed|live, the frame's functions, a sink with a start, made = [object WritableStream], ran start
+handed|live, the frame's functions, a transformer with a start, made = [object TransformStream], ran start
+handed|removed, the frame's code, TreeWalker, a function, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed|removed, the frame's code, TreeWalker, a function, its filter = true, none ran
+handed|removed, the frame's code, TreeWalker, a function, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, TreeWalker, an object, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed|removed, the frame's code, TreeWalker, an object, its filter = true, none ran
+handed|removed, the frame's code, TreeWalker, an object, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, NodeIterator, a function, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed|removed, the frame's code, NodeIterator, a function, its filter = true, none ran
+handed|removed, the frame's code, NodeIterator, a function, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, NodeIterator, an object, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed|removed, the frame's code, NodeIterator, an object, its filter = true, none ran
+handed|removed, the frame's code, NodeIterator, an object, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, URLSearchParams, forEach throws Error of the page: Failed to execute 'forEach' on 'URLSearchParams': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, Headers, forEach throws Error of the page: Failed to execute 'forEach' on 'Headers': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, FormData, forEach throws Error of the page: Failed to execute 'forEach' on 'FormData': The provided callback is no longer runnable., none ran
+handed|removed, the frame's code, a source, read, made earlier = {chunk, false}, ran pull
+handed|removed, the frame's code, a source, read, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a source, read, made now = {chunk, false}, ran pull
+handed|removed, the frame's code, a source, read, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a source, cancel, made earlier = undefined, ran cancel
+handed|removed, the frame's code, a source, cancel, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's code, a source, cancel, made now = undefined, ran cancel
+handed|removed, the frame's code, a source, cancel, made now, then its closed = undefined, none ran
+handed|removed, the frame's code, a byte source, read, made earlier = false, ran pull
+handed|removed, the frame's code, a byte source, read, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a byte source, read, made now = false, ran pull
+handed|removed, the frame's code, a byte source, read, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a byte source, cancel, made earlier = undefined, ran cancel
+handed|removed, the frame's code, a byte source, cancel, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's code, a byte source, cancel, made now = undefined, ran cancel
+handed|removed, the frame's code, a byte source, cancel, made now, then its closed = undefined, none ran
+handed|removed, the frame's code, a sink, write, made earlier = undefined, ran write
+handed|removed, the frame's code, a sink, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a sink, write, made now = undefined, ran write
+handed|removed, the frame's code, a sink, write, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a sink, close, made earlier = undefined, ran close
+handed|removed, the frame's code, a sink, close, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's code, a sink, close, made now = undefined, ran close
+handed|removed, the frame's code, a sink, close, made now, then its closed = undefined, none ran
+handed|removed, the frame's code, a sink, abort, made earlier = undefined, ran abort
+handed|removed, the frame's code, a sink, abort, made earlier, then its closed rejects why, none ran
+handed|removed, the frame's code, a sink, abort, made now = undefined, ran abort
+handed|removed, the frame's code, a sink, abort, made now, then its closed rejects why, none ran
+handed|removed, the frame's code, a sink with a size, write, made earlier = undefined, ran size
+handed|removed, the frame's code, a sink with a size, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a sink with a size, write, made now = undefined, ran size
+handed|removed, the frame's code, a sink with a size, write, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a transformer, write, made earlier = undefined, ran transform
+handed|removed, the frame's code, a transformer, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's code, a transformer, write, made now = undefined, ran transform
+handed|removed, the frame's code, a transformer, write, made now, then its closed = pending, none ran
+handed|removed, the frame's code, a transformer, close, made earlier = undefined, ran flush
+handed|removed, the frame's code, a transformer, close, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's code, a transformer, close, made now = undefined, ran flush
+handed|removed, the frame's code, a transformer, close, made now, then its closed = undefined, none ran
+handed|removed, the frame's code, a transformer, cancel, made earlier = undefined, none ran
+handed|removed, the frame's code, a transformer, cancel, made earlier, then its closed rejects why, none ran
+handed|removed, the frame's code, a transformer, cancel, made now = undefined, none ran
+handed|removed, the frame's code, a transformer, cancel, made now, then its closed rejects why, none ran
+handed|removed, the frame's code, a source with a start, made = [object ReadableStream], ran start
+handed|removed, the frame's code, a sink with a start, made = [object WritableStream], ran start
+handed|removed, the frame's code, a transformer with a start, made = [object TransformStream], ran start
+handed|removed, the frame's functions, TreeWalker, a function, made earlier, nextNode throws Error of the frame: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed|removed, the frame's functions, TreeWalker, a function, its filter = true, none ran
+handed|removed, the frame's functions, TreeWalker, a function, its nextNode throws Error of the frame: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, TreeWalker, an object, made earlier, nextNode = I, ran acceptNode
+handed|removed, the frame's functions, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed|removed, the frame's functions, TreeWalker, an object, its filter = true, none ran
+handed|removed, the frame's functions, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed|removed, the frame's functions, NodeIterator, a function, made earlier, nextNode throws Error of the frame: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed|removed, the frame's functions, NodeIterator, a function, its filter = true, none ran
+handed|removed, the frame's functions, NodeIterator, a function, its nextNode throws Error of the frame: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, NodeIterator, an object, made earlier, nextNode = P, ran acceptNode
+handed|removed, the frame's functions, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed|removed, the frame's functions, NodeIterator, an object, its filter = true, none ran
+handed|removed, the frame's functions, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed|removed, the frame's functions, URLSearchParams, forEach throws Error of the frame: Failed to execute 'forEach' on 'URLSearchParams': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, Headers, forEach throws Error of the frame: Failed to execute 'forEach' on 'Headers': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, FormData, forEach throws Error of the frame: Failed to execute 'forEach' on 'FormData': The provided callback is no longer runnable., none ran
+handed|removed, the frame's functions, a source, read, made earlier = {chunk, false}, ran pull
+handed|removed, the frame's functions, a source, read, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a source, read, made now = {chunk, false}, ran pull
+handed|removed, the frame's functions, a source, read, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a source, cancel, made earlier = undefined, ran cancel
+handed|removed, the frame's functions, a source, cancel, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's functions, a source, cancel, made now = undefined, ran cancel
+handed|removed, the frame's functions, a source, cancel, made now, then its closed = undefined, none ran
+handed|removed, the frame's functions, a byte source, read, made earlier = false, ran pull
+handed|removed, the frame's functions, a byte source, read, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a byte source, read, made now = false, ran pull
+handed|removed, the frame's functions, a byte source, read, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a byte source, cancel, made earlier = undefined, ran cancel
+handed|removed, the frame's functions, a byte source, cancel, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's functions, a byte source, cancel, made now = undefined, ran cancel
+handed|removed, the frame's functions, a byte source, cancel, made now, then its closed = undefined, none ran
+handed|removed, the frame's functions, a sink, write, made earlier = undefined, ran write
+handed|removed, the frame's functions, a sink, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a sink, write, made now = undefined, ran write
+handed|removed, the frame's functions, a sink, write, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a sink, close, made earlier = undefined, ran close
+handed|removed, the frame's functions, a sink, close, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's functions, a sink, close, made now = undefined, ran close
+handed|removed, the frame's functions, a sink, close, made now, then its closed = undefined, none ran
+handed|removed, the frame's functions, a sink, abort, made earlier = undefined, ran abort
+handed|removed, the frame's functions, a sink, abort, made earlier, then its closed rejects why, none ran
+handed|removed, the frame's functions, a sink, abort, made now = undefined, ran abort
+handed|removed, the frame's functions, a sink, abort, made now, then its closed rejects why, none ran
+handed|removed, the frame's functions, a sink with a size, write, made earlier = undefined, ran size
+handed|removed, the frame's functions, a sink with a size, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a sink with a size, write, made now = undefined, ran size
+handed|removed, the frame's functions, a sink with a size, write, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a transformer, write, made earlier = undefined, ran transform
+handed|removed, the frame's functions, a transformer, write, made earlier, then its closed = pending, none ran
+handed|removed, the frame's functions, a transformer, write, made now = undefined, ran transform
+handed|removed, the frame's functions, a transformer, write, made now, then its closed = pending, none ran
+handed|removed, the frame's functions, a transformer, close, made earlier = undefined, ran flush
+handed|removed, the frame's functions, a transformer, close, made earlier, then its closed = undefined, none ran
+handed|removed, the frame's functions, a transformer, close, made now = undefined, ran flush
+handed|removed, the frame's functions, a transformer, close, made now, then its closed = undefined, none ran
+handed|removed, the frame's functions, a transformer, cancel, made earlier = undefined, none ran
+handed|removed, the frame's functions, a transformer, cancel, made earlier, then its closed rejects why, none ran
+handed|removed, the frame's functions, a transformer, cancel, made now = undefined, none ran
+handed|removed, the frame's functions, a transformer, cancel, made now, then its closed rejects why, none ran
+handed|removed, the frame's functions, a source with a start, made = [object ReadableStream], ran start
+handed|removed, the frame's functions, a sink with a start, made = [object WritableStream], ran start
+handed|removed, the frame's functions, a transformer with a start, made = [object TransformStream], ran start
+handed navigated|live, the frame's code, TreeWalker, a function, made earlier, nextNode = P, ran filter
+handed navigated|live, the frame's code, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed navigated|live, the frame's code, TreeWalker, a function, its filter = true, none ran
+handed navigated|live, the frame's code, TreeWalker, a function, its nextNode = P, ran filter
+handed navigated|live, the frame's code, TreeWalker, an object, made earlier, nextNode = P, ran acceptNode
+handed navigated|live, the frame's code, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed navigated|live, the frame's code, TreeWalker, an object, its filter = true, none ran
+handed navigated|live, the frame's code, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed navigated|live, the frame's code, NodeIterator, a function, made earlier, nextNode = DIV, ran filter
+handed navigated|live, the frame's code, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed navigated|live, the frame's code, NodeIterator, a function, its filter = true, none ran
+handed navigated|live, the frame's code, NodeIterator, a function, its nextNode = DIV, ran filter
+handed navigated|live, the frame's code, NodeIterator, an object, made earlier, nextNode = DIV, ran acceptNode
+handed navigated|live, the frame's code, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed navigated|live, the frame's code, NodeIterator, an object, its filter = true, none ran
+handed navigated|live, the frame's code, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed navigated|live, the frame's code, URLSearchParams, forEach = undefined, ran pair pair
+handed navigated|live, the frame's code, Headers, forEach = undefined, ran pair pair
+handed navigated|live, the frame's code, FormData, forEach = undefined, ran pair pair
+handed navigated|live, the frame's code, a source, read, made now = {chunk, false}, ran pull
+handed navigated|live, the frame's code, a source, read, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a source, cancel, made now = undefined, ran cancel
+handed navigated|live, the frame's code, a source, cancel, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's code, a byte source, read, made now = false, ran pull
+handed navigated|live, the frame's code, a byte source, read, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a byte source, cancel, made now = undefined, ran cancel
+handed navigated|live, the frame's code, a byte source, cancel, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's code, a sink, write, made now = undefined, ran write
+handed navigated|live, the frame's code, a sink, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a sink, close, made now = undefined, ran close
+handed navigated|live, the frame's code, a sink, close, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's code, a sink, abort, made now = undefined, ran abort
+handed navigated|live, the frame's code, a sink, abort, made now, then its closed rejects why, none ran
+handed navigated|live, the frame's code, a sink with a size, write, made now = undefined, ran size
+handed navigated|live, the frame's code, a sink with a size, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a transformer, write, made now = undefined, ran transform
+handed navigated|live, the frame's code, a transformer, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's code, a transformer, close, made now = undefined, ran flush
+handed navigated|live, the frame's code, a transformer, close, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's code, a transformer, cancel, made now = undefined, none ran
+handed navigated|live, the frame's code, a transformer, cancel, made now, then its closed rejects why, none ran
+handed navigated|live, the frame's code, a source with a start, made = [object ReadableStream], ran start
+handed navigated|live, the frame's code, a sink with a start, made = [object WritableStream], ran start
+handed navigated|live, the frame's code, a transformer with a start, made = [object TransformStream], ran start
+handed navigated|live, the frame's functions, TreeWalker, a function, made earlier, nextNode = P, ran filter
+handed navigated|live, the frame's functions, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed navigated|live, the frame's functions, TreeWalker, a function, its filter = true, none ran
+handed navigated|live, the frame's functions, TreeWalker, a function, its nextNode = P, ran filter
+handed navigated|live, the frame's functions, TreeWalker, an object, made earlier, nextNode = P, ran acceptNode
+handed navigated|live, the frame's functions, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed navigated|live, the frame's functions, TreeWalker, an object, its filter = true, none ran
+handed navigated|live, the frame's functions, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed navigated|live, the frame's functions, NodeIterator, a function, made earlier, nextNode = DIV, ran filter
+handed navigated|live, the frame's functions, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed navigated|live, the frame's functions, NodeIterator, a function, its filter = true, none ran
+handed navigated|live, the frame's functions, NodeIterator, a function, its nextNode = DIV, ran filter
+handed navigated|live, the frame's functions, NodeIterator, an object, made earlier, nextNode = DIV, ran acceptNode
+handed navigated|live, the frame's functions, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed navigated|live, the frame's functions, NodeIterator, an object, its filter = true, none ran
+handed navigated|live, the frame's functions, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed navigated|live, the frame's functions, URLSearchParams, forEach = undefined, ran pair pair
+handed navigated|live, the frame's functions, Headers, forEach = undefined, ran pair pair
+handed navigated|live, the frame's functions, FormData, forEach = undefined, ran pair pair
+handed navigated|live, the frame's functions, a source, read, made now = {chunk, false}, ran pull
+handed navigated|live, the frame's functions, a source, read, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a source, cancel, made now = undefined, ran cancel
+handed navigated|live, the frame's functions, a source, cancel, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's functions, a byte source, read, made now = false, ran pull
+handed navigated|live, the frame's functions, a byte source, read, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a byte source, cancel, made now = undefined, ran cancel
+handed navigated|live, the frame's functions, a byte source, cancel, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's functions, a sink, write, made now = undefined, ran write
+handed navigated|live, the frame's functions, a sink, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a sink, close, made now = undefined, ran close
+handed navigated|live, the frame's functions, a sink, close, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's functions, a sink, abort, made now = undefined, ran abort
+handed navigated|live, the frame's functions, a sink, abort, made now, then its closed rejects why, none ran
+handed navigated|live, the frame's functions, a sink with a size, write, made now = undefined, ran size
+handed navigated|live, the frame's functions, a sink with a size, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a transformer, write, made now = undefined, ran transform
+handed navigated|live, the frame's functions, a transformer, write, made now, then its closed = pending, none ran
+handed navigated|live, the frame's functions, a transformer, close, made now = undefined, ran flush
+handed navigated|live, the frame's functions, a transformer, close, made now, then its closed = undefined, none ran
+handed navigated|live, the frame's functions, a transformer, cancel, made now = undefined, none ran
+handed navigated|live, the frame's functions, a transformer, cancel, made now, then its closed rejects why, none ran
+handed navigated|live, the frame's functions, a source with a start, made = [object ReadableStream], ran start
+handed navigated|live, the frame's functions, a sink with a start, made = [object WritableStream], ran start
+handed navigated|live, the frame's functions, a transformer with a start, made = [object TransformStream], ran start
+handed navigated|navigated, the frame's code, TreeWalker, a function, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed navigated|navigated, the frame's code, TreeWalker, a function, its filter = true, none ran
+handed navigated|navigated, the frame's code, TreeWalker, a function, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, TreeWalker, an object, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed navigated|navigated, the frame's code, TreeWalker, an object, its filter = true, none ran
+handed navigated|navigated, the frame's code, TreeWalker, an object, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, NodeIterator, a function, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed navigated|navigated, the frame's code, NodeIterator, a function, its filter = true, none ran
+handed navigated|navigated, the frame's code, NodeIterator, a function, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, NodeIterator, an object, made earlier, nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed navigated|navigated, the frame's code, NodeIterator, an object, its filter = true, none ran
+handed navigated|navigated, the frame's code, NodeIterator, an object, its nextNode throws Error of the page: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, URLSearchParams, forEach throws Error of the page: Failed to execute 'forEach' on 'URLSearchParams': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, Headers, forEach throws Error of the page: Failed to execute 'forEach' on 'Headers': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, FormData, forEach throws Error of the page: Failed to execute 'forEach' on 'FormData': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's code, a source, read, made earlier = {chunk, false}, ran pull
+handed navigated|navigated, the frame's code, a source, read, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a source, read, made now = {chunk, false}, ran pull
+handed navigated|navigated, the frame's code, a source, read, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a source, cancel, made earlier = undefined, ran cancel
+handed navigated|navigated, the frame's code, a source, cancel, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a source, cancel, made now = undefined, ran cancel
+handed navigated|navigated, the frame's code, a source, cancel, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a byte source, read, made earlier = false, ran pull
+handed navigated|navigated, the frame's code, a byte source, read, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a byte source, read, made now = false, ran pull
+handed navigated|navigated, the frame's code, a byte source, read, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a byte source, cancel, made earlier = undefined, ran cancel
+handed navigated|navigated, the frame's code, a byte source, cancel, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a byte source, cancel, made now = undefined, ran cancel
+handed navigated|navigated, the frame's code, a byte source, cancel, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a sink, write, made earlier = undefined, ran write
+handed navigated|navigated, the frame's code, a sink, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a sink, write, made now = undefined, ran write
+handed navigated|navigated, the frame's code, a sink, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a sink, close, made earlier = undefined, ran close
+handed navigated|navigated, the frame's code, a sink, close, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a sink, close, made now = undefined, ran close
+handed navigated|navigated, the frame's code, a sink, close, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a sink, abort, made earlier = undefined, ran abort
+handed navigated|navigated, the frame's code, a sink, abort, made earlier, then its closed rejects why, none ran
+handed navigated|navigated, the frame's code, a sink, abort, made now = undefined, ran abort
+handed navigated|navigated, the frame's code, a sink, abort, made now, then its closed rejects why, none ran
+handed navigated|navigated, the frame's code, a sink with a size, write, made earlier = undefined, ran size
+handed navigated|navigated, the frame's code, a sink with a size, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a sink with a size, write, made now = undefined, ran size
+handed navigated|navigated, the frame's code, a sink with a size, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a transformer, write, made earlier = undefined, ran transform
+handed navigated|navigated, the frame's code, a transformer, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a transformer, write, made now = undefined, ran transform
+handed navigated|navigated, the frame's code, a transformer, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's code, a transformer, close, made earlier = undefined, ran flush
+handed navigated|navigated, the frame's code, a transformer, close, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a transformer, close, made now = undefined, ran flush
+handed navigated|navigated, the frame's code, a transformer, close, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's code, a transformer, cancel, made earlier = undefined, none ran
+handed navigated|navigated, the frame's code, a transformer, cancel, made earlier, then its closed rejects why, none ran
+handed navigated|navigated, the frame's code, a transformer, cancel, made now = undefined, none ran
+handed navigated|navigated, the frame's code, a transformer, cancel, made now, then its closed rejects why, none ran
+handed navigated|navigated, the frame's code, a source with a start, made = [object ReadableStream], ran start
+handed navigated|navigated, the frame's code, a sink with a start, made = [object WritableStream], ran start
+handed navigated|navigated, the frame's code, a transformer with a start, made = [object TransformStream], ran start
+handed navigated|navigated, the frame's functions, TreeWalker, a function, made earlier, nextNode throws Error of the frame: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, TreeWalker, a function, made now = [object TreeWalker], none ran
+handed navigated|navigated, the frame's functions, TreeWalker, a function, its filter = true, none ran
+handed navigated|navigated, the frame's functions, TreeWalker, a function, its nextNode throws Error of the frame: Failed to execute 'nextNode' on 'TreeWalker': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, TreeWalker, an object, made earlier, nextNode = I, ran acceptNode
+handed navigated|navigated, the frame's functions, TreeWalker, an object, made now = [object TreeWalker], none ran
+handed navigated|navigated, the frame's functions, TreeWalker, an object, its filter = true, none ran
+handed navigated|navigated, the frame's functions, TreeWalker, an object, its nextNode = P, ran acceptNode
+handed navigated|navigated, the frame's functions, NodeIterator, a function, made earlier, nextNode throws Error of the frame: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, NodeIterator, a function, made now = [object NodeIterator], none ran
+handed navigated|navigated, the frame's functions, NodeIterator, a function, its filter = true, none ran
+handed navigated|navigated, the frame's functions, NodeIterator, a function, its nextNode throws Error of the frame: Failed to execute 'nextNode' on 'NodeIterator': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, NodeIterator, an object, made earlier, nextNode = P, ran acceptNode
+handed navigated|navigated, the frame's functions, NodeIterator, an object, made now = [object NodeIterator], none ran
+handed navigated|navigated, the frame's functions, NodeIterator, an object, its filter = true, none ran
+handed navigated|navigated, the frame's functions, NodeIterator, an object, its nextNode = DIV, ran acceptNode
+handed navigated|navigated, the frame's functions, URLSearchParams, forEach throws Error of the frame: Failed to execute 'forEach' on 'URLSearchParams': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, Headers, forEach throws Error of the frame: Failed to execute 'forEach' on 'Headers': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, FormData, forEach throws Error of the frame: Failed to execute 'forEach' on 'FormData': The provided callback is no longer runnable., none ran
+handed navigated|navigated, the frame's functions, a source, read, made earlier = {chunk, false}, ran pull
+handed navigated|navigated, the frame's functions, a source, read, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a source, read, made now = {chunk, false}, ran pull
+handed navigated|navigated, the frame's functions, a source, read, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a source, cancel, made earlier = undefined, ran cancel
+handed navigated|navigated, the frame's functions, a source, cancel, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a source, cancel, made now = undefined, ran cancel
+handed navigated|navigated, the frame's functions, a source, cancel, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a byte source, read, made earlier = false, ran pull
+handed navigated|navigated, the frame's functions, a byte source, read, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a byte source, read, made now = false, ran pull
+handed navigated|navigated, the frame's functions, a byte source, read, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a byte source, cancel, made earlier = undefined, ran cancel
+handed navigated|navigated, the frame's functions, a byte source, cancel, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a byte source, cancel, made now = undefined, ran cancel
+handed navigated|navigated, the frame's functions, a byte source, cancel, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a sink, write, made earlier = undefined, ran write
+handed navigated|navigated, the frame's functions, a sink, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a sink, write, made now = undefined, ran write
+handed navigated|navigated, the frame's functions, a sink, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a sink, close, made earlier = undefined, ran close
+handed navigated|navigated, the frame's functions, a sink, close, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a sink, close, made now = undefined, ran close
+handed navigated|navigated, the frame's functions, a sink, close, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a sink, abort, made earlier = undefined, ran abort
+handed navigated|navigated, the frame's functions, a sink, abort, made earlier, then its closed rejects why, none ran
+handed navigated|navigated, the frame's functions, a sink, abort, made now = undefined, ran abort
+handed navigated|navigated, the frame's functions, a sink, abort, made now, then its closed rejects why, none ran
+handed navigated|navigated, the frame's functions, a sink with a size, write, made earlier = undefined, ran size
+handed navigated|navigated, the frame's functions, a sink with a size, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a sink with a size, write, made now = undefined, ran size
+handed navigated|navigated, the frame's functions, a sink with a size, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a transformer, write, made earlier = undefined, ran transform
+handed navigated|navigated, the frame's functions, a transformer, write, made earlier, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a transformer, write, made now = undefined, ran transform
+handed navigated|navigated, the frame's functions, a transformer, write, made now, then its closed = pending, none ran
+handed navigated|navigated, the frame's functions, a transformer, close, made earlier = undefined, ran flush
+handed navigated|navigated, the frame's functions, a transformer, close, made earlier, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a transformer, close, made now = undefined, ran flush
+handed navigated|navigated, the frame's functions, a transformer, close, made now, then its closed = undefined, none ran
+handed navigated|navigated, the frame's functions, a transformer, cancel, made earlier = undefined, none ran
+handed navigated|navigated, the frame's functions, a transformer, cancel, made earlier, then its closed rejects why, none ran
+handed navigated|navigated, the frame's functions, a transformer, cancel, made now = undefined, none ran
+handed navigated|navigated, the frame's functions, a transformer, cancel, made now, then its closed rejects why, none ran
+handed navigated|navigated, the frame's functions, a source with a start, made = [object ReadableStream], ran start
+handed navigated|navigated, the frame's functions, a sink with a start, made = [object WritableStream], ran start
+handed navigated|navigated, the frame's functions, a transformer with a start, made = [object TransformStream], ran start

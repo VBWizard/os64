@@ -115,8 +115,12 @@ mutants = [
      '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||\n'
      '            !input_holds(hold))', CSP),
     ('root-implicit-validates-first', YONDER,
-     '        if (form_sandbox_refuses(p, false))\n            return;\n        const os64_page_control_t *button',
-     '        if (false)\n            return;\n        const os64_page_control_t *button', CSP),
+     '        if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '        if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||', CSP),
+    ('implicit-sandbox-stops-the-click', YONDER,
+     '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {\n',
+     '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {\n'
+     '        if (form_sandbox_refuses(p, false))\n            return;\n', CSP),
     ('jsaddress-ignores-sandbox', SCRIPTS,
      '    if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {\n        sandbox_refused(s, "a javascript: address',
      '    if (false) {\n        sandbox_refused(s, "a javascript: address', CSP),

@@ -377,9 +377,11 @@ int64_t d_replace(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *n
  * `parent`'s children, D_REMOVE takes it out. What the move may connect is
  * found before it, while a fragment still holds its children: the scripts,
  * when the host takes them, and the iframes, when the cluster has frames.
- * After it each is turned in tree order (d_connected_run): a script handed
- * to the host, which may run it at once, inside the verb; an iframe owed
- * its birth load hears it there. 0, or -1 with the exception thrown: the
+ * A `parent` that is a script still waiting to run (d_script_waiting) is
+ * prepared by what goes into it, and first. After the move each is turned
+ * in that order, then the tree's (d_connected_run): a script handed to the
+ * host, which may run it at once, inside the verb; an iframe owed its
+ * birth load hears it there. 0, or -1 with the exception thrown: the
  * verb's own failure, or a sticky one a script or listener run inside it
  * left pending, which is kept as it is. */
 int d_tree_change(os64_dom_t *dom, JSContext *ctx, int op, const os64_html_node_t *parent,
@@ -391,15 +393,18 @@ int d_tree_change(os64_dom_t *dom, JSContext *ctx, int op, const os64_html_node_
     bool scripts = dom->options.script_connected != NULL;
     bool iframes = dom->cluster != NULL && dom->cluster->frame_wanted != NULL;
     if (op != D_REMOVE && child != NULL && (scripts || iframes)) {
-        found = d_connect_collect(child, scripts, iframes, few, 8);
+        size_t own = scripts && (child->kind != OS64_HTML_FRAGMENT || child->first_child != NULL) &&
+            d_script_waiting(parent);
+        found = own + d_connect_collect(child, scripts, iframes, few + own, 8 - own);
         if (found > 8) {
             connects = d_alloc(dom, found * sizeof(*connects));
             if (connects == NULL) {
                 d_error(ctx, "QuotaExceededError", "DOM connection list quota exceeded");
                 return -1;
             }
-            d_connect_collect(child, scripts, iframes, connects, found);
+            d_connect_collect(child, scripts, iframes, connects + own, found - own);
         }
+        if (own) connects[0] = parent;
         for (size_t i = 0; i < found; i++) os64_html_hold(dom->document, connects[i]);
     }
     int64_t status = op == D_REMOVE ? d_remove(dom, (os64_html_node_t *)child) :
@@ -550,6 +555,17 @@ static JSValue property(JSContext *ctx, JSValueConst self, int argc,
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
+    if (set && magic == D_TEXT_CONTENT) {
+        /* Node.textContent takes a TrustedScript whatever the node, and a
+         * script's is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
+         * 14). */
+        bool script = node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
+                      node->tag == OS64_HTML_TAG_SCRIPT;
+        JSValue own = d_trusted_text(ctx, value, D_TRUSTED_SCRIPT, script ? "HTMLScriptElement textContent" : NULL);
+        JSValue result = d_content_set(dom, ctx, node, magic, own);
+        JS_FreeValue(ctx, own);
+        return result;
+    }
     if (magic >= D_TEXT_CONTENT && magic <= D_OUTER_HTML)
         return set ? d_content_set(dom, ctx, node, magic, value) : d_content_get(dom, ctx, node, magic);
     if (magic == D_ID || magic == D_CLASS) {
@@ -918,7 +934,7 @@ int d_node_install(os64_dom_t *dom, JSContext *ctx)
         {"nodeType", D_TYPE, false}, {"nodeName", D_NAME, false}, {"tagName", D_TAG, false},
         {"documentElement", D_DOCUMENT_ELEMENT, false}, {"head", D_HEAD, false}, {"body", D_BODY, true},
         {"textContent", D_TEXT_CONTENT, true}, {"nodeValue", D_NODE_VALUE, true}, {"data", D_DATA, true},
-        {"innerHTML", D_INNER_HTML, true}, {"outerHTML", D_OUTER_HTML, false},
+        {"innerHTML", D_INNER_HTML, true}, {"outerHTML", D_OUTER_HTML, true},
         {"id", D_ID, true}, {"className", D_CLASS, true}, {"value", D_VALUE, true},
         {"checked", D_CHECKED, true}, {"selectedIndex", D_SELECTED_INDEX, true},
         {"type", D_CONTROL_TYPE, true}

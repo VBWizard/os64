@@ -461,8 +461,9 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
         n->tag = os64_html_tag_from_name(n->name);
         /* A document of its own's script is born marked by its host (a
          * script it writes never runs, wherever it is moved); zero bits for
-         * every other parser. */
-        if (n->tag == OS64_HTML_TAG_SCRIPT)
+         * every other parser. One in a template's contents is not the
+         * document's to run or refuse, and is left as it is. */
+        if (n->tag == OS64_HTML_TAG_SCRIPT && p->created_binding != 0 && !contents_open(p))
             n->binding |= p->created_binding;
     } else {
         if (ns == SVG)
@@ -1934,6 +1935,8 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
         }
         if (t->type == H_END_INPUT) {
             h_error(p, "eof-in-text");
+            HNode *cut = h_current(p);
+            if (named(cut, "script")) cut->binding = (uint8_t)((cut->binding & ~p->created_binding) | OS64_HTML_BINDING_CUT);
             pop(p);
             p->mode = p->original_mode;
             return true;

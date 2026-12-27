@@ -1,0 +1,132 @@
+none|window|door|appendChild(text)|result|ok string at once a,
+none|window|door|appendChild(text)|ran|a,
+none|window|door|append(text, text)|result|ok string at once 1,2,
+none|window|door|append(text, text)|ran|1,2,
+none|window|door|appendChild twice|result|ok string at once 1,
+none|window|door|appendChild twice|ran|1,
+none|window|door|a fragment of two texts|result|ok string at once 1,2,
+none|window|door|a fragment of two texts|ran|1,2,
+none|window|door|insertBefore|result|ok string at once a,
+none|window|door|insertBefore|ran|a,
+none|window|door|prepend|result|ok string at once a,
+none|window|door|prepend|ran|a,
+none|window|door|replaceChildren|result|ok string at once a,
+none|window|door|replaceChildren|ran|a,
+none|window|door|textContent|result|ok string at once a,
+none|window|door|textContent|ran|a,
+none|window|door|text|result|ok string at once a,
+none|window|door|text|ran|a,
+none|window|door|innerText|result|ok string at once a,
+none|window|door|innerText|ran|a,
+none|window|door|innerHTML|result|ok string at once a,
+none|window|door|innerHTML|ran|a,
+none|window|door|insertAdjacentText|result|ok string at once a,
+none|window|door|insertAdjacentText|ran|a,
+none|window|door|insertAdjacentHTML|result|ok string at once a,
+none|window|door|insertAdjacentHTML|ran|a,
+none|window|door|setHTMLUnsafe|result|ok string at once a,
+none|window|door|setHTMLUnsafe|ran|a,
+none|window|door|a comment, then text|result|ok string at once a,
+none|window|door|a comment, then text|ran|a,
+none|window|door|an empty text, then its data|result|ok string at once -
+none|window|door|an empty text, appendData|result|ok string at once -
+none|window|door|an empty text, its data, then a comment|result|ok string at once data, answered string data alone -
+none|window|door|an empty text, its data, then a comment|ran|data,
+none|window|door|an empty text, its data, then removing it|result|ok string at once -
+none|window|door|an element whose text is not the script's|result|ok string at once -
+none|window|door|an element, then text into the element|result|ok string at once -
+none|window|door|text into a grandchild, then a child removed|result|ok string at once -
+none|window|door|normalize|result|ok string at once -
+none|window|door|splitText of data set later|result|ok string at once s,
+none|window|door|splitText of data set later|ran|s,
+none|window|door|white space, then text|result|ok string at once -
+none|window|door|its data, then a comment removed|result|ok string at once -
+none|window|door|its data, then textContent emptied|result|ok string at once -
+none|window|door|its data, then a comment replaced by one|result|ok string at once data,
+none|window|door|its data, then a comment replaced by one|ran|data,
+none|window|door|its data, then a child moved within|result|ok string at once -
+none|window|door|its data, then a range deleted|result|ok string at once -
+none|window|door|its data, then outerHTML of a child|result|ok string at once data,more,
+none|window|door|its data, then outerHTML of a child|ran|data,more,
+none|window|door|src =|result|ok string at once -
+none|window|door|src =|ran|mark,
+none|window|door|setAttribute src|result|ok string at once -
+none|window|door|setAttribute src|ran|mark,
+none|window|door|setAttributeNS src|result|ok string at once -
+none|window|door|setAttributeNS src|ran|mark,
+none|window|door|setAttributeNode src|result|ok string at once -
+none|window|door|setAttributeNode src|ran|mark,
+none|window|door|src empty|result|ok string at once -
+none|window|door|src empty|calls|later error event
+none|window|door|src empty, then a real src|result|ok string at once -
+none|window|door|src empty, then a real src|ran|mark,
+none|window|door|src twice|result|ok string at once -
+none|window|door|src twice|ran|mark,
+none|window|door|src, then text|result|ok string at once -
+none|window|door|src, then text|ran|mark,
+none|window|door|text, then src|result|ok string at once text,
+none|window|door|text, then src|ran|text,
+none|window|door|src in a namespace|result|ok string at once -
+none|window|door|toggleAttribute src|result|ok string at once -
+none|window|door|src: load event|result|ok string at once -
+none|window|door|src: load event|calls|later load event
+none|window|door|src: load event|ran|mark,
+none|window|door|an Attr held, its value|result|ok string at once - answered string before -
+none|window|door|an Attr held, its value|ran|mark,
+none|window|door|type text/plain, text|result|ok string at once -
+none|window|door|type text/plain, text, then the type removed|result|ok string at once -
+none|window|door|type text/plain, text, the type removed, a comment|result|ok string at once a,
+none|window|door|type text/plain, text, the type removed, a comment|ran|a,
+none|window|door|type text/plain, src, the type removed, src again|result|ok string at once -
+none|window|door|type text/plain, src, the type removed, src again|ran|mark,
+none|window|door|type text/plain, src, the type removed, text|result|ok string at once -
+none|window|door|type text/plain, src, the type removed, text|ran|mark,
+none|window|door|type module, text|result|ok string at once -
+none|window|door|type module, text|ran|m,
+none|window|door|type module, src|result|ok string at once -
+none|window|door|type module, src|ran|mark,
+none|window|door|nomodule, text|result|ok string at once -
+none|window|door|in a shadow tree|result|ok string at once shadow,
+none|window|door|in a shadow tree|ran|shadow,
+none|window|door|in a disconnected tree|result|ok string at once gone, answered string disconnected -
+none|window|door|in a disconnected tree|ran|gone,
+none|window|door|in a made document|result|ok string at once -
+none|window|door|moved while empty, then text|result|ok string at once moved,
+none|window|door|moved while empty, then text|ran|moved,
+none|window|door|innerHTML's empty script|result|ok string at once -
+none|window|door|innerHTML's empty script, src|result|ok string at once -
+none|window|door|setHTMLUnsafe's empty script, runScripts true|result|ok string at once u,
+none|window|door|setHTMLUnsafe's empty script, runScripts true|ran|u,
+none|window|door|createContextualFragment's empty script|result|ok string at once c,
+none|window|door|createContextualFragment's empty script|ran|c,
+none|window|door|the parser's empty script, text|result|ok string at once p, answered string async true
+none|window|door|the parser's empty script, text|ran|p,
+none|window|door|the parser's empty script, src|result|ok string at once - answered string async true
+none|window|door|the parser's empty script, src|ran|mark,
+none|window|door|the parser's white space script, text|result|ok string at once -
+none|window|door|an empty clone of a script that ran|result|ok string at once ran, (before ran,)
+none|window|door|an empty clone of a script that ran|ran|ran,
+none|window|door|a script that ran, emptied, then text|result|ok string at once ran, (before ran,)
+none|window|door|a script that ran, emptied, then text|ran|ran,
+none|window|door|insertAdjacentHTML of a script, runScripts absent|result|ok string at once -
+none|window|door|src set on innerHTML's script that has text|result|ok string at once -
+none|window|door|an import map, given text|result|ok string at once -
+none|window|door|an import map, given text|calls|type importmap
+none|window|door|a sandboxed scheme: src that does not parse|result|ok string at once -
+none|window|door|a sandboxed scheme: src that does not parse|calls|later error event
+none|window|door|mutation records and microtasks|result|ok string at once -
+none|window|door|mutation records and microtasks|calls|script sees 1 ; returned ; later micro ; later records 1
+none|window|door|a script inside a script|result|ok string at once inner,
+none|window|door|a script inside a script|ran|inner,
+none|window|door|a script and text inside a script|result|ok string at once outer,inner,
+none|window|door|a script and text inside a script|ran|outer,inner,
+none|window|door|a fragment: text for it, and a script|result|ok string at once outer,inner,
+none|window|door|a fragment: text for it, and a script|ran|outer,inner,
+none|window|door|two empty scripts, the first fills the second|result|ok string at once 1,2,3,
+none|window|door|two empty scripts, the first fills the second|ran|1,2,3,
+none|window|door|its text removes it|result|ok string at once r, answered boolean false
+none|window|door|its text removes it|ran|r,
+none|window|door|its text throws|result|ok string at once - answered string returned
+none|window|door|its text throws|calls|window heard Uncaught 5
+none|window|door|its text appends more text to it|result|ok string at once 1,
+none|window|door|its text appends more text to it|ran|1,

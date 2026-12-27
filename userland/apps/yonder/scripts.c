@@ -3501,10 +3501,8 @@ static Item *import_map_prepare(yonder_scripts_t *s, const os64_html_node_t *scr
     it->importmap = true;
     it->external = os64_html_attr(script, "src") != NULL;
     // The item is named by its index from here, as a module's is. The
-    // runtime and its binding are made now, as a module script makes them,
-    // so the element is marked started even when it is the page's first
-    // script: a mark skipped would let a script move it and register it
-    // again, or retype it and run its JSON.
+    // runtime and its binding are made now, as a module script makes them:
+    // the binding parses the map.
     uint32_t index = (uint32_t)(it - s->items);
     if (!ensure_modules(s)) {
         if (!s->dead)
@@ -3658,8 +3656,7 @@ static bool nomodule(yonder_scripts_t *s, const os64_html_node_t *script)
 {
     if (!s->options.modern || os64_html_attr(script, "nomodule") == NULL)
         return false;
-    if (s->dom != NULL)
-        (void)os64_dom_script_start(s->dom, script);
+    (void)os64_dom_script_start(s->dom, script);
     return true;
 }
 
@@ -3677,8 +3674,7 @@ static bool sandbox_refuses_script(yonder_scripts_t *s, const os64_html_node_t *
 {
     if (!(s->options.sandbox & WAY_SANDBOX_SCRIPTS))
         return false;
-    if (s->dom != NULL)
-        (void)os64_dom_script_start(s->dom, script);
+    (void)os64_dom_script_start(s->dom, script);
     return true;
 }
 
@@ -3695,8 +3691,7 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
     // element's): marked started, so it never runs wherever it goes next,
     // and nothing is fetched or waited for.
     if (os64_html_node_document(script) != s->doc->document) {
-        if (s->dom != NULL)
-            (void)os64_dom_script_start(s->dom, script);
+        (void)os64_dom_script_start(s->dom, script);
         return YONDER_STOP_RESUME;
     }
     if (sandbox_refuses_script(s, script))
@@ -3715,8 +3710,10 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
     Item *it = item_new(s, script, mode);
     if (it == NULL)
         return YONDER_STOP_RESUME;
-    if (s->dom != NULL)
-        (void)os64_dom_script_start(s->dom, script);
+    // Started now, binding or none: a page's first async or deferred script
+    // waits here while the scripts after it may move it, fill it or give it
+    // another src, which must not prepare it a second time.
+    (void)os64_dom_script_start(s->dom, script);
     if (!src) {
         if (!inline_source(s, it))
             fail_item(s, it, "the inline script is longer than a script may be");
@@ -4270,6 +4267,10 @@ void yonder_scripts_pointer_cancel(yonder_scripts_t *s)
 bool yonder_scripts_pointer_active(const yonder_scripts_t *s)
 {
     return s && !s->dead && os64_dom_pointer_active(s->dom);
+}
+void yonder_scripts_frame_press(yonder_scripts_t *s, const os64_html_node_t *frame, bool down)
+{
+    if (s && !s->dead && s->dom) os64_dom_pointer_frame_press(s->dom, frame, down);
 }
 bool yonder_scripts_press_disabled(const yonder_scripts_t *s, const os64_html_node_t *node, bool *disabled)
 {

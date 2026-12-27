@@ -237,7 +237,8 @@ lists and a mark's or measure's detail, a Range's rects, a
 `getComputedStyle` declaration, a `matchMedia` list, a
 `structuredClone` copy). What it throws is made in its own realm, as
 Chrome 159 makes it; Chrome's exceptions are kept where they are made: a
-WebIDL default `toJSON` makes its object in the member's realm, and
+WebIDL default `toJSON` makes its object, and Trusted Types'
+`getTypeMapping` its objects, in the member's realm, and
 `structuredClone`'s DataCloneError is the receiver's. A promise a
 member's steps make is the realm's of the object it was called on, and
 so are its value and what a step rejects it with: a window's member's
@@ -258,7 +259,8 @@ count) and acts on it. History, the Selection API's members,
 `crypto.subtle` and its methods, Navigator, Screen and the two plugin
 lists resolve this way. An object that keeps a record naming its window
 (Performance and its timing objects, a Range, a TreeWalker or
-NodeIterator, a MediaQueryList, a Storage) answers for that window, and
+NodeIterator, a MediaQueryList, a Storage, a Trusted Types factory or
+policy) answers for that window, and
 a document's makers (`createEvent`, `createRange`, `createTreeWalker`,
 `createNodeIterator`) make in the realm the document was made in, as
 `d_wrap` does. A receiver whose window is gone, its departure finished
@@ -279,6 +281,38 @@ origin is answered, as Chrome answers it. Every member that finds its
 window from its receiver, by identity or by its record, asks it when that window is
 another's; a node's members keep the node rules instead. Window and
 Location keep their own checks (`d_member_access`).
+
+**A callback whose answer is needed at once** (`DSynchronousCallback`,
+report.c). It is captured where it is handed over and called through
+`d_synchronous_call` or `d_synchronous_invoke`. It runs only while both
+its own window and the window whose code handed it over are there
+(`d_capture_retired`, Blink's rule), and a call of one that can run no
+more throws a plain Error, "The provided callback is no longer
+runnable." (Chrome's words have the member's name before them, and its
+Error is the callback's window's where yonder's is the member's:
+DEBTS.md, "Under the Chrome agent many of the binding's refusals".) Code
+of a window that has gone still runs, and a callback it hands over is
+taken with the ordinary answer and refused at its call. By what takes
+it, with Chrome 159's answer when a removed or navigated frame's code
+hands over a live page's function:
+
+| what takes it | Chrome 159 | yonder | captured |
+|---|---|---|---|
+| `createTreeWalker`, a function or an object | made, its `filter` the one given; `nextNode` throws the Error | the same | `tt_hand_handed.html`, the frame's code, `TreeWalker` |
+| `createNodeIterator`, a function or an object | the same | the same | the same page, `NodeIterator` |
+| `URLSearchParams`' `forEach` | throws the Error, nothing called | the same | the same page, `URLSearchParams` |
+| `Headers`' `forEach` | the same | the same | the same page, `Headers` |
+| `FormData`'s `forEach` | the same | the same | the same page, `FormData` |
+| `createPolicy`, a Trusted Types policy's callbacks | made; its `createHTML` throws the Error | the same | `tt_hand_callbacks.html`, the policies the frame's code made |
+| a stream's callbacks and a strategy's `size` | not this rule: the callback runs (but a transformer's `cancel`, which Chrome does not run for a live frame's code either) | the Error: thrown by the constructor for a `start`, else what the operation rejects with | `tt_hand_handed.html`, the frame's code; DEBTS.md, "A stream's callbacks are refused once their window" |
+
+The page's code handing over a removed frame's function is refused the
+same way by all of them, but for two: Chrome runs a stream's callback
+there too, and it asks the rule of a filter that is an object about the
+object's window, so a page's object whose `acceptNode` is the frame's
+function runs, where yonder refuses it (DEBTS.md, "A page's filter
+object is refused"). The pages are in `tools/tt_captures`; their rows
+are cases of the DOM host's `tt` part.
 
 Child collections and tag queries are native live objects with `length`,
 `item(index)` and indexed access. A query refreshes against the HTML version;
@@ -332,7 +366,8 @@ it like any other value: a page that asks in a loop holds only what it keeps.
 
 Template contents are a separate fragment:
 ordinary children/textContent follow actual children, while innerHTML uses
-that contents fragment. outerHTML is read-only in this slice.
+that contents fragment. outerHTML writes the element's own markup and, set,
+puts what it parses in the element's place (MEMBERS.md § The HTML family, as built).
 
 Strings cross the native boundary as UTF-8. NUL and lone UTF-16 surrogates
 become U+FFFD, while valid surrogate pairs retain their character; web
@@ -352,10 +387,10 @@ connect runs and a moved control keeps its form:
 
 - **ParentNode** (document, element, fragment): `append`, `prepend`,
   `replaceChildren`. **ChildNode** (element, text, comment, doctype): `before`,
-  `after`, `replaceWith`, `remove`. Arguments are nodes or strings (a string
-  is a Text node), and several are gathered into a fragment first, as the
-  standard does, so a refused insertion leaves them in that fragment. Every
-  argument is converted before the tree is read (a string's conversion
+  `after`, `replaceWith`, `remove`. Arguments are nodes or strings (a string,
+  or a TrustedScript's text, is a Text node), and several are gathered into
+  a fragment first, as the standard does, so a refused insertion leaves them
+  in that fragment. Every argument is converted before the tree is read (a string's conversion
   runs script), and a lone node replacing an element's children is judged
   (`os64_html_may_insert`) before it is moved anywhere.
   A document keeps its `<html>` element (libhtml's rule, which every reader

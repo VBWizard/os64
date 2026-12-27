@@ -168,6 +168,12 @@ insert_adjacent_html.html	beforeBegin content again, with next sibling
 insert_adjacent_html.html	beforeBegin content without next sibling
 insert_adjacent_html.html	beforeBegin content2 test again, now that there's a next sibling
 insert_adjacent_html.html	beforeBegin content2 without next sibling
+outerhtml-01.html	outerHTML: child of #document
+outerhtml-02.html	outerHTML and string conversion: null.
+outerhtml-02.html	outerHTML and string conversion: number.
+outerhtml-02.html	outerHTML and string conversion: toString.
+outerhtml-02.html	outerHTML and string conversion: undefined.
+outerhtml-02.html	outerHTML and string conversion: valueOf.
 parsed-document-origin.window.html	DOMParser's parseFromString() with text/html
 parsed-document-origin.window.html	Document.parseHTMLUnsafe()
 parsed-document-origin.window.html	This document has a tuple origin (prerequisite for the tests below)
@@ -180,31 +186,53 @@ positional-html-into-script-safe.html	NonDocumentTypeChildNode.afterHTMLUnsafe()
 positional-html-into-script-safe.html	NonDocumentTypeChildNode.beforeHTMLUnsafe() on child of HTML script element is not a no-op
 positional-html-into-script-safe.html	NonDocumentTypeChildNode.replaceWithHTMLUnsafe() on child of HTML script element is not a no-op
 positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.afterHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Comment.beforeHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.beforeHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Comment.beforeHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.beforeHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Comment.replaceWithHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.replaceWithHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Comment.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Comment.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.afterHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.afterHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.afterHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.afterHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (template.content) (runScripts=false)
 positional-methods.html	Only unsafe variants should run scripts: Element.appendHTMLUnsafe (template.content) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.beforeHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.beforeHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.beforeHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.beforeHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (template.content) (runScripts=false)
 positional-methods.html	Only unsafe variants should run scripts: Element.prependHTMLUnsafe (template.content) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.replaceWithHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.replaceWithHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Element.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Element.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Text.afterHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.afterHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Text.afterHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.afterHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Text.beforeHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.beforeHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Text.beforeHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.beforeHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Text.replaceWithHTMLUnsafe (Element) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.replaceWithHTMLUnsafe (Element) (runScripts=true)
 positional-methods.html	Only unsafe variants should run scripts: Text.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=false)
+positional-methods.html	Only unsafe variants should run scripts: Text.replaceWithHTMLUnsafe (ShadowRoot) (runScripts=true)
 positional-methods.html	Position check: Comment.afterHTMLUnsafe (Element)
 positional-methods.html	Position check: Comment.afterHTMLUnsafe (ShadowRoot)
 positional-methods.html	Position check: Comment.beforeHTMLUnsafe (Element)
@@ -324,5 +352,7 @@ tentative/stream-positional.html	streamBeforeHTML is not exposed on DocumentType
 tentative/stream-positional.html	streamBeforeHTMLUnsafe is not exposed on DocumentType
 tentative/stream-positional.html	streamReplaceWithHTML is not exposed on DocumentType
 tentative/stream-positional.html	streamReplaceWithHTMLUnsafe is not exposed on DocumentType
+tentative/unclosed-script-already-started.html	Control: closed <script> from setHTMLUnsafe({runScripts: true}) runs
+tentative/unclosed-script-already-started.html	Unclosed <script> from createContextualFragment() never runs
 tentative/unclosed-script-already-started.html	Unclosed <script> from innerHTML never runs once connected
 tentative/unclosed-script-already-started.html	Unclosed <script> from setHTMLUnsafe({runScripts: true}) never runs

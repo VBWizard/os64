@@ -572,7 +572,7 @@ static double tr_progress(const FRecord *r, double now)
 }
 
 // Finished at `now`: its end is the layout's time, so a frame's update
-// sees it cross into after (§ 6, one rule for the three doors).
+// sees it cross into after (§ 6, one rule whatever asks).
 static void tr_finish(FRecord *r, double now)
 {
     r->state = F_TR_FINISHED;
@@ -3567,12 +3567,16 @@ int32_t f_props_placed(const FProps *props)
     return -1;
 }
 
+bool f_prop_ticks(garb_prop_t p)
+{
+    return !animatable(p) || ticks_in_place(p);
+}
+
 bool f_motion_ticks(const FMotion *m)
 {
     for (int32_t a = 0; a < m->nanims; a++)
         for (int p = 0; p < GARB_NPROPS; p++)
-            if (f_props_has(&m->anims[a].props, (garb_prop_t)p) && animatable((garb_prop_t)p) &&
-                !ticks_in_place((garb_prop_t)p))
+            if (f_props_has(&m->anims[a].props, (garb_prop_t)p) && !f_prop_ticks((garb_prop_t)p))
                 return false;
     return true;
 }

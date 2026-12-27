@@ -591,11 +591,16 @@ struct DTimer {
  * the sheets' listener is reading. FORCE_ASYNC: a script's FORCE ASYNC
  * (HTML § 4.12.1), set on a script libdom makes for a script and cleared
  * when its async attribute is set or removed through libdom's door (a
- * removal that finds no attribute changes nothing); a parser's script
- * never has it (HTML sets it when one is prepared: DEBTS, "A parsed
- * script reads `async` false"). */
+ * removal that finds no attribute changes nothing), and set on a parser's
+ * script with no `async` when its parser is done with it
+ * (os64_dom_script_parsed). OS64_HTML_BINDING_CUT is libhtml's, on a script
+ * its parse ended inside of: such a script is prepared by nothing
+ * (window.c, script_held), and a clone of it is an ordinary script. One a
+ * fragment parse cut is STARTED too, so its clones are (d_members_made,
+ * d_script_mark_tree). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
        D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
+_Static_assert(OS64_HTML_BINDING_CUT > D_BINDING_FORCE_ASYNC * 2 - 1, "libhtml's binding bit is none of libdom's");
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
 #define D_RULE_INTERFACES 8
 /* A document of its own's WRITER (implementation.c, THE WRITER): the
@@ -629,9 +634,62 @@ typedef struct {
     char url[OS64_DOM_URL_MAX];
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
 } DNavigation;
+/* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was
+ * written on, foot first, each held, so a move or a loss clears the chain
+ * it set even where the flat tree has since changed under it (a slot
+ * removed, an ancestor given a shadow root, fallback content replaced), a
+ * removal took part of it out or an adoption took it to another document:
+ * climbing the tree as it is now would miss those. No bit stands that the
+ * record does not name.
+ *
+ * d_state_chain_move writes the bit on `to` and its flat-tree ancestors as
+ * the tree stands, and clears it on the recorded nodes the new chain does
+ * not hold, the new ones first; a node on both is not written, so a tail
+ * the two chains share keeps its bit untouched. The same foot in a tree
+ * that has not moved beyond its state bits (`version`) costs the compare.
+ * A chain is as long as the tree is deep (libhtml's depth limit) and one
+ * that cannot be recorded for want of memory is not written: the old one
+ * is cleared and nothing stands. `labels`: a <label> on the chain brings
+ * its labelled control, without that control's ancestors (Chrome 159, kit
+ * frames-f3/click reports/chrome-h1m2-20261225-160549, phase label);
+ * `controls` is how many the record holds. `spare` is the second buffer a
+ * move builds the new chain in.
+ *
+ * d_state_chain_clear clears the recorded nodes' bits and forgets them;
+ * d_state_chain_free forgets them with their bits left (a document that
+ * ends) and gives the buffers back. `dom` is the binding whose storage the
+ * record is, NULL for a host's (dom/pointer.h's bare pointer). */
+typedef struct {
+    const os64_html_node_t **nodes, **spare;
+    size_t n, cap, controls;
+    uint64_t version;
+    uint8_t bit;
+    bool labels;
+} DStateChain;
+#define D_FOCUS_CHAIN  {.bit = OS64_HTML_STATE_FOCUS_WITHIN}
+#define D_HOVER_CHAIN  {.bit = OS64_HTML_STATE_HOVER, .labels = true}
+#define D_ACTIVE_CHAIN {.bit = OS64_HTML_STATE_ACTIVE, .labels = true}
+static inline const os64_html_node_t *d_state_chain_foot(const DStateChain *c)
+{
+    return c->n != 0 ? c->nodes[0] : NULL;
+}
+void d_state_chain_move(os64_dom_t *dom, const os64_html_document_t *doc, DStateChain *c,
+                        const os64_html_node_t *to);
+void d_state_chain_clear(const os64_html_document_t *doc, DStateChain *c);
+void d_state_chain_free(os64_dom_t *dom, const os64_html_document_t *doc, DStateChain *c);
+/* Turns `on` on and `off` off at an element, through the door that logs the
+ * change for the cascade; one whose bits stand already writes nothing. */
+void d_state_write(const os64_html_node_t *node, uint8_t on, uint8_t off);
 /* Native mouse state is held by the document, not by synthetic Event objects. */
 typedef struct {
     const os64_html_node_t *physical, *effective, *legacy, *pending, *capture, *down[3];
+    /* What :hover and :active match (HOVER.md): their records, and the node
+     * each is asked to stand at (held, or NULL), which a removal moves to
+     * the nearest ancestor left. `state_owed`: a removal the records do not
+     * show yet (d_pointer_fixup). */
+    DStateChain hover, active;
+    const os64_html_node_t *hover_at, *active_at;
+    bool state_owed;
     os64_dom_event_t last;
     /* The screen position of the last sample this binding was given and
      * whether there was one (`seen`, from the binding's birth on), and the
@@ -645,6 +703,11 @@ typedef struct {
 } DPointer;
 int d_pointer_install(os64_dom_t *, JSContext *, JSValueConst);
 void d_pointer_drain(os64_dom_t *);
+/* What a noted removal owes the records of :hover and :active: both moved
+ * to the node left. It writes state bits, so it runs where the document may
+ * change, never inside the mutation's own listener (which is what notes
+ * it): beside the focus's fixup. No events, and no script. */
+void d_pointer_fixup(os64_dom_t *);
 int d_event_in_task(os64_dom_t *, JSContext *, const os64_html_node_t *, const os64_dom_event_t *,
                     bool *, os64_js_outcome_t *);
 
@@ -1518,24 +1581,17 @@ struct os64_dom {
      * steps nested inside one that no person made (a listener's focus()
      * or blur()), each time putting back what it found. */
     bool focus_person;
-    /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
-     * (the recorded chain's foot, below, held there, or NULL); the focused
-     * element let go while the fixup was owed, whose blur that fixup sends
-     * (held, or NULL); and the focused element the owed fixup's removal
-     * took (held, or NULL), which the fixup lets go only while it is still
-     * the focus, so a focus made in between is never taken for it. */
-    const os64_html_node_t *focus_within, *focus_gone, *focus_taken;
-    /* Every node FOCUS_WITHIN was written on, foot first (each held), so a
-     * move or a loss clears the chain it set even where the flat tree has
-     * since changed under it (a slot removed, an ancestor given a shadow
-     * root, fallback content replaced) or a removal took part of it out:
-     * climbing the tree as it is now would miss those (focus.c
-     * within_move). `focus_spare` is the second buffer a move builds the
-     * new chain in. */
-    const os64_html_node_t **focus_chain, **focus_spare;
-    size_t focus_chain_n, focus_chain_cap;
-    /* The document version beyond its focus bits
-     * (os64_html_version_beyond_focus) and the host's style generation the
+    /* The focused element let go while the fixup was owed, whose blur that
+     * fixup sends (held, or NULL); and the focused element the owed fixup's
+     * removal took (held, or NULL), which the fixup lets go only while it
+     * is still the focus, so a focus made in between is never taken for
+     * it. */
+    const os64_html_node_t *focus_gone, *focus_taken;
+    /* FOCUS_WITHIN's record: the focused element's flat-tree inclusive
+     * ancestors, moved by focus.c within_move. */
+    DStateChain focus_chain;
+    /* The document version beyond its state bits
+     * (os64_html_version_beyond_state) and the host's style generation the
      * focus step last judged the focused element and recorded its chain
      * at; `focus_step_judged` false until a step has, or after a step that
      * had no generation to key on. */
@@ -2055,10 +2111,11 @@ static inline JSValue d_dictionary_get_atom(JSContext *ctx, JSValueConst dict, J
     return JS_GetPropertyUnheard(ctx, dict, name);
 }
 /* argv[1] as (SetHTMLUnsafeOptions or TrustedHTMLParserOptions), for
- * member `op` of `interface` (content.c): 0, or -1 thrown. */
-int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv);
+ * member `op` of `interface` (content.c): 0, or -1 thrown. `*run` is its
+ * `runScripts`; NULL for a member that does not read it. */
+int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv, bool *run);
 /* The dictionary alone, `options` an object, undefined or null. */
-int d_html_options_value(JSContext *ctx, JSValueConst options);
+int d_html_options_value(JSContext *ctx, JSValueConst options, bool *run);
 JSValue d_html_error(JSContext *ctx, int64_t status);
 JSValue d_page_error(JSContext *ctx, int64_t status);
 DValue *d_retain(os64_dom_t *dom, JSContext *ctx, JSValue value);
@@ -2587,7 +2644,17 @@ void d_outcome_fold(os64_js_outcome_t *into, const os64_js_outcome_t *from);
 os64_js_status_t d_task_finish(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
-int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root);
+/* The scripts a parse made under `root` marked started, those in its shadow
+ * roots and, with `templates`, in its templates' contents too: a fragment's
+ * parse takes both (innerHTML's scripts never run), and DOMParser's leaves
+ * the contents, as Chrome does (tools/tt_captures, the runscripts page),
+ * and a script its markup ended inside of, which its parser holds and a
+ * clone of which runs. */
+int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root, bool templates);
+/* The node after `at` among everything a parse or a clone made under
+ * `root`: tree order, a shadow root's or a template's contents before the
+ * owner's children. */
+const os64_html_node_t *d_made_walk_next(const os64_html_node_t *root, const os64_html_node_t *at);
 int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os64_html_node_t *to);
 /* The node after `at` among everything a deep clone of `root` copies: tree
  * order, entering a clonable shadow root or a template's contents before
@@ -2597,14 +2664,25 @@ const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os
  * stopped for good (a sticky failure); the scripts after it are neither
  * marked nor run. 0 otherwise. */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
+/* HTML prepares a script again while it waits: connected, not started, and
+ * not its parser's (script_held: an open one is prepared at its end, one
+ * the input ended inside of never).
+ * What prepares it is a child put into it or a `src` given it, never a
+ * removal or a change of a child's data, which is Chrome's rule
+ * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is
+ * that, for a door that put the child in without d_tree_change, or set the
+ * `src`: nothing for a node that is no such script, -1 as
+ * d_script_connected. */
+bool d_script_waiting(const os64_html_node_t *node);
+int d_script_filled(os64_dom_t *dom, const os64_html_node_t *node);
 size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
                          const os64_html_node_t **out, size_t cap);
 /* THE BIRTH LOAD (birth_load.inc; html.h § THE BIRTH LOAD has the debt). An
  * HTML iframe that is owed its load and connected in the active document
  * of a context of a cluster with frames (os64_dom_frames_wanted) hears it
  * at its insertion: a verb's, after the move (d_tree_change, through
- * d_connected_run; innerHTML's and setHTMLUnsafe's, which replace the
- * children without it, through d_births_under); a written parse's, inside
+ * d_connected_run; innerHTML's, which replaces the children without it,
+ * through d_births_under); a written parse's, inside
  * write() and close() (d_births_nested); the document's own parser's, at
  * the host's next stop (os64_dom_births). The debt is taken first,
  * whatever happens next, and a door that stops early takes the rest it
@@ -3754,15 +3832,17 @@ int d_trusted_types_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
 /* A sink's value (TRUSTED_TYPES.md § 3.1): a trusted value of `kind` gives
  * its kept text, never through its toString; anything else is answered as
  * it is, for the sink's own conversion. A new reference. `sink` is
- * Chrome's name for the sink, which TT-2's check reports. */
+ * Chrome's name for the sink, which TT-2's check reports; NULL for a member
+ * whose type takes a trusted value and which is no sink. */
 JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink);
 /* The same, then converted by d_string: false with an exception pending. */
 bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,
                       DString *out);
-/* Whether `value` is a TrustedHTMLParserOptions of any realm. Such an
- * object converts to no options: what its dictionary held was read when a
- * policy made it (trusted_types.c, createParserOptions). */
-bool d_trusted_parser_options(JSValueConst value);
+/* Whether `value` is a TrustedHTMLParserOptions of any realm, and in `*run`
+ * (NULL: not wanted) the `runScripts` it holds. No property of it is read:
+ * its dictionary was, when a policy made it (trusted_types.c,
+ * createParserOptions). */
+bool d_trusted_parser_options(JSValueConst value, bool *run);
 /* A TypeError from member `op` of `interface`: under the V8 dialect with
  * Blink's prefix, otherwise the reason alone. */
 JSValue d_failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason);
@@ -3965,10 +4045,12 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * prototypes. The hooks its slots need: d_members_attr_changed, from
  * libdom's one door for attributes (attr.c) after an attribute in no
  * namespace, `name`, is set or removed, which returns a nonce, an async
- * attribute or an aria element
- * reflection to following its attribute; d_members_made, for an element
+ * attribute or an aria element reflection to following its attribute, and
+ * prepares a waiting script given a `src` (d_script_filled: the host is
+ * told, and no script runs inside); d_members_made, for an element
  * or subtree libdom makes at a script's asking, since HTML gives every
- * script so made FORCE ASYNC, where the parser makes its own without;
+ * script so made FORCE ASYNC, where the parser makes its own without, and
+ * a script a fragment's markup ended inside of ALREADY STARTED;
  * d_members_cloned, after a clone, which carries each nonce slot a script
  * set from `from`'s tree to `to`'s (the two have one shape, what
  * d_clone_walk_next visits). */

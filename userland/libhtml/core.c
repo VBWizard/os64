@@ -572,9 +572,9 @@ uint64_t os64_html_version(const os64_html_document_t *doc)
 {
     return doc ? ((const HDoc *)doc)->version : 0;
 }
-uint64_t os64_html_version_beyond_focus(const os64_html_document_t *doc)
+uint64_t os64_html_version_beyond_state(const os64_html_document_t *doc)
 {
-    return doc ? ((const HDoc *)doc)->version - ((const HDoc *)doc)->focus_moves : 0;
+    return doc ? ((const HDoc *)doc)->version - ((const HDoc *)doc)->state_moves : 0;
 }
 bool d_form_input(const HNode *node)
 {
@@ -1817,6 +1817,11 @@ os64_html_node_t *os64_html_parser_script(const os64_html_parser_t *p)
 os64_html_node_t *os64_html_parser_open_text(const os64_html_parser_t *p)
 {
     return p != NULL && p->mode == M_TEXT && p->stack.n != 0 ? p->stack.v[p->stack.n - 1] : NULL;
+}
+bool os64_html_text_unfinished(const os64_html_node_t *node)
+{
+    const HDoc *d = node != NULL ? h_meta(node)->allocation_owner : NULL;
+    return d != NULL && (os64_html_parser_open_text(d->parser) == node || os64_html_parser_open_text(d->arrival) == node);
 }
 /* `n` bytes of a write, at the insertion point, which moves past them. False,
  * and the parse refused, when the heap has no room. */

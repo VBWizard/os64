@@ -141,8 +141,8 @@ is left out of the count:
 | D4 | A `javascript:` URL in a frame does not run under enforcement, even with the parent's default policy: it runs in the child document, whose factory has none. Firefox ran it through the parent's default policy | the default policy asked is the request's client's, which is the document that navigated, and it is given the address still percent-encoded (Trusted Types § 4.2.1.1). Firefox does that; Chrome asks the target document's and gives it the decoded source | `req` rows, sink `iframe.src javascript:` |
 | D5 | The 364 event-handler attributes Chrome knows are the attributes `getAttributeType` answers TrustedScript for | the specification asks the element's event-handler content attributes | `chrome_type_mapping.json` |
 | D6 | A SecurityPolicyViolationEvent a script constructs has `bubbles` true, `cancelable` false and `composed` true, whatever its init says. A plain `new Event` in the same run obeys its init | EventInit's members, false unless given | `chrome_hand_realms.txt`, section `spve` |
+| D6a | Its `lineNumber` and `columnNumber` are signed 32-bit numbers: -1 reads back as -1, 2147483648 as -2147483648 | `unsigned long` both (CSP3) | `chrome_hand_realms.txt`, section `spve` |
 | D7 | `Function`, and the generator, async and async-generator constructors, read each TrustedScript argument's text from its slot: a replaced `TrustedScript.prototype.toString` is never called. Other arguments go through ToString, left to right | the same, so not a difference: CreateDynamicFunction asks HostGetCodeForEval for each object argument before ToString | `chrome_hand_realms.txt`, sections `tostring` and `order` |
-
 | D8 | The source `Function` gives the default policy, and its violation's sample, have the whole function in parentheses: `(function anonymous(a\n) {\nbody\n})` | no parentheses (ECMA-262 CreateDynamicFunction). Firefox has none | `chrome_hand_enforce.txt`, section `compile` |
 | D9 | `object.codeBase` and the `codebase` attribute are TrustedScriptURL sinks | in neither of the specification's tables; not a sink in Firefox | the same, section `attr` |
 | D10 | `trusted-types *` admits only names in the directive's own grammar (or the empty name): `a!b` and a name outside ASCII are refused | the wildcard admits every name. Firefox does that | `chrome_hand_policies.txt` |
@@ -303,7 +303,7 @@ that hands its value to a shared function.
 | # | sink | kind, Chrome's sink name | libdom entry, today's conversion | TT-1 | TT-2 check site |
 |---|---|---|---|---|---|
 | 1 | Element.innerHTML | H, `Element innerHTML` | `node.c` property, then `d_content_set` (`d_string`, then parse) | `d_trusted_text` H, in `d_content_set` for innerHTML only: it also serves textContent, nodeValue, data and script.text | the same place, by member |
-| 2 | Element.outerHTML set | H, `Element outerHTML` | absent: libdom has the getter only | nothing | its entry, the day the setter is built |
+| 2 | Element.outerHTML set | H, `Element outerHTML` | `node.c` property, then `content.c` `outer_html_set` | `d_trusted_text` H, null being "" before it is asked | the same place |
 | 3 | insertAdjacentHTML | H, `Element insertAdjacentHTML` | `mixin.c` `insert_adjacent`, `d_string` | `d_trusted_text` H | the entry |
 | 4 | ShadowRoot.innerHTML | H, `ShadowRoot innerHTML` | `shadow.c` `shadow_member`, then `d_content_set` | as row 1 | as row 1 |
 | 5 | the HTMLUnsafe methods libdom has: set, append and prepend on Element and ShadowRoot; before, after and replaceWith on Element and CharacterData | H, `Element setHTMLUnsafe`, `ShadowRoot appendHTMLUnsafe` and so on; `Node beforeHTMLUnsafe`, `Node afterHTMLUnsafe` and `Node replaceWithHTMLUnsafe`, an Element's too | `members.c` `member`, then `d_html_member` | `d_trusted_string` H, by the verb | the same place |
@@ -315,8 +315,9 @@ that hands its value to a shared function.
 | 11 | iframe.srcdoc | H, `HTMLIFrameElement srcdoc` | `frames.c` `frame_member`, then `d_reflection_set` (`d_string`), which serves every string reflection | `d_trusted_text` H, at `frame_member`'s srcdoc row | the same row; never in `d_reflection_set` |
 | 12 | setAttribute, setAttributeNS, toggleAttribute, setAttributeNode, Attr.value, for an attribute the type table names | the type table's kind; `Element onclick`, `HTMLIFrameElement srcdoc`, `HTMLScriptElement src`, and so on | `node.c` attribute; `attr.c` `set_attribute_ns`; `set_attribute_node`, which also serves NamedNodeMap's setNamedItem and setNamedItemNS; `attr_member`, then `attr_value_set`, for Attr.value, nodeValue and textContent; all store through `attr.c` `door` | `d_trusted_attribute_text`: a trusted value of any kind gives its kept text, whatever the attribute, since the value is `(TrustedType or DOMString)` (Chrome 159: `chrome_hand_pages.txt`, `strings|`); anything else today's conversion | one function every entry calls before its conversion. setAttributeNode and an attached Attr.value pass the Attr's string, which is why Chrome refuses a TrustedScript there |
 | 13 | script.text | S, `HTMLScriptElement text` | `elements.c` `element_member` (`JS_ToString`), then `d_content_set` | `d_trusted_text` S, at the entry | the entry |
-| 14 | script.textContent | S, `HTMLScriptElement textContent` | `node.c` property, then `d_content_set` | `d_trusted_text` S in `d_content_set`, when the node is a script | the same place |
-| 15 | script.innerText, outerText | S, `HTMLScriptElement innerText` | `mixin.c` `rendered_text_accessor`, then `content.c` `rendered_set` | `d_trusted_text` S, for a script element | the entry |
+| 14 | script.textContent | S, `HTMLScriptElement textContent` | `node.c` property, then `d_content_set`; an Attr's, `attr.c` | `d_trusted_text` S in `node.c`'s setter and `attr.c`'s: the member takes a TrustedScript on any node, and is a sink on a script alone (`chrome_hand_pages.txt`, `members`) | the same place, for a script |
+| 15 | script.innerText | S, `HTMLScriptElement innerText` | `mixin.c` `rendered_text_accessor`, then `content.c` `rendered_set` | `d_trusted_text` S, on any HTML element; outerText takes a string and is no sink (`members`) | the entry, for a script |
+| 15a | append, prepend, replaceChildren, before, after, replaceWith | none; the member's type is `(Node or DOMString or TrustedScript)` | `mixin.c` `args_of`, `d_string` | `d_trusted_string` S, with no sink named: a TrustedScript is its kept text whatever the node (`members`) | TT-2's capture; the text it leaves in a script is row 16's |
 | 16 | a script's text at prepare | S, `HTMLScriptElement text` | libdom-inserted: `window.c` `d_script_connected`; yonder's: `scripts.c` `inline_source` and `yonder_scripts_connected` | nothing: the text slot is TT-2's | each script element keeps a text slot that the Script sinks above write; at prepare, child text that differs from the slot asks the default policy, and with no answer the script does not run. A parser-inserted script is trusted |
 | 17 | script.src | U, `HTMLScriptElement src` | `mixin.c` `reflect`, the script-src row (shared with a and link href); the attribute through row 12 | `d_trusted_text` U, at that row | the same row |
 | 18 | SVG script href | U, `SVGScriptElement href` | SVGScriptElement exists as a name with no members, and libdom runs only HTML scripts | the attribute through row 12 | the attribute through row 12; the member when it is built |
@@ -375,18 +376,21 @@ the rows for every element never look at the element's name.
 | method | the callback's first argument | the rest | `this` | the callback's answer |
 |---|---|---|---|---|
 | createHTML, createScript, createScriptURL | the first argument by ToString; none given is a TypeError | every other argument as it was given, in order, unconverted, an undefined one counted | undefined | null and undefined give "", anything else by ToString |
-| createParserOptions | a new dictionary, whatever was given; none given is one argument | the same | undefined | as SetHTMLUnsafeOptions: null, undefined or an object; a string or a number is a TypeError |
+| createParserOptions | a new dictionary holding `runScripts`, true or false, whatever was given; none given is one argument | the same | undefined | as SetHTMLUnsafeOptions: null, undefined or an object; a string or a number is a TypeError |
 
-Two differences are named in the replay: Chrome's new dictionary has
-`runScripts` (DEBTS.md), and its error for a Symbol answer names the
-callback and the method both.
+One difference is named in the replay: Chrome's error for a Symbol answer
+names the callback and the method both. The answer's `runScripts`, read
+once, is what the options object made of it holds, and all that a member of
+the HTMLUnsafe family reads of it (`tt_html_runscripts.html`, section
+policy): the input's, or a property put on the object later, is not.
 
 **Who takes parser options** (`tt_hand_options.html`; for another realm's
 object, `tt_hand_realms.html`). Each takes (SetHTMLUnsafeOptions or
 TrustedHTMLParserOptions). An object a policy made is known by its brand,
 whatever its prototype and whichever realm made it, and none of its
 properties is read; a Proxy of one, an object made from the prototype and
-any other object are dictionaries, whose `sanitizer` is read.
+any other object are dictionaries, whose `runScripts` and `sanitizer` are
+read, in that order (parseHTMLUnsafe reads `sanitizer` alone).
 
 | method | in libdom |
 |---|---|
@@ -394,7 +398,7 @@ any other object are dictionaries, whose `sanitizer` is read.
 | beforeHTMLUnsafe, afterHTMLUnsafe, replaceWithHTMLUnsafe: Element, CharacterData | the same |
 | Document.parseHTMLUnsafe | `parse_html_unsafe`, by `d_html_options` |
 | streamHTMLUnsafe and the stream form of each partial | absent |
-| a policy's createParserOptions, given and answered | not the union: a trusted options object is a dictionary there, its `sanitizer` read, as in Chrome |
+| a policy's createParserOptions, given and answered | not the union: a trusted options object is a dictionary there, its members read, as in Chrome |
 
 ### 3.3 Lazy from birth
 
@@ -414,7 +418,14 @@ is an accessor, and an autoinit is a data property until it is touched. So:
   the family (the factory's prototype is one of its interfaces). Every
   later call answers the same factory.
 - Called with `this` another window of the same agent, it answers that
-  window's factory, making it there if it is the first call.
+  window's factory, making it there if it is the first call. In a worker,
+  `this` is the global, undefined or null, and anything else is a TypeError.
+- A window that has gone, its iframe removed (`tt_hand_gone.html`,
+  `tt_hand_unread.html`): a factory read before still answers, its policies
+  still make values, and createPolicy throws InvalidStateError once its
+  arguments are converted. Never read before, Chrome answers a factory,
+  which could make no policy; yonder makes no family there and answers
+  undefined, as its interface names do in both.
 - The capture's rows hold it to Chrome's: the descriptor, the listings
   (`Object.keys(window)` lists it, `Object.keys(self)` in a worker does
   not, for-in lists it in both), and the same object on every read.
@@ -425,6 +436,92 @@ more.
 The window-proxy listing debt applies to this family as it does to WebGL's:
 with `frames = on`, the first listing of `window` makes it (DEBTS). The
 proxy-listing slice's cure covers both.
+
+### 3.3a Which members read a TrustedScript's kept text
+
+Chrome 159, each member given a TrustedScript whose toString the page
+replaced (`tools/tt_captures/tt_hand_members.html`; its rows are
+`chrome_hand_pages.txt`'s `members` lines, each a case of the `tt` part). A
+plain string is set as it is by every one of them. "kept" is the value's own
+text; "toString" is what the replaced toString answered.
+
+| member | a script | another HTML element | an SVG or MathML element | a fragment or shadow root | Text, Comment, instruction | an Attr |
+|---|---|---|---|---|---|---|
+| textContent | kept, a sink | kept | kept | kept | kept | kept |
+| innerText | kept, a sink | kept | no member | no member | no member | no member |
+| outerText | toString | toString | no member | no member | no member | no member |
+| text | kept, a sink | toString (title, a, option) | no member | no member | no member | no member |
+| append, prepend, replaceChildren | kept | kept | kept | kept | no member | no member |
+| before, after, replaceWith | kept | kept | kept | no member | kept | no member |
+| nodeValue | sets nothing | sets nothing | sets nothing | sets nothing | toString | toString |
+| data, appendData, insertData, replaceData | no member | no member | no member | no member | toString | no member |
+| value | no member | toString (option, textarea, output) | no member | no member | no member | toString |
+| defaultValue | no member | toString (textarea, output) | no member | no member | no member | no member |
+| insertAdjacentText | toString | toString | toString | no member | no member | no member |
+
+createTextNode, createComment, the Text and Comment constructors and
+document.title call toString. A TrustedHTML is its toString at every one of
+these members. These rows are taken with no policy enforced; what append and
+its kin do on a script under one is a capture TT-2 owes.
+
+### 3.3b Whose window a member answers for
+
+A member can be taken from one window's interface and called on another
+window's factory or policy. LIBDOM.md § The receiver's window is the rule:
+what a member reads and makes is the window's of the object it was called
+on, and what it throws is made in the member's own. Chrome 159 follows it,
+whichever of the two windows is the frame's and whether the frame is there
+or has been removed (`tools/tt_captures/tt_hand_borrowed.html`;
+`chrome_hand_pages.txt`'s `borrowed` lines, each a case of the `tt` part),
+but for the objects getTypeMapping makes, which are the member's window's.
+
+The factory's record and a policy's each name the binding they were made in
+(trusted_types.c), as a Range's and a Performance's do.
+
+| member | what it reads of a window | what it makes, and whose |
+|---|---|---|
+| createPolicy | the factory's: whether its window has gone, whether it has a default policy (TT-2: the names taken, the `trusted-types` lists) | the policy, the factory's |
+| defaultPolicy | the factory's own record | nothing |
+| emptyHTML, emptyScript | the factory's own record | the value at the first read, the factory's; the same object for every member after |
+| isHTML, isScript, isScriptURL | nothing: a value of any window is one | nothing |
+| getAttributeType, getPropertyType | nothing | nothing |
+| getTypeMapping | nothing | its objects, the member's |
+| a policy's createHTML, createScript, createScriptURL | the policy's own record | the value, the policy's |
+| a policy's createParserOptions | the policy's own record | the options, the policy's |
+| a policy's name | the policy's own record | nothing |
+| a value's toString, toJSON | the value's own record | nothing |
+
+So createPolicy taken from the page and called on a removed frame's factory
+throws the page's InvalidStateError, and the removed frame's own, called on
+the page's factory, makes a policy of the page's. Firefox 161 agrees on
+every realm it has the member for (it has no getTypeMapping and no
+createParserOptions); it still makes a policy in a removed frame, where
+yonder takes Chrome's answer.
+
+**A policy's callback whose window has gone.** A policy may be given another
+window's functions. Its callbacks are captured at createPolicy and called as
+every callback whose answer is needed at once is (internal.h
+`DSynchronousCallback`, a NodeFilter's way). Chrome 159's rows
+(`tools/tt_captures/tt_hand_callbacks.html`, the `callbacks` lines):
+
+| the frame | what createHTML and its kin do | taken with |
+|---|---|---|
+| there | the callback runs; the dictionary createParserOptions hands it is made in the callback's window | each of the four callbacks, the page's policy and the frame's |
+| removed by the callback as it runs | its answer is taken, and the value is made | createHTML, the page's policy |
+| removed or navigated before the call | a plain Error, "The provided callback is no longer runnable."; the callback does not run | each of the four, the page's policy and the frame's |
+| gone before createPolicy is given its function | the policy is made, and its createHTML throws that Error | the page's policy |
+| gone, its code having made the policy of the page's functions, before it went or after | the policy is made, and its createHTML throws that Error | the page's policy |
+
+The last row is Blink's rule for every callback: it runs only while both its
+own window and the one whose code handed it over are there
+(`d_capture_retired`). The record of a callback handed over by code whose
+window has gone names that window (report.c `d_synchronous_capture`), for a
+NodeFilter and a forEach as for a policy.
+
+yonder's Error lacks Blink's prefix and is made in the member's window where
+Chrome makes it in the callback's: the DEBTS row "Under the Chrome agent many
+of the binding's refusals keep libdom's words" and the comment at report.c's
+`not_runnable` have both, for every such callback.
 
 ### 3.4 The engine's hook for eval
 
@@ -477,10 +574,10 @@ reviewed then.
 
 | thing | made | holds | lives until | freed by |
 |---|---|---|---|---|
-| factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
-| policy | createPolicy, after every option is read and every check has passed | its name and its callbacks (JS values, marked) | garbage; the default policy is also held by its factory | its class finalizer |
+| factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | its binding (not counted), the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
+| policy | createPolicy, after every option is read and every check has passed | its binding (not counted, § 3.3b), its name and its captured callbacks (marked) | garbage; the default policy is also held by its factory | its class finalizer |
 | trusted value | a policy's createX, or the factory's empty values | its kind and its text (a JS string, marked) | garbage | its class finalizer |
-| TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | nothing: of the dictionary's members yonder refuses `sanitizer` and does not read `runScripts` (DEBTS.md), so one that converts holds nothing | garbage | the garbage collector (no finalizer) |
+| TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | `runScripts`, true or false, as one of two marks: yonder refuses `sanitizer` (DEBTS.md), so one that converts holds nothing else | garbage | the garbage collector (no finalizer) |
 | the eval hook's registration | `d_trusted_types_install`, at each binding's install (`JS_SetHostCodeForEval`); every binding of a runtime sets the same callback, so a second setting changes nothing | the callback; no state of its own | the runtime | the runtime's teardown |
 | TT-2: a document's policy list | the response's commit, and each meta the parser meets | the parsed directives and the original text | the document | the document's teardown |
 

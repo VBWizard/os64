@@ -258,6 +258,7 @@ static void pointer_packet(const os64_dom_pointer_sample_t *sample, PointerDefau
     yonder_scripts_t *host = g.page.scripts;
     const os64_html_document_t *doc = page_doc(&g.page);
     if (!g.modern || !scripts_live() || !doc) return;
+    pointer_bare_drop(&g.page);
     if (sample->hit) os64_html_hold(doc, sample->hit);
     forms_flush();
     os64_js_outcome_t out;
@@ -382,6 +383,7 @@ static void pointer_packet_in(Page *p, const os64_dom_pointer_sample_t *sample, 
         return;
     }
     const os64_html_document_t *doc = page_doc(p);
+    pointer_bare_drop(p);
     if (sample->hit) os64_html_hold(doc, sample->hit);
     forms_flush();
     os64_js_outcome_t out;
@@ -497,6 +499,10 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
         sample.event.button = button;
         pointer_route_to(action, in);
         pointer_out_owed(in, &sample.event);
+        if (pointer_still(serial) && act == OS64_DOM_POINTER_DOWN) {
+            press_states_end();     // a press whose release was lost
+            press_states(h, sample.hit);
+        }
         if (pointer_still(serial))
             pointer_packet_in(in, &sample, action);
     }
@@ -551,6 +557,8 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
         .hit = pointer_hit_in(gesture, element_cut(&h, gesture, inner), false)};
     sample.event.button = button;
     pointer_route_to(action, gesture);
+    if (act == OS64_DOM_POINTER_UP && s_pointer_buttons == 0)
+        press_states_end();
     pointer_packet_in(gesture, &sample, action);
     if (act != OS64_DOM_POINTER_UP || s_pointer_buttons != 0 || !pointer_still(serial)) return;
     s_gesture = NULL;
@@ -565,6 +573,7 @@ static void pointer_cancel_run(void)
 {
     if (!s_pointer_cancel_owed) return;
     s_pointer_cancel_owed = false;
+    press_states_end();
     Page *gesture = gesture_end();
     if (!g.modern || !scripts_live()) return;
     os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_CANCEL};
@@ -640,11 +649,7 @@ static bool pointer_route(const os64_gui_event_t *ev)
     // Chrome owns a gesture it began. Presence still reconciles the page's
     // boundary when the cursor leaves the viewport.
     if (!active && !inside && !motion && !presence) return false;
-    if (!active && g.ui.grab && g.ui.grab != &g.view) {
-        bool form = false;
-        for (int32_t i = 0; i < g.nfw; i++) if (g.fw[i]->w == g.ui.grab) form = true;
-        if (!form) return false;
-    }
+    if (!active && pointer_grabbed_off_page()) return false;
     if (!script_rebuild()) {
         yonder_scripts_pointer_cancel(g.page.scripts);
         s_pointer_cancel_owed = true;

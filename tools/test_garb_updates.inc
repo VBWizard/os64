@@ -279,8 +279,8 @@ static void update_has(void)
     has_close(&h);
     /* Anchors filtered by the compound around them (select.h § AN ANCHORED
      * :has()): inside :not(), :is() and :where(); a descendant, a child and
-     * a sibling argument; a state inside the argument, which libgarb
-     * answers false (P_USER_ACTION), so the :not() always holds. Each case
+     * a sibling argument; a state inside the argument, off at each element
+     * here, so the :not() always holds. Each case
      * tracks, and each turn restyles what the anchor reaches. */
     has_open(&h,".c:not(:has(.x)) > .y{color:red}"
                 ".d:is(.e, :has(> .x)) .y{color:blue}"
@@ -721,6 +721,38 @@ static void update_advance(void)
     update_check(!garb_cascade_advance(h.c) && garb_cascade_update_refusal(h.c)==GARB_UPDATE_HISTORY,
                  "advance: a lost log is refused");
     has_close(&h);
+    // A user action's bits: taken when nothing reads one that moved, by
+    // whichever of the ways a rule can read it, and the host's own focus
+    // ring reads FOCUS_VISIBLE with no rule at all.
+    static const struct { const char *css; uint8_t moved; bool taken; const char *what; } kStates[]={
+        {"p{margin:0}",OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE|OS64_HTML_STATE_FOCUS|OS64_HTML_STATE_FOCUS_WITHIN,true,"no rule reads one"},
+        {"p{margin:0}",OS64_HTML_STATE_FOCUS_VISIBLE,false,"the host reads :focus-visible"},
+        {"p{margin:0}",OS64_HTML_STATE_FULLSCREEN,false,"a bit that is no user action's"},
+        {"p:focus{margin:0}",OS64_HTML_STATE_HOVER,true,"another bit's rule"},
+        {"p:hover{margin:0}",OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE,false,"a subject"},
+        {"p:hover q{margin:0}",OS64_HTML_STATE_HOVER,false,"left of a combinator"},
+        {"body:has(:hover) q{margin:0}",OS64_HTML_STATE_HOVER,false,"inside :has()"},
+        {"p:nth-child(1 of :hover){margin:0}",OS64_HTML_STATE_HOVER,false,"counted by of S"},
+        {"::slotted(p):hover{margin:0} ::slotted(p:hover){margin:0}",OS64_HTML_STATE_HOVER,false,"in ::slotted()"},
+        {"slot:hover::slotted(p){margin:0}",OS64_HTML_STATE_HOVER,false,"at the slot of a ::slotted()"},
+        {"@media print{p:hover{margin:0}}",OS64_HTML_STATE_HOVER,true,"a rule whose media does not match"},
+    };
+    for(size_t i=0;i<sizeof(kStates)/sizeof(kStates[0]);i++) {
+        char said[160];
+        has_open(&h,kStates[i].css,"<!doctype html><p id=p>x</p>");
+        updates=garb_cascade_updates(h.c);
+        os64_html_set_state(h.doc,has_el(&h,"p"),kStates[i].moved);
+        snprintf(said,sizeof(said),"advance: a state moved, %s: %s",kStates[i].what,kStates[i].taken?"taken":"refused");
+        bool took=garb_cascade_advance(h.c);
+        update_check(took==kStates[i].taken && (took ? garb_cascade_version(h.c)==os64_html_version(h.doc) &&
+                                                       garb_cascade_updates(h.c)==updates
+                                                     : garb_cascade_update_refusal(h.c)==GARB_UPDATE_ADVANCE),said);
+        if(took) {
+            os64_html_set_attr(h.doc,has_el(&h,"p"),"class","z",1);
+            has_update(&h,"advance: an update after a state taken");
+        }
+        has_close(&h);
+    }
     update_check(live==baseline,"advance: nothing leaks");
 }
 
@@ -731,16 +763,22 @@ static void update_advance(void)
  * retained at its budget, and a cascade lives past 64 updates. Nothing
  * grows with the number of updates lived: an update to a cascade two
  * hundred updates old costs what one to a new cascade does (medians: one
- * update in a few hundred takes milliseconds, at the same point in each
+ * update in a few hundred costs far more, at the same point in each
  * cascade's life), the run costs the same from its first thousand to its
  * last, and the heap at the end of every cascade's life, its arena and the
  * arrays beside it still held, is the first one's. It prints what it
- * compares. */
-static uint64_t long_run_ns(void)
+ * compares.
+ *
+ * COST IS COUNTED, NOT TIMED: the suite compiles with
+ * -fsanitize-coverage=trace-pc, which calls the hook below once for every
+ * basic block run, so a walk that grows by one entry an update shows, and a
+ * load on the machine cannot. A block copy is one call however long it is;
+ * the heap check is what bounds those. */
+static uint64_t long_run_blocks;
+void __sanitizer_cov_trace_pc(void);
+__attribute__((no_sanitize_coverage)) void __sanitizer_cov_trace_pc(void)
 {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+    long_run_blocks++;
 }
 static int long_run_order(const void *a, const void *b)
 {
@@ -770,9 +808,9 @@ static void update_long_run(void)
         int n=snprintf(v,sizeof(v),"left:%dpx",i%997);
         os64_html_set_attr(doc,t,"style",v,(size_t)n);
         uint64_t lived=garb_cascade_updates(c);
-        uint64_t began=long_run_ns();
+        uint64_t began=long_run_blocks;
         bool updated=garb_cascade_update(c);
-        uint64_t spent=long_run_ns()-began;
+        uint64_t spent=long_run_blocks-began;
         if(updated){
             if(lived/50<64 && age_n[lived/50]<2048) age_each[lived/50][age_n[lived/50]++]=spent;
             run_n[i/1000]++;
@@ -812,25 +850,22 @@ static void update_long_run(void)
     update_check(!failed && other==0 && under==0,
                  "long run: every refused update was refused for its bytes, its retained bytes at its budget");
     update_check(renewals<=200 && lived_most>64,"long run: a cascade lives past 64 updates, renewed only for its bytes");
-    // Flat across the run: no thousand's tenth percentile costs half again
-    // any other's. A thousand is a stretch of time, so a load on the machine
-    // running the suite slows all of it, which the fastest tenth feels least
-    // (the ages above are drawn from the whole run alike, so their medians
-    // hold).
+    // Flat across the run: no thousand's median update costs a tenth more
+    // than any other's.
     uint64_t most=0,least=0;
-    printf("  long run tenth percentiles by thousand:");
+    printf("  long run medians by thousand:");
     for(int k=0;k<10;k++){
         if(!run_n[k]) continue;
         qsort(run_each[k],(size_t)run_n[k],sizeof(run_each[k][0]),long_run_order);
-        uint64_t tenth=run_each[k][run_n[k]/10];
-        printf(" %lu",(unsigned long)tenth);
-        if(most==0 || tenth>most) most=tenth;
-        if(least==0 || tenth<least) least=tenth;
+        uint64_t median=run_each[k][run_n[k]/2];
+        printf(" %lu",(unsigned long)median);
+        if(most==0 || median>most) most=median;
+        if(least==0 || median<least) least=median;
     }
     printf("\n");
-    update_check(run_n[0]>=900 && run_n[9]>=900 && least>0 && most<=least*3/2,
+    update_check(run_n[0]>=900 && run_n[9]>=900 && least>0 && most<=least+least/10,
                  "long run: an update late in the run costs what one early in it did");
-    update_check(young>0 && oldest>=4 && old<=young*3/2,
+    update_check(young>0 && oldest>=4 && old<=young+young/10,
                  "long run: an update to a cascade two hundred updates old costs what one to a new cascade does");
     update_check(renewals>=2 && heap_most<=heap_first+heap_first/10+65536,
                  "long run: the heap at the end of each cascade's life is the first one's");
@@ -1472,11 +1507,11 @@ static os64_html_node_t *rd_el(os64_html_document_t *doc, const char *tag, const
     return e;
 }
 static os64_html_node_t *rd_id(RdCase *r, const char *id) { return (os64_html_node_t *)by_id(r->doc->document,id); }
-static void rd_begin(RdCase *r, const char *css, const char *body)
+static void rd_begin_in(RdCase *r, const char *doctype, const char *css, const char *body)
 {
     size_t cap=strlen(body)+512;
     char *html=malloc(cap);
-    strcpy(html,"<!doctype html><aside>");
+    snprintf(html,cap,"%s<aside>",doctype);
     for(int i=0;i<30;++i) strcat(html,"<i></i>");
     strcat(html,"</aside>");
     strcat(html,body);
@@ -1486,6 +1521,10 @@ static void rd_begin(RdCase *r, const char *css, const char *body)
     r->in=(garb_sheet_in_t){.sheet=&r->sheet};
     r->c=garb_cascade(&r->in,1,r->doc,(garb_env_t){.width=800,.height=600});
     r->prior=garb_cascade_updates(r->c);
+}
+static void rd_begin(RdCase *r, const char *css, const char *body)
+{
+    rd_begin_in(r,"<!doctype html>",css,body);
 }
 static void rd_end(RdCase *r, const char *what, int marked, const char *yes, int adjacent)
 {
@@ -2063,7 +2102,94 @@ static void update_state_gate(void)
     r.prior=garb_cascade_updates(r.c);
     st_set(&r,"a",OS64_HTML_STATE_FOCUS|OS64_HTML_STATE_FOCUS_VISIBLE);
     rd_end(&r,"state gate: FOCUS_VISIBLE with the same winners reports a change",1,"a",-1);
+    // Each user action class reads its own bit and no other's, in a
+    // subject, left of a combinator, inside :not() and :has(), and never
+    // after a pseudo-element. FOCUS_VISIBLE alone marks its element where
+    // no rule reads it (above).
+    static const struct { const char *name; uint8_t bit; } kinds[]={
+        {"focus",OS64_HTML_STATE_FOCUS},{"focus-visible",OS64_HTML_STATE_FOCUS_VISIBLE},
+        {"focus-within",OS64_HTML_STATE_FOCUS_WITHIN},{"hover",OS64_HTML_STATE_HOVER},
+        {"active",OS64_HTML_STATE_ACTIVE}};
+    enum { KINDS=sizeof(kinds)/sizeof(kinds[0]) };
+    for(int k=0;k<KINDS;k++)
+        for(int b=0;b<KINDS;b++) {
+            const char *n=kinds[k].name;
+            char css[160],said[224];
+            bool own=k==b, ring=kinds[b].bit==OS64_HTML_STATE_FOCUS_VISIBLE;
+            static const struct { const char *shape,*turn,*yes; int marked; } forms[]={
+                {"input:%s{color:red}","a","a",1},{".row:%s label{color:red}","row","row l a",3},
+                {"input:not(:%s){color:red}","a","a",1},{"form:has(input:%s){color:red}","a","f",-1},
+                {"input::before:%s{content:'x'}","a",NULL,0}};
+            for(size_t f=0;f<sizeof(forms)/sizeof(forms[0]);f++) {
+                bool reads=own && forms[f].yes;
+                snprintf(css,sizeof(css),forms[f].shape,n);
+                snprintf(said,sizeof(said),"state gate: %s, the bit of :%s",css,kinds[b].name);
+                rd_begin(&r,css,ST_FORM);
+                st_set(&r,forms[f].turn,kinds[b].bit);
+                rd_end(&r,said,reads?forms[f].marked:ring,reads?forms[f].yes:NULL,-1);
+            }
+            // Both bits are read left of a combinator, at elements told
+            // apart by class: each bit asks its own readers, so one that
+            // moves where the other's reader passes reaches nothing.
+            snprintf(css,sizeof(css),".row:%s label{color:red}.nope:%s label{color:blue}",n,kinds[b].name);
+            snprintf(said,sizeof(said),"state gate: %s, the bit of :%s",css,kinds[b].name);
+            rd_begin(&r,css,ST_FORM);
+            st_set(&r,"row",kinds[b].bit);
+            rd_end(&r,said,own?3:ring,own?"row l a":NULL,-1);
+        }
     update_check(live==baseline,"state gate: the fixtures release what they hold");
+}
+
+/* THE :active AND :hover QUIRK (select.c links_alone): what each selector
+ * matches of a paragraph, a link and an <a> with no href, every one of them
+ * and all above them hovered and pressed, in a quirks document and in
+ * another. The quirks answers are Chrome 159's where its probe asked the
+ * selector (HOVER.md), and the standard's rule elsewhere. */
+static void update_state_quirk(void)
+{
+    size_t baseline=live;
+    static const struct { const char *css, *quirks, *standards; } rows[]={
+        {":hover","l","pln"},{"*:hover","l","pln"},{":active","l","pln"},{":hover:active","l","pln"},
+        {"*:hover:hover","l","pln"},{".c :hover","l","pln"},{".c > :hover","l","pln"},
+        {":hover > p","","p"},{":hover *","","pln"},{".c:hover > p","p","p"},{"p:hover","p","p"},
+        {".c:hover","pln","pln"},{"#n:hover","n","n"},{"[id]:hover","pln","pln"},
+        {":hover:not(.zz)","pln","pln"},{":hover:first-child","p","p"},{":hover:any-link","l","l"},
+        {":is(:hover)","pln","pln"},{":where(*:hover)","pln","pln"},{":not(:hover)","",""},
+        {":is(.c):hover","pln","pln"},{":hover::before","pln","pln"},{"p, :hover","pl","pln"},
+    };
+    for(int q=0;q<2;q++) {
+        os64_html_document_t *doc=update_doc(q ? "<div id=d class=c><p id=p class=c>p</p><a id=l class=c href=x>l</a><a id=n class=c>n</a></div>"
+            : "<!doctype html><div id=d class=c><p id=p class=c>p</p><a id=l class=c href=x>l</a><a id=n class=c>n</a></div>");
+        update_check((doc->quirks==OS64_HTML_QUIRKS)==(q==1),"state quirk: the document's mode");
+        static const char *const ids[]={"p","l","n"};
+        for(int i=0;i<3;i++)
+            for(os64_html_node_t *x=(os64_html_node_t *)by_id(doc->document,ids[i]);x && x->kind==OS64_HTML_ELEMENT;x=x->parent)
+                os64_html_set_state(doc,x,OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE);
+        for(size_t k=0;k<sizeof(rows)/sizeof(rows[0]);k++) {
+            garb_parsed_t v;
+            garb_parse_values(rows[k].css,strlen(rows[k].css),&v);
+            garb_selectors_t *sel=garb_selectors_parse(&v,v.values,v.nvalues,doc->quirks,false);
+            char got[4]="",said[160];
+            for(int i=0;i<3;i++)
+                for(int32_t s=0;s<garb_selectors_count(sel);s++)
+                    if(garb_selector_matches(sel,s,by_id(doc->document,ids[i]))) { strcat(got,ids[i]); break; }
+            const char *want=q?rows[k].quirks:rows[k].standards;
+            snprintf(said,sizeof(said),"state quirk: %s %s matches \"%s\"",q?"quirks":"standards",rows[k].css,want);
+            if(strcmp(got,want)) fprintf(stderr,"  %s: matched \"%s\"\n",said,got);
+            update_check(sel && !strcmp(got,want),said);
+            garb_free(&v);
+        }
+        os64_html_document_free(doc);
+    }
+    // Such a compound reads whether its element is a link.
+    RdCase r;
+    rd_begin_in(&r,"",":hover b{color:red}","<a id=n><b id=t>x</b></a>");
+    st_set(&r,"n",OS64_HTML_STATE_HOVER);
+    update_check(garb_cascade_update(r.c),"state quirk: an <a> with no href hovered");
+    r.prior=garb_cascade_updates(r.c);
+    os64_html_set_attr(r.doc,rd_id(&r,"n"),"href","x",1);
+    rd_end(&r,"state quirk: an href written under the pointer turns what is inside it",-1,"t",-1);
+    update_check(live==baseline,"state quirk: the fixtures release what they hold");
 }
 
 // A STATE BIT READ LEFT OF A COMBINATOR (cascade.c mark_state, H0): the
@@ -2231,8 +2357,9 @@ static void update_state_left(void)
 // THE DIFFERENTIAL (H0): each sheet over one small tree, the bits moved on
 // and off at every element in turn, the winners after each update against
 // a fresh cascade's, three ways: the bits at the element alone; FOCUS at
-// the element and FOCUS_WITHIN at it and every ancestor, the focus's own
-// shape, which is what lets a rule reading the bit at two elements match;
+// the element and FOCUS_WITHIN, HOVER and ACTIVE at it and every ancestor,
+// the focus's and the pointer's own shape, which is what lets a rule
+// reading a bit at two elements match;
 // and the element alone with its class set twice (to a filter the sheets
 // test and back to another) and `data-open` turned in the same batch, so a
 // filter turns with the bit both ways and an element changed twice is
@@ -2240,10 +2367,73 @@ static void update_state_left(void)
 // every element a bit can move at.
 static void h0_bits(os64_html_document_t *doc, os64_html_node_t *x, int mode, bool on)
 {
-    os64_html_set_state(doc,x,on?(OS64_HTML_STATE_FOCUS|H0_W):0);
+    const uint8_t up=H0_W|OS64_HTML_STATE_HOVER|OS64_HTML_STATE_ACTIVE;
+    os64_html_set_state(doc,x,on?(uint8_t)(OS64_HTML_STATE_FOCUS|up):0);
     if(mode==1)
         for(os64_html_node_t *u=x->parent;u && u->kind==OS64_HTML_ELEMENT;u=u->parent)
-            os64_html_set_state(doc,u,on?H0_W:0);
+            os64_html_set_state(doc,u,on?up:0);
+}
+static void h0_every(const char *doctype, const char *sheet, const char *body, int mode, const char *what)
+{
+    RdCase r;
+    rd_begin_in(&r,doctype,sheet,body);
+    int at=0,bad=0;
+    for(os64_html_node_t *x=r.doc->document;x;at++) {
+        if(x->kind==OS64_HTML_ELEMENT) {
+            char was_class[256]={0};
+            const os64_html_attr_t *wc=os64_html_attr(x,"class");
+            bool had_class=wc && wc->value, had_open=os64_html_attr(x,"data-open")!=NULL;
+            if(had_class) snprintf(was_class,sizeof(was_class),"%s",wc->value);
+            for(int turn=0;turn<2;turn++) {
+                h0_bits(r.doc,x,mode,turn==0);
+                if(mode==2) {
+                    const char *to=turn==0?"menu a item":was_class;
+                    os64_html_set_attr(r.doc,x,"class","zzz",3);
+                    if(turn==0 || had_class) os64_html_set_attr(r.doc,x,"class",to,strlen(to));
+                    else os64_html_remove_attr(r.doc,x,"class");
+                    if(had_open==(turn==0)) os64_html_remove_attr(r.doc,x,"data-open");
+                    else os64_html_set_attr(r.doc,x,"data-open","",0);
+                }
+                // A mark of more than half the elements is refused as
+                // broad (the root's subtree is), and the updates' growth
+                // reaches the retained budget in time; the caller
+                // cascades again for either: so does this.
+                if(!garb_cascade_update(r.c)) {
+                    garb_update_refusal_t why=garb_cascade_update_refusal(r.c);
+                    bool owed=why==GARB_UPDATE_BROAD || why==GARB_UPDATE_RETAINED;
+                    if(!owed && !bad)
+                        fprintf(stderr,"  differential: %s, mode %d, element %d refused: %s\n",what,mode,at,
+                                garb_update_refusal_name(why));
+                    bad+=!owed;
+                    garb_cascade_free(r.c);
+                    r.c=garb_cascade(&r.in,1,r.doc,(garb_env_t){.width=800,.height=600});
+                    if(!r.c) { bad++; break; }
+                    continue;
+                }
+                garb_cascade_t *whole=garb_cascade(&r.in,1,r.doc,garb_cascade_env(r.c));
+                static char a[65536],b[65536];
+                bool same=whole!=NULL;
+                if(same) {
+                    size_t na=garb_cascade_dump(r.c,r.doc,a,sizeof(a)),nb=garb_cascade_dump(whole,r.doc,b,sizeof(b));
+                    same=na<sizeof(a) && na==nb && !strcmp(a,b);
+                }
+                if(!same) {
+                    if(!bad) fprintf(stderr,"  differential: %s, mode %d, element %d %s\n",what,mode,at,turn?"off":"on");
+                    bad++;
+                }
+                garb_cascade_free(whole);
+            }
+            if(!r.c) break;
+        }
+        if(x->first_child) x=x->first_child;
+        else {
+            while(x && !x->next) x=x->parent;
+            if(x) x=x->next;
+        }
+    }
+    char said[200];snprintf(said,sizeof(said),"left state differential, mode %d: %s",mode,what);
+    update_check(bad==0,said);
+    garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
 }
 static void update_state_left_every(void)
 {
@@ -2260,77 +2450,177 @@ static void update_state_left_every(void)
         ".menu:focus-within .item:focus-within{color:red}", "html:focus-within body{color:red}",
         ":nth-child(1 of .a:focus-within){color:red}", "body:has(.a:focus-within) .item{color:red}",
         ".menu:focus-within .item{color:red}.a:focus + p{opacity:.5}",
+        ".menu:hover .item{color:red}", ".menu:hover > .item:hover{color:red}.a:active + p{opacity:.5}",
+        "div:hover:active p{color:red}.menu:active:focus-within .item{opacity:.5}",
+        ":not(.menu:hover) .item{color:red}", "body:has(.a:hover:active) .item{color:red}",
     };
     const char *body=H0_MENU H0_SIB;
-    for(size_t s=0;s<sizeof(sheets)/sizeof(sheets[0]);s++) for(int mode=0;mode<3;mode++) {
-        RdCase r;
-        rd_begin(&r,sheets[s],body);
-        int at=0,bad=0;
-        for(os64_html_node_t *x=r.doc->document;x;at++) {
-            if(x->kind==OS64_HTML_ELEMENT) {
-                char was_class[64]={0};
-                const os64_html_attr_t *wc=os64_html_attr(x,"class");
-                bool had_class=wc && wc->value, had_open=os64_html_attr(x,"data-open")!=NULL;
-                if(had_class) snprintf(was_class,sizeof(was_class),"%s",wc->value);
-                for(int turn=0;turn<2;turn++) {
-                    h0_bits(r.doc,x,mode,turn==0);
-                    if(mode==2) {
-                        const char *to=turn==0?"menu a item":was_class;
-                        os64_html_set_attr(r.doc,x,"class","zzz",3);
-                        if(turn==0 || had_class) os64_html_set_attr(r.doc,x,"class",to,strlen(to));
-                        else os64_html_remove_attr(r.doc,x,"class");
-                        if(had_open==(turn==0)) os64_html_remove_attr(r.doc,x,"data-open");
-                        else os64_html_set_attr(r.doc,x,"data-open","",0);
-                    }
-                    // A mark of more than half the elements is refused as
-                    // broad (the root's subtree is), and the updates' growth
-                    // reaches the retained budget in time; the caller
-                    // cascades again for either: so does this.
-                    if(!garb_cascade_update(r.c)) {
-                        garb_update_refusal_t why=garb_cascade_update_refusal(r.c);
-                        bool owed=why==GARB_UPDATE_BROAD || why==GARB_UPDATE_RETAINED;
-                        if(!owed && !bad)
-                            fprintf(stderr,"  differential: %s, mode %d, element %d refused: %s\n",sheets[s],mode,at,
-                                    garb_update_refusal_name(why));
-                        bad+=!owed;
-                        garb_cascade_free(r.c);
-                        r.c=garb_cascade(&r.in,1,r.doc,(garb_env_t){.width=800,.height=600});
-                        if(!r.c) { bad++; break; }
-                        continue;
-                    }
-                    garb_cascade_t *whole=garb_cascade(&r.in,1,r.doc,garb_cascade_env(r.c));
-                    static char a[65536],b[65536];
-                    bool same=whole!=NULL;
-                    if(same) {
-                        size_t na=garb_cascade_dump(r.c,r.doc,a,sizeof(a)),nb=garb_cascade_dump(whole,r.doc,b,sizeof(b));
-                        same=na<sizeof(a) && na==nb && !strcmp(a,b);
-                    }
-                    if(!same) {
-                        if(!bad) fprintf(stderr,"  differential: %s, mode %d, element %d %s\n",sheets[s],mode,at,turn?"off":"on");
-                        bad++;
-                    }
-                    garb_cascade_free(whole);
-                }
-                if(!r.c) break;
-            }
-            if(x->first_child) x=x->first_child;
-            else {
-                while(x && !x->next) x=x->parent;
-                if(x) x=x->next;
-            }
-        }
-        char said[200];snprintf(said,sizeof(said),"left state differential, mode %d: %s",mode,sheets[s]);
-        update_check(bad==0,said);
-        garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
-    }
+    for(size_t s=0;s<sizeof(sheets)/sizeof(sheets[0]);s++)
+        for(int mode=0;mode<3;mode++) h0_every("<!doctype html>",sheets[s],body,mode,sheets[s]);
     update_check(live==baseline,"left state differential: the fixtures release what they hold");
+}
+
+// THE READERS FOUND BY TOKEN (cascade.c state_readers): which readers an
+// ask scans, and that what it marks is a superset of what turned whatever
+// the sheet's size. `asked` is the scans of the case's own move, `marked`
+// what it marked; each case's sheet is then swept over every element
+// against a fresh cascade (h0_every).
+static void tk_case(const char *doctype, const char *css, const char *body, const char *turn, int asked, int marked,
+                    const char *what)
+{
+    RdCase r;
+    rd_begin_in(&r,doctype,css,body);
+    st_set(&r,turn,H0_W);
+    bool ok=garb_cascade_update(r.c);
+    garb_reader_work_t w=garb_cascade_reader_work(r.c);
+    garb_update_marks_t m=garb_cascade_update_marks(r.c);
+    bool good=ok && (int)w.asked[GARB_ASKED_STATE]==asked && (int)m.marked==marked;
+    if(!good) fprintf(stderr,"  %s: updated %d, asked %llu (wanted %d), marked %llu (wanted %d)\n",what,ok,
+                      (unsigned long long)w.asked[GARB_ASKED_STATE],asked,(unsigned long long)m.marked,marked);
+    char said[200];snprintf(said,sizeof(said),"reader tokens: %s",what);
+    update_check(good,said);
+    update_equal(r.c,r.doc,&r.in);
+    garb_cascade_free(r.c);garb_free(&r.sheet);os64_html_document_free(r.doc);
+    for(int mode=0;mode<3;mode++) h0_every(doctype,css,body,mode,what);
+}
+// `n` rules: `before`, the rule's number, `after`.
+static const char *tk_rules(char *css, size_t cap, const char *before, int n, const char *after)
+{
+    size_t at=strlen(css);
+    for(int i=0;i<n;i++) at+=(size_t)snprintf(css+at,cap-at,"%s%d%s{opacity:.%d}",before,i,after,i%9+1);
+    update_check(at<cap,"reader tokens: the sheet fits");
+    return css;
+}
+// A menu of `n` classes, c0 and up, over an item.
+static const char *tk_classes(char *html, size_t cap, int n)
+{
+    size_t at=(size_t)snprintf(html,cap,"<main id=m><div id=menu class='");
+    for(int i=0;i<n;i++) at+=(size_t)snprintf(html+at,cap-at,"c%d ",i);
+    snprintf(html+at,cap-at,"'><p id=item class=item></p></div><p id=o1 class=item></p></main>");
+    return html;
+}
+static void update_state_tokens(void)
+{
+    size_t baseline=live;
+    const char *std="<!doctype html>", *quirks="";
+    char css[8192],html[1024];
+    #define TK_MENU "<main id=m><div id=menu class=menu data-q0><p id=item class=item></p><p id=i2></p></div>" \
+                    "<div id=other class=other><p id=o1 class=item></p></div></main>"
+    // Each kind of token: of forty readers beside it, none is asked.
+    css[0]=0;tk_rules(css,sizeof(css),".k",40,":focus-within .item");
+    strcat(css,".menu:focus-within .item{color:red}");
+    tk_case(std,css,TK_MENU,"menu",1,3,"a class: the one reader of the element's class is asked");
+    tk_case(std,css,TK_MENU,"other",0,0,"a class: an element no reader names asks none");
+    css[0]=0;tk_rules(css,sizeof(css),"#k",40,":focus-within .item");
+    strcat(css,"#menu.zzz:focus-within .item{color:red}");
+    tk_case(std,css,TK_MENU,"menu",1,0,"an id is taken before a class, and the class still tested");
+    tk_case(std,"[data-q0]:focus-within .item{color:red}.k:focus-within .item{color:blue}",TK_MENU,"menu",1,3,
+            "an attribute is no token: its reader is asked wherever the bit moves");
+    tk_case(std,"[data-q0]:focus-within .item{color:red}.k:focus-within .item{color:blue}",TK_MENU,"other",1,0,
+            "an attribute's reader still filters");
+    tk_case(std,"DIV:focus-within .item{color:red}ul:focus-within .item{color:blue}",TK_MENU,"menu",1,3,
+            "a type folds case");
+    // A subject's own filter inside :not() is not one an element must pass.
+    // The holder is one reader and the nested subject another, whose keys
+    // are its own and its holder's: the bit is among them twice.
+    tk_case(std,".menu:not(#zzz:focus-within) .item{color:red}",TK_MENU,"menu",3,3,
+            "the filter inside a :not() is no token, its holder's is");
+    tk_case(std,".menu:not(#zzz:focus-within) .item{color:red}",TK_MENU,"other",0,0,
+            "a reader inside a :not() is found by its holder's token");
+    tk_case(std,":is(.menu:focus-within, #zzz:focus-within) .item{color:red}",TK_MENU,"other",0,0,
+            "each alternative of an :is() is found by its own token");
+    // The two sides of the bound, by readers with no token, by readers
+    // sharing a class, and by readers sharing a type.
+    static const struct { const char *before, *passing, *what; } shared[]={
+        {"[data-k","[data-q","no token"},
+        {".menu[data-k",".menu[data-q","one class"},
+        {"div[data-k","div[data-q","one type"},
+    };
+    for(size_t s=0;s<sizeof(shared)/sizeof(shared[0]);s++) {
+        char what[120];
+        css[0]=0;tk_rules(css,sizeof(css),shared[s].before,16,"]:focus-within .item");
+        snprintf(what,sizeof(what),"16 readers of %s are asked",shared[s].what);
+        tk_case(std,css,TK_MENU,"menu",16,0,what);
+        css[0]=0;tk_rules(css,sizeof(css),shared[s].before,17,"]:focus-within .item");
+        snprintf(what,sizeof(what),"17 readers of %s are marked unasked",shared[s].what);
+        tk_case(std,css,TK_MENU,"menu",0,3,what);
+        // The menu holds data-q0, so one of these passes.
+        css[0]=0;tk_rules(css,sizeof(css),shared[s].passing,17,"]:focus-within .item");
+        snprintf(what,sizeof(what),"17 readers of %s, one passing",shared[s].what);
+        tk_case(std,css,TK_MENU,"menu",0,3,what);
+    }
+    css[0]=0;tk_rules(css,sizeof(css),"div[data-k",17,"]:focus-within .item");
+    tk_case(std,css,TK_MENU,"item",0,0,"17 readers of one type: an element of another type marks nothing");
+    // What is marked unasked is what those readers reach, no more.
+    css[0]=0;tk_rules(css,sizeof(css),"[data-k",17,"]:focus-within + p");
+    tk_case(std,css,H0_SIB,"a",0,1,"17 readers that reach the next sibling mark it alone");
+    css[0]=0;tk_rules(css,sizeof(css),"[data-k",16,"]:focus-within + p");
+    strcat(css,"[data-z]:focus-within ~ p{color:red}");
+    tk_case(std,css,H0_SIB,"a",0,2,"readers that reach differently are marked with all they reach");
+    // The scans are counted over the whole ask, not each token's.
+    css[0]=0;tk_rules(css,sizeof(css),".menu[data-k",10,"]:focus-within .item");
+    tk_rules(css,sizeof(css),"[data-k",6,"]:focus-within .item");
+    tk_case(std,css,TK_MENU,"menu",16,0,"10 readers of a class and 6 of none are asked");
+    css[0]=0;tk_rules(css,sizeof(css),".menu[data-k",10,"]:focus-within .item");
+    tk_rules(css,sizeof(css),"[data-k",7,"]:focus-within .item");
+    tk_case(std,css,TK_MENU,"menu",10,3,"10 readers of a class and 7 of none pass the bound together");
+    // The room for an element's classes: 32 are searched for; 33 take the
+    // bit's whole run, asked while it is within the bound.
+    const char *few=".c0:focus-within .item{color:red}.zzz:focus-within .item{color:blue}";
+    tk_case(std,few,tk_classes(html,sizeof(html),32),"menu",1,2,"32 classes are searched for");
+    tk_case(std,few,tk_classes(html,sizeof(html),33),"menu",2,2,"33 classes ask every reader of the bit");
+    tk_case(std,".c31:focus-within .item{color:red}",tk_classes(html,sizeof(html),32),"menu",1,2,
+            "the 32nd class is searched for");
+    tk_case(std,".c32:focus-within .item{color:red}",tk_classes(html,sizeof(html),33),"menu",1,2,
+            "a 33rd class's reader is asked");
+    tk_case(std,".zzz:focus-within .item{color:red}",tk_classes(html,sizeof(html),33),"menu",1,0,
+            "33 classes: a reader that fails marks nothing");
+    css[0]=0;tk_rules(css,sizeof(css),".k",17,":focus-within .item");
+    tk_case(std,css,tk_classes(html,sizeof(html),32),"menu",0,0,"32 classes and 17 readers of others: nothing");
+    tk_case(std,css,tk_classes(html,sizeof(html),33),"menu",0,2,"33 classes and 17 readers: marked unasked");
+    // Two names of one folded hash: found together, told apart by the test.
+    tk_case(std,".glbvs:focus-within .item{color:red}",
+            "<div id=x class=yacxa><p id=item class=item></p></div><div class=glbvs><p class=item></p></div>",
+            "x",1,0,"a token whose hash another name shares is asked and turned away");
+    tk_case(std,".glbvs:focus-within .item{color:red}.yacxa:focus-within .item{color:blue}",
+            "<div id=x class=yacxa><p id=item class=item></p></div><div class=glbvs><p class=item></p></div>",
+            "x",2,2,"two readers whose tokens share a hash are both asked");
+    // Class and id case: folded in a quirks document, exact in another.
+    #define TK_CASE "<div id=MENU class=Menu><p id=item class=item></p></div><div class=menu><p class=item></p></div>"
+    tk_case(quirks,".menu:focus-within .item{color:red}",TK_CASE,"MENU",1,2,"a quirks document folds a class's case");
+    tk_case(quirks,"#menu:focus-within .item{color:red}",TK_CASE,"MENU",1,2,"a quirks document folds an id's case");
+    tk_case(std,".menu:focus-within .item{color:red}",TK_CASE,"MENU",1,0,"another document tells a class's case");
+    tk_case(std,"#menu:focus-within .item{color:red}",TK_CASE,"MENU",1,0,"another document tells an id's case");
+    #undef TK_CASE
+    // A cascade that takes another's read (KEPT_READ.md) finds the readers
+    // the read holds, its giver gone.
+    {
+        os64_html_document_t *doc=update_doc("<!doctype html><body>" TK_MENU "<p></p><p></p><p></p><p></p><p></p>");
+        garb_parsed_t sheet;
+        const char *text=".menu:focus-within .item{color:red}";
+        garb_parse_sheet_text(text,strlen(text),&sheet);
+        garb_sheet_in_t in={.sheet=&sheet};
+        garb_env_t env={.width=800,.height=600};
+        garb_cascade_t *giver=kept_build(&in,doc,env,NULL,0,NULL,GARB_CASCADE_READ_MAX);
+        garb_cascade_t *taker=kept_build(&in,doc,env,NULL,0,giver,GARB_CASCADE_READ_MAX);
+        garb_cascade_free(giver);
+        os64_html_set_state(doc,(os64_html_node_t *)by_id(doc->document,"menu"),H0_W);
+        update_check(taker && garb_cascade_read_refusal(taker)==GARB_READ_KEPT && garb_cascade_update(taker) &&
+                     garb_cascade_update_marks(taker).marked==3,"reader tokens: a cascade that takes a read finds its readers");
+        update_equal(taker,doc,&in);
+        garb_cascade_free(taker);garb_free(&sheet);os64_html_document_free(doc);
+    }
+    #undef TK_MENU
+    update_check(live==baseline,"reader tokens: the fixtures release what they hold");
 }
 
 static int cascade_updates(void)
 {
     update_state_gate();
+    update_state_quirk();
     update_state_left();
     update_state_left_every();
+    update_state_tokens();
     update_has_subjects();
     update_readers();
     update_attribute_readers();
