@@ -72,7 +72,7 @@ void d_node_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
     const DValue *const records[] = {
         more->style, more->class_list, more->rel_list, more->for_list, more->sandbox_list, more->part_list,
         more->dataset, more->attributes, more->aria, more->decodes,
-        more->sheet, more->validity, more->files, more->implementation, more->canvas_object,
+        more->sheet, more->validity, more->path_length, more->files, more->implementation, more->canvas_object,
     };
     for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); i++)
         mark_kept(rt, records[i], mark);

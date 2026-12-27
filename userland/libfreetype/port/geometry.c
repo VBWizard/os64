@@ -639,6 +639,73 @@ static Status info(Context *c, const Outline *o, os64_geometry_outline_info_t *o
     *out = (os64_geometry_outline_info_t){o->ft.n_points, o->ft.n_contours};
     return OK;
 }
+/* FT_Outline_Decompose ends every contour with a segment to its start, so
+ * the commands need no CLOSE. The outline is walked once to count and, when
+ * the caller's array is long enough, once more to write. */
+typedef struct {
+    Context *c;
+    const Frame *frame;
+    Command *commands; /* NULL while counting. */
+    size_t count;
+} Readout;
+static int readout(Readout *r, os64_geometry_verb_t verb, const FT_Vector *const *points)
+{
+    if (!spend(r->c, 1))
+        return 1;
+    if (r->commands) {
+        Command out = {.verb = verb};
+        for (unsigned i = 0; i < point_count(verb); ++i)
+            out.p[i] = (os64_geometry_point_t){points[i]->x / r->frame->scale + r->frame->x,
+                                               points[i]->y / r->frame->scale + r->frame->y};
+        r->commands[r->count] = out;
+    }
+    ++r->count;
+    return 0;
+}
+static int readout_move(const FT_Vector *a, void *user)
+{
+    return readout(user, OS64_GEOMETRY_MOVE, &a);
+}
+static int readout_line(const FT_Vector *a, void *user)
+{
+    return readout(user, OS64_GEOMETRY_LINE, &a);
+}
+static int readout_conic(const FT_Vector *a, const FT_Vector *b, void *user)
+{
+    return readout(user, OS64_GEOMETRY_QUADRATIC, (const FT_Vector *[]){a, b});
+}
+static int readout_cubic(const FT_Vector *a, const FT_Vector *b, const FT_Vector *d, void *user)
+{
+    return readout(user, OS64_GEOMETRY_CUBIC, (const FT_Vector *[]){a, b, d});
+}
+static Status outline_commands(Context *c, const Outline *o, Command *commands, size_t capacity,
+                               size_t *count)
+{
+    if (count)
+        *count = 0;
+    if (!c || !o || o->owner != c || !count || (capacity && !commands))
+        return BAD;
+    Status s = enter(c);
+    if (s)
+        return s;
+    static const FT_Outline_Funcs walk = {readout_move, readout_line, readout_conic, readout_cubic,
+                                          0, 0};
+    /* The walk reads the outline and never writes it; its parameter is not
+     * const. */
+    FT_Outline *ft = (FT_Outline *)&o->ft;
+    Readout r = {c, &o->frame, NULL, 0};
+    s = backend(c, FT_Outline_Decompose(ft, &walk, &r));
+    if (s)
+        return leave(c, s);
+    *count = r.count;
+    if (!capacity)
+        return leave(c, OK);
+    if (capacity < r.count)
+        return leave(c, LIMIT);
+    r.commands = commands;
+    r.count = 0;
+    return leave(c, backend(c, FT_Outline_Decompose(ft, &walk, &r)));
+}
 static Status release(Context *c, Outline *o)
 {
     if (!c || !o || o->owner != c)
@@ -818,7 +885,8 @@ static const os64_geometry_backend_t operations = {OS64_GEOMETRY_BACKEND_REVISIO
                                                    release,
                                                    raster,
                                                    bounds,
-                                                   stroke_with_caps};
+                                                   stroke_with_caps,
+                                                   outline_commands};
 const os64_geometry_backend_t *os64_freetype_geometry_v1(void)
 {
     return &operations;

@@ -134,3 +134,29 @@ Status svg_path_contains(Context *c,const svg_path_t *path,Point point,bool even
     if(c->why==SVG_OK)*out=hit.boundary||(even_odd?(hit.winding%2!=0):(hit.winding!=0));
     return svg_leave(c,c->why);
 }
+Status svg_geometry_contains(Context *c,const svg_geometry_t *g,Point point,bool *out)
+{
+    if(!out)return SVG_BAD_ARGUMENT;
+    *out=false;
+    if(!c||!g||g->owner!=c)return SVG_BAD_ARGUMENT;
+    Status status=svg_enter(c);if(status!=SVG_OK)return status;
+    if(!svg_point_valid(point))return svg_leave(c,SVG_OK);
+    Hit hit={0};Point current={0},start={0};bool drawn=false;
+    for(size_t i=0;i<g->count;i++) {
+        if(!svg_spend(c,1))break;
+        const os64_geometry_command_t *cmd=&g->commands[i];
+        if(cmd->verb==OS64_GEOMETRY_MOVE||cmd->verb==OS64_GEOMETRY_CLOSE) {
+            if(drawn&&!line(c,current,start,point,&hit))break;
+            if(cmd->verb==OS64_GEOMETRY_MOVE)start=cmd->p[0];
+            current=start;drawn=false;continue;
+        }
+        Curve curve={.p={current},.degree=cmd->verb==OS64_GEOMETRY_CUBIC?3:
+            cmd->verb==OS64_GEOMETRY_QUADRATIC?2:1};
+        for(unsigned j=0;j<curve.degree;j++)curve.p[j+1]=cmd->p[j];
+        if(!crossing(c,&curve,point,&hit))break;
+        current=cmd->p[curve.degree-1];drawn=true;
+    }
+    if(c->why==SVG_OK && drawn)line(c,current,start,point,&hit);
+    if(c->why==SVG_OK)*out=hit.boundary||hit.winding!=0;
+    return svg_leave(c,c->why);
+}

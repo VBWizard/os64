@@ -1,0 +1,17 @@
+nse.chain|0.2500
+g.in.defs|0.6000 own 0.2000
+g.in.defs.scaled|0.6000 own 0.2000
+g.in.gnone|0.6000 own 0.2000
+g.in.symbol|0.6000 own 0.2000
+g.in.clip|0.6000 own 0.2000
+g.in.mask|0.6000 own 0.2000
+g.in.marker|2.0000
+g.in.pattern|0.6000
+svgnone.in|out
+gvis|0.3000
+defs.in.g|1.5000
+gnone.in.g|1.5000
+defs.in.svg|0.7500
+a|0.3000
+switch|0.3000
+END|16

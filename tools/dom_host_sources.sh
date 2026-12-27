@@ -23,5 +23,5 @@ dom_host_support=(userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger
     userland/libmedia/{media_param,media_graph,media_wave,media_compressor,media_buffer_source,media_channels}.c
     userland/libpage/upstream/ryu/ryu/d2s.c
     userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c
-    userland/libsvg/{core,path,geometry,bounds,hit,stroke,scene,paint,gradient,cache}.c
+    userland/libsvg/{core,path,geometry,bounds,hit,measure,stroke,scene,paint,gradient,cache}.c
     userland/libway/origin.c userland/libway/sandbox.c userland/libway/csp.c userland/libcanvas/gradient.c userland/libcanvas/core.c userland/libcanvas/path.c userland/libcanvas/shadow.c userland/libdraw2d/gradient.c userland/libdraw2d/paint.c userland/libdraw2d/stroke.c userland/libdraw2d/blur.c userland/libpng/encode.c userland/libos64/crc32.c)
