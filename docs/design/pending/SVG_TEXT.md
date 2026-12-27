@@ -428,9 +428,8 @@ tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
   is read at each read, since a scroll makes no new table.
 - What the measure refuses, getCTM refuses (DEBTS.md, the getBBox refusal
   row): a CSS `transform-origin` or `translate`, `rotate` or `scale`
-  property on an element laid out, a viewBox yonder cannot read on an svg
-  laid out. And two of its own, where yonder cannot say what Chrome lays
-  out: a child of a `switch` laid out (which child is the conditional
+  property on an element laid out. And two of its own, where yonder cannot
+  say what Chrome lays out: a child of a `switch` laid out (which child is the conditional
   attributes' choice), and what a `foreignObject` holds.
 - A viewBox of zero width or height draws nothing, and a measure (getBBox,
   the matrices, the fill query) reads it as no viewBox, as Chrome does.
@@ -443,7 +442,7 @@ tables (`svg.h` § `yonder_svg_ctm`), as Chrome composes them:
 | the view scrolled to 100 | f 50 → -50 | the same |
 | a fixed svg, the view scrolled | unmoved | the same |
 | CSS `rotate(90deg)` with `transform-origin: center` | 0,2,-2,0,260,160 | InvalidStateError (DEBTS.md) |
-| a root viewBox of negative width | 1,0,0,1,0,0 | InvalidStateError (DEBTS.md) |
+| a root viewBox of negative width | 1,0,0,1,0,0 | the same |
 | a rect translate(1 1) in a clipPath translate(5 6) | 2,0,0,2,12,14 | the same |
 | a nested svg x 1 y 2, scale(2), viewBox 0 0 10 10 at 20, under translate(7 8) | 8,0,0,8,18,24 | the same |
 | a rect translate(2 3) under a root viewBox of zero width (`svgt_zero.html`) | 1,0,0,1,2,3 | the same |
@@ -477,7 +476,7 @@ otherwise. The scripted host asks every row both ways
 | inside a `foreignObject` (`fosvg`, `fo1`) | 1,0,0,1,1,2 (4,0,0,4,104,144) | 1,0,0,1,1,2 (2,0,0,2,42,56) | InvalidStateError: yonder lays none of it out (DEBTS.md) |
 | a `foreignObject` itself, x 3 y 4 (`fon`) | 2,0,0,2,12,16: its x and y not counted | the same | the same |
 | a nested svg of zero width or height at x 10 y 20, `translate(3 4)`, a viewBox or none (`zw`, `zh`, `zwv`) | 2,0,0,2,26,48; inside 1,0,0,1,14,26 | 2,0,0,2,6,8; inside 1,0,0,1,4,6 | as Chrome |
-| a nested svg's unreadable viewBox, laid out (`mvb`, `mvbh`) | read as none: inside 1,0,0,1,11,22 | the svg itself 2,0,0,2,0,0; inside the same, but 1,0,0,1,10,20 under the `g` | InvalidStateError (DEBTS.md) |
+| a nested svg's unreadable viewBox, laid out (`mvb`, `mvbh`) | read as none: inside 1,0,0,1,11,22 | the svg itself 2,0,0,2,0,0; inside the same, but 1,0,0,1,10,20 under the `g` | as Chrome |
 | the same svg `display: none` (`mvbn`) | 2,0,0,2,20,40; inside 1,0,0,1,10,20 | the svg itself 2,0,0,2,0,0; inside the same | as Chrome: its viewBox is never read |
 | a nested svg's viewBox of zero width, laid out (`zvb`, `zvbh`) | read as none: inside 1,0,0,1,11,22 | the svg itself 2,0,0,2,0,0; inside 1,0,0,1,1,2, under the `g` 1,0,0,1,0,0 | as Chrome |
 | `visibility: hidden`, `opacity: 0` (`Drect` to `Dac`, `vh`, `op0`) | in the scene: all counted | the same, but a nested svg's own leaves its x and y out | as Chrome |
