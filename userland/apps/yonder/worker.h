@@ -83,6 +83,7 @@ typedef struct {
     uint64_t execution_ms;              // the page's task deadline
     int32_t console;                    // the handle the page's console lines go to
     os64_dom_blob_store_t *blobs;       // the owner's store, held for the record's life; NULL for none
+    bool secure;                        // whether the owner is a secure context, and so the worker
 } yonder_worker_spec_t;
 
 // Why a worker ended: the first reason seen is kept. A worker that never

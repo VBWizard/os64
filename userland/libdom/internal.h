@@ -353,6 +353,9 @@ typedef struct DValueMore {
     /* A control's, fieldset's or output's ValidityState, made once
      * ([SameObject], validity.c). */
     DValue *validity;
+    /* An SVGGeometryElement's pathLength, its SVGAnimatedNumber, made once
+     * ([SameObject], svg_geometry.c). */
+    DValue *path_length;
     /* A file input's FileList (controls.c): made at the first read of
      * `files`, or the one a script set, and every read until it is set
      * again answers it. */
@@ -627,6 +630,7 @@ typedef struct {
     int32_t delta;
     bool user_activated;
     char url[OS64_DOM_URL_MAX];
+    os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link, owned */
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
 } DNavigation;
 /* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was
@@ -920,11 +924,13 @@ struct os64_dom {
     /* A worker's binding (worker.c): its name, `worker_name_length` bytes
      * of the binding's memory (NULL for ""); its WorkerLocation;
      * WorkerGlobalScope.prototype (NULL until the modern rows make it);
-     * and whether its script called close(). */
+     * whether its script called close(); and whether it is a secure
+     * context, its owner's answer, fixed at creation (d_secure_context). */
     char *worker_name;
     size_t worker_name_length;
     DValue *worker_location, *worker_scope;
     bool worker_closing;
+    bool worker_secure;
     /* The workers' provider (dom/workers.h), copied; in a worker, its own
      * link to its owner. The Worker objects whose workers live, each held
      * until its end is taken (worker.c). */
@@ -972,9 +978,12 @@ struct os64_dom {
     void *geometry_opaque;
     os64_dom_svg_hit_provider_t svg_hit;
     void *svg_hit_opaque;
-    /* getBBox's measure provider (svg_geometry.c). */
+    /* The measuring members' provider (svg_geometry.c, `measured`). */
     os64_dom_svg_measure_provider_t svg_measure;
     void *svg_measure_opaque;
+    /* Number.prototype.toPrecision, taken before any page ran: the text an
+     * SVGAnimatedNumber's baseVal is written as (svg_geometry.c). */
+    DValue *number_to_precision;
     /* elementFromPoint's hit provider (hit.c). */
     os64_dom_hit_provider_t hit;
     void *hit_opaque;
@@ -3022,9 +3031,9 @@ int d_implementation_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
  * `external` (the same file), and `crypto` (crypto.c). */
 int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* top, parent and length, every page's (browsing.c), asked of the window's
- * browsing context as P1-W's members are; and whether that context is a
- * secure context, the answer isSecureContext and every [SecureContext]
- * member read. */
+ * browsing context as P1-W's members are; and whether a binding, a
+ * window's or a worker's, is a secure context, the answer isSecureContext
+ * and every [SecureContext] member read. */
 int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 bool d_secure_context(const os64_dom_t *context);
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -3446,7 +3455,7 @@ bool d_blob_names(const os64_dom_blob_t *blob, const char *url);
  * symbol-keyed properties keep theirs. */
 int d_idl_members(JSContext *ctx, JSValueConst prototype);
 /* crypto.subtle, SubtleCrypto and CryptoKey on `crypto_prototype`
- * (subtle.c); crypto.c calls it on a secure page only. */
+ * (subtle.c); crypto.c calls it in a secure context only. */
 int d_subtle_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSValueConst crypto_prototype);
 /* DOCUMENTS OF THEIR OWN (implementation.c). document.implementation and
  * DOMImplementation's prototype, which every page has (classic), and the

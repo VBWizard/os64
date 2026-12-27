@@ -726,8 +726,9 @@ static void dom_navigation_cases(void)
     dom_script(&f, "globalThis.log=[];document.getElementById('link').addEventListener('click',e=>log.push('link'));"
         "document.getElementById('link').click()", "navigation-link.js");
     check(os64_dom_take_navigation(f.binding, &ask) && ask.kind == OS64_DOM_NAVIGATE_FOLLOW &&
-          ask.node == native_id(f.document->document, "link"), "a link's click asks to follow it");
-    if (ask.node) os64_html_release(f.document, ask.node);
+          ask.link != NULL && ask.link->href.url != NULL && ask.node == NULL &&
+          !strcmp(ask.link->href.url, "http://example.test:8080/dir/next.html"), "a link's click asks to follow its address");
+    os64_page_link_ask_free(ask.link);
     dom_script(&f, "document.getElementById('link').onclick=()=>false;document.getElementById('link').click()",
                "navigation-link-cancelled.js");
     check(!os64_dom_take_navigation(f.binding, &ask), "a cancelled click follows nothing");

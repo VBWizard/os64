@@ -1696,7 +1696,7 @@ link yonder refused.
   `.checked` of every field). Past that probe 1.12.4 reads
   `e.attributes[name]`: the acceptance is met for 3.5.1 and moves to Slice
   0d for 1.12.4.
-- **`javascript:` links** (HTML § 7.4.2.3.3): `follow_link_asked`, which a
+- **`javascript:` links** (HTML § 7.4.2.3.3): `link_followed`, which a
   person's click and a script's `click()` both reach, hands such an
   address to the page's script host before libway is asked
   (`yonder_scripts_address`): the address after its scheme percent-decoded,
@@ -3772,8 +3772,11 @@ scripted-page host and reading the tree it left:
   rule, and yonder said "that control belongs to no form" on every press,
   which is wrong on a page whose scripts act on it (the shop's PDF button,
   whose handler fails on WebAssembly, which QuickJS does not have: the
-  failure is now the status line's last word). Without scripts the
-  sentence stays, since it is then the reason nothing happened.
+  failure is now the status line's last word). In a document that runs no
+  scripts, a sandboxed frame's inside a page that does among them, the
+  sentence stays, since it is then the reason nothing happened (all but a
+  click on a page its own response's sandbox stops the scripts of, under
+  the Modern Web's input: DEBTS.md).
 - **NodeList apart from HTMLCollection** (`collection.c`, `classic.c`):
   `childNodes` and `getElementsByName` are NodeLists over NodeList's
   prototype, and `NodeList`, `HTMLCollection`, `DOMTokenList`,

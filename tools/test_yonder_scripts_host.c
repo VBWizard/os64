@@ -38,7 +38,18 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 /* The paint scratch's end of a paint, hosted (host_scratch_paint_end,
  * below): a case may have it take time on the fixture's counter. */
 #define yonder_scratch_paint_end host_scratch_paint_end
+/* How many times yonder has asked for the sentence of a refusal, any of
+ * them: the status row shows one said twice as it shows it said once. */
+#include <page/page.h>
+static unsigned long probe_reasons_said;
+static const char *probe_reason_name(os64_page_reason_t reason)
+{
+    probe_reasons_said++;
+    return os64_page_reason_name(reason);
+}
+#define os64_page_reason_name probe_reason_name
 #include "../userland/apps/yonder/yonder.c"
+#undef os64_page_reason_name
 #undef yonder_scratch_paint_end
 #include "paint_cache.h"
 #include <png/png.h>
@@ -1342,6 +1353,7 @@ static const way_identity_t s_window_identity={.hints="sec-ch-ua: \"Window\";v=\
  * first script makes, was reached; `probe_start_cut` while the cut is armed
  * for that start alone. */
 static const char *probe_url;
+static const char *probe_agent;     /* the window's agent for a page; NULL: yonder's own */
 static bool probe_diag;
 static bool probe_host_cut_reached;
 static bool probe_start_cut;
@@ -1352,7 +1364,7 @@ static void probe_page(const char *html, bool scripts) {
      * between pages, which a real clock never does, so the frames start
      * afresh too (frame_plan_sample never hands an earlier time). */
     os64_memset(&s_frames,0,sizeof(s_frames));
-    g.scripts_on=scripts; g.way.agent=YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
+    g.scripts_on=scripts; g.way.agent=probe_agent!=NULL ? probe_agent : YONDER_AGENT; g.way.identity=&s_window_identity; g.settle_due=YONDER_NEVER;
     g.modern=g.page.modern=!probe_modern_off;
     g.page.sandbox=probe_sandbox;
     /* The opaque identity stream_take_word mints with a word that refuses
@@ -1493,7 +1505,7 @@ static void script_types(void) {
     probe_page("<p id=result>before</p><script>document.getElementById('next').setAttribute('language','VBScript');</script>"
         "<script id=next language=JavaScript>document.getElementById('result').textContent='ran';</script>",true);
     script_turn();script_turn();
-    check(probe_text_is("result","before"),"queued script rechecks changed language before execution");
+    check(probe_text_is("result","ran"),"a queued script whose language changed runs as the kind it was prepared as");
     probe_drop();
 }
 static void identity_and_edit(void) {
@@ -3256,10 +3268,10 @@ static void reclaim_browser_holders(void) {
         "<script>document.getElementById('heading').textContent='removed script ran';</script>",true);
     script_turn();
     check(probe_text_is("heading","replacement") && yonder_scripts_pending(g.page.scripts),
-        "replacement drops queued script after publishing a fresh layout");
+        "a queued script waits its turn after the replacement publishes a fresh layout");
     script_turn();
-    check(probe_text_is("heading","replacement") && !yonder_scripts_pending(g.page.scripts),
-        "queue hold permits safely skipping detached script after old layout release");
+    check(probe_text_is("heading","removed script ran") && !yonder_scripts_pending(g.page.scripts),
+        "queue hold keeps a detached script for its turn after old layout release");
     probe_drop();
 
     probe_page("<div id=scroll style='overflow:auto;width:50px;height:30px'><p>content</p></div>",false);
@@ -3613,22 +3625,31 @@ static void reading_chord_case(void) {
     probe_drop();
 }
 static bool status_says(const char *text) { return strstr(g.status_text,text)!=NULL; }
-static void input_links(void) {
+/* A click comes to a page by one of two doors: the pointer events', or with
+ * the Modern Web off (`classic`) the window's own queue of inputs. */
+static void input_links(bool classic) {
+    probe_modern_off=classic;
     probe_page("<p><a id=stay href=/away>stay</a> <a id=go href=/gone>go</a></p><p id=log>-</p>"
         "<script>var log=[];function note(n){log.push(n);document.getElementById('log').textContent=log.join('|');}"
         "document.getElementById('stay').onclick=function(){note('stay');return false};"
         "document.getElementById('go').addEventListener('mousedown',function(){note('down')});"
         "document.getElementById('go').addEventListener('mouseup',function(){note('up')});"
         "document.getElementById('go').addEventListener('click',function(e){note('go '+e.clientX+' '+e.isTrusted)});</script>",true);
+    probe_modern_off=false;
     script_turn();
     input_click_at("stay");
     check(probe_text_is("log","stay") && !status_says("background workers"),
-        "input: a click a handler cancels follows no link");
+        classic ? "input: with the Modern Web off too, a click a handler cancels follows no link"
+                : "input: a click a handler cancels follows no link");
     input_click_at("go");
     const flow_box_t *b=flow_box_for(g.page.tree,probe_id("go"));
     char want[64]; snprintf(want,sizeof(want),"stay|down|up|go %d true",b->rect.x+2);
-    check(probe_text_is("log",want),"input: mousedown, mouseup and click reach the element, with clientX and isTrusted");
-    check(status_says("background workers"),"input: an uncancelled click follows its link after its listeners");
+    check(probe_text_is("log",want),
+        classic ? "input: with the Modern Web off too, mousedown, mouseup and click reach the element"
+                : "input: mousedown, mouseup and click reach the element, with clientX and isTrusted");
+    check(status_says("background workers"),
+        classic ? "input: with the Modern Web off too, an uncancelled click follows its link after its listeners"
+                : "input: an uncancelled click follows its link after its listeners");
     probe_drop();
 }
 static os64_dom_media_control_t s_player_ask[8];
@@ -5150,7 +5171,8 @@ static void input_cases(void) {
           "loss: later release cannot answer an old question press");
     yonder_bar_lower(&g.bar);
 
-    input_links();
+    input_links(false);
+    input_links(true);
     reading_chord_case();
     input_activation();
     player_cases();
@@ -8765,6 +8787,14 @@ static void sheets_wait_cases(void) {
     check(loop_settle() && g.page.tree!=NULL && os64_streq(box_width(),"300") &&
           flow_box_for(g.page.tree,probe_id("box"))->rect.w==300,
         "sheets: a style split by a slice is parsed whole, for the script and on the shown page");
+    loop_drop();
+    /* One the page never closes is open until the input ends, so the look
+     * at the end is the one that takes it, before DOMContentLoaded. */
+    loop_page("<div id=box style='height:10px'></div><script>document.addEventListener('DOMContentLoaded',function(){"
+        "var b=document.getElementById('box');b.setAttribute('data-w',String(b.offsetWidth))})</script>"
+        "<style>#box{width:300px}");
+    check(loop_settle() && g.page.tree!=NULL && os64_streq(box_width(),"300"),
+        "sheets: a style the page never closes is in force at DOMContentLoaded");
     loop_drop();
     /* A sheet that never lands holds one wait, not one per script: at
      * expiry it lapses, and neither a later script nor the first paint
@@ -20619,10 +20649,12 @@ static void frames_load_event_cases(void) {
     /* AN IFRAME'S LOAD NOBODY CAN HEAR RUNS NO TASK: a root with no `load`
      * listener hands the pass on, so its timers run one a pass as with no
      * frame. A javascript: src at the birth owes its iframe a load of the
-     * frame's turn (a born blank's is libdom's, at its insertion). */
+     * frames' turn once its code has run (a born blank's is libdom's, at
+     * its insertion). */
     probe_page("<p id=out>-</p><iframe id=p src=\"javascript:void 0\"></iframe><script>var log=[];function note(n){log.push(n);"
                "document.getElementById('out').textContent=log.join('|')}"
                "for(var i=0;i<3;i++)setTimeout(function(){note('r')},10)</script>",true);
+    script_turn(); frames_turn();
     script_turn(); frames_turn();
     now_ms+=10;
     Page *p=frames_of(&g.page,"p");
@@ -20895,8 +20927,9 @@ static void frames_load_event_cases(void) {
           "frame load owed: a load and a refusal before its delivery each give the iframe its own load");
     load_drop();
 
-    /* A javascript: src at birth is the no-src case: one load, a task of
-     * the page's; set on a frame that has loaded, nothing and no load. */
+    /* A javascript: src at birth gives '', an empty document whose load is
+     * the frame's one, a task of the page's; a number set on a frame that
+     * has loaded navigates nothing, and no load follows. */
     load_open(FLOAD_LOG "<iframe id=j src=\"javascript:''\"></iframe><script>hear('j')</script>");
     fload_settle();
     Page *j=frames_of(load_root(),"j");
@@ -20905,7 +20938,7 @@ static void frames_load_event_cases(void) {
     check(frames_js("document.getElementById('j').src='javascript:1'"),"frame load javascript: set again");
     fload_settle();
     check(os64_streq(load_log(),"j,page") && load_count_true(load_root()),
-          "frame load javascript: a javascript: src on a loaded frame does nothing, and no load follows");
+          "frame load javascript: a number from a javascript: src on a loaded frame navigates nothing, and no load follows");
     load_drop();
 
     /* A DEADLINE EXISTS ONLY WHILE ITS WAIT IS ON (raw 3B): a frame whose
@@ -21266,14 +21299,17 @@ static void frames_navigation_cases(void) {
     a=frames_of(&g.page,"a");
     check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-"),"frame navigation: and the new document hears none");
 
-    /* javascript: IN A FRAME runs nothing, and says so (DIVERGENCES). */
-    check(frames_js("document.getElementById('a').contentWindow.location.href='javascript:void 0'"),
+    /* javascript: IN A FRAME runs in its document (test_yonder_frames_
+     * javascript.inc has the rest): void 0 leaves it as it is. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href="
+                    "'javascript:void(document.getElementById(\\'x\\').textContent=\\'js\\')'"),
           "frame navigation: the page sends frame a to a javascript: address");
     fnav_rounds();
+    frames_scripts_settle();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && nframe_jobs==0 &&
-          frames_record_has("FAILED navigation: not run: a script asked a frame to go to a javascript: address"),
-          "frame navigation: a javascript: address in a frame runs nothing and is said on the record");
+    check(a!=NULL && a->load==NULL && nframe_jobs==0 && os64_streq(frames_text_in(a,"x"),"js") &&
+          os64_streq(a->way.url,"https://fixture.test/a3.html") && !frames_record_has("javascript: address"),
+          "frame navigation: a javascript: address runs in the frame's document, and void navigates nothing");
 
     /* c SENDS ITS SIBLING a ON, both of the page's origin: the document a
      * shows then reads c's address as its referrer. */
@@ -24050,6 +24086,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_stopped.inc"
 #include "test_yonder_sheet_rules.inc"
 #include "test_yonder_workers_page.inc"
+#include "test_yonder_workers_secure.inc"
 
 #include "test_yonder_windows.inc"
 #include "test_yonder_window_name.inc"
@@ -24057,10 +24094,14 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_no_content.inc"
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
+#include "test_yonder_link_asks.inc"
+#include "test_yonder_script_asks.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_svg_measure.inc"
+#include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
+#include "test_yonder_frames_javascript.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -24096,7 +24137,8 @@ int main(void)
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
-         * =svg getBBox answered from the layout, =events a frame's load and its
+         * =svg getBBox answered from the layout, =javascript a frame's
+         * javascript: address and the document its string makes, =events a frame's load and its
          * parent's, =born the born blank's load at its insertion and a
          * body's onload alone, =dsd the
          * declarative shadow roots of a page's and a frame's document and
@@ -24196,6 +24238,9 @@ int main(void)
             frames_svg_measure_cases();
             frames_abort_cases();
             frames_into_cases();
+            frames_javascript_cases();
+        } else if (os64_streq(only,"javascript")) {
+            frames_javascript_cases();
         } else if (os64_streq(only,"abort")) {
             frames_abort_cases();
         } else if (os64_streq(only,"load")) {
@@ -24229,8 +24274,7 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_SVG_ONLY")) {
-        /* The SVG queries alone (isPointInFill, getBBox); with
-         * YONDER_FRAMES=on, a frame's too. */
+        /* The SVG queries alone; with YONDER_FRAMES=on, a frame's too. */
         svg_fill_hit_cases();
         svg_measure_cases();
         svg_measure_refusal_cases();
@@ -24239,6 +24283,7 @@ int main(void)
         svg_measure_stream_cases();
         svg_ctm_cases();
         svg_out_cases();
+        svg_outline_cases();
         frames_svg_measure_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"SVG: released text context");
@@ -24286,6 +24331,16 @@ int main(void)
         printf("Yonder stopped (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
+    if (getenv("YONDER_ASKS_ONLY")) {
+        /* What a script has asked for and then taken away, alone. */
+        link_ask_yonder_cases();
+        script_ask_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"asks: text released");
+        check(live==0,"asks: heap empty");
+        printf("Yonder asks (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("YONDER_INSIDE_ONLY")) {
         /* A script a script connects, run inside the verb, alone
          * (SCRIPT_INSIDE.md); with YONDER_FRAMES=on, its frame cases too. */
@@ -24297,8 +24352,10 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_WORKERS_ONLY")) {
-        /* A page's dedicated workers alone (test_yonder_workers_page.inc). */
+        /* A page's dedicated workers alone (test_yonder_workers_page.inc,
+         * test_yonder_workers_secure.inc). */
         worker_page_cases();
+        workers_secure_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"workers: text released");
         if(live!=0) fprintf(stderr,"workers: %zu blocks still live\n",(size_t)live);
@@ -24396,7 +24453,7 @@ int main(void)
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_POINTER_ONLY")) {
-        pointer_window_cases(); input_links(); input_activation(); player_cases(); input_hover(); input_ui_events(); hover_batch_cases();
+        pointer_window_cases(); input_links(false); input_activation(); player_cases(); input_hover(); input_ui_events(); hover_batch_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"pointer: text released");
         check(live==0,"pointer: heap empty");
@@ -24411,6 +24468,22 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"enter: text released");
         check(live==0,"enter: heap empty");
         printf("yonder enter: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_LOOP_ONLY")) {
+        /* The loop (DOM_D7.md): a page's scripts from their start to their
+         * end, its modules and import maps among them, the window's inputs,
+         * the stream's turns, and the layouts and sheets a script waits
+         * for. */
+        script_lifecycle(); native_refusals(); input_cases(); stream_cases(); module_cases(); reporting_teardown();
+        join_cases();
+        load_event_cases(); window_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"loop: text released");
+        yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+        unseen_canvases_release();
+        check(live==0,"loop: heap empty");
+        printf("yonder loop: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_CANVAS_ONLY")) {
@@ -24599,6 +24672,7 @@ int main(void)
     svg_measure_stream_cases();
     svg_ctm_cases();
     svg_out_cases();
+    svg_outline_cases();
     geometry_pseudo_cases();
     geometry_body_cases();
     geometry_shadow_cases();
@@ -24607,6 +24681,7 @@ int main(void)
     adopted_refused_join_cases();
     sheet_rules_cases();
     worker_page_cases();
+    workers_secure_cases();
     geometry_publish_cases();
     geometry_scroll_cases();
     geometry_fragment_cases();
@@ -24698,6 +24773,8 @@ int main(void)
     forms_cost_cases();
     frames_motion_cases();
     stopped_cases();
+    link_ask_yonder_cases();
+    script_ask_cases();
     frames_keep_cases();
     fragment_door_cases();
     frames_clock_cases();
@@ -24711,6 +24788,7 @@ int main(void)
     frames_svg_measure_cases();
     frames_abort_cases();
     frames_into_cases();
+    frames_javascript_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

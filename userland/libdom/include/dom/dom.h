@@ -184,6 +184,13 @@ typedef enum {
     OS64_DOM_INSERTION_POINT,
     OS64_DOM_INSERTION_NONE_IGNORED
 } os64_dom_insertion_t;
+/* Whether a frame's document is held by a secure context
+ * (os64_dom_options_t's `holder`). */
+typedef enum {
+    OS64_DOM_HOLDER_NONE = 0,       /* no frame holds the document */
+    OS64_DOM_HOLDER_SECURE,
+    OS64_DOM_HOLDER_INSECURE
+} os64_dom_holder_t;
 enum {
     OS64_DOM_WRITTEN_ENDED = 1,
     OS64_DOM_WRITTEN_DOM_LOADED = 2,
@@ -422,6 +429,15 @@ typedef struct {
      * one that does), and a word with WAY_SANDBOX_ORIGIN set is refused
      * with a tuple origin or none (BAD_ARGUMENT). A worker is made with 0. */
     uint32_t sandbox;
+    /* For a frame's document: whether the document that holds the frame is
+     * a secure context (os64_dom_secure_context). Said before the binding
+     * is made, since what a secure context has is installed once; read for
+     * an about: document of an opaque origin (a sandboxed srcdoc frame's),
+     * whose own address and origin cannot say whose page it is in. NONE,
+     * the default, is a document no frame holds, judged by its address,
+     * which counts about:blank and about:srcdoc secure: a host that makes
+     * a frame's binding says one of the other two. */
+    os64_dom_holder_t holder;
 } os64_dom_options_t;
 
 static inline os64_dom_options_t os64_dom_default_options(void)
@@ -497,27 +513,33 @@ typedef enum {
     OS64_DOM_NAVIGATE_REPLACE,   /* location.replace() */
     OS64_DOM_NAVIGATE_RELOAD,
     OS64_DOM_NAVIGATE_HISTORY,   /* history.back/forward/go: delta */
-    OS64_DOM_NAVIGATE_FOLLOW,    /* an uncanceled link activation: node */
+    OS64_DOM_NAVIGATE_FOLLOW,    /* an uncanceled link activation: link */
     OS64_DOM_NAVIGATE_SUBMIT     /* form.submit(), or a submit button's click()
                                   * and submit event not cancelled: node is the
                                   * form, submitter the button or NULL */
 } os64_dom_navigation_kind_t;
 
 /* The last script navigation request or native activation. Nodes arrive HELD: the taker
- * releases them with os64_html_release when it is done with them. `blob`
- * is the entry a blob: address named when the ask was made — the URL
+ * releases them with os64_html_release when it is done with them. `link` is
+ * a FOLLOW's whole answer: what the link said (its address, target, rel and
+ * download) once its click's listeners had run, as HTML reads it there and
+ * as Chrome 159 follows it whatever the page then does to the link, or with
+ * it. No node is carried, so a link taken out and collected is still
+ * followed. The taker owns it, os64_page_link_ask_free; NULL in a FOLLOW
+ * when there was no memory to read it, and then nothing is to be followed.
+ * `blob` is the entry a blob: address named when the ask was made — the URL
  * assigned, or the followed link's href — taken there, inside the call,
  * as the standard parses it (BLOB_URLS.md § 1.3), so a download clicked
  * and revoked on the next line still has its bytes; it arrives held too,
  * released with os64_dom_blob_release, and is NULL for any other ask.
- * `url` is the address assigned, or for a followed link the blob: address
- * its entry was taken for (empty when no entry was). */
+ * `url` is the address assigned; empty for a FOLLOW. */
 typedef struct {
     os64_dom_navigation_kind_t kind;
     const os64_html_node_t *node, *submitter;
     int32_t delta;
     bool user_activated; /* the default of a trusted native click, not a script request */
     char url[OS64_DOM_URL_MAX];
+    os64_page_link_ask_t *link;
     struct os64_dom_blob *blob;
 } os64_dom_navigation_t;
 
@@ -1340,7 +1362,24 @@ void os64_dom_set_svg_hit(os64_dom_t *, os64_dom_svg_hit_provider_t, void *);
  * of its own (an svg still its x and y), and what is detached or under no
  * laid-out outermost svg is identity. `matrix` is identity in every
  * answer that is not a matrix's, and the binding answers identity where it
- * answers zeros (a retired window). */
+ * answers zeros (a retired window).
+ *
+ * getTotalLength, getPointAtLength and isPointInStroke (SVG 2's
+ * SVGGeometryElement) are asked of a shape or a path, in its own user
+ * space. LENGTH and POINT_AT need no box: a path answers them from its `d`
+ * whether or not it is drawn, laid out or in the document, so a page that
+ * asks them of a path it is building makes no layout. A shape outside the
+ * document is answered `none` for both, and the binding throws
+ * InvalidStateError for it as it does for either element of a retired
+ * window; one with a size the provider cannot resolve is an ENGINE_ERROR,
+ * an InvalidStateError in other words. POINT_AT's distance is
+ * the query's `x` and its point `start`, held to the outline's two ends;
+ * an outline with nothing in it is `empty`, which the binding throws
+ * InvalidStateError for, and its LENGTH is 0. STROKE is whether the stroke
+ * the element's style describes covers (x, y), painted or not (`stroke:
+ * none` answers the same): dashes, caps, joins and vector-effect in, and
+ * `inside` false for an element with no style to read and for a stroke
+ * the provider cannot outline (DEBTS.md names them). */
 typedef enum {
     OS64_DOM_SVG_BOX,       // the box and `length`
     OS64_DOM_SVG_COUNT,     // `chars` alone
@@ -1350,6 +1389,9 @@ typedef enum {
     OS64_DOM_SVG_AT,        // `at`: the first character whose extent holds (x, y), -1 for none
     OS64_DOM_SVG_CTM,       // `matrix`: getCTM's
     OS64_DOM_SVG_SCREEN,    // `matrix`: getScreenCTM's
+    OS64_DOM_SVG_LENGTH,    // `length`: the outline's; `none` for a shape outside the document
+    OS64_DOM_SVG_POINT_AT,  // `start`: the point `x` along the outline; `none` as LENGTH's, or `empty`
+    OS64_DOM_SVG_STROKE,    // `inside`: whether the stroke covers (x, y)
 } os64_dom_svg_ask_t;
 typedef struct {
     os64_dom_svg_ask_t ask;
@@ -1363,6 +1405,7 @@ typedef struct {
     bool none;
     int32_t at;
     double matrix[6];
+    bool empty, inside;
 } os64_dom_svg_answer_t;
 typedef os64_geometry_status_t (*os64_dom_svg_measure_provider_t)(void *, const os64_html_node_t *,
     const os64_dom_svg_query_t *, const os64_geometry_memory_t *, bool (*cancelled)(void *), void *,

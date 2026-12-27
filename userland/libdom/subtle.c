@@ -3,10 +3,11 @@
 #include "subtle_core.h"
 
 /* `crypto.subtle` (Web Cryptography's SubtleCrypto and CryptoKey;
- * WEB_CRYPTO.md). [SecureContext]: crypto.c installs it only on a secure
- * page. Every one of the twelve methods is here whole; what an algorithm
- * can do is subtle_core.c's registry, and an algorithm it does not hold is
- * NotSupportedError, which is a browser's answer for one it does not know.
+ * WEB_CRYPTO.md). [SecureContext]: crypto.c installs it only in a secure
+ * context, a window's or a worker's. Every one of the twelve methods is
+ * here whole; what an algorithm can do is subtle_core.c's registry, and an
+ * algorithm it does not hold is NotSupportedError, which is a browser's
+ * answer for one it does not know.
  *
  * EVERY METHOD REJECTS; NONE THROWS. WebIDL makes an exception raised
  * while converting a promise-returning operation's arguments a rejected
@@ -2126,9 +2127,8 @@ static JSValue key_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (magic == W_SUBTLE) {
-        /* The receiver's window's SubtleCrypto (d_receiver_binding);
-         * undefined for a window that is no secure context, which makes
-         * none. */
+        /* The receiver's own global's SubtleCrypto (d_receiver_binding);
+         * undefined for one that is no secure context, which makes none. */
         if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_CRYPTO)) == NULL) return JS_EXCEPTION;
         return dom->subtle != NULL ? JS_DupValue(ctx, dom->subtle->value) : JS_UNDEFINED;
     }

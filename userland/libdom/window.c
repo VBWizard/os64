@@ -48,7 +48,7 @@ static bool asks_for_itself(os64_dom_t *dom, os64_dom_navigation_kind_t kind)
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
                 const os64_html_node_t *submitter, const char *url, int32_t delta)
 {
-    /* Clearing an owed ask releases its node holds even after departure. */
+    /* Clearing an owed ask lets go of all it holds even after departure. */
     if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom, kind))) return;
     /* An ask of a root's own replaces the request waiting on its context
      * (context_navigate's), as it replaces an earlier ask of its own
@@ -67,23 +67,22 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_htm
     /* A blob: address's entry is taken now, inside the call that asked
      * (BLOB_URLS.md § 1.3): a link followed or a URL assigned, which the
      * host acts on only after the task, when the page may have revoked
-     * it. */
+     * it. All else a link says is read here for the same reason
+     * (os64_dom_navigation_t.link), and the ask holds what was read in the
+     * link's place. */
     os64_dom_blob_t *blob = NULL;
-    char resolved[OS64_DOM_URL_MAX];
+    os64_page_link_ask_t *link = NULL;
     if ((kind == OS64_DOM_NAVIGATE_URL || kind == OS64_DOM_NAVIGATE_REPLACE) && url != NULL) {
         blob = d_blob_url_take(dom, url);
-    } else if (kind == OS64_DOM_NAVIGATE_FOLLOW && node != NULL) {
-        /* The address the entry was taken for goes with it, so a script
-         * that changes the href before the host acts cannot pair the
-         * entry with another address. */
-        const os64_html_attr_t *href = os64_html_attr_ns(node, NULL, "href");
-        if (href != NULL &&
-            os64_dom_resolve(dom->document, d_fallback_base(dom), href->value, resolved, sizeof(resolved)))
-            blob = d_blob_url_take(dom, resolved);
-        if (blob != NULL) url = resolved;
+    } else if (kind == OS64_DOM_NAVIGATE_FOLLOW) {
+        link = os64_page_link_ask(dom->document, d_fallback_base(dom), page_url(dom), node);
+        if (link != NULL && link->href.url != NULL) blob = d_blob_url_take(dom, link->href.url);
+        node = NULL;
     }
     os64_dom_blob_release(dom->navigation.blob);
     dom->navigation.blob = blob;
+    os64_page_link_ask_free(dom->navigation.link);
+    dom->navigation.link = link;
     if (node != NULL) os64_html_hold(dom->document, node);
     if (submitter != NULL) os64_html_hold(dom->document, submitter);
     if (dom->navigation.node != NULL) os64_html_release(dom->document, dom->navigation.node);
@@ -112,7 +111,8 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask)
     ask->submitter = dom->navigation.submitter;
     ask->delta = dom->navigation.delta;
     os64_strcopy(ask->url, sizeof(ask->url), dom->navigation.url);
-    ask->blob = dom->navigation.blob;   /* the hold passes to the taker */
+    ask->link = dom->navigation.link;   /* the taker's now, as the hold on the entry is */
+    ask->blob = dom->navigation.blob;
     os64_memset(&dom->navigation, 0, sizeof(dom->navigation));
     return true;
 }

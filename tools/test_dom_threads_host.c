@@ -262,7 +262,7 @@ static void *worker_main(void *arg)
     options.now_us = now_us;
     options.entropy = entropy;
     options.blobs = p->blobs;
-    os64_dom_worker_settings_t settings = {&options, "w", 1, WORKER_LINK};
+    os64_dom_worker_settings_t settings = {&options, "w", 1, WORKER_LINK, true};
     os64_dom_t *dom = os64_dom_create_worker(runtime, &settings, &out);
     p->made = dom != NULL;
     if (p->run_together != NULL) pthread_barrier_wait(p->run_together);

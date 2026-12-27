@@ -22,6 +22,7 @@ navigation cases, =modules the module cases, =all the document.all
 cases, =load the frame load cases, =keep the kept-window cases, =srcdoc
 the srcdoc cases, =events the frame event cases, =blank the asked
 about:blank cases, =sandbox the sandbox cases, =blob the blob URL cases,
+=javascript the cases of a frame's javascript: address,
 =csp the response sandbox cases; YONDER_WINDOWS_ONLY the windows a
 script opens, a sandboxed frame's handle on them among them;
 YONDER_WORKERS_ONLY a page's workers),
@@ -62,6 +63,7 @@ EVENTS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=events bash tools/test_yonder_scri
 BLANK = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blank bash tools/test_yonder_scripts_host.sh'
 SANDBOX = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=sandbox bash tools/test_yonder_scripts_host.sh'
 BLOB = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blob bash tools/test_yonder_scripts_host.sh'
+JS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=javascript bash tools/test_yonder_scripts_host.sh'
 CSP = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=csp bash tools/test_yonder_scripts_host.sh'
 WORKERS = 'YONDER_FRAMES=on YONDER_WORKERS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 WINDOWS = 'YONDER_FRAMES=on YONDER_WINDOWS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
@@ -95,9 +97,8 @@ mutants = [
      '    bool ran = false;', CASES),
     # The join at the first script, and its refusal said once.
     ('frame-join-refusal-said', YONDER,
-     '    c->frame_refused = a.frame == NULL;\n    if (a.frame == NULL)\n        frame_refusal_said(parent, a.why);\n'
-     '    else if (c->touched)',
-     '    c->frame_refused = a.frame == NULL;\n    if (a.frame != NULL && c->touched)', CASES),
+     '    c->frame_refused = a.frame == NULL;\n    if (a.frame == NULL)\n        frame_refusal_said(c->parent, a.why);\n',
+     '    c->frame_refused = a.frame == NULL;\n', CASES),
     # A frame's classic script runs in the frame's realm.
     ('frame-script-in-its-realm', SCRIPTS,
      '        } else if (s->realm != NULL) {',
@@ -288,14 +289,14 @@ mutants = [
      '        frame_owe(c, FRAME_OWES_ABORTED);\n    }\n'
      '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
      '        frame_owe(c, FRAME_OWES_ABORTED);\n    }', CASES),
-    # A javascript: address loads nothing: on a frame that has loaded it
-    # ends nothing and owes no load; at the birth it is the no-src case.
-    ('frame-javascript-ends-nothing', YONDER,
-     '        if (address != NULL || c->frame_navigated || c->load != NULL || c->load_begun)\n            return;',
-     '        if (address != NULL)\n            return;', CASES),
+    # A javascript: address gives a frame that has had its load no other; at
+    # the birth it holds that load, and owes it once the code has run.
+    ('frame-javascript-loads-twice', YONDER,
+     '        frame_js_ask(c, url, ask, birth && !heard);',
+     '        frame_js_ask(c, url, ask, birth);', JS),
     ('frame-javascript-at-birth-hears-nothing', YONDER,
-     '        verdict = WAY_FRAME_BLANK;\n    }\n    frame_abort(c);',
-     '        return;\n    }\n    frame_abort(c);', CASES),
+     '    if (held)\n        frame_js_birth_settled(c, true);',
+     '    if (held)\n        frame_js_birth_settled(c, false);', JS),
     # A window made while a load awaits its head or a text body's first
     # bytes reads the shown document as parsed.
     ('frame-parsed-while-no-parser', YONDER,
@@ -408,8 +409,9 @@ mutants = [
      'static void page_load_owe(Page *p)\n{\n    p->load_begun = true;',
      'static void page_load_owe(Page *p)\n{', CASES),
     ('frame-count-leaves-while-loading-again', YONDER,
-     '    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0)\n        frame_count_leave(',
-     '    if (true)\n        frame_count_leave(', CASES),
+     '    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0 && !frame_js_holds(c))\n'
+     '        frame_count_leave(c, FRAME_LEAVES_LOADED);\n    // A frame whose iframe',
+     '    if (true)\n        frame_count_leave(c, FRAME_LEAVES_LOADED);\n    // A frame whose iframe', CASES),
     # The count goes with the frames when a page moves (the stream's page
     # becomes the shown one).
     ('frame-count-stays-on-the-stream', YONDER,
@@ -543,10 +545,10 @@ mutants = [
     ('nav-frame-reload-is-a-load', YONDER,
      '        frame_navigate_to(p, again, &ask, ask.at_us);',
      '        page_navigate(p, again, &ask);', NAV),
-    # javascript: in a frame is said on the record.
-    ('nav-frame-javascript-said', YONDER,
-     '        if (address != NULL)\n            yonder_diag_failed(frames_diag(c), "navigation",',
-     '        if (address == (const char *)1)\n            yonder_diag_failed(frames_diag(c), "navigation",', NAV),
+    # javascript: in a frame runs for its own origin alone.
+    ('nav-frame-javascript-any-origin', YONDER,
+     '        if (!way_origin_same(&asker, &own)) {\n            if (birth)',
+     '        if (false && !way_origin_same(&asker, &own)) {\n            if (birth)', JS),
     # The request is from the source: its Referer and initiator, kept at
     # the commit for document.referrer.
     ('nav-request-from-source', YONDER,
@@ -569,9 +571,9 @@ mutants = [
     # the target alone, the source's address and origin are recorded at
     # the ask and travel with the request to its perform.
     ('nav-request-outlives-source', NAVAUTH,
-     '    request.source = request.entry = NULL;\n',
-     '    if (!navigation_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }\n'
-     '    request.source = request.entry = NULL;\n', NAV),
+     '    request->source = request->entry = NULL;\n',
+     '    if (!navigation_current(request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }\n'
+     '    request->source = request->entry = NULL;\n', NAV),
     ('nav-source-address-travels', SCRIPTS,
      '    os64_strcopy(out->from, sizeof(out->from), r->snapshot.source_url);',
      '    os64_strcopy(out->from, sizeof(out->from), r->url);', NAV),
@@ -641,11 +643,10 @@ mutants = [
      '    if (kind != OS64_DOM_NAVIGATE_NONE) d_navigation_cancel(dom->browsing_context);',
      '', NAV),
     ('nav-request-keeps-the-own-ask', NAVAUTH,
-     '    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if',
-     '    if (0) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if', NAV),
-    ('nav-request-keeps-the-src-mark', NAVAUTH,
-     '    else if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);',
-     '', NAV),
+     '    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n'
+     '    else d_frame_unmark(context);',
+     '    if (context->parent) d_frame_unmark(context);', NAV),
+    ('nav-request-keeps-the-src-mark', NAVAUTH, '    else d_frame_unmark(context);\n', '', NAV),
     ('nav-src-keeps-the-request', YONDER,
      '                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));\n',
      '', NAV),
@@ -701,7 +702,7 @@ mutants = [
      '    if (l == NULL || (srcdoc_len != 0 && bytes == NULL)) {',
      '    if (l == NULL || (verdict == WAY_FRAME_SRCDOC && bytes == NULL)) {', SRCDOC),
     ('srcdoc-load-takes-a-trip', YONDER,
-     '    if (l->srcdoc || l->local) {', '    if (l->local) {', SRCDOC),
+     '    if (l->srcdoc || l->local || l->memory) {', '    if (l->local || l->memory) {', SRCDOC),
     ('srcdoc-quirks-not-asked', YONDER, '    opt.srcdoc = l->srcdoc;', '    opt.srcdoc = false;', SRCDOC),
     ('srcdoc-commit-not-inheriting', YONDER,
      "l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, l->sandbox)",
@@ -710,8 +711,8 @@ mutants = [
      '    c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;', '    c->frame_srcdoc = false;',
      SRCDOC),
     ('srcdoc-referrer-whole', YONDER,
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;\n',
-     '    const char *about = c->frame_asked ? "about:blank" : NULL;\n', SRCDOC),
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank"\n',
+     '    const char *about = c->frame_asked ? "about:blank"\n', SRCDOC),
     ('srcdoc-reload-by-address', YONDER,
      '        if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {',
      '        if (false && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {', SRCDOC),
@@ -749,13 +750,13 @@ mutants = [
      '    if (asked != NULL && asked->base != NULL)\n        c->frame_base = text_copy(asked->base);\n',
      '    if (false)\n        c->frame_base = text_copy(asked->base);\n', BLANK),
     ('blank-asked-not-based', YONDER,
-     '    bool based = c->frame_inherits || c->frame_asked;\n',
+     '    bool based = c->frame_inherits || c->frame_asked || c->frame_base != NULL;\n',
      '    bool based = c->frame_inherits;\n', BLANK),
     ('blank-referrer-whole-address', YONDER,
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank" : NULL;\n',
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : NULL;\n', BLANK),
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank"\n',
+     '    const char *about = c->frame_srcdoc ? "about:srcdoc"\n', BLANK),
     ('blank-cookies-of-own-address', YONDER,
-     '    document->cookies_of_holder = c->frame_asked;\n',
+     '    document->cookies_of_holder = c->frame_asked || c->frame_holders_cookies;\n',
      '    document->cookies_of_holder = false;\n', BLANK),
     ('blank-cookies-across-origins', YONDER,
      '    return way_origin_same(&origin, &own) ? address : NULL;\n',
@@ -807,8 +808,8 @@ mutants = [
      '    return c->frame_inherits && !(c->sandbox & WAY_SANDBOX_ORIGIN) ? NULL : &c->frame_origin;',
      '    return c->frame_inherits ? NULL : &c->frame_origin;', SANDBOX),
     ('sandbox-keep-asked-opaque', YONDER,
-     '    if (!c->frame_keepable || !c->frame_doc_cluster || (l->sandbox & WAY_SANDBOX_ORIGIN) ||',
-     '    if (!c->frame_keepable || !c->frame_doc_cluster ||', SANDBOX),
+     '    if (!c->frame_keepable || !c->frame_doc_cluster || l->javascript || (l->sandbox & WAY_SANDBOX_ORIGIN) ||',
+     '    if (!c->frame_keepable || !c->frame_doc_cluster || l->javascript ||', SANDBOX),
     ('sandbox-parse-runs-scripts', YONDER,
      '    return c->scripting && !(word & WAY_SANDBOX_SCRIPTS);',
      '    return (void)word, c->scripting;', SANDBOX),

@@ -3,6 +3,9 @@
 # [excluded] are written by hand; tools/test_yonder_wpt_host.sh preload --update
 # rewrites [passing].
 [required]
+# reflected-as-value.html's audio, video, json and text fail here on
+# purpose: HTMLLinkElement.as reads "" for them, as in Chrome 159
+# (DIVERGENCES.md).
 [excluded]
 [passing]
 avoid-delaying-onload-link-modulepreload-exec.html	Executing modulepreload should not block the window's load event
@@ -38,17 +41,13 @@ preload-type-match.html	Preload with {as=track; type=not-a-mime} should timeout 
 preload-type-match.html	Preload with {as=track; type=text/plain} should timeout when retrieved resource is a track
 reflected-as-value.html	Link preload "as" value for "" should be "".
 reflected-as-value.html	Link preload "as" value for "Image" should be "image".
-reflected-as-value.html	Link preload "as" value for "audio" should be "audio".
 reflected-as-value.html	Link preload "as" value for "fetch" should be "fetch".
 reflected-as-value.html	Link preload "as" value for "foNt" should be "font".
 reflected-as-value.html	Link preload "as" value for "foobar" should be "".
 reflected-as-value.html	Link preload "as" value for "images" should be "".
-reflected-as-value.html	Link preload "as" value for "json" should be "json".
 reflected-as-value.html	Link preload "as" value for "scripT" should be "script".
 reflected-as-value.html	Link preload "as" value for "style" should be "style".
-reflected-as-value.html	Link preload "as" value for "text" should be "text".
 reflected-as-value.html	Link preload "as" value for "track" should be "track".
-reflected-as-value.html	Link preload "as" value for "video" should be "video".
 supported-as-values.html?as=audio&expected=0	Test the supported value for <link rel=preload as="...">
 supported-as-values.html?as=garbagefoobar&expected=0	Test the supported value for <link rel=preload as="...">
 supported-as-values.html?as=iframe&expected=0	Test the supported value for <link rel=preload as="...">

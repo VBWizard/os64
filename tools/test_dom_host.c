@@ -436,6 +436,7 @@ static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_script_inside.inc"
 #include "test_dom_gpu.inc"
 #include "test_dom_tt.inc"
+#include "test_dom_link_ask.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
 
@@ -1372,7 +1373,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--inner-text")){dom_inner_text_cases();printf("DOM inner text probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--blob")){dom_blob_cases();printf("DOM blob probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--file-reader")){dom_file_reader_cases();printf("DOM file reader probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_fetch_cases();printf("DOM worker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_secure_cases();dom_worker_fetch_cases();printf("DOM worker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if (argc == 2 && !strcmp(argv[1], "--web-audio")) {
         dom_audio_buffer_cases();
         printf("DOM Web Audio probe: %u checks, %u failed\n", checks, failures);
@@ -1569,7 +1570,7 @@ int main(int argc, char **argv)
     if(dom_part("own-realm")){dom_own_realm_cases();}
     if(dom_part("blob")){dom_blob_cases();}
     if(dom_part("file-reader")){dom_file_reader_cases();}
-    if(dom_part("worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_fetch_cases();}
+    if(dom_part("worker")){dom_worker_cases();dom_worker_link_cases();dom_worker_port_cases();dom_worker_chrome_cases();dom_worker_secure_cases();dom_worker_fetch_cases();}
     if(dom_part("walker")){dom_walker_cases();}
     if(dom_part("importmap")){dom_import_map_cases();}
     if(dom_part("geometry")){dom_geometry_cases();}
@@ -1596,6 +1597,7 @@ int main(int argc, char **argv)
     if(dom_part("fragment-mode")){dom_fragment_mode_cases();}
     if(dom_part("budget")){dom_budget_cases();}
     if(dom_part("events")){dom_event_cases();}
+    if(dom_part("link-ask")){dom_link_ask_cases();}
     if(dom_part("implementation")){dom_implementation_cases();}
     if(dom_part("attributes")){dom_attributes_cases();}
     if(dom_part("shadow")){dom_shadow_cases();}

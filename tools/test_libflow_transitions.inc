@@ -14,9 +14,12 @@
 #define TR_STYLE "<!doctype html><style>body{margin:0} div{width:100px;height:40px}"
 
 // The page on screen and its timeline, as Moving keeps them, with the
-// times a frame came.
+// times a frame came; and whether the last layout ended a transition at
+// once, and one of the stopped ticks' (flow_transitions_ended), asked
+// before its tree was shown.
 typedef struct {
     Moving m;
+    bool ended, ended_ticks;
 } Trans;
 
 // The page's first layout, for a face that ticks as yonder's does.
@@ -35,6 +38,8 @@ static void trans_layout(Trans *t, uint64_t now, bool change)
     t->m.p.env.transitions_from = change ? shown : NULL;
     t->m.tree = flow_layout(t->m.p.doc, t->m.p.page, 800, &t->m.p.env);
     t->m.p.env.transitions_from = NULL;
+    t->ended = flow_transitions_ended(t->m.tree, false);
+    t->ended_ticks = flow_transitions_ended(t->m.tree, true);
     flow_timeline_commit(&t->m.tl, t->m.tree);
     t->m.p.env.timeline = t->m.tl;
     flow_free(shown);
@@ -404,7 +409,9 @@ static void trans_ticks_stopped_cases(void)
     expect("transitions: running, they are shown", flow_transitions_shown(t.m.tree, false) &&
                                                        flow_transitions_shown(t.m.tree, true), NULL);
     t.m.p.env.ticks_stopped = true;
+    // Read before another layout, which would find the cancelled one gone.
     trans_set(&t, "f", "class", "one", 500);
+    expect_int("transitions: ticks stopped, the one that lays out cancelled", trans_opacity(&t, "f"), 0);
     trans_set(&t, "g", "class", "two", 500);
     expect_int("transitions: ticks stopped, one that ticks is at its end", trans_opacity(&t, "a"), 0);
     expect_near("transitions: ticks stopped, one that lays out goes on", trans_width(&t, "b"), 150, 1);
@@ -412,7 +419,6 @@ static void trans_ticks_stopped_cases(void)
     expect_near("transitions: ticks stopped, an animation that lays out keeps it going", trans_opacity(&t, "d"), 500,
                 1);
     expect_int("transitions: ticks stopped, an animation that ticks does not", trans_opacity(&t, "e"), 0);
-    expect_int("transitions: ticks stopped, the one that lays out cancelled", trans_opacity(&t, "f"), 0);
     // `g`'s opacity was finished by the layout before the one that gave it
     // a width.
     expect_int("transitions: ticks stopped, a width starts beside a finished one", trans_width(&t, "g"), 100);
@@ -457,6 +463,75 @@ static void trans_ticks_stopped_cases(void)
     t.m.p.env.transitions_finish = false;
     expect("transitions: laid out, it is not", !flow_transitions_shown(t.m.tree, false), NULL);
     expect_int("transitions: laid out, its end is", trans_opacity(&t, "a"), 0);
+    expect("transitions: over by its own clock, that layout did not end it", !t.ended, NULL);
+    close_trans(&t);
+
+    // Which layouts end one at once: those asked to that find one under
+    // way or start one, each asked of its own tree.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#b{transition:width 1s linear}.off{opacity:0}"
+                            "#b.off{width:200px}</style><div id=a></div><div id=b></div>", 0);
+    t.m.p.env.ticks_stopped = true;
+    trans_set(&t, "b", "class", "off", 0);
+    expect("transitions: ticks stopped, a width started is not ended", !t.ended, NULL);
+    trans_set(&t, "a", "class", "off", 0);
+    expect("transitions: ticks stopped, one that ticks is ended as it starts", t.ended && t.ended_ticks, NULL);
+    expect("transitions: once its tree is shown, there is nothing to ask",
+           !flow_transitions_ended(t.m.tree, false) && !flow_transitions_ended(t.m.tree, true), NULL);
+    trans_layout(&t, 0, true);
+    expect("transitions: a layout after it ended none", !t.ended, NULL);
+    t.m.p.env.ticks_stopped = false;
+    trans_frame(&t, 0);
+    trans_frame(&t, 500);
+    expect("transitions: one that runs on is not ended", !t.ended && trans_width(&t, "b") == 150, NULL);
+    t.m.p.env.transitions_finish = true;
+    trans_layout(&t, 500, true);
+    expect("transitions: one under way is ended by the layout asked to", t.ended && trans_width(&t, "b") == 200, NULL);
+    t.m.p.env.transitions_finish = false;
+    expect("transitions: no tree ended any", !flow_transitions_ended(NULL, false), NULL);
+    close_trans(&t);
+
+    // Every one ended, and the ticks stopped too: the ticks' are those they
+    // end by themselves, one under way or one that starts.
+    trans_open(&t, TR_STYLE "#a,#c{transition:opacity 1s linear}#b,#d{transition:width 1s linear}"
+                            "#e{transition:opacity 1s linear,width 1s linear}.off{opacity:0;width:200px}</style>"
+                            "<div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div>", 0);
+    trans_set(&t, "b", "class", "off", 0);
+    trans_frame(&t, 0);
+    trans_frame(&t, 500);
+    t.m.p.env.transitions_finish = t.m.p.env.ticks_stopped = true;
+    trans_layout(&t, 500, true);
+    expect("transitions: both stopped, a width under way is not the ticks'", t.ended && !t.ended_ticks, NULL);
+    trans_set(&t, "d", "class", "off", 500);
+    expect("transitions: both stopped, nor is a width that starts", t.ended && !t.ended_ticks, NULL);
+    trans_set(&t, "e", "class", "off", 500);
+    expect("transitions: both stopped, nor one of each", t.ended && !t.ended_ticks, NULL);
+    trans_set(&t, "c", "class", "off", 500);
+    expect("transitions: both stopped, one that ticks is both's", t.ended && t.ended_ticks, NULL);
+    t.m.p.env.transitions_finish = t.m.p.env.ticks_stopped = false;
+    trans_set(&t, "a", "class", "off", 500);
+    trans_frame(&t, 500);
+    trans_frame(&t, 700);
+    t.m.p.env.transitions_finish = t.m.p.env.ticks_stopped = true;
+    trans_layout(&t, 700, true);
+    expect("transitions: both stopped, and one that ticks under way", t.ended && t.ended_ticks, NULL);
+    // A layout that does not compare ends what runs too, by the ticks'
+    // stop alone or by both.
+    for (int both = 0; both < 2; both++) {
+        t.m.p.env.transitions_finish = t.m.p.env.ticks_stopped = false;
+        trans_set(&t, both ? "c" : "a", "class", "", 700);
+        trans_frame(&t, 700);
+        trans_frame(&t, 800);
+        expect("transitions: one that ticks is under way", !t.ended && !t.ended_ticks, NULL);
+        t.m.p.env.transitions_finish = both != 0;
+        t.m.p.env.ticks_stopped = true;
+        trans_layout(&t, 800, false);
+        expect(both ? "transitions: both stopped, a layout that does not compare ends it, both's"
+                    : "transitions: ticks stopped, a layout that does not compare ends it", t.ended && t.ended_ticks, NULL);
+    }
+    t.m.p.env.ticks_stopped = false;
+    trans_set(&t, "a", "class", "off", 700);
+    expect("transitions: the ticks running, none is theirs", t.ended && !t.ended_ticks, NULL);
+    t.m.p.env.transitions_finish = false;
     close_trans(&t);
 }
 

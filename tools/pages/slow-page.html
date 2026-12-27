@@ -36,6 +36,9 @@ it first.</p>
 <h2>1. First, as it should look on a quick page</h2>
 <p><span class="do">Move onto the bar, wait three seconds, move off.</span>
 It fades to red over two seconds, and back.</p>
+<p>If it turns red at once instead, and the bottom line of the window now
+says <b>TOO SLOW TO ANIMATE</b> and what took too long, the machine was busy
+when it laid the page out. That is no fault: reload it and start again.</p>
 <div class="fade">fades</div>
 
 <h2>2. Make the page slow</h2>
@@ -52,6 +55,9 @@ its frame</b>. It is wrong if it stops part of the way.</p>
 <p><span class="do">Move onto the bar, wait, move off.</span> It turns red
 <b>at once</b>, with no fade, and back at once. It is wrong if it stays
 pale while you are on it.</p>
+<p>The bottom line of the window says <b>TOO SLOW TO ANIMATE</b> and how
+long a layout took. It has said so since the box jumped, and it is wrong if
+it says nothing of it.</p>
 <div class="fade">turns</div>
 
 <h2>4. A menu that slides open</h2>
@@ -59,6 +65,8 @@ pale while you are on it.</p>
 three rows under it are there <b>at once</b>, and gone at once when you
 leave.</p>
 <div class="menu"><b>Fruit</b><div><span>Apple</span><span>Pear</span><span>Plum</span></div></div>
+<p>The bottom line still says TOO SLOW TO ANIMATE. <span class="do">Now
+reload the page.</span> It must be gone.</p>
 
 <script>
 var SLOW_MS = 350, MOST_ROWS = 40000;

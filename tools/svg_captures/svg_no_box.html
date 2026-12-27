@@ -1,0 +1,54 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: percentages under an svg with no box; pathLength's odd values</title>
+<!-- Builder F37, SVG 3c+3d: which viewport a percentage takes where an svg has no box, and what an unreadable
+     pathLength does to dashes. Served by svgt_cap.sh. -->
+<body>
+<div id="host"></div>
+<script>
+var out=[], who=new URLSearchParams(location.search).get('c')||'x';
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+function run(){
+var R='<rect id="t" width="10%" height="10%"/>';
+var S={
+ none:'<svg style="display:none" width="100" height="100">'+R+'</svg>',
+ noneVB:'<svg style="display:none" width="100" height="100" viewBox="0 0 200 50">'+R+'</svg>',
+ noneVBpct:'<svg style="display:none" viewBox="0 0 200 50">'+R+'</svg>',
+ noneNest:'<svg style="display:none" width="100" height="100"><svg width="80" height="60">'+R+'</svg></svg>',
+ noneNestVB:'<svg style="display:none" width="100" height="100"><svg width="80" height="60" viewBox="0 0 40 30">'+R+'</svg></svg>',
+ noneVBNest:'<svg style="display:none" width="100" height="100" viewBox="0 0 200 50"><svg width="50%" height="50%">'+R+'</svg></svg>',
+ divNone:'<div style="display:none"><svg width="100" height="100">'+R+'</svg></div>',
+ divNoneVB:'<div style="display:none"><svg width="100" height="100" viewBox="0 0 200 50">'+R+'</svg></div>',
+ inNone:'<svg width="100" height="100"><svg style="display:none" width="80" height="60">'+R+'</svg></svg>',
+ inNoneVB:'<svg width="100" height="100"><svg style="display:none" width="80" height="60" viewBox="0 0 40 30">'+R+'</svg></svg>',
+ gNone:'<svg width="100" height="100"><g style="display:none"><svg width="80" height="60">'+R+'</svg></g></svg>',
+ defs:'<svg width="100" height="100"><defs><svg width="80" height="60">'+R+'</svg></defs></svg>',
+ sym:'<svg width="100" height="100"><symbol viewBox="0 0 40 30">'+R+'</symbol></svg>',
+ shown:'<svg width="100" height="100"><svg width="80" height="60">'+R+'</svg></svg>',
+ shownVB:'<svg width="100" height="100" viewBox="0 0 200 50">'+R+'</svg>',
+ zero:'<svg width="0" height="0">'+R+'</svg>',
+ zeroVB:'<svg width="0" height="0" viewBox="0 0 200 50">'+R+'</svg>',
+ vb0:'<svg width="100" height="100" viewBox="0 0 0 0">'+R+'</svg>',
+ abs:'<svg style="display:none" width="100" height="100"><rect id="t" width="10" height="10"/></svg>',
+ line:'<svg style="display:none" width="100" height="100"><line id="t" x2="50%" y2="0"/></svg>',
+ lineVB:'<svg style="display:none" width="100" height="100" viewBox="0 0 200 50"><line id="t" x2="50%" y2="0"/></svg>',
+ circ:'<svg style="display:none" width="100" height="100" viewBox="0 0 200 50"><circle id="t" r="10%"/></svg>'};
+var host=document.getElementById('host');
+for(var k in S){ host.innerHTML=S[k]; var t=document.getElementById('t'), l;
+ try{l=t.getTotalLength()}catch(e){l='T:'+e.name}
+ var f=[[1,1],[5,2],[9,4.5]].map(function(p){try{return t.isPointInFill({x:p[0],y:p[1]})?1:0}catch(e){return 'T'}}).join('');
+ var s; try{s=t.isPointInStroke({x:0,y:0})?1:0}catch(e){s='T'}
+ out.push('box.'+k+'|'+l+'|'+f+'|'+s); }
+var P=['10','0','-10','abc','10px','',' 10 ','1e1','1e40','0.5','50%'];
+P.forEach(function(p){ host.innerHTML='<svg width="200" height="50"><path id="t" d="M0 20h100" stroke="black" stroke-width="10" stroke-dasharray="1 1" pathLength="'+p+'"/></svg>';
+ var t=document.getElementById('t'), r=''; for(var x=1;x<100;x+=2)r+=t.isPointInStroke({x:x+.25,y:20})?'#':'.';
+ out.push('pl.'+p+'|'+t.pathLength.baseVal+'|'+r); });
+['non-scaling-stroke','non-scaling-size','non-rotation','fixed-position','none','non-scaling-stroke non-rotation'].forEach(function(v){
+ host.innerHTML='<svg width="200" height="50" viewBox="0 0 400 100"><path id="t" d="M0 20h100" stroke-width="10" vector-effect="'+v+'"/></svg>';
+ var t=document.getElementById('t'); out.push('ve.'+v+'|'+[4,6,9,11].map(function(y){return t.isPointInStroke({x:50,y:20+y})?1:0}).join('')+'|'+getComputedStyle(t).vectorEffect);});
+[['stroke-width:-3','w'],['stroke-width:10%','wp'],['stroke-width:1em;font-size:8px','wem'],['stroke-width:calc(2px + 4px)','wcalc'],['stroke-dasharray:10%;stroke-width:10','dp'],['stroke-dasharray:0 0;stroke-width:10','d00'],['stroke-dasharray:0 0;stroke-width:10;stroke-linecap:round','d00r'],['stroke-dasharray:-5 5;stroke-width:10','dneg'],['stroke-linejoin:arcs;stroke-width:10','arcs'],['stroke-linejoin:miter-clip;stroke-width:10','mclip'],['stroke-miterlimit:0.5;stroke-width:10','ml']].forEach(function(v){
+ host.innerHTML='<svg width="200" height="50" viewBox="0 0 400 100"><path id="t" d="M0 20h100v60" style="'+v[0]+'"/></svg>';
+ var t=document.getElementById('t'), r=''; for(var x=1;x<112;x+=3)r+=t.isPointInStroke({x:x+.25,y:20})?'#':'.';
+ out.push('st.'+v[1]+'|'+r+'|'+[1,2,3,4,5,6,8,11,13,15].map(function(y){return t.isPointInStroke({x:50,y:20-y})?1:0}).join('')+'|'+(t.isPointInStroke({x:104,y:16})?1:0)+'|'+getComputedStyle(t).strokeLinejoin+','+getComputedStyle(t).strokeWidth);});
+var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n');
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+</script>
