@@ -2127,6 +2127,14 @@ static void update_state_gate(void)
                 st_set(&r,forms[f].turn,kinds[b].bit);
                 rd_end(&r,said,reads?forms[f].marked:ring,reads?forms[f].yes:NULL,-1);
             }
+            // Both bits are read left of a combinator, at elements told
+            // apart by class: each bit asks its own readers, so one that
+            // moves where the other's reader passes reaches nothing.
+            snprintf(css,sizeof(css),".row:%s label{color:red}.nope:%s label{color:blue}",n,kinds[b].name);
+            snprintf(said,sizeof(said),"state gate: %s, the bit of :%s",css,kinds[b].name);
+            rd_begin(&r,css,ST_FORM);
+            st_set(&r,"row",kinds[b].bit);
+            rd_end(&r,said,own?3:ring,own?"row l a":NULL,-1);
         }
     update_check(live==baseline,"state gate: the fixtures release what they hold");
 }
