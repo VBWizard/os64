@@ -566,9 +566,9 @@ void os64_dom_context_navigation_cancel(os64_dom_context_t *);
 /* The host itself holds an ask for this context, a link followed or a form
  * sent into it that it took (dom/dom.h, `follow`): whatever waited at the
  * context's doors is let go, as an accepted ask of the binding's lets it
- * go. The host lets its own go when a later ask is accepted at enqueue, for
- * a mark it finds set, and when it takes a root's own ask. NULL does
- * nothing. */
+ * go. The host lets its own go when a later ask that leaves the document is
+ * accepted at enqueue, for a mark it finds set, and when it takes such an
+ * ask of a root's own. NULL does nothing. */
 void os64_dom_context_navigation_held(os64_dom_context_t *);
 /* Whether an ask waits at the binding, its own or its context's, that takes
  * its window to another document: not a place in this one, code of its own,

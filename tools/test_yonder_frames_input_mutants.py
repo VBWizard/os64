@@ -403,7 +403,15 @@ mutants = [
      '        os64_dom_context_navigation_held(yonder_frame_context(target->frame_host));\n',
      '        (void)0;\n', FOLLOWED),
     ('followed-kept-by-a-location', FOLLOW,
-     '    if (p != NULL)\n        followed_drop(p);\n}\n', '    (void)p;\n}\n', FOLLOWED),
+     '    if (p != NULL && !(url != NULL && (code_scheme(url)', '    if (p == NULL && !(url != NULL && (code_scheme(url)', FOLLOWED),
+    # A place in the document, or code of its own, asked beside a link that
+    # leaves it lets go of nothing; and what waits on a page arriving is
+    # that page's, on the screen or given up.
+    ('followed-lost-to-a-place', FOLLOW, '(page_place(p, url) && followed_leaves(p))', 'false', FOLLOWED),
+    ('followed-lost-to-code', FOLLOW, '(url != NULL && (code_scheme(url) ||', '(url != NULL && (', FOLLOWED),
+    ('followed-lost-as-its-page-arrives', YONDER, '    fresh.followed = found->followed;\n', '', FOLLOWED),
+    ('followed-outlives-a-page-given-up', YONDER, '    followed_drop(&g.stream.page);\n', '', FOLLOWED),
+    ('followed-opaque-not-its-own', FOLLOW, ', .own = asker == target}', '}', FOLLOWED),
     ('followed-root-link-replaces', FOLLOW,
      '    if (link == NULL || link->href.url == NULL || !page_leaving(p))',
      '    if (true || link == NULL || link->href.url == NULL || !page_leaving(p))', FOLLOWED),

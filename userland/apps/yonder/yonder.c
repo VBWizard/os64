@@ -28988,12 +28988,12 @@ static void frames_navigations(Page *root)
     bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);
     while (frames_navigation_in(root, host, root, &nav)) {
     }
-    // Where both wait the request stays in the document, and the link
-    // leaves it, so the link goes last.
     if (top_owed) {
         frames_navigation_perform(root, &top);
         os64_dom_blob_release(top.blob);
     }
+    // Where both waited the request stays in the document, and the link
+    // leaves it, so the link goes last.
     if (root->followed != NULL)
         followed_perform(root);
 }
