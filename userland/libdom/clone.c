@@ -37,8 +37,11 @@
  * ordinary objects, each own enumerable string-keyed property read with
  * [[Get]], so a getter runs, in [[OwnPropertyKeys]] order, a key a getter
  * deleted first skipped; and the platform objects HTML makes serializable
- * that this browser has: Blob, File, DOMException and ImageData. A value met twice
- * is one value in the copy, cycles included.
+ * that this browser has: Blob, File, DOMException, ImageData and CryptoKey
+ * (its material with it, whether or not the key can be exported; a realm
+ * whose context is not secure has no CryptoKey, and reading one there is a
+ * DataCloneError). A value met twice is one value in the copy, cycles
+ * included.
  *
  * Everything else is a DataCloneError: a Symbol, a function, a Proxy, a
  * SharedArrayBuffer (no page here is cross-origin isolated, so HTML refuses
@@ -122,7 +125,12 @@ static const char *const kErrorNames[D_CLONE_ERROR_NAMES] = {"Error", "EvalError
 static void data_free(JSRuntime *rt, DData *data)
 {
     if (data == NULL) return;
-    js_free_rt(rt, data->bytes);
+    /* What the engine owns of a key is wiped: the key itself when it is
+     * collected (subtle.c), and here the copy in a record nothing read, or
+     * one that failed half made. A transport's copy is not: the pack, the
+     * pipe it goes down and the buffer it is read into (DEBTS.md). */
+    if (data->crypto.type != D_KEY_NONE) d_crypto_key_wipe(rt, data->bytes, data->length);
+    else js_free_rt(rt, data->bytes);
     js_free_rt(rt, data->type);
     js_free_rt(rt, data->name);
     js_free_rt(rt, data->message);
@@ -729,6 +737,26 @@ static int write_blob(DWriter *w, JSAtom key, JSValueConst value, const uint8_t 
     return number(w, value, index);
 }
 
+/* A CryptoKey's item (Web Cryptography's serialization steps for one): its
+ * type, extractability, algorithm, usages and material, off its own slots,
+ * so what a page wrote on the objects `algorithm` and `usages` answer, or on
+ * the key, is not in the copy. A key that cannot be exported is copied like
+ * any other: the copy cannot be either. */
+static int write_crypto_key(DWriter *w, JSAtom key, JSValueConst value, const DKeyShape *shape,
+                            const uint8_t *material, size_t length)
+{
+    DItem *item = item_new(w, key, K_CRYPTO_KEY);
+    DData *data = item != NULL ? data_new(w, item) : NULL;
+    if (data == NULL) return -1;
+    size_t index = w->out->count - 1;
+    data->crypto = *shape;
+    data->bytes = js_malloc(w->ctx, length != 0 ? length : 1);
+    if (data->bytes == NULL) return -1;
+    if (length != 0) os64_memcpy(data->bytes, material, length);
+    data->length = length;
+    return number(w, value, index);
+}
+
 /* A RegExp's item: its source and flags, read through the getters taken
  * before any page ran. -1 with an exception pending. */
 static int write_regexp(DWriter *w, JSAtom key, JSValueConst value, size_t index)
@@ -834,6 +862,8 @@ static int write_value(DWriter *w, JSAtom key, JSValueConst value)
         return written < 0 ? -1 : number(w, value, index);
     }
     if (d_blob_get(value, &bytes, &length, &type)) return write_blob(w, key, value, bytes, length, type);
+    DKeyShape shape;
+    if (d_crypto_key_get(value, &shape, &bytes, &length)) return write_crypto_key(w, key, value, &shape, bytes, length);
     if (d_dom_exception_fields(value, &type, &message)) {
         DItem *item = item_new(w, key, K_EXCEPTION);
         DData *data = item != NULL ? data_new(w, item) : NULL;
@@ -1239,6 +1269,15 @@ static JSValue item_make(DReader *r, DItem *item, bool *container)
         return d_file_new(dom, ctx, &bytes, name, data->modified);
     }
     case K_EXCEPTION: return d_dom_exception_new(dom, ctx, item->data->name, item->data->message);
+    case K_CRYPTO_KEY: {
+        /* CryptoKey is [SecureContext], and HTML's StructuredDeserialize
+         * refuses an interface the reader's realm does not expose: a
+         * message's receiver gets messageerror for it. */
+        if (dom->subtle == NULL) return d_error(ctx, "DataCloneError", "A CryptoKey is read only in a secure context");
+        uint8_t *material = item->data->bytes;
+        item->data->bytes = NULL;
+        return d_crypto_key_new(ctx, &item->data->crypto, material, item->data->length);
+    }
     default: return JS_ThrowTypeError(ctx, "A clone's record is not one");
     }
 }

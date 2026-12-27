@@ -3129,8 +3129,9 @@ of the table (LIBDOM.md § P2b's rows has every rule):
   the primitives and their wrapper objects, Date, RegExp, ArrayBuffer
   (resizable ones keep their maximum) and every view, Map and Set, Error
   and its six kinds (with an own `cause` and `stack`), arrays, ordinary
-  objects (getters run, in [[OwnPropertyKeys]] order), Blob, File and
-  DOMException, a value met twice being one value in the copy; anything
+  objects (getters run, in [[OwnPropertyKeys]] order), Blob, File,
+  DOMException, ImageData and CryptoKey (WEB_CRYPTO.md § A key in a
+  message), a value met twice being one value in the copy; anything
   else is a DataCloneError. The transfer list's ArrayBuffers are copied
   into the record and detached once the clone has succeeded whole.
 - **`postMessage`, `onmessage`, `onmessageerror`** and **`MessageEvent`**
@@ -3139,8 +3140,8 @@ of the table (LIBDOM.md § P2b's rows has every rule):
   is cloned, one task per message queued at the target window and run by
   the host (`os64_dom_message_fire`), the targetOrigin checked as it runs,
   the clone read in the target's realm, `messageerror` when it cannot be
-  (kept for frames: in one realm every refusal the reader can meet ends
-  the task, so no page reaches it today).
+  (between frames: a realm reads what it wrote itself, but for a refusal
+  that ends the task).
   `MessageEvent`'s constructor, `initMessageEvent` and
   `createEvent('MessageEvent')`; its `ports` was an empty frozen array,
   there being no MessagePort then (IFRAME.md's F.18 gives it the ports a

@@ -62,12 +62,10 @@
  *     copy, its origin and source the poster's, its lastEventId "" and its
  *     ports those the message carried; a copy the reader refuses with an exception a script
  *     could catch fires `messageerror` instead, with the same origin and
- *     source and no data. No page can reach that today: yonder gives every
- *     binding one Modern Web switch, so every interface a record names
- *     exists in the realm reading it, and what else the reader can
- *     meet is the allocator's refusal or the deadline, both of which end
- *     the task (d_exception_catchable) rather than fire an event. The step
- *     is kept as HTML has it.
+ *     source and no data: a CryptoKey posted to a frame whose context is
+ *     not secure, where there is no such interface (clone.c). The
+ *     allocator's refusal and the deadline end the task
+ *     (d_exception_catchable) rather than fire an event.
  *   - A message posted during a message's task is a task of its own, after
  *     the task that posted it: the setImmediate trick's whole premise. The
  *     host runs each window's tasks; one running a cluster fires each
@@ -488,7 +486,7 @@ static bool target_matches(const os64_dom_t *dom, const DMessage *message)
 
 /* The event a message's task fires, made in the task: its data the clone
  * read in the target's realm, or messageerror when the reader refused with
- * a catchable exception (unreachable today; the header says why). */
+ * a catchable exception. */
 static JSValue message_make(os64_dom_t *dom, JSContext *ctx, void *arg)
 {
     DMessage *message = arg;

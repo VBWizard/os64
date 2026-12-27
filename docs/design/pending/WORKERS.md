@@ -758,12 +758,15 @@ the binding because a BigInt beyond 64 bits is made through its held
 BigInt in 8 bytes or as decimal text, a string as the engine's own UTF-8,
 which keeps lone surrogates); a `key` atom becomes its index when it is
 one and its text otherwise; a `DData`'s bytes, type, name, message and
-`modified` are copied; an error's `stack` string is a string. Unpack
+`modified` are copied; an error's `stack` string is a string; a CryptoKey
+is its shape and its material, and the reader takes only one this browser
+makes (WEB_CRYPTO.md § A key in a message). Unpack
 rebuilds the items in the receiving runtime (atoms interned there,
 strings made there) and `d_clone_read` is unchanged. A pack is charged
 to no engine (one buffer of libos64's heap). It is much denser than the
 record it makes: the receiver's cost is the record's, about 150 bytes an
-item, which is why a pack holds at most 2^20 items and 2^20 digits of
+item, which is why a pack holds at most 2^20 items, a CryptoKey counted as
+8 of them, and 2^20 digits of
 long BigInts. A worker meets those bounds too, as a `DataCloneError` at
 the sender where `structuredClone` would copy (DEBTS.md). The unpacker
 trusts no byte, and its NULL means one of two things a receiver tells

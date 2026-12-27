@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The second window</title>
+<style>
+body{margin:0;background:#e6ecef;color:#252b2f;font:17px sans-serif}
+main{max-width:720px;margin:24px auto;padding:0 24px}
+#text{font-size:26px;margin:18px 0;padding:12px 16px;background:#f5f8fa;border-left:4px solid #7f9cab}
+</style>
+<main>
+<h1>The second window</h1>
+<p>The page that opened this window sends it a locked sentence and the key.
+The sentence, unlocked here:</p>
+<p id="text">Waiting for the page that opened this window. If this window was
+opened by itself, open webcrypto-clone.html and use its button.</p>
+<p id="then"></p>
+</main>
+<script>
+const text = document.getElementById('text');
+if (opener) {
+  addEventListener('message', async e => {
+    if (e.source !== opener) return;
+    try {
+      const {key, iv, locked} = e.data;
+      text.textContent = new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv}, key, locked));
+      const unreadable = await crypto.subtle.exportKey('raw', key).then(() => false, x => x.name === 'InvalidAccessError');
+      opener.postMessage({text: text.textContent, unreadable, key}, '*');
+      document.getElementById('then').textContent = 'The key went back to that page. You can close this window.';
+    } catch (x) {
+      text.textContent = x.name + ': ' + x.message;
+      opener.postMessage({text: text.textContent, unreadable: false}, '*');
+    }
+  });
+  addEventListener('messageerror', () => {
+    text.textContent = 'A message came that could not be read here.';
+    opener.postMessage({text: text.textContent, unreadable: false}, '*');
+  });
+  opener.postMessage('ready', '*');
+}
+</script>
