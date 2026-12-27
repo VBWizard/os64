@@ -1474,13 +1474,17 @@ static bool door_asked_allow(void *opaque, const os64_dom_frame_nav_request_t *r
     return true;
 }
 
-/* What the binding's own queue holds, released; kind NONE when empty. */
+/* What the binding's own queue holds, released; kind NONE when empty. A
+ * followed link's address, with its record given back, is left in `url`. */
 static os64_dom_navigation_t door_take(os64_dom_t *binding, os64_html_document_t *document)
 {
     os64_dom_navigation_t ask;
     if (!os64_dom_take_navigation(binding, &ask)) return ask;
     if (ask.node) os64_html_release(document, ask.node);
     if (ask.submitter) os64_html_release(document, ask.submitter);
+    if (ask.link && ask.link->href.url) snprintf(ask.url, sizeof(ask.url), "%s", ask.link->href.url);
+    os64_page_link_ask_free(ask.link);
+    ask.link = NULL;
     return ask;
 }
 
@@ -1680,7 +1684,6 @@ static void door_navigation_cases(door_settled_fn settled)
         os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
         "frames door navigation: a root and a policy");
     const os64_html_node_t *one = door_find(page.document->document, "one");
-    const os64_html_node_t *link = door_find(page.document->document, "link");
     const os64_html_node_t *form = door_find(page.document->document, "form");
     const os64_html_node_t *send = door_find(page.document->document, "send");
     os64_html_document_t *inner = NULL;
@@ -1706,8 +1709,8 @@ static void door_navigation_cases(door_settled_fn settled)
         "frames door navigation: the root's own history call keeps its delta");
     door_run(page.realm, "document.getElementById('link').click();", "frames door navigation: the root's link");
     ask = door_take(page.binding, page.document);
-    door_check(ask.kind == OS64_DOM_NAVIGATE_FOLLOW && ask.node == link && asked.asked == 0,
-        "frames door navigation: the root's link is followed with its node");
+    door_check(ask.kind == OS64_DOM_NAVIGATE_FOLLOW && !strcmp(ask.url, "https://a.test/linked") && asked.asked == 0,
+        "frames door navigation: the root's link is followed to its address");
     door_run(page.realm, "document.getElementById('send').click();", "frames door navigation: the root's form");
     ask = door_take(page.binding, page.document);
     door_check(ask.kind == OS64_DOM_NAVIGATE_SUBMIT && ask.node == form && ask.submitter == send && asked.asked == 0,

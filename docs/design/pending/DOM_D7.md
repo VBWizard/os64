@@ -213,9 +213,16 @@ A cleared timer whose callback is running finishes running.
 `form.submit()` and `form.reset()` (and `element.click()` on a link or
 button, which the old web uses for "submit on Enter"): libdom records the
 ask in the dom (one slot: the LAST ask of a task wins, as the last
-`location=` wins in a browser) and returns to the script. After the task
+`location=` wins in a browser) and returns to the script. A link's ask
+carries what the link said when its click's listeners had run (its
+address against the base then, `target`, `rel`, `download`:
+`os64_page_link_ask`) and not the link, so what the script does to the
+link or its page after that, taking it out included, changes nothing
+followed, as in Chrome 159; a `#name` in it is looked for in the page as
+it is at the follow. After the task
 ends, yonder reads it with `os64_dom_take_navigation(dom, &ask)` and
-performs it — through `os64_page_activate` and `request_navigate` with
+performs it — through `os64_page_activate` (a link through
+`os64_page_activate_link_ask`) and `request_navigate` with
 `WAY_ASK_GO` for a URL or a form (DOM.md § The event loop: "the page chose
 where and nobody pressed anything"; the refresh chain cap applies, and a
 script cannot take a person from https to http without the bar), through
