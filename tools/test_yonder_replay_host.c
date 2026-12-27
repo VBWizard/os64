@@ -116,8 +116,9 @@
  * their own, their sub-resources served by the runner; what yonder kept is
  * written out to WORK-DIR/kept beside the records it wrote, replayed into
  * WORK-DIR/out by the path above, and each replayed record must be the
- * page's own (rp_same: both were read in this harness, which answers no picture or font either way). Each replays complete, except a
- * page that went elsewhere by itself where it was kept: its replay goes as
+ * page's own (rp_same: both were read in this harness, which answers no
+ * picture or font either way). Each replays complete, except a page that
+ * went elsewhere by itself where it was kept: its replay goes as
  * far as going, there, and is incomplete for that alone, and those are
  * counted apart (rp_went_as_kept); and a page whose window asked for a
  * window, which is kept in WORK-DIR/windows instead and replayed from
@@ -1351,12 +1352,17 @@ static bool rp_quiet(bool rest) {
  * be in the record. The wait is the host's time and no part of the page's:
  * it takes no turn and reads no clock. False when RP_WORKER_NAPS of the
  * host's milliseconds pass first, which the replay says by name: a worker
- * that never comes to rest has no place in a record two runs compare. */
+ * that never comes to rest has no place in a record two runs compare.
+ * `rest`, when it is asked for, is whether they settled with nothing owed.
+ * The state they settled in is the answer to give, never one asked again
+ * later: a parked thread wakes now and then on the host's clock to look at
+ * its timers, and shows as running for that instant. */
 #define RP_WORKER_NAPS 30000
-static bool rp_workers_settle(void) {
+static bool rp_workers_settle(bool *rest) {
     for(unsigned naps=0;;naps++) {
-        if(yonder_workers_state(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED))!=YONDER_WORKERS_RUNNING)
-            return true;
+        yonder_workers_state_t at=yonder_workers_state(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
+        if(rest!=NULL) *rest=at==YONDER_WORKERS_AT_REST;
+        if(at!=YONDER_WORKERS_RUNNING) return true;
         if(naps>=RP_WORKER_NAPS) return false;
         link_nap();
     }
@@ -1364,19 +1370,18 @@ static bool rp_workers_settle(void) {
 /* The loop turned as main turns it when nobody touches the page (no input
  * is dispatched: REPLAY.md § 5), each stage of a turn once the page's
  * workers have settled (rp_workers_settle), and the clock moved a tick at a
- * time when a turn finds nothing to do and wakes no worker, until the page
- * is quiet, the budget is spent, it asks for the next turn for ever, a worker never
- * comes to rest, or it starts a navigation of its own. A navigation to a
- * file takes no job (open_local reads it at once), so it shows as a load
- * the replay did not start: the record sequence (`next`, where it stood
- * after the page's own load) moved. */
+ * time when a turn leaves nothing to do, until the page is quiet, the
+ * budget is spent, it asks for the next turn for ever, a worker never comes
+ * to rest, or it starts a navigation of its own. A navigation to a file
+ * takes no job (open_local reads it at once), so it shows as a load the
+ * replay did not start: the record sequence (`next`, where it stood after
+ * the page's own load) moved. */
 static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
     uint64_t waited=0, framed=0; unsigned busy=0; bool any_frame=false;
     for(;;) {
-        if(!rp_workers_settle()) return RP_WORKER;
-        uint64_t rings=s_window_rings;
+        if(!rp_workers_settle(NULL)) return RP_WORKER;
         rp_answer();
-        if(!rp_workers_settle()) return RP_WORKER;
+        if(!rp_workers_settle(NULL)) return RP_WORKER;
         /* The display's frame, answered at the window's time in a turn
          * that finds frame work due, and closed when the turn is done
          * (REPLAY.md § 3, the window's frames). A display gives one frame a
@@ -1389,19 +1394,20 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
             host_frame();
             framed=yonder_now_ms(); any_frame=true;
         }
-        /* Each stage once the workers the last one woke have settled: what
-         * a stage takes of theirs is then the same however fast they ran.
-         * One that never settles ends the replay when the turn is done. */
+        /* Each stage once the workers the last one woke have settled, so
+         * how fast they ran does not decide which of a turn's stages finds
+         * what they sent. One that never settles ends the replay when the
+         * turn is done. */
         workers_turn();
-        bool settled=rp_workers_settle(), more=stream_turn();
-        settled=settled && rp_workers_settle();
+        bool settled=rp_workers_settle(NULL), more=stream_turn(), rest=false;
+        settled=settled && rp_workers_settle(NULL);
         more=coming_turn() || more;
-        settled=settled && rp_workers_settle();
+        settled=settled && rp_workers_settle(NULL);
         more=script_turn() || more;
-        settled=settled && rp_workers_settle();
+        settled=settled && rp_workers_settle(NULL);
         more=bodies_turn() || more;
         frame_close();
-        settled=settled && rp_workers_settle();
+        settled=settled && rp_workers_settle(&rest);
         if(!settled) return RP_WORKER;
         /* The window paints at the end of every turn and then says so
          * (motion_painted), which is what clears the frame's painting
@@ -1418,16 +1424,16 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         }
         if(rp_navigated)
             return RP_NAVIGATED;
-        /* A turn with more to do, or one that woke a worker (a message it
-         * gave one, a port's record its take handed on, an answer), is
-         * followed by another before the clock moves. Woken is what the
-         * window rang, not whether a worker still runs: a quick one is
-         * done before this line, a slow one is not. */
-        if(more || s_window_rings!=rings) {
+        /* A turn with more to do is followed by another before the clock
+         * moves, and so is one that leaves the page's scripts a task to
+         * run, as the window's sleep would end at once: a worker's answer
+         * to what the turn sent it, or a message behind a record of the
+         * worker's that is no task, which a take stops at. */
+        if(more || (g.scripts_on && g.page.scripts!=NULL && scripts_owed(g.page.scripts))) {
             if(++busy>=RP_BUSY_MAX) return RP_BUSY;
             continue;
         }
-        if(rp_quiet(yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED)))) return RP_QUIET;
+        if(rp_quiet(rest)) return RP_QUIET;
         if(waited>=budget_ms) return RP_SPENT;
         busy=0;
         now_ms+=RP_TICK_MS; clock_us+=RP_TICK_MS*1000; waited+=RP_TICK_MS;
@@ -1463,6 +1469,12 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     g.modern=load->modern; g.zoom=load->zoom; s_dark=load->dark; s_reduce_motion=load->reduce;
     s_animations=!load->still;
     rp_apply_inputs(load);
+    /* The counter's rate is found at a process's first layout, a read of
+     * the clock (page_layout_least), so it is found before the page's clock
+     * starts: a page read by a process that has read others would otherwise
+     * be a read short of the same page in one of its own. */
+    if(s_counter_per_ms==0) (void)counter_per_ms();
+    fake_entropy_state=FAKE_ENTROPY_SEED;
     layout();
     g.root.bounds.w+=load->width-g.view.bounds.w;
     g.root.bounds.h+=load->height-g.view.bounds.h;
@@ -3881,9 +3893,9 @@ static unsigned rp_paint_cases(void) {
     return bad;
 }
 
-/* HOW FAST A WORKER'S THREAD RUNS IS NOT IN THE RECORD (rp_settle): each
- * kept page that started a worker, replayed again with every thread slow to
- * go on once it is rung, comes to the page's own record. A worker is
+/* A WORKER SLOW TO WAKE LEAVES THE RECORD AS IT WAS (rp_settle): each kept
+ * page that started a worker, replayed again with every thread that waited
+ * for a ring slow to go on, comes to the page's own record. A worker is
  * otherwise nearly always done before the window looks, and a turn that did
  * not wait for it would differ once in many runs. The problems found; no
  * page having a worker is one. The wait is longer than a turn takes, so a
@@ -4103,6 +4115,18 @@ static int rp_self_test(const char *work) {
          "requestAnimationFrame(f)}requestAnimationFrame(f)</script>",
          rp_head(200,"OK","text/html","","http://fixture.test/raf-loop",false,WAY_BODY_HTML),
          NULL,"loopFirst loopSecond loopLong",0,false,false,false},
+        /* A worker that leaves two rejections behind each message it sends
+         * back, on a page with no timer. The first is an error event of the
+         * page's and the second a note for its record, which is no task and
+         * stands ahead of the second message: the turn that takes it runs
+         * nothing, and the message is one more turn's (rp_settle). */
+        {"a worker's message behind its note, with no timer","http://fixture.test/worker-notes",
+         "<!doctype html><p>notes</p><script>function say(x){try{eval(x)}catch(e){}}"
+         "var w=new Worker(URL.createObjectURL(new Blob([\"onmessage=function(e){postMessage(e.data);"
+         "Promise.reject('left');Promise.reject('also left')}\"])));w.onmessage=function(e){say('heard_'+e.data)};"
+         "w.postMessage('one');w.postMessage('two')</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-notes",false,WAY_BODY_HTML),
+         NULL,"heard_one heard_two",0,false,false,false},
     };
     const char *dirs[]={"tools/yonder_loop_fixture","tools/yonder_script_fixture","tools/pages"};
     unsigned pages=0, bad=0;

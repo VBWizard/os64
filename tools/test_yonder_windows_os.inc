@@ -62,11 +62,9 @@ static int64_t link_close(int32_t handle) {
 static __thread bool s_link_thread;
 static __thread uint64_t s_link_thread_us;
 
-/* Bells. `s_window_rings` counts the window's own rings, so a harness can
- * tell that a turn woke a thread however soon that thread was done; and
- * `s_link_slow_wake_ms`, set before any thread is made, has a rung thread
- * wait that long before it goes on, as on a machine too busy to run it. */
-static uint64_t s_window_rings;
+/* Bells. `s_link_slow_wake_ms`, set before any thread is made, has a
+ * thread that waited for a ring and took it wait that long before it goes
+ * on, as on a machine too busy to run it. */
 static unsigned s_link_slow_wake_ms;
 #define LINK_BELLS 256
 typedef struct { bool used, rung, closed; pthread_mutex_t mutex; pthread_cond_t cond; } LinkBell;
@@ -88,7 +86,6 @@ int64_t os64_bell_make(os64_bell_t *bell) {
 }
 int64_t os64_bell_ring(os64_bell_t *bell) {
     if (bell->handle < 0) return -1;
-    if (!s_link_thread) s_window_rings++;
     LinkBell *b = &s_link_bells[bell->handle];
     pthread_mutex_lock(&b->mutex); b->rung = true; pthread_cond_signal(&b->cond); pthread_mutex_unlock(&b->mutex);
     return 0;
