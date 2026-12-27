@@ -1098,7 +1098,8 @@ mutants = [
      'case TEXT_SUBSTRING: return JS_NewFloat64(ctx, a.length);'),
     ('measure-text-any-svg-element', 'measure', 'svg_geometry',
      'if (!d_name_only_inherits(tag_row(dom, n), how->brand))', 'if (!d_name_only_inherits(tag_row(dom, n), "SVGElement"))'),
-    ('measure-arguments-optional', 'measure', 'svg_geometry', '    if (argc < how->indices)\n', '    if (false)\n'),
+    ('measure-arguments-optional', 'measure', 'svg_geometry',
+     '    if (!svg_arity(ctx, argc, distance ? 1 : how->indices, how->name, how->brand)) return JS_EXCEPTION;\n', ''),
     ('measure-count-unconverted', 'measure', 'svg_geometry', 'for (int i = 0; i < how->indices; i++)', 'for (int i = 0; i < how->indices && i < 1; i++)'),
     ('measure-point-unread', 'measure', 'svg_geometry', '    if (how->point) {', '    if (false) {'),
     ('measure-index-past-answered', 'measure', 'svg_geometry',
@@ -1119,6 +1120,19 @@ mutants = [
     ('measure-matrix-transform-accepts', 'measure', 'svg_geometry',
      "    return JS_ThrowTypeError(ctx, \"Failed to execute 'matrixTransform' on 'SVGPoint': parameter 1 is not of type 'SVGMatrix'.\");",
      '    return JS_DupValue(ctx, self);'),
+    # The outline's members and pathLength's object.
+    ('measure-stroke-nowhere-asked', 'measure', 'svg_geometry',
+     '        if (how->ask == OS64_DOM_SVG_STROKE && (!isfinite(p[0]) || !isfinite(p[1]))) return JS_UNDEFINED;\n', ''),
+    ('measure-outline-none-is-zero', 'measure', 'svg_geometry', 'return a.none ? d_error(', 'return false ? d_error('),
+    ('measure-outline-empty-answered', 'measure', 'svg_geometry', 'if (a.none || a.empty)', 'if (a.none)'),
+    ('measure-outline-length-a-double', 'measure', 'svg_geometry',
+     '                      : JS_NewFloat64(ctx, (double)(float)a.length);', '                      : JS_NewFloat64(ctx, a.length);'),
+    ('measure-number-made-each-read', 'measure', 'svg_geometry', '    more->path_length = entry;\n', ''),
+    ('measure-number-in-the-caller', 'measure', 'svg_geometry', '    dom = owner->dom;\n    os64_js_outcome_t access;',
+     '    os64_js_outcome_t access;'),
+    ('measure-number-keeps-zeros', 'measure', 'svg_geometry', "while (s[length - 1] == '0') length--;", ''),
+    ('measure-number-non-finite-written', 'measure', 'svg_geometry', '        if (!svg_float_finite(v))\n            return JS_ThrowTypeError(ctx, "Failed to set',
+     '        if (false)\n            return JS_ThrowTypeError(ctx, "Failed to set'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read

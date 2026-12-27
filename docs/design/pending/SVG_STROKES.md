@@ -73,18 +73,53 @@ initial/unset, custom properties and stylesheet/attribute precedence.
 Dash lengths are resolved at the geometry consumer, not at an ancestor.
 A script mutation rebuilds the scene through the existing repaint path.
 
-Relative/calc dash values remain outside the adapter's profile. A nonempty
-`pathLength` attribute with an active nonzero dash pattern is explicitly
-refused: author-calibrated lengths need a separate metric contract. Solid or
-all-zero patterns do not need that calibration. Non-scaling stroke, markers,
-additional join modes, animation and the other static SVG feature debts are
-unchanged. See [DEBTS.md](../../../DEBTS.md).
+Relative/calc dash values remain outside the adapter's profile. The drawing
+refuses a nonempty `pathLength` attribute with an active nonzero dash
+pattern; a script's question about the stroke scales the pattern (below).
+Solid or all-zero patterns do not need that calibration. Non-scaling stroke,
+markers, additional join modes, animation and the other static SVG feature
+debts are unchanged in the drawing. See [DEBTS.md](../../../DEBTS.md).
 
 The semantics are grounded in SVG2's
 [stroke dashing and shape algorithms](https://www.w3.org/TR/SVG2/painting.html#StrokeDashing)
 and [pathLength definition](https://www.w3.org/TR/SVG2/paths.html#PathLengthAttribute).
 The square-dot browser choice above and the calibration refusal are explicit
 profile boundaries.
+
+## A script's questions: length, a point along, the stroke's area
+
+`getTotalLength`, `getPointAtLength`, `isPointInStroke` and `pathLength`
+(SVG 2 § 7.11, 2026-12-27) answer as Chrome 159 does; the captures in
+`tools/svg_captures` are the reference, and `tools/test_yonder_svg_outline.inc`
+runs their pages in yonder and names each row that differs.
+
+- **A length** is measured on the lowered path (`svg_measure_create`), or on
+  a shape's equivalent path. A path answers from its `d` wherever it is, a
+  detached one too, with no layout; a shape needs its style, so a detached
+  one throws. `getPointAtLength` clamps to the path: at or below 0 the first
+  move, past the end the last point drawn.
+- **The stroke's area** is the painter's own outline read back out:
+  the backend table's optional `outline_commands` tail gives the commands of
+  a stroked outline, and the point is tested against them by the nonzero
+  rule, an edge counted in (`svg_stroke_outline`, `svg_geometry_contains`).
+  The path is first scaled by a power of two into the backend's working
+  range, so the answer does not depend on zoom. It is the stroke the style
+  describes, whether or not `stroke` paints it.
+- **Dashes** are scaled by the path's length over `pathLength`, percentages
+  and offset included. A negative `pathLength` leaves the pattern as it is
+  written, and one that is zero, empty or unreadable makes the stroke solid.
+- **`non-scaling-stroke`** outlines the path as mapped to its outermost
+  svg's viewport and tests the mapped point. The map leaves out the
+  transform of a container that is not drawn (`local_ctm`'s `stroke`).
+
+The path, its measures and its stroke's outline are kept for the last
+element asked about, and compared by value at the next question
+(`KeptGeometry`), so a loop over one path parses it once. A page that asks
+two elements in turn builds each read again. On the development machine
+(`tools/test_svg_core.py --bench`) an outline is made in 0.3 to 65
+microseconds, but a curve cut into dashes takes about 4.2 milliseconds, so
+two dashed curves asked in turn cost that at every read; a path of 1,000
+cubics is measured in 1.5 milliseconds.
 
 ## Validation
 

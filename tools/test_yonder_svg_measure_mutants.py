@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to SVG's measure (svg.c's measure
-scenes and measure_refuses, svg.h says the rules; yonder.c's provider and
-the Page's scenes; libdom's door for a frame's element), against the
-scripted-page host's SVG cases with the frames switch on
+scenes, measure_refuses and kept geometry, svg.h says the rules; yonder.c's
+provider and the Page's scenes; libdom's door for a frame's element),
+against the scripted-page host's SVG cases with the frames switch on
 (YONDER_SVG_ONLY=1: the shapes, the refusal table, the scenes made while a
-page streams, and a frame's element, the sanitized build's leak check
-among them); a row marked 'text' (a text's box, length and characters)
-runs the SVG host instead, whose cases lay text out with real faces,
-which the scripted host has none of. A mutant is CAUGHT when its cases
+page streams, the outline's captured pages, and a frame's element, the
+sanitized build's leak check among them); a row marked 'text' (a text's
+box, length and characters, and the kept geometry) runs the SVG host
+instead, whose cases lay text out with real faces, which the scripted host
+has none of, and count what the kept geometry was made from. A mutant is CAUGHT when its cases
 fail, MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither. The DOM members, SVGRect and
 SVGPoint are the DOM host's (test_dom_mutants.py's `measure` set).
@@ -180,13 +181,31 @@ mutants = [
     ('table-text-first-zero', SVG, [('            entries[made].first = l->base;', '            entries[made].first = 0;')], 'text'),
     ('table-span-first-unbased', SVG, [('.first = base + inner_first,', '.first = inner_first,')], 'text'),
     ('table-span-first-last', SVG, [('if (inner_chars && !*nchars)', 'if (inner_chars)')], 'text'),
+    # The kept geometry: what it is compared by, and the stroke it is made from.
+    ('kept-text-unread', SVG, [('(!text.size || !os64_memcmp(k->text, text.data, text.size)))', 'true)')], 'text'),
+    ('kept-shape-unread', SVG, [('(!shape || shape_same(&k->shape, shape)) && ', '')], 'text'),
+    ('kept-shape-for-a-path', SVG, [('k->shaped == (shape != NULL) && ', '')], 'text'),
+    ('kept-outline-uncompared', SVG, [('if (k->outline && !stroke_same(&k->stroke, s)) {', 'if (false) {')], 'text'),
+    ('kept-outline-made-each-read', SVG, [('if (k->outline && !stroke_same(&k->stroke, s)) {', 'if (k->outline) {')], 'text'),
+    ('kept-stays-after-a-refusal', SVG, [('    if (status != SVG_OK) {\n        kept_drop(m);\n        *out',
+                                          '    if (status != SVG_OK) {\n        *out')], 'text'),
+    ('stroke-dash-unscaled', SVG, [('            s->dash[i] *= scale;\n', '')], 'text'),
+    ('stroke-offset-unscaled', SVG, [('            s->offset *= scale;', '            s->offset *= 1;')], 'text'),
+    ('stroke-zero-length-dashed', SVG, [('if (!said || (said > 0 && !nonzero))', 'if (said > 0 && !nonzero)')], 'text'),
+    ('stroke-hidden-answers', SVG, [('stroke && !stroke_laid_out(&l, last, tree);', 'stroke && false;')], 'text'),
+    ('stroke-unscaled-in-hidden-containers', SVG, [('if (!hidden_container(n) && !(svg_named(n, "g") && !c.s.display))',
+                                                    'if (true)')], 'text'),
+    ('outline-path-lays-out', YONDER, [('if (stroke || !os64_streq(node->name, "path")) {', 'if (true) {')]),
+    ('outline-refusal-throws', YONDER, [('if (status == SVG_UNSUPPORTED || (stroke && status == SVG_LIMIT))', 'if (false)')]),
+    ('outline-scenes-stay-behind', YONDER, [('    fresh.svg_measures = found->svg_measures;\n', '')]),
+    ('fill-of-a-gone-frame', GEOMETRY, [('    if(!dom||d_window_gone(dom))return JS_FALSE;\n', '')]),
 ]
 
 caught, missed, unbuilt = [], [], []
 for name, rel, edits, *suite in mutants:
     if args.only and args.only not in name:
         continue
-    # A text row runs the SVG host, whose cases lay text out with real faces.
+    # A text row runs the SVG host (the docstring says which rows and why).
     cases = 'python3 ' + TEXT_CASES if suite == ['text'] else CASES
     path = root / rel
     original = path.read_bytes()
