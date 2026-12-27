@@ -267,6 +267,7 @@ static inline size_t *h_word(const HNode *n)
 #define H_IFRAME_ADDRESSED ((size_t)8) /* ELEMENT, an HTML iframe: connected with an address (os64_html_iframe_addressed) */
 #define H_IFRAME_BIRTH ((size_t)16)    /* ELEMENT, an HTML iframe: connected with none, its turn not taken (os64_html_iframe_birth_owed) */
 #define H_IFRAME_BORN ((size_t)32)     /* ELEMENT, an HTML iframe: the about:blank it is born with is its document at this connection (os64_html_iframe_born) */
+#define H_IFRAME_LOADED ((size_t)64)   /* ELEMENT, an HTML iframe: its turn found the birth load its own (os64_html_iframe_birth_loaded) */
 
 /* XML admits one data-node level below its element-depth limit. For HTML,
  * the document is at 0 and a template's contents count as its children.

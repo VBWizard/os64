@@ -1094,6 +1094,13 @@ static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSCo
 {
     os64_dom_t *target = context ? d_browsing_context_target(context, d_browsing_context_generation(context)) : window;
     if (!target) return JS_UNDEFINED;
+    /* A javascript: address asked of another origin's document runs nothing,
+     * and open() throws nothing for it, where a location's setter does
+     * (context_navigate). */
+    os64_dom_t *source = target->binding_origin ? origin_settings(target, OS64_JS_SETTINGS_INCUMBENT) : NULL;
+    if (source && source->binding_origin && javascript_address(address) &&
+        !way_origin_same(source->binding_origin, target->binding_origin))
+        return JS_UNDEFINED;
     JSValue text = JS_NewString(ctx, address);
     if (JS_IsException(text)) return text;
     JSValue result = location_member(target, ctx, target->location->value, text, L_HREF, true);

@@ -1003,6 +1003,23 @@ calls remain fatal in both policies. Reclamation is not safe continuation of a
 failed engine. Detection, allocation/global audits, native ownership and
 acceptance evidence are recorded in [TEARDOWN.md](TEARDOWN.md).
 
+### A run's string result
+
+`os64_js_realm_run_string` is `os64_js_realm_run` that also keeps the
+script's completion value when it is a string: HTML's "navigate to a
+javascript: URL" makes a document of that string. The value is read when
+the evaluation returns, before the turn's jobs drain, so a job cannot
+change it. The caller sets `cap`, the most bytes it takes; the run sets
+`kind`. GIVEN: the string as UTF-8 in `text`, os64_malloc'd,
+NUL-terminated after `length` bytes, the caller's to free, a lone surrogate
+written as U+FFFD. NONE: no string (another type, a throw, a run that
+failed or never ran). TOO_LONG: more than `cap` bytes. NO_MEMORY: the copy
+was refused, by the engine's memory or by os64_malloc. The copy's refusal
+fails nothing else: the engine's sticky memory flag it raised is taken back,
+and the run's status is the run's own. A NULL `result` is BAD_ARGUMENT and
+runs nothing. `tools/test_js_runtime_host.sh --string-results` proves each
+kind and refuses every allocation of a string run in turn.
+
 ## Host tasks
 
 A browser runs script in TASKS (a timer's callback, the listeners of one

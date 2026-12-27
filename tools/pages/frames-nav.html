@@ -23,7 +23,8 @@ neither <code>a</code> nor this page is of <code>b</code>'s origin), asks
 (allowed: this page, above both, is of <code>c</code>'s origin), asks
 <code>b</code> to send this page away (refused: no click in it), moves
 <code>a</code>'s fragment and sends <code>a</code> to a
-<code>javascript:</code> address (it runs nothing). The lines come after
+<code>javascript:</code> address (its code runs in <code>a</code>, and
+leaving no text, keeps <code>a</code>'s page). The lines come after
 14 seconds, every one reading <code>pass</code>, and go to the console
 too; with frames off they read <code>FAIL</code>. Opened from a file it
 runs nothing and says it must be served.</p>
@@ -61,8 +62,8 @@ function say() {
          count('b2 SecurityError') === 1],
         ['a fragment in a frame: its hashchange, and no load',
          count('a4 hashchange #here') === 1 && count('a4 loaded from ' + here + 'frames-nav-child.html?who=c') === 1],
-        ['a javascript: address in a frame runs nothing, and the frame stays where it was',
-         count('ran') === 0 && !has('page ') && /who=a4#here$/.test(frames[0].location.href)]
+        ['a javascript: address in a frame runs its code, and the frame stays where it was',
+         count('ran') === 1 && !has('page ') && /who=a4#here$/.test(frames[0].location.href)]
     ];
     var out = document.getElementById('out');
     for (var i = 0; i < results.length; i++) {
