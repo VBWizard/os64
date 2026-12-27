@@ -194,8 +194,14 @@ static way_csp_list_t *add(way_csp_list_t *list, Span value, bool enforce, bool 
     if (full) {
         next->closed = true;
     } else {
-        size_t at = next->text_len - text, index = next->count - count;
+        size_t at = next->text_len - text, had = next->count - count, index = had;
         if (meta) next->meta_len += text;
+        // A response's enforced lines come before its report-only ones,
+        // whichever were sent first.
+        if (enforce && !meta) {
+            for (index = 0; index < had && next->entries[index].enforce;) index++;
+            os64_memmove(&next->entries[index + count], &next->entries[index], (had - index) * sizeof(Entry));
+        }
         rest = value;
         while (policy_next(&rest, &policy, &entry)) {
             entry.enforce = enforce;

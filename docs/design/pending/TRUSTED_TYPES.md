@@ -706,6 +706,11 @@ reads it. The `sandbox` directive has its own reader (`sandbox.c`), and
 - `requires`: its first `require-trusted-types-for` holds `'script'`;
 - `limits`, and the span of its first `trusted-types` value in the text.
 
+**Their order** is the order a refusal's events are told in: a response's
+enforced policies, then its report-only ones, whichever line was sent first,
+then each `<meta>`'s (`chrome_hand_policies.txt`, the last three `header`
+cases).
+
 Names are not copied out: createPolicy scans the span, which happens as
 often as policies are made. So a list has no cap on names.
 

@@ -282,7 +282,8 @@ tt_hand_enforce_opt.html (chrome_hand_enforce_opt.txt; the same modes)
 tt_hand_policies.html (chrome_hand_policies.txt; mode none)
     The policies' grammar: one frame a case (tt_hand_policies_f.html, its
     policies in its query), each asked to make the same names and to use
-    innerHTML and eval; then <meta> policies, by where they are and what is
+    innerHTML and eval (the last three send enforced lines after
+    report-only ones, for the order of the events); then <meta> policies, by where they are and what is
     changed after; then report-uri and report-to with the reports the
     server was sent (their rows come first, in the order they arrived).
 

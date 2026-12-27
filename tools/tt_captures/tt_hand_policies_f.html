@@ -4,7 +4,12 @@
 // One case of tt_hand_policies.html: this response's policies (its query),
 // asked the same questions every time.
 (function () {
-    var out = [];
+    var out = [], meta = new URLSearchParams(location.search).get('meta');
+    if (meta) {
+        var m = document.createElement('meta');
+        m.httpEquiv = 'Content-Security-Policy'; m.content = meta;
+        document.head.appendChild(m);
+    }
     document.addEventListener('securitypolicyviolation', function (e) {
         out.push('event ' + e.disposition + ' ' + e.effectiveDirective + ' sample=' + e.sample + ' policy=[' + e.originalPolicy + ']');
     });
