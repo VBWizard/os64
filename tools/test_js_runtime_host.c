@@ -5123,6 +5123,137 @@ static void bytecode_read_sweep(const char *name, const char *source)
     os64_free(blob);
 }
 
+// os64_js_realm_run_string: one run of `source` in a fresh runtime's
+// primary realm, its result kept under `cap`.
+static os64_js_status_t string_run(const char *source, size_t cap, os64_js_string_result_t *result)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &outcome);
+    *result = (os64_js_string_result_t){.cap = cap};
+    os64_js_status_t status = os64_js_realm_run_string(realm, source, strlen(source), "string.js", result, &outcome);
+    os64_js_destroy(runtime);
+    return status;
+}
+
+static bool string_given(const os64_js_string_result_t *r, const char *want, size_t length)
+{
+    return r->kind == OS64_JS_STRING_GIVEN && r->text != NULL && r->length == length &&
+           memcmp(r->text, want, length) == 0 && r->text[length] == '\0';
+}
+
+// A javascript: address's result (HTML's "navigate to a javascript: URL"):
+// the completion value when it is a string, as UTF-8 under a cap.
+static void string_result_cases(void)
+{
+    os64_js_string_result_t r;
+    check(string_run("'<p>hi</p>'", 64, &r) == OS64_JS_OK && string_given(&r, "<p>hi</p>", 9),
+          "a run's string completion is handed back");
+    os64_free(r.text);
+    check(string_run("''", 64, &r) == OS64_JS_OK && string_given(&r, "", 0),
+          "an empty string is a string handed back");
+    os64_free(r.text);
+    static const char *const others[] = {"5", "void 0", "({a:1})", "null", "new String('s')"};
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        char name[80];
+        snprintf(name, sizeof(name), "a completion that is no string is none: %s", others[i]);
+        check(string_run(others[i], 64, &r) == OS64_JS_OK && r.kind == OS64_JS_STRING_NONE && r.text == NULL, name);
+    }
+    check(string_run("'x'; throw new Error('e')", 64, &r) == OS64_JS_EXCEPTION && r.kind == OS64_JS_STRING_NONE,
+          "a run that throws hands back nothing");
+    check(string_run("'\\u00e9\\u4e2d'", 64, &r) == OS64_JS_OK && string_given(&r, "\xc3\xa9\xe4\xb8\xad", 5),
+          "a string is handed back as UTF-8");
+    os64_free(r.text);
+    check(string_run("'a\\ud800b\\udc00'", 64, &r) == OS64_JS_OK &&
+              string_given(&r, "a\xef\xbf\xbd" "b\xef\xbf\xbd", 8),
+          "each lone surrogate becomes U+FFFD");
+    os64_free(r.text);
+    check(string_run("'\\ud83d\\ude00'", 64, &r) == OS64_JS_OK && string_given(&r, "\xf0\x9f\x98\x80", 4),
+          "a surrogate pair is its one character");
+    os64_free(r.text);
+    check(string_run("'abc'", 3, &r) == OS64_JS_OK && string_given(&r, "abc", 3),
+          "a string of exactly the cap is handed back");
+    os64_free(r.text);
+    check(string_run("'abcd'", 3, &r) == OS64_JS_OK && r.kind == OS64_JS_STRING_TOO_LONG && r.text == NULL,
+          "a string over the cap is too long, and nothing is handed back");
+    check(string_run("var late = 'job'; Promise.resolve().then(function () { late = 'changed'; }); late", 64, &r) ==
+              OS64_JS_OK && string_given(&r, "job", 3),
+          "the value is read when the evaluation returns, before its jobs run");
+    os64_free(r.text);
+    // A rejection nobody handles is the page's error and not the runtime's
+    // failure: the string stands.
+    check(string_run("Promise.reject(1); 'kept'", 64, &r) == OS64_JS_UNHANDLED_REJECTION && string_given(&r, "kept", 4),
+          "a run with an unhandled rejection still hands its string back");
+    os64_free(r.text);
+
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &outcome);
+    check(os64_js_realm_run_string(realm, "'s'", 3, "none.js", NULL, &outcome) == OS64_JS_BAD_ARGUMENT,
+          "running for a string with no result is refused");
+    r = (os64_js_string_result_t){.cap = 64};
+    check(os64_js_realm_run(realm, "'plain'", 7, "plain.js", &outcome) == OS64_JS_OK &&
+              os64_js_realm_run_string(realm, "7", 1, "after.js", &r, &outcome) == OS64_JS_OK &&
+              r.kind == OS64_JS_STRING_NONE,
+          "a plain run keeps nothing, and the next string run reads its own value");
+    os64_js_destroy(runtime);
+
+    // Every allocation of a run refused in turn: the run fails as the
+    // runtime's (HOST_FAILURE), or its string is handed back whole, or the
+    // copy alone was refused (NO_MEMORY), which fails nothing: the runtime
+    // runs on.
+    static const char sweep_source[] = "var parts = []; for (var i = 0; i < 40; i++) parts.push('\\u4e2d' + i); "
+                                       "parts.join('')";
+    char want[512];
+    size_t want_length = 0;
+    for (int i = 0; i < 40; i++)
+        want_length += (size_t)snprintf(want + want_length, sizeof(want) - want_length, "\xe4\xb8\xad%d", i);
+    runtime = create_fixture(&config);
+    realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &outcome);
+    size_t start = attempts;
+    r = (os64_js_string_result_t){.cap = 4096};
+    bool whole = os64_js_realm_run_string(realm, sweep_source, strlen(sweep_source), "sweep.js", &r, &outcome) ==
+                     OS64_JS_OK && string_given(&r, want, want_length);
+    size_t inventory = attempts - start;
+    os64_free(r.text);
+    os64_js_destroy(runtime);
+    check(whole && inventory > 0, "the string sweep's run is whole without a cut");
+    size_t given = 0, refused = 0, failed = 0, wrong = 0, unmet = 0;
+    for (size_t cut = 1; cut <= inventory; cut++) {
+        runtime = create_fixture(&config);
+        realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &outcome);
+        r = (os64_js_string_result_t){.cap = 4096};
+        cut_arm(&engine_cut, attempts + cut);
+        os64_js_status_t result =
+            os64_js_realm_run_string(realm, sweep_source, strlen(sweep_source), "sweep.js", &r, &outcome);
+        bool met = cut_end(&engine_cut);
+        if (!met) {
+            unmet++;
+        } else if (result == OS64_JS_OK && string_given(&r, want, want_length)) {
+            given++;
+        } else if (result == OS64_JS_OK && r.kind == OS64_JS_STRING_NO_MEMORY && r.text == NULL) {
+            refused++;
+            os64_js_string_result_t again = {.cap = 64};
+            wrong += os64_js_realm_run_string(realm, "'on'", 4, "again.js", &again, &outcome) != OS64_JS_OK ||
+                     !string_given(&again, "on", 2);
+            os64_free(again.text);
+        } else if (result != OS64_JS_OK && r.kind == OS64_JS_STRING_NONE && r.text == NULL) {
+            failed++;
+        } else {
+            wrong++;
+            printf("string sweep cut %zu: status %d kind %d\n", cut, (int)result, (int)r.kind);
+        }
+        os64_free(r.text);
+        os64_js_destroy(runtime);
+    }
+    char name[200];
+    snprintf(name, sizeof(name), "a string run with each of its %zu allocations refused: %zu whole, %zu copies refused "
+             "(the runtime runs on), %zu failed, %zu unmet, none wrong", inventory, given, refused, failed, unmet);
+    check(wrong == 0 && refused > 0 && given + refused + failed + unmet == inventory && unmet <= 1, name);
+}
+
 static void bytecode_cases(void)
 {
     os64_js_config_t config = fixture_config();
@@ -6583,6 +6714,12 @@ int main(int argc, char **argv)
         check(live==0,"checked callbacks: native engine and metadata allocations balance");
         printf("checked callbacks: %zu checks, %zu failures\n",checks,failures);return failures?1:0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--string-results")) {
+        string_result_cases();
+        check(live == 0, "string results: native and engine allocations balance");
+        printf("string results: %zu checks, %zu failures\n", checks, failures);
+        return failures ? 1 : 0;
+    }
     if (argc == 2 && (!strcmp(argv[1], "--owner-invocations") || !strcmp(argv[1], "--owner-invocations-controls"))) {
         owner_invocation_controls=!strcmp(argv[1], "--owner-invocations-controls");owner_invocation_host_cases();
         check(live==0,"checked invocation: native and engine allocations balance");
@@ -6872,6 +7009,7 @@ int main(int argc, char **argv)
     module_sweep_cases();
     module_species_cases();
     module_watch_sweep_cases();
+    string_result_cases();
     bytecode_cases();
     module_bytecode_cases();
     error_stack_cases();

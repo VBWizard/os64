@@ -129,6 +129,9 @@ struct os64_js_runtime {
     size_t rejection_capacity, rejection_count, rejection_used;
     int64_t deadline, host_error;
     uint64_t jobs, discarded_jobs;
+    /* Where the evaluation under way leaves its completion value when it
+     * is a string (os64_js_realm_run_string); NULL for every other run. */
+    os64_js_string_result_t *string_result;
     os64_js_status_t failure;
     os64_js_limit_t failed_limit;
     os64_js_failure_record_t failure_record;
@@ -3090,6 +3093,44 @@ typedef struct {
     os64_js_bytecode_t *bytecode;
 } EvalBody;
 
+/* `value`, the evaluation's completion, into `out` as os64_js_string_result_t
+ * says. The engine's UTF-8 keeps a lone surrogate as its three bytes
+ * (ED A0..BF xx), which the replacement character's three bytes overwrite in
+ * place. A copy the engine's memory refuses leaves nothing half made, so its
+ * refusal is taken back off the allocator's sticky flags, as blob_keep's is. */
+static void string_take(os64_js_realm_t *realm, JSValueConst value, os64_js_string_result_t *out)
+{
+    if (!JS_IsString(value)) return;
+    os64_js_runtime_t *runtime = realm->runtime;
+    unsigned failures = runtime->allocator.failures;
+    size_t length = 0;
+    const char *text = JS_ToCStringLen(realm->context, &length, value);
+    if (text == NULL) {
+        discard_exception(realm->context);
+        runtime->allocator.failures = failures;
+        out->kind = OS64_JS_STRING_NO_MEMORY;
+        return;
+    }
+    char *copy = length <= out->cap ? os64_malloc(length + 1) : NULL;
+    if (copy == NULL) {
+        out->kind = length > out->cap ? OS64_JS_STRING_TOO_LONG : OS64_JS_STRING_NO_MEMORY;
+    } else {
+        os64_memcpy(copy, text, length);
+        copy[length] = '\0';
+        for (size_t i = 0; i + 2 < length; ++i)
+            if ((uint8_t)copy[i] == 0xED && ((uint8_t)copy[i + 1] & 0xE0) == 0xA0) {
+                copy[i] = (char)0xEF;
+                copy[i + 1] = (char)0xBF;
+                copy[i + 2] = (char)0xBD;
+                i += 2;
+            }
+        out->kind = OS64_JS_STRING_GIVEN;
+        out->text = copy;
+        out->length = length;
+    }
+    JS_FreeCString(realm->context, text);
+}
+
 static JSValue eval_body(JSContext *context, void *opaque)
 {
     EvalBody *call = opaque;
@@ -3120,6 +3161,8 @@ static JSValue eval_body(JSContext *context, void *opaque)
         ledger_end(realm->runtime);
         if (!JS_IsException(value)) value = JS_EvalFunction(context, value);
     }
+    if (realm->runtime->string_result != NULL && !JS_IsException(value))
+        string_take(realm, value, realm->runtime->string_result);
     return value;
 }
 
@@ -3287,6 +3330,42 @@ JS_PUBLIC os64_js_status_t os64_js_realm_run(os64_js_realm_t *realm,
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
     return complete_run(runtime, eval_text(realm, source, length, source_name, NULL, outcome), outcome);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_realm_run_string(os64_js_realm_t *realm,
+                                     const void *source, size_t length,
+                                     const char *source_name,
+                                     os64_js_string_result_t *result,
+                                     os64_js_outcome_t *outcome)
+{
+    os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
+    if (result == NULL) {
+        os64_js_status_t entered = enter(runtime, outcome);
+        if (entered != OS64_JS_OK) return entered;
+        return refuse(runtime, outcome, OS64_JS_BAD_ARGUMENT, "a string result is required");
+    }
+    result->kind = OS64_JS_STRING_NONE;
+    result->text = NULL;
+    result->length = 0;
+    if (runtime == NULL)
+        return complete_run(runtime, eval_text(realm, source, length, source_name, NULL, outcome), outcome);
+    /* A run asked inside another's turn is refused BUSY before it
+     * evaluates; putting the field back leaves the outer run's result
+     * where its value lands. */
+    os64_js_string_result_t *saved = runtime->string_result;
+    runtime->string_result = result;
+    os64_js_status_t status = eval_text(realm, source, length, source_name, NULL, outcome);
+    runtime->string_result = saved;
+    status = complete_run(runtime, status, outcome);
+    /* A runtime that failed after the value was read, in this turn's end or
+     * its jobs, gives no string: a failed run leaves NONE. */
+    if (runtime->failure != OS64_JS_OK) {
+        os64_free(result->text);
+        result->kind = OS64_JS_STRING_NONE;
+        result->text = NULL;
+        result->length = 0;
+    }
+    return status;
 }
 
 os64_js_status_t js_owner_runtime_run(os64_js_runtime_t *runtime, const char *caller_abi,

@@ -141,13 +141,25 @@ mutants = [
      '            if (born)\n                frame_count_leave(c, FRAME_LEAVES_LOADED);\n            else\n'
      '                frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n',
      '            frame_owe(c, FRAME_OWES_ELEMENT_LOAD);\n', BORN),
-    ('a-javascript-birth-still-owes-one', YONDER,
-     '                os64_html_iframe_born(c->frame);', '                true;', LOADS),
+    ('an-addressed-birth-still-owes-one', YONDER,
+     '    bool born = birth && os64_html_iframe_born(c->frame);', '    bool born = birth;', LOADS),
+    # Code a frame is asked for at its birth gives it a load unless its
+    # iframe's own turn did, which an address set before that turn denies.
+    ('the-turns-answer-is-kept', HTML,
+     '    *h_word(iframe) = word | (loads ? H_IFRAME_LOADED : 0);',
+     '    *h_word(iframe) = word | H_IFRAME_LOADED;', BORN),
+    ('a-new-connection-has-no-load-yet', HTML,
+     '~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH | H_IFRAME_BORN | H_IFRAME_LOADED);',
+     '~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH | H_IFRAME_BORN);', DOOR),
+    ('browser-asks-the-turns-answer', YONDER,
+     '        bool heard = birth && os64_html_iframe_birth_loaded(c->frame);',
+     '        bool heard = birth && !os64_html_iframe_addressed(c->frame);', BORN),
     # The browser asks libhtml's fact and never derives it again from the
     # attributes as they stand at its turn; a src of spaces is about:blank.
     ('browser-asks-the-born-fact', YONDER,
-     '                os64_html_iframe_born(c->frame);',
-     '                srcdoc == NULL && way_frame_address(resolved ? url : NULL, NULL, NULL, 0) == WAY_FRAME_BLANK;', BORN),
+     '    bool born = birth && os64_html_iframe_born(c->frame);',
+     '    bool born = birth && srcdoc == NULL &&\n'
+     '                way_frame_address(resolved ? url : NULL, NULL, NULL, 0) == WAY_FRAME_BLANK;', BORN),
     ('spaces-are-about-blank', YONDER,
      "        if (*value != ' ' && *value != '\\t' && *value != '\\n' && *value != '\\f' && *value != '\\r')\n            return false;",
      '        return false;', BORN),
