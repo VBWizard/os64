@@ -94,7 +94,7 @@ mutants = [
     ('the-depth-bound', BIRTH,
      ' || cluster->births_firing >= D_BIRTH_DEPTH_MAX)', ')', DOOR),
     ('unturned-iframe-gets-no-window', CONTEXT,
-     ' ||\n        (cluster->connects_turning != 0 && os64_html_iframe_birth_owed(element)))\n        return 0;',
+     ' || os64_dom_frame_unturned(holder, element))\n        return 0;',
      ')\n        return 0;', DOOR),
     ('connect-list-counted', BIRTH,
      '    if (dom->cluster != NULL) dom->cluster->connects_turning++;\n', '', DOOR),

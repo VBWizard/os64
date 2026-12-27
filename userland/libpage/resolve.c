@@ -615,9 +615,7 @@ os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const 
     // canonical as a model's document_url is.
     if (resolved && p_document_url(page, address)) {
         read.same_document = read.href.url != NULL && os64_streq(read.href.url, page->document_url);
-        read.target = p_attr(link, "target");
-        if (read.target == NULL)
-            read.target = page->base_target;
+        read.target = os64_page_target(p_attr(link, "target"), page->base_target);
         read.rel = p_attr(link, "rel");
         read.download = p_attr(link, "download");
         // The texts are the scratch page's and the tree's: copied behind the

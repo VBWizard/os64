@@ -19,7 +19,8 @@
  * member a script called, a frames.h call that ends a frame context, or a
  * host call below that tells a lane's records (a settle, a relay, a
  * runtime retiring), under a provider loan: a provider must not call into libdom or enter the
- * engine (a call it makes refuses). The
+ * engine (a call it makes refuses). `named` is the exception: it is under
+ * no loan, and may admit frames as the frame hook may. The
  * host's calls into libdom below are made from its page loop with the
  * engine idle, as os64_dom_message_fire is, and refuse inside a task or a
  * provider loan. */
@@ -111,8 +112,8 @@ typedef enum {
 
 typedef struct {
     void *opaque;
-    /* window.open for a new window or for a name libdom did not find among
-     * the window's own frames. The host finds an open child link of
+    /* window.open for a new window or for a name `named` answered no context
+     * for. The host finds an open child link of
      * `context` named `name` whose opener document's origin is `source`'s,
      * and otherwise admits, asks or refuses. It takes `source`'s initiator
      * snapshot inside this call, which is the moment the script called.
@@ -139,11 +140,20 @@ typedef struct {
      * under it). True when the window closes; false refuses (the source's
      * sandbox), and the window's `closed` stays false. */
     bool (*close_self)(void *opaque, os64_dom_t *source);
+    /* THE NAME A SCRIPT GAVE window.open in `asker`'s window, no keyword
+     * and `length` bytes (they may hold NULs): the context of the asker's
+     * own window tree that has it and that the asker may navigate, or NULL
+     * for none, when `open` is asked. The host's to find, since a frame no
+     * script has touched has no context: one found is given its context
+     * here. Script is on the stack, as at the frame hook (frames.h), and no
+     * provider loan is, so the host may admit a frame. */
+    os64_dom_context_t *(*named)(void *opaque, os64_dom_t *asker, const char *name, size_t length);
 } os64_dom_windows_t;
 
 /* The provider, copied; NULL takes it away. With no provider, or no
- * `open`, window.open still navigates the window's own contexts and
- * answers null for a new window, asking nothing. */
+ * `open`, window.open still navigates the windows its keywords name and
+ * answers null for a new window, asking nothing; with no `named`, a name
+ * is a new window's. */
 void os64_dom_set_windows(os64_dom_t *dom, const os64_dom_windows_t *windows);
 
 /* At a top document's birth in a window the host started for a script,

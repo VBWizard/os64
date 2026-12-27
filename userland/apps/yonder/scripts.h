@@ -492,6 +492,7 @@ typedef struct {
 // root's are given the page's.
 typedef struct {
     uint64_t serial;        // the frame Page's: the document's serial, and the window's when it is admitted
+    const char *name;       // read at admission: the frame's name, which its context is given; NULL for none
     // Read at admission (yonder_frame_admit): the document is the frame's
     // born about:blank and its window may be kept for the frame's first
     // same-origin document (os64_dom_context_create_initial).

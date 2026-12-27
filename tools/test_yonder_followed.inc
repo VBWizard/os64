@@ -112,9 +112,9 @@ static const FwRow kFwRows[]={
     {.name="_top goes to the page",.act="l.target='_Top';l.click()",.went="page GET /to from /k.html"},
     {.name="the base's target aims a link",.act="document.head.innerHTML='<base target=_top>';l.click()",
      .went="page GET /to from /k.html"},
-    {.name="a link's own target='' leaves the base's",
-     .act="document.head.innerHTML='<base target=_top>';l.target='';l.click()",.went="GET /to from /k.html"},
-    {.name="a target naming a window is recorded and goes nowhere (DEBTS.md)",.act="l.target='w';l.click()",.went="",
+    {.name="a link's own target='' takes the base's",
+     .act="document.head.innerHTML='<base target=_top>';l.target='';l.click()",.went="page GET /to from /k.html"},
+    {.name="a target nobody has is recorded and goes nowhere (DEBTS.md)",.act="l.target='w';l.click()",.went="",
      .says="link in a frame aimed at a name"},
     {.name="a form's likewise",.act="f.target='w';f.submit()",.went="",.says="form in a frame aimed at a name"},
     {.name="a link never in the document",.act="var n=document.createElement('a');n.href='/n';n.click()",
@@ -400,6 +400,16 @@ static void fw_pressed(bool modern) {
         fw_check(a!=NULL && os64_streq(fw_went(),rows[i].went) && s_pages_followed==0,name);
         fw_drop();
     }
+    /* A link its binding followed is not the window's to follow again: one
+     * that goes nowhere is counted, where a second load takes the first
+     * one's place and shows nothing. */
+    Page *a=fw_open(FW_ORIGIN "/k.html","",FW_KID "<script>l.setAttribute('target','nobody')</script>","",modern);
+    fi_ui_click(110,60);
+    fi_settle();
+    fw_check(a!=NULL && fw_went()[0]=='\0' && frames_record_has("aimed at a name no frame has (1)"),
+             modern ? "followed (modern): a link pressed is followed once"
+                    : "followed (classic): a link pressed is followed once");
+    fw_drop();
 }
 
 /* The page's own button, disabled or taken away by its submit listener:
@@ -667,6 +677,8 @@ static void fw_refusals(void) {
     check(rows>0 && went>1 && left>0,"followed refusal: the sweep reached the ask's allocations");
 }
 
+#include "test_yonder_named.inc"
+
 static void frames_followed_cases(void) {
     uint64_t started_cycles=s_started_cycles;
     int64_t started_us=s_started_us, step_was=clock_step;
@@ -687,5 +699,6 @@ static void frames_followed_cases(void) {
         fw_early();
         fw_refusals();
     }
+    frames_named_cases();
     s_started_cycles=started_cycles; s_started_us=started_us; clock_step=step_was;
 }
