@@ -276,7 +276,10 @@ Click the Settings icon in the title bar.
   PAUSED (SOME ANIMATIONS PAUSED when only some were stopped) with what
   the frame took. A change that would have faded or slid shows its end at
   once on such a page, and when nothing is left standing still the line
-  says TOO SLOW TO ANIMATE, or TOO SLOW FOR SOME ANIMATIONS, instead.
+  says TOO SLOW TO ANIMATE, or TOO SLOW FOR SOME ANIMATIONS, instead. A
+  page that was slow only to load is stopped the same way until something
+  on it changes quickly, such as a link you point at; from then on it
+  animates.
 - **Reduce motion**: tells pages you would rather see less movement; many
   turn their animations off when told.
 - **Modern web surface**: everything the Modern Web work has added to what

@@ -237,9 +237,10 @@ static yonder_cookies_mode_t s_cookies_asked;
 // layout for an animation and the paint after it, on a frame of the
 // display (frame_plan.h), the paint charged unless something else forced
 // it whole (whole_forced). A page whose last frame — before it has had one,
-// its last layout — took more than MOTION_COST_MS lays out for no
-// animation, and shows each transition at its end: it may be too slow to
-// move, never to show its style (TRANSITIONS.md § 10, motion_stopped).
+// the quickest layout it has had (Page.least_ticks) — took more than
+// MOTION_COST_MS lays out for no animation, and shows each transition at
+// its end: it may be too slow to move, never to show its style
+// (TRANSITIONS.md § 10, motion_stopped).
 // Otherwise the next frame waits until twice the last one's cost has passed
 // since it ended — at most a third of the window's time spent on motion —
 // and is asked for then. A lean, to be moved by what the P5 measures.
@@ -1634,11 +1635,12 @@ typedef struct Page {
     uint64_t tr_stepped;
     // What its animations' frames last cost (Motion). A page that arrives
     // starts with none (arrive_now), and so does a frame's next document
-    // (frame_document_leave). And what its last layout took on the
-    // counter (page_lay_out), which holds a frame's animations before
-    // their first layout's frame (motion_cost_us).
+    // (frame_document_leave). And, on the counter, what its last layout
+    // took (page_lay_out) and the least any has since it arrived, 0 before
+    // one counts (page_layout_least): the least is what its animations are
+    // held to before their first layout's frame (motion_cost_us).
     Motion motion;
-    uint64_t laid_ticks;
+    uint64_t laid_ticks, least_ticks;
     // A root's frames whose trees have motion to show, the first of them
     // (`frames_moving`), linked through each frame's `moving_next`, and
     // whether a frame is on the list (`moving`): a frame joins at a layout
@@ -8981,8 +8983,8 @@ static void frame_forms_count(Page *c)
 // finished sheet job of the old table out of the next (sheets_restage's
 // reason). The next document is gathered and laid out from nothing, at its
 // top, with no fragment until its commit keeps one (frame_open), no target
-// element until its fragment names one (Page.targeted), and no
-// animation frame's cost (Motion), last layout's time (Page.laid_ticks) or
+// element until its fragment names one (Page.targeted), and no animation
+// frame's cost (Motion), layout's time (Page.laid_ticks, least_ticks) or
 // pause said (motion_pause), and the input states holding the old one's
 // nodes let them go (input_scrub: its controls' widgets among them), its
 // controls leaving its root's count. frame_document_drop is all of it but
@@ -9027,7 +9029,7 @@ static void frame_document_drop(Page *c)
     c->frame_sheets_at = c->frame_gathered_at = 0;
     c->laid_width = c->laid_height = 0;
     c->laid_zoom = 0;
-    c->laid_ticks = 0;
+    c->laid_ticks = c->least_ticks = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
     c->frame_model_said = c->frame_owed = c->frame_restage_owed = c->frame_boxless = false;
     os64_memset(&c->frame_judged, 0, sizeof(c->frame_judged));
@@ -12338,8 +12340,34 @@ static uint64_t pointer_cancel_due(void);
 static bool pointer_turn(void);
 static void pointer_cancel_run(void);
 
+// `p`'s layout, `laid` or refused, took `ticks` of the counter: kept if it
+// is the least any has taken (Page.least_ticks), a page's cost to its
+// animations before one's frame has been measured. A page slow only to
+// load is let go by its first quick change, and since the least never
+// rises, nothing but a measured frame stops it again. What the layout was
+// for is not asked, a change of a script's being nearest to what an
+// animation's will cost; but it is no measure of one where it was not
+// finished, where the page was given no room to show anything, or where the
+// styles were written into the shown tree (`shown`) and nothing was laid
+// out (restyle_kept_shown, which an animation's own layout never takes).
+// One made only for a script's read is a copy's (measured_layout), whose
+// least goes with it. One of no ticks is kept as one, 0 being none yet.
+static void page_layout_least(Page *p, bool laid, const flow_tree_t *shown, uint64_t ticks)
+{
+    if (!laid || p->laid_width <= 0 || p->laid_height <= 0 || flow_incomplete(p->tree) || p->tree == shown)
+        return;
+    if (ticks == 0)
+        ticks = 1;
+    if (p->least_ticks == 0 || ticks < p->least_ticks)
+        p->least_ticks = ticks;
+    // The rate motion_cost_us reads it at, found once if nothing else has.
+    if (s_counter_per_ms == 0)
+        (void)counter_per_ms();
+}
+
 // A layout, timed (s_cost) and kept as the page's last (Page.laid_ticks),
-// whatever came of it: page_lay_out_run is the layout itself. With the
+// whatever came of it, and as its least when it is one that counts
+// (page_layout_least): page_lay_out_run is the layout itself. With the
 // profile on, the whole of one goes to the record as well
 // (layout_profile_one), when it got as far as its cascade.
 static void layout_profile_one(const Page *p, const yonder_layout_one_t *one);
@@ -12391,6 +12419,7 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
     tr_inside(YONDER_TR_IN_LAYOUTS, layout_began);
     cost_end(PS_LAYOUTS);
     p->laid_ticks = cost_layout_ticks() - own_from;
+    page_layout_least(p, laid, reclaim != p && reclaim != NULL ? reclaim->tree : NULL, p->laid_ticks);
     if (in_tick && forcing == NULL)
         s_cost.layouts_in_ticks += cycles_since(layout_began);
     yonder_scripts_ledger_layout(forcing, false);
@@ -14154,7 +14183,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     }
     g.settle_due = YONDER_NEVER;       // the deadline goes with the moves it was for
     g.laid_at = t1;
-    g.page.motion = (Motion){0};       // a new page's own layout stands for its cost
+    g.page.motion = (Motion){0};       // its own layouts stand for its cost (Page.least_ticks)
     g.raf_painting = false;
     g.script_painting = false;
     g.resize_paced = false;
@@ -20121,13 +20150,12 @@ static void motion_paint_counted(uint64_t ticks, bool forced)
 
 // What page `p`'s animation frames are held to (MOTION_COST_MS), in
 // microseconds: its last layout's frame's cost, or before it has had one,
-// its own last layout's (the shown page's, g.laid_ms; a frame's, on the
-// counter, Page.laid_ticks).
+// the quickest layout's it has had (Page.least_ticks). That is a guess and
+// a hopeful one: a page let go by it that is slow to animate is stopped by
+// its first frame, for good.
 static uint64_t motion_cost_us(const Page *p)
 {
-    if (p->motion.layout.had)
-        return p->motion.layout.us;
-    return p->parent == NULL ? g.laid_ms * 1000 : counter_us(p->laid_ticks);
+    return p->motion.layout.had ? p->motion.layout.us : counter_us(p->least_ticks);
 }
 
 // The halves of page `p`'s motion that cost more than MOTION_COST_MS, and
@@ -20161,7 +20189,7 @@ typedef enum { MOTION_SAYS_NOTHING, MOTION_SAYS_PAUSED, MOTION_SAYS_SLOW, MOTION
 // That, with why in `out`, and in `*some` whether others still move. Each
 // half is held apart (PILE3.md § Animations in place, What a tick may
 // cost): the layouts stop when their last frame — before the page has had
-// one, its own layout — took more than MOTION_COST_MS, or while a frame's
+// one, its quickest layout — took more than MOTION_COST_MS, or while a frame's
 // refused layout holds (motion_refused); the ticks stop when theirs did. A
 // half holds something still while a change is left for it to show
 // (flow_motion_pending_in). The other half still moves when it has a
@@ -21258,8 +21286,8 @@ static bool motion_recorded(Page *p, yonder_diag_t *diag, MotionSays *says, bool
     if (p->parent != NULL)
         os64_snprintf(key, sizeof(key), "animations in frame %s", page_address(p, &have));
     // Why there is nothing to say any more: animations turned off, none
-    // with a change left to show, or a layout before the page's first
-    // frame that cost less.
+    // with a change left to show, or a quick layout before the page's
+    // first frame.
     yonder_diag_fact(diag, key, now[0] != '\0' ? now
                               : !s_animations ? "off"
                               : !flow_motion_pending(p->tree) ? "none"
@@ -26742,6 +26770,7 @@ static bool script_rebuild(void)
         p->laid_zoom = next.laid_zoom;
         p->laid_state = next.laid_state;
         p->laid_settings = next.laid_settings;
+        p->least_ticks = next.least_ticks;
         p->cascade = next.cascade;
         p->sheets = next.sheets;
         p->nsheets = next.nsheets;

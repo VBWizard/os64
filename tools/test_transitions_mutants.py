@@ -733,6 +733,29 @@ mutants = [
     ('a-frame-with-nothing-moving-says-nothing', YONDER,
      '    if (!c->moving)\n        frame_pause_said(c);\n',
      '', STOPPED),
+    # The quickest layout since a page arrived is what it is judged by
+    # before its first animation frame, and which layouts count.
+    ('least-is-the-last', YONDER,
+     '    if (p->least_ticks == 0 || ticks < p->least_ticks)', '    if (true)', STOPPED),
+    ('least-is-the-first', YONDER,
+     '    if (p->least_ticks == 0 || ticks < p->least_ticks)', '    if (p->least_ticks == 0)', STOPPED),
+    ('least-takes-a-refused-layout', YONDER,
+     '    if (!laid || p->laid_width <= 0 ||', '    if (p->tree == NULL || p->laid_width <= 0 ||', STOPPED),
+    ('least-takes-a-frame-of-no-size', YONDER,
+     '    if (!laid || p->laid_width <= 0 || p->laid_height <= 0 ||', '    if (!laid ||', STOPPED),
+    ('least-takes-an-unfinished-layout', YONDER,
+     ' || flow_incomplete(p->tree) || p->tree == shown)\n        return;\n    if (ticks == 0)',
+     ' || p->tree == shown)\n        return;\n    if (ticks == 0)', STOPPED),
+    ('least-takes-the-shown-tree-restyled', YONDER,
+     ' || flow_incomplete(p->tree) || p->tree == shown)\n        return;\n    if (ticks == 0)',
+     ' || flow_incomplete(p->tree) || (shown == NULL && false))\n        return;\n    if (ticks == 0)', STOPPED),
+    ('least-lost-at-a-pages-next-layout', YONDER,
+     '        p->least_ticks = next.least_ticks;\n', '', STOPPED),
+    ('least-outlives-a-frames-document', YONDER,
+     '    c->laid_ticks = c->least_ticks = 0;\n', '    c->laid_ticks = 0;\n', STOPPED),
+    ('least-outlives-its-first-frame', YONDER,
+     '    return p->motion.layout.had ? p->motion.layout.us : counter_us(p->least_ticks);',
+     '    return counter_us(p->least_ticks);', STOPPED),
 ]
 
 caught, missed, unbuilt = [], [], []

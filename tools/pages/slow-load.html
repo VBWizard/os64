@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A page slow only to load still fades</title>
+<!--
+  A page whose first layout is over yonder's limit and whose later ones are
+  far under it (TRANSITIONS.md section 10, What a page costs before its first
+  animation frame): its first change shows its end at once, and those after
+  it fade. Judged by eye with a real mouse. While it is read, the page fills
+  a box with rows until laying them out takes SLOW_MS on the machine it is
+  on. Everything it says is written before it is first shown: a change made
+  after that would be the quick layout the first move is to make.
+-->
+<style>
+body{margin:0 0 60px 40px;font:16px sans-serif;color:#222;background:#fff;max-width:900px}
+h1{font-size:24px;margin:18px 0 4px}
+h2{font-size:18px;margin:26px 0 4px}
+p{margin:0 0 10px}
+.do{font-weight:bold}
+.fade{width:300px;height:36px;line-height:36px;text-align:center;background:#dde;transition:background-color 2s linear}
+.fade:hover{background:#e04040}
+#rows{width:800px;height:90px;overflow:hidden;border:2px solid #999;font-size:12px}
+#said{font-weight:bold;min-height:20px}
+</style>
+<h1>A page slow only to load</h1>
+<p>This page wants <code>scripts = on</code>. It takes a few seconds to
+come, and that is meant. Do the parts in order, and keep the mouse off the
+bar until part 2 says so.</p>
+
+<h2>1. It was slow to come</h2>
+<p>The bottom line of the window ends with how long the page took to lay
+out. It should be <b>over 200 ms</b>.</p>
+<p id="said"></p>
+
+<h2>2. The bar, the first time</h2>
+<p><span class="do">Move onto the bar and stay there.</span> It turns red
+<b>at once</b>. So far yonder has only seen this page be slow.</p>
+<div class="fade">fades</div>
+
+<h2>3. The bar, from then on</h2>
+<p><span class="do">Move off the bar and wait three seconds. Move on again
+and wait three seconds.</span> It <b>fades</b> back to pale over two
+seconds, and then fades to red over two seconds. It fades every time from
+now on.</p>
+<p><b>What is wrong to see:</b> a bar that still turns at once in this
+part, or a bottom line that says TOO SLOW TO ANIMATE.</p>
+
+<h2>4. Once more</h2>
+<p><span class="do">Reload the page and do parts 2 and 3 again.</span> They
+go the same way: at once the first time, and a fade after that.</p>
+
+<p>These rows are what makes the page slow to come:</p>
+<div id="rows"></div>
+
+<script>
+var SLOW_MS = 350, MOST_ROWS = 40000;
+var box = document.getElementById('rows');
+function rows(n) {
+    var all = document.createDocumentFragment();
+    for (var i = 0; i < n; i++) {
+        var row = document.createElement('div');
+        row.textContent = 'a row of words to be laid out before the page is first shown';
+        all.appendChild(row);
+    }
+    box.appendChild(all);
+}
+// What laying the rows out at another width takes.
+function cost() {
+    box.style.width = '700px';
+    var from = performance.now();
+    void box.offsetHeight;
+    var took = performance.now() - from;
+    box.style.width = '';
+    void box.offsetHeight;
+    return took;
+}
+var n = 250, took = 0;
+rows(n);
+while ((took = cost()) < SLOW_MS && n < MOST_ROWS) {
+    rows(n);
+    n *= 2;
+}
+document.getElementById('said').textContent = took < SLOW_MS
+    ? 'This machine is too quick for this page: ' + n + ' rows took ' + Math.round(took) +
+      ' ms. The other parts prove nothing here.'
+    : n + ' rows, about ' + Math.round(took) + ' ms to lay out.';
+</script>

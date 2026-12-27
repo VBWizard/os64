@@ -28,12 +28,18 @@
 
 typedef struct { int way; bool framed; Page *p; uint64_t at; char where[64]; } StPage;
 
+/* How long each layout of a page being opened takes, at a rate of the
+ * counter's pinned (motion_rate_pin); 0 for no time at all. */
+static int st_load_ms;
+
 static void st_open(StPage *t, int way, bool framed, const char *body) {
     char html[2400];
     snprintf(html,sizeof(html),"%s%s%s",ST_STYLE,body,way==HV_MODERN ? ST_SCRIPT : "");
     *t=(StPage){.way=way,.framed=framed};
     snprintf(t->where,sizeof(t->where),"%s, %s",kHvWays[way],framed ? "a frame" : "the page");
     now_ms=20000; clock_step=0;
+    geometry_layout_delay=st_load_ms*1000;
+    layout_delay_counted=st_load_ms!=0;
     if (framed) {
         t->p=hv_page("","https://fixture.test/f.html",html,way);
     } else {
@@ -46,8 +52,14 @@ static void st_open(StPage *t, int way, bool framed, const char *body) {
     fi_view();
     hv_move(500,400,0);
     t->at=now_ms;
-    g.laid_ms=0;
+    /* The host's own cycles are no measure of its load. */
+    if (st_load_ms==0) {
+        if (t->p!=NULL) t->p->least_ticks=1;
+        g.page.least_ticks=1;
+    }
     frames_tr_pass(t->at+=16);
+    geometry_layout_delay=0;
+    layout_delay_counted=false;
 }
 static void st_close(void) { frames_load_drop(); }
 static void st_check(const StPage *t, bool ok, const char *what) {
@@ -96,15 +108,18 @@ static void st_attr(StPage *t, const char *id, const char *name, const char *val
     }
 }
 static void st_class(StPage *t, const char *id, const char *cls) { st_attr(t,id,"class",cls); }
-/* The rule's stop, as its last layout leaves it (before a motion frame) or
- * as its last motion frame does: of the layouts, or of the ticks. */
+/* The rule's stop, as the quickest of its layouts leaves it (before a
+ * motion frame) or as its last motion frame does: of the layouts, or of the
+ * ticks. */
 enum { ST_BY_LAYOUT, ST_BY_FRAME, ST_BY_TICK };
 static void st_stop(StPage *t, int by) {
     MotionFrame over={.had=true,.began=t->at,.ended=t->at,.us=ST_OVER_MS*1000ull,.own=1};
     if (by==ST_BY_TICK) t->p->motion.tick=over;
     else if (by==ST_BY_FRAME) t->p->motion.layout=over;
-    else if (!t->framed) g.laid_ms=ST_OVER_MS;
-    else t->p->laid_ticks=ST_OVER_MS*counter_per_ms();
+    else {
+        (void)counter_per_ms();
+        least_layout_set(t->p,ST_OVER_MS);
+    }
 }
 static void st_over(const StPage *t) { if (t->framed) hv_move(150,70,0); else hv_move(5,5,0); }
 static const char *st_said(const StPage *t) { return t->framed ? t->p->motion_pause : g.motion_pause; }
@@ -172,11 +187,9 @@ static void stopped_before_case(int way, bool framed, int by) {
         for (int i=0;i<20;i++) st_pass(&t);
         st_check(&t,st_wide(&t,"w")==90,"to its end");
     }
-    /* Its last layout is a frame's cost before its first motion frame,
-     * whatever that was for, so this quick one has let the frame go. The
-     * page on screen's is the last of the page itself, which a script's
-     * change is not (say_laid_out). */
-    if (by==ST_BY_LAYOUT && framed) {
+    /* The quickest of its layouts is its cost before its first motion
+     * frame, whatever that was for, so the class's has let it go. */
+    if (by==ST_BY_LAYOUT) {
         st_look(&t);
         st_check(&t,st_said(&t)[0]=='\0',"let go by a quick layout, nothing is said");
         st_stop(&t,by);
@@ -184,8 +197,7 @@ static void stopped_before_case(int way, bool framed, int by) {
     st_look(&t);
     st_says_slow(&t,by,by==ST_BY_TICK,"it is said to be too slow to animate");
     if (by==ST_BY_LAYOUT) {
-        if (framed) st_attr(&t,"log","style","color:rgb(1,1,1)");
-        else relayout(true);
+        st_attr(&t,"log","style","width:10px");
         st_look(&t);
         st_check(&t,st_said(&t)[0]=='\0',"let go, it says nothing");
         st_attr(&t,"log","style","color:rgb(1,2,3)");
@@ -259,7 +271,7 @@ static void stopped_left_case(NavKind kind, const char *where) {
     st_says_slow(&t,ST_BY_FRAME,false,"the first page is too slow");
     storage_page_as(kind==NAV_RELOAD ? "http://fixture.test/p" : "http://fixture.test/second",kBody,kind);
     st_check(&t,loop_settle() && g.page.tree!=NULL,"the second page arrives");
-    g.laid_ms=0;
+    g.page.least_ticks=1;
     st_look(&t);
     st_says(&t,"",NULL,"the second says nothing");
     st_check(&t,motion_stopped(&g.page)==0,"and is not stopped");
@@ -343,12 +355,11 @@ static void stopped_both_case(bool framed) {
  * a longhand that ticks, `#w`, of one that is laid out, or `#m`, of one of
  * each, which is laid out as a whole; `halves` the ones stopped; `born` at
  * its end rather than under way when the stop comes; `ended` the halves it
- * is an ending of, none for one that goes on. The page's layouts are
- * stopped by its load's cost, a frame's by a frame's. Then each half is let
+ * is an ending of, none for one that goes on. Then each half is let
  * go by itself: the page says what the other ended, or nothing. */
 static void stopped_half_case(bool framed, const char *id, uint32_t halves, bool born, uint32_t ended) {
     StPage t;
-    int by=framed ? ST_BY_FRAME : ST_BY_LAYOUT;
+    const int by=ST_BY_FRAME;
     st_open(&t,HV_OFF,framed,ST_BODY("still"));
     snprintf(t.where,sizeof(t.where),"%s, #%s, %s, %s",framed ? "a frame" : "the page",id,
              halves==STOPPED_LAYOUTS ? "layouts" : halves==STOPPED_TICKS ? "ticks" : "both",born ? "born" : "running");
@@ -402,16 +413,15 @@ static void stopped_half_case(bool framed, const char *id, uint32_t halves, bool
     st_close();
 }
 
-/* The layouts' half let go while animations are off, by a resize, and
- * stopped again by another before they are on: what it ended before is
- * forgotten all the same, and what the ticks' half ended, stopped
- * throughout, is not. */
+/* The layouts' half let go while animations are off, by a quick layout, and
+ * stopped again once they are on: what it ended before is forgotten all
+ * the same, and what the ticks' half ended, stopped throughout, is not. */
 static void stopped_off_case(bool framed, const char *id, bool ticks_too) {
     StPage t;
     st_open(&t,HV_OFF,framed,ST_BODY("still"));
     snprintf(t.where,sizeof(t.where),"%s, #%s, animations off",framed ? "a frame" : "the page",id);
     if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
-    int by=framed ? ST_BY_FRAME : ST_BY_LAYOUT;
+    const int by=ST_BY_FRAME;
     st_stop(&t,by);
     st_stop(&t,ST_BY_TICK);
     st_class(&t,id,"on");
@@ -424,11 +434,11 @@ static void stopped_off_case(bool framed, const char *id, bool ticks_too) {
         else relayout(true);
     }
     st_look(&t);
-    st_stop(&t,by);
     s_animations=true;
+    st_stop(&t,by);
     st_look(&t);
-    if (ticks_too) st_says_slow(&t,ST_BY_TICK,false,"let go and stopped again meanwhile, the ticks' is what is said");
-    else st_check(&t,st_said(&t)[0]=='\0',"let go and stopped again meanwhile, it says nothing");
+    if (ticks_too) st_says_slow(&t,ST_BY_TICK,false,"let go meanwhile and stopped again, the ticks' is what is said");
+    else st_check(&t,st_said(&t)[0]=='\0',"let go meanwhile and stopped again, it says nothing");
     st_close();
 }
 
@@ -682,6 +692,194 @@ static void stopped_refused_case(int way) {
     st_close();
 }
 
+/* LET GO BY A QUICK LAYOUT (Page.least_ticks): a page slow only to load is
+ * stopped until a change of it is laid out quickly, whatever for, and from
+ * then on only a measured frame stops it. The least never rises. */
+static uint64_t st_least_ms(const StPage *t) { return counter_us(t->p->least_ticks)/1000; }
+/* A layout of the document that takes `ms`, for `style` written on `#log`. */
+static void st_layout(StPage *t, int ms, const char *style) {
+    geometry_layout_delay=ms*1000;
+    layout_delay_counted=true;
+    st_attr(t,"log","style",style);
+    geometry_layout_delay=0;
+    layout_delay_counted=false;
+}
+
+/* The three turns of a page that loads slowly and changes quickly: the
+ * first hover's end shown at once, by the layout that lets the page go;
+ * a slow layout after that stopping nothing; and the next hover fading. */
+static void let_go_case(int way, bool framed) {
+    StPage t;
+    motion_rate_pin();
+    st_load_ms=300;
+    st_open(&t,way,framed,ST_BODY("still"));
+    st_load_ms=0;
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); motion_rate_unpin(); return; }
+    st_check(&t,motion_stopped(t.p)==STOPPED_LAYOUTS && st_least_ms(&t)==300,"loaded in 300 ms, it is stopped");
+    st_layout(&t,260,"width:11px");
+    st_check(&t,motion_stopped(t.p)==STOPPED_LAYOUTS && st_least_ms(&t)==260,
+             "and by a change of it that took 260, the quicker, which is its cost now");
+    st_layout(&t,280,"width:12px");
+    st_check(&t,motion_stopped(t.p)==STOPPED_LAYOUTS && st_least_ms(&t)==260,"a slower one after is not");
+    st_look(&t);
+    st_check(&t,st_said(&t)[0]=='\0',"it says nothing, having ended nothing");
+    st_over(&t);
+    st_pass(&t);
+    st_check(&t,st_back(&t)==ST_RED && motion_stopped(t.p)==0 && !t.p->motion.layout.had,
+             "its first hover's end is shown at once, by the quick layout that lets it go");
+    st_pass(&t); st_look(&t);
+    st_says(&t,"",NULL,"and nothing is said");
+    st_heard(&t,"xrun:0|xstart:0|xend:0.3|","that transition ran, started and ended");
+    st_layout(&t,300,"width:13px");
+    st_check(&t,motion_stopped(t.p)==0 && st_least_ms(&t)<=MOTION_COST_MS,"a slow layout after does not stop it again");
+    hv_move(500,400,0);
+    for (int i=0;i<8;i++) st_pass(&t);
+    st_check(&t,st_back(&t)!=ST_RED && st_back(&t)!=ST_BLUE,"the next change fades");
+    for (int i=0;i<20;i++) st_pass(&t);
+    st_check(&t,st_back(&t)==ST_BLUE,"to its end");
+    /* An animation frame of the layouts' half that is slow has the last word. */
+    st_class(&t,"w","on");
+    cost_doc=page_doc(t.p);
+    cost_us=ST_OVER_MS*1000;
+    for (int i=0;i<6 && motion_stopped(t.p)==0;i++) st_pass(&t);
+    cost_doc=NULL;
+    st_check(&t,motion_stopped(t.p)==STOPPED_LAYOUTS && t.p->motion.layout.had,"a frame that is slow stops it");
+    st_layout(&t,0,"width:14px");
+    for (int i=0;i<3;i++) st_pass(&t);
+    st_check(&t,motion_stopped(t.p)==STOPPED_LAYOUTS && st_wide(&t,"w")==90,"and no quick layout lets it go from that");
+    st_close();
+    motion_rate_unpin();
+}
+
+/* A CSS animation held since a slow load, under way from the quick layout
+ * on, whose own whole-page kind lets it go as well (`resized`). */
+static void let_go_held_case(bool framed, bool resized) {
+    StPage t;
+    motion_rate_pin();
+    st_load_ms=300;
+    st_open(&t,HV_MODERN,framed,ST_BODY("go"));
+    st_load_ms=0;
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); motion_rate_unpin(); return; }
+    st_look(&t);
+    /* 300 and the host's own work, which the words round up. */
+    st_says(&t,"ANIMATIONS PAUSED: the layout took 301 ms, over 200 | ","paused: the layout took 301 ms, over 200",
+            "an animation held since the load is said to be paused");
+    if (resized && !framed) relayout(true);
+    else st_layout(&t,0,"width:11px");
+    st_look(&t);
+    st_says(&t,"","running",resized ? "a quick layout of the whole page lets it go" : "a quick change lets it go");
+    const flow_box_t *k=flow_box_for(t.p->tree,probe_id_in(page_doc(t.p),"k"));
+    int32_t x=k!=NULL ? k->rect.x : -1;
+    for (int i=0;i<8;i++) st_pass(&t);
+    k=flow_box_for(t.p->tree,probe_id_in(page_doc(t.p),"k"));
+    st_check(&t,k!=NULL && k->rect.x!=x,"and it moves");
+    st_close();
+    motion_rate_unpin();
+}
+
+/* What is no measure of a layout for an animation: one refused or stopped
+ * partway, styles written into the shown tree, one made on a copy for a
+ * script's read, and a layout of another document. */
+static void let_go_not_case(bool framed) {
+    StPage t;
+    st_open(&t,HV_MODERN,framed,ST_BODY("still"));
+    if (t.p==NULL || t.p->tree==NULL) { st_check(&t,false,"laid out"); st_close(); return; }
+    st_stop(&t,ST_BY_LAYOUT);
+    uint64_t least=t.p->least_ticks;
+    geometry_refuse_layout=true;
+    st_attr(&t,"log","style","width:11px");
+    geometry_refuse_layout=false;
+    st_check(&t,t.p->least_ticks==least,"a refused layout is no measure");
+    st_attr(&t,"log","style","width:11px;height:9px");
+    st_check(&t,t.p->least_ticks<least,"the one that then goes through is");
+    if (!framed) {
+        st_stop(&t,ST_BY_LAYOUT);
+        least=t.p->least_ticks;
+        const flow_tree_t *was=t.p->tree;
+        st_attr(&t,"log","style","width:11px;height:9px;color:rgb(9,9,9)");
+        st_check(&t,t.p->tree==was && t.p->least_ticks==least,"a colour written into the shown tree is none");
+    }
+    st_stop(&t,ST_BY_LAYOUT);
+    least=t.p->least_ticks;
+    uint64_t laid=geometry_layout_total;
+    st_check(&t,measured_layout(t.p,t.p->state,"https://fixture.test/f.html",123,45) && geometry_layout_total==laid+1 &&
+                t.p->least_ticks==least,"nor is one made on a copy for a read");
+    measured_forget(page_doc(t.p));
+    s_env.max_arena_bytes=4096;
+    st_attr(&t,"log","style","width:12px");
+    s_env.max_arena_bytes=0;
+    st_check(&t,t.p->tree!=NULL && flow_incomplete(t.p->tree) && t.p->least_ticks==least,"nor one stopped partway");
+    st_attr(&t,"log","style","width:13px");
+    st_check(&t,!flow_incomplete(t.p->tree) && t.p->least_ticks<least,"the whole one after it is");
+    if (framed) {
+        /* The page and its frame, each let go by its own. */
+        st_stop(&t,ST_BY_LAYOUT);
+        least_layout_set(&g.page,ST_OVER_MS);
+        relayout(true);
+        st_check(&t,motion_stopped(&g.page)==0 && motion_stopped(t.p)==STOPPED_LAYOUTS,
+                 "the page's quick layout lets the page go and not its frame");
+        least_layout_set(&g.page,ST_OVER_MS);
+        st_attr(&t,"log","style","width:14px");
+        st_check(&t,motion_stopped(&g.page)==STOPPED_LAYOUTS && motion_stopped(t.p)==0,
+                 "the frame's its frame and not the page");
+    }
+    st_close();
+}
+
+/* A document in the place of one that was quick is judged by its own
+ * layouts: slow to arrive, it is stopped. */
+static void let_go_next_case(bool framed) {
+    static const char kBody[]=ST_STYLE ST_BODY("still");
+    StPage t={.way=HV_MODERN,.framed=framed,.p=&g.page};
+    motion_rate_pin();
+    if (framed) st_open(&t,HV_MODERN,true,ST_BODY("still"));
+    else {
+        loop_page(kBody);
+        now_ms=20000;
+        (void)loop_settle();
+    }
+    snprintf(t.where,sizeof(t.where),"%s, the next document",framed ? "a frame" : "the page");
+    st_check(&t,t.p!=NULL && t.p->tree!=NULL && motion_stopped(t.p)==0,"after one that was quick");
+    geometry_layout_delay=300000;
+    layout_delay_counted=true;
+    if (framed) {
+        fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,kBody);
+        (void)frames_js("document.querySelector('iframe').src='g.html';");
+        fi_settle(); fi_settle();
+        t.p=frames_of(&g.page,"a");
+    } else {
+        storage_page_as("http://fixture.test/second",kBody,NAV_GO);
+        (void)loop_settle();
+    }
+    geometry_layout_delay=0;
+    layout_delay_counted=false;
+    st_check(&t,t.p!=NULL && t.p->tree!=NULL && motion_stopped(t.p)==STOPPED_LAYOUTS && st_least_ms(&t)==300,
+             "slow to arrive, it is stopped by its own load");
+    if (framed) st_close(); else loop_drop();
+    motion_rate_unpin();
+}
+
+/* A frame shown at no size: laid out in that for a read, it is no measure,
+ * and its first layout with room is. */
+static void let_go_unseen_case(void) {
+    StPage t={.way=HV_MODERN,.framed=true};
+    snprintf(t.where,sizeof(t.where),"a frame of no size");
+    now_ms=20000; clock_step=0;
+    t.p=hv_page("<style>#a{width:0;height:0;border:0}</style>","https://fixture.test/f.html",
+                ST_STYLE ST_BODY("still"),HV_MODERN);
+    bool ran=frames_js("document.querySelector('iframe').contentWindow.document.getElementById('log').offsetWidth");
+    st_check(&t,ran && t.p!=NULL && t.p->tree!=NULL && t.p->laid_width==0 && t.p->least_ticks==0,
+             "laid out for a read, and no measure is taken of it");
+    if (t.p!=NULL) {
+        (void)os64_html_set_attr(g.page.way.doc,probe_id("a"),"style","width:300px;height:200px",24);
+        (void)script_rebuild();
+        fi_settle();
+        t.p=frames_of(&g.page,"a");
+        st_check(&t,t.p!=NULL && t.p->laid_width==300 && t.p->least_ticks!=0,"given its room, its layout is one");
+    }
+    st_close();
+}
+
 static void stopped_cases(void) {
     bool was_animations=s_animations, was_diag=s_diag.on;
     s_animations=true;
@@ -702,6 +900,7 @@ static void stopped_cases(void) {
             stopped_failed_case(way,framed!=0,ST_BY_FRAME);
             stopped_failed_case(way,framed!=0,ST_BY_TICK);
             if (!framed) stopped_refused_case(way);
+            let_go_case(way,framed!=0);
         }
     for (int framed=0;framed<(s_frames_switch ? 2 : 1);framed++) {
         stopped_read_case(framed!=0,true);
@@ -726,7 +925,12 @@ static void stopped_cases(void) {
         }
         stopped_off_case(framed!=0,"x",true);
         stopped_off_case(framed!=0,"w",false);
+        let_go_held_case(framed!=0,false);
+        let_go_not_case(framed!=0);
+        let_go_next_case(framed!=0);
     }
+    let_go_held_case(false,true);
+    if (s_frames_switch) let_go_unseen_case();
     stopped_left_case(NAV_GO,"left for another page");
     stopped_left_case(NAV_RELOAD,"reloaded");
     stopped_left_case(NAV_BACK,"gone back from");
