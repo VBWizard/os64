@@ -461,9 +461,8 @@ static bool root_link_beside(yonder_scripts_t *host, Page *p, const os64_page_li
 // its frames or at a window; the rest of the page's own is its binding's. A
 // frame its own click's listener took away or put elsewhere (going, though
 // its element may stand in the page again) follows nothing.
-static bool script_follow(void *opaque, const yonder_scripts_t *source, const os64_dom_follow_t *ask)
+static bool script_followed(const yonder_scripts_t *source, const os64_dom_follow_t *ask)
 {
-    (void)opaque;
     Page *p = page_of_host(source);
     if (p == NULL)
         return false;
@@ -484,6 +483,15 @@ static bool script_follow(void *opaque, const yonder_scripts_t *source, const os
     os64_page_link_ask_free(ask->link);
     os64_dom_blob_release(ask->blob);
     return true;
+}
+
+static bool script_follow(void *opaque, const yonder_scripts_t *source, const os64_dom_follow_t *ask)
+{
+    (void)opaque;
+    s_follow_answering = true;
+    bool taken = script_followed(source, ask);
+    s_follow_answering = false;
+    return taken;
 }
 
 // scripts.h's navigation_accepted: a script's `location` for `target`'s

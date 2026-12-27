@@ -1224,9 +1224,9 @@ static void broken(void *opaque, const char *sentence)
     yonder_diag_failed(s->options.diag, "page", sentence);
 }
 
-// A stream a script wrote into a document of its own, cut by the page's
-// limits (libdom's options.refused): a page failure line beside the page
-// parser's own refusal, so a cut stream shows in a reading.
+// What a script asked and libdom did not do (libdom's options.refused): a
+// page failure line, beside the page parser's own refusal for a stream it
+// wrote that was cut, so it shows in a reading.
 static void refused(void *opaque, const char *sentence)
 {
     yonder_scripts_t *s = opaque;

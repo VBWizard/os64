@@ -1562,7 +1562,8 @@ BESIDE A NAVIGATION THAT WAITS, three kinds of ask let go of nothing
 (`chrome_nt_own.txt`, `chrome_nt_js.txt`): a place in the target's own
 document goes nowhere while something waits that leaves the document (so
 `<a href="#" onclick="location='/next'">` goes to `/next`), a `javascript:`
-address has its code queued at once beside it, and a `blob:` address with
+address has its code run beside it (§ A frame's javascript: address, for a
+frame's), and a `blob:` address with
 `download` is a download. The page's own links obey the first two
 (`root_link_beside`); its own download takes the place of a `location` that
 waits (DEBTS.md). What is aimed at a window waits nowhere: the window is
@@ -3348,7 +3349,8 @@ address is unchanged (DECLINED.md).
   (`frame_js_boxed`): while it lacks `allow-same-origin` no code runs in
   the frame, whoever asks, its own document among them
   (`chrome_f37x.txt`, 99 rows of what the attribute was and has
-  become; Firefox runs the same ones). It is read when the frames' turn
+  become; Firefox runs the same ones). For a link or a form it is read as
+  the element acts; for a `src` or a `location`, when the frames' turn
   performs the ask, where those browsers read it at the ask itself
   (`chrome_f37y.txt`; DEBTS.md, "A frame's sandbox is read at the frames'
   turn"). Whether scripts run is the document's word alone: without
@@ -3358,15 +3360,19 @@ address is unchanged (DECLINED.md).
   `context_navigate`); a `src` set from another origin runs nothing. Nor
   does a frame whose sandbox lacks `allow-scripts`, one whose scripts are
   off, or one whose page's scripts have stopped.
-  **What is not run is said**, on the page's record, with its reason: the
-  asker's other origin, a `sandbox` without `allow-same-origin` or without
-  `allow-scripts`, scripts off or stopped, or no window or memory for it.
+  **An ask that is refused is said**, on the page's record, with its
+  reason: the asker's other origin, a `sandbox` without `allow-same-origin`
+  or without `allow-scripts`, scripts off or stopped, another ask still
+  waiting to run, or no window or memory for it. Code a navigation or a
+  `document.open()` cancels is not said: it runs in no browser.
 - **When it runs.** The ask queues the code as a task of the frame's
   document (`yonder_scripts_address_string`), one at a time: a second ask
   while one waits is dropped.
   **A frame no script has touched** has no window to queue it in, and
-  yonder can make none while libdom is inside its `follow` call, which is
-  where a script's `click()` or `submit()` asks. The address is kept on the
+  yonder can make none while libdom is inside its `follow` call
+  (`s_follow_answering`), which is where a script's `click()` or `submit()`
+  asks, and where a frame the lookup of a name gives birth to asks for its
+  own `src`. The address is kept on the
   frame's Page (`Page.js_kept`), and the frames' turn joins the frame and
   queues it. The page's load waits for it, and a navigation of the frame
   cancels it, as for one queued at the ask. The kit's
@@ -3458,7 +3464,8 @@ host it is given (`MODE_ADDRESS`). Two functions there call it:
   page (`followed_code`). It runs in the page's document, and its string is
   dropped. One of the page's that names a frame is that frame's address
   (below).
-- `yonder_scripts_address_string`, from `frame_js_ask`: a frame's address.
+- `yonder_scripts_address_string`, from `frame_js_queue`: a frame's address,
+  as `frame_js_ask` judged it.
   It runs in the frame's document. A link or a form aimed at the frame
   asks it, the frame's own, another frame's or the page's
   (`followed_code`), and so does `frame_navigate_to`, for:

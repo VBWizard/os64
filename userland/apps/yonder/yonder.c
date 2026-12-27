@@ -5586,6 +5586,11 @@ static void frames_unheard_turn(Page *root);
 static bool frames_heard(Page *root);
 static void frames_navigations(Page *root);
 static int32_t s_frames_js;
+// libdom's `follow` is being answered (script_follow). libdom makes no
+// window under a call it is waiting on, so a frame with none has to wait
+// for one until the frames' turn, whatever this call does with it: one
+// followed into, and one born by the lookup of a name.
+static bool s_follow_answering;
 // The Pages holding a link or a form followed into them (Page.followed), so
 // the frames' turn pays one compare when none does.
 static int32_t s_pages_followed;
@@ -6796,12 +6801,13 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 //   nothing, and at the frame's birth fires no load either.
 // - WHEN IT RUNS: queued in the frame's document's host
 //   (yonder_scripts_address_string), after the asking task. A document no
-//   script has touched has none, and a link's or a form's ask can come from
-//   inside libdom, which makes no window under the call it is in
-//   (scripts.h, the host's `follow`): the frames' turn joins the frame and
-//   queues it (Page.js_kept). A document that runs no scripts, or whose
-//   page's have stopped, runs nothing.
-// - WHAT IS NOT RUN IS SAID, on the page's record, with the reason.
+//   script has touched has none, and none can be made for it while a
+//   script's click or submit is being followed (s_follow_answering): the
+//   frames' turn joins the frame and queues it (Page.js_kept). A document
+//   that runs no scripts, or whose page's have stopped, runs nothing.
+// - AN ASK REFUSED HERE IS SAID on the page's record, with the reason. One
+//   a navigation or a reopened document cancels is not: other browsers
+//   run nothing there either.
 // - ONE AT A TIME: an ask while one is asked, or while its answer waits
 //   for the frames' turn, is dropped. A navigation of the frame that
 //   BEGINS while the code waits to run cancels it (frame_js_cancel), as
@@ -6909,9 +6915,9 @@ static bool frame_js_parents(const Page *c)
 // An ask made then runs nothing, whoever asks and whatever `c`'s document is
 // allowed, itself among the askers (rows X, Chrome 159 and Firefox alike).
 // One change of the attribute after the ask does not take it back (rows Y),
-// but the ask is performed at the frames' turn, so one made in the ask's own
-// task counts here and not in those browsers (DEBTS.md, "A frame's sandbox
-// is read at the frames' turn").
+// but an ask by a `src` or a `location` is performed at the frames' turn, so
+// one made in the ask's own task counts here and not in those browsers
+// (DEBTS.md, "A frame's sandbox is read at the frames' turn").
 static bool frame_js_boxed(const Page *c)
 {
     const os64_html_attr_t *own = os64_html_attr(c->frame, "sandbox");
@@ -6948,8 +6954,11 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
 {
     // An ask of a document a commit has since replaced is over, whatever
     // the frames' turn has yet to do with it.
-    if (frame_js_asked(c) && c->js_commits == c->frame_commits)
+    if (frame_js_asked(c) && c->js_commits == c->frame_commits) {
+        yonder_diag_failed(frames_diag(c), "navigation",
+                           "not run: a javascript: address asked of a frame that still has one to run");
         return;
+    }
     frame_js_forget(c);
     if (frame_js_boxed(c)) {
         yonder_diag_failed(frames_diag(c), "sandbox",
@@ -6976,12 +6985,10 @@ static void frame_js_ask(Page *c, const char *url, const PageAsk *ask, bool birt
             return;
         }
     }
-    // A frame its parent's `src` asks can join where that is performed; a
-    // document's own ask may have libdom's call round it, which cannot.
     uint32_t token = 0;
     char *kept = NULL;
     bool held;
-    if (ask != NULL && page_host(c) == NULL) {
+    if (s_follow_answering && page_host(c) == NULL) {
         held = (kept = text_copy(url)) != NULL;
         if (!held)
             yonder_diag_failed(frames_diag(c), "navigation", "not run: no memory to keep a javascript: address");
@@ -7667,7 +7674,9 @@ static bool doc_has_autofocus(const os64_html_document_t *doc)
 // script reading it would admit it (frame_wanted), its parent first when
 // that is a frame no script has touched. Its member, or NULL when it has
 // none and cannot be given one: it is going, its parent cannot join, its
-// root has no host, or it was or is now refused a window, which the record
+// root has no host, no window can be made just now (s_follow_answering,
+// which refuses the frame nothing: a later join asks again), or it was or
+// is now refused a window, which the record
 // says once (frame_refusal_said) and which is not asked again for this
 // frame. A member made for a Page a person has touched is born with that
 // activation (frames_touch). A frame that ran no script joins the same way
@@ -7677,7 +7686,7 @@ static yonder_scripts_t *frame_join(Page *c)
 {
     if (c->frame_host != NULL)
         return yonder_frame_member(c->frame_host);
-    if (c->frame_refused || c->frame_windowless || c->frame_going)
+    if (s_follow_answering || c->frame_refused || c->frame_windowless || c->frame_going)
         return NULL;
     Page *parent = c->parent;
     if (parent->parent != NULL && frame_join(parent) == NULL)

@@ -191,8 +191,11 @@ static const FnRow kFnRows[]={
      .act="l.target='k';l.href='javascript:\"<p id=x>str</p>\"';l.click()",.went="",.lands="a"},
     {.name="in another origin's frame it runs nowhere, and is said",.url=FW_OTHER,.attrs=" name=k",
      .act="l.target='k';l.href='javascript:void L(1)';l.click()",.went="",.log="",.out="",.says=FN_NOT_ITS_ORIGIN},
+    {.name="nor open()'s, and is said",.url=FW_OTHER,.attrs=" name=k",.act="open(" FN_CODE ",'k')",.went="",.out="",
+     .says="not run: window.open gave a javascript: address to a window of another origin"},
     /* The kit's chrome_door_js.txt: a frame no script has touched has no
-     * window till the frames' turn. */
+     * window, and none is made for it while a click or a submit is being
+     * followed; open() makes it one as it looks the name up. */
     {.name="it runs in a frame no script has touched",.more=FN_N,.act="l.target='n';l.href=" FN_CODE ";l.click()",.went="",
      .out="ran in about:blank"},
     {.name="as a form's action too",.more=FN_N,.act="f.target='n';f.action=" FN_CODE ";f.submit()",.went="",
@@ -202,7 +205,8 @@ static const FnRow kFnRows[]={
     {.name="and open()'s",.more=FN_N,.act="open(" FN_CODE ",'n')",.went="",.out="ran in about:blank"},
     {.name="and in one in a frame no script has touched",.more=FN_M,.act="l.target='g';l.href=" FN_CODE ";l.click()",.went="",
      .out="ran in about:blank"},
-    {.name="and from a frame, in its sibling",.by_frame=true,.more=FN_N,.act="l.target='n';l.href=" FN_CODE ";l.click()",
+    {.name="and from a frame, in its sibling",.by_frame=true,.more=FN_N,
+     .act="l.target='n';l.href=`javascript:void(top.document.getElementById('out').textContent='ran in '+location.href)`;l.click()",
      .went="",.out="ran in about:blank"},
     {.name="a string it makes there is the frame's document",.more=FN_N,
      .act="l.target='n';l.href='javascript:\"<p id=x>str</p>\"';l.click()",.went="",.lands="n"},
@@ -216,6 +220,17 @@ static const FnRow kFnRows[]={
      .says="a javascript: address (the sandbox has no allow-scripts)"},
     {.name="it runs in one whose sandbox allows both",.more="<iframe id=n name=n" FN_BOXED "></iframe>",
      .act="l.target='n';l.href=" FN_CODE ";l.click()",.went="",.out="ran in about:blank"},
+    {.name="a frame with code for its src, born as the name after it is looked up, runs it",.more=FN_N,
+     .act="var e=document.createElement('iframe');e.src=" FN_CODE ";document.body.insertBefore(e,document.body.firstChild);"
+          "l.target='n';l.click()",.went="GET /to from /page",.lands="n",.out="ran in about:blank"},
+    {.name="and is its own, sent to a page: that one, whose scripts run",
+     .act="var e=document.createElement('iframe');e.name=e.id='n';e.src=" FN_CODE ";document.body.appendChild(e);"
+          "l.target='n';l.href='/runs';l.click()",.went="GET /runs from /page",.lands="n",.out="its scripts ran"},
+    {.name="of two asked of it in one task the first runs, and the second is said (DEBTS.md)",.more=FN_N,
+     .act="l.target='n';l.href=" FN_CODE ";l.click();l.href='javascript:void(top.document.title=2)';l.click()",.went="",
+     .out="ran in about:blank",.says="not run: a javascript: address asked of a frame that still has one to run"},
+    {.name="and a page asked after it goes without it",.more=FN_N,
+     .act="l.target='n';l.href=" FN_CODE ";l.click();l.href='/to';l.click()",.went="GET /to from /page",.lands="n",.out=""},
     {.name="nor in one taken away after the click",.more=FN_N,
      .act="l.target='n';l.href=" FN_CODE ";l.click();E('n').remove()",.went="",.out=""},
     {.name="a blob: address revoked at once",.more=FN_N,
@@ -344,6 +359,8 @@ static void fn_documents(void) {
     fake_answer(NULL,FW_ORIGIN "/m.html",200,FI_HTML_TYPE,"<iframe id=g name=g></iframe>");
     fake_answer(NULL,"https://other.test/m.html",200,FI_HTML_TYPE,"<iframe id=g name=g></iframe>");
     fake_answer(NULL,"https://other.test/o.html",200,FI_HTML_TYPE,"<p>o</p>");
+    fake_answer(NULL,FW_ORIGIN "/runs",200,FI_HTML_TYPE,
+                "<p id=x>r</p><script>top.document.getElementById('out').textContent='its scripts ran'</script>");
 }
 
 static void fn_rows(void) {
