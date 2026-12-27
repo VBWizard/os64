@@ -91,7 +91,7 @@ static void fjs_response_cases(void) {
         fake_answer(NULL, "https://fixture.test/r.html", 200, headers,
                     "<p id=old>r</p><script>onmessage=function(m){location.href=m.data}</script>");
         fake_answer(NULL, "https://fixture.test/q.html", 200, "Content-Type: text/html\r\n", FJS_TRIES);
-        fake_answer(NULL, "https://fixture.test/nc.php", 204, "", "");
+        fake_answer(NULL, "https://fixture.test/nc.php?", 204, "", "");
         snprintf(html, sizeof(html), "<p id=out>-</p><p id=h hidden title=\"%s\"></p><script>var n=0,acts=[function(){%s}],"
                  "H=document.getElementById('h').title,C=\"javascript:'\"+H+\"'\",N=\"javascript:'<p>n</p>'\";"
                  "function step(){j=document.getElementById('j');var f=acts[n++];if(f)f()}</script>"

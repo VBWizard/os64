@@ -331,15 +331,16 @@ const os64_html_node_t *d_node(os64_dom_t *dom, JSContext *ctx, JSValueConst val
 
 /* HTML's adopting steps as the binding keeps them (DOM § 4.2.3, adopt):
  * the images answer to another binding, which a provider's answers for
- * either document need not show, the decodes their old binding kept are
- * rejected, and each custom element is owed an adoptedCallback. */
+ * either document need not show, each is owed its event again and its kept
+ * decodes are rejected, and each custom element is owed an
+ * adoptedCallback. */
 void d_documents_adopted(os64_dom_t *dom, const os64_html_node_t *root, const os64_html_node_t *from,
                          const os64_html_node_t *to)
 {
     os64_dom_t *was = d_owner(dom, from);
     d_images_moved(dom);
     if (was != NULL && was != dom) d_images_moved(was);
-    d_image_decodes_adopted(was, root);
+    d_images_adopted(was, root);
     d_custom_adopted(dom, root, from, to);
 }
 int64_t d_insert(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *node,

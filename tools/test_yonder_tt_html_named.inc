@@ -39,3 +39,6 @@
 {"runscripts", "unclosed|a script still being read, moved, then read to its end|ran", true, NULL, "frames are off"},
 {"prepare", "door|its data, then a child moved within|result", false,
  "ok string at once - answered string throws TypeError: 'moveBefore' is not a function", "there is no moveBefore"},
+{"prepare", "door|a frame's parser's empty script, text|result", true,
+ "throws TypeError: cannot read property 'getElementById' of null", "frames are off"},
+{"prepare", "door|a frame's parser's empty script, text|ran", true, NULL, "frames are off"},

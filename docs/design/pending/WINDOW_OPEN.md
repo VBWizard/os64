@@ -577,14 +577,11 @@ refused a new window unless its sandbox has both `allow-popups` and
   detached at the sender, as a transfer is.
 - `sessionStorage` copied into the opened window, as the standard copies it.
 - A `storage` event in one window for a change made in another.
-- A link or form whose `target` names a window: it is followed in the
-  document it is in, as before windows existed.
-- A POST form aimed at `_blank`: it is sent in this window, since a
-  window's start carries no body.
-- A frame's script's `click()` on a link, or submission of a form, aimed
-  at `_blank`: a frame's navigation is not built (IFRAME_TRACKER.csv,
-  F.10.3), and neither is this door; a person's press in a frame opens the
-  window.
+- A link or form whose `target` names a window: the page's own is followed
+  in the page, as before windows existed, and a frame's is recorded and
+  goes nowhere.
+- A POST form aimed at `_blank`: it is sent in the document it is in, the
+  page's or a frame's, since a window's start carries no body.
 - A message sent by a FRAME of the opened window arrives with `source` the
   window's handle, not the frame's.
 - "Always allow this site": the setting is one answer for every site.
@@ -1924,14 +1921,15 @@ own.
 | `window.open` | `windows_open`, the seam | no | unless `noopener` / `noreferrer` |
 | a link aimed at `_blank` (its `target`, else `<base target>`), the person's press or Enter | `link_followed`, its door read by `follow_link` or `follow_link_ask` | yes | `rel=opener` without `noopener` / `noreferrer`, on a page with scripts |
 | the same link, a script's `click()` (`user_activated` false) | the same | no | the same |
-| a GET form aimed at `_blank` (the submitter's `formtarget`, else the form's `target`, else `<base target>`; Enter takes the form's first submitting control's) sent by the person | `form_send_as`, `form_door` | yes | as a link |
+| a GET form aimed at `_blank` (the submitter's `formtarget`, else the form's `target`, else `<base target>`; Enter takes the form's first submitting control's) sent by the person | `form_sent` | yes | as a link |
 | the same form, a script's `submit()` or `requestSubmit()` | the same | no | as a link |
-| a link aimed at `_blank` pressed in a frame | `frame_click_record` | yes | as a link |
+| a link or a GET form aimed at `_blank` in a frame, the person's or a script's (IFRAME.md § As built, F.10.3) | `frame_followed` | the person's, yes; a script's, no | as a link |
 
-A POST aimed at `_blank` is sent in this window, and a `target` naming a
-window is followed where the element is (§ 9). A `javascript:` link aimed
-at `_blank` runs in the page (DIVERGENCES.md). Under `off` a link or a
-GET form aimed at `_blank` is followed in this window, counted
+A POST aimed at `_blank` is sent in the document it is in, and a `target`
+naming a window is followed where the element is, or in a frame nowhere
+(§ 9). A `javascript:` link aimed at `_blank` runs in the document that
+holds it (DIVERGENCES.md). Under `off` a link or a
+GET form aimed at `_blank` is followed in the document it is in, counted
 `target=_blank read in place`. `<base target>` is libpage's
 `os64_page_base_target`, read from the first `base` with a `target` as
 the model is built, in the walk that finds the base URL.

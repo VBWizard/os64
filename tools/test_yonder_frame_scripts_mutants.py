@@ -497,25 +497,25 @@ mutants = [
     # A FRAME'S NAVIGATIONS (F.7.22's as-built paragraph). The policy: a
     # target of the source's origin, or under a document of it, is allowed.
     ('nav-familiar-by-origin', SCRIPTS,
-     '        if (h != NULL && way_origin_same(&h->origin, &source->origin))',
-     '        if (h != NULL && h == source)', NAV),
+     '        familiar = source != NULL && h != NULL && way_origin_same(&h->origin, &source->origin);',
+     '        familiar = source != NULL && h != NULL && h == source;', NAV),
     ('nav-familiar-climbs-ancestors', SCRIPTS,
-     'c != NULL; c = os64_dom_context_parent(c)) {',
-     'c != NULL; c = NULL) {', NAV),
+     'c != NULL && !familiar; c = os64_dom_context_parent(c)) {',
+     'c != NULL && !familiar; c = NULL) {', NAV),
     # The top page, of another origin, only with the source's activation.
     ('nav-top-needs-activation', SCRIPTS,
-     '        return r->snapshot.transient_activation || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
-     '        return ((void)word, true) ? NAV_ALLOWED', NAV),
+     '        return activated || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? YONDER_NAV_ALLOWED',
+     '        return true ? YONDER_NAV_ALLOWED', NAV),
     ('nav-top-allowed-with-activation', SCRIPTS,
-     '        return r->snapshot.transient_activation || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
-     '        return ((void)word, false) ? NAV_ALLOWED', NAV),
+     '        return activated || (word != 0 && !(word & WAY_SANDBOX_TOP)) ? YONDER_NAV_ALLOWED',
+     '        return false ? YONDER_NAV_ALLOWED', NAV),
     ('nav-unfamiliar-refused', SCRIPTS,
-     '    return NAV_NOT_FAMILIAR;',
-     '    return NAV_ALLOWED;', NAV),
+     '    return YONDER_NAV_NOT_FAMILIAR;',
+     '    return YONDER_NAV_ALLOWED;', NAV),
     # A refusal is one counted line on the record.
     ('nav-refusal-said', SCRIPTS,
-     '    yonder_diag_failed(s->options.diag, "navigation",\n        verdict == NAV_TOP_UNACTIVATED',
-     '    if (s == NULL) yonder_diag_failed(s->options.diag, "navigation",\n        verdict == NAV_TOP_UNACTIVATED', NAV),
+     '    yonder_diag_failed(s->options.diag, "navigation", yonder_nav_refusal(verdict));',
+     '    (void)yonder_nav_refusal(verdict);', NAV),
     # The snapshot: the source's activation, the target's loaded.
     ('nav-snapshot-activation', SCRIPTS,
      '    out->transient_activation = yonder_scripts_activation_transient(from);',
@@ -531,14 +531,14 @@ mutants = [
     ('nav-accepted-marks-root', SCRIPTS,
      '        s->navs_owed = true;\n', '', NAV),
     ('nav-turn-walks-only-when-marked', YONDER,
-     '        if (yonder_scripts_navigations_owed(page_scripts(root)))',
+     '        if (s_pages_followed > 0 || yonder_scripts_navigations_owed(page_scripts(root)))',
      '        if (root != NULL)', NAV),
     ('nav-walk-clears-the-mark', YONDER,
      '    yonder_scripts_navigations_clear(host);\n', '', NAV),
     # The door: a fragment in a frame is no load, and owes a hashchange.
     ('nav-frame-fragment-no-load', YONDER,
-     "        if (url[n] == '#' && n == before_fragment(p->way.url)",
-     "        if (url[n] == 1 && n == before_fragment(p->way.url)", NAV),
+     '        if (!posts && page_place(p, url))',
+     '        if (!posts && page_place(p, url) && false)', NAV),
     ('nav-frame-hashchange-owed', YONDER,
      '        frame_hashchange_owe(c, old);\n', '        (void)frame_hashchange_owe;\n', NAV),
     # A frame's reload is a load, whatever fragment its address has.
@@ -586,7 +586,7 @@ mutants = [
      '           sizeof(out->source_url);',
      NAV),
     ('nav-source-origin-recorded-at-ask', YONDER,
-     '    if (!yonder_scripts_origin(source, &out->source_origin))\n        page_origin(p, &out->source_origin);\n',
+     '    (void)yonder_scripts_origin(source, &out->source_origin);\n',
      '    page_origin(page_root(p), &out->source_origin);\n', NAV),
     # A frame's replace() of the page's fragment pushes no entry.
     ('nav-fragment-replace-asked', YONDER,
@@ -621,8 +621,8 @@ mutants = [
      NAV),
     # The climb goes past the target's parent.
     ('nav-familiar-climbs-past-one', SCRIPTS,
-     'c != NULL; c = os64_dom_context_parent(c)) {',
-     'c != NULL && (c == r->target_context || c == os64_dom_context_parent(r->target_context));\n'
+     'c != NULL && !familiar; c = os64_dom_context_parent(c)) {',
+     'c != NULL && !familiar && (c == r->target_context || c == os64_dom_context_parent(r->target_context));\n'
      '         c = os64_dom_context_parent(c)) {', NAV),
     # A commit lets an owed hashchange go: the mark, and the events.
     ('nav-commit-drops-hashchange', YONDER,
@@ -643,10 +643,10 @@ mutants = [
      '    if (kind != OS64_DOM_NAVIGATE_NONE) d_navigation_cancel(dom->browsing_context);',
      '', NAV),
     ('nav-request-keeps-the-own-ask', NAVAUTH,
-     '    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n'
-     '    else d_frame_unmark(context);',
-     '    if (context->parent) d_frame_unmark(context);', NAV),
-    ('nav-request-keeps-the-src-mark', NAVAUTH, '    else d_frame_unmark(context);\n', '', NAV),
+     '    else if (context->active) d_navigate(context->active, OS64_DOM_NAVIGATE_NONE, NULL, 0);\n',
+     '', NAV),
+    ('nav-request-keeps-the-src-mark', NAVAUTH, '    if (context->parent) d_frame_unmark(context);\n',
+     '    if (context->parent) (void)0;\n', NAV),
     ('nav-src-keeps-the-request', YONDER,
      '                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));\n',
      '', NAV),
@@ -779,7 +779,7 @@ mutants = [
     # An opaque asker's blank is its origin as bound: the snapshot records
     # the binding's token, and the commit binds a tokened origin as it is.
     ('blank-asker-origin-untokened', YONDER,
-     '    if (!yonder_scripts_origin(source, &out->source_origin))\n        page_origin(p, &out->source_origin);\n',
+     '    (void)yonder_scripts_origin(source, &out->source_origin);\n',
      '    page_origin(p, &out->source_origin);\n', BLANK),
     ('blank-opaque-reminted', SCRIPTS,
      '    return !out->opaque || out->id != 0 || os64_dom_cluster_opaque_origin_for(',
@@ -834,14 +834,14 @@ mutants = [
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
      '    m->readiness = document == NULL', SANDBOX),
     ('sandbox-verdict-ignores-gate', SCRIPTS,
-     '    if (!navigation_sandbox_allows(r))\n        return NAV_SANDBOXED;',
-     '    if (!navigation_sandbox_allows(r) && r == NULL)\n        return NAV_SANDBOXED;', SANDBOX),
+     '    if (!yonder_sandbox_lets_navigate(word, to, activated))\n        return YONDER_NAV_SANDBOXED;',
+     '    if (!yonder_sandbox_lets_navigate(word, to, activated) && false)\n        return YONDER_NAV_SANDBOXED;', SANDBOX),
     ('sandbox-gate-lets-siblings', SCRIPTS,
      '    yonder_nav_to_t to = YONDER_NAV_OTHER;\n    if (r->target_context == r->source_context)',
      '    yonder_nav_to_t to = YONDER_NAV_DESCENDANT;\n    if (r->target_context == r->source_context)', SANDBOX),
     ('sandbox-top-token-ignored', SCRIPTS,
-     '(word != 0 && !(word & WAY_SANDBOX_TOP)) ? NAV_ALLOWED',
-     '(word != 0 && !(word & WAY_SANDBOX_TOP) && false) ? NAV_ALLOWED', SANDBOX),
+     '(word != 0 && !(word & WAY_SANDBOX_TOP)) ? YONDER_NAV_ALLOWED',
+     '(word != 0 && !(word & WAY_SANDBOX_TOP) && false) ? YONDER_NAV_ALLOWED', SANDBOX),
     ('sandbox-popups-not-read', YONDER,
      '    if (p->sandbox & (WAY_SANDBOX_AUXILIARY | WAY_SANDBOX_PROPAGATES)) {',
      '    if (p->sandbox & WAY_SANDBOX_PROPAGATES) {', SANDBOX),

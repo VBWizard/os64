@@ -20,7 +20,11 @@ typedef struct {
     double density;
     bool density_set;
     const char *current_src;         // borrowed until release
-    uint64_t generation;            // completed current request; zero for legacy providers
+    /* The completed current request, zero for legacy providers. An event is
+     * owed when it is not the one last reported, and an element adopted into
+     * another document keeps that number, so a provider answering for
+     * several documents gives no number twice. */
+    uint64_t generation;
     bool pending, empty;            // pending replacement, or no selected source
 } os64_dom_image_view_t;
 typedef struct {

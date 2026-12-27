@@ -4,6 +4,7 @@
 <script src="tt_hand_steps.js"></script>
 <div id="stage"></div>
 <script id="parsed1"></script><script id="parsed2"></script><script id="parsed3"> </script>
+<iframe id="framed" srcdoc="<script id='empty'></script>"></iframe>
 <script>
 // A connected script that has not started, and what prepares it (mode none):
 // "at once" is what had run when the change returned, then __ran what ran in
@@ -72,6 +73,7 @@
     door('type text/plain, text', function (s) { s.appendChild(text('a')); }, typed('text/plain'));
     door('type text/plain, text, then the type removed', function (s) { s.appendChild(text('a')); s.removeAttribute('type'); }, typed('text/plain'));
     door('type text/plain, text, the type removed, a comment', function (s) { s.appendChild(text('a')); s.removeAttribute('type'); s.appendChild(document.createComment('c')); }, typed('text/plain'));
+    door('type text/plain, text, the type removed, an empty fragment', function (s) { s.appendChild(text('a')); s.removeAttribute('type'); s.appendChild(document.createDocumentFragment()); }, typed('text/plain'));
     door('type text/plain, src, the type removed, src again', function (s) { s.src = 'tt_hand_mark.js'; s.removeAttribute('type'); s.src = 'tt_hand_mark.js'; }, typed('text/plain'));
     door('type text/plain, src, the type removed, text', function (s) { s.src = 'tt_hand_mark.js'; s.removeAttribute('type'); s.appendChild(text('a')); }, typed('text/plain'));
     door('type module, text', function (s) { s.appendChild(text('m')); }, typed('module'));
@@ -90,6 +92,7 @@
     door('the parser\'s empty script, text', function (s) { s.appendChild(text('p')); return 'async ' + s.async; }, function () { return document.getElementById('parsed1'); });
     door('the parser\'s empty script, src', function (s) { s.src = 'tt_hand_mark.js'; return 'async ' + s.async; }, function () { return document.getElementById('parsed2'); });
     door('the parser\'s white space script, text', function (s) { s.appendChild(text('w')); }, function () { return document.getElementById('parsed3'); });
+    door('a frame\'s parser\'s empty script, text', function (s) { s.appendChild(document.createTextNode('parent.__ran+="f,"')); }, function () { return document.getElementById('framed').contentDocument.getElementById('empty'); });
     door('an empty clone of a script that ran', function (s) { s.appendChild(text('clone')); }, function () { var s = el('script'); s.appendChild(text('ran')); stage.appendChild(s); var c = s.cloneNode(false); return c; });
     door('a script that ran, emptied, then text', function (s) { s.textContent = ''; s.appendChild(text('again')); }, function () { var s = el('script'); s.appendChild(text('ran')); return s; });
     door('insertAdjacentHTML of a script, runScripts absent', function (s) { stage.insertAdjacentHTML('beforeend', '<script><\/script>'); stage.lastChild.appendChild(text('i')); });

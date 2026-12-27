@@ -77,6 +77,7 @@ none|window|door|type text/plain, text|result|ok string at once -
 none|window|door|type text/plain, text, then the type removed|result|ok string at once -
 none|window|door|type text/plain, text, the type removed, a comment|result|ok string at once a,
 none|window|door|type text/plain, text, the type removed, a comment|ran|a,
+none|window|door|type text/plain, text, the type removed, an empty fragment|result|ok string at once -
 none|window|door|type text/plain, src, the type removed, src again|result|ok string at once -
 none|window|door|type text/plain, src, the type removed, src again|ran|mark,
 none|window|door|type text/plain, src, the type removed, text|result|ok string at once -
@@ -104,6 +105,8 @@ none|window|door|the parser's empty script, text|ran|p,
 none|window|door|the parser's empty script, src|result|ok string at once - answered string async true
 none|window|door|the parser's empty script, src|ran|mark,
 none|window|door|the parser's white space script, text|result|ok string at once -
+none|window|door|a frame's parser's empty script, text|result|ok string at once f,
+none|window|door|a frame's parser's empty script, text|ran|f,
 none|window|door|an empty clone of a script that ran|result|ok string at once ran, (before ran,)
 none|window|door|an empty clone of a script that ran|ran|ran,
 none|window|door|a script that ran, emptied, then text|result|ok string at once ran, (before ran,)

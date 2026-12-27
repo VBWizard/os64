@@ -1,0 +1,8 @@
+# WPT's html/browsers/windows in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/browsers/windows --update
+# rewrites [passing].
+[required]
+[excluded]
+[passing]
+nested-browsing-contexts/frameElement.sub.html	The window's frameElement attribute must return null if it is not a nested browsing context
