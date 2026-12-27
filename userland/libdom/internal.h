@@ -3314,13 +3314,15 @@ typedef struct {
 /* Whether a captured callback can never run: its own realm (`entry`) or
  * the incumbent that registered it has retired. Chrome runs a callback
  * only while both live (Blink's IsCallbackFunctionRunnable, asked at
- * invoke), and takes a registration of one that cannot run with its
- * ordinary answer. So a registration that finds this gives that answer
+ * invoke), but for a stream's callbacks, which it always runs (DEBTS.md),
+ * and takes a registration of one that cannot run with its ordinary
+ * answer. So a registration that finds this gives that answer
  * and keeps nothing when nothing it answers later depends on the record (a
  * timer, a frame, an idle callback, a microtask, a listener), and keeps the
  * record when something does (a handler attribute reads it back, an
  * observer observes, a media session's handler stands in the action's
- * place); a kept record is refused where it would be invoked (libjs
+ * place, a call that needs its answer now refuses: d_synchronous_capture);
+ * a kept record is refused where it would be invoked (libjs
  * realm_call, "callback realm is no longer executable"; an observer's
  * d_captured_eligible), the refusal that also meets a callback stored
  * while both lived whose realm retires later. A page sees the same either
@@ -3332,7 +3334,7 @@ void d_synchronous_clear(JSRuntime *, DSynchronousCallback *);
 /* d_capture_retired as the throw of a call that needs the callback's
  * answer now (a NodeFilter, a forEach): Chrome's plain Error, "The
  * provided callback is no longer runnable.", which d_synchronous_invoke
- * throws too for a callback whose realm retired after its capture. */
+ * throws too, whether a realm retired before the capture or after it. */
 bool d_synchronous_live(JSContext *, const DSynchronousCallback *);
 /* The binding is any of the runtime's: its pass is what the call needs. */
 JSValue d_synchronous_invoke(os64_dom_t *, JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
