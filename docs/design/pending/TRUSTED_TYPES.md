@@ -810,7 +810,7 @@ in a second case, before it):
 | a srcdoc document, set | the same | the same, then the load's head (`FrameLoad.head.csp`) | `queued` src; `births` |
 | a data: or blob: document, by `src` | the same | the same | `queued` src; `births` |
 | about:blank, a data: or a blob: document, by the frame's `location` | the asking script's document's, at the ask, the page or the frame itself | the request (`os64_dom_frame_nav_request_t.policies`), then as above | `queued` location, own; `inherit` |
-| about:blank, a data: or a blob: document, by a link followed or a form sent inside a frame: into the frame itself, its parent (`target=_parent`) or the page | the document's the link or form is in, at the click or the submission; not that of the document it is aimed at | the ask on the Page it is aimed at (`Followed.policies`), then as above | `queued` followed |
+| about:blank, a data: or a blob: document, by a link followed or a form sent inside a frame: into the frame itself, its parent (`target=_parent`) or the page | the document's the link or form is in, at the click or the submission; not that of the document it is aimed at | the ask on the Page it is aimed at (`Followed.policies`), then as above | `queued` followed, aimed |
 | about:srcdoc, by such a link | the document's that holds the iframe, at the ask | the same | `queued` followed |
 | a reload of about:blank or a blob: document | the frame's own document's, at the ask: a policy the page gained does not reach it | the request | `queued` reload |
 | a reload of a srcdoc document, or about:srcdoc asked for by address | the document's that holds the iframe, at the ask, whoever asked | the request | `queued` reload |
@@ -938,7 +938,8 @@ page and the frame each with and without the policy); here:
 | a link or an area of the page, followed (`yonder_scripts_address`) | the page's document |
 | a frame's `src`, set by the page, or its `location`, set by anyone (`yonder_scripts_address_string`) | the frame's document |
 | a link of the page aimed by name at a frame or a window, clicked by script | the page's document; Chrome runs it in the window it names |
-| the page's own `location`, or a link inside a frame | nothing runs (DEBTS.md); Chrome runs it in the window that would navigate |
+| a link or a form inside a frame (`frame_followed`) | the document it is aimed at: the frame's own, its parent's or the page's |
+| the page's own `location` | nothing runs (DEBTS.md); Chrome runs it in the page |
 
 A link aimed by name is judged by its own page's policies, and not by those
 of the frame or window it names: that is the open DEBTS.md row "A link or a

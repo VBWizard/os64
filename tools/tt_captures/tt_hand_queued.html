@@ -72,8 +72,8 @@
     var deep = "var g=f.contentDocument.createElement('iframe');g.srcdoc=P.createHTML(\"" + LINKS + "\");g.onload=function(){g.onload=null;seen(f);", GO = "g.contentWindow.go('about:blank','_parent');";
     [['the inner frame', 'g'], ['the frame', 'f']].forEach(function (w) {
         var add = "add(" + w[1] + ".contentDocument);", name = 'an inner frame\'s link to about:blank, aimed at its parent, ' + w[0], end = "};f.contentDocument.body.appendChild(g)})";
-        cases.push(['followed', name + ', then the meta', doc("start(held('x'),function(f){" + deep + GO + add + end)]);
-        cases.push(['followed', 'the meta, then ' + name, doc("start(held('x'),function(f){" + deep + add + GO + end)]);
+        cases.push(['aimed', name + ', then the meta', doc("start(held('x'),function(f){" + deep + GO + add + end)]);
+        cases.push(['aimed', 'the meta, then ' + name, doc("start(held('x'),function(f){" + deep + add + GO + end)]);
     });
     pair('reload', 'a srcdoc document reloaded', "held(\"" + IN + "\")", "f.contentWindow.location.reload()");
     pair('reload', 'a blob: document reloaded', "frame(" + BLOB + ")", "f.contentWindow.location.reload()");

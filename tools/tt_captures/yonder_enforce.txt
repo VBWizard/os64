@@ -572,56 +572,6 @@ enforce/req req|window|jsurl|held frame, a.click() with its name as target (defa
 enforce/req_ro req_ro|window|jsurl|held frame, a.click() with its name as target (default)|calls
   later script(parent.__ran+='j6,';void 0, TrustedScript, Location href)
 
-= **A link, a form's sender or a stand-in clicked in a frame does nothing**
-jsurl/none none|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's same|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame, the frame none, the page's default answering null, the frame's same|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's null|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame, the frame req, the page's default answering same, the frame's same|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame, the frame req, the page's default answering null, the frame's same|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame, the frame req, the page's default answering same, the frame's null|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering same, the frame's same|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering null, the frame's same|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering same, the frame's null|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's same|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering null, the frame's same|
-  nothing
-jsurl/none none|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's null|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's same|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame, the frame none, the page's default answering null, the frame's same|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame, the frame none, the page's default answering same, the frame's null|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame, the frame req, the page's default answering same, the frame's same|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame, the frame req, the page's default answering null, the frame's same|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame, the frame req, the page's default answering same, the frame's null|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering same, the frame's same|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering null, the frame's same|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame none, the page's default answering same, the frame's null|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's same|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering null, the frame's same|
-  nothing
-jsurl/req req|hand|jsurl|a link of the frame aimed at the page, the frame req, the page's default answering same, the frame's null|
-  nothing
-
 = **An SVG `script` never runs**
 enforce/none none|window|attr|svg script href.baseVal|result
   ok string no href
@@ -995,3 +945,13 @@ where/req req|window|where|a string timer of C, at a sink of A|calls
 = **A classic script cannot come from a `data:` URL.
 where/req req|window|where|a script at a data: address|calls
   later no script
+
+= **A form with no `action` in an about:blank or srcdoc frame is not sent**
+queued/none none|hand|followed|its own form to about:blank, then the meta|
+  page given
+queued/none none|hand|followed|the meta, then its own form to about:blank|
+  page given
+queued/none none|hand|followed|its own form to about:blank, the page, then the meta|
+  page refused
+queued/none none|hand|followed|the meta, then its own form to about:blank, the page|
+  page refused

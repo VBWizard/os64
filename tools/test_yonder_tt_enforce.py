@@ -45,7 +45,7 @@ PARTS = {'reuse': {w: lambda row, w=w: row.split('|')[3].startswith('the %s docu
          'births': {w: third(w) for w in ('births', 'window')},
          'moves': {w: third(w) for w in ('sinks', 'attributes', 'scripts', 'addresses')},
          'converted': {w: third(w) for w in ('markup', 'write', 'text', 'attribute', 'code', 'moved')},
-         'queued': {w: third(w) for w in ('src', 'location', 'own', 'string', 'followed', 'reload')}}
+         'queued': {w: third(w) for w in ('src', 'location', 'own', 'string', 'followed', 'aimed', 'reload')}}
 # The words Blink puts before a DOM error's message, taken once from the front
 # of the message of a value that is an error (DEBTS.md, "A DOM error's message
 # lacks the words other browsers put first").

@@ -58,10 +58,10 @@ none|hand|followed|its own form to about:blank, the page, then the meta||given; 
 none|hand|followed|the meta, then its own form to about:blank, the page||given; page refused
 none|hand|followed|its own form to a data: address, then the meta||out of reach; inside allowed; page given
 none|hand|followed|the meta, then its own form to a data: address||out of reach; inside refused; page given
-none|hand|followed|an inner frame's link to about:blank, aimed at its parent, the inner frame, then the meta||given; page given
-none|hand|followed|the meta, then an inner frame's link to about:blank, aimed at its parent, the inner frame||refused; page given
-none|hand|followed|an inner frame's link to about:blank, aimed at its parent, the frame, then the meta||given; page given
-none|hand|followed|the meta, then an inner frame's link to about:blank, aimed at its parent, the frame||given; page given
+none|hand|aimed|an inner frame's link to about:blank, aimed at its parent, the inner frame, then the meta||given; page given
+none|hand|aimed|the meta, then an inner frame's link to about:blank, aimed at its parent, the inner frame||refused; page given
+none|hand|aimed|an inner frame's link to about:blank, aimed at its parent, the frame, then the meta||given; page given
+none|hand|aimed|the meta, then an inner frame's link to about:blank, aimed at its parent, the frame||given; page given
 none|hand|reload|a srcdoc document reloaded, then the meta||given; inside allowed; inside allowed; page refused
 none|hand|reload|the meta, then a srcdoc document reloaded||refused; inside allowed; inside refused; page refused
 none|hand|reload|a blob: document reloaded, then the meta||given; inside allowed; inside allowed; page refused
