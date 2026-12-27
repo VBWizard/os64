@@ -1128,7 +1128,7 @@ mutants = [
     ('measure-outline-length-a-double', 'measure', 'svg_geometry',
      '                      : JS_NewFloat64(ctx, (double)(float)a.length);', '                      : JS_NewFloat64(ctx, a.length);'),
     ('measure-number-made-each-read', 'measure', 'svg_geometry', '    more->path_length = entry;\n', ''),
-    ('measure-number-in-the-caller', 'measure', 'svg_geometry', '    dom = owner->dom;\n    os64_js_outcome_t access;',
+    ('measure-number-in-the-caller', 'names','svg_geometry', '    dom = owner->dom;\n    os64_js_outcome_t access;',
      '    os64_js_outcome_t access;'),
     ('measure-number-keeps-zeros', 'measure', 'svg_geometry', "while (s[length - 1] == '0') length--;", ''),
     ('measure-number-non-finite-written', 'measure', 'svg_geometry', '        if (!svg_float_finite(v))\n            return JS_ThrowTypeError(ctx, "Failed to set',
