@@ -1,6 +1,7 @@
 /* A FRAME'S javascript: ADDRESS AND SANDBOXES (IFRAME.md § A frame's
- * javascript: address; Chrome 159's values, the frames-f3 kit's
- * chrome_f37v.txt, chrome_f37w.txt and chrome_f37x.txt). Included by
+ * javascript: address): Chrome 159's values, the frames-f3 kit's
+ * chrome_f37v.txt to chrome_f37y.txt; a row that is by the rule those show
+ * and not by a capture of its own says so. Included by
  * test_yonder_frames_javascript.inc, whose helpers it uses. */
 
 /* WHAT A STRING'S DOCUMENT IS REFUSED (yonder.c, frame_js_commit), rows V
@@ -41,9 +42,11 @@ static void fjs_response_cases(void) {
          true, true, ""},
         {"a string's document over a string's document", FJS_S, NULL, "r.html", "j.src=C|j.src=C", FJS_REFUSED, true, true, ""},
         {"document.open()", FJS_S, NULL, "r.html", "var d=j.contentDocument;d.open();d.write(H);d.close()", FJS_REFUSED, true, true, ""},
+        /* By the rule. */
         {"document.open(), then a string", FJS_S, NULL, "r.html",
          "var d=j.contentDocument;d.open();d.write('<p>w</p>');d.close();j.src=C", FJS_REFUSED, true, true, ""},
         {"a string, then a page", FJS_S, NULL, "r.html", "j.src=N|j.src='q.html'", FJS_FREE, false, false, NULL},
+        /* By the rule: the capture wrote its about:blank. */
         {"a string, then about:blank, then a string", FJS_S, NULL, "r.html", "j.src=N|j.src='about:blank'|j.src=C", FJS_FREE, false, false, NULL},
         {"no response's, the iframe's own", "", FJS_BOTH, "r.html", "j.src=C", FJS_REFUSED, true, true, ""},
         {"the iframe's own, gone since", "", FJS_BOTH, "r.html", FJS_GONE, FJS_REFUSED, true, true, ""},
@@ -59,7 +62,20 @@ static void fjs_response_cases(void) {
         {"the iframe's own gone since, on a born blank", "", FJS_BOTH, "", FJS_GONE, FJS_REFUSED, true, true, ""},
         {"the iframe's own come since, on a born blank", "", NULL, "", "j.setAttribute('sandbox','" FJS_BOTH "');j.src=C", FJS_FREE,
          false, false, NULL},
-        {"the iframe's own gone, a string, then a page", "", FJS_BOTH, "r.html", "j.removeAttribute('sandbox');j.src=N|j.src='q.html'",
+        /* Rows Y: a born blank whose iframe's sandbox has changed, sent to
+         * about:blank, is a new document with the new word. */
+        {"a born blank, tokens come, about:blank, then a string", "", NULL, "",
+         "j.onload=step;j.setAttribute('sandbox','" FJS_BOTH "');j.src='about:blank'|j.src=C", FJS_REFUSED, true, true, ""},
+        {"a born blank, tokens come, an empty src, then a string", "", NULL, "",
+         "j.onload=step;j.setAttribute('sandbox','" FJS_BOTH "');j.src=''|j.src=C", FJS_REFUSED, true, true, ""},
+        {"a born blank, tokens gone, about:blank, then a string", "", FJS_BOTH, "",
+         "j.onload=step;j.removeAttribute('sandbox');j.src='about:blank'|j.src=C", FJS_FREE, false, false, NULL},
+        {"a born blank without an origin, tokens gone, about:blank, then a string", "", "allow-scripts", "",
+         "j.onload=step;j.removeAttribute('sandbox');j.src='about:blank'|j.src=C", FJS_FREE, false, false, NULL},
+        {"a born blank, tokens come, about:blank#x, then a string", "", NULL, "",
+         "onmessage=step;j.setAttribute('sandbox','" FJS_BOTH "');j.src='about:blank#x';postMessage(1,'*')|j.src=C", FJS_FREE, false,
+         false, NULL},
+        {"the iframe's own gone, a string, then a page","", FJS_BOTH, "r.html", "j.removeAttribute('sandbox');j.src=N|j.src='q.html'",
          FJS_FREE, false, false, NULL},
     };
     for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
@@ -103,7 +119,9 @@ static void fjs_response_cases(void) {
 
     /* WHO MAY ASK once the iframe's `sandbox` has changed, rows X: nothing
      * runs while the attribute refuses an origin, whoever asks; otherwise
-     * what the document is decides, and the string's is what it was. */
+     * what the document is decides, and the string's (y) is of the kind the
+     * code ran in (x). A response's sandbox with a later "" or
+     * allow-same-origin is by the rule. */
     static const char *const words[] = {NULL, FJS_BOTH, "allow-scripts", "", "allow-same-origin"};
     static const char *const by[] = {"j.src=C", "try{j.contentWindow.location.href=C}catch(e){o.textContent+=e.name}", FJS_OWN};
     static const char *const said[] = {"src", "location", "its own location"};
@@ -122,20 +140,22 @@ static void fjs_response_cases(void) {
                     fake_answer(NULL, "https://fixture.test/r.html", 200, headers,
                                 "<p id=old>r</p><script>onmessage=function(m){location.href=m.data}</script>");
                     snprintf(html, sizeof(html), "<p id=o></p><script>var n=0,o=document.getElementById('o'),"
-                             "C=\"javascript:'<p id=x>'+self.origin+'</p>'\";function step(){o.textContent+='L';if(n++)return;"
+                             "C=\"javascript:'<p id=x>'+self.origin+'</p><p id=y>-</p><script>document.getElementById(`y`)"
+                             ".textContent=self.origin<\\/script>'\";function step(){o.textContent+='L';if(n++)return;"
                              "j=document.getElementById('j');%s;%s}</script><iframe id=j onload=step()%s src=r.html></iframe>",
                              now, by[how], own);
                     fjs_open_at(html, false);
                     Page *j = frames_of(load_root(), "j");
-                    const char *sees = frames_text_in(j, "x"), *hears = frames_text_in(load_root(), "o");
+                    const char *want = !runs ? "" : opaque ? "null" : "https://fixture.test";
+                    const char *sees = frames_text_in(j, "x"), *string = frames_text_in(j, "y"), *hears = frames_text_in(load_root(), "o");
                     const char *hear = runs ? "LL" : opaque && how == 1 ? "LSecurityError" : "L";
                     snprintf(name, sizeof(name), "frames javascript X: %s, sandbox %s then %s, by %s: %s",
                              s ? sent[s] : "no response's sandbox", words[from] ? words[from] : "none",
                              words[to] ? words[to][0] ? words[to] : "empty" : "none", said[how], runs ? "runs" : "nothing runs");
-                    bool ok = j != NULL && os64_streq(sees, !runs ? "" : opaque ? "null" : "https://fixture.test") &&
-                              os64_streq(hears, hear) && s_frames_js == 0 && load_count_true(load_root());
+                    bool ok = j != NULL && os64_streq(sees, want) && os64_streq(string, want) && os64_streq(hears, hear) &&
+                              s_frames_js == 0 && load_count_true(load_root());
                     check(ok, name);
-                    if (!ok) fprintf(stderr, "  the string '%s', the page '%s'\n", sees, hears);
+                    if (!ok) fprintf(stderr, "  the code '%s', the string '%s', the page '%s'\n", sees, string, hears);
                     load_drop();
                 }
 #undef FJS_TRIES

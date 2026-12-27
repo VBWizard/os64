@@ -2,7 +2,7 @@
  * javascript: address): the code runs as a task of the frame's
  * document, and a string it leaves becomes the frame's next document.
  * Values are Chrome 159's (the frames-f3 kit's chrome_f37j.txt to
- * chrome_f37u.txt, rows J to U); Firefox's are beside them and differ on
+ * chrome_f37z.txt, rows J to Z); Firefox's are beside them and differ on
  * some rows. Where yonder differs from Chrome the row says so and
  * DEBTS.md books it. With frames off an iframe is no frame and its address
  * runs nothing. Included by test_yonder_scripts_host.c after the load
@@ -244,7 +244,8 @@ static void fjs_sandboxed_cases(void) {
          FJS_MADE("f.src=URL.createObjectURL(new Blob(['x'],{type:'application/zip'}));" FJS_PUT "later(function(){f.src=C})"),
          "", "", false},
         {"a script's window.open by the iframe's name", "allow-scripts",
-         FJS_MADE("f.name='nm';" FJS_PUT "later(function(){try{window.open(C,'nm')}catch(e){}})"), "", "L", false},
+         FJS_MADE("f.name='nm';" FJS_PUT "later(function(){try{o.textContent+="
+                  "window.open(C,'nm')===f.contentWindow?'frame':'other'}catch(e){o.textContent+=e.name}})"), "", "Lframe", false},
         /* Its birth's own load is DEBTS.md's. */
         {"born at about:blank#x, code later", "allow-scripts",
          FJS_MADE("f.src='about:blank#x';" FJS_PUT "later(function(){f.src=C})"), "", NULL, false},

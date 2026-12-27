@@ -5067,12 +5067,14 @@ static bool frame_runs_own_scripts(const Page *c, uint32_t word);
 // in at its head, frame_load_step), the element's `sandbox` attribute as it reads
 // now (way_sandbox_parse; none is 0) OR the word of the document holding it
 // (`parent`'s), so a frame inside a sandboxed document is refused all its
-// parent is, whatever its own attribute says. Taken once a navigation:
-// at the birth, and when a navigation is performed at the frames' turn
-// (frame_navigate_to), before its verdict, and handed down as a value from
-// there, so a commit never reads the attribute again. A script's ask is
-// recorded in its task and performed at that turn, so the attribute is read
-// then and not at the ask (DEBTS.md, Chrome 159 takes it at the ask).
+// parent is, whatever its own attribute says. The document of a javascript:
+// address's string does not commit it: it has the word of the document it
+// replaces (frame_js_commit). Taken once a navigation: at the birth, and
+// when a navigation is performed at the frames' turn (frame_navigate_to),
+// before its verdict, and handed down as a value from there, so a commit
+// never reads the attribute again. A script's ask is recorded in its task
+// and performed at that turn, so the attribute is read then and not at the
+// ask (DEBTS.md, Chrome 159 takes it at the ask).
 static uint32_t frame_sandbox_word(const Page *parent, const os64_html_node_t *element)
 {
     const os64_html_attr_t *attr = os64_html_attr(element, "sandbox");
@@ -6568,7 +6570,7 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // HTML's "navigate to a javascript: URL", for a frame: the code runs as a
 // task of the frame's document, and a string it leaves becomes the
 // frame's next document. Chrome 159 and Firefox were captured for every
-// rule (the frames-f3 kit's f37j probes, rows J to X); where the two
+// rule (the frames-f3 kit's f37j probes, rows J to Z); where the two
 // differ, the rule is Chrome's, but for what DEBTS.md books.
 //
 // - WHO MAY ASK: the asker is the parent for a `src`, the asking document
@@ -6677,10 +6679,12 @@ static bool frame_js_parents(const Page *c)
 }
 
 // Whether the `sandbox` of `c`'s iframe, as it reads now, refuses an origin.
-// No code runs in `c` then, whoever asks and whatever its document is
-// allowed, itself among the askers (rows X, Chrome 159 and Firefox alike):
-// what the attribute says would hold for a document navigated to, and a
-// string's is of the origin of the one it replaces.
+// An ask made then runs nothing, whoever asks and whatever `c`'s document is
+// allowed, itself among the askers (rows X, Chrome 159 and Firefox alike).
+// One change of the attribute after the ask does not take it back (rows Y),
+// but the ask is performed at the frames' turn, so one made in the ask's own
+// task counts here and not in those browsers (DEBTS.md, "A frame's sandbox
+// is read at the frames' turn").
 static bool frame_js_boxed(const Page *c)
 {
     const os64_html_attr_t *own = os64_html_attr(c->frame, "sandbox");
@@ -6932,7 +6936,9 @@ static void frames_javascript(Page *p)
 // one included, has the sandbox snapshot taken here, where the navigation
 // is performed at the frames' turn and before its verdict
 // (frame_sandbox_snapshot), never read again; a fetched document's head
-// adds its response's word to it (frame_load_step).
+// adds its response's word to it (frame_load_step). A javascript: address
+// commits nothing here, and its string's document has the word of the one
+// it replaces (frame_js_commit).
 static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, uint64_t at_us)
 {
     if (page_root(c)->frames_departed) {
@@ -7045,7 +7051,13 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         // other browsers make it (Page.frame_asked).
         if (address != NULL && ask != NULL && ask->from != NULL) {
             frame_owe(c, frame_blank(c, NULL, ask, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
-        } else if (!c->frame_navigated) {
+        } else if (!c->frame_navigated &&
+                   (word == c->sandbox || (resolved && url[before_fragment(url)] == '#'))) {
+            // With another word it is no longer the document asked for, and
+            // what comes after it (a javascript: address's string) would
+            // have the word of the birth: a new one is committed below. An
+            // about:blank#x is the same document whatever the word, as in
+            // Chrome and Firefox (rows Y).
             c->frame_keepable = false;
             c->loaded = c->load_begun = true;
             frame_mark_at(c, OS64_DOM_TIMING_LOAD_START, frame_mark(c, OS64_DOM_TIMING_LOAD_END));

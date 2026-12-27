@@ -1648,10 +1648,14 @@ frame-only steps once the head arrives:
   commit, the kept window's, the srcdoc's, the about:blank a script asks
   for and the failure's empty document alike, so an attribute changed
   while the load is out reaches the next navigation and not this one. The
-  frame born about:blank takes the word its iframe has at birth. A word
-  refusing an origin makes the Page's origin opaque, a new one at each
-  commit, whatever the address or inheritance would have given
-  (`frame_commit_facts`), and such a load keeps no born window
+  frame born about:blank takes the word its iframe has at birth, and one
+  sent to about:blank with another word since is given a new document with
+  that one (`chrome_f37y.txt`; sent to about:blank#x it keeps the document
+  it has). The document of a `javascript:` address's string takes no
+  snapshot: its word is the replaced document's (§ A frame's javascript:
+  address). A word refusing an origin makes the Page's origin opaque, a
+  new one at each commit, whatever the address or inheritance would have
+  given (`frame_commit_facts`), and such a load keeps no born window
   (`frame_keep`: libdom refuses a tuple origin under that word, and an
   opaque arrival is not the window's origin). Every place yonder asks
   whether two Pages are of one origin asks their bound origins
@@ -3102,8 +3106,8 @@ eye, served: `tools/pages/frames-data-blob.html`.
 `src` or its `location`, runs the code in its document, and a string the
 code leaves becomes the frame's next document, as Chrome 159 and Firefox
 do; the frames-f3 kit's `F37_JS_DESIGN_STATE.md` is the design (rules R1
-to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37x.txt`
-(rows J to X, Firefox beside them) the record. A top-level `javascript:`
+to R6, the rulings in its § 7) and `chrome_f37j.txt` to `chrome_f37z.txt`
+(rows J to Z, Firefox beside them) the record. A top-level `javascript:`
 address is unchanged (DECLINED.md).
 
 - **Who may ask.** The code runs only when the asker's origin is the
@@ -3127,8 +3131,11 @@ address is unchanged (DECLINED.md).
   (`frame_js_boxed`): while it lacks `allow-same-origin` no code runs in
   the frame, whoever asks, its own document among them, and nothing is
   said (`chrome_f37x.txt`, 99 rows of what the attribute was and has
-  become; Firefox runs the same ones). Whether scripts run is the
-  document's word alone: without `allow-scripts` there nothing runs.
+  become; Firefox runs the same ones). It is read when the frames' turn
+  performs the ask, where those browsers read it at the ask itself
+  (`chrome_f37y.txt`; DEBTS.md, "A frame's sandbox is read at the frames'
+  turn"). Whether scripts run is the document's word alone: without
+  `allow-scripts` there nothing runs.
   Otherwise a `location.href` or `location.replace()` from another origin
   throws a SecurityError in the setter, before anything is queued (libdom
   `context_navigate`); a `src` set from another origin runs nothing and
@@ -3231,8 +3238,12 @@ called from one place in `apps/yonder/yonder.c`:
     document whose script set it (libdom `context_navigate`, then
     `frames_navigation_perform` and `page_navigate`; `PageAsk` carries the
     asker's origin and address), and `window.open` given the name of one
-    of the page's frames, which sets that frame's `location` (libdom
-    `d_window_open`), as in Chrome and Firefox (`chrome_f37u7.txt`).
+    of the page's frames of its own origin, which sets that frame's
+    `location` (libdom `d_window_open`), as in Chrome and Firefox
+    (`chrome_f37u7.txt`). A frame of another origin runs nothing and
+    `open()` throws nothing, where a `location` does (`open_navigate`,
+    `chrome_f37z.txt`; it answers the frame, as Firefox does, and Chrome
+    opens another window: DEBTS.md).
 
 **A page opened from a file runs one string a frame.** The string's
 document of a frame such a page made has a file's origin of its own, so
