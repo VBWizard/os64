@@ -60,7 +60,7 @@ typedef enum {
     WAY_FRAME_UNREADABLE,       // a framing line too long to read, or a block not walkable to its end
     WAY_FRAME_BLANK,            // no fetch: the frame's document is about:blank
     WAY_FRAME_SRCDOC,           // no fetch: an about:srcdoc address, a srcdoc document of no bytes
-    WAY_FRAME_JAVASCRIPT,       // a javascript: address: no fetch and no script, the document stays
+    WAY_FRAME_JAVASCRIPT,       // a javascript: address: no fetch; the code is the frame's document's to run
     WAY_FRAME_LOCAL,            // a file: address no web page frames: the local reader's, no fetch
     WAY_FRAME_LOCAL_REFUSED,    // a file: address under a web page (an http or https document of the chain)
     WAY_FRAME_RECURSION,        // the address, fragment apart, is that of a document of the chain
@@ -128,9 +128,8 @@ way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames);
 //     as spelled. It is asked after BLANK, where HTML asks it before: an
 //     about:blank frame fetches nothing, so it cannot recurse, and other
 //     browsers nest about:blank frames.
-//   - javascript: JAVASCRIPT. HTML would run the script in the frame;
-//     this browser runs none from an address and fetches nothing, and the
-//     frame keeps the document it has.
+//   - javascript: JAVASCRIPT. Nothing is fetched: the address's code runs
+//     in the document the frame shows, which is the caller's to do.
 //   - data: DATA, and blob: BLOB, under any chain (a web page's, a
 //     file's, an opaque or a sandboxed document's): each is read from
 //     memory with no request, the data: address's own bytes or the blob
