@@ -2,7 +2,7 @@
  * (yonder.c follow_link_ask): a link that stays and one that is gone by
  * the turn go to the same place by the same body. What a click reads is
  * the DOM host's (test_dom_link_ask.inc); here it is what the window does
- * with it. The rows are Chrome 159's. */
+ * with it. The rows are Chrome 159's, but where one says DEBTS.md. */
 #define LINK_ASK_PAGE "<p id=out>-</p><p><a id=a href=/first>a link</a></p><p><a id=b href=/second>another</a></p>" \
     "<p style='height:3000px'>tall</p><p id=here>here</p><script>var a=document.getElementById('a')," \
     "b=document.getElementById('b'),here=document.getElementById('here'),log=[];" \
@@ -38,6 +38,9 @@ static void link_ask_went_cases(void) {
         {"and then a location: the last","a.click();a.remove();location.href='/third'","/third"},
         {"after a location: the last","location.href='/third';a.click();a.remove()","/first"},
         {"cancelled","a.onclick=function(){a.remove();return false};a.click()",""},
+        {"another page's place, and that page's address taken after",
+         "a.href='/later#here';a.click();history.pushState(null,'','/later')","/later"},
+        /* DEBTS.md: a named target goes in place. */
         {"aimed at a name no window has, removed","a.target='other';a.click();a.remove()","/first"},
     };
     for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
@@ -118,7 +121,11 @@ static void link_ask_place_cases(void) {
         {"the link kept","a.href='#here';a.click()",true},
         {"the link removed","a.href='#here';a.click();a.remove()",true},
         {"its element removed after","a.href='#here';a.click();here.remove();a.remove()",false},
+        /* DEBTS.md, "A link to a place in its own page moves the address
+         * after the click's task": Chrome 159 scrolls nowhere for the first
+         * of these, and leaves the second at the address the state gave. */
         {"its element named after","here.id='';a.href='#here';a.click();here.id='here'",true},
+        {"the page's address changed after","a.href='#here';a.click();history.replaceState(null,'','/later')",true},
     };
     for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
         char name[160];

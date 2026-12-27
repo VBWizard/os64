@@ -426,7 +426,8 @@ static void run(PCase c)
     // A link read at its click answers what the model's row does.
     const os64_page_link_t *row = c.link ? os64_page_link(page, index) : NULL;
     if (row != NULL) {
-        os64_page_link_ask_t *ask = os64_page_link_ask(doc, c.document != NULL ? c.document : kPage, row->node);
+        const char *address = c.document != NULL ? c.document : kPage;
+        os64_page_link_ask_t *ask = os64_page_link_ask(doc, address, address, row->node);
         os64_page_request_t read;
         os64_page_verdict_t same = os64_page_activate_link_ask(page, ask, &read);
         os64_page_link_ask_free(ask);
@@ -662,8 +663,10 @@ static void base_url_cases(void)
 static void link_ask_cases(void)
 {
     static const char *const kAt = "https://a.test/dir/page";
-    static const struct { const char *name; bool gone; } kCases[] = {
-        {"its place there", false}, {"its place taken out", true}};
+    static const struct { const char *name; bool gone; const char *then; } kCases[] = {
+        {"its place there", false, "https://a.test/dir/page"},
+        {"its place taken out", true, "https://a.test/dir/page"},
+        {"the page's address changed", false, "https://a.test/other"}};
     for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
         checks++;
         os64_html_document_t *doc = parse("<a id=l href=#here>x</a><p id=here>y</p>", "utf-8");
@@ -673,7 +676,12 @@ static void link_ask_cases(void)
             os64_html_document_free(doc);
             return;
         }
-        os64_page_link_ask_t *ask = os64_page_link_ask(doc, kAt, os64_page_link(page, 0)->node);
+        // About a blank document, whose references another address resolves.
+        os64_page_link_ask_t *ask = os64_page_link_ask(doc, kAt, "about:blank", os64_page_link(page, 0)->node);
+        if (ask == NULL || ask->same_document || !text_same(ask->href.url, kAt))
+            fail("link ask", "a place in the page a blank one takes its base from is not in the blank one");
+        os64_page_link_ask_free(ask);
+        ask = os64_page_link_ask(doc, kAt, kAt, os64_page_link(page, 0)->node);
         os64_html_node_t *link = (os64_html_node_t *)os64_page_link(page, 0)->node;
         os64_html_node_t *place = link->next;
         os64_html_remove(doc, link);
@@ -686,7 +694,7 @@ static void link_ask_cases(void)
             fail("link ask", "a model behind its tree followed one");
         os64_page_request_free(&request);
         os64_page_free(page);
-        page = os64_page_build(doc, kAt, NULL, NULL);
+        page = os64_page_build(doc, kCases[i].then, NULL, NULL);
         os64_page_verdict_t got = os64_page_activate_link_ask(page, ask, &request);
         bool right = kCases[i].gone ? got == OS64_PAGE_NOTHING && request.reason == OS64_PAGE_REASON_NO_ANCHOR &&
                                           request.anchor == NULL

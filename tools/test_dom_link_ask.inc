@@ -168,14 +168,15 @@ static void link_long_cases(void)
 }
 
 /* Each allocation the read makes refused in turn: an ask with no link, and
- * the click after it asks whole. The read's allocations are found by where
- * they lie, the last ones of a click on a warm link. */
+ * the ask after it is whole. The read is made once by itself to count its
+ * allocations, and is the first thing an ask allocates for. */
 static void link_sweep_case(void)
 {
     DomFixture f = event_fixture(LINK_HTML, LINK_PAGE);
     if (!fixture_ready(&f)) return;
     size_t start = attempts;
-    os64_page_link_ask_t *whole = os64_page_link_ask(f.document, LINK_PAGE, native_id(f.document->document, "a"));
+    os64_page_link_ask_t *whole = os64_page_link_ask(f.document, LINK_PAGE, LINK_PAGE,
+                                                     native_id(f.document->document, "a"));
     size_t count = attempts - start;
     check(whole != NULL && count > 1, "link ask: the read allocates");
     os64_page_link_ask_free(whole);

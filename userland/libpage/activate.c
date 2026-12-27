@@ -510,6 +510,7 @@ os64_page_verdict_t os64_page_activate_link_ask(const os64_page_t *page, const o
         return refuse(out, OS64_PAGE_REASON_STALE);
     if (ask == NULL)
         return refuse(out, OS64_PAGE_REASON_NO_MEMORY);
-    bool same_document = ask->href.url != NULL && os64_streq(ask->href.url, page->document_url);
-    return navigate_ref(page, &ask->href, same_document, out);
+    // As the click had it, whatever address history.pushState has given the
+    // page since: a place in this document is never a fetch of its old one.
+    return navigate_ref(page, &ask->href, ask->same_document, out);
 }

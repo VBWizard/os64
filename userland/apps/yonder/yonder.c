@@ -14789,7 +14789,8 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // NULL, the origin of `referrer`, for a navigation the page on screen
     // or the browser asks for whose origin is its address's (a page on
     // screen its sandbox refuses an origin hands its opaque one down,
-    // page_navigation_from).
+    // page_navigation_from, and a noreferrer link hands down the origin
+    // its hidden address has, link_followed).
     char named[OS64_FETCH_URL_MAX];
     os64_strcopy(named, sizeof(named), request != NULL && kind != NAV_RELOAD && referrer != NULL ? referrer : "");
     way_origin_t from;
@@ -38374,8 +38375,8 @@ static bool blank_address(const char *url, const char *fragment, bool has_fragme
            (size_t)os64_snprintf(out + n, cap - n, "#%s", fragment) < cap - n;
 }
 
-// A LINK FOLLOWED, a row of the model a person pressed or one its page has
-// had clicked, which may be gone since: libpage's `verdict` says what it is
+// A LINK FOLLOWED, a row of the model a person pressed or one as its click
+// left it, which may be gone since: libpage's `verdict` says what it is
 // — a place in this page is a move, a `javascript:` address is the page's
 // own script, anywhere else is judged by libway with `ask`. A person
 // pressing it is never asked about (WAY_ASK_NEVER); a script's click() is
@@ -38470,8 +38471,9 @@ static void follow_link(int32_t link)
                   WAY_BY_PERSON);
 }
 
-// A link its page has had clicked, as its click read it; NULL, a click that
-// had no memory to read it, follows nothing and says so.
+// A link whose click libdom made, a person's or a script's, as that click
+// read it; NULL, a click that had no memory to read it, follows nothing and
+// says so.
 static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by)
 {
     os64_page_request_t request;

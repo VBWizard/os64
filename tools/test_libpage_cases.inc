@@ -1518,7 +1518,7 @@ static void exercise(void)
                 os64_page_request_t request;
                 os64_page_activate(page, what, &request);
                 os64_page_request_free(&request);
-                os64_page_link_ask_t *ask = os64_page_link_ask(doc, kPage, os64_page_link(page, i)->node);
+                os64_page_link_ask_t *ask = os64_page_link_ask(doc, kPage, kPage, os64_page_link(page, i)->node);
                 os64_page_activate_link_ask(page, ask, &request);
                 os64_page_request_free(&request);
                 os64_page_link_ask_free(ask);

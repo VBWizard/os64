@@ -306,7 +306,8 @@ a left-out sheet fires `error`.
 2. **The page-wide no-runtime rule** (§ 3.4): kept; the drain-until-heard
    rule bounds its cost.
 3. **A removed script** (§ 3.5): left skipped, and booked in Classic
-   browser scripting with `run_item`'s comment as its pointer.
+   browser scripting with `run_item`'s comment as its pointer. Paid
+   since (§ 3.5).
 
 ## 7. Proof
 

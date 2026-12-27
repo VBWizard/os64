@@ -75,7 +75,7 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_htm
     if ((kind == OS64_DOM_NAVIGATE_URL || kind == OS64_DOM_NAVIGATE_REPLACE) && url != NULL) {
         blob = d_blob_url_take(dom, url);
     } else if (kind == OS64_DOM_NAVIGATE_FOLLOW) {
-        link = os64_page_link_ask(dom->document, d_fallback_base(dom), node);
+        link = os64_page_link_ask(dom->document, d_fallback_base(dom), page_url(dom), node);
         if (link != NULL && link->href.url != NULL) blob = d_blob_url_take(dom, link->href.url);
         node = NULL;
     }

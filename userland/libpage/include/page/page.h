@@ -444,13 +444,15 @@ char *os64_page_resolve_in_alloc(const os64_html_document_t *doc, const char *do
 // os64_page_link_ask_free gives it all back.
 typedef struct {
     os64_page_ref_t href;    // the reference as a model's row resolves it, a refusal included
+    bool same_document;      // it named this document then (os64_page_link_t's)
     const char *target;      // its own `target`, else the first `<base target>`; NULL for neither
     const char *rel;         // NULL without one
     const char *download;    // the attribute's value, "" when it is bare; NULL without one
 } os64_page_link_ask_t;
-// `link` read against `doc`'s base, `document_url` standing for a document
-// with none (os64_page_resolve_in's rule). NULL when there is no memory.
-os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const char *document_url,
+// `link` read against `doc`'s base, `fallback` standing for a document with
+// none (os64_page_resolve_in's rule); `address` is the document's own, which
+// an about:blank one's fallback is not. NULL when there is no memory.
+os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const char *fallback, const char *address,
                                          const os64_html_node_t *link);
 void os64_page_link_ask_free(os64_page_link_ask_t *ask);
 // Where the page came from, canonical. Never NULL.
@@ -942,9 +944,9 @@ os64_page_verdict_t os64_page_activate(const os64_page_t *page, os64_page_what_t
 os64_page_verdict_t os64_page_activate_validated(const os64_page_t *page, os64_page_what_t what,
                                                  os64_page_request_t *out);
 // The same for a link read at its click: what LINK answers for the model's
-// row of that link, whether or not the model still has one. Whether it names
-// this document, and which node a `#name` is, are asked of the page as it is
-// now. NULL, a read that had no memory, is refused with NO_MEMORY.
+// row of that link, whether or not the model still has one. Which node a
+// `#name` is, is asked of the page as it is now. NULL, a read that had no
+// memory, is refused with NO_MEMORY.
 os64_page_verdict_t os64_page_activate_link_ask(const os64_page_t *page, const os64_page_link_ask_t *ask,
                                                 os64_page_request_t *out);
 void os64_page_request_free(os64_page_request_t *request);

@@ -598,7 +598,7 @@ char *os64_page_resolve_in_alloc(const os64_html_document_t *doc, const char *do
     return out;
 }
 
-os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const char *document_url,
+os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const char *fallback, const char *address,
                                          const os64_html_node_t *link)
 {
     // A scratch page, as os64_page_resolve_in makes one.
@@ -607,9 +607,14 @@ os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const 
         return NULL;
     page->doc = doc;
     os64_page_link_ask_t *ask = NULL;
-    if (p_document_url(page, document_url) && p_base(page)) {
-        os64_page_link_ask_t read = {0};
+    os64_page_link_ask_t read = {0};
+    bool resolved = p_document_url(page, fallback) && p_base(page);
+    if (resolved)
         p_resolve(page, p_attr(link, "href"), &read.href);
+    // Resolved, the reference is compared with the document's own address,
+    // canonical as a model's document_url is.
+    if (resolved && p_document_url(page, address)) {
+        read.same_document = read.href.url != NULL && os64_streq(read.href.url, page->document_url);
         read.target = p_attr(link, "target");
         if (read.target == NULL)
             read.target = page->base_target;
