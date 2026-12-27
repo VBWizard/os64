@@ -1203,26 +1203,14 @@ one does. Tried on TT-1 it runs the whole directory, loses no pass and wins
 eight. TT-2c takes it, for this directory; the frames then count, and the
 other directories' lists keep the switch they were taken with.
 
-Today, of 3,478 tests, 1,445 pass: 763 on pages with no policy, the claim,
-and 682 of 2,527 on pages with one. What enforcement cannot win, counted
-from today's failures:
-
-| why | tests, about |
-|---|---|
-| SVG scripts do not run, and SVGScriptElement has no `href` | 70 |
-| navigation pages that open a second window or need a server's own answer | not counted: this row was 145 tests while the runner had no frames, and is counted again on TT-2c's first run |
-| the `fromLiteral` proposal, which Chrome 159's capture does not list | 21 |
-| `execCommand` | 8 |
-| SharedWorker, ServiceWorker, a worker's own Worker | 15 |
-| a WPT handler: `report.py`, `pipe=header()` | 25 |
-
-I expect to claim **about 3,050 of 3,478, and not under 2,900**, the
-estimate made before the frames and `outerHTML` joined, which can only add
-to it. The gap
-between them is the pages whose first failure hides what follows it (312
-tests never ran today). Every test that does not pass is named in the
-expectation file by group with its reason. A result under 2,900 stops the
-slice until each miss is explained.
+With enforcement on, of 3,503 tests, **3,066 pass**: 794 of 951 on pages
+with no policy, 2,272 of 2,552 on pages with one (1,445 of 3,478 passed
+before it). The runner answers the policy pages' `pipe=header(...)` frames
+itself. Every test that does not pass has its reason in the expectation
+file's header, by group with its count; the largest is a WebSocket the
+reporting pages end their wait with (201, which pass once that one line of
+the page's support script is an event instead), and 75 are tests Chrome 159
+does not pass either.
 
 ### 5.14 What TT-2 is held to
 

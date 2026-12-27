@@ -3,25 +3,33 @@
 # [excluded] are written by hand; tools/test_yonder_wpt_host.sh trusted-types --update
 # rewrites [passing].
 [required]
-# Nothing is enforced on this branch (DEBTS.md, "Trusted Types: the API is
-# present and nothing is enforced"), so [passing] holds two kinds of pass.
-# A page that sends a Trusted Types policy (a .headers sidecar, or a <meta>
-# Content-Security-Policy naming trusted-types or require-trusted-types-for)
-# runs here without it, and its passes are not a claim: enforcement takes
-# those pages again from nothing. The passes on pages that send no policy
-# are the claim. TRUSTED_TYPES.md § 1.2 says how both are taken.
-#
-# A page whose harness ends before any test has a result is in neither count
-# (tools/wpt/tt_policy_split.py). Why, by group:
-#   - it makes a SharedWorker, which yonder does not have: the ReferenceError
-#     ends the page;
-#   - it registers a service worker, and yonder's navigator has no
-#     serviceWorker: reading getRegistration rejects before the first test;
-#   - TrustedTypePolicyFactory-getAttributeType-namespace.html parses
-#     application/xhtml+xml, and yonder's DOMParser parses HTML only;
-#   - Element-setAttribute-...-after-adoption-from-TT-realm.html makes its
-#     tests in a frame's load event, and the runner leaves yonder's frames
-#     switch off, so the page has made no test when its time runs out.
+# Taken from nothing with enforcement on (TRUSTED_TYPES.md § 1.2;
+# tools/wpt/tt_policy_split.py splits a run into the pages that send a
+# policy and the rest). What does not pass, by reason, each a DEBTS.md row
+# unless it says otherwise:
+#   - 201: the page ends its wait by breaking its own connect-src with a
+#     WebSocket, and yonder has none. With that one line of
+#     support/csp-violations.js made an event of the page's own, sent after
+#     30 ms, these pass; the ones below still do not.
+#   - 75: Chrome 159 does not pass it either (`fromLiteral`; a TrustedScript
+#     given to Function; legacy addresses; a sample cut inside a pair; six
+#     handler names on a div; whose policy a frame sent elsewhere asks).
+#   - 63: an SVG script never runs.
+#   - 36: the page opens a second window, which this runner has not got (its
+#     limit, not yonder's).
+#   - 15: a frame waits for its requestIdleCallback.
+#   - 11: no document.execCommand.
+#   - 9: no SharedWorker and no service worker.
+#   - 8: script-src is not enforced.
+#   - 4: no moveBefore. 4: a report read back through a .py handler, which
+#     this runner does not run. 3: no XML DOMParser, no document from a
+#     response. 3: a worker cannot start a worker. 3: a top-level page's
+#     javascript: address runs only from a link. 1: a <frame> loads nothing.
+#   - 1: navigate-to-javascript-url-009.html?iframe passes without the
+#     sanitizers; with them its frames nest past the engine's stack here.
+# Two import map tests of script-enforcement-006 and -008 are in the 75
+# because the Chrome run's server filled in no template; they are yonder's
+# own (the map a script connects is registered after the verb).
 [excluded]
 [passing]
 DOMParser-parseFromString.html	document.innerText = null.
@@ -185,6 +193,7 @@ HTMLScriptElement-internal-slot.html	Setting .src to a TrustedScriptURL should w
 HTMLScriptElement-internal-slot.html	Setting .src to a TrustedScriptURL should work and should execute the referenced script instead of the script body, on an unconnected script element.
 HTMLScriptElement-internal-slot.html	Setting .src to a plain string should throw an exception and not modify the script state, on a connected script element.
 HTMLScriptElement-internal-slot.html	Setting .src to a plain string should throw an exception and not modify the script state, on an unconnected script element.
+HTMLScriptElement-internal-slot.html	Test TT application when manipulating <script> elements during loading.
 Node-multiple-arguments-tt-enforced.html	after('createScript #1';,'#2;') on <div> should pass
 Node-multiple-arguments-tt-enforced.html	after('createScript #1';,'#2;') on <script> should pass
 Node-multiple-arguments-tt-enforced.html	after('createScript';) on <div> should pass
@@ -710,12 +719,27 @@ Window-block-eval-function-constructor.html	Blocked Function constructor in Wind
 Window-block-eval-function-constructor.html	Blocked GeneratorFunction constructor in Window.
 Window-block-eval-function-constructor.html	Blocked eval in Window.
 Window-block-eval-function-constructor.html	Blocked indirect eval in Window.
+Window-setTimeout-setInterval.html	Window.setInterval assigned via default policy (successful Script transformation).
+Window-setTimeout-setInterval.html	Window.setInterval assigned via policy (successful Script transformation).
+Window-setTimeout-setInterval.html	Window.setInterval assigned with a function handler shouldn't go through default policy.
+Window-setTimeout-setInterval.html	Window.setTimeout assigned via default policy (successful Script transformation).
+Window-setTimeout-setInterval.html	Window.setTimeout assigned via policy (successful Script transformation).
+Window-setTimeout-setInterval.html	Window.setTimeout assigned with a function handler shouldn't go through default policy.
 block-Document-execCommand.html	Document.execCommand("insertHTML") throws.
 block-string-assignment-to-DOMParser-parseFromString.html	'document.innerText = null' assigned via default policy does not throw
 block-string-assignment-to-DOMParser-parseFromString.html	'document.innerText = null' throws
 block-string-assignment-to-DOMParser-parseFromString.html	'document.innerText = string' assigned via default policy (successful HTML transformation).
 block-string-assignment-to-DOMParser-parseFromString.html	`document.innerText = string` throws.
 block-string-assignment-to-DOMParser-parseFromString.html	document.innerText assigned via policy (successful HTML transformation).
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	DedicatedWorkerGlobalScope.setInterval assigned via policy (successful Script transformation).
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	DedicatedWorkerGlobalScope.setTimeout and DedicatedWorkerGlobalScope.setInterval pass the correct sink to the default policy
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	DedicatedWorkerGlobalScope.setTimeout assigned via policy (successful Script transformation).
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	`DedicatedWorkerGlobalScope.setInterval(null)` throws.
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	`DedicatedWorkerGlobalScope.setInterval(string)` throws.
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	`DedicatedWorkerGlobalScope.setTimeout(null)` throws.
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	`DedicatedWorkerGlobalScope.setTimeout(null)`, `DedicatedWorkerGlobalScope.setInterval(null)` via default policy (successful Script transformation).
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	`DedicatedWorkerGlobalScope.setTimeout(string)` throws.
+block-string-assignment-to-DedicatedWorker-setTimeout-setInterval.html	`DedicatedWorkerGlobalScope.setTimeout(string)`, `DedicatedWorkerGlobalScope.setInterval(string)` via default policy (successful Script transformation).
 block-string-assignment-to-Document-parseHTMLUnsafe.html	'Document.parseHTMLUnsafe(null)' assigned via default policy does not throw
 block-string-assignment-to-Document-parseHTMLUnsafe.html	'Document.parseHTMLUnsafe(null)' throws
 block-string-assignment-to-Document-parseHTMLUnsafe.html	'Document.parseHTMLUnsafe(string)' assigned via default policy (successful HTML transformation).
@@ -814,6 +838,15 @@ block-string-assignment-to-ShadowRoot-setHTMLUnsafe.html	`shadowRoot.setHTMLUnsa
 block-string-assignment-to-ShadowRoot-setHTMLUnsafe.html	`shadowRoot.setHTMLUnsafe(string)` assigned via default policy does not throw
 block-string-assignment-to-ShadowRoot-setHTMLUnsafe.html	`shadowRoot.setHTMLUnsafe(string)` throws.
 block-string-assignment-to-ShadowRoot-setHTMLUnsafe.html	shadowRoot.setHTMLUnsafe(html) assigned via policy (successful HTML transformation).
+block-string-assignment-to-Window-setTimeout-setInterval.html	Window.setInterval assigned via policy (successful Script transformation).
+block-string-assignment-to-Window-setTimeout-setInterval.html	Window.setTimeout and Window.setInterval pass the correct sink to the default policy
+block-string-assignment-to-Window-setTimeout-setInterval.html	Window.setTimeout assigned via policy (successful Script transformation).
+block-string-assignment-to-Window-setTimeout-setInterval.html	`Window.setInterval(null)` throws.
+block-string-assignment-to-Window-setTimeout-setInterval.html	`Window.setInterval(string)` throws.
+block-string-assignment-to-Window-setTimeout-setInterval.html	`Window.setTimeout(null)` throws.
+block-string-assignment-to-Window-setTimeout-setInterval.html	`Window.setTimeout(null)`, `Window.setInterval(null)` via default policy (successful Script transformation).
+block-string-assignment-to-Window-setTimeout-setInterval.html	`Window.setTimeout(string)` throws.
+block-string-assignment-to-Window-setTimeout-setInterval.html	`Window.setTimeout(string)`, `Window.setInterval(string)` via default policy (successful Script transformation).
 block-string-assignment-to-attribute-via-attribute-node.html	Sanity check: Setting non-TT attributes still works.
 block-string-assignment-to-attribute-via-attribute-node.html	Set div.onclick via nodeValue
 block-string-assignment-to-attribute-via-attribute-node.html	Set div.onclick via textContent
@@ -1198,6 +1231,8 @@ require-trusted-types-for-TypeError-belongs-to-the-global-object-realm.html	Sett
 script-enforcement-001.html	Cloning a script via Node.cloneNode() drops trustworthiness.
 script-enforcement-001.html	Cloning a script via Range.cloneContents() drops trustworthiness.
 script-enforcement-001.html	Normalizing script source via Element.normalize() keeps trustworthiness.
+script-enforcement-001.html	Script source set Node.textContent drops trustworthiness.
+script-enforcement-001.html	Script source set via HTMLElement.innerText drops trustworthiness.
 script-enforcement-001.html	Script source set via Node.nodeValue drops trustworthiness.
 script-enforcement-001.html	Script source set via TrustedHTML sink Element.innerHTML drops trustworthiness.
 script-enforcement-001.html	Script source set via TrustedHTML sink Element.setHTMLUnsafe() drops trustworthiness.
@@ -1256,10 +1291,13 @@ script-enforcement-002.html	Default policy's calls when setting script source vi
 script-enforcement-002.html	Default policy's calls when setting script source via Node.replaceChild().
 script-enforcement-002.html	Default policy's calls when setting script source via Range.deleteContents().
 script-enforcement-002.html	Default policy's calls when setting source via Range.insertNode().
+script-enforcement-002.html	Verify when the default policy is called for script source set via Node.textContent.
+script-enforcement-002.html	Verify when the default policy is called for script source via HTMLElement.innerText.
 script-enforcement-003.html	Cloning a script via Node.cloneNode() drops trustworthiness.
 script-enforcement-003.html	Cloning a script via Range.cloneContents() drops trustworthiness.
 script-enforcement-003.html	Script source set via Element.textContent drops trustworthiness.
 script-enforcement-003.html	Script source set via Node.nodeValue drops trustworthiness.
+script-enforcement-003.html	Script source set via Node.textContent drops trustworthiness.
 script-enforcement-003.html	Script source set via TrustedHTML sink Element.innerHTML drops trustworthiness.
 script-enforcement-003.html	Script source set via TrustedHTML sink Element.outerHTML drops trustworthiness.
 script-enforcement-003.html	Script source set via TrustedHTML sink Element.setHTMLUnsafe() drops trustworthiness.
@@ -1284,6 +1322,8 @@ script-enforcement-003.html	Setting script source via Range.deleteContents() dro
 script-enforcement-003.html	Setting script source via Range.insertNode() drops trustworthiness.
 script-enforcement-003.html	Setting script source via TrustedHTML sink Node.insertAdjacentHTML() drops trustworthiness.
 script-enforcement-004.html	Default policy's calls when setting source via Range.insertNode().
+script-enforcement-004.html	Verify when the default policy is called for script set source via Node.textContent.
+script-enforcement-005.html	Empty HTMLScriptElement is executed if the default policy makes it non-empty.
 script-enforcement-005.html	Non-empty HTMLScriptElement is not executed if the default policy makes it empty.
 script-enforcement-006.html	Untrusted HTMLScriptElement of module type uses the source text returned by the default policy.
 script-enforcement-006.html	Untrusted HTMLScriptElement with classic type uses the source text returned by the default policy.
