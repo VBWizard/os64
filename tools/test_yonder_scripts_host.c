@@ -2946,8 +2946,10 @@ static void motion_cases(void) {
         "motion: an animation a script starts on a slow page, laid out slowly, is said to be paused by the quickest layout yet");
     os64_html_node_t *moved=(os64_html_node_t *)probe_id("a");
     check(os64_html_set_attr(g.page.way.doc,moved,"title","t",1)==OS64_HTML_OK && script_rebuild() &&
-          motion_pause_said() && strstr(g.status_text,"ANIMATIONS PAUSED")==NULL && motion_next()!=YONDER_NEVER,
+          motion_pause_said() && strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
         "motion: and a script's change laid out quickly lets it go");
+    motion_painted();
+    check(motion_next()!=YONDER_NEVER,"motion: which is painted, and its next frame is due");
     probe_drop();
 
     /* What the view shows: an animation that only repaints where its
