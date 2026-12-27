@@ -1,0 +1,60 @@
+shown.len.p|70
+shown.at.p|5,0
+shown.stroke.p|true true
+shown.fill.p|true
+shown.len.r|140
+shown.at.r|5,0
+shown.stroke.r|true true
+shown.fill.r|true
+shown.len.q|60
+shown.at.q|5,0
+shown.stroke.q|true true
+shown.fill.q|true
+shown.plen|7
+shown.plen.set|9 9
+shown.nan|THROW TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.
+none.len.p|70
+none.at.p|5,0
+none.stroke.p|false false
+none.fill.p|false
+none.len.r|140
+none.at.r|5,0
+none.stroke.r|false false
+none.fill.r|false
+none.len.q|0
+none.at.q|THROW InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element's path is empty.
+none.stroke.q|false false
+none.fill.q|false
+none.plen|7
+none.plen.set|9 9
+none.nan|THROW TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.
+gone.len.p|70
+gone.at.p|5,0
+gone.stroke.p|false false
+gone.fill.p|false
+gone.len.r|THROW InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+gone.at.r|THROW InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+gone.stroke.r|false false
+gone.fill.r|false
+gone.len.q|THROW InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+gone.at.q|THROW InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+gone.stroke.q|false false
+gone.fill.q|false
+gone.plen|9
+gone.plen.set|9 9
+gone.nan|THROW TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.
+later.len.p|70
+later.at.p|5,0
+later.stroke.p|false false
+later.fill.p|false
+later.len.r|THROW InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+later.at.r|THROW InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+later.stroke.r|false false
+later.fill.r|false
+later.len.q|THROW InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+later.at.q|THROW InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+later.stroke.q|false false
+later.fill.q|false
+later.plen|9
+later.plen.set|9 9
+later.nan|THROW TypeError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The provided float value is non-finite.

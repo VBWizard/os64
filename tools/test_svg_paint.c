@@ -660,6 +660,13 @@ static void dash_contracts(void)
     d.nodes[1].style.stroke_style.cap = OS64_GEOMETRY_ROUND_CAP;
     s = prepare(c, &d);
     CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_UNSUPPORTED);
+    /* A table that ends at stroke_with_caps, without the tails after it,
+     * paints the cap. */
+    old.stroke_with_caps = os64_freetype_geometry_v1()->stroke_with_caps;
+    old.struct_size = offsetof(os64_geometry_backend_t, outline_commands);
+    old.outline_commands = NULL;
+    CHECK(svg_scene_render(c, s, &o, &t, NULL) == SVG_OK);
+    CHECK(pixels[16 * 68 + 16] == 0xff2091de);
     CHECK(svg_scene_release(c, s) == SVG_OK);
     d.nodes[1].d = "M4 16H60";
     d.nodes[1].style.stroke_style.cap = OS64_GEOMETRY_BUTT;

@@ -1,0 +1,28 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: lengths and stroke hits in a frame not laid out, and in one gone</title>
+<!-- Builder F37, SVG 3c+3d: the members in a display: none frame, and on elements of a frame removed. Served by svgt_cap.sh. -->
+<body>
+<script>
+var out=[], who=new URLSearchParams(location.search).get('c')||'x';
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+var IN='<svg width="200" height="100"><path id="p" d="M0 0h30v40" stroke-width="4" pathLength="7"/><rect id="r" width="30" height="40"/><rect id="q" width="10%" height="10%"/></svg>';
+function t(n,f){var v;try{v=String(f())}catch(x){v='THROW '+x.name+': '+x.message}out.push(n+'|'+v)}
+function ask(tag,D){
+ ['p','r','q'].forEach(function(id){var e=D[id];
+  t(tag+'.len.'+id,function(){return e.getTotalLength()});
+  t(tag+'.at.'+id,function(){var q=e.getPointAtLength(5);return q.x+','+q.y});
+  t(tag+'.stroke.'+id,function(){return e.isPointInStroke({x:0,y:0})+' '+e.isPointInStroke({x:5,y:0.4})});
+  t(tag+'.fill.'+id,function(){return e.isPointInFill({x:1,y:1})}); });
+ t(tag+'.plen',function(){return D.p.pathLength.baseVal});
+ t(tag+'.plen.set',function(){D.p.pathLength.baseVal=9;return D.p.pathLength.baseVal+' '+D.p.getAttribute('pathLength')});
+ t(tag+'.nan',function(){return D.p.getPointAtLength(NaN)}); }
+function mk(style){var f=document.createElement('iframe');f.style.cssText=style;f.srcdoc=IN;document.body.append(f);return f}
+function els(f){var d=f.contentDocument;return {p:d.getElementById('p'),r:d.getElementById('r'),q:d.getElementById('q')}}
+var A=mk('width:300px;height:150px'), B=mk('display:none');
+function run(){
+ ask('shown',els(A)); ask('none',els(B));
+ var a=els(A); a.r.getTotalLength(); A.remove(); ask('gone',a);
+ setTimeout(function(){ ask('later',a);
+ var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n'); },300);
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,1500)});
+</script>

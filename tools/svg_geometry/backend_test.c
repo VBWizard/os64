@@ -567,6 +567,73 @@ static void allocation_bounds(void)
     puts(
         "backend bounds: expanded stroke, relative origin, allocation-free and failure reset pass");
 }
+/* The commands read out of an outline are that outline: filled again they
+ * cover the same pixels. */
+static void commands_out(void)
+{
+    static const Cmd curve[] = {{OS64_GEOMETRY_MOVE, {{8, 30}}},
+                                {OS64_GEOMETRY_CUBIC, {{12, 2}, {40, 2}, {44, 30}}},
+                                {OS64_GEOMETRY_LINE, {{20, 40}}},
+                                {OS64_GEOMETRY_CLOSE, {{0}}},
+                                {OS64_GEOMETRY_MOVE, {{30, 44}}},
+                                {OS64_GEOMETRY_QUADRATIC, {{40, 36}, {50, 44}}}};
+    static uint8_t stroked[W * H], filled[W * H];
+    Ledger l = {.cap = 1024 * 1024};
+    Context *c = NULL;
+    assert(start(&l, OS64_GEOMETRY_WORK_DEFAULT, &c) == OK);
+    Outline *o = NULL, *again = NULL;
+    assert(api->stroke(c, curve, COUNT(curve), &identity, 1.0 / 64, &round_stroke, &o) == OK);
+    size_t count = 0, same = 0, allocations = l.calls;
+    assert(api->outline_commands(c, o, NULL, 0, &count) == OK && count > 8);
+    Cmd *out = calloc(count, sizeof(*out));
+    assert(out);
+    assert(api->outline_commands(c, o, out, count - 1, &same) == LIMIT && same == count);
+    assert(out[0].p[0].x == 0 && out[0].p[0].y == 0); /* A short array is left alone. */
+    size_t polls = l.polls;
+    assert(api->outline_commands(c, o, out, count, &same) == OK && same == count);
+    polls = l.polls - polls;
+    assert(allocations == l.calls);
+    os64_geometry_outline_info_t info;
+    uint32_t contours = 0;
+    os64_geometry_point_t begin = {0}, end = {0};
+    for (size_t i = 0; i < count; ++i) {
+        assert(out[i].verb != OS64_GEOMETRY_CLOSE);
+        if (out[i].verb == OS64_GEOMETRY_MOVE) {
+            assert(end.x == begin.x && end.y == begin.y);
+            begin = end = out[i].p[0];
+            ++contours;
+        } else {
+            end = out[i].p[out[i].verb == OS64_GEOMETRY_CUBIC       ? 2
+                           : out[i].verb == OS64_GEOMETRY_QUADRATIC ? 1
+                                                                    : 0];
+        }
+    }
+    assert(end.x == begin.x && end.y == begin.y);
+    assert(api->outline_info(c, o, &info) == OK && info.contours == contours);
+    assert(draw(c, o, identity, stroked, false) == OK);
+    assert(api->path(c, out, count, &identity, 1.0 / 64, &again) == OK);
+    assert(draw(c, again, identity, filled, false) == OK);
+    assert(!memcmp(stroked, filled, sizeof(stroked)));
+    for (size_t i = 1; i <= polls; ++i) {
+        l.cancel_at = l.polls + i;
+        assert(api->outline_commands(c, o, out, count, &same) == CANCEL);
+    }
+    l.cancel_at = 0;
+    assert(api->outline_commands(c, o, NULL, 4, &same) == BAD && !same);
+    assert(api->outline_commands(c, NULL, out, count, &same) == BAD);
+    assert(api->outline_commands(c, o, out, count, NULL) == BAD);
+    assert(api->release(c, again) == OK && api->release(c, o) == OK);
+    /* Nothing stroked, nothing to read. */
+    os64_geometry_stroke_t none = round_stroke;
+    none.width = 0;
+    assert(api->stroke(c, curve, COUNT(curve), &identity, 1.0 / 64, &none, &o) == OK);
+    assert(api->outline_commands(c, o, out, count, &same) == OK && !same);
+    assert(api->release(c, o) == OK);
+    free(out);
+    close_context(&l, c);
+    puts("backend commands: refilled outline equal, contours end where they begin, short array, "
+         "cancellation pass");
+}
 int main(int argc, char **argv)
 {
     artifact_dir = argc > 1 ? argv[1] : NULL;
@@ -576,6 +643,7 @@ int main(int argc, char **argv)
            api->struct_size == sizeof(*api));
     collapsed_curves();
     allocation_bounds();
+    commands_out();
     pen_precision();
     boundaries();
     pictures();

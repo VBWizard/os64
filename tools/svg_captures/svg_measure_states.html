@@ -1,0 +1,73 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>svgt states probe</title>
+<style>
+body { margin: 0; }
+#hidsvg { display: none; }
+#pctwrap { display: none; }
+</style></head>
+<body>
+<!-- builder F37, SVG slice 3 § 6: the states chrome_slice3.txt has no row
+     for, each member asked of each. The root sits at 30,50, 400x300,
+     viewBox 0 0 200 150 (2 CSS px a unit), as svgt_slice3.html's. -->
+<svg id="root" xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 200 150"
+     style="position:absolute; left:30px; top:50px">
+  <path id="vis" d="M0 0 L30 40" stroke="black" stroke-width="10" fill="none" style="visibility:hidden" transform="translate(3 4)"/>
+  <g style="display:none"><path id="gdn" d="M0 0 L30 40" stroke="black" stroke-width="10" fill="none" transform="translate(3 4)"/>
+    <rect id="gdnr" width="30" height="40"/></g>
+  <defs><path id="dfp" d="M0 0 L30 40" stroke="black" stroke-width="10" fill="none" transform="translate(7 8)"/>
+    <rect id="dfr" width="30" height="40"/></defs>
+  <symbol id="sym"><path id="syp" d="M0 0 L30 40" stroke="black" stroke-width="10" fill="none" transform="translate(1 1)"/>
+    <rect id="syr" width="30" height="40"/></symbol>
+  <clipPath id="cp"><path id="cpp" d="M0 0 L30 40" stroke="black" stroke-width="10" fill="none" transform="translate(2 2)"/>
+    <rect id="cpr2" width="30" height="40"/></clipPath>
+  <rect id="r0" width="0" height="40" stroke="black" stroke-width="10"/>
+  <path id="pe" d="" stroke="black" stroke-width="10"/>
+  <path id="pm" d="M5 5" stroke="black" stroke-width="10"/>
+  <path id="pdn" d="M0 0 L30 40" style="display:none" stroke="black" stroke-width="10" fill="none"/>
+</svg>
+<svg id="hidsvg" xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+  <path id="hp" d="M0 0 L30 40" stroke="black" stroke-width="10" fill="none"/>
+  <rect id="hr" width="30" height="40" stroke="black" stroke-width="10"/>
+  <rect id="hpct" width="10%" height="10"/>
+</svg>
+<div id="pctwrap"><svg id="pctsvg" xmlns="http://www.w3.org/2000/svg" width="50%" height="50%">
+  <rect id="pr" width="10%" height="10%" transform="translate(1 2)"/>
+  <path id="pp" d="M0 0 L30 40"/>
+  <circle id="pc" r="10%"/>
+</svg></div>
+<svg id="pctsvg2" xmlns="http://www.w3.org/2000/svg" width="50%" height="50%" style="display:none">
+  <rect id="pr2" width="10%" height="10%"/>
+</svg>
+<script>
+var C = (location.search.match(/c=(\w+)/) || [0, '?'])[1], lines = [];
+var NS = 'http://www.w3.org/2000/svg';
+function el(id) { return document.getElementById(id); }
+function r4(v) { return typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : String(v); }
+function out(id, v) { lines.push(id + '|' + v); }
+function tryit(id, f) { try { out(id, f()); } catch (e) { out(id, 'THROW ' + e.name + (e.message ? ': ' + e.message : '')); } }
+function mx(m) { return m === null ? 'null' : [m.a, m.b, m.c, m.d, m.e, m.f].map(r4).join(','); }
+function pt(p) { return r4(p.x) + ',' + r4(p.y); }
+function stroke(e, pts) { return pts.map(function (q) { try { return e.isPointInStroke({x: q[0], y: q[1]}); } catch (x) { return 'T:' + x.name; } }).join(' '); }
+function run() {
+  var paths = ['vis', 'gdn', 'dfp', 'syp', 'cpp', 'hp', 'pp', 'pdn'];
+  var shapes = ['gdnr', 'dfr', 'syr', 'cpr2', 'hr', 'hpct', 'pr', 'pc', 'pr2', 'r0', 'pe', 'pm'];
+  paths.concat(shapes).forEach(function (id) {
+    tryit('len.' + id, function () { return r4(el(id).getTotalLength()); });
+    tryit('at.' + id, function () { return [0, 10, 25].map(function (d) { try { return pt(el(id).getPointAtLength(d)); } catch (x) { return 'T:' + x.name; } }).join(' '); });
+    // On the line M0 0 L30 40 (its middle 15,20), off it (15,0), at the start.
+    tryit('stroke.' + id, function () { return stroke(el(id), [[15, 20], [15, 0], [0, 0], [30, 2]]); });
+    tryit('ctm.' + id, function () { return mx(el(id).getCTM()); });
+    tryit('sctm.' + id, function () { return mx(el(id).getScreenCTM()); });
+  });
+  tryit('det.rect.at', function () { var d = document.createElementNS(NS, 'rect'); d.setAttribute('width', '3'); d.setAttribute('height', '4'); return pt(d.getPointAtLength(1)); });
+  tryit('det.rect.stroke', function () { var d = document.createElementNS(NS, 'rect'); d.setAttribute('width', '3'); d.setAttribute('height', '4'); d.setAttribute('stroke-width', '4'); return d.isPointInStroke({x: 0, y: 1}); });
+  tryit('det.circle.len', function () { var d = document.createElementNS(NS, 'circle'); d.setAttribute('r', '10'); return r4(d.getTotalLength()); });
+  tryit('det.path.ctm', function () { var d = document.createElementNS(NS, 'path'); d.setAttribute('transform', 'translate(1 2)'); return mx(d.getCTM()) + ' ' + mx(d.getScreenCTM()); });
+  out('END', lines.length);
+  var body = lines.join('\n') + '\nDONE\n';
+  try { var x = new XMLHttpRequest(); x.open('POST', '/report?c=' + C, true); x.send(body); } catch (e) {}
+}
+var hold = new Image(); hold.style.display = 'none'; hold.src = '/hold?c=' + C; document.body.appendChild(hold);
+window.addEventListener('DOMContentLoaded', function () { setTimeout(run, 300); });
+</script>
+</body></html>
