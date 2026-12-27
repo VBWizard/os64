@@ -5235,6 +5235,10 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // the page's own (WAY_ASK_GO).
 // `own`, the target's document asks this of itself, so a javascript:
 // address has no two origins to compare (frame_js_ask).
+// `sandbox`, the asking document's sandbox word at the ask (Page.sandbox),
+// which a file it sends a frame to is judged by as well as by the frame's
+// own (frame_file); 0 for an ask whose document has none, or whose word is
+// not known here (another window's: windows_navigate).
 typedef struct {
     const char *from;
     const way_origin_t *origin;
@@ -5246,6 +5250,7 @@ typedef struct {
     os64_page_request_t *request;
     way_ask_t way;
     bool own;
+    uint32_t sandbox;
 } PageAsk;
 
 static void frame_navigate(Page *c, uint64_t at_us);
@@ -5275,7 +5280,9 @@ static uint32_t frame_sandbox_word(const Page *parent, const os64_html_node_t *e
 // THE RECORD OF A RESPONSE'S SANDBOX: one plain line in `diag` for the
 // document at `url` whose response's Content-Security-Policy refuses it
 // `response` (way_csp_sandbox_hear's word), naming the tokens it is
-// without among those whose doors yonder has. Nothing for 0.
+// without among those yonder has a door for. The line is what the response
+// said; what a door does not enforce is DEBTS.md's (a page's own files,
+// for allow-downloads). Nothing for 0.
 static void sandbox_said(yonder_diag_t *diag, const char *url, uint32_t response)
 {
     static const char *const kTokens[] = {"allow-scripts", "allow-same-origin", "allow-forms", "allow-popups",
@@ -5858,8 +5865,10 @@ typedef struct FrameLoad {
     // not reach its document. A javascript: address's string takes the word
     // of the document it replaces instead (frame_js_commit). Every commit
     // and failure reads this field, so a path that commits before the head,
-    // or without it, commits the snapshot alone.
-    uint32_t sandbox;
+    // or without it, commits the snapshot alone. `asker_sandbox`, the asking
+    // document's word (PageAsk.sandbox), judges a file alone (frame_file)
+    // and reaches no document.
+    uint32_t sandbox, asker_sandbox;
     yonder_mail_t *mail;                // the window's reference; NULL for a local file
     os64_work_id_t job;                 // 0 once reaped
     os64_html_parser_t *parser;         // from the commit to the parse's end
@@ -6785,8 +6794,10 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // All of it is the caller's: the question copies what it keeps.
 // `why_not`, a reply this browser cannot ask for again (a POST's), in
 // libway's words, said on the status line; NULL for one that can be.
-// `word`, the sandbox of the document asked for: one without
-// allow-downloads saves nothing and says so on the record alone.
+// `word`, the frame's sandbox (frame_sandbox_snapshot) with the asking
+// document's own (PageAsk.sandbox): either without allow-downloads saves
+// nothing and says so on the record alone. A file's own response's
+// `sandbox` sandboxes no document and is not asked.
 typedef struct {
     const char *url, *type, *disposition, *referrer, *why_not;
     const way_origin_t *initiator;
@@ -6797,6 +6808,7 @@ typedef struct {
 static void status_rest(const char *text);
 static const char *download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
                                 const char *disposition, os64_dom_blob_t *blob);
+static void frame_keeps(Page *c);
 
 static void frame_file(Page *c, const FrameFile *f)
 {
@@ -6820,9 +6832,11 @@ static void frame_file(Page *c, const FrameFile *f)
         os64_snprintf(line, sizeof(line), "a file, not saved (%s): %s", why, f->url);
         yonder_diag_failed(diag, "frame", line);
     } else {
-        os64_snprintf(line, sizeof(line), "offered to save, and the frame keeps its document: %s is %s, not a page",
-                      f->url, f->type);
-        yonder_diag_fact(diag, "frame file", line);
+        // The address is in the key, so a second file has a line of its own.
+        char key[16 + 160];
+        os64_snprintf(key, sizeof(key), "frame file %.160s", f->url);
+        os64_snprintf(line, sizeof(line), "%s, not a page: offered to save, and the frame keeps its document", f->type);
+        yonder_diag_fact(diag, key, line);
     }
 }
 
@@ -7020,7 +7034,7 @@ static bool frame_js_holds(const Page *c)
 // A navigation of `c` begins, and what it comes to is the frame's birth
 // load: a javascript: address still waiting to run never runs, and what one
 // that has run left navigates nothing, whether the navigation loads, keeps
-// the document at a 204 or commits an about:blank here (rows Scblank, Scrm,
+// the document (frame_keeps) or commits an about:blank here (rows Scblank, Scrm,
 // Scloc and Scnoneb).
 static void frame_js_cancel(Page *c)
 {
@@ -7306,13 +7320,18 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     if (verdict == WAY_FRAME_DATA || verdict == WAY_FRAME_BLOB) {
         memory_answer = frame_memory_take(c, url, verdict == WAY_FRAME_DATA, address == NULL, ask, &memory, line,
                                           sizeof(line));
+        // At its birth the frame has no load to end and none to come, so it
+        // is settled here, as by a load that makes no document.
+        if (birth && (memory_answer == MEMORY_STAYS || memory_answer == MEMORY_FILE))
+            frame_keeps(c);
         if (memory_answer == MEMORY_STAYS) {
             yonder_diag_failed(frames_diag(c), "frame", line);
             return;
         }
         if (memory_answer == MEMORY_FILE) {
             FrameFile file = {.url = url, .type = memory.essence, .referrer = referrer, .initiator = &initiator,
-                              .blob = memory.blob, .word = word, .by_person = ask != NULL && ask->by_person};
+                              .blob = memory.blob, .word = word | (ask != NULL ? ask->sandbox : 0),
+                              .by_person = ask != NULL && ask->by_person};
             frame_file(c, &file);
             os64_dom_blob_release(memory.blob);
             return;
@@ -7424,6 +7443,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     l->local = verdict == WAY_FRAME_LOCAL;
     l->srcdoc = verdict == WAY_FRAME_SRCDOC;
     l->sandbox = word;
+    l->asker_sandbox = ask != NULL ? ask->sandbox : 0;
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), url);
     os64_strcopy(l->referrer, sizeof(l->referrer), referrer);
@@ -8048,7 +8068,7 @@ static void frame_load_filed(Page *c)
     bool again = offer.url[0] != '\0';
     FrameFile file = {.url = again ? offer.url : asked, .type = offer.type, .disposition = offer.disposition,
                       .referrer = referrer, .why_not = again ? NULL : why_not, .initiator = &initiator,
-                      .word = l->sandbox, .by_person = l->by_person};
+                      .word = l->sandbox | l->asker_sandbox, .by_person = l->by_person};
     frame_keeps(c);
     frame_file(c, &file);
 }
@@ -29293,7 +29313,7 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
     PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,
                    nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted, nav->asked_us, nav->blob, NULL,
-                   WAY_ASK_GO, false};
+                   WAY_ASK_GO, false, nav->sandbox};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
         page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
@@ -29637,7 +29657,7 @@ static bool frame_load_ready(const Page *c, uint64_t now)
 }
 
 // Whether a kept document's release (FRAME_OWES_RELEASE) can run: what
-// holds its parent's load after a 204, as Chrome 159 holds it
+// holds its parent's load after a 204 or a file, as Chrome 159 holds it
 // (chrome_f315.txt). A frame inside it still loading holds it, whatever
 // made the document (gk, pmf, waf); its sheets hold it only when a
 // navigation parsed it (a, c, pm), and not when document.open() began it
@@ -39439,14 +39459,19 @@ static bool download_taken(void *ctx, const char *name)
 // Asks where a download of `url` goes, asked from the page at `referrer`
 // ("" for none), named from `disposition` (a Content-Disposition line, NULL
 // for none) or the address. A question already up is brought forward
-// instead: one dialog at a time. Its request is asked as `asked` says:
-// the trip's that found it, or a person's from the page on screen
-// (page_download_asked).
+// instead: one dialog at a time. An address that cannot be saved asks
+// nothing, so it leaves full screen as it is. Its request is asked as
+// `asked` says: the trip's that found it, a frame's (frame_file), or a
+// person's from the page on screen (page_download_asked).
 // `blob` is a blob: address's entry, borrowed: the question holds its own.
 // NULL when it asks, else why it does not, in the record's words.
 static const char *download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
                                 const char *disposition, os64_dom_blob_t *blob)
 {
+    if (!downloadable(url, blob)) {
+        status_rest("Only an http or https address, or a blob: one its page made, can be saved.");
+        return "no address yonder saves from";
+    }
     fs_leave(true);     // yonder asks the person (C.7)
     if (s_ask.url != NULL) {
         if (s_save.window > 0) {
@@ -39455,10 +39480,6 @@ static const char *download_ask(const char *url, const char *referrer, const way
             (void)os64_gui_window_focus(s_save.window);
         }
         return "another file's question is up";
-    }
-    if (!downloadable(url, blob)) {
-        status_rest("Only an http or https address, or a blob: one its page made, can be saved.");
-        return "no address yonder saves from";
     }
     const char *said = yonder_settings_saved_downloads(s_ask.dir, sizeof(s_ask.dir));
     if (!yonder_profile_make_dirs(s_ask.dir)) {
@@ -41071,10 +41092,10 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     bool replace = (navigate->bits & OWL_NAVIGATE_REPLACE) != 0;
     // The asker's base and encryption do not cross the pipe: an
     // about:blank it asks a frame here for resolves no relative reference
-    // and reads as in the clear (DEBTS.md).
+    // and reads as in the clear (DEBTS.md). Nor does its sandbox word.
     PageAsk ask = {from, &origin, false,
                    replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace,
-                   NULL, false, 0, NULL, NULL, WAY_ASK_GO, false};
+                   NULL, false, 0, NULL, NULL, WAY_ASK_GO, false, 0};
     page_navigate(p, address, &ask);
 }
 

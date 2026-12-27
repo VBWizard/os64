@@ -71,8 +71,9 @@ static void ff_doors(void) {
         ff_settle();
         snprintf(what,sizeof(what),"frame files: %s: the file is offered to save, by its server's name",rows[i].how);
         ff_check((ff_asks("https://fixture.test/f.zip","named.zip") || ff_asks("https://fixture.test/f.zip?","named.zip")) &&
-                 frames_record_has("frame file: offered to save, and the frame keeps its document: "
-                                   "https://fixture.test/f.zip") && !frames_record_has("FAILED"),what);
+                 frames_record_has("frame file https://fixture.test/f.zip") &&
+                 frames_record_has(": application/zip, not a page: offered to save, and the frame keeps its document") &&
+                 !frames_record_has("FAILED"),what);
         snprintf(what,sizeof(what),"frame files: %s: it is fetched again as the frame's request, nobody's press",rows[i].how);
         ff_check(s_ask.url!=NULL && s_ask.asked.dest==WAY_DEST_IFRAME && !s_ask.asked.activation &&
                  os64_streq(s_ask.asked.origin.host,"fixture.test") && os64_streq(s_ask.referrer,rows[i].referrer),what);
@@ -134,6 +135,8 @@ static void ff_own_src(void) {
         {"sandboxed, with allow-downloads"," sandbox=allow-downloads","http://other.test/f.zip",FF_ZIP,200,
          "http://other.test/f.zip","named.zip"},
         {"sandboxed, without allow-downloads"," sandbox=allow-scripts","http://other.test/f.zip",FF_ZIP,200,NULL,NULL},
+        {"whose own response says sandbox, which is a document's","","http://other.test/f.zip",
+         FF_ZIP "Content-Security-Policy: sandbox\r\n",200,"http://other.test/f.zip","named.zip"},
         {"after a redirect to another site","","/go","Location: http://other.test/f.zip\r\n",302,
          "http://other.test/f.zip","named.zip"},
     };
@@ -149,8 +152,8 @@ static void ff_own_src(void) {
         snprintf(what,sizeof(what),"frame files: a frame's own src %s: %s",rows[i].name,
                  rows[i].asks!=NULL ? "the file is offered" : "nothing is offered, and the record says why");
         if (rows[i].asks!=NULL)
-            ff_check(ff_asks(rows[i].asks,rows[i].as) && !s_ask.asked.activation && load_record_says("frame file: offered"),
-                     what);
+            ff_check(ff_asks(rows[i].asks,rows[i].as) && !s_ask.asked.activation &&
+                     load_record_says("application/zip, not a page: offered to save"),what);
         else
             ff_check(s_ask.url==NULL && g.status_rest[0]!='O' &&
                      load_record_says("FAILED sandbox: a file (the sandbox has no allow-downloads): "
@@ -196,13 +199,68 @@ static void ff_inside(void) {
         load_open(html);
         fload_settle();
         ff_check((s_ask.url!=NULL)==(allowed!=0) &&
-                 load_record_says(allowed ? "frame file: offered" : "FAILED sandbox: a file (the sandbox has no allow-downloads)"),
+                 load_record_says(allowed ? "not a page: offered to save" : "FAILED sandbox: a file (the sandbox has no allow-downloads)"),
                  allowed ? "frame files: inside a sandboxed frame with allow-downloads a file is offered"
                          : "frame files: inside a sandboxed frame without it none is, whatever the inner frame allows");
         ff_check(os64_streq(load_log(),"b,page"),"frame files: and the frame round it and the page load");
         ff_forget();
         load_drop();
     }
+}
+
+/* A frame's document its response sandboxes: it may send itself to a file
+ * only with allow-downloads, by its script, its link or a frame of its own;
+ * the page round it, which nothing sandboxes, may send that frame to one
+ * either way. */
+static void ff_sandboxed_asker(void) {
+    static const struct { const char *how, *body, *page; bool theirs; } rows[]={
+        {"its own script's location","<script>setTimeout(function(){location.href='/f.zip'},0)</script>",NULL,true},
+        {"its own link, clicked by its script","<a id=l href=/f.zip>f</a><script>setTimeout(function(){"
+         "document.getElementById('l').click()},0)</script>",NULL,true},
+        {"a frame of its own","<iframe src=/f.zip></iframe>",NULL,true},
+        {"its iframe's src, set by the page round it","<p>k</p>","document.getElementById('b').src='/f.zip'",false},
+        {"a link of the page round it, by its window's name","<script>name='b'</script>",
+         "var l=document.createElement('a');l.href='/f.zip';l.target='b';document.body.appendChild(l);l.click()",false},
+    };
+    char what[260], headers[160];
+    for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++)
+        for (int allowed=0;allowed<2;allowed++) {
+            snprintf(headers,sizeof(headers),"Content-Type: text/html\r\nContent-Security-Policy: sandbox allow-scripts%s\r\n",
+                     allowed ? " allow-downloads" : "");
+            fake_answer(NULL,"https://fixture.test/k.html",200,headers,rows[i].body);
+            fake_answer(NULL,"https://fixture.test/f.zip",200,FF_ZIP,"PK");
+            frames_load_page("<iframe id=b name=b src=/k.html></iframe>","https://fixture.test/page",true);
+            ff_settle();
+            if (rows[i].page!=NULL) {
+                check(s_ask.url==NULL && frames_js(rows[i].page),"frame files: the page sends its frame to a file");
+                ff_settle();
+            }
+            bool saved=allowed || !rows[i].theirs;
+            snprintf(what,sizeof(what),"frame files: a document its response sandboxes %s allow-downloads, %s: %s",
+                     allowed ? "with" : "without",rows[i].how,saved ? "the file is offered" : "nothing is, and the record says why");
+            ff_check(saved ? ff_asks("https://fixture.test/f.zip","named.zip")
+                           : s_ask.url==NULL && frames_record_has("FAILED sandbox: a file (the sandbox has no allow-downloads): "
+                                                                  "https://fixture.test/f.zip"),what);
+            ff_forget();
+            frames_load_drop();
+        }
+}
+
+/* Two files a page's frame came to one after the other have a line each. */
+static void ff_lines(void) {
+    check(nc_frame_page()!=NULL,"frame files: a frame to send twice");
+    fake_answer(NULL,"https://fixture.test/1.zip",200,FF_PLAIN_ZIP,"PK");
+    fake_answer(NULL,"https://fixture.test/2.zip",200,FF_PLAIN_ZIP,"PK");
+    check(frames_js("document.getElementById('a').src='/1.zip'"),"frame files: the frame is sent to a file");
+    ff_settle();
+    ff_forget();
+    check(frames_js("document.getElementById('a').src='/2.zip'"),"frame files: and to another");
+    ff_settle();
+    ff_check(ff_asks("https://fixture.test/2.zip","2.zip") && frames_record_has("frame file https://fixture.test/1.zip: ") &&
+             frames_record_has("frame file https://fixture.test/2.zip: "),
+             "frame files: two files one after the other are both on the record");
+    ff_forget();
+    frames_load_drop();
 }
 
 /* Two frames' files at once: the bar asks one question at a time, a
@@ -286,7 +344,7 @@ static void ff_made_here(void) {
                     "document.getElementById('a').src=u;URL.revokeObjectURL(u)"),"frame files: the page gives it a blob");
     ff_settle();
     ff_check(s_ask.url!=NULL && s_ask.blob!=NULL && os64_dom_blob_length(s_ask.blob)==3 &&
-             frames_record_has("frame file: offered to save, and the frame keeps its document: blob:"),
+             frames_record_has("frame file blob:") && frames_record_has("application/zip, not a page: offered to save"),
              "frame files: a blob: file is offered with the bytes the frame took, its address revoked since");
     ff_check(ff_kept(),"frame files: a blob: file leaves the frame its document");
     ff_forget();
@@ -297,6 +355,14 @@ static void ff_made_here(void) {
              "frame files: a data: file meets the refusal a page's own meets");
     ff_check(ff_kept(),"frame files: a data: file leaves the frame its document");
     frames_load_drop();
+    /* As a frame's first address: the frame is settled at the ask. */
+    load_open(FLOAD_LOG "<iframe id=b src='data:application/zip,abc' onload=\"note('b')\"></iframe>");
+    fload_settle();
+    Page *b=frames_of(load_root(),"b");
+    ff_check(os64_streq(load_log(),"page") && b!=NULL && os64_streq(b->way.url,"about:blank") &&
+             load_record_says("0 loaded, 0 refused or failed, 0 loading, 1 stopped by a navigation"),
+             "frame files: a frame born at a data: file hears no load, holds nothing back, and is not said to be loading");
+    load_drop();
 }
 
 /* What a frame shows is what a page shows: a document sent as an
@@ -322,6 +388,8 @@ static void frame_file_cases(void) {
     ff_own_src();
     ff_framing();
     ff_inside();
+    ff_sandboxed_asker();
+    ff_lines();
     ff_two();
     ff_leaving();
     ff_post();

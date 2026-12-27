@@ -18547,7 +18547,10 @@ static void frames_load_cases(void) {
     /* A 401 is a page: the frame shows its body, the record says so, and
      * nobody is asked for a name and a password. A bad certificate is no
      * page. A picture is shown in a frame as a page shows one: the
-     * document image_page writes, which asks for the picture. */
+     * document image_page writes, which asks for the picture. A file is
+     * no failure either: the frame keeps the document it was born with
+     * (test_yonder_frame_files.inc has the question; no downloads folder
+     * can be made here, so none is asked). */
     fake_answer(NULL,"https://a.test/locked",401,"Content-Type: text/html\r\nWWW-Authenticate: Basic realm=\"x\"\r\n",
                 "<p id=x>denied</p>")->reason="Unauthorized";
     fake_answer_t *bad=fake_answer(NULL,"https://b.test/bad",200,html_type,"<p id=x>never</p>");
@@ -18558,9 +18561,10 @@ static void frames_load_cases(void) {
                      "<iframe id=p src=pic.png></iframe><iframe id=z src=file.zip></iframe>","https://fixture.test/page",true);
     (void)frames_load_settle(NULL);
     Page *l=frames_of(&g.page,"l"), *c=frames_of(&g.page,"c"), *p=frames_of(&g.page,"p"), *z=frames_of(&g.page,"z");
-    check(z!=NULL && z->frame_origin.opaque && os64_streq(z->way.url,"about:blank") && !frames_record_has("save it") &&
-          frames_record_has("application/zip, not a page") && frames_record_has("https://fixture.test/file.zip"),
-          "frames load: a body that is no page fails the frame, never a save offer");
+    check(z!=NULL && !z->frame_origin.opaque && !z->frame_failed && os64_streq(z->way.url,"about:blank") &&
+          s_ask.url==NULL && frames_record_has("a file, not saved (the downloads folder cannot be made): "
+                                               "https://fixture.test/file.zip"),
+          "frames load: a file leaves the frame the document it was born with, and the record says why it is not saved");
     check(l!=NULL && os64_streq(frames_text_in(l,"x"),"denied") && frames_record_has("HTTP 401 Unauthorized: https://a.test/locked") &&
           yonder_trip_frame_questions()==questions,
           "frames load: a 401 shows its body in the frame, says so on the record, and asks nobody");

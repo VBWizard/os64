@@ -332,16 +332,18 @@ page's script can see them.
   `IntersectionObserver` callbacks are never called; its window hears no `resize`,
   `scroll`, media list change or `popstate`. Each is a DEBTS.md row; other
   browsers deliver all of them.
-- **A frame never offers to save what it was sent.** A frame's address
-  that answers with something no page is made of (a download, an archive)
-  fails the frame: an empty document, and a FAILED line on the page's
-  record with libway's sentence for what came instead. A picture is shown
-  in the document a page shows one in; a sound, whatever the scripts
-  setting, is not played in a frame: an empty document of its final
-  address's origin and a MISSING line, where other browsers play it.
-  Other browsers start a download from a frame, which is how a page can
-  push a file at someone who never asked for it (yonder.c § A frame's
-  load).
+- **A frame sent straight to a sound does not play it.** Whatever the
+  scripts setting, the frame shows an empty document of the sound's final
+  address's origin and the page's record has a MISSING line, where other
+  browsers play it. A picture is shown, in the document a page shows one
+  in (yonder.c § A frame's load).
+- **A file sent to a frame is asked about, never saved unasked.** Chrome
+  159 saves a file a frame is sent to, a page's own `src` included, without
+  a word (IFRAME.md § A file aimed at a frame). yonder asks first, with
+  the question a page's own file is asked with, so a page that embeds a
+  file puts that question up as it loads, and nothing reaches the disk
+  without a Yes. A `data:` file (DEBTS.md) and a file that answers a POST,
+  both of which Chrome saves, are not saved here, in a frame or in a page.
 - **A frame's navigation aborts its document at the frames' turn, not
   inside the act that asked.** Chrome 159 aborts the document a frame
   shows as the navigation starts, as HTML's navigate does (the frames-f3

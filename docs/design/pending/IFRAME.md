@@ -1656,7 +1656,8 @@ after a redirect.
 | a file by POST | not saved, since a GET of the address cannot fetch it: the status line and the record say so |
 | a `blob:` file | asked about, the question holding the bytes the frame took |
 | a `data:` file | the page's refusal of any `data:` address (DEBTS.md) |
-| any file, in a frame whose sandbox, its own or one round it, has no `allow-downloads` | not saved; the record says why |
+| any file, where the frame's sandbox (its `sandbox` attribute or one round it) or the asking document's (its response's too) has no `allow-downloads` | not saved; the record says why |
+| a file whose own response says `sandbox` | as any other: it sandboxes a document, and this makes none |
 | any file, with a question already up | not saved; the question is brought forward and the record says so |
 | 204 or 205 | no file, whatever else the head says |
 
@@ -1668,12 +1669,16 @@ and it stays when the frame is removed or the page is left; before that the
 load ends with the frame and nothing is asked. A FILE IS JUDGED BEFORE THE
 FRAMING RULE (libway's `way_open`): `X-Frame-Options` and `frame-ancestors`
 speak for a document that would be shown in the frame, and a file is not,
-so it is offered where a document is refused. The record's line is
-`frame file:` with the address and type, or `FAILED frame: a file, not
-saved (why)`. There is no bound on files nobody pressed for, in a page or a
-frame (DEBTS.md). Cases: `tools/test_yonder_frame_files.inc`
-(`YONDER_FRAMES_ONLY=files`) and `tools/test_way_fetch_host.c`; the captures
-are the frames-f3 kit's `named/chrome_door_*.txt`.
+so it is offered where a document is refused. A SANDBOX IS THE FRAME'S AND
+THE ASKER'S: a frame's document its response sandboxes may not send itself
+to a file, by script, link or a frame of its own, while the page round it,
+unsandboxed, may send that frame to one (`named/chrome_door_own.txt`). The
+record's line is `frame file <address>:` with the type, or `FAILED frame: a
+file, not saved (why)`, or `FAILED sandbox:`. There is no bound on files
+nobody pressed for, in a page or a frame (DEBTS.md). Cases:
+`tools/test_yonder_frame_files.inc` (`YONDER_FRAMES_ONLY=files`) and
+`tools/test_way_fetch_host.c`; the captures are the frames-f3 kit's
+`named/chrome_door_*.txt`.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
@@ -1975,7 +1980,8 @@ frame-only steps once the head arrives:
   it is without), and the frames-off closing of a page whose scripts
   setting is on in one `FAILED sandbox` line beside it. Kept differences, each a DEBTS.md row: a worker's script
   response is not read, the rest of CSP is not enforced, and
-  `allow-downloads` is read for a frame's own navigation alone. Cases:
+  `allow-downloads` is read for a frame's navigation alone (§ A file aimed
+  at a frame), never for a page's own. Cases:
   `tools/test_way_sandbox_host.sh` (the header's parse and the maker),
   `tools/test_way_fetch_host.sh` (the leg, the redirect, the cache, the
   304), `YONDER_FRAMES_ONLY=csp tools/test_yonder_scripts_host.sh`

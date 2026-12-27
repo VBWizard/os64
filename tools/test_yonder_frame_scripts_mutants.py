@@ -552,8 +552,8 @@ mutants = [
     # The request is from the source: its Referer and initiator, kept at
     # the commit for document.referrer.
     ('nav-request-from-source', YONDER,
-     '    if (ask != NULL && ask->from != NULL) {\n        os64_strcopy(l->referrer',
-     '    if (0) {\n        os64_strcopy(l->referrer', NAV),
+     '    const char *referrer = ask != NULL && ask->from != NULL ? ask->from : page_referrer_address(c->parent);',
+     '    const char *referrer = page_referrer_address(c->parent);', NAV),
     ('nav-commit-keeps-asker', YONDER,
      '        : head != NULL && c->load != NULL && c->load->asker ? c->load->referrer : NULL;',
      '        : head == NULL && c->load != NULL && c->load->asker ? c->load->referrer : NULL;', NAV),
