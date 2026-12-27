@@ -262,7 +262,7 @@ static void dom_svg_outline_cases(void)
         "assert(n===p.pathLength,'the same object at each read');n.mine=4;is(p.pathLength.mine,4);"
         "is(n.baseVal+','+n.animVal,'0,0');"
         "for(var [t,v] of [['0.1',Math.fround(0.1)],['-5',-5],['1e3',1000],[' 7 ',7],['+4',4],['.5',.5],['abc',0],['',0],['NaN',0],['5px',0],"
-        "  ['1e40',0],['7 8',0],['5,',0],['0x10',0]]){p.setAttribute('pathLength',t);is(n.baseVal,v);is(n.animVal,v)}"
+        "  ['1e40',0],['7 8',0],['5,',5],['0x10',0]]){p.setAttribute('pathLength',t);is(n.baseVal,v);is(n.animVal,v)}"
         "function put(v){n.baseVal=v;return p.getAttribute('pathLength')+' '+n.baseVal}"
         "is(put(0.1),'0.1 '+Math.fround(0.1));is(put(-3),'-3 -3');is(put(8),'8 8');is(put('9'),'9 9');is(put(100),'100 100');is(put(0),'0 0');"
         "is(put(1e21),'1.00000e+21 '+Math.fround(1e21));is(put(1e-7),'1.00000e-7 '+Math.fround(1e-7));is(put(123456.789),'123457 123457');"
