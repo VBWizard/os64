@@ -839,6 +839,9 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
                                 const FTrOld *old, const FTrFate *fate, int32_t nold,
                                 const FTrStart *starts, int32_t nstarts, FTransitionStyles *block,
                                 bool finish, FArena *arena, FAnimation *live, int32_t *nlive);
+// Whether `finish` ended one in the layout that built `t`
+// (flow_transitions_ended). False for no timeline.
+bool f_timeline_transitions_ended(const flow_timeline_t *t);
 
 // Whether `a` and `b` give longhand `p` one value, as the motion compares
 // values (same_value); `from`'s value of `p` written into `to` whole, its

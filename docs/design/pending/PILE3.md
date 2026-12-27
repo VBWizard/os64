@@ -1930,17 +1930,20 @@ thread busy all the time):
   paused: …`). It is the page's state at its tree's time, in view or
   not, and only for a half with a change still to show
   (`flow_motion_pending_in`: not one paused, over, or of nothing that
-  can show). The window loop asks before each paint and
-  after a frame's paint ends, so whatever changes it — a frame, a
-  layout, a script's rebuild, the settings — is said once, and painted.
+  can show); a page that holds none still and has ended a transition for
+  the rule says it is `TOO SLOW TO ANIMATE` in the same place
+  (TRANSITIONS.md § 10, What a stopped page says). The window loop asks
+  before each paint and after a frame's paint ends, so whatever changes
+  it — a frame, a layout, a script's rebuild, the settings — is said
+  once, and painted.
   The standing line's own notices come before the address, which takes
   what they and the modes leave, so a long address never cuts one off.
   The record follows the
   pause out: `off` when animations are turned off, `none` when none has
   a change left to show, and `running` when a layout before the page's
-  first frame came in under the limit. A page with nothing to show,
-  animations turned off, or a frame that failed (said where it failed)
-  says nothing of it;
+  first frame came in under the limit. A page with nothing to show and
+  nothing ended says nothing of it, nor does one with animations turned
+  off; and a frame that failed is said where it failed;
 - otherwise the next frame waits until twice the last one's cost has
   passed since its paint ended — at most a third of the window's time
   spent on motion — and is not due at all while a frame, a layout's or a

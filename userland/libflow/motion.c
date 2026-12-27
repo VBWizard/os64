@@ -164,6 +164,7 @@ struct flow_timeline {
     // took (f_timeline_begin), which go with `from`.
     double now;
     bool keep_css;
+    bool ended;                 // this layout finished a transition at once (f_timeline_transitions_ended)
     flow_transition_counts_t counts;    // carried on from `from`, but `live`
 };
 
@@ -821,6 +822,7 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
             tr_cancel(r, now);
         } else if (finish && (state == F_TR_PENDING || state == F_TR_RUNNING)) {
             tr_finish(r, now);
+            t->ended = true;
         }
         made[nmade++] = r;
     }
@@ -858,6 +860,7 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
             r->born_finished = true;
             t->counts.born_finished++;
             tr_finish(r, now);
+            t->ended = true;
         } else {
             r->state = F_TR_PENDING;
             r->paused = true;
@@ -1030,6 +1033,11 @@ bool flow_timeline_transitions_live(const flow_timeline_t *t)
             return true;
     }
     return false;
+}
+
+bool f_timeline_transitions_ended(const flow_timeline_t *t)
+{
+    return t != NULL && t->ended;
 }
 
 int32_t flow_timeline_transitions(const flow_timeline_t *t)

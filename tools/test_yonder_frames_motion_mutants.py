@@ -285,9 +285,9 @@ mutants = [
     # The costs are compared before a tree is walked, and the frames are
     # asked once each.
     ('pause-walks-before-the-compare', YONDER,
-     '    if (!lay_may && !tick_may)\n        return false;\n    bool lay_owed',
-     '    bool walked = flow_motion_pending_in(p->tree, false);\n    if (!walked && !lay_may && !tick_may)\n'
-     '        return false;\n    bool lay_owed', CASES),
+     '    if (!lay_may && !tick_may && !ended)\n        return MOTION_SAYS_NOTHING;\n    bool lay_owed',
+     '    bool walked = flow_motion_pending_in(p->tree, false);\n    if (!walked && !lay_may && !tick_may && !ended)\n'
+     '        return MOTION_SAYS_NOTHING;\n    bool lay_owed', CASES),
     ('loop-asks-each-frame-twice', YONDER,
      '        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &stepped);\n        if (asked < due)',
      '        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &stepped);\n'

@@ -2939,6 +2939,11 @@ bool flow_transitions_shown(const flow_tree_t *tree, bool ticks)
     return false;
 }
 
+bool flow_transitions_ended(const flow_tree_t *tree)
+{
+    return tree != NULL && tree->styles != NULL && f_timeline_transitions_ended(tree->styles->timeline);
+}
+
 // Whether `n` or anything inside it has a box: what no box stands for
 // draws nothing, wherever the view is.
 static bool motion_drawn(const flow_tree_t *tree, const os64_html_node_t *n)
