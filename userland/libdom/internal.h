@@ -2844,16 +2844,21 @@ JSValue d_content_get(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
                       int property);
 JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
                       int property, JSValueConst value);
-/* innerText (`outer` false) and outerText, read or set (content.c). */
-JSValue d_rendered_text_member(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, bool outer, bool set,
-                               JSValueConst value);
+/* innerText, a script's own innerText and outerText, read or set
+ * (content.c). */
+typedef enum { D_RENDERED_INNER, D_RENDERED_OUTER, D_RENDERED_SCRIPT } DRenderedMember;
+JSValue d_rendered_text_member(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DRenderedMember member,
+                               bool set, JSValueConst value);
 
 enum {
     D_PARENT, D_FIRST, D_LAST, D_PREV, D_NEXT, D_OWNER, D_CHILD_NODES, D_CHILDREN,
     D_FIRST_ELEMENT, D_LAST_ELEMENT, D_PREV_ELEMENT, D_NEXT_ELEMENT,
     D_CHILD_ELEMENT_COUNT, D_PARENT_ELEMENT, D_TYPE, D_NAME, D_TAG, D_DOCUMENT_ELEMENT, D_HEAD, D_BODY,
     D_TEXT_CONTENT, D_NODE_VALUE, D_DATA, D_INNER_HTML, D_OUTER_HTML,
-    D_ID, D_CLASS, D_VALUE, D_CHECKED, D_SELECTED_INDEX, D_CONTROL_TYPE
+    D_ID, D_CLASS, D_VALUE, D_CHECKED, D_SELECTED_INDEX, D_CONTROL_TYPE,
+    /* d_content_set's alone: D_TEXT_CONTENT by a script's own member, whose
+     * text the script then counts as given (TRUSTED_TYPES.md § 5.10). */
+    D_SCRIPT_CONTENT
 };
 enum {
     D_APPEND, D_INSERT, D_REMOVE, D_REPLACE, D_CLONE, D_GET_ID, D_GET_TAG,

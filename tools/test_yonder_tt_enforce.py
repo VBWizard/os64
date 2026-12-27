@@ -25,6 +25,7 @@ PAGES = {
     'realms': ('none', 'req'),
     'births': ('none',),
     'documents': ('req',),
+    'slots': ('none', 'req'),
 }
 # A page whose rows need more windows than yonder gives one page (DEBTS.md,
 # "A frame that was touched keeps its window's slot"), visited a part at a

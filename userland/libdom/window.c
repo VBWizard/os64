@@ -2829,9 +2829,16 @@ const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *
     return prepared->text;
 }
 
-/* One script of a window's document, connected, unstarted and not empty:
- * judged where the document asks about its text (TRUSTED_TYPES.md § 5.10),
- * marked started, handed to the host, and run here when the host answers
+/* script_empty for a script whose text has been judged: the text that would
+ * run, `text` when a policy answered one, is what is empty or not. */
+static bool judged_empty(const os64_html_node_t *script, const char *text, size_t length)
+{
+    bool src = os64_html_attr(script, "src") != NULL;
+    return text != NULL ? !src && length == 0 : script_empty(script, src);
+}
+
+/* One script of a window's document, connected and unstarted: judged where
+ * the document asks about its text (TRUSTED_TYPES.md § 5.10), marked started, handed to the host, and run here when the host answers
  * RUN. A refused one is left unmarked, so connecting it again asks again.
  *
  * The check may have run a default policy, so the script is looked at anew
@@ -2848,7 +2855,7 @@ static int script_prepare(os64_dom_t *owner, const os64_html_node_t *script)
     if (judged <= 0) return judged;
     os64_dom_script_kind_t kind = os64_dom_script_kind(script);
     owner = d_owner(owner, script);
-    if (kind == OS64_DOM_SCRIPT_NONE || !d_in_window_tree(owner, script) ||
+    if (kind == OS64_DOM_SCRIPT_NONE || judged_empty(script, text, length) || !d_in_window_tree(owner, script) ||
         d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
         os64_free(text);
         return 0;
@@ -2897,9 +2904,11 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
 {
     for (size_t i = 0; i < count; i++) {
         const os64_html_node_t *script = scripts[i];
-        if (!html_element(script, OS64_HTML_TAG_SCRIPT) || script_marked(script) ||
-            script_empty(script, os64_html_attr(script, "src") != NULL) || script_held(script)) continue;
+        if (!html_element(script, OS64_HTML_TAG_SCRIPT) || script_marked(script) || script_held(script)) continue;
         os64_dom_t *owner = d_owner(dom, script);
+        /* One with no text is asked about too, when it had one no sink took
+         * away, and runs what is answered. */
+        if (!d_trusted_asks(owner) && script_empty(script, os64_html_attr(script, "src") != NULL)) continue;
         bool runs = os64_dom_script_kind(script) != OS64_DOM_SCRIPT_NONE;
         if (!d_in_window_tree(owner, script)) {
             if (d_connected(script)) {
@@ -2908,9 +2917,10 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
                 char *text;
                 size_t length;
                 int judged = d_script_judged(owner, script, &text, &length);
+                bool empty = judged_empty(script, text, length);
                 os64_free(text);
                 if (judged < 0) return -1;
-                if (runs && judged > 0 && !d_in_window_tree(d_owner(dom, script), script) && d_connected(script))
+                if (runs && !empty && judged > 0 && !d_in_window_tree(d_owner(dom, script), script) && d_connected(script))
                     (void)d_script_mark(d_owner(dom, script), script);
             }
         } else if (d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {

@@ -556,14 +556,11 @@ static JSValue property(JSContext *ctx, JSValueConst self, int argc,
     magic &= ~D_SET;
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
     if (set && magic == D_TEXT_CONTENT) {
-        /* Node.textContent takes a TrustedScript whatever the node, and a
-         * script's is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
-         * 14). */
-        bool script = node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
-                      node->tag == OS64_HTML_TAG_SCRIPT;
-        JSValue own = d_trusted_text(dom, ctx, value, D_TRUSTED_SCRIPT, script
-                                     ? D_SINK_OF("HTMLScriptElement", "textContent", D_SINK_SET, D_EMPTY_NULLISH)
-                                     : NULL);
+        /* Node.textContent takes a TrustedScript whatever the node, and
+         * checks nothing: a script has a textContent of its own, which is
+         * the sink (elements.c). Called on a script, this one leaves it a
+         * text no sink gave it. */
+        JSValue own = d_trusted_text(dom, ctx, value, D_TRUSTED_SCRIPT, NULL);
         if (JS_IsException(own)) return own;
         JSValue result = d_content_set(dom, ctx, node, magic, own);
         JS_FreeValue(ctx, own);

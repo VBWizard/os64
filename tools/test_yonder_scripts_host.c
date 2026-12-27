@@ -7834,7 +7834,48 @@ static void loop_view_cases(void) {
     loop_view_cold_cases();
     loop_view_off();
 }
+/* A script changed between two pieces of its own arrival, where a policy
+ * requires trusted types (TRUSTED_TYPES.md § 5.10): the parser's text is no
+ * longer the whole answer, so the default policy is asked when its turn
+ * comes, and what it answers runs. One refused is not a started script:
+ * connected again, it is asked about again. A module is passed by. */
+static void loop_script_changed(void) {
+    static const struct { const char *name, *type, *how, *want; } kCases[]={
+        {"answered","","1","HTMLScriptElement text,first,second,C,end,again"},
+        {"refused","","null","HTMLScriptElement text,end,again,HTMLScriptElement text,first,second,C"},
+        {"a module"," type=module","1","end,again"}};
+    char rest[1600], name[160];
+    for(size_t i=0;i<sizeof(kCases)/sizeof(kCases[0]);i++) {
+        snprintf(rest,sizeof(rest),"<meta http-equiv=Content-Security-Policy content=\"require-trusted-types-for 'script'\">"
+            "<body><p id=out></p><script>var log=[],how=%s;function said(){out.firstChild.data=log.join()}"
+            "out.append('-');trustedTypes.createPolicy('default',{createScript:function(s,t,k){log.push(k);"
+            "return how===null?null:s+\";log.push('C')\"}});"
+            "setTimeout(function(){changed.append('/*added*/')},0)</script>"
+            "<script id=changed%s>log.push('first');",kCases[i].how,kCases[i].type);
+        stream_window();
+        g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
+        start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+        char *html=pad_page(rest);
+        way_head_t h=stream_head("text/html","",false);
+        yonder_mail_post_head(g.stream.mail,&h);
+        stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+        free(html);
+        bool rested=loop_settle();
+        now_ms+=20;
+        rested=loop_settle() && rested && g.stream.active;
+        const char *tail="log.push('second')</script><script>log.push('end')</script><script>log.push('again');how=1;"
+            "changed.type==='module'||document.body.appendChild(changed);said()</script>";
+        stream_post_body((const uint8_t *)tail,strlen(tail),YONDER_STREAM_CHUNK);
+        stream_post_verdict(true,OS64_FETCH_OK,"");
+        rested=loop_settle() && rested;
+        snprintf(name,sizeof(name),"loop: a script changed while it arrives, %s",kCases[i].name);
+        check(rested && probe_text_is("out",kCases[i].want),name);
+        loop_drop();
+    }
+}
+
 static void loop_cases(void) {
+    loop_script_changed();
     loop_view_cases();
     loop_throw_after_queue();
     loop_string_timer_throws();

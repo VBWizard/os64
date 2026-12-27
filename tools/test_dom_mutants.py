@@ -551,11 +551,9 @@ mutants = [
      '        os64_html_parser_abandon(parser);\n        d_free(owner, made);\n        return NULL;\n    }\n'),
     # A script's text (elements.c): its own accessor, and its child text.
     ('script-text-installed', 'methods', 'elements',
-     'if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,',
-     'if (false && d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,'),
+     '{"text", E_SCRIPT_TEXT}, {"textContent"', '{"textContent"'),
     ('script-text-is-child-text', 'methods', 'elements',
-     'return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);',
-     'return magic != E_TITLE_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);'),
+     'return magic == E_ANCHOR_TEXT || magic == E_SCRIPT_CONTENT ? d_content_get(', 'return magic != E_TITLE_TEXT ? d_content_get('),
     # The name-only interfaces (name_only.c, svg_geometry.c's tags; LIBDOM.md
     # § The name-only interfaces), held to the SVG capture, and the census
     # that names them.

@@ -49,12 +49,17 @@ DOCUMENTS = (REPLAY, 'documents')
 INHERIT = (REPLAY, 'inherit')
 JSURL = (REPLAY, 'jsurl')
 JSSTRING = (REPLAY, 'jsstring')
+SLOTS = (REPLAY, 'slots/req')
+SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 
 CHECK_C = 'userland/libdom/trusted_check.c'
 TYPES_C = 'userland/libdom/trusted_types.c'
 WINDOW_C = 'userland/libdom/window.c'
 ATTR_C = 'userland/libdom/attr.c'
 CORE_C = 'userland/libdom/core.c'
+CONTENT_C = 'userland/libdom/content.c'
+ELEMENTS_C = 'userland/libdom/elements.c'
+HTML_DOM_C = 'userland/libhtml/dom.c'
 CONTEXT_INC = 'userland/libdom/browsing_context.inc'
 YONDER_C = 'userland/apps/yonder/yonder.c'
 SCRIPTS_C = 'userland/apps/yonder/scripts.c'
@@ -147,19 +152,35 @@ mutants = [
      (NODES, SINKS)),
     ('script-given-not-heard', CHECK_C, '    if (given != NULL && given->script == script) {',
      '    if (given != NULL && given->script == script && false) {', (NODES, SINKS)),
-    ('script-gone-from-its-tree-runs', WINDOW_C, 'if (kind == OS64_DOM_SCRIPT_NONE || !d_in_window_tree(owner, script) ||',
-     'if (kind == OS64_DOM_SCRIPT_NONE ||', (DURING,)),
+    ('script-gone-from-its-tree-runs', WINDOW_C, 'judged_empty(script, text, length) || !d_in_window_tree(owner, script) ||',
+     'judged_empty(script, text, length) ||', (DURING,)),
     ('script-moved-asked-by-its-first-window', WINDOW_C,
      '    os64_dom_script_kind_t kind = os64_dom_script_kind(script);\n    owner = d_owner(owner, script);\n',
      '    os64_dom_script_kind_t kind = os64_dom_script_kind(script);\n', (DURING,)),
     ('script-own-text-runs', WINDOW_C, 'run_inside(owner, script, text != NULL ? &prepared : NULL)',
      'run_inside(owner, script, NULL)', (NODES, SINKS)),
-    ('script-of-no-window-unasked', WINDOW_C, 'int judged = d_script_judged(owner, script, &text, &length);\n                os64_free(text);',
-     'int judged = 1; text = NULL; length = 0; (void)length;\n                os64_free(text);', (DOCUMENTS,)),
+    ('script-of-no-window-unasked', WINDOW_C, 'int judged = d_script_judged(owner, script, &text, &length);\n                bool empty',
+     'int judged = 1; text = NULL; length = 0;\n                bool empty', (DOCUMENTS,)),
     ('script-of-no-type-unasked', WINDOW_C, '} else if ((runs || d_trusted_asks(owner)) && script_prepare(',
      '} else if (runs && script_prepare(', (NODES, SINKS)),
     ('script-inline-own-text', SCRIPTS_C, '    if (given != NULL) {\n        it->source = length <= cap',
      '    if (given != NULL && false) {\n        it->source = length <= cap', (NODES, SINKS)),
+    # Whose member the sink is, a script with no text, and one changed while
+    # its parser read it.
+    ('script-inherited-text-is-given', CONTENT_C, '        if (own) d_script_give(dom, &given, node, &string);',
+     '        own = true;\n        if (own) d_script_give(dom, &given, node, &string);', (SLOTS,)),
+    ('script-content-gives-nothing', ELEMENTS_C, 'script ? D_SCRIPT_CONTENT : D_TEXT_CONTENT, text)',
+     'D_TEXT_CONTENT, text)', (SLOTS,)),
+    ('script-inherits-its-content', ELEMENTS_C, '{"text", E_SCRIPT_TEXT}, {"textContent", E_SCRIPT_CONTENT}, ',
+     '{"text", E_SCRIPT_TEXT}, ', (SLOTS,)),
+    ('script-empty-unasked', WINDOW_C, 'if (!d_trusted_asks(owner) && script_empty(', 'if (script_empty(', (SLOTS,)),
+    ('script-answered-nothing-starts', WINDOW_C, ' || judged_empty(script, text, length) ||', ' ||', (SLOTS,)),
+    ('script-changed-while-read-is-the-parsers', CHECK_C, '    if (reading) {\n', '    if (reading) return;\n    if (reading) {\n',
+     (SLOTS,)),
+    ('script-parsers-text-is-a-change', HTML_DOM_C, '    c->parsed = d->parser_tells;', '    c->parsed = false;', (SLOTS, SINKS)),
+    ('script-changed-while-read-unasked', SCRIPTS_C, '    it->asks = asks;\n', '    it->asks = false;\n', (SCRIPTS,)),
+    ('script-refused-stays-started', CHECK_C, '    if (judged == 0 && script != NULL)\n', '    if (judged == 0 && script != NULL && false)\n',
+     (SCRIPTS,)),
     # An address's code.
     ('address-not-judged', CHECK_C, 'if (dom == NULL || dom->closed || !d_trusted_asks(dom)) return true;\n    if (os64_js_realm_task_begin',
      'if (dom == NULL || !dom->closed) return true;\n    if (os64_js_realm_task_begin', (JSURL,)),

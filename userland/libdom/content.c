@@ -165,6 +165,8 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
                       int property, JSValueConst value)
 {
     if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return JS_EXCEPTION;
+    bool own = property == D_SCRIPT_CONTENT;
+    if (own) property = D_TEXT_CONTENT;
     if (property == D_OUTER_HTML) return outer_html_set(dom, ctx, node, value);
     if (property == D_DATA && node->kind != OS64_HTML_TEXT && node->kind != OS64_HTML_COMMENT &&
         node->kind != OS64_HTML_PI)
@@ -176,9 +178,10 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
         return JS_ThrowTypeError(ctx, "innerHTML requires an element");
     DString string = {0};
     /* innerHTML is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, rows 1
-     * and 4), an HTML document's with parser options to judge. textContent's
-     * is Node's member's (node.c): this function is other members' way to
-     * set an element's text too, whose value is a plain string. */
+     * and 4), an HTML document's with parser options to judge. A script's
+     * textContent's is its own member's (elements.c): this function is
+     * other members' way to set an element's text too, whose value is a
+     * plain string. */
     DHtmlOptions options = {0};
     bool converted;
     if (property == D_INNER_HTML) {
@@ -232,9 +235,9 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
         if (string.length != 0)
             replacement = os64_html_create_text(dom->document, string.data, string.length, &status);
         DScriptGiven given;
-        d_script_give(dom, &given, node, &string);
+        if (own) d_script_give(dom, &given, node, &string);
         if (status == OS64_HTML_OK) status = d_replace_content(dom, (os64_html_node_t *)node, replacement);
-        d_script_given_end(dom, &given);
+        if (own) d_script_given_end(dom, &given);
     }
     d_string_free(dom, &string);
     if (status < 0) return d_html_error(ctx, status);
@@ -713,12 +716,12 @@ static JSValue outer_html_set(os64_dom_t *dom, JSContext *ctx, const os64_html_n
 }
 
 static JSValue rendered_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst value,
-                            bool outer)
+                            DRenderedMember member)
 {
-    /* innerText takes a TrustedScript, and a script's is a Trusted Types
-     * sink (TRUSTED_TYPES.md § 3.1, row 15); outerText takes a string.
+    /* innerText takes a TrustedScript, and a script's own is a Trusted
+     * Types sink (TRUSTED_TYPES.md § 3.1, row 15); outerText takes a string.
      * [LegacyNullToEmptyString]: null is "", anything else a string. */
-    bool script = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_SCRIPT;
+    bool outer = member == D_RENDERED_OUTER, script = member == D_RENDERED_SCRIPT;
     JSValue given = outer ? JS_DupValue(ctx, value)
                           : d_trusted_text(d_owner(dom, node), ctx, value, D_TRUSTED_SCRIPT, script
                               ? D_SINK_OF("HTMLScriptElement", "innerText", D_SINK_SET, D_EMPTY_NULL) : NULL);
@@ -750,9 +753,9 @@ static JSValue rendered_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
     }
     if (status >= 0 && !outer) {
         DScriptGiven script_given;
-        d_script_give(dom, &script_given, node, &string);
+        if (script) d_script_give(dom, &script_given, node, &string);
         int placed = d_tree_change(dom, ctx, D_REPLACE_CHILDREN, node, fragment, NULL);
-        d_script_given_end(dom, &script_given);
+        if (script) d_script_given_end(dom, &script_given);
         d_string_free(converted_by, &string);
         return placed < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
@@ -761,9 +764,9 @@ static JSValue rendered_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
     return replace_joined(dom, ctx, parent, fragment, node) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
-JSValue d_rendered_text_member(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, bool outer, bool set,
-                               JSValueConst value)
+JSValue d_rendered_text_member(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DRenderedMember member,
+                               bool set, JSValueConst value)
 {
     dom = d_owner(dom, node);
-    return set ? rendered_set(dom, ctx, node, value, outer) : rendered_text(dom, ctx, node);
+    return set ? rendered_set(dom, ctx, node, value, member) : rendered_text(dom, ctx, node);
 }

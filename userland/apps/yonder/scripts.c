@@ -44,6 +44,9 @@ typedef struct {
     uint64_t job;                   // while FETCHING
     char *source;
     size_t length;
+    // A script changed while its parser read it, in a document whose policy
+    // asks about a script's text: judged when its turn comes, before it runs.
+    bool asks;
     // A `src` script whose body the cache holds: its compiled form, when
     // one was kept for this text, and where a compile's is kept. Freed
     // with the source.
@@ -3727,13 +3730,19 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
     }
     if (sandbox_refuses_script(s, script))
         return YONDER_STOP_RESUME;
+    bool src = os64_html_attr(script, "src") != NULL;
+    bool asks = !src && os64_dom_script_asks(s->dom, script);
+    // A module's text and a map's are read here, before a policy could
+    // answer for them, so one that would be asked about is passed by as a
+    // refused script is, unstarted (DEBTS.md).
+    if (asks && os64_dom_script_kind(script) != OS64_DOM_SCRIPT_CLASSIC)
+        return YONDER_STOP_RESUME;
     if (not_classic(s, script, true, &map) || nomodule(s, script)) {
         if (map == NULL || s->dead)
             return YONDER_STOP_RESUME;
         s->blocking = (int32_t)(map - s->items);
         return YONDER_STOP_BLOCK;
     }
-    bool src = os64_html_attr(script, "src") != NULL;
     Mode mode = !src ? MODE_BLOCKING
               : os64_html_attr(script, "async") != NULL ? MODE_ASYNC
               : os64_html_attr(script, "defer") != NULL ? MODE_DEFER
@@ -3741,6 +3750,7 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
     Item *it = item_new(s, script, mode);
     if (it == NULL)
         return YONDER_STOP_RESUME;
+    it->asks = asks;
     // Started now, binding or none: a page's first async or deferred script
     // waits here while the scripts after it may move it, fill it or give it
     // another src, which must not prepare it a second time.
@@ -3923,13 +3933,13 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         it->source = NULL;
         it->bytecode = NULL;
         // A javascript: address's code is judged first, whoever gave the
-        // address, in the document it is about to run in; refused, or its
-        // document gone by what the policy did, it runs nothing and leaves
-        // nothing.
-        if (it->mode == MODE_ADDRESS) {
+        // address, in the document it is about to run in, and so is a
+        // script changed while its parser read it; refused, or its document
+        // gone by what the policy did, it runs nothing and leaves nothing.
+        if (it->mode == MODE_ADDRESS || it->asks) {
             char *text;
             size_t text_length;
-            bool lets = os64_dom_address_judged(s->dom, source, length, &text, &text_length, out);
+            bool lets = os64_dom_source_judged(s->dom, it->node, source, length, &text, &text_length, out);
             it = &s->items[index];
             if (text != NULL) {
                 os64_free(source);

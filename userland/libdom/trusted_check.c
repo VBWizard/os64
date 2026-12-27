@@ -536,19 +536,24 @@ static void gather_before(Gather *g, const os64_html_node_t *script, const os64_
 /* A change to an unstarted script's child text, by anything but its parser.
  * One of its own members setting it (`script_given`) leaves the slot what
  * that member was given, "the child text" when the two are the same, as
- * they are but for an innerText with a line break. */
+ * they are but for an innerText with a line break.
+ *
+ * One its parser is still reading has no text given yet, only what a member
+ * gave it: a change now takes the parser's word for the whole script away,
+ * whatever the parser adds after it. */
 static void script_text_changed(os64_dom_t *dom, const os64_html_change_t *change)
 {
     const os64_html_node_t *script = change->kind == OS64_HTML_CHANGE_TEXT ? change->target->parent : change->target;
-    if (!html_script(script) || (script->binding & (D_BINDING_STARTED | OS64_HTML_BINDING_CUT)) ||
-        os64_html_text_unfinished(script)) return;
+    if (change->parsed || !html_script(script) ||
+        (script->binding & (D_BINDING_STARTED | OS64_HTML_BINDING_CUT))) return;
+    bool reading = os64_html_text_unfinished(script);
     const DScriptGiven *given = dom->script_given;
     if (given != NULL && given->script == script) {
         /* The set is one change, heard here. What the script does next, or
          * a policy asked about it, is no member's doing. */
         dom->script_given = given->before;
         kept_drop(dom, script);
-        if (child_text_is(script, given->text, given->length)) {
+        if (!reading && child_text_is(script, given->text, given->length)) {
             os64_html_set_binding(script, (uint8_t)(script->binding & ~D_BINDING_SCRIPT_TEXT));
             return;
         }
@@ -558,6 +563,10 @@ static void script_text_changed(os64_dom_t *dom, const os64_html_change_t *chang
         return;
     }
     if (script->binding & D_BINDING_SCRIPT_TEXT) return;
+    if (reading) {
+        slot_keep(dom, script, NULL, 0);
+        return;
+    }
     Gather was = {0};
     gather_before(&was, script, change);
     char *copy = d_alloc(dom, was.length + 1);
@@ -638,19 +647,33 @@ int d_script_judged(os64_dom_t *dom, const os64_html_node_t *script, char **text
     return judged;
 }
 
-/* A `javascript:` address's code, about to run in this document (§ 5.6, row
- * 28): judged as a task of its own, since a policy's callback may run. */
-bool os64_dom_address_judged(os64_dom_t *dom, const char *source, size_t source_length, char **text, size_t *length,
-                             os64_js_outcome_t *outcome)
+bool os64_dom_script_asks(const os64_dom_t *dom, const os64_html_node_t *script)
+{
+    return dom != NULL && !dom->closed && d_trusted_asks(dom) && html_script(script) && !slot_matches(dom, script);
+}
+
+/* Code about to run in this document outside any script's: a `javascript:`
+ * address's (§ 5.6, row 28), or that of a script its parser handed over with
+ * a text not all the parser's. Judged as a task of its own, since a policy's
+ * callback may run. */
+bool os64_dom_source_judged(os64_dom_t *dom, const os64_html_node_t *script, const char *source,
+                            size_t source_length, char **text, size_t *length, os64_js_outcome_t *outcome)
 {
     *text = NULL;
     os64_memset(outcome, 0, sizeof(*outcome));
     if (dom == NULL || dom->closed || !d_trusted_asks(dom)) return true;
-    if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, "javascript: address", outcome) != OS64_JS_OK)
+    if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, script != NULL ? "script text" : "javascript: address",
+                                 outcome) != OS64_JS_OK)
         return false;
     os64_js_outcome_t access;
     JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
-    int judged = ctx == NULL ? 0 : run_judged(dom, ctx, source, source_length, "Location href", text, length);
+    int judged = ctx == NULL ? 0
+        : run_judged(dom, ctx, source, source_length, script != NULL ? "HTMLScriptElement text" : "Location href",
+                     text, length);
+    /* A refused script is not a started one: connected again, it is asked
+     * about again, its slot by now "". */
+    if (judged == 0 && script != NULL)
+        os64_html_set_binding(script, (uint8_t)(script->binding & ~D_BINDING_STARTED));
     os64_js_status_t status = d_task_finish(dom, outcome);
     if (judged > 0 && (status == OS64_JS_OK || status == OS64_JS_EXCEPTION)) return true;
     os64_free(*text);

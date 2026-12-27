@@ -939,3 +939,37 @@ enforce/req req|window|names|HTML methods|result
   ok string Element:afterHTMLUnsafe,appendHTMLUnsafe,beforeHTMLUnsafe,getHTML,innerHTML,insertAdjacentHTML,outerHTML,prependHTMLUnsafe,replaceWithHTMLUnsafe,setHTMLUnsafe ShadowRoot:appendHTMLUnsafe,getHTML,innerHTML,prependHTMLUnsafe,setHTMLUnsafe Document:createDocumentFragment,parseHTMLUnsafe,write...(318)
 enforce/req_ro req_ro|window|names|HTML methods|result
   ok string Element:afterHTMLUnsafe,appendHTMLUnsafe,beforeHTMLUnsafe,getHTML,innerHTML,insertAdjacentHTML,outerHTML,prependHTMLUnsafe,replaceWithHTMLUnsafe,setHTMLUnsafe ShadowRoot:appendHTMLUnsafe,getHTML,innerHTML,prependHTMLUnsafe,setHTMLUnsafe Document:createDocumentFragment,parseHTMLUnsafe,write...(318)
+
+= **Under the Chrome agent many of the binding's refusals keep libdom's words.
+slots/none none|window|member|HTMLScriptElement.textContent read on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/none none|window|member|HTMLScriptElement.textContent set on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/none none|window|member|HTMLScriptElement.innerText read on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/none none|window|member|HTMLScriptElement.innerText set on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/none none|window|member|Node.textContent read on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/none none|window|member|Node.textContent set on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/none none|window|member|HTMLElement.innerText read on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/none none|window|member|HTMLElement.innerText set on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/req req|window|member|HTMLScriptElement.textContent read on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/req req|window|member|HTMLScriptElement.textContent set on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/req req|window|member|HTMLScriptElement.innerText read on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/req req|window|member|HTMLScriptElement.innerText set on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/req req|window|member|Node.textContent read on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/req req|window|member|Node.textContent set on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/req req|window|member|HTMLElement.innerText read on an object|result
+  throws TypeError: Expected a node from this binding cluster
+slots/req req|window|member|HTMLElement.innerText set on an object|result
+  throws TypeError: Expected a node from this binding cluster

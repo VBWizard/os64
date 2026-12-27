@@ -316,8 +316,8 @@ that hands its value to a shared function.
 | 11 | iframe.srcdoc | H, `HTMLIFrameElement srcdoc` | `frames.c` `frame_member`, then `d_reflection_set` (`d_string`), which serves every string reflection | `d_trusted_text` H, at `frame_member`'s srcdoc row | the same row; never in `d_reflection_set` |
 | 12 | setAttribute, setAttributeNS, toggleAttribute, setAttributeNode, Attr.value, for an attribute the type table names | the type table's kind; `Element onclick`, `HTMLIFrameElement srcdoc`, `HTMLScriptElement src`, and so on | `node.c` attribute; `attr.c` `set_attribute_ns`; `set_attribute_node`, which also serves NamedNodeMap's setNamedItem and setNamedItemNS; `attr_member`, then `attr_value_set`, for Attr.value, nodeValue and textContent; all store through `attr.c` `door` | `d_trusted_attribute_text`: a trusted value of any kind gives its kept text, whatever the attribute, since the value is `(TrustedType or DOMString)` (Chrome 159: `chrome_hand_pages.txt`, `strings|`); anything else today's conversion | one function every entry calls before its conversion. setAttributeNode and an attached Attr.value pass the Attr's string, which is why Chrome refuses a TrustedScript there |
 | 13 | script.text | S, `HTMLScriptElement text` | `elements.c` `element_member` (`JS_ToString`), then `d_content_set` | `d_trusted_text` S, at the entry | the entry |
-| 14 | script.textContent | S, `HTMLScriptElement textContent` | `node.c` property, then `d_content_set`; an Attr's, `attr.c` | `d_trusted_text` S in `node.c`'s setter and `attr.c`'s: the member takes a TrustedScript on any node, and is a sink on a script alone (`chrome_hand_pages.txt`, `members`) | the same place, for a script |
-| 15 | script.innerText | S, `HTMLScriptElement innerText` | `mixin.c` `rendered_text_accessor`, then `content.c` `rendered_set` | `d_trusted_text` S, on any HTML element; outerText takes a string and is no sink (`members`) | the entry, for a script |
+| 14 | script.textContent | S, `HTMLScriptElement textContent` | `node.c` property, then `d_content_set`; an Attr's, `attr.c` | `d_trusted_text` S in `node.c`'s setter and `attr.c`'s: the member takes a TrustedScript on any node, and is a sink on a script alone (`chrome_hand_pages.txt`, `members`) | a member of HTMLScriptElement's own, `elements.c` `element_member`. Node's, called on a script, checks nothing and leaves a text row 16 asks about (`chrome_hand_slots.txt`, `member`) |
+| 15 | script.innerText | S, `HTMLScriptElement innerText` | `mixin.c` `rendered_text_accessor`, then `content.c` `rendered_set` | `d_trusted_text` S, on any HTML element; outerText takes a string and is no sink (`members`) | HTMLScriptElement's own, as row 14's; HTMLElement's checks nothing |
 | 15a | append, prepend, replaceChildren, before, after, replaceWith | none; the member's type is `(Node or DOMString or TrustedScript)` | `mixin.c` `args_of`, `d_string` | `d_trusted_string` S, with no sink named: a TrustedScript is its kept text whatever the node (`members`) | TT-2's capture; the text it leaves in a script is row 16's |
 | 16 | a script's text at prepare | S, `HTMLScriptElement text` | libdom-inserted: `window.c` `d_script_connected`; yonder's: `scripts.c` `inline_source` and `yonder_scripts_connected` | nothing: the text slot is TT-2's | each script element keeps a text slot that the Script sinks above write; at prepare, child text that differs from the slot asks the default policy, and with no answer the script does not run. A parser-inserted script is trusted |
 | 17 | script.src | U, `HTMLScriptElement src` | `mixin.c` `reflect`, the script-src row (shared with a and link href); the attribute through row 12 | `d_trusted_text` U, at that row | the same row |
@@ -1076,10 +1076,10 @@ table only once the two differ:
 
 | event | the slot becomes |
 |---|---|
-| the parser ends a script (a page's, write's, a fragment's, DOMParser's) | SAME |
-| `text`, `textContent`, `innerText` set through § 5.5, policy or none | SAME. `innerText` given a line break makes `<br>` elements, which are no child text, so there it is KEPT: the text given |
+| the parser ends a script (a page's, write's, a fragment's, DOMParser's) | SAME, unless a script changed its children while the parser read it: then EMPTY from that change, or KEPT, the text one of the three members below gave it, and what the parser adds after changes neither (`chrome_hand_slots.txt`, `during`) |
+| HTMLScriptElement's own `text`, `textContent`, `innerText` set through § 5.5, policy or none | SAME. `innerText` given a line break makes `<br>` elements, which are no child text, so there it is KEPT: the text given |
 | a clone or an import of it | EMPTY; "already started" is copied, so a run script's clone neither runs nor asks |
-| its child text about to change by anything else, `innerHTML = TrustedHTML` included | an unstarted script's SAME becomes KEPT, the text copied before the change; EMPTY and KEPT stay, so a script is copied once however often it changes |
+| its child text about to change by anything else, `innerHTML = TrustedHTML` and the `textContent` and `innerText` a script inherits included | an unstarted script's SAME becomes KEPT, the text copied before the change; EMPTY and KEPT stay, so a script is copied once however often it changes |
 | `append`, `prepend`, `replaceChildren` on it, or `before`, `after`, `replaceWith` inside it, given a string or a TrustedScript | as the row above: Chrome checks nothing at these members, and a TrustedScript given to one does not make the script's text trusted (`chrome_hand_nodes.txt`) |
 | a comment added, `split`, `normalize` | as the row above; the texts compare equal at prepare |
 | adoption | the state goes with the node. Into another window's document a KEPT slot becomes EMPTY, the entry being the first binding's |
@@ -1107,7 +1107,16 @@ policy `requires`:
 A script with `src` and text, or of a type that does not run, is asked too,
 and refused before its fetch. So where a policy `requires`,
 `d_connect_collect` collects every script element, not only those of a type
-that runs. A parser-inserted script is SAME and is never asked.
+that runs. A parser-inserted script is SAME and is not asked, but for one
+changed while it was read: the host asks `os64_dom_script_asks` as the parser
+hands it over and, when its turn comes, `os64_dom_source_judged`, a task of its
+own; inside a `document.write` it is prepared as any script a verb connects.
+
+**A script with no text** is asked about by the same rule: one whose text was
+taken out has a slot that is not "", so the policy is asked with "" and what it
+answers runs; one that never had any is EMPTY with "" and is not asked. After
+the answer, no `src` and no text to run leaves it unstarted
+(`chrome_hand_slots.txt`, `empty`).
 
 **Prepare has three doors, HTML's:** the script is connected, its children
 change while it is connected, or it gains `src` while it is connected. TT-2a

@@ -2439,15 +2439,22 @@ bool os64_dom_script_parsed(const os64_html_node_t *node);
  * answered for it (TRUSTED_TYPES.md § 5.10), `*length` bytes ending in a NUL
  * and borrowed for the call. */
 const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *script, size_t *length);
-/* Asked before the code of a `javascript:` address (`source`, decoded) runs
- * in this document, as one task (TRUSTED_TYPES.md § 5.6): whether it runs.
+/* Whether the document asks about `script`'s text before it runs: asked by a
+ * host whose parser hands a script over, before it is started, since what
+ * changed it while it was read may have been a script. */
+bool os64_dom_script_asks(const os64_dom_t *dom, const os64_html_node_t *script);
+/* Asked before code the host holds as text runs in this document, as one
+ * task: with `script` NULL a `javascript:` address's (`source`, decoded;
+ * TRUSTED_TYPES.md § 5.6), else the text of a started script
+ * os64_dom_script_asks was true for, which a refusal leaves unstarted. The
+ * answer is whether it runs.
  * `*text` is what runs instead, os64_malloc'd and the caller's, `*length`
  * bytes ending in a NUL, or NULL for the source as it was. False when the
  * document's policies refuse it, its default policy throws, or the task
  * could not run (`outcome` says which); true at once, with no task, for a
  * document that asks nothing. Owner thread, between tasks. */
-bool os64_dom_address_judged(os64_dom_t *dom, const char *source, size_t source_length, char **text, size_t *length,
-                             os64_js_outcome_t *outcome);
+bool os64_dom_source_judged(os64_dom_t *dom, const os64_html_node_t *script, const char *source,
+                            size_t source_length, char **text, size_t *length, os64_js_outcome_t *outcome);
 /* Whether a Content-Type value (`length` bytes) names JavaScript: its
  * essence, before any `;` and without the white space around it, in any
  * case, is one of the same sixteen essences a script's type is judged by.

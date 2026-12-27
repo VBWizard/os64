@@ -1781,8 +1781,9 @@ each policy that requires them raises a `securitypolicyviolation` event as a
 task of its own. A script's text is known by a bit of its node and, once
 its children have changed, an entry of its binding's table; where neither
 says a policy gave it, it is judged at prepare, and `os64_dom_script_text`
-gives the host what runs. `os64_dom_address_judged` is asked by the host
-before a `javascript:` address's code runs, and `os64_dom_head_policies` is a
+gives the host what runs. `os64_dom_source_judged` is asked by the host
+before a `javascript:` address's code runs, and before a script its parser
+handed over does when `os64_dom_script_asks` says so, and `os64_dom_head_policies` is a
 document's list where it has no binding.
 
 - **Held to Chrome's capture.** The DOM host's `tt` part replays the probe

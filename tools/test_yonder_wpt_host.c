@@ -816,9 +816,49 @@ static void wpt_sidecar(const char *file, char **head, size_t *n, size_t *cap) {
     }
     free(text);
 }
+/* `pipe=header(Name,value)` in `url`'s query, one or more joined by `|`: the
+ * header set in place of any the file has, or added to them when a third
+ * argument is True, as WPT's server does. A line break before white space
+ * folds a value, and any other ends it, as they do on the wire. A comma or a
+ * bracket written into a value with a backslash is not read here. */
+static void wpt_header_pipe(const char *url, char **head, size_t *n) {
+    const char *q=strchr(url,'?');
+    while(q!=NULL && strncmp(q+1,"pipe=",5)!=0) q=strchr(q+1,'&');
+    if(q==NULL) return;
+    size_t len=strcspn(q+6,"&#"), used=0;
+    char *pipe=wpt_must(malloc(len+1));
+    for(size_t i=0;i<len;i++) {
+        char c=q[6+i], hex[3]={0};
+        if(c=='%' && i+2<len) { memcpy(hex,q+7+i,2); c=(char)strtoul(hex,NULL,16); i+=2; }
+        else if(c=='+') c=' ';
+        if((c==' ' || c=='\t') && used>0 && (pipe[used-1]=='\n' || pipe[used-1]=='\r')) pipe[used-1]=' ';
+        pipe[used++]=c;
+    }
+    pipe[used]='\0';
+    for(char *at=pipe;(at=strstr(at,"header("))!=NULL;) {
+        char *name=at+7, *end=strchr(name,')'), *value=strchr(name,',');
+        if(end==NULL || value==NULL || value>end) break;
+        *end='\0'; *value++='\0';
+        char *append=strrchr(value,',');
+        bool adds=append!=NULL && strcmp(append,",True")==0;
+        if(adds) *append='\0';
+        size_t name_len=strlen(name);
+        for(char *line=*head;!adds && *line;) {
+            size_t l=strcspn(line,"\n")+1;
+            if(strncasecmp(line,name,name_len)==0 && line[name_len]==':') {
+                memmove(line,line+l,*n-(size_t)(line-*head)-l+1); *n-=l;
+            } else line+=l;
+        }
+        *head=wpt_must(realloc(*head,*n+name_len+strlen(value)+5));
+        *n+=(size_t)sprintf(*head+*n,"%s: %s\r\n",name,value);
+        at=end+1;
+    }
+    free(pipe);
+}
 /* The header lines `url`'s file is served with beside its type: its
- * directory's, then its own. Malloc'd, "" for none, NULL for an address
- * the checkout does not answer. */
+ * directory's, then its own, then in a run that loads frames (whose
+ * documents WPT asks for by such addresses) its query's. Malloc'd, "" for
+ * none, NULL for an address the checkout does not answer. */
 static char *wpt_headers(const char *url) {
     char *head=NULL;
     size_t cap=256, n=0;
@@ -841,6 +881,7 @@ static char *wpt_headers(const char *url) {
         char *side=wpt_fmt("%s.headers",file);
         wpt_sidecar(dirfile,&head,&n,&cap);
         wpt_sidecar(side,&head,&n,&cap);
+        if(s_frames_switch) wpt_header_pipe(url,&head,&n);
         free(file); free(dirfile); free(side);
     }
     free(path);
@@ -1279,8 +1320,11 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     uint64_t began=now_ms;
     char *text=NULL;
     for(;;) {
-        if(!wpt_turns()) { out->why="the loop never came to rest"; break; }
+        /* A page may report and leave an interval running, whose clock
+         * its own reads keep moving. */
+        bool rest=wpt_turns();
         if((text=result())!=NULL) break;
+        if(!rest) { out->why="the loop never came to rest"; break; }
         if(wpt_navigated) { out->why="the page navigated away"; break; }
         if(now_ms-began>=budget) {
             bool stopped=g.page.scripts!=NULL && !yonder_scripts_alive(g.page.scripts);

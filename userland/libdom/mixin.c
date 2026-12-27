@@ -1209,13 +1209,13 @@ static JSValue rendered_text_accessor(JSContext *ctx, JSValueConst this_value, i
     const os64_html_node_t *self = d_node(dom, ctx, this_value);
     if (self == NULL) return JS_EXCEPTION;
     if (!is_element(self) || self->ns != OS64_HTML_NS_HTML)
-        return JS_ThrowTypeError(ctx, "innerText requires an HTML element");
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
-    /* A setter called with no value at all is a TypeError (WebIDL); an
-     * undefined passed is converted like any other value. */
-    if (set && argc < 1) return JS_ThrowTypeError(ctx, "innerText needs a value");
-    return d_rendered_text_member(dom, ctx, self, magic == T_OUTER, set, set ? argv[0] : JS_UNDEFINED);
+    /* A setter called with no value is given undefined (WebIDL), which is
+     * converted like any other value. */
+    return d_rendered_text_member(dom, ctx, self, magic == T_OUTER ? D_RENDERED_OUTER : D_RENDERED_INNER, set,
+                                  argc > 0 ? argv[0] : JS_UNDEFINED);
 }
 
 int d_mixin_install(os64_dom_t *dom, JSContext *ctx)

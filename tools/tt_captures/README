@@ -347,6 +347,16 @@ tt_hand_nodes.html (chrome_hand_nodes.txt; modes none, req)
     textContent and innerText on a div, textContent on an SVG script and
     outerText on a script check nothing.
 
+tt_hand_slots.html (chrome_hand_slots.txt; modes none, req)
+    Whose member is the sink: a script's own textContent and innerText are,
+    and the ones it inherits, taken from Node and HTMLElement and called on
+    it, check nothing and leave a text its prepare asks about. Then a script
+    with no text, asked about when it had one that was taken away; and one
+    changed while its parser was still reading it, asked about whatever the
+    change was, the parser's own text put back included. Chrome 159's tab
+    crashes at Node's setter called on a script with null, undefined or
+    nothing, so those steps are left out.
+
 
 tt_html_*.html and chrome_html_*.txt
 ------------------------------------

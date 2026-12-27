@@ -1001,6 +1001,10 @@ typedef struct {
     uint64_t version;               /* the document's version once the change was made */
     os64_html_change_kind_t kind;
     const os64_html_node_t *target; /* CHILDREN: the parent; ATTR: the element; TEXT: the node */
+    /* A parser of the document made it, building its tree: false for a
+     * verb's, and for what a parser does through one (a link into a tree a
+     * verb took to another document of the group). */
+    bool parsed;
     /* CHILDREN: what was put in and taken out, each a run of siblings: the
      * first and how many, read along `next` as the tree stands when the
      * listener is told. A removed run of more than one node is a drained
