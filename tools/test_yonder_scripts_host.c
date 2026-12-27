@@ -1216,6 +1216,17 @@ static void layout_delay_spend(void) {
     if(layout_delay_counted && geometry_layout_delay>0)
         s_cost.now[PS_LAYOUTS]+=((uint64_t)geometry_layout_delay*s_counter_per_ms+999)/1000;
 }
+/* `p`'s quickest layout yet took `ms`, on the counter at the rate last
+ * found, which counter_us gives back exactly: what its animations are held
+ * to before their first frame (motion_cost_us). And the page on screen's,
+ * with its standing line said of it. */
+static void least_layout_set(Page *p, uint64_t ms) {
+    p->least_ticks=ms*(s_counter_per_ms!=0 ? s_counter_per_ms : counter_per_ms());
+}
+static void motion_laid_out(uint64_t ms) {
+    least_layout_set(&g.page,ms);
+    say_laid_out(ms);
+}
 /* The window loop's paint, `us` long: on the clock, and on the counter as
  * the loop measures it (motion_paint_counted), at the rate last found,
  * rounded up as layout_delay_spend rounds; its parts first widened to the
@@ -2813,29 +2824,29 @@ static void motion_cases(void) {
     geometry_layout_delay=0;
     probe_drop();
 
-    /* Before its first layout for an animation, the page's own last layout
-     * stands for the cost; one that fails is the page's last. */
+    /* Before its first layout for an animation, the page's own quickest
+     * layout stands for the cost; one that fails is the page's last. */
     now_ms=1000;
     probe_page(kMotionPage,false);
     relayout(true);
     g.page.diag=diag_new_claimed("http://m.test/",2);
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     check(motion_next()==YONDER_NEVER,"motion: a page whose own layout was too slow lays out for no animation");
     check(strstr(g.status_text,"ANIMATIONS PAUSED: the layout took 201 ms, over 200")!=NULL,
         "motion: before its first frame, the page's own layout is what is said to cost too much");
-    say_laid_out(MOTION_COST_MS);
+    motion_laid_out(MOTION_COST_MS);
     check(motion_next()==1000,"motion: one at the limit still does");
     yonder_diag_render(g.page.diag,record,sizeof(record));
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL && strstr(record,"animations: running")!=NULL,
         "motion: animations running again are said so, and the record follows");
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     s_animations=false;
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     yonder_diag_render(g.page.diag,record,sizeof(record));
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL && strstr(record,"animations: off")!=NULL,
         "motion: animations turned off are not paused by what a frame costs, and the record says off");
     s_animations=true;
-    say_laid_out(MOTION_COST_MS);
+    motion_laid_out(MOTION_COST_MS);
     geometry_refuse_layout=true;
     frame_tick();
     geometry_refuse_layout=false;
@@ -2848,7 +2859,7 @@ static void motion_cases(void) {
     probe_drop();
     probe_page("<!doctype html><p>nothing moves</p>",false);
     relayout(true);
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
         "motion: a slow page with no animations has none paused");
     probe_drop();
@@ -2860,12 +2871,12 @@ static void motion_cases(void) {
         "p{animation:tint 1s linear 1}</style><p>once</p>",false);
     relayout(true);
     g.page.diag=diag_new_claimed("http://m.test/",3);
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     check(strstr(g.status_text,"ANIMATIONS PAUSED")!=NULL,
         "motion: a slow page with an animation still to run pauses it");
     now_ms=25000;
     relayout(true);
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     yonder_diag_render(g.page.diag,record,sizeof(record));
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL && strstr(record,"animations: none")!=NULL,
         "motion: a pause ends once its animations have run out, and the record says none are left");
@@ -2877,7 +2888,7 @@ static void motion_cases(void) {
         "#far{margin-top:3000px;height:10px;animation:tint 1s linear infinite}</style>"
         "<div id=far>b</div>",false);
     relayout(true);
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     check(strstr(g.status_text,"ANIMATIONS PAUSED: the layout took 201 ms, over 200")!=NULL,
         "motion: an animation out of view is paused by what the page costs");
     scroll_to(0,3000);
@@ -2890,7 +2901,7 @@ static void motion_cases(void) {
     g.page.way.url[sizeof(g.page.way.url)-1]='\0';
     g.scripts_on=true;
     s_diag.on=true;     /* the scripts' mode is said with diagnostics on */
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     size_t len=strlen(g.status_text);
     const char *modes="SCRIPTS ON | ANIMATIONS PAUSED: the layout took 201 ms, over 200 | aaa";
     check(len>=strlen("in 201 ms") && strcmp(g.status_text+len-strlen("in 201 ms"),"in 201 ms")==0 &&
@@ -2912,7 +2923,7 @@ static void motion_cases(void) {
     probe_page("<!doctype html><style>@keyframes tint{to{color:red}}"
         "#a{animation:tint 1s linear infinite paused}</style><div id=a>a</div>",false);
     relayout(true);
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
         "motion: an animation the page paused is not paused by what a frame costs");
     probe_drop();
@@ -2923,13 +2934,22 @@ static void motion_cases(void) {
         ".go{animation:slide 1s infinite}</style><div id=a></div>"
         "<script>document.getElementById('a').className='go'</script>",true);
     relayout(true);
-    say_laid_out(MOTION_COST_MS+1);
+    motion_laid_out(MOTION_COST_MS+1);
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
         "motion: a slow page with nothing to move has nothing paused");
+    geometry_layout_delay=300000;
     script_turn(); script_turn();
+    geometry_layout_delay=0;
     check(motion_pause_said() &&
-          strstr(g.status_text,"ANIMATIONS PAUSED: the layout took 201 ms, over 200")!=NULL,
-        "motion: an animation a script starts on a slow page is said to be paused");
+          strstr(g.status_text,"ANIMATIONS PAUSED: the layout took 201 ms, over 200")!=NULL &&
+          motion_next()==YONDER_NEVER,
+        "motion: an animation a script starts on a slow page, laid out slowly, is said to be paused by the quickest layout yet");
+    os64_html_node_t *moved=(os64_html_node_t *)probe_id("a");
+    check(os64_html_set_attr(g.page.way.doc,moved,"title","t",1)==OS64_HTML_OK && script_rebuild() &&
+          motion_pause_said() && strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
+        "motion: and a script's change laid out quickly lets it go");
+    motion_painted();
+    check(motion_next()!=YONDER_NEVER,"motion: which is painted, and its next frame is due");
     probe_drop();
 
     /* What the view shows: an animation that only repaints where its
