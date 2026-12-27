@@ -83,6 +83,8 @@ DOM_CLICK = 'tools/test_dom_host.sh --part events,focus,members,modern,pointer'
 DOM_PAGE = 'tools/test_dom_host.sh --part modern,implementation'
 # A frame's objects read from its parent.
 DOM_CHILD = 'tools/test_dom_host.sh --part child-install'
+# What a script measures, and the budget it measures under.
+DOM_GEOMETRY = 'tools/test_dom_host.sh --part geometry'
 PAGE = 'tools/test_libpage_host.sh'
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 HTML = 'tools/test_html_fragment_host.sh'
@@ -560,7 +562,7 @@ mutants = [
     ('host-validation-unbudgeted', VALIDITY_C,
      '        os64_js_realm_call(dom->realm, OS64_JS_ABI_ID, dom->validate->value, JS_UNDEFINED, 1, &argument, &invalid_form,\n'
      '                     &call);',
-     '        invalid_form = d_form_validate(dom, ctx, form, true) == 0;', (DOM_PAGE,)),
+     '        invalid_form = d_form_validate(dom, ctx, form, true) == 0;', (DOM_GEOMETRY,)),
     ('bad-input-unrecorded', STATE_C, '    bool bad = user && value_len == 0 && unparsed(input, utf8, len);',
      '    bool bad = false && unparsed(input, utf8, len);', (PAGE,)),
     ('bad-input-from-script', STATE_C, '    bool bad = user && value_len == 0 && unparsed(input, utf8, len);',
@@ -778,8 +780,8 @@ mutants = [
      '            return JS_NewFloat64(ctx, number);', (DOM,)),
     ('n-defaults-zero', CONTROLS_C, '        int32_t n = 1;', '        int32_t n = 0;', (DOM,)),
     # P6a. the element kinds, and their reflections
-    ('kinds-in-64-bits', INTERNAL_H, '#define D_KIND(kind) ((d_kinds_t)1 << (kind))',
-     '#define D_KIND(kind) ((d_kinds_t)((uint64_t)1 << ((kind) & 63)))', (DOM_PAGE,)),
+    ('kinds-in-32-bits', INTERNAL_H, '#define D_KIND(kind) ((d_kinds_t)1 << (kind))',
+     '#define D_KIND(kind) ((d_kinds_t)1 << ((kind) & 31))', (DOM_PAGE,)),
     ('unknown-name-is-htmlelement', NODE_C, '            return os64_html_custom_name(node->name) && node->ce',
      '            return (os64_html_custom_name(node->name) || true) && node->ce', (DOM_PAGE,)),
     ('reserved-names-custom', HTML_DOM_C, '    for (size_t i = 0; hyphen && i < H_ARRAY(kReserved)',
