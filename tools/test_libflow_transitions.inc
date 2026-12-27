@@ -404,7 +404,9 @@ static void trans_ticks_stopped_cases(void)
     expect("transitions: running, they are shown", flow_transitions_shown(t.m.tree, false) &&
                                                        flow_transitions_shown(t.m.tree, true), NULL);
     t.m.p.env.ticks_stopped = true;
+    // Read before another layout, which would find the cancelled one gone.
     trans_set(&t, "f", "class", "one", 500);
+    expect_int("transitions: ticks stopped, the one that lays out cancelled", trans_opacity(&t, "f"), 0);
     trans_set(&t, "g", "class", "two", 500);
     expect_int("transitions: ticks stopped, one that ticks is at its end", trans_opacity(&t, "a"), 0);
     expect_near("transitions: ticks stopped, one that lays out goes on", trans_width(&t, "b"), 150, 1);
@@ -412,7 +414,6 @@ static void trans_ticks_stopped_cases(void)
     expect_near("transitions: ticks stopped, an animation that lays out keeps it going", trans_opacity(&t, "d"), 500,
                 1);
     expect_int("transitions: ticks stopped, an animation that ticks does not", trans_opacity(&t, "e"), 0);
-    expect_int("transitions: ticks stopped, the one that lays out cancelled", trans_opacity(&t, "f"), 0);
     // `g`'s opacity was finished by the layout before the one that gave it
     // a width.
     expect_int("transitions: ticks stopped, a width starts beside a finished one", trans_width(&t, "g"), 100);
