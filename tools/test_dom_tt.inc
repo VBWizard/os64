@@ -259,7 +259,7 @@ static void tt_replay_cases(const char *capture, size_t capture_length, const ch
 
     os64_js_config_t config = fixture_config();
     os64_dom_options_t options = worker_options_for_test();
-    os64_dom_worker_settings_t settings = {&options, "w\0tt", 4, OS64_DOM_NO_LINK};
+    os64_dom_worker_settings_t settings = {&options, "w\0tt", 4, OS64_DOM_NO_LINK, true};
     DomFixture w = {.runtime = create_fixture(&config)};
     w.binding = os64_dom_create_worker(w.runtime, &settings, &out);
     check(w.binding != NULL, "tt replay: a worker's binding");
@@ -317,7 +317,7 @@ static void tt_hand_cases(const char *capture, size_t capture_length, const char
     os64_js_outcome_t out;
     os64_js_config_t config = fixture_config();
     os64_dom_options_t options = worker_options_for_test();
-    os64_dom_worker_settings_t settings = {&options, "w\0tt", 4, OS64_DOM_NO_LINK};
+    os64_dom_worker_settings_t settings = {&options, "w\0tt", 4, OS64_DOM_NO_LINK, true};
     DomFixture w = {.runtime = create_fixture(&config)};
     w.binding = os64_dom_create_worker(w.runtime, &settings, &out);
     check(w.binding != NULL, "tt hand: a worker's binding");
