@@ -9,7 +9,9 @@
 #include <stddef.h>
 
 typedef enum {
-    ADMIT_IN_PLACE,        // no target, "", _self, _parent or _top: the page's own navigation
+    ADMIT_IN_PLACE,        // no target, "" or _self: the document's own window or frame
+    ADMIT_PARENT,          // _parent: the window or frame holding the document's, itself at the top
+    ADMIT_TOP,             // _top: the window the document is in, whatever frames it is under
     ADMIT_BLANK_UNLINKED,  // _blank: a new window with no link to this one
     ADMIT_BLANK_LINKED,    // _blank with rel=opener: a new window whose opener is this page
     ADMIT_NAMED,           // any other name

@@ -148,7 +148,7 @@ mutants = [
     ('impl-reflected-window-only', 'base', 'event', 'return d_window_document(dom, node) ? 1 : -1;', 'return ((void)dom, 1);'),
     ('impl-windowless-handler-compile', 'base', 'event', '!d_window_document(dom, entry->node))\n        return JS_NULL;', 'false)\n        return JS_NULL;'),
     ('impl-windowless-script-marked', 'base', 'window', '} else if (d_connected(script)) {\n            (void)d_script_mark(dom, script);', '} else if (false) {\n            (void)d_script_mark(dom, script);'),
-    ('impl-windowless-link', 'base', 'window', 'if (d_window_document(dom, node)) d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW', 'if (true) d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW'),
+    ('impl-windowless-link', 'base', 'window', 'if (d_window_document(dom, node)) d_follow(dom, OS64_DOM_NAVIGATE_FOLLOW', 'if (true) d_follow(dom, OS64_DOM_NAVIGATE_FOLLOW'),
     ('impl-windowless-submit', 'base', 'window', 'if (!d_window_document(dom, form) || !d_connected(form)) return 1;', 'if (!d_connected(form)) return 1;'),
     ('impl-windowless-notify', 'base', 'window', 'if (dom->options.activate != NULL && d_window_document(dom, node))', 'if (dom->options.activate != NULL)'),
     ('impl-windowless-location', 'base', 'window', '    if (windowless(dom, self))\n        return magic & D_SET', '    if (((void)self, false))\n        return magic & D_SET'),
@@ -832,7 +832,7 @@ mutants = [
      '    return body != NULL && html_is(body, OS64_HTML_TAG_BODY) ? body : NULL;',
      '    return body;'),
     ('members-decodes-unadopted', 'members', 'node',
-     '    d_image_decodes_adopted(was, root);',
+     '    d_images_adopted(was, root);',
      '    (void)root;'),
     # The HTML family (test_dom_members_html.inc): parseHTMLUnsafe and its
     # document's writes make declarative roots, the setHTMLUnsafe members

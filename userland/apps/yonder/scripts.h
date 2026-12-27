@@ -29,6 +29,7 @@
 #include <dom/windows.h>
 
 #include "diag.h"
+#include "slow_task.h"
 #include "census.h"
 #include "script_job.h"
 #include "storage.h"
@@ -183,6 +184,15 @@ typedef struct {
     // answers the host's own `url` and origin, its `url` the base, and
     // not encrypted.
     bool (*navigation_source)(void *opaque, const yonder_scripts_t *source, os64_dom_frame_nav_snapshot_t *out);
+    // With `frames`, asked as navigation_loaded is: the policy accepted an
+    // ask to navigate the document of `target` to `url` (NULL: a reload), so
+    // an older ask the window itself holds for it is over, unless the two
+    // can both be performed. NULL is a window that holds none.
+    void (*navigation_accepted)(void *opaque, const yonder_scripts_t *target, const char *url);
+    // A link followed or a form sent in the document of `source` (the root
+    // host or a member), given `opaque`: libdom's `follow` option (dom.h),
+    // whose rules are this one's.
+    bool (*follow)(void *opaque, const yonder_scripts_t *source, const os64_dom_follow_t *ask);
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -307,6 +317,10 @@ typedef struct {
     const os64_dom_web_audio_provider_t *web_audio;
     const os64_dom_audio_live_t *audio_live;
     const os64_dom_audio_graph_t *audio_graph;
+    uint8_t *task_marker;
+    struct os64_js_task_metrics *task_metrics;
+    void (*task_phase)(bool finishing);
+    void (*audio_render_observer)(void *handle, int status);
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     os64_dom_fed_provider_t fed;
@@ -585,9 +599,9 @@ uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
 // its own (yonder_scripts_web_animations_next). UINT64_MAX for none, and
 // both for a frame not served.
 uint64_t yonder_frame_rendering_next(const yonder_frame_t *frame, uint64_t *step);
-// A ready script, sheet event or media task makes a served frame runnable
-// now. Otherwise return the earlier timer or message, UINT64_MAX if idle
-// or the frame is no longer served.
+// A ready script, picture or sheet event or media task makes a served frame
+// runnable now. Otherwise return the earlier timer or message, UINT64_MAX if
+// idle or the frame is no longer served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
 const char *yonder_frame_message_kind(const yonder_frame_t *frame);
@@ -610,6 +624,9 @@ bool yonder_frame_worker_item(yonder_frame_t *frame, yonder_worker_item_t *item,
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
+// The `load` or `error` of one picture in the frame's document, and the
+// decode() promises it settles, as yonder_scripts_image_fire runs a root's.
+bool yonder_frame_image_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_media_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The sheets' `load` and `error` owed the frame's elements, as
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
@@ -1132,6 +1149,9 @@ bool yonder_scripts_ledger_running(const yonder_scripts_t *s);
 void yonder_scripts_ledger_layout(yonder_scripts_t *s, bool begin);
 void yonder_scripts_ledger_reset(yonder_scripts_t *s);
 const os64_js_runtime_t *yonder_scripts_ledger(const yonder_scripts_t *s);
+// Paired readings need the same instrumented runtime. A zero identity
+// means the runtime or its execution marker was unavailable.
+yonder_slow_counters_t yonder_scripts_slow_counters(const yonder_scripts_t *);
 // What the runtime's collector has cost since it was made
 // (os64_js_collector), with or without the ledger; zeroed with no runtime.
 void yonder_scripts_collector(const yonder_scripts_t *s, os64_js_collector_t *out);
@@ -1220,6 +1240,22 @@ typedef enum {
     YONDER_NAV_OTHER,       // anything else: a frame not under it, another window
 } yonder_nav_to_t;
 bool yonder_sandbox_lets_navigate(uint32_t word, yonder_nav_to_t to, bool activated);
+
+// WHO MAY NAVIGATE WHOM within one page (scripts.c § The navigation policy
+// has the rule): a document whose sandbox word is `word`, whose transient
+// activation is `activated`, navigating a context standing in relation `to`
+// to its own, `familiar` when the target's document or one above it is of
+// the asking document's origin. A script's location and a link or a form a
+// person or a script follows are judged by it alike.
+typedef enum {
+    YONDER_NAV_ALLOWED,
+    YONDER_NAV_SANDBOXED,       // the sandbox's gate refuses it
+    YONDER_NAV_TOP_UNACTIVATED, // the page round it, of another origin, without the person's activation
+    YONDER_NAV_NOT_FAMILIAR,    // any other context the source is not familiar with
+} yonder_nav_verdict_t;
+yonder_nav_verdict_t yonder_may_navigate(uint32_t word, yonder_nav_to_t to, bool activated, bool familiar);
+// What the record says of a refusal; "" for YONDER_NAV_ALLOWED.
+const char *yonder_nav_refusal(yonder_nav_verdict_t verdict);
 
 // Who a frame's document asks as, for a member host: its frame's origin as
 // bound (an about:blank or srcdoc document's the one it inherited) in

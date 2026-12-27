@@ -99,7 +99,7 @@ bool os64_page_submitter(const os64_page_t *page, os64_page_what_t what, int32_t
         p_submitter(page, c->form, what, submitter, &reason);
 }
 
-void p_effective(const os64_page_t *page, int32_t form, int32_t submitter,
+void p_effective(const os64_page_t *page, int32_t form, const os64_page_overrides_t *by,
                  const os64_page_ref_t **action, os64_page_method_t *method,
                  os64_page_enctype_t *enctype, bool *novalidate)
 {
@@ -108,20 +108,19 @@ void p_effective(const os64_page_t *page, int32_t form, int32_t submitter,
     *method = f->method;
     *enctype = f->enctype;
     *novalidate = f->novalidate;
-    const os64_page_control_t *c = os64_page_control(page, submitter);
-    if (c == NULL)
+    if (by == NULL)
         return;
     // A button's own attributes overrule its form's. `formaction=""` is the
     // page's own address, so PRESENCE decides and not the string — reading
     // an empty action as "none given" sends the form to the form's
     // destination instead of to the page it is on.
-    if (c->overrides.action.spelled)
-        *action = &c->overrides.action;
-    if (c->overrides.has_method)
-        *method = c->overrides.method;
-    if (c->overrides.has_enctype)
-        *enctype = c->overrides.enctype;
-    if (c->overrides.novalidate)
+    if (by->action.spelled)
+        *action = &by->action;
+    if (by->has_method)
+        *method = by->method;
+    if (by->has_enctype)
+        *enctype = by->enctype;
+    if (by->novalidate)
         *novalidate = true;
 }
 

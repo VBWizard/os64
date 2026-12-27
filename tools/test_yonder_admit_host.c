@@ -27,13 +27,14 @@ static void door(const char *ft, const char *t, const char *base, const char *re
 
 static void doors(void)
 {
-    // No target anywhere, and the in-place keywords.
+    // No target anywhere, and the keywords for the windows there are.
     door(NULL, NULL, NULL, NULL, ADMIT_IN_PLACE, 0, "door: no target");
     door(NULL, "", NULL, NULL, ADMIT_IN_PLACE, 0, "door: empty target");
     door(NULL, "_self", NULL, NULL, ADMIT_IN_PLACE, 0, "door: _self");
-    door(NULL, "_parent", NULL, NULL, ADMIT_IN_PLACE, 0, "door: _parent");
-    door(NULL, "_top", NULL, NULL, ADMIT_IN_PLACE, 0, "door: _top");
-    door(NULL, "_TOP", NULL, NULL, ADMIT_IN_PLACE, 0, "door: _TOP, case ignored");
+    door(NULL, "_parent", NULL, NULL, ADMIT_PARENT, 0, "door: _parent");
+    door(NULL, "_Parent", NULL, "noreferrer", ADMIT_PARENT, 1, "door: _Parent, case ignored");
+    door(NULL, "_top", NULL, NULL, ADMIT_TOP, 0, "door: _top");
+    door(NULL, "_TOP", NULL, NULL, ADMIT_TOP, 0, "door: _TOP, case ignored");
     // _blank, case ignored, unlinked by default.
     door(NULL, "_blank", NULL, NULL, ADMIT_BLANK_UNLINKED, 0, "door: _blank");
     door(NULL, "_BlAnK", NULL, NULL, ADMIT_BLANK_UNLINKED, 0, "door: _BlAnK");

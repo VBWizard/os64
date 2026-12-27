@@ -735,17 +735,16 @@ static void dom_navigation_cases(void)
     dom_script(&f, "document.getElementById('form').onsubmit=e=>{log.push('submit '+e.cancelable)};"
         "document.getElementById('go').click()", "navigation-submit-button.js");
     check(os64_dom_take_navigation(f.binding, &ask) && ask.kind == OS64_DOM_NAVIGATE_SUBMIT &&
-          ask.node == native_id(f.document->document, "form") && ask.submitter == native_id(f.document->document, "go"),
+          ask.form != NULL && ask.form->verdict == OS64_PAGE_NAVIGATE && ask.node == NULL && ask.link == NULL,
           "a submit button's click fires submit and asks to send the form");
-    if (ask.node) os64_html_release(f.document, ask.node);
-    if (ask.submitter) os64_html_release(f.document, ask.submitter);
+    os64_page_form_ask_free(ask.form);
     dom_script(&f, "document.getElementById('form').onsubmit=()=>false;document.getElementById('go').click()",
                "navigation-submit-cancelled.js");
     check(!os64_dom_take_navigation(f.binding, &ask), "a cancelled submit sends nothing");
     dom_script(&f, "document.getElementById('form').submit()", "navigation-form-submit.js");
-    check(os64_dom_take_navigation(f.binding, &ask) && ask.kind == OS64_DOM_NAVIGATE_SUBMIT && !ask.submitter,
+    check(os64_dom_take_navigation(f.binding, &ask) && ask.kind == OS64_DOM_NAVIGATE_SUBMIT && ask.form != NULL,
           "form.submit() asks without a submit event");
-    if (ask.node) os64_html_release(f.document, ask.node);
+    os64_page_form_ask_free(ask.form);
     dom_script(&f, DOM_ASSERT LOG_IS("'link|link|submit true'")
         "document.getElementById('form').onreset=()=>log.push('reset');document.getElementById('undo').click();"
         "document.getElementById('field').focus();",

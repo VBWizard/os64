@@ -110,6 +110,14 @@ static const char *fi_name(char *out, size_t cap, const char *what) {
     snprintf(out,cap,"frames input (%s): %s",g.modern ? "modern" : "classic",what);
     return out;
 }
+/* How many requests went out to an address starting `address`: what a
+ * frame's link or form sent. One answered 204 leaves the frame showing what
+ * it showed. */
+static int fi_asked(const char *address) {
+    int n=0;
+    for (int i=0;i<nfake_requests;i++) n+=strncmp(fake_requests[i].url,address,strlen(address))==0;
+    return n;
+}
 static bool fi_out_is(const char *want) { return os64_streq(probe_text_of("out"),want); }
 static bool fi_log_is(const Page *a, const char *want) { return os64_streq(frames_text_in(a,"log"),want); }
 static void fi_report(const char *what, const Page *a) {
@@ -594,28 +602,34 @@ static void fi_admit(bool modern) {
     frames_load_drop();
 }
 
-/* A frame's link, form and stand-in do nothing but say so on the root's
+/* A frame's link and form take the frame alone to their address (each a
+ * request of its own; test_yonder_followed.inc is the whole of it); its
+ * stand-in does nothing but say so on the root's
  * record; the frame element's border opens nothing; a stand-in at the top
  * still opens its source, and a frame refused after its Page was made is
  * no stand-in. */
 static void fi_doors(bool modern) {
     char name[240];
+    fake_answer(NULL,"https://fixture.test/stay.html",204,"","");
+    fake_answer(NULL,"https://fixture.test/send.html?",200,FI_HTML_TYPE,"<p>sent</p>");
     Page *a=fi_page("","https://fixture.test/f.html",
-                    "<style>html,body{margin:0}a{display:block;height:50px}</style><a id=l href=next.html>go</a>"
+                    "<style>html,body{margin:0}a{display:block;height:50px}</style><a id=l href=stay.html>go</a>"
                     "<form action=send.html><input type=submit value=send style=display:block;width:200px;height:50px></form>",
                     modern);
     fi_click(150,70);
+    fi_settle();
     check(a!=NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
-          os64_streq(a->way.url,"https://fixture.test/f.html") && frames_record_count("link in a frame")==1,
-          fi_name(name,sizeof(name),"a link in a frame navigates neither the window nor the frame, and says so once"));
-    fi_click(150,130);
-    check(a!=NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
-          os64_streq(a->way.url,"https://fixture.test/f.html") &&
-          frames_record_count("submit control clicked in a frame")==1,
-          fi_name(name,sizeof(name),"a form's sender in a frame sends nothing, and says so once"));
+          os64_streq(a->way.url,"https://fixture.test/f.html") && fi_asked("https://fixture.test/stay.html")==1,
+          fi_name(name,sizeof(name),"a link in a frame is asked for once, and a 204 leaves the frame as it is"));
     fi_click(150,70);
-    check(frames_record_count("link in a frame")==1 && frames_record_times("link in a frame")==2,
-          fi_name(name,sizeof(name),"the record's line counts again, never twice"));
+    fi_settle();
+    check(fi_asked("https://fixture.test/stay.html")==2,
+          fi_name(name,sizeof(name),"a link in a frame a 204 left is followed again"));
+    fi_click(150,130);
+    fi_settle();
+    check(a!=NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
+          os64_streq(a->way.url,"https://fixture.test/send.html?"),
+          fi_name(name,sizeof(name),"a form's sender in a frame takes the frame to the answer, and not the window"));
     frames_load_drop();
 
     /* A stand-in in a frame (a frameset's frame, which has no Page) is a
@@ -663,10 +677,13 @@ static void fi_doors(bool modern) {
     a=fi_page("","https://fixture.test/f.html",
               "<style>html,body{margin:0}a{display:block;height:50px}</style><a id=l href=next.html>go</a>"
               "<script>document.addEventListener('click',()=>{})</script>",modern);
+    fake_answer(NULL,"https://fixture.test/next.html",200,FI_HTML_TYPE,"<p>next</p>");
+    check(a!=NULL && a->frame_host!=NULL,fi_name(name,sizeof(name),"a frame with a listener has a host"));
     fi_click(150,70);
-    check(a!=NULL && a->frame_host!=NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
-          os64_streq(a->way.url,"https://fixture.test/f.html") && frames_record_count("link in a frame")==1,
-          fi_name(name,sizeof(name),"a link in a frame with a host navigates neither the window nor the frame, and says so once"));
+    fi_settle();
+    check(a!=NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
+          os64_streq(a->way.url,"https://fixture.test/next.html") && fi_asked("https://fixture.test/next.html")==1,
+          fi_name(name,sizeof(name),"a link in a frame with a host takes the frame to its address, and not the window"));
     frames_load_drop();
 
     a=fi_page("<script>document.getElementById('a').onclick=()=>L('E')</script>","https://fixture.test/f.html",
@@ -1285,10 +1302,11 @@ static void fi_gesture_end(bool modern) {
 /* A click on a frame's checkbox, radio button and submit control: with the
  * Modern Web's input the frame's binding runs the click's activation, with
  * the classic input the control's widget does (the checkedness changes,
- * input and change fire, submit fires and no navigation follows); the
- * record names the submit control's click either way. */
+ * input and change fire, submit fires); the form is sent once either way
+ * (answered 204, so the frame stays). */
 static void fi_controls(bool modern) {
     char name[240];
+    fake_answer(NULL,"https://fixture.test/send.html?",204,"","");
     Page *a=fi_page("","https://fixture.test/f.html",
                     "<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0}</style>"
                     "<input type=checkbox id=c><input type=radio id=r name=n>"
@@ -1301,12 +1319,13 @@ static void fi_controls(bool modern) {
     fi_ui_click(150,60);
     fi_ui_click(150,85);
     fi_ui_click(150,110);
+    fi_settle();
     const char *want="c:click:true|c:input|c:change:true|r:click:true|r:input|r:change:true|submit";
     check(a!=NULL && fi_log_is(a,want) && !g.stream.active && os64_streq(a->way.url,"https://fixture.test/f.html"),
-          fi_name(name,sizeof(name),"a frame's checkbox, radio button and submit control run their activation, and nothing navigates"));
+          fi_name(name,sizeof(name),"a frame's checkbox, radio button and submit control run their activation, and the window stays"));
     if (!fi_log_is(a,want)) fi_report("controls",a);
-    check(frames_record_count("submit control clicked in a frame")==1,
-          fi_name(name,sizeof(name),"the submit control's click is on the record once"));
+    check(fi_asked("https://fixture.test/send.html")==1,
+          fi_name(name,sizeof(name),"the submit control's click sends its form once"));
     frames_load_drop();
 }
 
@@ -1691,17 +1710,18 @@ static void fi_enter(bool modern) {
 }
 
 /* A frame's forms: Enter in a field whose form would submit fires submit
- * and is one record line however often it is pressed, as a submit
- * control's click is; a reset button resets its own document's form and
+ * and sends the form each time it is pressed (answered 204, so the frame
+ * stays); a reset button resets its own document's form and
  * not the root's form of the same index; a script's focus() in a frame
  * moves the focus to its control's widget; a frame's script writing its
  * field is seen in the widget after its task. */
 static void fi_widget_forms(bool modern) {
     char name[240];
+    fake_answer(NULL,"https://fixture.test/stay?",204,"","");
     Page *a=fi_page_around("<form id=rf><input id=pr value=root style=position:absolute;left:400px;top:20px></form>",
                            "<script>document.getElementById('pr').value='edited'</script>",
                            "https://fixture.test/f.html",
-                           FI_W_CHILD "<form onsubmit=\"L('submit')\"><input id=cf value=child><input type=reset id=rs></form>"
+                           FI_W_CHILD "<form action=stay onsubmit=\"L('submit')\"><input id=cf value=child><input type=reset id=rs></form>"
                            "<input id=lone><p id=log></p><script>document.getElementById('cf').value='edited'</script>",modern);
     FormWidget *cf=fi_widget(a,"cf"), *pr=fi_widget(&g.page,"pr");
     check(cf!=NULL && pr!=NULL && os64_streq(cf->text,"edited") && os64_streq(pr->text,"edited"),
@@ -1712,20 +1732,22 @@ static void fi_widget_forms(bool modern) {
     if (cf!=NULL && !os64_streq(cf->text,"child")) fi_report("frame reset",a);
     fi_ui_click(110,60);
     fi_key('\r');
+    fi_settle();
     fi_key('\r');
-    check(fi_log_is(a,"submit|submit") && frames_record_count("form sent by Enter in a frame's field")==1 &&
-          frames_record_times("form sent by Enter in a frame's field")==2 && !g.stream.active &&
+    fi_settle();
+    check(fi_log_is(a,"submit|submit") && fi_asked("https://fixture.test/stay")==2 && !g.stream.active &&
           os64_streq(a->way.url,"https://fixture.test/f.html"),
-          fi_name(name,sizeof(name),"Enter in a frame's field fires its form's submit, sends nothing, and is one record line"));
+          fi_name(name,sizeof(name),"Enter in a frame's field fires its form's submit and sends the form, each time"));
     if (!fi_log_is(a,"submit|submit")) fi_report("enter in a frame",a);
     /* `lone` is 25 tall at 120, below the form and its margin, in the
-     * fixture's view, which the Enters' record lines moved (fi_view): the
+     * fixture's view (fi_view): the
      * press is routed by the page's hit there. */
     fi_view();
     fi_ui_click(110,125);
     check(fi_focused(a,"lone"),fi_name(name,sizeof(name),"a press on the frame's field in no form focuses it"));
     fi_key('\r');
-    check(fi_log_is(a,"submit|submit") && frames_record_times("form sent by Enter in a frame's field")==2,
+    fi_settle();
+    check(fi_log_is(a,"submit|submit") && nfake_requests>0 && fi_asked("https://fixture.test/stay")==2,
           fi_name(name,sizeof(name),"Enter in a frame's field in no form submits nothing"));
     /* A parent's script writing the frame's field and focusing another
      * (the Modern Web's DOM: the classic one has no contentDocument). */
@@ -2405,9 +2427,8 @@ static void fi_still(bool modern) {
     fi_ui_click(110,60);
     fi_key('x');
     fi_key('\r');
-    check(a!=NULL && a->frame_going && fi_log_is(a,"change") &&
-          frames_record_count("form sent by Enter in a frame's field")==0 && frames_record_count("form refused")==0,
-          fi_name(name,sizeof(name),"a frame re-inserted by its own change handler during Enter sends no submit and no record line"));
+    check(a!=NULL && a->frame_going && fi_log_is(a,"change") && s_pages_followed==0 && frames_record_count("form refused")==0,
+          fi_name(name,sizeof(name),"a frame re-inserted by its own change handler during Enter hears no submit and sends nothing"));
     if (a==NULL || !fi_log_is(a,"change")) fi_report("re-inserted during Enter",a);
     fi_settle();
     frames_load_drop();
@@ -2418,8 +2439,8 @@ static void fi_still(bool modern) {
                      "var e=parent.document.getElementById('a');parent.document.body.appendChild(e);e.contentWindow})</script>",
                      modern);
     fi_ui_click(110,60);
-    check(a!=NULL && a->frame_going && fi_log_is(a,"click") && frames_record_count("submit control clicked in a frame")==0,
-          fi_name(name,sizeof(name),"a frame re-inserted by its submit control's click handler records nothing"));
+    check(a!=NULL && a->frame_going && fi_log_is(a,"click") && s_pages_followed==0,
+          fi_name(name,sizeof(name),"a frame re-inserted by its submit control's click handler sends nothing"));
     if (a==NULL || !fi_log_is(a,"click")) fi_report("re-inserted by its click",a);
     fi_settle();
     frames_load_drop();
@@ -2766,22 +2787,20 @@ static void fi_door_gesture(bool modern) {
 /* A frame's submission is validated before its submit event, as the
  * root's is, by Enter, by a submit control's keyboard activation and by its
  * click, each on a page of its own: an empty required field fires invalid,
- * and no submit, and no record line; with novalidate each fires submit and
- * is recorded. The classic DOM has no constraint validation (libdom
+ * and no submit, and sends nothing; with novalidate each fires submit and
+ * is sent (answered 204, so the frame stays). The classic DOM has no
+ * constraint validation (libdom
  * validates only in the Modern Web's): there submit fires, and the model's
- * validation sends nothing and records nothing, as at the root. Enter's
- * submission here is its default button's activation, clicked by the key
- * (button_activate), so it is recorded as that control's. */
+ * validation sends nothing, as at the root. */
 static void fi_validate(bool modern) {
     char name[240];
     static const char *const by[]={"Enter in its empty required field","a key on its submit control",
                                    "a click on its submit control"};
-    static const char *const line[]={"submit control clicked in a frame","submit control clicked in a frame",
-                                     "submit control clicked in a frame"};
     for (int nv=0;nv<2;nv++)
         for (int how=0;how<3;how++) {
             static char child[1024];
-            snprintf(child,sizeof(child),FI_W_CHILD "<form id=fm%s><input id=rq required><input type=submit id=s "
+            fake_answer(NULL,"https://fixture.test/stay?",204,"","");
+            snprintf(child,sizeof(child),FI_W_CHILD "<form id=fm action=stay%s><input id=rq required><input type=submit id=s "
                      "style=display:block;width:100px;height:25px;margin:0;border:0></form><p id=log></p><script>"
                      "document.getElementById('rq').addEventListener('invalid',function(){L('invalid')});"
                      "document.getElementById('fm').addEventListener('submit',function(){L('submit')})</script>",
@@ -2799,32 +2818,33 @@ static void fi_validate(bool modern) {
             } else {
                 fi_ui_click(110,90);
             }
+            fi_settle();
             char what[200];
-            snprintf(what,sizeof(what),nv ? "a frame's novalidate form is submitted by %s, and recorded"
-                                          : modern ? "a frame's form is validated at %s: invalid fires, no submit, no record"
-                                                   : "a frame's invalid form submitted by %s is sent by nothing and recorded nowhere",
+            snprintf(what,sizeof(what),nv ? "a frame's novalidate form is submitted by %s, and sent once"
+                                          : modern ? "a frame's form is validated at %s: invalid fires, no submit, nothing sent"
+                                                   : "a frame's invalid form submitted by %s fires submit and is not sent",
                      by[how]);
-            check(fi_log_is(a,heard) && frames_record_count(line[how])==(nv ? 1 : 0),fi_name(name,sizeof(name),what));
-            if (!fi_log_is(a,heard) || frames_record_count(line[how])!=(nv ? 1 : 0)) fi_report(what,a);
+            const int sent=fi_asked("https://fixture.test/stay");
+            check(fi_log_is(a,heard) && sent==(nv ? 1 : 0),fi_name(name,sizeof(name),what));
+            if (!fi_log_is(a,heard) || sent!=(nv ? 1 : 0)) fi_report(what,a);
             frames_load_drop();
         }
 }
 
-/* A FRAME'S FORM HAS THE ROOT'S DOOR (form_send_as): the same form beside
- * the frame at the root, the same input at each, and the same outcome but
- * one, that what the root would send goes to libway and what the frame
- * would send is recorded. With scripts off and on, each of: Enter in an
+/* A FRAME'S FORM HAS THE ROOT'S DOOR (form_send): the same form beside
+ * the frame at the root, the same input at each, and the same outcome,
+ * each in its own window. With scripts off and on, each of: Enter in an
  * empty required field (refused, the control's sentence said, its widget
- * focused, no record), Enter in a field with no form and Enter where
- * implicit submission is blocked (refused, nothing recorded, the reason
+ * focused, nothing sent), Enter in a field with no form and Enter where
+ * implicit submission is blocked (refused, nothing sent, the reason
  * said; a field with no form's only with scripts off, whose scripts own
  * it), a submit button on an empty required field (refused as Enter's),
- * and what is sent, the frame's recorded once: a submit button and an
+ * and what is sent, the frame's once: a submit button and an
  * image button on a valid form, a formnovalidate button on an empty
- * required field. Then a frame's script's requestSubmit() and submit(),
- * which make no ask yonder sees (libdom's asks_for_itself): requestSubmit()
+ * required field. Then a frame's script's requestSubmit() and submit():
+ * requestSubmit()
  * validates and fires `invalid` or `submit` as the root's does, submit()
- * fires neither, and nothing is recorded either way. */
+ * fires neither and sends the form as it is. */
 enum { FD_REQUIRED, FD_NO_FORM, FD_BLOCKED, FD_BUTTON_REQUIRED, FD_BUTTON, FD_IMAGE, FD_FORMNOVALIDATE, FD_KINDS };
 static const char *fd_form(int kind, const char *pre) {
     static char out[2][512];
@@ -2859,8 +2879,8 @@ static const char *fd_form(int kind, const char *pre) {
  * without a submit button in the form, an image
  * button and a button aimed at _blank in a sandboxed frame each submit
  * nothing, fire no submit event, never reach the blank door and say one
- * line on the record; with allow-forms each goes to the door as before
- * (recorded, a _blank one through the blank door). In a frame whose
+ * line on the record; with allow-forms each is sent
+ * (answered 204; a _blank one through the blank door). In a frame whose
  * scripts run, and in one whose sandbox refuses them (no listener there to
  * hear). */
 static void fi_sandbox_forms(bool modern) {
@@ -2880,6 +2900,9 @@ static void fi_sandbox_forms(bool modern) {
                          kind==3 ? " target=_blank" : "",
                          kind==0 || kind>=3 ? "<input type=submit id=s>" : kind==2 ? "<input type=image alt=go id=s>" : "");
                 fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
+                /* An image button's point goes with it, as 0,0 (DEBTS.md). */
+                const char *to=kind==2 ? "https://fixture.test/send?q=v&x=0&y=0" : "https://fixture.test/send?q=v";
+                fake_answer(NULL,to,204,"","");
                 snprintf(html,sizeof(html),FI_PARENT "<iframe id=a sandbox='allow-same-origin%s%s' src=f.html></iframe>",
                          scripted ? " allow-scripts allow-popups allow-popups-to-escape-sandbox" : "",
                          forms ? " allow-forms" : "");
@@ -2890,8 +2913,6 @@ static void fi_sandbox_forms(bool modern) {
                 fi_settle();
                 Page *a=frames_of(&g.page,"a");
                 unsigned long refused=frames_record_times(refused_line);
-                unsigned long sent=frames_record_times(kind==1 ? "form sent by Enter in a frame's field"
-                                                               : "submit control clicked in a frame");
                 /* _blank under `popups = off` is sent in place and counted
                  * (s_blank_in_place), so reaching the blank door shows. */
                 links_popups_t popups=s_popups;
@@ -2902,25 +2923,24 @@ static void fi_sandbox_forms(bool modern) {
                 fi_settle();
                 bool heard=a!=NULL && fi_log_is(a,"submit");
                 unsigned long now_refused=frames_record_times(refused_line);
-                unsigned long now_sent=frames_record_times(kind==1 ? "form sent by Enter in a frame's field"
-                                                                   : "submit control clicked in a frame");
+                int sent=fi_asked(to);
                 s_popups=popups;
-                /* With allow-forms the frame's door records it (a _blank
-                 * one through the blank door first), and a scripted frame
+                /* With allow-forms a scripted frame
                  * hears its submit, but for the classic input's image
-                 * button, whose click yonder records with no submit event
-                 * (frame_click_record). */
+                 * button, whose click yonder sends with no submit event
+                 * (frame_click_default). */
                 bool hears=scripted && (modern || kind!=2);
-                bool ok=forms ? now_refused==refused && heard==hears && now_sent==sent+1 &&
+                bool ok=forms ? now_refused==refused && heard==hears && sent==1 &&
                                 s_blank_in_place==in_place+(kind==3 ? 1u : 0u)
-                              : now_refused==refused+1 && !heard && now_sent==sent && s_blank_in_place==in_place;
+                              : now_refused==refused+1 && !heard && sent==0 && s_blank_in_place==in_place;
                 snprintf(what,sizeof(what),"%s in a sandboxed frame%s %s: %s",kinds[kind],
                          scripted ? " that runs scripts" : " that runs none", forms ? "with allow-forms" : "without",
-                         forms ? "goes to the door as before" : "submits nothing, fires no submit, one line on the record");
+                         forms ? "sends the form, once" : "submits nothing, fires no submit, one line on the record");
                 check(a!=NULL && ok,fi_name(name,sizeof(name),what));
                 if (a==NULL || !ok)
-                    fprintf(stderr,"%s: heard %d refused %lu->%lu sent %lu->%lu in place %lu->%lu\n",name,heard,refused,
-                            now_refused,sent,now_sent,(unsigned long)in_place,(unsigned long)s_blank_in_place);
+                    fprintf(stderr,"%s: to %s heard [%s] refused %lu->%lu sent %d in place %lu->%lu\n",name,
+                            nfake_requests>0 ? fake_requests[nfake_requests-1].url : "",
+                            a!=NULL ? frames_text_in(a,"log") : "(no frame)",refused,now_refused,sent,(unsigned long)in_place,(unsigned long)s_blank_in_place);
                 if (g.stream.active) stream_drop();
                 if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
                 frames_load_drop();
@@ -2946,17 +2966,17 @@ static void fi_sandbox_no_form(bool modern) {
             fi_settle();
             fi_settle();
             Page *a=frames_of(&g.page,"a");
+            int asked=nfake_requests;
             fi_ui_click(110,60);
             if (enter) fi_key('\r'); else fi_ui_click(110,85);
             fi_settle();
             unsigned long refused=frames_record_times("FAILED sandbox: a form's submission (the sandbox has no allow-forms)");
-            unsigned long sent=frames_record_times(enter ? "form sent by Enter in a frame's field"
-                                                         : "submit control clicked in a frame");
+            int sent=nfake_requests-asked;
             snprintf(what,sizeof(what),"%s in no form, in a sandboxed frame %s, without allow-forms: sends nothing, and "
                      "no refused submission is on the record",enter ? "Enter in a field" : "a submit button",
                      scripted ? "that runs scripts" : "that runs none");
             check(a!=NULL && refused==0 && sent==0,fi_name(name,sizeof(name),what));
-            if (refused!=0 || sent!=0) fprintf(stderr,"%s: refused %lu sent %lu\n",name,refused,sent);
+            if (refused!=0 || sent!=0) fprintf(stderr,"%s: refused %lu sent %d\n",name,refused,sent);
             frames_load_drop();
         }
 }
@@ -3030,18 +3050,15 @@ static void fi_form_door(bool modern) {
             fi_settle();
             Page *a=frames_of(&g.page,"a");
             bool button=kind>=FD_BUTTON_REQUIRED;
-            const char *line=button ? "submit control clicked in a frame" : "form sent by Enter in a frame's field";
             /* The frame's first: f at 54..79 in it, s below. */
             fi_ui_click(110,60);
             if (button) fi_ui_click(110,85); else fi_key('\r');
             bool frame_focus=fi_focused(a,"f");
             char frame_status[sizeof(g.status_text)];
             memcpy(frame_status,g.status_text,sizeof(frame_status));
-            unsigned long frame_times=frames_record_times(line);
-            /* Then the root's: rf at 20..45, rs below. The frame's record
-             * counts on the badge, which lays the window out at the next
-             * task's report, a focus's included, and would move the view
-             * under the clicks: fi_view settles it first. */
+            fi_settle();
+            int frame_times=fi_asked("https://fixture.test/send?");
+            /* Then the root's: rf at 20..45, rs below. */
             fi_view();
             fi_ui_click(410,25);
             if (button) fi_ui_click(410,50); else fi_key('\r');
@@ -3055,18 +3072,18 @@ static void fi_form_door(bool modern) {
                              : kind==FD_BLOCKED ? os64_page_reason_name(OS64_PAGE_REASON_IMPLICIT_BLOCKED)
                              : kind==FD_NO_FORM && !on ? os64_page_reason_name(OS64_PAGE_REASON_NO_FORM) : "";
             snprintf(what,sizeof(what),"%s in a frame, scripts %s: %s, as the root's beside it",kinds[kind],
-                     on ? "on" : "off",sends ? "recorded once, the root's sent" : "refused and said, nothing recorded");
-            bool ok=a!=NULL && frame_times==(sends ? 1u : 0u) && root_sent==sends && (sends || same_status) &&
+                     on ? "on" : "off",sends ? "sent once into the frame" : "refused and said, nothing sent");
+            bool ok=a!=NULL && frame_times==(sends ? 1 : 0) && root_sent==sends && (sends || same_status) &&
                     os64_streq(frame_status,sends ? "" : said) && frame_focus==!sends && root_focus==!sends;
             /* With the Modern Web's input and scripts the root's own click
              * on a control that sends its form starts no trip in this
              * fixture, so those cells judge the frame's half alone:
-             * recorded once, nothing said. */
+             * sent once, nothing said. */
             if (sends && on && modern)
                 ok=a!=NULL && frame_times==1 && os64_streq(frame_status,"") && !frame_focus;
             check(ok,fi_name(name,sizeof(name),what));
             if (!ok)
-                fprintf(stderr,"%s: frame focus %d status [%s] times %lu; root focus %d sent %d same status %d\n",what,
+                fprintf(stderr,"%s: frame focus %d status [%s] times %d; root focus %d sent %d same status %d\n",what,
                         frame_focus,frame_status,frame_times,root_focus,root_sent,same_status);
             if (g.stream.active) stream_drop();
             if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
@@ -3074,20 +3091,19 @@ static void fi_form_door(bool modern) {
         }
     /* A frame's script's submissions: the root's own are the scripts
      * suite's (requestSubmit()'s validation and submit; submit() sends,
-     * "a form sent in onload"). With the classic input libdom leaves
-     * validation to the model, which judges the root's after its submit
-     * event; a frame's ask never reaches it, so an empty required field's
-     * requestSubmit() fires submit there. */
-    const struct { const char *field, *call, *log, *what; } asks[]={
-        {"required","f.requestSubmit()",modern ? "invalid|after" : "submit|after",
-         modern ? "a frame's script's requestSubmit() on an empty required field fires invalid, no submit, and records "
+     * "a form sent in onload"). The classic DOM has no constraint
+     * validation, and the model judges a submitter's submission alone, so an
+     * empty required field's requestSubmit() with none is sent there, as the
+     * root's is. */
+    const struct { const char *field, *call, *log, *sent, *what; } asks[]={
+        {"required","f.requestSubmit()",modern ? "invalid|after" : "submit|after",modern ? NULL : "https://fixture.test/send?q=",
+         modern ? "a frame's script's requestSubmit() on an empty required field fires invalid, no submit, and sends "
                   "nothing"
-                : "a frame's script's requestSubmit() on an empty required field fires submit, which the model never "
-                  "judges, and records nothing"},
-        {"value=v","f.requestSubmit()","submit|after",
-         "a frame's script's requestSubmit() on a valid form fires submit, sends nothing and records nothing"},
-        {"required","f.submit()","after",
-         "a frame's script's submit() fires neither invalid nor submit, sends nothing and records nothing"},
+                : "a frame's script's requestSubmit() on an empty required field fires submit and sends the form"},
+        {"value=v","f.requestSubmit()","submit|after","https://fixture.test/send?q=v",
+         "a frame's script's requestSubmit() on a valid form fires submit and sends the form"},
+        {"required","f.submit()","after","https://fixture.test/send?q=",
+         "a frame's script's submit() fires neither invalid nor submit, and sends the form"},
     };
     for (size_t i=0;i<sizeof(asks)/sizeof(asks[0]);i++) {
         static char child[1024];
@@ -3096,11 +3112,12 @@ static void fi_form_door(bool modern) {
                  "var f=document.forms[0];f.addEventListener('submit',function(){L('submit')});"
                  "f.elements[0].addEventListener('invalid',function(){L('invalid')});"
                  "setTimeout(function(){%s;L('after')},0)</script>",asks[i].field,asks[i].call);
+        if (asks[i].sent!=NULL) fake_answer("GET",asks[i].sent,204,"","");
         Page *a=fi_page_around("","","https://fixture.test/f.html",child,modern);
         (void)loop_settle();
         fi_settle();
-        bool ok=a!=NULL && fi_log_is(a,asks[i].log) && frames_record_times("submit control clicked in a frame")==0 &&
-                frames_record_times("form sent by Enter in a frame's field")==0 && !g.stream.active &&
+        bool ok=a!=NULL && fi_log_is(a,asks[i].log) && fi_asked("https://fixture.test/send")==(asks[i].sent!=NULL) &&
+                (asks[i].sent==NULL || fi_asked(asks[i].sent)==1) && !g.stream.active &&
                 os64_streq(g.page.way.url,"https://fixture.test/page");
         check(ok,fi_name(name,sizeof(name),asks[i].what));
         if (!ok) fi_report(asks[i].what,a);
@@ -3131,7 +3148,7 @@ static void fi_bars(bool modern) {
  * that goes is gone for input with it. Its field's input handler moving
  * the outer frame (re-inserted: going at once) leaves it no change and no
  * blur; its change handler doing so during Enter leaves it no submit and
- * the root's record no line; a timer removing the outer frame while its
+ * sends nothing; a timer removing the outer frame while its
  * host is slow to depart leaves its field nothing to hear of what the
  * person does next. The outer frame moves when the root's `moveA` names
  * the event. */
@@ -3176,9 +3193,9 @@ static void fi_chain(bool modern) {
         fi_ui_click(110,60);
         fi_key('x');
         fi_key('\r');
-        check(a!=NULL && a->frame_going && fi_log_is(gf,"input|change") &&
-              frames_record_count("form sent by Enter in a frame's field")==0 && frames_record_count("form refused")==0,
-              fi_name(name,sizeof(name),"Enter in a frame inside a frame its change handler moves sends no submit and no record line"));
+        check(a!=NULL && a->frame_going && fi_log_is(gf,"input|change") && s_pages_followed==0 &&
+              frames_record_count("form refused")==0,
+              fi_name(name,sizeof(name),"Enter in a frame inside a frame its change handler moves hears no submit and sends nothing"));
         if (!fi_log_is(gf,"input|change")) fi_report("Enter inside a going frame",gf);
         fi_settle();
         frames_load_drop();

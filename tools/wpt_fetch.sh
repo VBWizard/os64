@@ -135,6 +135,11 @@ WPT_DIRS=(
     workers
     trusted-types
     svg/types/scripted
+    html/browsers/windows
+    html/semantics/links/following-hyperlinks
+    html/semantics/links/links-created-by-a-and-area-elements
+    html/semantics/forms/form-submission-0
+    html/semantics/forms/form-submission-target
 )
 
 top=$(git rev-parse --show-toplevel)

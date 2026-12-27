@@ -240,10 +240,11 @@ static void cluster_navigation(os64_dom_t **bindings, ClusterProvider *providers
                   "cluster navigation: request belongs to current document");
             os64_html_release(providers[i].document, ask.node);
         }
-        if (ask.submitter) os64_html_release(providers[i].document, ask.submitter);
-        check(!asked || (ask.link != NULL) == (kind == OS64_DOM_NAVIGATE_FOLLOW),
-              "cluster navigation: a followed link comes read, no other ask does");
+        check(!asked || ((ask.link != NULL) == (kind == OS64_DOM_NAVIGATE_FOLLOW) &&
+                         (ask.form != NULL) == (kind == OS64_DOM_NAVIGATE_SUBMIT)),
+              "cluster navigation: a followed link and a sent form come read, no other ask does");
         os64_page_link_ask_free(ask.link);
+        os64_page_form_ask_free(ask.form);
     }
 }
 

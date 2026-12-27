@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pictures in a frame</title>
+<style>
+body{margin:8px;background:#fff;color:#2f2b25;font:15px sans-serif}
+#tiles{display:grid;grid-template-columns:repeat(2,150px);gap:10px 14px}
+.pic{width:150px;height:84px;background:#dcd6ca;overflow:hidden}
+.pic img,.pic canvas{display:block;width:150px;height:84px}
+.pic b{display:block;padding:20px 10px;color:#2f6b3a;font-size:17px;text-align:center}
+.word{color:#a4302a}.word.ok{color:#2f6b3a;font-weight:bold}
+</style>
+<div id="tiles"></div>
+<script>
+// Each tile waits for its picture to say something before it shows anything,
+// so a picture that says nothing leaves its tile empty and "waiting".
+var tiles = document.getElementById('tiles');
+function tile(name, start) {
+    var box = document.createElement('div'), pic = document.createElement('div'), word = document.createElement('span');
+    pic.className = 'pic'; word.className = 'word'; word.textContent = 'waiting';
+    box.appendChild(pic); box.appendChild(document.createTextNode(name + ': ')); box.appendChild(word);
+    tiles.appendChild(box);
+    function say(text, what) {
+        word.textContent = text; word.className = 'word ok';
+        pic.appendChild(what);
+    }
+    function wrong(why) { word.textContent = 'FAIL, ' + why; }
+    try { start(say, wrong); } catch (e) { wrong(e.name); }
+}
+tile('loaded', function (say, wrong) {
+    var i = new Image();
+    i.onload = function () { say('shown', i); };
+    i.onerror = function () { wrong('error'); };
+    i.src = 'sizes-dawn.jpg';
+});
+tile('decoded', function (say, wrong) {
+    var i = new Image();
+    i.src = 'sizes-moss.jpg';
+    i.decode().then(function () { say('shown', i); }, function (e) { wrong(e.name); });
+});
+tile('from bytes', function (say, wrong) {
+    var text = '<svg xmlns="http://www.w3.org/2000/svg" width="150" height="84"><rect width="150" height="84" fill="#2b5fa8"/>' +
+        '<circle cx="75" cy="42" r="30" fill="#f2c14e"/></svg>';
+    var i = new Image();
+    i.onload = function () { say('shown', i); };
+    i.onerror = function () { wrong('error'); };
+    i.src = URL.createObjectURL(new Blob([text], {type: 'image/svg+xml'}));
+});
+tile('drawn', function (say, wrong) {
+    var i = new Image();
+    i.onload = function () {
+        var c = document.createElement('canvas');
+        c.width = 150; c.height = 84;
+        c.getContext('2d').drawImage(i, 0, 0, 150, 84);
+        say('shown', c);
+    };
+    i.onerror = function () { wrong('error'); };
+    i.src = 'sizes-sea.jpg';
+});
+tile('chosen', function (say, wrong) {
+    // This frame is under 600 pixels wide, so the second is the one to load.
+    var i = document.createElement('img');
+    i.onload = function () { if (/sizes-dusk/.test(i.currentSrc)) say('shown', i); else wrong('chose ' + i.currentSrc.replace(/.*\//, '')); };
+    i.onerror = function () { wrong('error'); };
+    i.sizes = '100vw';
+    i.srcset = 'sizes-dusk.jpg 1200w, banner.png 6000w';
+});
+tile('missing', function (say, wrong) {
+    var i = new Image(), b = document.createElement('b');
+    b.textContent = 'no picture here, on purpose';
+    i.onload = function () { wrong('loaded'); };
+    i.onerror = function () { say('noticed', b); };
+    i.src = 'no-such-picture.png';
+});
+</script>

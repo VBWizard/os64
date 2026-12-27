@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The green page</title>
+<style>body{margin:0;padding:10px;background:#cfe6c4;color:#2f2b25;font:17px sans-serif}p{margin:0 0 8px}</style>
+<p>Now it is green.</p>
+<p><a href="frames-named-kid.html">Turn blue</a></p>
+<script>
+// Alone in the window, this is where the last step ends.
+if (window.top === window)
+    document.querySelector('p').textContent = 'The whole page moved, as it should. Now press the browser\'s Back.';
+</script>

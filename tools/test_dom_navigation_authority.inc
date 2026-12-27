@@ -103,7 +103,7 @@ static void dom_navigation_authority_cases(void)
               !strcmp(n.seen.url,"https://converted.test/base/next")&&n.seen.snapshot.restrictions==WAY_SANDBOX_DOWNLOADS,
               "navigation: source/base/target and snapshot recorded independently");
         os64_dom_navigation_t old;
-        d_navigate(f.bindings[1],OS64_DOM_NAVIGATE_URL,NULL,NULL,"https://unattributed.test/",0);
+        d_navigate(f.bindings[1],OS64_DOM_NAVIGATE_URL,"https://unattributed.test/",0);
         check(!os64_dom_take_navigation(f.bindings[1],&old),"navigation: attributed request cannot escape legacy consumer");
         check(d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&n.deliveries==1,
               "navigation: admitted request dispatches once");
