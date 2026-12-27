@@ -592,7 +592,10 @@ Pure, like `sandbox.c`: spans in, a value out, no document.
 
 **What it keeps.** A list of the policies that name `trusted-types` or
 `require-trusted-types-for`. A policy naming neither is not kept: nothing
-reads it. Each entry is:
+reads it. The `sandbox` directive has its own reader (`sandbox.c`), and
+`frame-ancestors` its own (`frame_policy.c`); every other directive,
+`script-src` with them, is still read past and limits nothing (DEBTS.md,
+"Only the `sandbox` directive"). Each entry is:
 
 - its text, trimmed, exactly as sent (`originalPolicy`);
 - its disposition, and whether a `<meta>` made it;
@@ -663,6 +666,7 @@ a list handed to a child stays what it was.
 | a `<meta http-equiv>` becomes connected inside `head`, or has `content` or `http-equiv` set there | its `content` is read as an enforce header line and added. `sandbox`, `frame-ancestors` and `report-uri` in it do nothing. Connected again, or set again, it is added again, and each copy raises its own event |
 | a `<meta>` outside `head`, in a made document, or `Content-Security-Policy-Report-Only` | nothing |
 | that `<meta>` changed or removed | the policies it added stay |
+| the document a `javascript:` address's string makes | a reference to the list of the document it replaces, whoever gave the address, beside the sandbox word it takes from it. The window is a new one, with a new factory: no default policy, and no name taken (`chrome_hand_jsstring.txt`) |
 | about:blank, about:srcdoc, data:, blob: commits | a reference to the list, as it stands at the commit, of: the document that asked for the navigation; for srcdoc, the one holding the iframe. Not the blob's maker. A `<meta>` the parent gains later does not reach the child |
 | a frame's response from the network | its own alone |
 | `document.open()` | unchanged, whoever calls it |
@@ -772,7 +776,9 @@ URL is parsed.
 named R1 to R6 in IFRAME.md's record of it). `scripts.c`'s `address_queue`
 is where every such address is decoded and queued on the document that would
 run it, and the check is the first thing in that queued task (R2), after the
-decoding and before the run. In Chrome the document that runs it judges it,
+decoding and before the run. It is the first policy asked at that place:
+no Content-Security-Policy check stands there for it to join, `script-src`
+limiting nothing. In Chrome the document that runs it judges it,
 whoever gave the address (`chrome_hand_jsurl.txt`, ten ways to give one, the
 page and the frame each with and without the policy); here:
 

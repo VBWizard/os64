@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt the document a javascript: string makes</title></head><body>
+<script>
+// The document a javascript: address's string makes in a frame: whether the
+// policy of the document it replaces is still over it, and what of that
+// document's Trusted Types it has. The page is served in its own mode and
+// the frame in the mode of the step.
+(function () {
+    var mode = location.pathname.split('/')[1], rows = [], steps = [];
+    function row(key, value) { rows.push(mode + '|hand|jsstring|' + key + '||' + value); }
+    function t(key, f) {
+        var v;
+        try { v = String(f()); } catch (e) { v = 'throws ' + e.name + ': ' + e.message; }
+        row(key, v);
+    }
+    ['none', 'req', 'list_req'].forEach(function (theirs) {
+        ['the page', 'the frame'].forEach(function (who) { steps.push([theirs, who]); });
+    });
+    function step() {
+        if (!steps.length) {
+            fetch('/report?c=' + mode, {method: 'POST', body: rows.join('\n') + '\nDONE\n'});
+            return;
+        }
+        var s = steps.shift(), at = 'the frame ' + s[0] + ', the address given by ' + s[1] + ': ', n = 0;
+        var f = document.createElement('iframe'), kept, doc, heard = [];
+        f.src = '/' + s[0] + '/tt_hand_empty.html';
+        f.onload = function () {
+            var w = f.contentWindow;
+            if (n++ === 0) {
+                kept = w.trustedTypes; doc = w.document; w.mark = 'old';
+                kept.createPolicy('default', {createScript: function (x) { return x; }});
+                kept.createPolicy('one', {});
+                var code = "javascript:'<p id=made>made</p>'";
+                if (s[1] === 'the page') f.contentWindow.location.href = code;
+                else w.setTimeout(w.Function('location.href = ' + JSON.stringify(code)), 0);
+                setTimeout(function () { if (n === 1) { row(at + 'the string', 'no load came'); f.remove(); step(); } }, 3000);
+                return;
+            }
+            if (n > 2) return;
+            t(at + 'the string made a document', function () { return !!w.document.getElementById('made') && w.document !== doc; });
+            t(at + 'the window is the old one', function () { return w.mark === 'old'; });
+            t(at + 'trustedTypes is the one kept', function () { return w.trustedTypes === kept; });
+            t(at + 'it has a default policy', function () { return w.trustedTypes.defaultPolicy !== null; });
+            w.document.addEventListener('securitypolicyviolation', function (e) { heard.push(e.effectiveDirective + ' ' + e.sample + ' ' + JSON.stringify(e.originalPolicy)); });
+            t(at + 'innerHTML given a string', function () { var d = w.document.createElement('div'); d.innerHTML = '<i>x</i>'; return d.innerHTML; });
+            t(at + 'eval given a string', function () { return w.eval('1 + 1'); });
+            t(at + 'createPolicy one, a name the old document took', function () { return w.trustedTypes.createPolicy('one', {}).name; });
+            t(at + 'createPolicy three, a name no list has', function () { return w.trustedTypes.createPolicy('three', {}).name; });
+            t(at + 'the default policy made again', function () { return w.trustedTypes.createPolicy('default', {createHTML: function (x) { return x + '!'; }}).name; });
+            t(at + 'innerHTML given a string then', function () { var d = w.document.createElement('div'); d.innerHTML = 'x'; return d.innerHTML; });
+            setTimeout(function () { row(at + 'violations heard', heard.join(' ; ') || '(none)'); f.remove(); step(); }, 50);
+        };
+        document.body.appendChild(f);
+    }
+    setTimeout(step, 0);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1]; document.body.appendChild(hold);</script>
+</body></html>
