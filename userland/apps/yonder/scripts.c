@@ -2312,11 +2312,11 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
 
 // At the ask, after a snapshot that found both windows, the verdict is
 // said (a refusal's line; an acceptance marks the root, navs_owed, and the
-// window is told of it for an older ask of its own, navigation_accepted). At the
-// take the request is allowed as it stands: the ask judged it, and libdom
-// hands the take a request naming its target alone (frames.h § NAVIGATION,
-// A REQUEST OUTLIVES ITS SOURCE), which libdom has already checked is the
-// document it was asked of.
+// window is told of it for an older ask of its own, navigation_accepted).
+// At the take the request is allowed as it stands: the ask judged it, and
+// libdom hands the take a request naming its target alone (frames.h
+// § NAVIGATION, A REQUEST OUTLIVES ITS SOURCE), which libdom has already
+// checked is the document it was asked of.
 static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os64_dom_frame_nav_phase_t phase)
 {
     yonder_scripts_t *s = opaque;
