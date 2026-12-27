@@ -768,6 +768,12 @@ static void frame_watch_start(os64_dom_t *holder)
     holder->frame_watching = true;
 }
 
+bool os64_dom_frame_unturned(const os64_dom_t *holder, const os64_html_node_t *element)
+{
+    return holder && holder->cluster && holder->cluster->connects_turning != 0 &&
+        os64_html_iframe_birth_owed(element);
+}
+
 /* An iframe with no live context, connected in a document that is the
  * active one of a context not removed, is offered to the host's hook
  * (dom/frames.h § THE HOST'S HOOK), which may make the child then and
@@ -784,8 +790,7 @@ int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
 {
     os64_dom_cluster_t *cluster = holder ? holder->cluster : NULL;
     if (!cluster || !cluster->frame_wanted || cluster->provider_borrows ||
-        (element->binding & D_BINDING_FRAME_REFUSED) ||
-        (cluster->connects_turning != 0 && os64_html_iframe_birth_owed(element)))
+        (element->binding & D_BINDING_FRAME_REFUSED) || os64_dom_frame_unturned(holder, element))
         return 0;
     DBrowsingContext *parent = holder->browsing_context;
     if (!parent || parent->discarded || parent->frame_removed || parent->active != holder ||

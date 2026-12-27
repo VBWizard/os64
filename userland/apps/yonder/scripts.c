@@ -2677,9 +2677,8 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
         return result;
     }
     os64_js_outcome_t out;
-    const os64_html_attr_t *name = os64_html_attr(element, "name");
     os64_dom_context_t *parent = holder != NULL ? holder->context : s->context;
-    const char *named = name != NULL ? name->value : "";
+    const char *named = document != NULL ? document->name : NULL;
     os64_dom_context_result_t made = document != NULL && document->initial
         ? os64_dom_context_create_initial(s->kept->cluster, parent, child.binding, element, named, &out)
         : os64_dom_context_create(s->kept->cluster, parent, child.binding, element, named, &out);

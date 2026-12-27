@@ -305,6 +305,7 @@ static bool windows_opened(void *opaque, os64_dom_link_t *parent, uint32_t *flag
 static char *windows_name_take(void *opaque, size_t *length);
 static void windows_retiring(void *opaque, const yonder_scripts_t *root);
 static void window_name_keep(const char *name, size_t length);
+static const char *window_name_kept(size_t *length);
 static void windows_turn(void);
 static uint64_t windows_due(void);
 static uint64_t windows_message_at(const void *context);
@@ -1239,6 +1240,12 @@ typedef struct Page {
     // being replaced (frames_drop). `frame_seen` is frames_match's mark for
     // one walk.
     yonder_frame_t *frame_host;
+    // A frame's name while no context holds it: its element's `name` as the
+    // frame was born, a copy, NULL for none. What the attribute becomes
+    // after names nothing; the context's name is given from this one and is
+    // the frame's while that context's window is there, which the end of
+    // the page's scripts takes away (page_name).
+    char *frame_name;
     bool frame_refused, frame_doc_cluster, frame_going, frame_removed, frame_seen;
     // The types its document's handler attributes name, at the document
     // version `frame_handlers_version` (frame_handler_types), which a
@@ -4954,6 +4961,7 @@ typedef struct {
     char base[OS64_FETCH_URL_MAX];
 } frame_document_text_t;
 static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text);
+static char *text_copy(const char *text);
 static uint64_t counter_per_ms(void);
 static uint64_t cost_layout_ticks(void);
 static uint64_t counter_us(uint64_t ticks);
@@ -5022,6 +5030,8 @@ static void page_child_free(Page *child)
     }
     yonder_paint_cache_free(child->frame_paint_cache);
     child->frame_paint_cache = NULL;
+    os64_free(child->frame_name);
+    child->frame_name = NULL;
     os64_free(child->frame_asker);
     child->frame_asker = NULL;
     os64_free(child->frame_base);
@@ -5360,7 +5370,8 @@ static way_csp_list_t *frame_policies(Page *p, const os64_html_node_t *element, 
 // document of `p`'s origin (an opaque one when its sandbox snapshot refuses
 // it an origin) and with that word, which then navigates to the element's
 // `srcdoc` or `src` as it reads now (frame_navigate): the birth is what
-// reads it, so the element's navigate mark is cleared. Its window may be kept for
+// reads it, so the element's navigate mark is cleared, and what reads its
+// `name` (Page.frame_name). Its window may be kept for
 // that load's document when the element was inserted with an address (a
 // `srcdoc` counts) and the birth queued a load (Page.frame_keepable). Its
 // clock begins at the script's act that inserted the element, as libdom
@@ -5378,12 +5389,16 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     // `scripting` is `p`'s.
     os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting && !(word & WAY_SANDBOX_SCRIPTS));
     os64_page_state_t *state = blank != NULL ? os64_page_state_create(blank, 0) : NULL;
-    Page *child = state != NULL ? page_child_new(p, doc, element) : NULL;
+    const os64_html_attr_t *called = os64_html_attr(element, "name");
+    char *name = called != NULL ? text_copy(called->value) : NULL;
+    Page *child = state != NULL && (called == NULL || name != NULL) ? page_child_new(p, doc, element) : NULL;
     if (child == NULL) {
+        os64_free(name);
         os64_page_state_free(state);
         os64_html_document_free(blank);
         return NULL;
     }
+    child->frame_name = name;
     page_doc_set(child, blank);
     child->state = state;
     child->scripting = p->scripting;
@@ -6145,6 +6160,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_
     else
         frame_referrer(from, c->way.url, c->frame_inherits, about, referrer, sizeof(text->referrer));
     document->serial = c->serial;
+    document->name = c->frame_name;
     document->initial = !c->frame_navigated && c->frame_keepable;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
     bool based = c->frame_inherits || c->frame_asked || c->frame_base != NULL;
@@ -13934,6 +13950,7 @@ static void click_reload(os64_ui_widget_t *w, void *user);
 static void reload_as(way_initiator_t by);
 static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by);
 static void follow_link(int32_t link);
+static os64_page_link_ask_t *page_link_read(Page *p, const os64_html_node_t *node);
 static void download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
                          const char *disposition, os64_dom_blob_t *blob);
 static void download_ask_page(const char *url, const char *disposition);
@@ -22291,22 +22308,24 @@ static void form_refusal_say(Page *p, const os64_page_form_ask_t *ask)
         os64_ui_set_focus(&g.ui, failed->w);
 }
 
-static void frame_followed(Page *c, os64_page_request_t *request, admit_t door, bool link, os64_dom_blob_t *blob,
-                           bool by_person);
+static Page *form_aimed(Page *p, const os64_page_form_ask_t *ask);
+static void frame_followed(Page *c, Page *target, os64_page_request_t *request, admit_t door, bool link,
+                           os64_dom_blob_t *blob, bool by_person);
 
 // A FORM OF DOCUMENT `p` AS IT WAS SENT (`ask`, freed here), the root's or a
 // frame's, by a person or by the page's script (`by`): read whole at its
-// submission, so nothing the page does to it since changes what goes. The
-// root's goes to libway, which judges it; `kind` is how the reply comes, a
-// new way or a refresh when a script sends the form before its page has
-// completely loaded (navigation_perform). A frame's is followed as a link of
-// its is (frame_followed), to the frame it is aimed at. A GET aimed at _blank
-// opens a new window while windows are allowed (WINDOW_OPEN.md § 4);
-// under `popups = off` it is sent here, and so is a POST, whose body no
-// window's start can carry (§ 9). What libpage refused is said in the
-// document it is of (form_refusal_say), the focus on an invalid control's
-// widget in a frame as at the root.
-static void form_sent(Page *p, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
+// submission, so nothing the page does to it since changes what goes.
+// `target` is where it was aimed as it was sent (form_aimed). A frame's, and
+// the root's aimed at a frame, is followed as a link there is
+// (frame_followed). The root's other goes to libway, which judges it; `kind`
+// is how the reply comes, a new way or a refresh when a script sends the
+// form before its page has completely loaded (navigation_perform). A GET
+// aimed at _blank opens a new window while windows are allowed
+// (WINDOW_OPEN.md § 4); under `popups = off` it is sent here, and so is a
+// POST, whose body no window's start can carry (§ 9). What libpage refused
+// is said in the document it is of (form_refusal_say), the focus on an
+// invalid control's widget in a frame as at the root.
+static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
 {
     if (ask == NULL) {
         say_failed(frames_diag(p), "form refused", os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY));
@@ -22319,16 +22338,17 @@ static void form_sent(Page *p, os64_page_form_ask_t *ask, NavKind kind, way_init
     }
     os64_page_request_t request = ask->request;
     os64_memset(&ask->request, 0, sizeof(ask->request));
-    admit_t door = admit_door(NULL, ask->target, NULL, ask->rel);
+    admit_t door = admit_door(ask->target, ask->rel);
+    door.name = NULL;           // borrowed of the ask
     os64_page_form_ask_free(ask);
-    if (p->parent != NULL) {
-        frame_followed(p, &request, door, false, NULL, by == WAY_BY_PERSON);
+    if (p->parent != NULL || (target != NULL && target != p)) {
+        frame_followed(p, target, &request, door, false, NULL, by == WAY_BY_PERSON);
         return;
     }
     char address[OS64_FETCH_URL_MAX];
     if ((door.door != ADMIT_BLANK_UNLINKED && door.door != ADMIT_BLANK_LINKED) ||
         request.method != OS64_PAGE_METHOD_GET || os64_streq(request.scheme, "javascript")) {
-        // In place, or a name.
+        // In place, or a name nobody has.
     } else if (s_popups == LINKS_POPUPS_OFF) {
         s_blank_in_place++;
     } else if (blank_address(request.url, request.fragment, request.has_fragment, address, sizeof(address))) {
@@ -22373,7 +22393,8 @@ static void form_send(Page *p, int32_t control, os64_page_activation_t how)
     forms_flush();
     os64_page_what_t what = {how, control, 0, 0};
     size_t cap;
-    form_sent(p, os64_page_form_read(page_model(p), what, false, page_address(p, &cap)), NAV_GO, WAY_BY_PERSON);
+    os64_page_form_ask_t *ask = os64_page_form_read(page_model(p), what, false, page_address(p, &cap));
+    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON);
 }
 
 // A person's submission whose submit event `p`'s scripts have heard and let
@@ -22387,11 +22408,11 @@ static void form_send_decided(Page *p, const os64_html_node_t *form, const os64_
     forms_flush();
     char base[OS64_FETCH_URL_MAX];
     size_t cap;
-    form_sent(p, page_base_address(p, base, sizeof(base))
-                     ? os64_page_form_ask(page_doc(p), base, page_address(p, &cap),
-                                          os64_page_shared_state(page_model(p)), form, button, validated)
-                     : NULL,
-              NAV_GO, WAY_BY_PERSON);
+    os64_page_form_ask_t *ask = page_base_address(p, base, sizeof(base))
+                                    ? os64_page_form_ask(page_doc(p), base, page_address(p, &cap),
+                                                         os64_page_shared_state(page_model(p)), form, button, validated)
+                                    : NULL;
+    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON);
 }
 
 // The byte offset in a password's value of its `chars`th character, the
@@ -29021,7 +29042,7 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
         // A form sent before its page has completely loaded replaces the
         // page's entry, as an address does.
         if (shown)
-            form_sent(&g.page, ask->form, page_navigation_replaces(&g.page, false) ? NAV_REFRESH : NAV_GO,
+            form_sent(&g.page, &g.page, ask->form, page_navigation_replaces(&g.page, false) ? NAV_REFRESH : NAV_GO,
                       ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE);
         else
             os64_page_form_ask_free(ask->form);
@@ -29333,7 +29354,8 @@ static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_d
     }
     g.nasks = 0;
     os64_dom_navigation_t ask;
-    const bool leaves = s_pages_followed > 0 && os64_dom_navigation_leaves(yonder_scripts_binding(host));
+    const bool leaves = s_pages_followed > 0 && os64_dom_navigation_leaves(yonder_scripts_binding(host),
+                                                                           s_popups != LINKS_POPUPS_OFF);
     if (yonder_scripts_take_navigation(host, &ask)) {
         // A link or a form a frame of the page's sent here let go of what the
         // page itself had asked (frame_followed), so this ask is the newer.
@@ -38825,7 +38847,7 @@ static admit_t link_door(const os64_page_t *model, const os64_html_node_t *node)
 {
     const os64_html_attr_t *target = node != NULL ? os64_html_attr(node, "target") : NULL;
     const os64_html_attr_t *rel = node != NULL ? os64_html_attr(node, "rel") : NULL;
-    return admit_door(NULL, target != NULL ? target->value : NULL, os64_page_base_target(model),
+    return admit_door(os64_page_target(target != NULL ? target->value : NULL, os64_page_base_target(model)),
                       rel != NULL ? rel->value : NULL);
 }
 
@@ -38933,15 +38955,35 @@ static void link_followed(os64_page_verdict_t verdict, os64_page_request_t reque
     }
 }
 
-// A row of the model, pressed by a person.
+// The link at `node` of document `p`, read as it stands (freed by the
+// caller); NULL with no memory, or a base too long to read it against.
+static os64_page_link_ask_t *page_link_read(Page *p, const os64_html_node_t *node)
+{
+    char base[OS64_FETCH_URL_MAX];
+    size_t cap;
+    return page_base_address(p, base, sizeof(base))
+               ? os64_page_link_ask(page_doc(p), base, page_address(p, &cap), node)
+               : NULL;
+}
+
+// A row of the model, pressed by a person: followed here, or in the frame
+// it is aimed at.
 static void follow_link(int32_t link)
 {
+    const os64_page_link_t *l = os64_page_link(page_model(&g.page), link);
+    const os64_html_node_t *node = l != NULL ? l->node : NULL;
+    const admit_t door = link_door(page_model(&g.page), node);
+    Page *target = aimed_page(&g.page, door);
+    if (target != NULL && target != &g.page) {
+        os64_page_link_ask_t *ask = page_link_read(&g.page, node);
+        frame_link_followed(&g.page, target, ask, NULL, true);
+        os64_page_link_ask_free(ask);
+        return;
+    }
     os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, link, 0, 0};
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate(page_model(&g.page), what, &request);
-    const os64_page_link_t *l = os64_page_link(page_model(&g.page), link);
-    link_followed(verdict, request, link_door(page_model(&g.page), l != NULL ? l->node : NULL), WAY_ASK_NEVER,
-                  WAY_BY_PERSON);
+    link_followed(verdict, request, door, WAY_ASK_NEVER, WAY_BY_PERSON);
 }
 
 // A link whose click libdom made, a person's or a script's, as that click
@@ -38951,7 +38993,7 @@ static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way
 {
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate_link_ask(page_model(&g.page), link, &request);
-    admit_t door = link != NULL ? admit_door(NULL, link->target, NULL, link->rel) : (admit_t){ADMIT_IN_PLACE, false};
+    admit_t door = link != NULL ? admit_door(link->target, link->rel) : (admit_t){.door = ADMIT_IN_PLACE};
     link_followed(verdict, request, door, ask, by);
 }
 
@@ -40249,12 +40291,9 @@ static links_start_t s_start;
 // t_pagehide, t_visibility, t_unload). Raising those events puts
 // beforeunload before the retire and the other three after it.
 // With frames off the name is the binding's own (libdom's frameless store)
-// and is carried the same way, but it is not a name anything finds: no
-// context holds it, so `window.open(url, name)` with the window's own name
-// opens another window (asked as any open is) where with frames on it
-// navigates this one, and a link whose `target` names it is followed in its
-// own document, as any named target is (DEBTS.md, a link or a form whose
-// target names a window).
+// and is carried the same way. It is the one name found then: the page's
+// own `window.open(url, name)` and a link of its own aimed at it navigate
+// this window.
 static char *s_window_name;
 static size_t s_window_name_length;
 // The start's NAVIGATE, waiting for the opener's first cookies (links_hold;
@@ -40908,8 +40947,25 @@ static bool windows_close_self(void *opaque, os64_dom_t *source)
     return true;
 }
 
+// The name a script gave window.open, looked up as a link's target is
+// (named_target): a frame found joins the scripts here, since the answer
+// is its window. One that can have none (its page is out of them) is not
+// found, and the name is a new window's.
+static os64_dom_context_t *windows_named(void *opaque, os64_dom_t *asker, const char *name, size_t length)
+{
+    (void)opaque;
+    Page *p = page_of_binding(asker);
+    Page *found = p != NULL ? named_target(p, name, length) : NULL;
+    if (found == NULL)
+        return NULL;
+    if (found->parent == NULL)
+        return yonder_scripts_context(page_scripts(found));
+    (void)frame_join(found);
+    return yonder_frame_context(found->frame_host);
+}
+
 static const os64_dom_windows_t kWindows = {NULL, windows_open, windows_link, windows_state,
-                                            windows_context_ended, windows_close_self};
+                                            windows_context_ended, windows_close_self, windows_named};
 
 // scripts.h's `opened`: at each top document's runtime, before any author
 // script. An ordinary window, and one whose start was not whole, is none.
@@ -40942,6 +40998,14 @@ static void window_name_keep(const char *name, size_t length)
     copy[length] = '\0';
     s_window_name = copy;
     s_window_name_length = length;
+}
+
+// The carried name while no binding has taken it, `*length` bytes; NULL for
+// none.
+static const char *window_name_kept(size_t *length)
+{
+    *length = s_window_name_length;
+    return s_window_name;
 }
 
 // scripts.h's `window_name_take`: the carried name handed over whole.

@@ -211,7 +211,7 @@ mutants = [
     ('parser-takes-xml', IMPLEMENTATION_C, '    else if (kind > 0) result = d_error(ctx, "NotSupportedError"',
      '    else if (kind > 9) result = d_error(ctx, "NotSupportedError"', (DOM,)),
     ('parser-scripts-unmarked', IMPLEMENTATION_C, '        if (built && d_script_mark_tree(dom, html, false) < 0)',
-     '        if (built && false && d_script_mark_tree(dom, html, false) < 0)', (DOM,)),
+     '        if (built && false && d_script_mark_tree(dom, html, false) < 0)', (DOM_PAGE,)),
     ('parser-root-a-fragment', FRAGMENT_C,
      '    return h_parse_fragment(doc, context, utf8, len, scripting, true, budget, NULL, status);',
      '    return h_parse_fragment(doc, context, utf8, len, scripting, false, budget, NULL, status);', (DOM, HTML)),

@@ -14,19 +14,19 @@ typedef enum {
     ADMIT_TOP,             // _top: the window the document is in, whatever frames it is under
     ADMIT_BLANK_UNLINKED,  // _blank: a new window with no link to this one
     ADMIT_BLANK_LINKED,    // _blank with rel=opener: a new window whose opener is this page
-    ADMIT_NAMED,           // any other name
+    ADMIT_NAMED,           // any other name: the frame of that name, where there is one
 } admit_door_t;
 
 typedef struct {
     admit_door_t door;
     bool noreferrer;       // rel=noreferrer: a new window, or a link followed here, sends no Referer
+    const char *name;      // NAMED alone: the target itself, borrowed from the caller; else NULL
 } admit_t;
 
-// The door a follow or a submit takes. Each target is NULL where the
-// attribute is absent: the submitter's `formtarget` wins over the element's
-// own `target`, which wins over the document's `<base target>`. `rel` is
-// the element's rel attribute, NULL when absent.
-admit_t admit_door(const char *formtarget, const char *target, const char *base_target, const char *rel);
+// The door a follow or a submit takes. `target` is what the element is
+// aimed at (libpage's os64_page_target), NULL for nothing, and `rel` the
+// element's rel attribute, NULL when absent.
+admit_t admit_door(const char *target, const char *rel);
 
 // The longest host the question shows whole; a longer one loses its left.
 #define ADMIT_HOST_SHOWN 48
