@@ -2,17 +2,20 @@
 """One deliberate break at a time to SVG's measure (svg.c's measure
 scenes, measure_refuses and kept geometry, svg.h says the rules; yonder.c's
 provider and the Page's scenes; libdom's door for a frame's element;
-libsvg's stroked outline, where a dash's scale is),
-against the scripted-page host's SVG cases with the frames switch on
-(YONDER_SVG_ONLY=1: the shapes, the refusal table, the scenes made while a
-page streams, the outline's captured pages, and a frame's element, the
-sanitized build's leak check among them); a row marked 'text' (a text's
-box, length and characters, and the kept geometry) runs the SVG host
-instead, whose cases lay text out with real faces, which the scripted host
-has none of, and count what the kept geometry was made from. A mutant is CAUGHT when its cases
-fail, MISSED when they pass, which means a test is missing and gets
-written. A build failure is neither. The DOM members, SVGRect and
-SVGPoint are the DOM host's (test_dom_mutants.py's `measure` set).
+libsvg's stroked outline; a dash under pathLength, in the picture and in
+the outline), against the scripted-page host's SVG cases with the frames
+switch on (YONDER_SVG_ONLY=1: the shapes, the refusal table, the scenes
+made while a page streams, the outline's captured pages, and a frame's
+element, the sanitized build's leak check among them); a row marked 'text'
+(a text's box, length and characters, the kept geometry, and what is drawn)
+runs the SVG host instead, whose cases lay text out with real faces, which
+the scripted host has none of, count what the kept geometry was made from,
+and read the picture's pixels; a row marked 'paint' runs libsvg's painting
+suite, which refuses a render its memory one allocation at a time. A mutant
+is CAUGHT when its cases fail,
+MISSED when they pass, which means a test is missing and gets written. A
+build failure is neither. The DOM members, SVGRect and SVGPoint are the DOM
+host's (test_dom_mutants.py's `measure` set).
 
 The shape is test_yonder_canvas_keep_mutants.py's, with a mutant allowed
 several edits: each is applied to the worktree's copy of its file, the
@@ -55,22 +58,26 @@ YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 GEOMETRY = 'userland/libdom/svg_geometry.c'
 OUTLINE = 'userland/libsvg/measure.c'
+STROKE = 'userland/libsvg/stroke.c'
+PATH = 'userland/libsvg/path.c'
+PAINT = 'userland/libsvg/paint.c'
+CUTTER = 'userland/libdraw2d/stroke.c'
 CASES = 'YONDER_SVG_ONLY=1 YONDER_FRAMES=on bash tools/test_yonder_scripts_host.sh'
 # The SVG host's run for a 'text' row, its builds under the tree's own tmp/
 # (ignored by git; a mutants_parallel worker's TMPDIR). Spelled whole and
 # quoted from `tools/` because that is the form mutants_parallel reads a
 # suite's arguments in, for its baseline.
 TEXT_CASES = 'tools/test_svg_core.py --yonder --output tmp/yonder-svg-measure-text'
+# libsvg's own painting suite for a 'paint' row, spelled the same way.
+PAINT_CASES = 'tools/test_svg_core.py --paint --output tmp/yonder-svg-measure-paint'
 
 mutants = [
     # What a measure computes: geometry alone.
-    ('measure-computes-paint', SVG, [('if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM &&\n'
-                                      '                !text_property(prop))',
-                                      'if (a->measuring && false && !text_property(prop))')]),
-    ('measure-reads-overflow', SVG, [('if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM &&\n'
-                                      '                !text_property(prop))',
-                                      'if (a->measuring && prop != GARB_DISPLAY && prop != GARB_VISIBILITY && prop != GARB_TRANSFORM &&\n'
-                                      '                !text_property(prop) && prop != GARB_OVERFLOW_X && prop != GARB_OVERFLOW_Y)')]),
+    ('measure-computes-paint', SVG, [('prop != GARB_TRANSFORM && !text_property(prop))',
+                                      'prop != GARB_TRANSFORM && !text_property(prop) && false)')]),
+    ('measure-reads-overflow', SVG, [('prop != GARB_TRANSFORM && !text_property(prop))',
+                                      'prop != GARB_TRANSFORM && !text_property(prop) && prop != GARB_OVERFLOW_X && '
+                                      'prop != GARB_OVERFLOW_Y)')]),
     ('measure-bad-transform-refuses', SVG, [('                if (!a->measuring)\n                    return SVG_MALFORMED;',
                                              '                return SVG_MALFORMED;')]),
     ('measure-bad-transform-kept', SVG, [('                c->s.transform = identity;\n', '')]),
@@ -124,8 +131,8 @@ mutants = [
     ('scene-ungenerated-kept', SVG, [('        if (!generation)\n            measure_drop(m, s);', '        if (false)\n            measure_drop(m, s);')]),
     ('scene-bytes-uncounted', SVG, [('        m->bytes += bytes;\n    } else if (storage) {', '        m->bytes += 0;\n    } else if (storage) {')]),
     # The provider and the Page's scenes.
-    ('provider-limit-as-engine', YONDER, [('    case SVG_LIMIT:\n        return OS64_GEOMETRY_LIMIT;\n    case SVG_NO_MEMORY:\n        return OS64_GEOMETRY_NO_MEMORY;\n    case SVG_CANCELLED:\n        return OS64_GEOMETRY_CANCELLED;\n    default:\n        return OS64_GEOMETRY_ENGINE_ERROR;\n    }\n}\n\n// getComputedStyle',
-                                           '    case SVG_LIMIT:\n        return OS64_GEOMETRY_ENGINE_ERROR;\n    case SVG_NO_MEMORY:\n        return OS64_GEOMETRY_NO_MEMORY;\n    case SVG_CANCELLED:\n        return OS64_GEOMETRY_CANCELLED;\n    default:\n        return OS64_GEOMETRY_ENGINE_ERROR;\n    }\n}\n\n// getComputedStyle')]),
+    ('provider-limit-as-engine', YONDER, [('    case SVG_LIMIT:\n        return OS64_GEOMETRY_LIMIT;\n',
+                                           '    case SVG_LIMIT:\n        return OS64_GEOMETRY_ENGINE_ERROR;\n')]),
     ('page-scenes-leaked', YONDER, [('    yonder_svg_measures_free(p->svg_measures);\n    p->svg_measures = NULL;\n', '    p->svg_measures = NULL;\n')]),
     ('stream-scenes-leaked', YONDER, [('    yonder_svg_measures_free(g.stream.page.svg_measures);\n', '')]),
     ('page-move-ledger-kept', YONDER, [('        yonder_svg_measures_ledger(to->svg_measures, &(os64_geometry_memory_t){to, svg_allocate, svg_free});',
@@ -195,13 +202,47 @@ mutants = [
     ('kept-stays-after-a-refusal', SVG, [('    if (status != SVG_OK) {\n        kept_drop(m);\n        *out',
                                           '    if (status != SVG_OK) {\n        *out')], 'text'),
     ('kept-length-uncompared', SVG, [(' &&\n                a->path_length == b->path_length;', ';')], 'text'),
-    ('stroke-length-unpassed', SVG, [('                                  .path_length = s->path_length,\n', '')], 'text'),
-    ('stroke-zero-length-dashed', SVG, [('if (!s->path_length)', 'if (false)')], 'text'),
-    ('outline-dash-unscaled', OUTLINE, [('dash_scale *= length / o->path_length;', '(void)length;')]),
-    ('outline-offset-unscaled', OUTLINE, [('o->dash.offset * dash_scale', 'o->dash.offset * scale')], 'text'),
-    ('outline-dash-sliver', OUTLINE, [('scale * (1 + 0x1p-20)', 'scale')]),
-    ('outline-dots-refused', OUTLINE, [('        svg_stroke_dots(c, center, caps, &style, DOT_REACH, DASH_ERROR);',
-                                        '        (void)DOT_REACH;')]),
+    ('stroke-length-unpassed', SVG, [('.dash = {s->dash, s->dashes, s->offset, s->path_length}',
+                                       '.dash = {s->dash, s->dashes, s->offset, 0}')], 'text'),
+    ('stroke-zero-length-dashed', SVG, [('if (s->dashes && !dash_path_length(node, &s->path_length))',
+                                          'if (s->dashes && !dash_path_length(node, &s->path_length) && false)')], 'text'),
+    ('outline-dash-unscaled', OUTLINE, [('dash_scale *= length / o->dash.path_length;', '(void)length;')]),
+    # A dash's scale and its limit, which the picture and the outline share.
+    ('dash-offset-unscaled', STROKE, [('.offset = in->offset * scale}', '.offset = in->offset}')], 'text'),
+    ('dash-sliver', STROKE, [('    scale *= 1 + 0x1p-20;\n', '')]),
+    ('draw-length-unread', SVG, [('!dash_path_length(n, &out->dash.path_length))',
+                                   '!dash_path_length(n, &(double){0}))')], 'text'),
+    ('draw-zero-length-dashed', SVG, [('!dash_path_length(n, &out->dash.path_length))',
+                                        '!dash_path_length(n, &out->dash.path_length) && false)')], 'text'),
+    ('dash-length-below-zero-solid', SVG, [('return length != 0;', 'return length > 0;')], 'text'),
+    ('draw-length-after-the-map', STROKE, [('length / dash.path_length, 1, &dash)',
+                                             'length * map->a / dash.path_length, 1, &dash)')], 'text'),
+    ('draw-too-many-refuses', STROKE, [('if (calibrated && over) {', 'if (false && over) {')], 'text'),
+    ('draw-too-many-in-part', STROKE, [('            a.center->count = a.caps->count = 0;\n', '')], 'text'),
+    ('number-comma-unread', PATH, [("text.data[p.at] == ','", "text.data[p.at] == ',' && false")], 'text'),
+    ('outline-dots-refused', OUTLINE, [('        svg_stroke_dots(c, center, caps, &style, &identity, SVG_DOT_REACH, DASH_ERROR);',
+                                        '        (void)0;')]),
+    ('dash-dot-upright', STROKE, [('along = length > 0 ? (Point){along.x / length, along.y / length} : (Point){1, 0};',
+                                   'along = (Point){1, 0}; (void)length;')], 'text'),
+    ('draw-dots-refused', STROKE, [('if (calibrated && c->why == SVG_OK) {', 'if (false && c->why == SVG_OK) {')], 'text'),
+    ('draw-engine-limit-refuses', PAINT, [('        if (result == OS64_GEOMETRY_LIMIT && !r->refused &&',
+                                            '        if (false && result == OS64_GEOMETRY_LIMIT && !r->refused &&')], 'text'),
+    # Memory refused is the picture's failure, whichever status it comes with.
+    ('draw-refusal-is-the-limit', STROKE, [(': a.full || a.center->full || a.caps->full;', ': c->why == SVG_LIMIT;')], 'paint'),
+    ('draw-refusal-beside-a-full-list', STROKE, [
+        (': a.full || a.center->full || a.caps->full;',
+         ': c->why == SVG_LIMIT && (a.full || a.center->count >= command_limit(c) || a.caps->count >= command_limit(c));')],
+     'paint'),
+    ('draw-engine-refusal-is-the-limit', PAINT, [('if (result == OS64_GEOMETRY_LIMIT && !r->refused &&',
+                                                   'if (result == OS64_GEOMETRY_LIMIT &&')], 'paint'),
+    ('dash-float-zero-kept', STROKE, [('if (values[i] <= 0x1p-150 * unit)', 'if (false && unit)')], 'text'),
+    ('dash-float-zero-unscaled', STROKE, [('if (values[i] <= 0x1p-150 * unit)', 'if (values[i] <= 0x1p-150 + 0 * unit)')], 'text'),
+    ('dash-still-step-refused', CUTTER, [('        double end = at + fmin(remaining, length - at);\n',
+                                           '        double end = at + fmin(remaining, length - at);\n'
+                                           '        if (remaining > 0 && at < length && end <= at) {\n'
+                                           '            c->why = OS64_GEOMETRY_LIMIT;\n'
+                                           '            return false;\n'
+                                           '        }\n')], 'text'),
     ('chain-unreadable-view-refuses', SVG, [('if(status==SVG_PENDING||status==SVG_MALFORMED)status=SVG_OK;',
                                              'if(status==SVG_PENDING)status=SVG_OK;')]),
     ('chain-viewport-without-an-svg', SVG, [('.memory=*memory,\n        .cancelled',
@@ -224,8 +265,8 @@ caught, missed, unbuilt = [], [], []
 for name, rel, edits, *suite in mutants:
     if args.only and args.only not in name:
         continue
-    # A text row runs the SVG host (the docstring says which rows and why).
-    cases = 'python3 ' + TEXT_CASES if suite == ['text'] else CASES
+    # The docstring says which rows run which host, and why.
+    cases = 'python3 ' + {'text': TEXT_CASES, 'paint': PAINT_CASES}[suite[0]] if suite else CASES
     path = root / rel
     original = path.read_bytes()
     text = original.decode()

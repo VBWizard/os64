@@ -42,6 +42,7 @@ typedef struct {
     const os64_geometry_backend_t *backend;
     os64_geometry_context_t *engine;
     svg_render_stats_t stats;
+    bool refused; /* The caller's memory refused the engine; not a limit of its own. */
     uint64_t quota;
     size_t layers;
 } Render;
@@ -98,6 +99,19 @@ static bool raster_work(Render *r, uint64_t count)
     r->stats.raster_work += count;
     return true;
 }
+static os64_geometry_status_t engine_alloc(void *context, size_t bytes, void **out)
+{
+    Render *r = context;
+    const os64_geometry_memory_t *memory = &r->c->options.memory;
+    os64_geometry_status_t status = memory->alloc(memory->context, bytes, out);
+    r->refused |= status == OS64_GEOMETRY_LIMIT;
+    return status;
+}
+static void engine_free(void *context, void *p, size_t bytes)
+{
+    const os64_geometry_memory_t *memory = &((Render *)context)->c->options.memory;
+    memory->free(memory->context, p, bytes);
+}
 static Status operation(Render *r, os64_geometry_status_t result)
 {
     if (r->engine) {
@@ -152,6 +166,14 @@ static Status stroke_outline(Render *r, const svg_geometry_t *geometry, const sv
         status = operation(r, result);
         if (status == SVG_OK && !*out)
             status = SVG_ENGINE_ERROR;
+        /* Dashes that fit the geometry can be more than the engine strokes
+         * for one paint. A page asks for any number of them with pathLength,
+         * and loses that stroke alone, as in svg_stroke_geometry. The engine
+         * does not say which of its limits it met, so one of the path's own
+         * size is taken the same way. */
+        if (result == OS64_GEOMETRY_LIMIT && !r->refused &&
+            status == SVG_LIMIT && r->c->why == SVG_OK && style->dash.count && style->dash.path_length > 0)
+            status = SVG_OK;
     }
 done:
     svg_free_geometry(r->c, center);
@@ -301,7 +323,7 @@ static Status prepare_outlines(Render *r, const svg_scene_t *scene, Item *items)
         r->quota = OS64_GEOMETRY_WORK_DEFAULT;
     if (!r->quota)
         return SVG_LIMIT;
-    os64_geometry_options_t options = {.memory = r->c->options.memory,
+    os64_geometry_options_t options = {.memory = {r, engine_alloc, engine_free},
                                        .max_work = r->quota,
                                        .cancel_context = r->c,
                                        .cancelled = svg_engine_cancelled};
