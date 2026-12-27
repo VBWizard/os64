@@ -223,7 +223,7 @@ static void link_ask_refused_cases(void) {
     link_ask_page(LINK_ASK_PAGE);
     const os64_dom_navigation_t unread={.kind=OS64_DOM_NAVIGATE_FOLLOW};
     navigation_perform(g.page.scripts,&unread,true);
-    check(trip_now()==NULL && os64_streq(g.status_text,os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY)),
+    check(trip_now()==NULL && os64_streq(g.status_rest,os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY)),
           "link asks: a click that had no memory to read its link goes nowhere, and the status row says why");
     load_drop();
     link_ask_page("<p id=out>-</p><a id=a href=/first>a</a><script>document.getElementById('a').click();"

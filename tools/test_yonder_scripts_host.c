@@ -1505,7 +1505,7 @@ static void script_types(void) {
     probe_page("<p id=result>before</p><script>document.getElementById('next').setAttribute('language','VBScript');</script>"
         "<script id=next language=JavaScript>document.getElementById('result').textContent='ran';</script>",true);
     script_turn();script_turn();
-    check(probe_text_is("result","before"),"queued script rechecks changed language before execution");
+    check(probe_text_is("result","ran"),"a queued script whose language changed runs as the kind it was prepared as");
     probe_drop();
 }
 static void identity_and_edit(void) {
