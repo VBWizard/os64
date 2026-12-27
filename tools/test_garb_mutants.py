@@ -321,17 +321,18 @@ mutants = [
     # (cascade.c mark_state): each rule its cases pin.
     ('state-left-filters-ignored', CASCADE,
      '        if (!garb_reader_filters_pass(r, el)) continue;\n        w->passed[GARB_ASKED_STATE]++;\n',
-     '        w->passed[GARB_ASKED_STATE]++;\n', UPDATES),
+     '        (void)el;\n        w->passed[GARB_ASKED_STATE]++;\n', UPDATES),
     ('state-left-subtree-as-before', CASCADE,
      '            marked = mark_reached(c, el, state_readers(c, el, left));\n',
+     '            (void)state_readers(c, el, left);\n'
      '            marked = mark_changed(c, el, GARB_MARK_CHANGED);\n', UPDATES),
     ('state-left-lowest-bit-only', CASCADE,
      '            marked = mark_reached(c, el, state_readers(c, el, left));\n',
      '            marked = mark_reached(c, el, state_readers(c, el, left & (uint8_t)-left));\n', UPDATES),
     ('attr-value-list-not-asked', SELECT,
-     '    s->ci_html = ci_valued(s->name, s->len);\n', '    s->ci_html = false;\n', UPDATES),
+     '    s->ci_html = ci_valued(s->name, s->len);\n', '    s->ci_html = ci_valued(s->name, s->len) && false;\n', UPDATES),
     ('attr-value-every-name-folds', SELECT,
-     '    s->ci_html = ci_valued(s->name, s->len);\n', '    s->ci_html = true;\n', UPDATES),
+     '    s->ci_html = ci_valued(s->name, s->len);\n', '    s->ci_html = ci_valued(s->name, s->len) || true;\n', UPDATES),
     # The readers of a bit found by token, and the bound on what an ask
     # scans (cascade.c state_readers, select.h § ITS TOKEN).
     ('token-from-a-negated-subject', SELECT,
@@ -484,7 +485,7 @@ mutants = [
      '    if (!c->quirks || pseudo != GARB_PSEUDO_NONE) return;\n', UPDATES),
     ('quirk-before-a-pseudo-element', SELECT,
      '    if (!c->quirks || c->nested || pseudo != GARB_PSEUDO_NONE) return;\n',
-     '    if (!c->quirks || c->nested) return;\n', UPDATES),
+     '    if (!c->quirks || c->nested || (pseudo != GARB_PSEUDO_NONE && false)) return;\n', UPDATES),
     ('quirk-whatever-else-it-says', SELECT,
      '        if (s->kind != S_PSEUDO || (s->pseudo != P_HOVER && s->pseudo != P_ACTIVE)) return;\n',
      '        if (s->kind != S_PSEUDO || (s->pseudo != P_HOVER && s->pseudo != P_ACTIVE)) continue;\n', UPDATES),
