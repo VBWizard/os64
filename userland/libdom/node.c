@@ -262,7 +262,7 @@ JSValue d_node_clone(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     os64_html_node_t *copy = os64_page_node_import(dom->state, source->state, node, deep, &status);
     /* HTML's cloning steps carry a script's ALREADY STARTED to its copy;
      * every script of the copy is one a script made (FORCE ASYNC). */
-    if (copy != NULL) d_members_made(copy);
+    if (copy != NULL) d_script_made(dom, copy);
     if (copy != NULL && d_script_copy_marks(dom, node, copy) >= 0 &&
         (status = d_made_in(dom, copy, document)) == OS64_HTML_OK) {
         JSValue made = wrapper_attach(dom, ctx, entry, copy);
@@ -395,14 +395,14 @@ int d_tree_change(os64_dom_t *dom, JSContext *ctx, int op, const os64_html_node_
     if (op != D_REMOVE && child != NULL && (scripts || iframes)) {
         size_t own = scripts && (child->kind != OS64_HTML_FRAGMENT || child->first_child != NULL) &&
             d_script_waiting(parent);
-        found = own + d_connect_collect(child, scripts, iframes, few + own, 8 - own);
+        found = own + d_connect_collect(dom, child, scripts, iframes, few + own, 8 - own);
         if (found > 8) {
             connects = d_alloc(dom, found * sizeof(*connects));
             if (connects == NULL) {
                 d_error(ctx, "QuotaExceededError", "DOM connection list quota exceeded");
                 return -1;
             }
-            d_connect_collect(child, scripts, iframes, connects + own, found - own);
+            d_connect_collect(dom, child, scripts, iframes, connects + own, found - own);
         }
         if (own) connects[0] = parent;
         for (size_t i = 0; i < found; i++) os64_html_hold(dom->document, connects[i]);
@@ -561,7 +561,10 @@ static JSValue property(JSContext *ctx, JSValueConst self, int argc,
          * 14). */
         bool script = node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
                       node->tag == OS64_HTML_TAG_SCRIPT;
-        JSValue own = d_trusted_text(ctx, value, D_TRUSTED_SCRIPT, script ? "HTMLScriptElement textContent" : NULL);
+        JSValue own = d_trusted_text(dom, ctx, value, D_TRUSTED_SCRIPT, script
+                                     ? D_SINK_OF("HTMLScriptElement", "textContent", D_SINK_SET, D_EMPTY_NULLISH)
+                                     : NULL);
+        if (JS_IsException(own)) return own;
         JSValue result = d_content_set(dom, ctx, node, magic, own);
         JS_FreeValue(ctx, own);
         return result;
@@ -688,8 +691,9 @@ static JSValue attribute(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
     /* The value of an attribute the Trusted Types table names is a sink
      * (TRUSTED_TYPES.md § 3.1, row 12). */
     if (magic == D_SET_ATTR) {
-        JSValue given = d_trusted_attribute_text(ctx, node, NULL, name.data, argv[1], "Element setAttribute");
-        bool converted = d_string(dom, ctx, given, &value);
+        JSValue given = d_trusted_attribute_text(d_owner(dom, node), ctx, node, NULL, name.data, argv[1],
+                                                 D_SINK_OF("Element", "setAttribute", D_SINK_CALL, D_EMPTY_NONE));
+        bool converted = !JS_IsException(given) && d_string(dom, ctx, given, &value);
         JS_FreeValue(ctx, given);
         if (!converted) {
             d_string_free(dom, &name);
@@ -850,7 +854,7 @@ static JSValue method(JSContext *ctx, JSValueConst self, int argc,
         os64_html_create_fragment(dom->document, &status);
     d_string_free(dom, &string);
     if (created == NULL) return d_html_error(ctx, status);
-    d_members_made(created);
+    d_script_made(dom, created);
     return d_wrap_in(dom, ctx, created, node);
 }
 

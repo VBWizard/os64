@@ -448,12 +448,18 @@ bool d_require_callback(os64_dom_t *owner, JSContext *ctx, JSValueConst callback
     return eligible > 0;
 }
 
-bool d_exception_catchable(JSContext *ctx)
+os64_dom_t *d_binding_any(JSContext *ctx)
 {
     JSClassID id = os64_js_class_id(&anchor_slot);
     JSValue anchor = JS_GetClassProto(ctx, id);
     os64_dom_t *dom = JS_GetOpaque(anchor, id);
     JS_FreeValue(ctx, anchor);
+    return dom;
+}
+
+bool d_exception_catchable(JSContext *ctx)
+{
+    os64_dom_t *dom = d_binding_any(ctx);
     if (dom == NULL) return true;
     /* Inside a page's call the budget is asked, which also sees a memory
      * limit the engine has not yet raised to the runtime; anywhere else,
@@ -1736,6 +1742,7 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     if (selected.modern || cluster) {
         d_mutation_register(dom, &dom->focus_mutations, d_focus_changed);
         d_mutation_start(dom);
+        d_metas_first(dom);
         d_focus_gather(dom);
     }
     if (selected.url != NULL) {
@@ -1846,7 +1853,7 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
     dom->style_class = os64_js_class_id(&style_slot);
     dom->token_class = os64_js_class_id(&token_slot);
     dom->map_class = os64_js_class_id(&map_slot);
-    dom->policies = way_csp_hold(selected.policies);
+    d_policies_take(dom, way_csp_hold(selected.policies));
     dom->options.policies = NULL;
     return dom;
 }
@@ -2491,6 +2498,7 @@ static void binding_free(os64_dom_t *dom)
     d_free(dom, dom->canvas_colors);
     d_free(dom, dom->sweeps);
     os64_js_query_close(&dom->query);
+    d_script_text_drain(dom);
     way_csp_release(dom->policies);
     dom->policies = NULL;
     if (dom->cluster) dom->cluster->bytes -= sizeof(*dom);

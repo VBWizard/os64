@@ -363,27 +363,37 @@ static JSValue import_one(os64_dom_t *dom, JSContext *ctx, const char *url)
 static JSValue import_scripts(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
 {
     if (argc <= 0) return JS_UNDEFINED;
-    char **urls = d_alloc(dom, (size_t)argc * sizeof(*urls));
-    if (urls == NULL) return JS_ThrowOutOfMemory(ctx);
-    os64_memset(urls, 0, (size_t)argc * sizeof(*urls));
+    struct { JSValue given; char *url; } *each = d_alloc(dom, (size_t)argc * sizeof(*each));
+    if (each == NULL) return JS_ThrowOutOfMemory(ctx);
+    for (int i = 0; i < argc; i++) {
+        each[i].given = JS_UNDEFINED;
+        each[i].url = NULL;
+    }
     JSValue result = JS_UNDEFINED;
+    /* Each a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 26), all of
+     * them judged before an address is parsed. */
     for (int i = 0; i < argc && !JS_IsException(result); i++) {
-        /* Each a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 26). */
-        JSValue given = d_trusted_text(ctx, argv[i], D_TRUSTED_SCRIPT_URL, "WorkerGlobalScope importScripts");
-        int parsed = d_url_parse(dom, ctx, given, &urls[i]);
+        each[i].given = d_trusted_text(dom, ctx, argv[i], D_TRUSTED_SCRIPT_URL,
+                                       D_SINK_OF("WorkerGlobalScope", "importScripts", D_SINK_CALL, D_EMPTY_NONE));
+        if (JS_IsException(each[i].given)) result = JS_EXCEPTION;
+    }
+    for (int i = 0; i < argc && !JS_IsException(result); i++) {
+        int parsed = d_url_parse(dom, ctx, each[i].given, &each[i].url);
         if (parsed < 0) {
             result = JS_EXCEPTION;
         } else if (parsed == 0) {
-            const char *text = JS_ToCString(ctx, given);
+            const char *text = JS_ToCString(ctx, each[i].given);
             result = text == NULL ? JS_EXCEPTION
                                   : import_refused(dom, ctx, "SyntaxError", "The URL ", text, " is invalid.");
             JS_FreeCString(ctx, text);
         }
-        JS_FreeValue(ctx, given);
     }
-    for (int i = 0; i < argc && !JS_IsException(result); i++) result = import_one(dom, ctx, urls[i]);
-    for (int i = 0; i < argc; i++) d_free(dom, urls[i]);
-    d_free(dom, urls);
+    for (int i = 0; i < argc && !JS_IsException(result); i++) result = import_one(dom, ctx, each[i].url);
+    for (int i = 0; i < argc; i++) {
+        JS_FreeValue(ctx, each[i].given);
+        d_free(dom, each[i].url);
+    }
+    d_free(dom, each);
     return result;
 }
 
@@ -564,8 +574,9 @@ static JSValue worker_constructor(JSContext *ctx, JSValueConst new_target, int a
     os64_dom_credentials_t credentials = OS64_DOM_CREDENTIALS_SAME_ORIGIN;
     bool module = false;
     /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 25). */
-    JSValue given = d_trusted_text(ctx, argv[0], D_TRUSTED_SCRIPT_URL, "Worker constructor");
-    bool ok = d_string_text(dom, ctx, given, &url, true);
+    static const DTrustedSink kSink = {"Worker constructor", "Worker", NULL, D_SINK_CONSTRUCT, D_EMPTY_NONE};
+    JSValue given = d_trusted_text(dom, ctx, argv[0], D_TRUSTED_SCRIPT_URL, &kSink);
+    bool ok = !JS_IsException(given) && d_string_text(dom, ctx, given, &url, true);
     JS_FreeValue(ctx, given);
     int dictionary = ok ? d_dictionary(ctx, argc, argv, 1) : -1;
     ok = dictionary >= 0 && (dictionary == 0 || worker_options_read(dom, ctx, argv[1], &name, &credentials, &module));

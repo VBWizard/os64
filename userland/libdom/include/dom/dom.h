@@ -429,6 +429,9 @@ typedef struct {
      * answers what its document has from then on. NULL, the default, for
      * none. */
     struct way_csp_list *policies;
+    /* The status its response had, which a violation of a policy names; 0,
+     * the default, for a document no response made. */
+    uint16_t response_status;
 } os64_dom_options_t;
 
 static inline os64_dom_options_t os64_dom_default_options(void)
@@ -2423,6 +2426,11 @@ int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
  * if a script fills it, or connects it again, later. It needs no
  * binding, so a host that has made none yet asks it too. */
 bool os64_dom_script_parsed(const os64_html_node_t *node);
+/* The text to run `script` with, asked inside options.script_connected:
+ * NULL for its own child text, or the text the document's default policy
+ * answered for it (TRUSTED_TYPES.md § 5.10), `*length` bytes ending in a NUL
+ * and borrowed for the call. */
+const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *script, size_t *length);
 /* Whether a Content-Type value (`length` bytes) names JavaScript: its
  * essence, before any `;` and without the white space around it, in any
  * case, is one of the same sixteen essences a script's type is judged by.

@@ -228,10 +228,11 @@ os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
  * the window's sample of it from the commit when its origin is the
  * window's or becomes it; NULL keeps the window's clock and gives no
  * milestone), its sandbox word (os64_dom_options_t's `sandbox`) and its
- * policies (its `policies`, borrowed: the prepare takes a hold), which the
- * window takes at the commit and never before. The prepare refuses a
- * word lacking a bit of the parent document's, and a word refusing an
- * origin with a tuple origin (BAD_ARGUMENT). */
+ * policies (its `policies`, borrowed: the prepare takes a hold) with its
+ * `response_status`, which the window takes at the commit and never
+ * before. The prepare refuses a word lacking a bit of the parent
+ * document's, and a word refusing an origin with a tuple origin
+ * (BAD_ARGUMENT). */
 typedef struct {
     const char *url;
     const char *referrer;
@@ -241,6 +242,7 @@ typedef struct {
     const os64_dom_timing_t *timing;
     uint32_t sandbox;
     struct way_csp_list *policies;
+    uint16_t response_status;
 } os64_dom_keep_arrival_t;
 
 /* Whether `context` at generation `expected` would keep its window for a

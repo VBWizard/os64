@@ -39,8 +39,9 @@ LIBDOM_SRCS += libdom/data_transfer.c
 # first touch of one of their names, from family_tables.inc.
 LIBDOM_SRCS += libdom/families.c
 # Trusted Types (TRUSTED_TYPES.md): its family's members, the
-# trustedTypes getter and the type table, tt_types.inc.
-LIBDOM_SRCS += libdom/trusted_types.c
+# trustedTypes getter and the type table, tt_types.inc; and the check its
+# sinks make where a policy asks for one, with the event a refusal raises.
+LIBDOM_SRCS += libdom/trusted_types.c libdom/trusted_check.c
 # The media row (AUDIO_YONDER.md): HTMLMediaElement, HTMLAudioElement, Audio,
 # and HTMLVideoElement playing sound alone (§ Y.4).
 LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c libdom/audio_context.c

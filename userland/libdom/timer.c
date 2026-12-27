@@ -195,10 +195,14 @@ static d_owner_t timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCon
     // The old web's setTimeout("tick()", 1000): a string is a script, and
     // a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 24).
     if (!function &&
-        !d_trusted_string(dom, ctx, handler, D_TRUSTED_SCRIPT,
-                          d_is_worker(dom) ? (magic == T_INTERVAL ? "WorkerGlobalScope setInterval"
-                                                                  : "WorkerGlobalScope setTimeout")
-                                           : (magic == T_INTERVAL ? "Window setInterval" : "Window setTimeout"),
+        !d_trusted_string(dom, dom, ctx, handler, D_TRUSTED_SCRIPT,
+                          d_is_worker(dom)
+                              ? (magic == T_INTERVAL
+                                 ? D_SINK_OF("WorkerGlobalScope", "setInterval", D_SINK_CALL, D_EMPTY_NONE)
+                                 : D_SINK_OF("WorkerGlobalScope", "setTimeout", D_SINK_CALL, D_EMPTY_NONE))
+                              : (magic == T_INTERVAL
+                                 ? D_SINK_OF("Window", "setInterval", D_SINK_CALL, D_EMPTY_NONE)
+                                 : D_SINK_OF("Window", "setTimeout", D_SINK_CALL, D_EMPTY_NONE)),
                           &source))
         return owner;
     /* WebIDL's long wraps as a 32-bit integer; negative delays become zero. */

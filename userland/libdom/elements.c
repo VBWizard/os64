@@ -167,8 +167,11 @@ static JSValue element_member(JSContext *ctx, JSValueConst this_value, int argc,
     /* String replace all: textContent's setter, with the value a string
      * first (null is "null" here). A script's is a Trusted Types sink
      * (TRUSTED_TYPES.md § 3.1, row 13). */
-    JSValue given = magic == E_SCRIPT_TEXT ? d_trusted_text(ctx, value, D_TRUSTED_SCRIPT, "HTMLScriptElement text")
+    JSValue given = magic == E_SCRIPT_TEXT ? d_trusted_text(d_owner(dom, node), ctx, value, D_TRUSTED_SCRIPT,
+                                                            D_SINK_OF("HTMLScriptElement", "text", D_SINK_SET,
+                                                                      D_EMPTY_NONE))
                                            : JS_DupValue(ctx, value);
+    if (JS_IsException(given)) return given;
     JSValue text = JS_ToString(ctx, given);
     JS_FreeValue(ctx, given);
     if (JS_IsException(text)) return text;

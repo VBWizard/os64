@@ -36,6 +36,7 @@ struct os64_dom_keep {
     int64_t last_modified;
     uint32_t sandbox;
     way_csp_list_t *policies; /* a hold */
+    uint16_t response_status;
     DValue *selection, *holder, *entry;
     /* An arrival on a time origin not the window's: its origin, which an
      * event's time is read against in a window with no Performance too,
@@ -165,7 +166,8 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
     }
     *keep = (os64_dom_keep_t){.context = context, .binding = binding, .expected = expected,
                               .last_modified = arrival->last_modified, .sandbox = arrival->sandbox,
-                              .policies = way_csp_hold(arrival->policies)};
+                              .policies = way_csp_hold(arrival->policies),
+                              .response_status = arrival->response_status};
     keep->timed = arrival->timing != NULL;
     if (keep->timed) keep->timing = *arrival->timing;
     /* The origin is compared on the host's monotonic clock; the wall-clock
@@ -220,8 +222,10 @@ static void keep_swap(os64_dom_keep_t *keep)
     dom->options.sandbox = keep->sandbox;
     keep->sandbox = sandbox;
     way_csp_list_t *policies = dom->policies;
-    dom->policies = keep->policies;
+    d_policies_take(dom, keep->policies);
     keep->policies = policies;
+    dom->trusted_epoch++;
+    dom->options.response_status = keep->response_status;
     dom->sandbox_told = 0;
     dom->readiness = OS64_DOM_LOADING;
     /* A navigation the old document asked for is void: one is under way. */
@@ -288,6 +292,8 @@ static void keep_settle(os64_dom_keep_t *keep, const os64_html_node_t *left)
     keep->census = NULL;
     keep->census_name = NULL;
     d_media_elements_leave(dom, left);
+    /* Nor of the metas the arrival's parse put in before it was promoted. */
+    d_metas_first(dom);
     size_t used = 0;
     d_requests_cut(dom, keep->failures, keep->failure_count, &used);
     /* The nodes posted are the queue's now; the rest go with the record. */

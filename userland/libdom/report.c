@@ -914,6 +914,13 @@ static void here_location(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint3
     JS_FreeValue(ctx, here);
 }
 
+const char *d_running_place(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint32_t *col)
+{
+    *line = *col = 0;
+    here_location(dom, ctx, line, col);
+    return *line != 0 ? script_address(dom, running_script(dom, ctx)) : "";
+}
+
 /* The error event for `error`, `script`'s: HTML's muted errors make one of
  * another site's script "Script error." and nothing else, so no page reads
  * another site's failure; any other names the script's address and the

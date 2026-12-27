@@ -594,14 +594,16 @@ struct DTimer {
  * when its async attribute is set or removed through libdom's door (a
  * removal that finds no attribute changes nothing), and set on a parser's
  * script with no `async` when its parser is done with it
- * (os64_dom_script_parsed). OS64_HTML_BINDING_CUT is libhtml's, on a script
+ * (os64_dom_script_parsed). SCRIPT_TEXT: a script's child text is not known
+ * to be what a sink or a parser gave it (trusted_check.c, A SCRIPT'S
+ * TEXT). OS64_HTML_BINDING_CUT is libhtml's, on a script
  * its parse ended inside of: such a script is prepared by nothing
  * (window.c, script_held), and a clone of it is an ordinary script. One a
  * fragment parse cut is STARTED too, so its clones are (d_members_made,
  * d_script_mark_tree). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
-       D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
-_Static_assert(OS64_HTML_BINDING_CUT > D_BINDING_FORCE_ASYNC * 2 - 1, "libhtml's binding bit is none of libdom's");
+       D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32, D_BINDING_SCRIPT_TEXT = 64 };
+_Static_assert(OS64_HTML_BINDING_CUT > D_BINDING_SCRIPT_TEXT * 2 - 1, "libhtml's binding bit is none of libdom's");
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
 #define D_RULE_INTERFACES 8
 /* A document of its own's WRITER (implementation.c, THE WRITER): the
@@ -891,6 +893,20 @@ struct os64_dom {
     /* The document's policies now (os64_dom_policies): a hold, moved to a
      * new list by each policy a `<meta>` adds, NULL for none. */
     way_csp_list_t *policies;
+    /* The window's: some document it showed had a policy that required, so
+     * its sinks ask its default policy (TRUSTED_TYPES.md § 5.3, the kept
+     * window). And which of its documents a violation is of. */
+    bool trusted_asks;
+    bool trusted_handler;   /* a handler attribute's body is being parsed: exempt */
+    uint32_t trusted_epoch;
+    /* The scripts whose slot is a text of its own, and the set a script's
+     * own member is making (trusted_check.c, A SCRIPT'S TEXT). */
+    struct DKeptScript *kept_scripts;
+    uint32_t kept_script_count;
+    const struct DScriptGiven *script_given;
+    /* The text a default policy gave for the script being prepared
+     * (os64_dom_script_text). */
+    const struct DScriptPrepared *script_prepared;
     size_t bytes, retained;
     /* `bytes` by kind; the kinds sum to it. */
     os64_dom_mem_t memory[OS64_DOM_MEM_KINDS];
@@ -1088,7 +1104,7 @@ struct os64_dom {
     bool attr_ordinary;
     /* `values`: every record the binding keeps, the list any walk over all
      * wrappers takes; drain releases their values and free frees them. */
-    DValue *values, *anchor, *index_guard, *window, *location, *history, *function_ctor;
+    DValue *values, *anchor, *index_guard, *window, *location, *history, *function_ctor, *eval_error_ctor;
     struct DLocationExotic *location_exotic;
     struct DWindowProxy *window_proxy_state;
     /* Borrowed cluster root; also identifies a prepared replacement candidate. */
@@ -2114,10 +2130,17 @@ static inline JSValue d_dictionary_get_atom(JSContext *ctx, JSValueConst dict, J
 {
     return JS_GetPropertyUnheard(ctx, dict, name);
 }
+/* How markup is to be parsed: whether its scripts run, and where that was
+ * said. NONE is a member that takes no options; one that takes them says on
+ * the way in whether it reads `runScripts` (READ) or not (UNREAD), and TRUSTED
+ * is a policy's own object. */
+typedef enum { D_OPTIONS_NONE, D_OPTIONS_READ, D_OPTIONS_UNREAD, D_OPTIONS_TRUSTED } DOptionsFrom;
+typedef struct { bool run; DOptionsFrom from; } DHtmlOptions;
 /* argv[1] as (SetHTMLUnsafeOptions or TrustedHTMLParserOptions), for
- * member `op` of `interface` (content.c): 0, or -1 thrown. `*run` is its
- * `runScripts`; NULL for a member that does not read it. */
-int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv, bool *run);
+ * member `op` of `interface` (content.c), into `*options`: 0, or -1
+ * thrown. */
+int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv,
+                   DHtmlOptions *options);
 /* The dictionary alone, `options` an object, undefined or null. */
 int d_html_options_value(JSContext *ctx, JSValueConst options, bool *run);
 JSValue d_html_error(JSContext *ctx, int64_t status);
@@ -2679,7 +2702,7 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
  * d_script_connected. */
 bool d_script_waiting(const os64_html_node_t *node);
 int d_script_filled(os64_dom_t *dom, const os64_html_node_t *node);
-size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
+size_t d_connect_collect(const os64_dom_t *dom, const os64_html_node_t *node, bool scripts, bool iframes,
                          const os64_html_node_t **out, size_t cap);
 /* THE BIRTH LOAD (birth_load.inc; html.h § THE BIRTH LOAD has the debt). An
  * HTML iframe that is owed its load and connected in the active document
@@ -2984,6 +3007,9 @@ static inline bool d_value_failed(JSContext *ctx, bool entry, JSValueConst value
  * anchor is the anchor class's prototype there); NULL, with the error
  * d_context throws, when it is closed or unavailable. */
 os64_dom_t *d_binding(JSContext *ctx);
+/* The same, whatever has become of its window, and nothing thrown: the
+ * binding whose realm `ctx` is, or NULL. */
+os64_dom_t *d_binding_any(JSContext *ctx);
 /* d_binding with nothing thrown: NULL alone answers a closed or unavailable
  * one, for a caller that falls back to a binding of its own. */
 os64_dom_t *d_realm_binding(JSContext *ctx);
@@ -3297,6 +3323,10 @@ uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char 
  * kept, the innermost import's, as it passes out through the scripts that
  * imported it. */
 void d_script_import_escaped(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
+/* Where the running script is: its line and column, and the address its
+ * script is reported under, "" with no script's frame on the stack. Good
+ * until the binding's scripts next change. */
+const char *d_running_place(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint32_t *col);
 /* The script a callback handed to the binding belongs to, asked as it is
  * handed over: the name it was compiled under when that is one of the
  * binding's (read through Function.prototype's own fileName getter), else
@@ -3816,6 +3846,9 @@ enum {
     D_SPVE_COLUMN_NUMBER, D_SPVE_SAMPLE, D_SPVE_FIELDS
 };
 JSValue d_spve_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+/* A violation's event, trusted, its D_SPVE_* fields `fields`, each taken
+ * (one that is JS_EXCEPTION fails it). */
+JSValue d_spve_event_new(os64_dom_t *dom, JSContext *ctx, JSValue fields[D_SPVE_FIELDS]);
 JSValue d_spve_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
 /* TRUSTED TYPES (trusted_types.c, TRUSTED_TYPES.md). A trusted value's
  * kind; a member's magic, its D_TRUSTED_M_* with, for a value's members,
@@ -3833,15 +3866,121 @@ JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
 /* The Modern Web's row: the `trustedTypes` getter and the engine's eval
  * hook. */
 int d_trusted_types_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
-/* A sink's value (TRUSTED_TYPES.md § 3.1): a trusted value of `kind` gives
- * its kept text, never through its toString; anything else is answered as
- * it is, for the sink's own conversion. A new reference. `sink` is
- * Chrome's name for the sink, which TT-2's check reports; NULL for a member
- * whose type takes a trusted value and which is no sink. */
-JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink);
-/* The same, then converted by d_string: false with an exception pending. */
-bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,
-                      DString *out);
+/* A SINK: Chrome's name for it, which the default policy is called with and
+ * a violation's sample leads with; the member a refusal's TypeError names,
+ * and how it was used; and the values it takes as "" (WebIDL's
+ * LegacyNullToEmptyString, and a nullable string's undefined). */
+typedef enum { D_SINK_SET, D_SINK_CALL, D_SINK_CONSTRUCT } DSinkVerb;
+typedef enum { D_EMPTY_NONE, D_EMPTY_NULL, D_EMPTY_NULLISH } DSinkEmpty;
+typedef struct {
+    const char *name, *interface, *member;
+    DSinkVerb verb;
+    DSinkEmpty empty;
+} DTrustedSink;
+#define D_SINK_OF(interface, member, verb, empty) \
+    (&(const DTrustedSink){interface " " member, interface, member, verb, empty})
+/* Whether a sink of the document `judge` shows asks anything: a policy of
+ * its list requires, or its window once had one that did
+ * (os64_dom_t's trusted_asks). A binding with no Trusted Types interface,
+ * one Modern Web is off for, asks nothing. */
+static inline bool d_trusted_asks(const os64_dom_t *judge)
+{
+    return judge->trusted_asks && judge->eval_error_ctor != NULL;
+}
+/* `list`, a hold, is the list of the document `dom` shows from here: what
+ * was there is the caller's. */
+static inline void d_policies_take(os64_dom_t *dom, way_csp_list_t *list)
+{
+    dom->policies = list;
+    dom->trusted_asks = dom->trusted_asks || way_csp_requires(list);
+}
+/* A sink's value (TRUSTED_TYPES.md §§ 3.1, 5.5), a new reference. A trusted
+ * value of `kind` gives its kept text, never through its toString. Anything
+ * else is answered as it is, for the sink's own conversion, while `judge`,
+ * the binding of the document that decides (§ 5.6), asks nothing; where it
+ * asks, the value is converted here and judged, and what is answered is the
+ * string to use, or JS_EXCEPTION. `sink` NULL is a member whose type takes a
+ * trusted value and which is no sink: nothing is asked. */
+JSValue d_trusted_text(os64_dom_t *judge, JSContext *ctx, JSValueConst value, DTrustedKind kind,
+                       const DTrustedSink *sink);
+/* The same, then converted by d_string, the string `dom`'s: false with an
+ * exception pending. */
+bool d_trusted_string(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, JSValueConst value, DTrustedKind kind,
+                      const DTrustedSink *sink, DString *out);
+/* The check alone (trusted_check.c), for a string already converted, which
+ * it takes: the string to use, or JS_EXCEPTION. JS_EXCEPTION passes. */
+JSValue d_trusted_check(os64_dom_t *judge, JSContext *ctx, JSValue text, DTrustedKind kind, const DTrustedSink *sink);
+/* The markup of an HTML fragment sink, argv[0], and its parser options
+ * (TRUSTED_TYPES.md § 5.7): converted in WebIDL's order, the options judged,
+ * then the markup. `*options` goes in as the member has them and comes out
+ * as the parse is to have them. False with an exception pending. */
+bool d_trusted_markup(os64_dom_t *dom, os64_dom_t *judge, JSContext *ctx, const DTrustedSink *sink, int argc,
+                      JSValueConst *argv, DHtmlOptions *options, DString *out);
+/* Its two checks (trusted_check.c), where the document asks: `text` is taken. */
+JSValue d_trusted_markup_check(os64_dom_t *judge, JSContext *ctx, JSValue text, bool trusted,
+                               const DTrustedSink *sink, DHtmlOptions *options);
+/* document.write's arguments as one string judged, or JS_UNDEFINED when they
+ * are to be written as they are; JS_EXCEPTION. */
+JSValue d_trusted_written(os64_dom_t *judge, JSContext *ctx, int argc, JSValueConst *argv, bool line);
+/* What the default policy of `dom`'s window said of `text` for a sink
+ * called `sink` (trusted_types.c): ANSWERED with the string in `*answer`,
+ * THREW with the exception pending. */
+typedef enum {
+    D_DEFAULT_ANSWERED, D_DEFAULT_THREW, D_DEFAULT_NULL, D_DEFAULT_NO_CALLBACK, D_DEFAULT_NO_POLICY
+} DTrustedDefault;
+DTrustedDefault d_trusted_default(os64_dom_t *dom, JSContext *ctx, DTrustedKind kind, JSValueConst text,
+                                  const char *sink, JSValue *answer);
+/* The same of an HTML sink's parser options, given `run` as runScripts:
+ * ANSWERED with what it answered in `*answer`, not yet read. */
+DTrustedDefault d_trusted_default_options(os64_dom_t *dom, JSContext *ctx, bool run, const char *sink,
+                                          JSValue *answer);
+/* The check's steps 4 and 5 for a document that asks: TAKEN with the string
+ * to use in `*answer`, REFUSED with its events queued and nothing thrown,
+ * FAILED with an exception pending (the policy's, or the engine's). */
+typedef enum { D_TRUSTED_TAKEN, D_TRUSTED_REFUSED, D_TRUSTED_FAILED } DTrustedVerdict;
+DTrustedVerdict d_trusted_judge(os64_dom_t *judge, JSContext *ctx, JSValueConst text, DTrustedKind kind,
+                                const char *sink, JSValue *answer, DTrustedDefault *how);
+/* What `dom`'s policies say of a Trusted Types policy called `name`, taken
+ * already or not; each that refuses it has raised its event. */
+typedef enum { D_NAME_ADMITTED, D_NAME_TAKEN, D_NAME_REFUSED } DTrustedName;
+DTrustedName d_trusted_name(os64_dom_t *dom, JSContext *ctx, const char *name, size_t length, bool taken);
+const char *d_trusted_kind_name(DTrustedKind kind);
+/* A change to the document, heard by its one listener (mutation.c): the
+ * policies its metas add, and the scripts whose text changed. */
+void d_trusted_changed(os64_dom_t *dom, const os64_html_change_t *change);
+/* The policies of the metas the document had before its binding listened. */
+void d_metas_first(os64_dom_t *dom);
+/* The scripts of a tree a script made or cloned: d_members_made's mark, and
+ * no text any sink gave them. */
+void d_script_made(os64_dom_t *dom, const os64_html_node_t *made);
+/* A script's own `text`, `textContent` or `innerText` being set to `text`,
+ * borrowed until the end; nothing for a node that is no script. */
+typedef struct DScriptGiven {
+    const struct DScriptGiven *before;
+    const os64_html_node_t *script;
+    const char *text;
+    size_t length;
+} DScriptGiven;
+void d_script_give(os64_dom_t *dom, DScriptGiven *given, const os64_html_node_t *node, const DString *text);
+void d_script_given_end(os64_dom_t *dom, const DScriptGiven *given);
+/* Whether `script`, about to be prepared in `dom`'s document, may run: 1,
+ * and `*text` NULL for its child text or an os64_malloc'd one a default
+ * policy answered; 0, refused and heard; -1 with an exception nothing may
+ * catch pending. */
+int d_script_judged(os64_dom_t *dom, const os64_html_node_t *script, char **text, size_t *length);
+typedef struct DScriptPrepared {
+    const struct DScriptPrepared *before;
+    const os64_html_node_t *script;
+    const char *text;
+    size_t length;
+} DScriptPrepared;
+void d_script_text_started(os64_dom_t *dom, const os64_html_node_t *script);
+void d_script_text_drain(os64_dom_t *dom);
+/* The engine's question before a string is compiled (libjs patch 0072), for
+ * every binding of a runtime. */
+int d_trusted_compile(JSContext *ctx, JSValueConst source, int kind, JS_BOOL trusted, void *opaque);
+/* Whether `value` is a trusted value of `kind`. */
+bool d_trusted_is(JSValueConst value, DTrustedKind kind);
 /* Whether `value` is a TrustedHTMLParserOptions of any realm, and in `*run`
  * (NULL: not wanted) the `runScripts` it holds. No property of it is read:
  * its dictionary was, when a policy made it (trusted_types.c,
@@ -3850,11 +3989,14 @@ bool d_trusted_parser_options(JSValueConst value, bool *run);
 /* A TypeError from member `op` of `interface`: under the V8 dialect with
  * Blink's prefix, otherwise the reason alone. */
 JSValue d_failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason);
-/* An attribute's value from setAttribute or setAttributeNS: a trusted
- * value of any kind gives its kept text, anything else a new reference to
- * itself (the value is (TrustedType or DOMString)). */
-JSValue d_trusted_attribute_text(JSContext *ctx, const os64_html_node_t *element, const char *attr_ns,
-                                 const char *name, JSValueConst value, const char *sink);
+/* An attribute's value from setAttribute or setAttributeNS (or an Attr's
+ * string, for the verbs that set one): a trusted value of any kind gives
+ * its kept text, anything else a new reference to itself, until `judge`'s
+ * document asks: then the type table says whether the attribute is a sink
+ * and of what, and the answer is d_trusted_text's. `by` names the member;
+ * its own `name` is not read, since the attribute says the sink's. */
+JSValue d_trusted_attribute_text(os64_dom_t *judge, JSContext *ctx, const os64_html_node_t *element,
+                                 const char *attr_ns, const char *name, JSValueConst value, const DTrustedSink *by);
 uint32_t d_data_transfer_file_count(JSValueConst owner);
 JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index);
 /* The index'th item of `owner`'s store as the store holds it, for the DOM
