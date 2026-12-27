@@ -53,11 +53,18 @@
         ['report-only names', [], [T + 'one']],
         ['report-only require', [], [R + "'script'"]],
         ['enforce and report-only require', [R + "'script'"], [R + "'script'"]],
-        ['enforce names, report-only other names', [T + 'one two'], [T + 'two']]
+        ['enforce names, report-only other names', [T + 'one two'], [T + 'two']],
+        // A line after the report-only ones, and a meta of the frame's own.
+        ['a report-only require sent before an enforced one', [], [R + "'script'"], ['Content-Security-Policy: ' + R + "'script'"]],
+        ['report-only and enforced lines in turn', [], [T + 'one'], ['Content-Security-Policy: ' + T + 'two',
+            'Content-Security-Policy-Report-Only: ' + T + 'three', 'Content-Security-Policy: ' + R + "'script'"]],
+        ['a report-only require, and a meta that requires', [], [R + "'script'"], [], R + "'script'"]
     ];
     function headerSrc(c) {
         return 'tt_hand_policies_f.html?' + (c[1] || []).map(function (p) { return 'csp=' + encodeURIComponent(p); })
-            .concat((c[2] || []).map(function (p) { return 'ro=' + encodeURIComponent(p); })).join('&');
+            .concat((c[2] || []).map(function (p) { return 'ro=' + encodeURIComponent(p); }))
+            .concat((c[3] || []).map(function (p) { return 'h=' + encodeURIComponent(p); }))
+            .concat(c[4] ? ['meta=' + encodeURIComponent(c[4])] : []).join('&');
     }
     // meta cases: a srcdoc document of its own under a parent with no policy.
     var M = '<meta http-equiv="Content-Security-Policy" content="' + R + "'script'" + '">';

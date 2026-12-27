@@ -79,6 +79,8 @@ mutants = [
      '    if (next == NULL) return list;', (CSP,)),
     ('full-stays-open', CSP_C, '    if (full) {\n        next->closed = true;', '    if (full) {\n', (CSP,)),
     ('names-at-the-first-policy', CSP_C, '            entry.names += at;\n', '', (CSP,)),
+    ('header-lines-as-sent', CSP_C, '        if (enforce && !meta) {', '        if (enforce && !meta && had > count + had) {', (CSP,)),
+    ('meta-before-the-report-only', CSP_C, '        if (enforce && !meta) {', '        if (enforce) {', (CSP,)),
     ('report-only-enforced', CSP_C, '            entry.enforce = enforce;', '            entry.enforce = enforce || true;', (CSP,)),
     ('unread-line-ignored', CSP_C, '    if (next != NULL) next->closed = true;\n', '', (CSP,)),
     ('unread-report-line-closes', CSP_C,

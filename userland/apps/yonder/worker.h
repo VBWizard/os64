@@ -88,6 +88,7 @@ typedef struct {
     // stand, copied for its thread; NULL for none, and for a worker whose
     // own response names them.
     const way_csp_list_t *policies;
+    bool secure;                        // whether the owner is a secure context, and so the worker
 } yonder_worker_spec_t;
 
 // Why a worker ended: the first reason seen is kept. A worker that never

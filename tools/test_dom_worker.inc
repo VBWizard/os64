@@ -83,7 +83,7 @@ static void dom_worker_cases(void)
 {
     os64_js_config_t config = fixture_config();
     os64_dom_options_t options = worker_options_for_test();
-    os64_dom_worker_settings_t settings = {&options, "w\0one", 5, OS64_DOM_NO_LINK};
+    os64_dom_worker_settings_t settings = {&options, "w\0one", 5, OS64_DOM_NO_LINK, true};
     os64_js_outcome_t out;
 
     /* The doors a worker's binding refuses. */
@@ -92,12 +92,12 @@ static void dom_worker_cases(void)
           "worker: no settings is refused");
     os64_dom_options_t classic = options;
     classic.modern = false;
-    os64_dom_worker_settings_t off = {&classic, NULL, 0, OS64_DOM_NO_LINK};
+    os64_dom_worker_settings_t off = {&classic, NULL, 0, OS64_DOM_NO_LINK, true};
     check(os64_dom_create_worker(f.runtime, &off, &out) == NULL && out.status == OS64_JS_BAD_ARGUMENT,
           "worker: a worker is a Modern Web surface");
     os64_dom_options_t nowhere = options;
     nowhere.url = NULL;
-    os64_dom_worker_settings_t unplaced = {&nowhere, NULL, 0, OS64_DOM_NO_LINK};
+    os64_dom_worker_settings_t unplaced = {&nowhere, NULL, 0, OS64_DOM_NO_LINK, true};
     check(os64_dom_create_worker(f.runtime, &unplaced, &out) == NULL && out.status == OS64_JS_BAD_ARGUMENT,
           "worker: a worker has its script's URL");
     worker_fixture_free(&f);
@@ -504,7 +504,7 @@ static void dom_worker_link_cases(void)
     DomFixture k = {.runtime = create_fixture(&config)};
     os64_dom_options_t inner_options = worker_options_for_test();
     inner_options.url = "https://page.test/dir/w.js";
-    os64_dom_worker_settings_t settings = {&inner_options, "n\xc3\xa9", 3, first};
+    os64_dom_worker_settings_t settings = {&inner_options, "n\xc3\xa9", 3, first, true};
     k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
     check(k.binding != NULL, "worker link: the worker's binding is made");
     if (k.binding == NULL) {
@@ -704,7 +704,7 @@ static void dom_worker_port_cases(void)
     DomFixture k = {.runtime = create_fixture(&config)};
     os64_dom_options_t inner_options = worker_options_for_test();
     inner_options.url = "https://page.test/dir/w.js";
-    os64_dom_worker_settings_t settings = {&inner_options, NULL, 0, first};
+    os64_dom_worker_settings_t settings = {&inner_options, NULL, 0, first, true};
     k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
     check(k.binding != NULL, "worker port: the worker's binding is made");
     if (k.binding == NULL) {
@@ -873,7 +873,7 @@ static void dom_worker_chrome_cases(void)
     DomFixture k = {.runtime = create_fixture(&config)};
     os64_dom_options_t options = worker_options_for_test();
     options.memory = (uint64_t)16 << 30;
-    os64_dom_worker_settings_t settings = {&options, NULL, 0, OS64_DOM_NO_LINK};
+    os64_dom_worker_settings_t settings = {&options, NULL, 0, OS64_DOM_NO_LINK, true};
     k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
     check(k.binding != NULL, "worker chrome: the worker's binding is made");
     if (k.binding == NULL) {
@@ -923,6 +923,46 @@ static void dom_worker_chrome_cases(void)
         "assert(String(Math.max)!=='function max() { [native code] }');",
         "worker chrome: another agent takes them away");
     worker_fixture_free(&k);
+    chrome_agent = NULL;
+}
+
+/* A WORKER'S SECURE CONTEXT IS ITS OWNER'S (WORKERS.md § Secure contexts):
+ * the settings' answer, at every address a script can come from, one that
+ * says the opposite included, with the members a secure context alone has
+ * there or not there by it. */
+static void dom_worker_secure_cases(void)
+{
+    static const char *const kAddresses[] = {"https://page.test/worker.js", "http://page.test/worker.js",
+        "blob:https://page.test/0b", "blob:http://page.test/0b", "data:text/javascript,0"};
+    os64_js_outcome_t out;
+    os64_js_config_t config = fixture_config();
+    chrome_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                   "Chrome/158.0.0.0 Safari/537.36";
+    for (size_t i = 0; i < sizeof(kAddresses) / sizeof(kAddresses[0]); i++)
+        for (int secure = 0; secure < 2; secure++) {
+            DomFixture k = {.runtime = create_fixture(&config)};
+            os64_dom_options_t options = worker_options_for_test();
+            options.url = kAddresses[i];
+            options.memory = (uint64_t)16 << 30;
+            os64_dom_worker_settings_t settings = {&options, NULL, 0, OS64_DOM_NO_LINK, secure != 0};
+            k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
+            check(k.binding != NULL, "worker secure: the worker's binding is made");
+            if (k.binding != NULL) {
+                check(os64_dom_secure_context(k.binding) == (secure != 0),
+                      "worker secure: the host reads the owner's answer back");
+                os64_dom_set_user_agent(k.binding, chrome_agent_of, NULL);
+                dom_script(&k, secure
+                    ? WORKER_ASSERT "assert(isSecureContext===true&&typeof crypto.subtle==='object'&&"
+                      "typeof crypto.randomUUID==='function'&&typeof CryptoKey==='function'&&"
+                      "typeof SubtleCrypto==='function'&&navigator.deviceMemory===16&&"
+                      "typeof navigator.userAgentData==='object');"
+                    : WORKER_ASSERT "assert(isSecureContext===false&&!('subtle' in crypto)&&!('randomUUID' in crypto)&&"
+                      "typeof CryptoKey==='undefined'&&typeof SubtleCrypto==='undefined'&&"
+                      "!('deviceMemory' in navigator)&&!('userAgentData' in navigator));",
+                    "worker secure: the owner's answer, whatever the address says");
+            }
+            worker_fixture_free(&k);
+        }
     chrome_agent = NULL;
 }
 
@@ -1007,7 +1047,7 @@ static void dom_worker_fetch_cases(void)
     os64_js_config_t config = fixture_config();
     DomFixture k = {.runtime = create_fixture(&config)};
     os64_dom_options_t options = worker_options_for_test();
-    os64_dom_worker_settings_t settings = {&options, NULL, 0, OS64_DOM_NO_LINK};
+    os64_dom_worker_settings_t settings = {&options, NULL, 0, OS64_DOM_NO_LINK, true};
     k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
     check(k.binding != NULL, "worker fetch: the worker's binding is made");
     if (k.binding == NULL) {

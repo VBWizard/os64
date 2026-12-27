@@ -21,10 +21,11 @@
  * One row of the Modern Web table, naming nothing of window's: the
  * interfaces row (classic.c) names the interfaces. */
 
-static const char *const kLinkDestinations[] = {
-    "fetch", "font", "image", "script", "style", "track", "json", "text",
-    "audioworklet", "paintworklet", "serviceworker", "sharedworker", "worker", NULL,
-};
+/* What a link's `as` reflects: the values Chrome 159 answers
+ * (tools/members/chrome159_link_as.txt). HTML's list is longer, and a page
+ * reads this to learn what a preload may be for (DIVERGENCES.md). The
+ * loaders read the attribute, not this. */
+static const char *const kLinkDestinations[] = {"fetch", "font", "image", "script", "style", "track", NULL};
 static const char *const kScopes[] = {"row", "col", "rowgroup", "colgroup", NULL};
 const char *const d_referrer_policies[] = {
     "", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin",

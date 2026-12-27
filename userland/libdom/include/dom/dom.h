@@ -184,6 +184,13 @@ typedef enum {
     OS64_DOM_INSERTION_POINT,
     OS64_DOM_INSERTION_NONE_IGNORED
 } os64_dom_insertion_t;
+/* Whether a frame's document is held by a secure context
+ * (os64_dom_options_t's `holder`). */
+typedef enum {
+    OS64_DOM_HOLDER_NONE = 0,       /* no frame holds the document */
+    OS64_DOM_HOLDER_SECURE,
+    OS64_DOM_HOLDER_INSECURE
+} os64_dom_holder_t;
 enum {
     OS64_DOM_WRITTEN_ENDED = 1,
     OS64_DOM_WRITTEN_DOM_LOADED = 2,
@@ -436,6 +443,15 @@ typedef struct {
     /* The status its response had, which a violation of a policy names; 0,
      * the default, for a document no response made. */
     uint16_t response_status;
+    /* For a frame's document: whether the document that holds the frame is
+     * a secure context (os64_dom_secure_context). Said before the binding
+     * is made, since what a secure context has is installed once; read for
+     * an about: document of an opaque origin (a sandboxed srcdoc frame's),
+     * whose own address and origin cannot say whose page it is in. NONE,
+     * the default, is a document no frame holds, judged by its address,
+     * which counts about:blank and about:srcdoc secure: a host that makes
+     * a frame's binding says one of the other two. */
+    os64_dom_holder_t holder;
 } os64_dom_options_t;
 
 static inline os64_dom_options_t os64_dom_default_options(void)

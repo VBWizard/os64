@@ -1142,13 +1142,18 @@ typedef struct {
 } MotionFrame;
 
 // What the cost rule holds a page's animations to (MOTION_COST_MS): its
-// last layout's frame and its last tick's, judged apart
-// (motion_paused_why). `finished_for` is the tree (Page.tree_given) whose
-// transitions of a stopped half had their layout asked for
-// (motion_finish_due): one that failed is not asked for again.
+// last layout's frame and its last tick's, judged apart (motion_says).
+// `finished_for` is the tree (Page.tree_given) whose transitions of a
+// stopped half had their layout asked for (motion_finish_due): one that
+// failed is not asked for again. `ended_by` is the halves (STOPPED_LAYOUTS,
+// STOPPED_TICKS) a layout ended a transition for, one under way or one it
+// started, while they were stopped, each half one that it alone would have
+// ended, and that every layout since has found stopped too
+// (page_lay_out_over): what the page then says of itself is motion_says'.
 typedef struct {
     MotionFrame layout, tick;
     uint64_t finished_for;
+    uint32_t ended_by;
 } Motion;
 // The halves of it the cost rule has stopped (motion_stopped).
 enum { STOPPED_LAYOUTS = 1, STOPPED_TICKS = 2 };
@@ -1664,8 +1669,9 @@ typedef struct Page {
     // either half; `motion_owed_at`, the display frame's time it was asked
     // at, which begins its frame. `motion_carried`, any page's: the counter's
     // ticks of a tick not taken, carried into the layout standing in for it,
-    // whose frame costs both (motion_own). And what the root's record last
-    // said of its pause (motion_pause_said), empty for nothing.
+    // whose frame costs both (motion_own). And, any page's, what the record
+    // last said the cost rule does to it (motion_recorded), empty for
+    // nothing.
     bool motion_owed, motion_owed_tick, motion_owed_finish;
     uint64_t motion_owed_at, motion_carried;
     char motion_pause[64];
@@ -3869,10 +3875,10 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     // to show, whatever moves it between.
     bool zoomed = p->laid_zoom != 0 && p->laid_zoom != zoom;
     const flow_tree_t *shown = p->measuring ? NULL : p->restyle_from != NULL ? p->restyle_from : p->tree;
-    uint32_t stopped = s_animations && !p->measuring ? motion_stopped(p) : 0;
+    uint32_t stopped = p->measuring ? 0 : motion_stopped(p);
     s_env.transitions_from = !zoomed && p->parser_fresh == 0 ? shown : NULL;
-    s_env.transitions_finish = zoomed || (stopped & STOPPED_LAYOUTS) != 0;
-    s_env.ticks_stopped = (stopped & STOPPED_TICKS) != 0;
+    s_env.transitions_finish = zoomed || (s_animations && (stopped & STOPPED_LAYOUTS) != 0);
+    s_env.ticks_stopped = s_animations && (stopped & STOPPED_TICKS) != 0;
     // An open frame's time, which the frame's other samples share.
     s_env.now_ms = animation_time_ms();
     geometry_layout_total++;
@@ -3933,6 +3939,23 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
         if (cascade != p->cascade)
             garb_cascade_free(cascade);
         return false;
+    }
+    // What the rule ended is kept with the page shown, which a staged
+    // layout is a copy of, and asked before the tree is shown, each half
+    // for itself: with both stopped, a width is the layouts' alone to end
+    // (§ 10, Whose ending it is), and the ticks end none in a layout not
+    // told they are stopped. A half found within the rule forgets,
+    // with animations off too. A zoom ends transitions on any page, as
+    // animations off do, so neither's layout says anything of the rule.
+    if (!p->measuring) {
+        Motion *motion = reclaim != NULL ? &reclaim->motion : &p->motion;
+        motion->ended_by &= stopped;
+        if (s_animations && !zoomed) {
+            if ((stopped & STOPPED_LAYOUTS) != 0 && flow_transitions_ended(fresh, false))
+                motion->ended_by |= STOPPED_LAYOUTS;
+            if (flow_transitions_ended(fresh, true))
+                motion->ended_by |= STOPPED_TICKS;
+        }
     }
     // A box keeps where it was scrolled to, as near as the new layout lets
     // it: the range may have shrunk, and the element may make no scroll
@@ -4617,9 +4640,9 @@ static struct {
     // pictures_settle, and when it finished.
     uint64_t laid_ms;
     os64_ticks_t laid_at;
-    // What the status row says the cost rule stopped of the shown page's
+    // What the status row says the cost rule does to the shown page's
     // animations (Page.motion), before whatever it says (status_set) —
-    // empty while it stops nothing (motion_paused_why, motion_pause_said).
+    // empty while there is nothing to say (motion_says, motion_pause_said).
     char motion_pause[96];
     // A script frame includes callbacks, their rebuild and the final paint;
     // its successor waits for another frame of the display. Missed frames
@@ -7236,8 +7259,9 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         // commit that fails leaves the document it has, owed
         // nothing more, and its iframe hears its `load` as for a failure. A
         // frame that keeps the document it was born with keeps its window
-        // for no later one (Page.frame_keepable; DIVERGENCES.md: other
-        // browsers commit a new about:blank on the same window).
+        // for no later one (Page.frame_keepable). Other browsers commit a
+        // new about:blank there (DIVERGENCES.md; DEBTS.md, "A frame that
+        // never navigated keeps its document").
         // An about:blank a script asked for (by its location: an address
         // and an asker) is the asker's document, in a new window, whatever
         // the frame showed, the document it was born with included, as
@@ -9383,6 +9407,8 @@ static void frame_scroll_to_fragment(Page *c)
         (void)frame_scroll_set(c, to);
 }
 
+static void frame_pause_said(Page *c);
+
 // `c` laid out in `box` at `zoom` (its root's laid zoom, or the zoom a root
 // not on screen is measured at, frame_current) with its timeline
 // (page_timeline), its marks brought level
@@ -9437,7 +9463,7 @@ static void frame_lay_out_run(Page *c, os64_gui_rect_t box, uint32_t zoom)
     // layout's and, standing in for a tick, that tick's (motion_carried,
     // motion_own): its paint is added when it is done (motion_painted).
     // Refused, it is no frame of the layouts' half, which the refusal holds
-    // still while it stands (motion_next_of, said by motion_paused_why);
+    // still while it stands (motion_next_of, said by motion_says);
     // one standing in for a tick is the ticks' last, its cost past every
     // limit. One that finishes a stopped half's transitions
     // (motion_owed_finish) is no frame of either.
@@ -9501,6 +9527,11 @@ static void frame_lay_out_run(Page *c, os64_gui_rect_t box, uint32_t zoom)
     c->frame_paint_cache_refused = false;
     s_frames_laid++;
     frame_moving_set(c, flow_motion_pending(c->tree));
+    // One the paints do not ask (frames_pause_said) says what this layout
+    // leaves it to say: that the cost rule ended its transitions, or that
+    // a pause is over.
+    if (!c->moving)
+        frame_pause_said(c);
     frame_forms_count(c);
     if (first)
         frame_view_owe(c);
@@ -14080,7 +14111,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     g.raf_painting = false;
     g.script_painting = false;
     g.resize_paced = false;
-    g.motion_pause[0] = '\0';
+    g.motion_pause[0] = g.page.motion_pause[0] = '\0';
     pictures_start(&g.page);
     css_pictures(&g.page);
     forms_build();
@@ -20022,30 +20053,37 @@ static bool motion_refused(Page *p)
     return p->parent != NULL && frame_refusal_holds(p, page_root(p)->laid_zoom);
 }
 
-// Whether the cost rule is what keeps some of page `p`'s animations still,
-// and if so, in `out`, what cost too much, and in `*some`, whether others
-// still move. Each half is held apart (PILE3.md § Animations in place,
-// What a tick may cost): the layouts stop when their last frame — before
-// the page has had one, its own layout — took more than MOTION_COST_MS,
-// or while a frame's refused layout holds (motion_refused), and a change is
-// left for a layout to show (flow_motion_pending_in); the ticks stop when
-// theirs did and one is left for a tick. The other half still moves when
-// it has a change to show and nothing stops it. It is the page's state at
-// its tree's time, not the view's: scrolling changes nothing about it. A
-// frame that failed is said where it failed (say_failed), and a page with
-// nothing to show has nothing paused. A frame whose paint is still to come
-// is not judged until it is whole (motion_painted): its cost so far is its
-// layout's or its tick's alone. Its half was running when the frame began,
-// and is taken to run until then; the other half is judged as it stands,
-// so a pause said stays said while the other half paints. The costs are
-// compared before anything is asked of libflow, so a page whose halves are
-// both within the rule costs compares.
-static bool motion_paused_why(Page *p, char *out, size_t cap, bool *some)
+// What the cost rule does to page `p`'s animations now (motion_says):
+// nothing a person need be told; some are held still (PAUSED); none is, but
+// it ended transitions at once (Motion.ended_by), because their frames
+// cost too much (SLOW) or because one could not be made (FAILED).
+typedef enum { MOTION_SAYS_NOTHING, MOTION_SAYS_PAUSED, MOTION_SAYS_SLOW, MOTION_SAYS_FAILED } MotionSays;
+
+// That, with why in `out`, and in `*some` whether others still move. Each
+// half is held apart (PILE3.md § Animations in place, What a tick may
+// cost): the layouts stop when their last frame — before the page has had
+// one, its own layout — took more than MOTION_COST_MS, or while a frame's
+// refused layout holds (motion_refused); the ticks stop when theirs did. A
+// half holds something still while a change is left for it to show
+// (flow_motion_pending_in). The other half still moves when it has a
+// change to show and nothing stops it. A pause is what is said while there
+// is one, whatever ended beside it: it is why a picture stands part of the
+// way, where an ended transition shows its end (TRANSITIONS.md § 10, What
+// a stopped page says). It is the page's state at its tree's time, not the
+// view's: scrolling changes nothing about it. A half that failed is said
+// where it failed (say_failed), and is no pause here. A frame whose paint
+// is still to come is not judged until it is whole (motion_painted): its
+// cost so far is its layout's or its tick's alone. Its half was running
+// when the frame began, and is taken to run until then; the other half is
+// judged as it stands, so what is said stays said while the other half
+// paints. The costs are compared before anything is asked of libflow, so a
+// page whose halves are both within the rule costs compares.
+static MotionSays motion_says(Page *p, char *out, size_t cap, bool *some)
 {
     out[0] = '\0';
     *some = false;
     if (!s_animations)
-        return false;
+        return MOTION_SAYS_NOTHING;
     const Motion *m = &p->motion;
     uint64_t lay_us = motion_cost_us(p), tick_us = m->tick.had ? m->tick.us : 0;
     uint64_t limit = (uint64_t)MOTION_COST_MS * 1000;
@@ -20054,24 +20092,45 @@ static bool motion_paused_why(Page *p, char *out, size_t cap, bool *some)
     bool tick_over = !m->tick.painting && tick_us > limit;
     bool lay_may = lay_over && (refused || lay_us != UINT64_MAX);
     bool tick_may = tick_over && tick_us != UINT64_MAX;
-    if (!lay_may && !tick_may)
-        return false;
+    // A refused layout ends no transition (motion_stopped).
+    bool lay_ends = !m->layout.painting && lay_us > limit;
+    bool lay_ended = lay_ends && (m->ended_by & STOPPED_LAYOUTS) != 0;
+    bool tick_ended = tick_over && (m->ended_by & STOPPED_TICKS) != 0;
+    bool ended = lay_ended || tick_ended;
+    if (!lay_may && !tick_may && !ended)
+        return MOTION_SAYS_NOTHING;
     bool lay_owed = flow_motion_pending_in(p->tree, false);
     bool tick_owed = flow_motion_pending_in(p->tree, true);
     bool lay_stopped = lay_may && lay_owed;
     bool tick_stopped = tick_may && tick_owed;
-    if (!lay_stopped && !tick_stopped)
-        return false;
-    *some = lay_stopped ? tick_owed && !tick_over : lay_owed && !lay_over;
-    if (lay_stopped && refused) {
-        os64_strcopy(out, cap, "its layout was refused");
-        return true;
+    MotionSays says;
+    if (lay_stopped || tick_stopped) {
+        says = MOTION_SAYS_PAUSED;
+        *some = lay_stopped ? tick_owed && !tick_over : lay_owed && !lay_over;
+        if (lay_stopped && refused) {
+            os64_strcopy(out, cap, "its layout was refused");
+            return says;
+        }
+    } else if (ended) {
+        // Stopped layouts end every transition, whatever moves it between,
+        // and leave the ticks a CSS animation of theirs; stopped ticks end
+        // those that tick. Of two halves that ended some, the one named is
+        // the layouts', or the ticks' when only theirs has a cost to name.
+        says = MOTION_SAYS_SLOW;
+        *some = !lay_ends || (tick_owed && !tick_over);
+        lay_stopped = lay_ended && !(lay_us == UINT64_MAX && tick_ended && tick_may);
+    } else {
+        return MOTION_SAYS_NOTHING;
     }
     uint64_t cost_us = lay_stopped ? lay_us : tick_us;
+    if (cost_us == UINT64_MAX) {
+        os64_strcopy(out, cap, "a frame failed");
+        return MOTION_SAYS_FAILED;
+    }
     os64_snprintf(out, cap, "%s took %lu ms, over %d",
                   !lay_stopped ? "a tick's frame" : m->layout.had ? "a layout's frame" : "the layout",
                   (unsigned long)((cost_us + 999) / 1000), MOTION_COST_MS);
-    return true;
+    return says;
 }
 
 // Page `p`'s CSS animation frame, or the shown page's fresh script layout,
@@ -20092,20 +20151,25 @@ static bool frame_unpainted(void)
 // page `p` shows a transition short of its end that nothing will move on,
 // because the cost rule has stopped the half that would (motion_stopped).
 // One layout finishes them all (flow_env_t.transitions_finish,
-// ticks_stopped; page_lay_out_over sets them), in the display's next frame
-// and unpaced, since it is no frame of an animation's; the CSS animations
-// it brings to its time stay paused there. It waits for what a layout for
-// an animation waits for (motion_next_of), and is asked for once a tree
+// ticks_stopped; page_lay_out_over sets them), asked for once a tree
 // (Motion.finished_for). A page within the rule costs compares.
-static bool motion_finish_due(Page *p)
+static bool motion_finish_owed(Page *p)
 {
-    if (!s_animations || g.covered || p->tree == NULL)
+    if (!s_animations || p->tree == NULL)
         return false;
     uint32_t stopped = motion_stopped(p);
-    if (stopped == 0 || p->motion.finished_for == p->tree_given || page_rebuild_owed(p) || motion_unpainted(p) ||
-        p->motion_owed || motion_refused(p))
+    if (stopped == 0 || p->motion.finished_for == p->tree_given || motion_refused(p))
         return false;
     return flow_transitions_shown(p->tree, (stopped & STOPPED_LAYOUTS) == 0);
+}
+
+// Whether that layout is to be made now: in the display's next frame and
+// unpaced, since it is no frame of an animation's; the CSS animations it
+// brings to its time stay paused there. It waits for what a layout for an
+// animation waits for (motion_next_of).
+static bool motion_finish_due(Page *p)
+{
+    return !g.covered && !page_rebuild_owed(p) && !motion_unpainted(p) && !p->motion_owed && motion_finish_owed(p);
 }
 
 // When page `p` is next laid out for an animation: when libflow says what
@@ -21072,76 +21136,95 @@ static void motion_painted(void)
     }
 }
 
+// What the cost rule does to page `p` now (motion_says), said on the
+// record `diag`, NULL for none, when it changed since the page last said
+// it (Page.motion_pause): true when it did, with it in `says`, `some` and
+// `why`. The page on screen's line is `animations`; a frame's names its
+// address.
+static bool motion_recorded(Page *p, yonder_diag_t *diag, MotionSays *says, bool *some, char *why, size_t cap)
+{
+    static const char *const words[] = {[MOTION_SAYS_PAUSED] = "paused", [MOTION_SAYS_SLOW] = "too slow",
+                                        [MOTION_SAYS_FAILED] = "stopped"};
+    char now[sizeof(p->motion_pause)] = "";
+    *says = motion_says(p, why, cap, some);
+    if (*says != MOTION_SAYS_NOTHING)
+        os64_snprintf(now, sizeof(now), "%s%s: %s", *some ? "some " : "", words[*says], why);
+    if (os64_streq(now, p->motion_pause))
+        return false;
+    os64_strcopy(p->motion_pause, sizeof(p->motion_pause), now);
+    if (diag == NULL)
+        return true;
+    size_t have;
+    char key[OS64_FETCH_URL_MAX + 32] = "animations";
+    if (p->parent != NULL)
+        os64_snprintf(key, sizeof(key), "animations in frame %s", page_address(p, &have));
+    // Why there is nothing to say any more: animations turned off, none
+    // with a change left to show, or a layout before the page's first
+    // frame that cost less.
+    yonder_diag_fact(diag, key, now[0] != '\0' ? now
+                              : !s_animations ? "off"
+                              : !flow_motion_pending(p->tree) ? "none"
+                              : "running");
+    return true;
+}
+
 static void frames_pause_said(void);
 
 // The status row made to say what the cost rule does to the shown page
-// now (motion_paused_why), before whatever it says, and the page's record
-// with it, when that changed since it last said it: true when the row
-// changed. The window loop asks before each paint, and after a frame's
-// paint ends, which may be the page's last — whatever changed it, a
-// frame, a layout, a script's rebuild, the settings, the page — and a
-// page that stays paused stays said, whatever message the row shows. While
-// the transitions of a stopped half are about to be finished
-// (motion_finish_due) it says what it said: what stays paused is known
-// once they are. Its moving frames' pauses are said on its record alone
-// (frames_pause_said).
+// now (motion_says), before whatever it says, and the page's record with
+// it, when that changed since it last said it: true when the row changed.
+// The window loop asks before each paint, and after a frame's paint ends,
+// which may be the page's last — whatever changed it, a frame, a layout, a
+// script's rebuild, the settings, the page — and what stays so stays said,
+// whatever message the row shows. While the transitions of a stopped half
+// are still to be finished (motion_finish_owed), in a covered window too,
+// it says what it said: what stays paused is known once they are. A half
+// stopped by a frame that failed is on the record alone, and so is what
+// the page's frames say (frames_pause_said).
 static bool motion_pause_said(void)
 {
     frames_pause_said();
-    if (motion_finish_due(&g.page))
+    if (motion_finish_owed(&g.page))
         return false;
     char why[64], now[sizeof(g.motion_pause)] = "";
-    bool some = false;
-    if (motion_paused_why(&g.page, why, sizeof(why), &some))
+    MotionSays says;
+    bool some;
+    if (!motion_recorded(&g.page, g.page.diag, &says, &some, why, sizeof(why)))
+        return false;
+    if (says == MOTION_SAYS_PAUSED)
         os64_snprintf(now, sizeof(now), "%sANIMATIONS PAUSED: %s | ", some ? "SOME " : "", why);
+    else if (says == MOTION_SAYS_SLOW)
+        os64_snprintf(now, sizeof(now), "TOO SLOW %s: %s | ", some ? "FOR SOME ANIMATIONS" : "TO ANIMATE", why);
     if (os64_streq(now, g.motion_pause))
         return false;
-    if (g.page.diag != NULL) {
-        char fact[96];
-        os64_snprintf(fact, sizeof(fact), "%spaused: %s", some ? "some " : "", why);
-        // Why the pause is over: animations turned off, none with a
-        // change left to show, or a layout before the page's first frame
-        // that cost less.
-        yonder_diag_fact(g.page.diag, "animations", now[0] != '\0' ? fact
-                                                  : !s_animations ? "off"
-                                                  : !flow_motion_pending(g.page.tree) ? "none"
-                                                  : "running");
-    }
     os64_strcopy(g.motion_pause, sizeof(g.motion_pause), now);
     status_set(g.status_rest);
     return true;
 }
 
-// What the cost rule does to each of the shown page's moving frames
-// (motion_paused_why, the frame's own), said on the page's record when it
-// changed since the frame last said it (Page.motion_pause), as a line of
-// its own naming the frame's address: "paused: ..." or "some paused: ...",
-// then "running", or "none" once nothing is left to show, and nothing new
-// while its stopped transitions are about to be finished, as the page's
-// (motion_pause_said). The status row stays the page's. A frame that leaves
-// the list says nothing more.
+// What the cost rule does to frame `c`, said as a line of its own on its
+// page's record (motion_recorded), and nothing new while its stopped
+// transitions are still to be finished, as the page's (motion_pause_said).
+// The status row stays the page's.
+static void frame_pause_said(Page *c)
+{
+    yonder_diag_t *diag = frames_diag(c);
+    MotionSays says;
+    bool some;
+    char why[64];
+    if (diag != NULL && !motion_finish_owed(c) && !c->motion_owed_finish)
+        (void)motion_recorded(c, diag, &says, &some, why, sizeof(why));
+}
+
+// The shown page's moving frames', each asked for whenever the page's own
+// is. One that a layout leaves with nothing to move is off their list, and
+// says what it has to at that layout (frame_lay_out_run).
 static void frames_pause_said(void)
 {
     if (g.page.diag == NULL)
         return;
-    for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
-        if (motion_finish_due(c) || c->motion_owed_finish)
-            continue;
-        char why[64], now[sizeof(c->motion_pause)] = "";
-        bool some = false;
-        if (motion_paused_why(c, why, sizeof(why), &some))
-            os64_snprintf(now, sizeof(now), "%spaused: %s", some ? "some " : "", why);
-        if (os64_streq(now, c->motion_pause))
-            continue;
-        size_t have;
-        char key[OS64_FETCH_URL_MAX + 32];
-        os64_snprintf(key, sizeof(key), "animations in frame %s", page_address(c, &have));
-        yonder_diag_fact(g.page.diag, key, now[0] != '\0' ? now
-                                          : !s_animations ? "off"
-                                          : !flow_motion_pending(c->tree) ? "none"
-                                          : "running");
-        os64_strcopy(c->motion_pause, sizeof(c->motion_pause), now);
-    }
+    for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next)
+        frame_pause_said(c);
 }
 
 // A paint of the rectangles damage[0..count) counted (s_cost): the view's
@@ -21987,11 +22070,13 @@ static void forms_flush(void)
 static void form_refusal_say(Page *p, const os64_page_request_t *request)
 {
     // A button with no form, or one whose type submits nothing, does
-    // nothing by HTML's own rule: on a page whose scripts run, what it
-    // does is theirs, and saying it refused would be wrong. Without
-    // scripts the sentence is why nothing happened.
-    bool scripts_own_it = scripts_live() && (request->reason == OS64_PAGE_REASON_NO_FORM ||
-                                             request->reason == OS64_PAGE_REASON_NO_SUBMISSION);
+    // nothing by HTML's own rule: in a document whose own scripts run
+    // (page_scripting), what it does is theirs, and saying it refused
+    // would be wrong. Without them, a sandboxed frame's under a page that
+    // runs its own among those, the sentence is why nothing happened.
+    bool scripts_own_it = scripts_live() && page_scripting(p) &&
+                          (request->reason == OS64_PAGE_REASON_NO_FORM ||
+                           request->reason == OS64_PAGE_REASON_NO_SUBMISSION);
     const os64_page_control_t *invalid = request->reason == OS64_PAGE_REASON_INVALID
         ? os64_page_control(page_model(p), request->control) : NULL;
     char sentence[256];
@@ -22029,7 +22114,7 @@ static void form_refusal_say(Page *p, const os64_page_request_t *request)
 // nothing. A refusal is said in the document it is of (form_refusal_say),
 // the focus on an invalid control's widget in a frame as at the root,
 // unless `quiet`: a frame's binding ran the click's activation and
-// reported its own validation (frame_click_record). `validated`: the page's
+// reported what it refused (frame_click_record). `validated`: the page's
 // scripts validated it before its submit event, and the model does not
 // again.
 static void frame_form_record(Page *c, os64_page_activation_t how);
@@ -33407,9 +33492,11 @@ static bool input_holds(const InputHold *h)
 // the click's listeners and judges the button as the tree has it then. So
 // `button` is the node the click was at, found again by node after each
 // dispatch: a listener that disabled it, made it no submit or reset button,
-// or took it out of the tree leaves nothing to do, as a button with no form
-// has nothing to do, and one that put another submit button before it
-// changes nothing (the submitter is this one).
+// or took it out of the tree leaves nothing to do, and one that put another
+// submit button before it changes nothing (the submitter is this one). A
+// button in no form fires nothing: a reset button is done, and a submit
+// button goes to the form's door, where a document whose scripts cannot
+// answer the click has that said (form_refusal_say).
 // Then its form's reset, or its submission validated before its submit
 // event, none in a sandbox without allow-forms (form_sandbox_refuses).
 // Nothing is done once `hold` says the document no longer stands for the
@@ -33418,8 +33505,13 @@ static void button_activate(Page *p, const os64_html_node_t *button, const Input
 {
     int32_t control = os64_page_control_for(page_model(p), button);
     const os64_page_control_t *c = os64_page_control(page_model(p), control);
-    if (c == NULL || c->disabled || (!c->resets && !c->submits) || control_form_in(p, control) == NULL)
+    if (c == NULL || c->disabled || (!c->resets && !c->submits))
         return;
+    if (control_form_in(p, control) == NULL) {
+        if (c->submits)
+            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, false, false);
+        return;
+    }
     bool resets = c->resets, validated = false;
     if (!resets) {
         if (form_sandbox_refuses(p, false) || !page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
@@ -40846,9 +40938,9 @@ static void workers_missing(void *opaque, os64_dom_t *owner, const char *kind, c
 
 // The provider's start (dom/workers.h): the record, with what the worker
 // is born under — the window's agent, the page's memory and task budget,
-// the console its lines go to, the page's blob store, and the policies of
-// the document that made it for a worker with no response of its own
-// (TRUSTED_TYPES.md § 5.3).
+// the console its lines go to, the page's blob store, whether the owner is
+// a secure context, and the policies of the document that made it for a
+// worker with no response of its own (TRUSTED_TYPES.md § 5.3).
 static os64_dom_link_t workers_start(void *opaque, os64_dom_t *source, const char *url, const char *name,
                                      size_t name_length, os64_dom_credentials_t credentials)
 {
@@ -40861,7 +40953,7 @@ static os64_dom_link_t workers_start(void *opaque, os64_dom_t *source, const cha
         .owner = source, .url = url, .name = name, .name_length = name_length, .credentials = credentials,
         .agent = script_user_agent(NULL), .memory = s_memory, .execution_ms = yonder_scripts_execution_ms(host),
         .console = yonder_scripts_console_handle(), .blobs = yonder_scripts_blobs(host),
-        .policies = local ? os64_dom_policies(source) : NULL};
+        .policies = local ? os64_dom_policies(source) : NULL, .secure = os64_dom_secure_context(source)};
     return yonder_workers_start(s_workers, &spec);
 }
 

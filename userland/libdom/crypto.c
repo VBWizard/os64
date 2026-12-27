@@ -4,8 +4,8 @@
  * randomUUID, over the host's entropy (options.entropy; yonder's is
  * /dev/random, through libtls's door), and `subtle`, SubtleCrypto and
  * CryptoKey, which are subtle.c's (WEB_CRYPTO.md). randomUUID and subtle are
- * [SecureContext]: they exist only in a secure context, as the window's
- * browsing context answers it (browsing.c's d_secure_context, the answer
+ * [SecureContext]: they exist only in a secure context, window's or
+ * worker's, as browsing.c's d_secure_context answers it (the answer
  * isSecureContext reads), and so do the SubtleCrypto and CryptoKey
  * interfaces.
  *
@@ -233,7 +233,7 @@ int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_interface_class(dom, ctx, global, id, &crypto_class, &prototype) < 0 ||
         d_method(dom, ctx, prototype, "getRandomValues", crypto_member, 1, C_GET_RANDOM_VALUES) < 0)
         return -1;
-    /* [SecureContext]: on a page that is not one, the member is not there. */
+    /* [SecureContext]: where the global is not one, the member is not there. */
     if (d_secure_context(dom) &&
         d_method(dom, ctx, prototype, "randomUUID", crypto_member, 0, C_RANDOM_UUID) < 0)
         return -1;

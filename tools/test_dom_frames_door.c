@@ -303,6 +303,9 @@ static bool door_root(DoorPage *page)
     return root.context && root.consumed;
 }
 
+/* What door_child_showing's options say of the document holding the frame. */
+static os64_dom_holder_t door_holder;
+
 /* A child binding of `origin` showing `html`, not yet in a context; its
  * document goes to `*document` when that is not NULL. */
 static os64_dom_child_t door_child_showing(DoorPage *page, const way_origin_t *origin, const char *url,
@@ -311,6 +314,7 @@ static os64_dom_child_t door_child_showing(DoorPage *page, const way_origin_t *o
     DoorDocument d = door_parse(html);
     if (document) *document = d.document;
     os64_dom_options_t options = door_options(url, page->modern);
+    options.holder = door_holder;
     os64_dom_installation_t installation = door_installation();
     os64_js_outcome_t out;
     os64_dom_child_t child = os64_dom_create_child_with_origin(page->cluster, d.document, d.state, &options,
@@ -471,9 +475,9 @@ static void door_tree_cases(door_settled_fn settled)
 
 /* A frame's about:blank inherits its origin, and is a secure context by
  * that origin, not by its address: not under an http origin, yes under an
- * https one; one bound with an opaque origin inherits from nobody and keeps
- * the address's answer. [SecureContext] members follow (crypto.subtle,
- * crypto.randomUUID). */
+ * https one; one bound with an opaque origin takes its holder's answer, as
+ * the host says it (options.holder). [SecureContext] members follow
+ * (crypto.subtle, crypto.randomUUID). */
 static void door_secure_cases(door_settled_fn settled)
 {
     static const char html[] =
@@ -489,6 +493,18 @@ static void door_secure_cases(door_settled_fn settled)
     os64_dom_child_t tls = door_child_showing(&page, &page.a, "about:blank", blank, NULL);
     os64_dom_child_t none = door_child_showing(&page, &opaque, "about:blank", blank, NULL);
     os64_dom_child_t page_http = door_child_showing(&page, &http, "http://c.test/page", blank, NULL);
+    /* What the host says of the holder is an opaque about: document's
+     * answer, and no other document's; with nothing said, `none` above, the
+     * address answers. */
+    door_holder = OS64_DOM_HOLDER_SECURE;
+    os64_dom_child_t held_secure = door_child_showing(&page, &opaque, "about:blank#x", blank, NULL);
+    door_holder = OS64_DOM_HOLDER_NONE;
+    os64_dom_child_t none_other = door_child_showing(&page, &opaque, "about:blank#x", blank, NULL);
+    door_holder = OS64_DOM_HOLDER_INSECURE;
+    os64_dom_child_t held = door_child_showing(&page, &opaque, "about:srcdoc", blank, NULL);
+    os64_dom_child_t held_tls = door_child_showing(&page, &page.a, "about:srcdoc", blank, NULL);
+    os64_dom_child_t held_page = door_child_showing(&page, &page.a, "https://a.test/page", blank, NULL);
+    door_holder = OS64_DOM_HOLDER_NONE;
     door_check(plain.state == OS64_DOM_CHILD_ACTIVE && tls.state == OS64_DOM_CHILD_ACTIVE &&
         none.state == OS64_DOM_CHILD_ACTIVE && page_http.state == OS64_DOM_CHILD_ACTIVE,
         "frames door secure: four children");
@@ -508,8 +524,18 @@ static void door_secure_cases(door_settled_fn settled)
         "assert(isSecureContext===true,'secure');"
         "assert(typeof crypto.subtle==='object'&&typeof crypto.randomUUID==='function','secure members');",
         "frames door secure: an about:blank of an https origin is one");
-    door_run(none.realm, "assert(isSecureContext===true,'the address answers');",
-        "frames door secure: an about:blank inheriting from nobody keeps the address's answer");
+    door_run(none.realm, "assert(isSecureContext===true&&typeof crypto.subtle==='object','secure');",
+        "frames door secure: an about:blank of an opaque origin no frame holds is one by its address");
+    door_run(held_secure.realm, "assert(isSecureContext===true&&typeof crypto.subtle==='object','its holder');",
+        "frames door secure: an about: document of an opaque origin is one in a holder that is one");
+    door_run(none_other.realm, "assert(isSecureContext===false&&!('subtle' in crypto),'its address');",
+        "frames door secure: one no frame holds is not one at an address that is not trustworthy");
+    door_run(held.realm, "assert(isSecureContext===false&&!('subtle' in crypto),'not secure');",
+        "frames door secure: an about:srcdoc of an opaque origin is not one in a holder that is not");
+    door_run(held_tls.realm, "assert(isSecureContext===true,'its origin');",
+        "frames door secure: an about:srcdoc of an https origin is judged by that origin");
+    door_run(held_page.realm, "assert(isSecureContext===true,'its address');",
+        "frames door secure: an https page is judged by its address alone");
     door_run(page_http.realm, "assert(isSecureContext===false,'its address');",
         "frames door secure: an http page by its address, as before");
     /* A data: or blob: document by its origin (Chrome 159, the frames-f3

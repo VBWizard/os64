@@ -37,6 +37,7 @@ void os64_free(void *at)
 }
 
 void *os64_memcpy(void *to, const void *from, size_t n) { return memcpy(to, from, n); }
+void *os64_memmove(void *to, const void *from, size_t n) { return memmove(to, from, n); }
 int os64_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
 
 static void expect(bool ok, const char *name, const char *more)
@@ -154,6 +155,18 @@ static const Case kCases[] = {
     {"report-only require", {0}, R "'script'"},
     {"enforce and report-only require", {R "'script'"}, R "'script'"},
     {"enforce names, report-only other names", {T "one two"}, T "two"},
+    {"a report-only require sent before an enforced one", {0}, R "'script'"},
+    {"report-only and enforced lines in turn", {0}, T "one"},
+    {"a report-only require, and a meta that requires", {0}, R "'script'"},
+};
+// What some of them are sent after those lines, an "RO:" one report-only,
+// and the frame's own <meta>.
+static const struct {
+    const char *name, *lines[3], *meta;
+} kAfter[] = {
+    {"a report-only require sent before an enforced one", {R "'script'"}, 0},
+    {"report-only and enforced lines in turn", {T "two", "RO:" T "three", R "'script'"}, 0},
+    {"a report-only require, and a meta that requires", {0}, R "'script'"},
 };
 #define CASES (sizeof(kCases) / sizeof(kCases[0]))
 
@@ -270,6 +283,15 @@ static void chrome_rows(const char *path)
         way_csp_list_t *list = NULL;
         for (size_t k = 0; k < 2 && c->enforce[k] != NULL; k++) list = hear(list, CSP, c->enforce[k], strlen(c->enforce[k]));
         if (c->report != NULL) list = hear(list, RO, c->report, strlen(c->report));
+        for (size_t a = 0; a < sizeof(kAfter) / sizeof(kAfter[0]); a++) {
+            if (strcmp(kAfter[a].name, c->name) != 0) continue;
+            for (size_t k = 0; k < 3 && kAfter[a].lines[k] != NULL; k++) {
+                bool report = strncmp(kAfter[a].lines[k], "RO:", 3) == 0;
+                const char *line = kAfter[a].lines[k] + (report ? 3 : 0);
+                list = hear(list, report ? RO : CSP, line, strlen(line));
+            }
+            if (kAfter[a].meta != NULL) list = meta(list, kAfter[a].meta, strlen(kAfter[a].meta));
+        }
         size_t of = rows_of(file, c, want, sizeof(want));
         rows += of;
         ask(list, strncmp(c->name, "script-src", 10) == 0);

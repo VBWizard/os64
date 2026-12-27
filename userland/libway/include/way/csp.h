@@ -70,7 +70,9 @@ void way_csp_release(way_csp_list_t *list);
 // another thread. False, with *out NULL, when there is no memory for it.
 bool way_csp_copy(const way_csp_list_t *list, way_csp_list_t **out);
 
-// The policies in the order they were heard; false at `index` past the last.
+// The policies in the order Chrome keeps them, which is the order a refusal
+// tells of them: a response's enforced ones, its report-only ones, then each
+// <meta>'s, in the order heard within each. False at `index` past the last.
 bool way_csp_at(const way_csp_list_t *list, size_t index, way_csp_policy_t *out);
 
 // Whether the list is CLOSED: something it was asked to keep is not known.

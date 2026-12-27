@@ -2426,16 +2426,20 @@ static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const
 
 // A binding for member `m`'s document, a frame of root `s`'s page, bound
 // with `origin` (frame_origin's), made with the member's options
-// (binding_options), its clocks the window's and its navigation timing the
-// member's, its realm born as the page's (realm_birth). CHILD_ACTIVE, shown
+// (binding_options), whether the document that holds the frame (`holder`'s,
+// NULL for the root's) is a secure context, its clocks the window's and its
+// navigation timing the member's, its realm born as the page's
+// (realm_birth). CHILD_ACTIVE, shown
 // in no context yet and with none of the providers set after a binding is
 // made (member_bound gives them once it is shown); `why` says what a
 // refusal was.
-static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, const way_origin_t *origin,
-                                      yonder_frame_why_t *why)
+static os64_dom_child_t frame_binding(yonder_scripts_t *s, const yonder_frame_t *holder, yonder_scripts_t *m,
+                                      const way_origin_t *origin, yonder_frame_why_t *why)
 {
     os64_dom_options_t options;
     binding_options(m, &options);
+    options.holder = os64_dom_secure_context(holder != NULL ? holder->binding : s->dom) ? OS64_DOM_HOLDER_SECURE
+                                                                                         : OS64_DOM_HOLDER_INSECURE;
     os64_dom_installation_t installation = {.engine_headroom = OS64_DOM_CHILD_ENGINE_HEADROOM,
                                             .now_ms = now_ms(m), .now_us = yonder_now_us(), .timing = m->timing,
                                             .birth = realm_birth(s)};
@@ -2628,7 +2632,7 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
         os64_free(f);
         return result;
     }
-    os64_dom_child_t child = frame_binding(s, f->own, &f->origin, &result.why);
+    os64_dom_child_t child = frame_binding(s, holder, f->own, &f->origin, &result.why);
     result.consumed = child.consumed;
     if (child.state != OS64_DOM_CHILD_ACTIVE) {
         member_free(f->own);
@@ -2691,7 +2695,7 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
     yonder_scripts_t *next = member_new(s, f, doc, state, url, document);
     bool holders = origin == NULL || (document != NULL && document->cookies_of_holder);
     if (next != NULL && frame_origin(s, holder, origin, &bound) && member_asks_as(next, s, holder, holders, &bound))
-        child = frame_binding(s, next, &bound, &result.why);
+        child = frame_binding(s, holder, next, &bound, &result.why);
     result.consumed = child.consumed;
     os64_js_outcome_t out;
     os64_dom_t *old = f->binding;

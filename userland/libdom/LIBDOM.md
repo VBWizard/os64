@@ -1519,7 +1519,7 @@ so for every agent but Chrome's `pdfViewerEnabled` is false and both lists
 are empty.
 Under the Chrome agent the page is shown what Chrome shows it
 (`chrome.c`, docs/design/pending/CHROME_LIKE.md): Navigator.prototype has
-`deviceMemory` on a secure page, the host's `options.memory` approximated
+`deviceMemory` in a secure context, the host's `options.memory` approximated
 as Chrome does (the nearer power of two in GiB, the lower when halfway,
 held between 2 and 32; 2 when the host says nothing), and `doNotTrack`
 null; and
@@ -1531,7 +1531,7 @@ unenumerable, by their names, as data properties of the lists; and
 `window.chrome` holds Chrome's `loadTimes()` and `csi()`, which read the
 navigation's timing as `performance` does, and the `app` object Chrome
 gives a page that is no installed app; and `NavigatorUAData` is an
-interface, with `navigator.userAgentData` on a secure page, its brands the
+interface, with `navigator.userAgentData` in a secure context, its brands the
 ones `sec-ch-ua` sends (`way_chrome_brands`) and the rest what Chrome 158
 on Windows reports; and `Function.prototype.toString` prints a native
 function on one line as V8 does (`function push() { [native code] }`, a
@@ -2178,9 +2178,15 @@ libway judges it (`way_url_trustworthy`, the browser's one copy of that
 judgement: about:blank and about:srcdoc are, as Secure Contexts says, so a
 binding with no address is; the name `localhost` is not), or a `file:` page,
 which Chrome and Firefox both count secure, though Secure Contexts would not
-(a file URL's origin is opaque). The mixed-content rules ask libway's
-judgement alone, so a file page's secure context changes nothing there. `ononline`,
-`onoffline` and `onlanguagechange` are window's handler slots, whose events
+(a file URL's origin is opaque). A document whose address says nothing of
+who made it is judged otherwise: an about: one by the origin it inherited,
+or, when that is opaque (a sandboxed frame's, a data: document's frame's),
+by the document that holds its frame, whose answer the host gives before
+the binding is made (`options.holder`), and by its address when no frame
+holds it; a data: or blob: one by its origin; and a worker by its owner
+(WORKERS.md § Secure contexts). The mixed-content rules ask libway's
+judgement alone, so a file page's secure context changes nothing there.
+`ononline`, `onoffline` and `onlanguagechange` are window's handler slots, whose events
 nothing fires. `queueMicrotask(callback)` queues a job on the engine's one
 job queue, in order with promise reactions; the checkpoint that drains the
 queue calls it with `this` undefined, and a throw is that job's failure,
@@ -2212,8 +2218,10 @@ with in the engine's books, so it could not be filled whole), so nothing
 here runs page code.
 
 **`crypto.subtle`** (`subtle.c`, over the pure `subtle_core.c`;
-WEB_CRYPTO.md): `SubtleCrypto` and `CryptoKey`, [SecureContext], so a page
-that is not a secure context has neither interface nor `crypto.subtle`.
+WEB_CRYPTO.md): `SubtleCrypto` and `CryptoKey`, [SecureContext], so a
+window or a worker that is not a secure context has neither interface nor
+`crypto.subtle`; a worker is one when its owner is (WORKERS.md § Secure
+contexts).
 All twelve methods are here; what they can do is `subtle_core.c`'s
 registry, and an algorithm it does not hold is NotSupportedError, a
 browser's answer for one it does not know. The registry holds `digest`'s
