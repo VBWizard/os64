@@ -14076,10 +14076,9 @@ static void css_pictures(Page *p);
 
 // Lays the page out and publishes scroll, controls and paint state. Answers
 // whether the resulting layout is complete. `again` lays it
-// out even at the size it has: a picture's size arrived. Without sheets
-// or positioned boxes only the width moves anything; with sheets the
-// height does too, which is what their media queries and vh units read,
-// and with a positioned box, whose initial containing block is the view.
+// out even at the size it has: a picture's size arrived. The view's height
+// moves a page as its width does: media queries and vh units read it, a
+// `style` attribute's among them, and it is the initial containing block.
 // What a layout is for: the page (said on the standing line), or a frame
 // for an animation — a layout's (motion_tick) or a tick's that was not
 // taken (tick_page) — which is quiet, so the standing line goes on saying
@@ -14091,11 +14090,10 @@ typedef enum { LAID_FOR_PAGE, LAID_FOR_MOTION, LAID_FOR_TICK, LAID_FOR_FINISH } 
 static bool lay_out_shown(bool again, LaidFor laid_for)
 {
     int32_t width = g.view.bounds.w, height = g.view.bounds.h;
-    bool height_matters = g.page.sheets_ready != 0 || flow_npositioned(g.page.tree) > 0;
     if (page_doc(&g.page) == NULL || width <= 0 || height <= 0)
         return false;
     if (!again && g.page.tree != NULL && width == g.page.laid_width &&
-         g.zoom == g.page.laid_zoom && (!height_matters || height == g.page.laid_height))
+         g.zoom == g.page.laid_zoom && height == g.page.laid_height)
         return !flow_incomplete(g.page.tree);
     // A rebuild owed (a covered window's rendering step, or a failed one) is
     // paid first: a layout of the shown Page is refused while its DOM
@@ -16777,13 +16775,15 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
                             os64_page_reason_t refused);
 static const char *written_attr(const os64_html_node_t *node, const char *attr);
 
-// What the walk after a layout carries beside each box: whether the sheets
-// are in, to send for their pictures; and the canvas's owner and the root,
+// What the walk after a layout carries beside each box: whether the page's
+// styles are in, to send for the pictures they name (a sheet still waited
+// for may take back what a `style` attribute says, and a page that waits for
+// none has all it will have); and the canvas's owner and the root,
 // since the owner's layers are tiled in the ROOT's origin box (the
 // painter's rule, yonder_paint), which is the size they are drawn at.
 typedef struct {
     const flow_box_t *owner, *root;
-    bool sheets;
+    bool styled;
 } PictureWalk;
 
 // One use of picture `k` drawn `w` x `h` device pixels: its need
@@ -16810,7 +16810,7 @@ static void picture_drawn_at(Page *p, int32_t k, int64_t w, int64_t h, bool pixe
 }
 
 // The pictures one box draws: the sizes its `img` picture and its
-// pictures behind it are drawn at, and, once the sheets are in, each
+// pictures behind it are drawn at, and, once the page's styles are in, each
 // picture its layers name sent for once.
 // NOT inlined into the walk below: the address buffer is 16KB, and the
 // walk recurses once per level of box nesting on a 1MB stack — with the
@@ -16841,7 +16841,7 @@ static __attribute__((noinline)) bool css_pictures_of(Page *p, const flow_box_t 
         if (picture_tile(p, &p->pics[p->bg_of[m]], NULL, (os64_gui_rect_t){0, 0, 0, 0}, 0, 0, &tile))
             picture_drawn_at(p, p->bg_of[m], tile.at.w, tile.at.h, b->style->pixelated);
     }
-    if (!walk->sheets)
+    if (!walk->styled)
         return false;
     bool fresh = false;             // a refusal the record had not met
     for (int32_t i = 0; i < picture_layers(b->style); i++) {
@@ -16977,7 +16977,8 @@ static void css_pictures(Page *p)
     if (p->tree == NULL)
         return;
     const yonder_verbs_t asking = {.backdrop = glass_backdrop};
-    PictureWalk walk = {yonder_canvas_owner(p->tree, &asking), flow_root(p->tree), p->sheets_ready > 0};
+    PictureWalk walk = {yonder_canvas_owner(p->tree, &asking), flow_root(p->tree),
+                        p->sheets_ready > 0 || p->sheets_waiting == 0};
     for (int32_t k = 0; k < p->npics; k++)
         p->pics[k].need_w = p->pics[k].need_h = 0;
     bool fresh = css_pictures_under(p, walk.root, &walk);
