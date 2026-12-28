@@ -207,7 +207,7 @@ static void window_message_case(void) {
     for(int i=0;i<10 && script_turn();i++) {}
     if(!probe_text_is("out","s,t,m2,m3,m4")) fprintf(stderr,"window: the page says %s\n",window_text("out"));
     check(script_rebuild() && probe_text_is("out","s,t,m2,m3,m4"),
-        "window: its script, then the due timer (queued no later), then each message a task of its own");
+        "window: its script, then the zero timer (queued first), then each message a task of its own");
     check(!scripts_owed(g.page.scripts) && strstr(window_record_text(),"FAILED")==NULL,
         "window: and nothing more is owed");
     loop_drop();

@@ -1356,12 +1356,16 @@ static bool rp_quiet(bool rest) {
  * `rest`, when it is asked for, is whether they settled with nothing owed.
  * The state they settled in is the answer to give, never one asked again
  * later: a parked thread wakes now and then on the host's clock to look at
- * its timers, and shows as running for that instant. */
+ * its timers, and shows as running for that instant.
+ * With none running, the queued tasks' numbers move on a turn
+ * (s_task_turn): what two workers send at once is in the order their
+ * threads were made, and all of it is before what is queued after this. */
 #define RP_WORKER_NAPS 30000
 static bool rp_workers_settle(bool *rest) {
     for(unsigned naps=0;;naps++) {
         yonder_workers_state_t at=yonder_workers_state(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
         if(rest!=NULL) *rest=at==YONDER_WORKERS_AT_REST;
+        if(at!=YONDER_WORKERS_RUNNING) __atomic_add_fetch(&s_task_turn,1,__ATOMIC_RELEASE);
         if(at!=YONDER_WORKERS_RUNNING) return true;
         if(naps>=RP_WORKER_NAPS) return false;
         link_nap();

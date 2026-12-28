@@ -44,6 +44,9 @@ enum { ITEM_NOTE = YONDER_WORKER_ITEM_END + 1, ITEM_PORT, ITEM_PORT_CLOSE };
 typedef struct {
     int kind;
     uint64_t queued_ms;
+    // Its place among its reader's queued tasks (os64_dom_task_number), had
+    // as it is put on the inbox.
+    uint64_t number;
     uint8_t *pack;
     size_t length;
     char *message, *filename;   // an ERROR's; a NOTE's line is its message
@@ -178,7 +181,7 @@ struct Record {
     uint64_t relay_waiting;
     yonder_worker_end_t end;
     char why[WORKER_SENTENCE];
-    uint64_t ended_ms;
+    uint64_t ended_ms, ended_number;
     yonder_worker_numbers_t numbers;
     uint32_t broken;
     char broken_first[WORKER_SENTENCE];
@@ -283,10 +286,13 @@ static bool inbox_room(Inbox *b, size_t more)
     return true;
 }
 
-// Under the record's lock, with room made for it: `it` at the tail.
+// Under the record's lock, with room made for it: `it` at the tail, numbered
+// there, so an inbox's numbers rise along it.
 static void inbox_put(Inbox *b, const Item *it)
 {
-    b->slots[(b->head + b->count) % b->cap] = *it;
+    Item *slot = &b->slots[(b->head + b->count) % b->cap];
+    *slot = *it;
+    slot->number = os64_dom_task_number();
     b->count++;
     b->bytes += item_bytes(it);
     if (b->bytes + b->beside > b->peak)
@@ -530,6 +536,7 @@ static void record_end_waiting(Record *r, yonder_worker_end_t end, const char *w
     inbox_drop(&r->inbox[0]);
     r->state = W_ENDED;
     r->ended_ms = yonder_now_ms();
+    r->ended_number = os64_dom_task_number();
     os64_lock_release(&r->lock);
 }
 
@@ -880,6 +887,7 @@ typedef struct {
     Miss misses[WORKER_MISSES];
     uint32_t nmisses;
     yonder_worker_numbers_t numbers;
+    bool relayed;               // the last task was a request's news (serving_task)
 } Serving;
 
 // The worker's side of the link: its POSTs, its lanes' records and their
@@ -1553,9 +1561,13 @@ static bool serving_port(Serving *s, const Item *it)
     return false;
 }
 
-// One task, in order: a message from the page (or a record on a lane,
-// which is no task), a request's news, a message of the worker's own
-// queue (a port's), a due timer. False when it took nothing.
+// One task: what the page sent (a message, or a record on a lane, which is
+// no task), a message of the worker's own queue (a port's) or a timer,
+// whichever was queued first (os64_dom_task_due), so neither a page nor a
+// worker that posts without end holds a timer. A request's news, which has
+// no number, goes ahead of the worker's own queue, but not twice running
+// while that queue has a task, so a body that keeps coming holds no timer
+// either. False when it took nothing.
 static bool serving_task(Serving *s, bool *going)
 {
     Record *r = s->r;
@@ -1565,8 +1577,17 @@ static bool serving_task(Serving *s, bool *going)
     os64_lock_acquire(&r->lock);
     r->parked = false;
     __atomic_store_n(&s->t->rang, false, __ATOMIC_RELEASE);
+    os64_lock_release(&r->lock);
+    // The time is asked for only where a timer may have come due by it: a
+    // read is a system call, and most passes take a message with no timer
+    // set.
+    uint64_t now = os64_dom_timer_next(s->dom) != UINT64_MAX ? yonder_now_ms() : 0, number;
+    os64_dom_task_t own = os64_dom_task_due(s->dom, now, &number);
+    os64_lock_acquire(&r->lock);
     bool open = r->state < W_CLOSING;
-    bool took = open && inbox_take(&r->inbox[0], &it);
+    Inbox *sent = &r->inbox[0];
+    uint64_t next = open && sent->count != 0 ? sent->slots[sent->head].number : UINT64_MAX;
+    bool took = next < number && inbox_take(sent, &it);
     os64_lock_release(&r->lock);
     if (took && it.kind != YONDER_WORKER_ITEM_MESSAGE) {
         *going = !serving_port(s, &it);
@@ -1590,18 +1611,20 @@ static bool serving_task(Serving *s, bool *going)
         *going = !serving_judged(s, &out, began) || broke;
         return true;
     }
-    if (open && relay_step(s, going))
+    bool passed = s->relayed && own != OS64_DOM_TASK_NONE;  // the news waits for one of its tasks
+    s->relayed = open && !passed && relay_step(s, going);
+    if (s->relayed)
         return true;
-    uint64_t now = yonder_now_ms();
-    if (os64_dom_message_next(s->dom) <= now && os64_dom_message_fire(s->dom, &out)) {
-        *going = !serving_judged(s, &out, began);
-        return true;
-    }
-    if (os64_dom_timer_next(s->dom) <= now && os64_dom_timer_fire(s->dom, now, &out)) {
-        *going = !serving_judged(s, &out, began);
-        return true;
-    }
-    return false;
+    if (own == OS64_DOM_TASK_NONE)
+        return false;
+    // The queue drops messages nobody hears, up to the next of the others.
+    // With no task run the thread looks again before it parks (serving_due),
+    // but for the news that waited, which it is told of here.
+    if (!(own == OS64_DOM_TASK_MESSAGE ? os64_dom_message_fire_until(s->dom, next, &out)
+                                       : os64_dom_timer_fire(s->dom, now, &out)))
+        return passed;
+    *going = !serving_judged(s, &out, began);
+    return true;
 }
 
 // How long an owed close waits to be asked again.
@@ -1680,6 +1703,7 @@ static void serving_end(WThread *t, Serving *s, const char *why)
     os64_memcpy(r->misses, s->misses, sizeof(r->misses));
     r->nmisses = s->nmisses;
     r->ended_ms = yonder_now_ms();
+    r->ended_number = os64_dom_task_number();
     r->state = W_ENDED;
     os64_lock_release(&r->lock);
     w->env.ring(w->env.opaque);
@@ -2063,31 +2087,46 @@ bool yonder_workers_turn(yonder_workers_t *w)
 
 // ── What the owner hears ────────────────────────────────────────────────
 
-// When `r`'s next item for its owner was queued: its page inbox's head,
-// else its end once ENDED.
-static uint64_t record_next(Record *r)
+// `r`'s next item for its owner, its page inbox's head, else its end once
+// ENDED: its number (UINT64_MAX for none), and when it was queued.
+static uint64_t record_next(Record *r, uint64_t *queued_ms)
 {
-    uint64_t next = UINT64_MAX;
+    uint64_t number = UINT64_MAX;
     os64_lock_acquire(&r->lock);
-    if (r->inbox[1].count != 0)
-        next = r->inbox[1].slots[r->inbox[1].head].queued_ms;
-    else if (r->state == W_ENDED)
-        next = r->ended_ms;
+    if (r->inbox[1].count != 0) {
+        const Item *head = &r->inbox[1].slots[r->inbox[1].head];
+        number = head->number;
+        *queued_ms = head->queued_ms;
+    } else if (r->state == W_ENDED) {
+        number = r->ended_number;
+        *queued_ms = r->ended_ms;
+    }
     os64_lock_release(&r->lock);
-    return next;
+    return number;
 }
 
-uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner)
+// The record of `owner`'s whose next item was queued first, with that
+// item's number and time; NULL, and UINT64_MAX for both, for none.
+static Record *record_first(const yonder_workers_t *w, const os64_dom_t *owner, uint64_t *number, uint64_t *queued_ms)
 {
-    uint64_t first = UINT64_MAX;
+    Record *first = NULL;
+    *number = *queued_ms = UINT64_MAX;
     for (Record *r = w != NULL ? w->records : NULL; r != NULL && owner != NULL; r = r->next) {
-        if (r->owner != owner)
-            continue;
-        uint64_t next = record_next(r);
-        if (next < first)
-            first = next;
+        uint64_t at = 0, next = r->owner == owner ? record_next(r, &at) : UINT64_MAX;
+        if (next < *number) {
+            *number = next;
+            *queued_ms = at;
+            first = r;
+        }
     }
     return first;
+}
+
+uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner, uint64_t *number)
+{
+    uint64_t queued_ms;
+    (void)record_first(w, owner, number, &queued_ms);
+    return queued_ms;
 }
 
 // The record's lines, with its end: its numbers, its failure, the first
@@ -2170,26 +2209,16 @@ bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_wo
     os64_memset(item, 0, sizeof(*item));
     // Once something that is no task has been handed on (a NOTE, a lane's
     // record), the take stops before the next task item: the caller judged
-    // only the first item's time against the document's timers and
+    // only the first item's number against the document's timers and
     // messages, and the next must be judged by its own. It also stops
     // after TAKE_HANDED_MAX of them, so a burst over a port holds the
-    // page's loop no longer than that: the next pass comes straight back,
-    // as yonder_workers_next still answers the head's time.
+    // page's loop no longer than the caller goes on asking (queued_task).
     unsigned handed = 0;
     for (;;) {
         if (handed >= TAKE_HANDED_MAX)
             return false;
-        Record *r = NULL;
-        uint64_t first = UINT64_MAX;
-        for (Record *at = w != NULL ? w->records : NULL; at != NULL && owner != NULL; at = at->next) {
-            if (at->owner != owner)
-                continue;
-            uint64_t next = record_next(at);
-            if (next < first) {
-                first = next;
-                r = at;
-            }
-        }
+        uint64_t number, queued_ms;
+        Record *r = record_first(w, owner, &number, &queued_ms);
         if (r == NULL)
             return false;
         Item it;
