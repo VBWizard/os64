@@ -154,9 +154,13 @@ goes in the Save dialog, which opens on the `downloads` folder with a name
 filled in: the one the server gives (its `Content-Disposition`), else the
 last part of the address, else `download`, numbered (`tool-1.zip`) when
 the folder already has one. A click on a link to something yonder cannot
-show (a zip, a program, a PDF) opens the same dialog instead of leaving
-the page. While the dialog is up, yonder's window takes no clicks or keys;
-a click on it brings the dialog forward.
+show (a zip, a program, a PDF), or to anything its server sends to be saved
+(as an attachment, a page or a picture included), opens the same dialog
+instead of leaving the page. A file a page puts in a frame, which you did
+not press for, opens no dialog: the frame's box says its name, what it is
+and its size, with a **Save** button that opens it. While the dialog is up,
+yonder's window takes
+no clicks or keys; a click on it brings the dialog forward.
 
 The file is written as `<name>.part` (or `<name>.1.part` when that is
 taken) and renamed when the last byte is in,
@@ -448,9 +452,12 @@ from; each check costs a whole restyle of the page.
   Modern Web surface on; with either off, neither plays).
 - **Frames.** A page inside a page (`<iframe>`) is not loaded; a panel
   naming its address stands in for it, and is a link to it.
-- **New windows a page opens.** A script cannot open a window, so a
-  "Sign in with ..." button that opens one fails, and a link meant for a
-  new window opens in this one.
+- **A form's answer in a new window, when the form is sent by POST.** It
+  replaces the page the form is in. A link, or a form sent by GET, that is
+  meant for a new window opens one. With pages inside pages switched on
+  (`frames = on` in `yonder.conf`), one meant for a window by name goes to
+  that window when it is open and opens it when it is not; switched off, it
+  replaces the page. Settings, "Let pages open windows", turns them off.
 - **Selecting and copying a page's text.** Text in a field can be
   selected; of a page, only the address of a link or a picture can be
   copied.

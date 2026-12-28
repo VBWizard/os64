@@ -173,13 +173,24 @@ typedef struct {
     way_jar_t *jar;
 } way_session_t;
 
-// A reply that was no page (way_leg_t.offer): the address it came from
-// after its redirects, its type, and the final head's Content-Disposition
-// as the server sent it ("" for none, or one too long to keep whole).
+// A reply that was a file (way_leg_t.offer): `file` says one came, and the
+// rest of it is read only then. The address it came from after its
+// redirects, its type ("" for a reply that named none), and the final head's
+// Content-Disposition as the server sent it ("" for none, or one too long to
+// keep whole). `attachment`, whether that line says to save the reply
+// (way_disposition_saves), judged of a line too long to keep here as well;
+// one libfetch could not read is as if it were not sent, and of two lines
+// the last is the one read.
+// `length` is the file's size in bytes as that head gives it, -1 when it
+// gives none, or gives the size of a body sent under a content coding,
+// which is not the file's.
 typedef struct {
+    bool file;
     char url[OS64_FETCH_URL_MAX];
     char type[HTTP_TYPE_MAX];
     char disposition[WAY_DISPOSITION_MAX];
+    bool attachment;
+    int64_t length;
 } way_offer_t;
 
 // The most of a frame's final head way_open keeps for way_frame_framing:
@@ -294,10 +305,12 @@ typedef struct {
     // The cookies this load's hops left out for want of room (jar.h), for
     // the face's record of the page.
     way_cookies_short_t cookies_short;
-    // A REPLY THAT IS NO PAGE, kept for a face that offers to save it:
-    // way_open fills it when it refuses a GET's reply as not a page, and
-    // empties it (`url` "") at every other outcome. A frame's load never
-    // offers one.
+    // A REPLY THAT IS A FILE, a page's load or a frame's, kept for a face
+    // that offers to save it: way_open fills it when it refuses a reply of
+    // a type no page is made of, or a GET's of any type when its server
+    // sent it as an attachment. A POST's, which a GET of the address cannot
+    // fetch again, has no `url`, and is a file by its type alone. At every
+    // other outcome `file` is false.
     way_offer_t offer;
     // A REPLY WITH NO CONTENT: the status of a final head that is 204 or
     // 205, which answers a navigation with no document at all (HTML makes
@@ -364,9 +377,10 @@ bool way_accept_names(const char *list, const char *type);
 const char *way_accept_compose(const char *pages, const char *pictures, char *out, size_t cap);
 
 // What a body is, judged from its head. A head that is none of these is not
-// a page: way_open says so and refuses. IMAGE only for a leg whose face shows
-// pictures, MEDIA only for one whose face plays sounds, and neither for the
-// reply to a POST.
+// a page: way_open says so and refuses, as it does a GET's head of any type
+// sent as an attachment (way_disposition_saves). IMAGE only for a leg whose
+// face shows pictures, MEDIA only for one whose face plays sounds, and
+// neither for the reply to a POST.
 typedef enum { WAY_BODY_HTML = 0, WAY_BODY_TEXT, WAY_BODY_IMAGE, WAY_BODY_MEDIA } way_body_t;
 
 // That judgement, of a media type alone, for way_open's head and for a body
@@ -378,6 +392,14 @@ typedef enum { WAY_BODY_HTML = 0, WAY_BODY_TEXT, WAY_BODY_IMAGE, WAY_BODY_MEDIA 
 // list, NULL for none), neither for a reply to a POST (`posted`). False,
 // `*body` untouched, for anything else: no page.
 bool way_body_of_type(const char *type, const char *pictures, const char *sounds, bool posted, way_body_t *body);
+
+// Whether a Content-Disposition line's `len` bytes at `value` say to save
+// the reply and not show it: its disposition type, what stands before the
+// first `;` with the blanks round it off, is an HTTP token and is not
+// `inline`, in any case. RFC 6266 § 4.2 has a type nobody knows taken as
+// `attachment`. A line whose type is no token (nothing at all, `filename=x`,
+// a quoted word) says nothing, and the reply is shown.
+bool way_disposition_saves(const char *value, size_t len);
 
 // The head, COPIED out of the fetch: os64_fetch_head_t is storage inside
 // the fetch and dies with it, and the note is written from the head after
@@ -445,12 +467,14 @@ typedef struct {
 // `request` is a form), reads the head and judges it. True leaves the fetch
 // open in `out`. False closes it: a head that never came (`why` says what
 // stopped it), a reply with no content (`leg->no_content`, `why` OK), or a
-// reply that is not a page, with the sentence saying what it is and how to
-// keep it in `leg->status`. For a frame's leg
+// reply that is a file (`leg->offer`), with the sentence saying what it is
+// and how to keep it in `leg->status`. For a frame's leg
 // (way_leg_t.frame) false is also a refusal, `leg->frame->verdict` saying
 // which (mixed at a hop, or the final head's framing), or a redirect that
 // was stopped or past the limit (`why` says which, and the sentence why);
-// no body is read for either, and the sentence offers no save. A redirect
+// no body is read for either, and the sentence offers no save. A final
+// reply that is a file is answered as a page's load is, its framing not
+// judged: nothing of it is shown in the frame. A redirect
 // status with no Location is no redirect but the frame's final response,
 // judged and opened as one. A frame's load with a chain outside 1 to
 // WAY_FRAME_DEPTH_MAX or metadata that is not way_metadata_frame's fails

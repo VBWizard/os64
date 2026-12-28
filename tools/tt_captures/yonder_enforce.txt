@@ -916,12 +916,6 @@ queued/none none|hand|followed|its own form to about:blank, the page, then the m
 queued/none none|hand|followed|the meta, then its own form to about:blank, the page|
   page refused
 
-= **A `javascript:` link or form aimed at a frame no script has touched runs nothing**
-queued/none none|hand|named|a link by name to a string's address, then the meta|
-  page refused
-queued/none none|hand|named|the meta, then a link by name to a string's address|
-  page refused
-
 = **A frame sent to about:srcdoc by address shows an empty document**
 queued/none none|hand|named|a link by name to about:srcdoc, then the meta|
   given; inside allowed; page refused

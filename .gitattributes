@@ -20,3 +20,6 @@ userland/tests/webpbench/fixtures.h linguist-generated
 
 # Preserve exact QuickJS patch context, including space-prefixed blank lines.
 userland/libjs/patches/*.patch -text -whitespace
+
+# A PDF's cross-reference table is byte offsets and rows of a fixed width.
+*.pdf binary

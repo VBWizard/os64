@@ -5,7 +5,9 @@
 <p>Now it is green.</p>
 <p><a href="frames-named-kid.html">Turn blue</a></p>
 <script>
-// Alone in the window, this is where the last step ends.
+// In the side window it says so; alone in the first one, this is where the
+// last step ends.
 if (window.top === window)
-    document.querySelector('p').textContent = 'The whole page moved, as it should. Now press the browser\'s Back.';
+    document.querySelector('p').textContent = window.name === 'side' ? 'This is the side window, and it is green.' :
+        'The whole page moved, as it should. Now press the browser\'s Back.';
 </script>

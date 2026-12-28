@@ -308,6 +308,11 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
                 snprintf((char *)&f->head.keep+kKeep[k].off,OS64_FETCH_KEEP_FIELD,"%.*s",(int)vlen,v);
         if(nlen==12 && !strncasecmp(p,"content-type",12))
             snprintf(f->head.content_type,sizeof(f->head.content_type),"%.*s",(int)vlen,v);
+        /* The length it says, which the body here need not have. */
+        if(nlen==14 && !strncasecmp(p,"content-length",14)) {
+            f->head.has_length=true;
+            f->head.length=strtoull(v,NULL,10);
+        }
         p=end+2;
     }
     for(const char *p=f->a.omitted?f->a.omitted:"";*p;) {
@@ -318,6 +323,7 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
         p=end+2;
     }
     f->head.status=f->a.status;
+    f->head.method=opt->method;
     snprintf(f->head.reason,sizeof(f->head.reason),"%s",f->a.reason?f->a.reason:"");
     if(f->tap!=NULL && f->tap->headed) f->tap->headed(f->tap->ctx,f->head.status,f->head.reason,false);
     f->head.location=f->location;

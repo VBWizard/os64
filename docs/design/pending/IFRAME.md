@@ -1514,10 +1514,9 @@ without, goes where its target says when that is a keyword: the frame (no
 target, `_self`), the frame or page round it (`_parent`), the page
 (`_top`), or a new window (`_blank`, WINDOW_OPEN.md § 4); and the page's
 links and forms and a frame's alike go to the frame whose NAME their target
-is (A NAME, below). A name nobody has is followed in place by the page
-and, in a frame, recorded ("link in a frame aimed at a name no frame has",
-"form in a frame aimed at a name no frame has") and followed nowhere
-(DEBTS.md). `frames` is the only switch;
+is (A NAME, below). A name no frame has is a window's: the one open by it,
+or a new one, for the page's elements and a frame's alike (WINDOW_OPEN.md
+§ WO.5, as built, A name). `frames` and `popups` are the only switches;
 `modern` changes nothing here. What the browsers do was captured first, in
 Chrome 159 and Firefox 161 (kit `frames-f3/named`: `chrome_nt*.txt`,
 `firefox_nt*.txt`), and Chrome's answer is the one followed but where a row
@@ -1563,10 +1562,12 @@ BESIDE A NAVIGATION THAT WAITS, three kinds of ask let go of nothing
 (`chrome_nt_own.txt`, `chrome_nt_js.txt`): a place in the target's own
 document goes nowhere while something waits that leaves the document (so
 `<a href="#" onclick="location='/next'">` goes to `/next`), a `javascript:`
-address has its code queued at once beside it, and a `blob:` address with
+address has its code run beside it (§ A frame's javascript: address, for a
+frame's), and a `blob:` address with
 `download` is a download. The page's own links obey the first two
-(`root_link_beside`); its own download and `_blank` link take the place of
-a `location` that waits (DEBTS.md).
+(`root_link_beside`); its own download takes the place of a `location` that
+waits (DEBTS.md). What is aimed at a window waits nowhere: the window is
+asked for as the element acts, and lets go of nothing.
 
 WHO MAY. `yonder_may_navigate` (scripts.h) is the one rule for a script's
 `location` and for these, pure over the asker's sandbox word, the target's
@@ -1622,22 +1623,146 @@ whose document ran no script has a window made for it when its `<body
 onhashchange>` would hear a place's link (`frame_door`; the event is one
 of `modern`'s, the move is not). A page not yet shown performs what is
 aimed at a frame of it, and what a frame aims at it, and not a link or a
-form of its own that goes in place (DEBTS.md). A frame saves nothing: a
-link or a form aimed at one and answered with a file is a load of the
-frame's that fails, where one the page follows in place offers the file to
-save (DEBTS.md, "A frame downloads nothing"). Not built, each a DEBTS.md
-row: a name of another window's or of none, a POST into a window, the
-reload of a POST's document as a POST, a stand-in clicked in a frame.
+form of its own that goes in place (DEBTS.md). A link or a form aimed at a
+frame and answered with a file offers the file to save (§ A file aimed at a
+frame). Not built, each a DEBTS.md row: a name of a window this one did not
+open, a POST into a window, the reload of a POST's document as a POST, a
+stand-in clicked in a frame.
 
 Cases: `tools/test_yonder_followed.inc` (the table, both inputs' presses, a
 frame in a frame, windows, scripts off, a page still loading, the policy
 over every word and relation, no memory), `tools/test_yonder_named.inc`
 (names: where each is found and by whom, `window.open` by the same rule,
 what happens between the click and the turn, presses with scripts off and
-on, no memory), the DOM host's link-ask part (the
+on, no memory), `tools/test_yonder_windows.inc` (a name a window has, from
+the page and from a frame), the DOM host's link-ask part (the
 reading) and frames-door part (`follow`, `os64_dom_navigation_leaves`), and
 `tools/test_libpage_host.c`. Page for the eye, served:
 `tools/pages/frames-named.html`.
+
+**A file aimed at a frame.** A frame's navigation can come to a body
+yonder shows as no document: a zip, a PDF, an `application/octet-stream`
+blob, or a reply of any type its server sent as an attachment. It is a
+FILE, and it goes through the door a page's own file goes through
+(`download_ask`, § Downloads in yonder.c): the Save question, one at a
+time, its refusals, and a fetch of its own after the person's Yes. The
+request that fetches it is the frame's navigation over again: an iframe's
+Fetch Metadata, its initiator and Referer, and activation when a person's
+press asked. Chrome 159 saves it whoever asked and pressed or not, a
+frame's own `src` as its page loads included, and in a frame of another
+site, one not displayed or 0 by 0, and after a redirect. yonder asks in all
+of them but one: a file nobody pressed for that would be the frame's first
+document is offered in the frame's box and raises no question (§ A file
+nobody pressed for, below). A PDF is where the two part: Chrome shows it in
+the frame and asks nothing (`named/chrome_door_disp.txt`), and yonder has
+no viewer, so to it a PDF is a file as any other (DEBTS.md).
+
+| what came | what happens, where a question is raised |
+|---|---|
+| a file by GET, http or https | asked about, by its server's name or its address's |
+| a file by POST | not saved, since a GET of the address cannot fetch it: the status line and the record say so |
+| a `blob:` file | asked about, the question holding the bytes the frame took |
+| a `data:` file | the page's refusal of any `data:` address (DEBTS.md) |
+| any file, where the frame's sandbox (its `sandbox` attribute or one round it) or the asking document's (its response's too) has no `allow-downloads` | not saved; the record says why |
+| a file whose own response says `sandbox` | as any other: it sandboxes a document, and this makes none |
+| any file, with a question already up | not saved; the question is brought forward and the record says so |
+| 204 or 205 | no file, whatever else the head says |
+
+THE FRAME KEEPS ITS DOCUMENT, still running, as at a 204 (`frame_keeps`):
+its iframe hears no `load`, and its page's `load` no longer waits for it. A
+`blob:` or `data:` file is known at the ask, so there it aborts nothing
+either. THE HEAD DECIDES: once the file's head has come the question is up,
+and it stays when the frame is removed or the page is left; before that the
+load ends with the frame and nothing is asked. A FILE IS JUDGED BEFORE THE
+FRAMING RULE (libway's `way_open`): `X-Frame-Options` and `frame-ancestors`
+speak for a document that would be shown in the frame, and a file is not,
+so it is offered where a document is refused. AN ATTACHMENT IS WHAT THE
+FINAL HEAD'S `Content-Disposition` SAYS (`way_disposition_saves`), for a
+page's own load as for a frame's: the word before the first `;`, in any
+case, saves when it is `attachment` or any other token but `inline`, and a
+line with no token there (`filename=x`, a quoted `"attachment"`) is as if
+it were not sent. A POST's attachment of a type yonder shows is shown,
+since it could not be saved (DEBTS.md). A redirect's own line says nothing
+of what it leads to (`named/chrome_door_disp.txt`,
+`chrome_door_dtype.txt`). A SANDBOX IS THE FRAME'S AND THE ASKER'S: a
+frame's document its response sandboxes may not send itself to a file, by
+script, link or a frame of its own, while the page round it, unsandboxed,
+may send that frame to one (`named/chrome_door_own.txt`). The
+record's line is `frame file <address>:` with the type, or `FAILED frame: a
+file, not saved (why)`, or `FAILED sandbox:`. There is no bound on the
+questions a page can raise with files nobody pressed for (DEBTS.md). Cases:
+`tools/test_yonder_frame_files.inc` (`YONDER_FRAMES_ONLY=files`) and
+`tools/test_way_fetch_host.c`; the captures are the frames-f3 kit's
+`named/chrome_door_*.txt`.
+
+**A file nobody pressed for.** A question takes the window's keys and clicks
+until it is answered, so one must not come up because a page EMBEDS a file.
+Once the file's head is known, the first of these rows that fits says what
+happens:
+
+| the ask | what happens |
+|---|---|
+| the frame's sandbox, or the asking document's, has no `allow-downloads` | nothing asked, nothing drawn, the record says why; `allow-downloads` given later brings nothing back for that file |
+| a person pressed: a link or form of theirs, or a script's ask while the ASKING document's activation was live (a Download button whose listener gives a hidden frame the address) | the question, above |
+| nobody pressed, and the frame has shown a document of its own or been written into | the question: a script's navigation, as a page's own is |
+| nobody pressed, and the frame still holds the document it was born with | THE LINE |
+
+The last row is any depth and any site, a `src` a script sets later on an
+empty frame, a second file into a frame showing a line, a reload of the
+page and Back to it. The activation is the asking document's alone: a press
+in the page arms no other site's frame in it, and one already spent or run
+out arms nothing. Nor does it arm an iframe the page's own markup brings,
+in a page still arriving when the person first clicks in it: libhtml says
+which iframes its parser put there (`os64_html_iframe_parsed`), and only one
+a script made, wrote as a fragment or gave its address is a script's ask.
+
+THE LINE is a widget over the frame's view, one of the frame's own run of
+the widget list (`frame_line.inc`, `offer.h`), so it is placed and reached
+by Tab as a control of the frame's is. A widget is painted over all the page
+draws, so the line is cut to where the pointer reaches the frame: under a
+header that stays while the page scrolls, or in a box that cuts the frame,
+the rest of it shows. That is judged at the middle, out to each side and at
+the corners; something small over the frame and at none of those is drawn
+over.
+
+It says the file's name (as the question would offer it), its kind in a
+person's words, its size when the head gave one, and its host when its site
+is not the top page's, so a line inside another site's frame cannot pass
+for the page's own; and it has a Save button. The name, the type and the
+host are a server's words: each is cut to its part of the box, a name
+keeping its extension and a host its end. A smaller box gets one line, then
+Save alone, and under that the line counts as not shown. Another site's file
+has no Save alone, and no form at all in a box where its host, or the last
+twelve bytes of a long one, could not be read.
+
+Nothing past the head is fetched for it: the load ends there, and what came
+in the head's own packets is dropped. SAVE IS A PRESS: it goes through
+`download_ask` with activation set and the frame's own load as the
+initiator, so the page's refusals stand, and the file is fetched whole after
+the person's Yes. No document hears the press or the key, and it neither
+touches the page nor activates it. The line stays after the question, to be
+pressed again.
+
+| state | on the glass | the record |
+|---|---|---|
+| shown | the line; the status row says nothing | `frame file <address>: <type>, not a page: a line in the frame offers it` (an attachment's says "sent as an attachment" for "not a page") |
+| not shown: no box, too small, or a script put something in the empty document | nothing; the status row says once "A file came for a part of this page that is not shown: <name>." | "... its frame is not shown, so nothing offers it" |
+| the box not laid out yet | nothing | "... its frame is not drawn yet, so nothing offers it yet" |
+| cannot be saved from here (a `data:` file, a POST's) | the line, "It cannot be saved from here.", no Save | `FAILED frame: a file, not saved (why)` |
+| Save pressed | the question | "... offered to save, by the line in the frame" |
+| another file, nobody pressing | that file's line in its place | a line of its own beside the first's (the record is by address, so two frames with one file's address share a line, the last to change it speaking) |
+| the frame's document replaced or written into, the frame removed, the page left | the line goes; a question it raised stays | nothing more |
+
+What a script sees is what it sees of any file a frame is sent to: no
+`load` at the iframe, the page's `load` on time, and about:blank still
+there. Chrome's answers are the same for an archive; for a PDF it fires
+`load` and commits the viewer's document, and here no document came (the
+PDF row of DEBTS.md has the cost). A file that comes for a frame nobody can
+see is said and not offered (DEBTS.md). `object` and `embed` load nothing
+here. Cases: `tools/test_yonder_frame_line.inc`, in the same group;
+`tools/test_yonder_frame_file_mutants.py` breaks this section's rules and
+those of the one above; the captures are `named/chrome_born.txt`; the page
+read by eye is `tools/pages/frame-embed.html`.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
@@ -1939,7 +2064,8 @@ frame-only steps once the head arrives:
   it is without), and the frames-off closing of a page whose scripts
   setting is on in one `FAILED sandbox` line beside it. Kept differences, each a DEBTS.md row: a worker's script
   response is not read, the rest of CSP is not enforced, and
-  `allow-downloads` is read by nothing. Cases:
+  `allow-downloads` is read for a frame's navigation alone (§ A file aimed
+  at a frame), never for a page's own. Cases:
   `tools/test_way_sandbox_host.sh` (the header's parse and the maker),
   `tools/test_way_fetch_host.sh` (the leg, the redirect, the cache, the
   304), `YONDER_FRAMES_ONLY=csp tools/test_yonder_scripts_host.sh`
@@ -2063,11 +2189,10 @@ kept.
 `_top` navigates that ancestor (subject to the sandbox); `_self` and no
 target navigate the frame; a name that matches a frame's `name` in the
 tree (nearest first, then the whole tree) navigates that frame;
-`_blank` opens a new window (WINDOW_OPEN.md § 4). Built (F.10.3, as built,
-which says how a name is looked for); an unknown name, which other browsers
-open a new window for, is DEBTS.md's. `window.open` with
-`_self`, `_parent`, `_top` or a frame's name is the same navigation ask
-(P3a already leans this way); anything else answers `null`.
+`_blank`, and a name no frame has, are a window's (WINDOW_OPEN.md § 4 and
+§ WO.5, as built, A name). Built (F.10.3, as built, which says how a name is
+looked for). `window.open` with `_self`, `_parent`, `_top` or a frame's
+name is the same navigation ask; with anything else it asks for a window.
 
 **The right-click menu** (YONDER_HONEY_DO.md § 5, built; its verbs are
 chosen by what is under the pointer) gains three verbs when the pointer
@@ -3178,8 +3303,8 @@ URL cannot be opened as a page").
   revoked) fails the frame. The type (an empty one is `text/plain`) is
   judged by libway's `way_body_of_type`, the rule a fetched head's body
   is judged by: HTML a document, text a text document, a picture an image
-  document; a type that is no page navigates nothing (a frame saves
-  nothing: DEBTS.md, a frame's download). A blob is read in place, with
+  document; a type that is no page navigates nothing and is a file
+  (§ A file aimed at a frame). A blob is read in place, with
   no copy; the load holds it (`FrameLoad.blob`) until `frame_load_end`.
 - **Where a blob: entry is taken.** HTML parses an iframe's `src`, and
   takes its entry, inside the script's call, while the host meets the
@@ -3233,7 +3358,7 @@ URL cannot be opened as a page").
   (`OS64_URL_REF_MAX`) fails the frame, whatever its scheme, with a line
   naming the bound (DEBTS.md, the address cap).
 
-Kept differences (the design's § 10): no download from a frame;
+Kept differences (the design's § 10): a `data:` file is not saved;
 `text/xml` and `application/json` shown as text; the inline styles
 Chrome puts on its text and image documents; a frame's Back. Cases:
 `YONDER_FRAMES_ONLY=local tools/test_yonder_scripts_host.sh`
@@ -3345,23 +3470,38 @@ address is unchanged (DECLINED.md).
   whatever the first address came to (`chrome_f37u7.txt`).
   **The iframe's own `sandbox`, as it reads now, must allow an origin**
   (`frame_js_boxed`): while it lacks `allow-same-origin` no code runs in
-  the frame, whoever asks, its own document among them, and nothing is
-  said (`chrome_f37x.txt`, 99 rows of what the attribute was and has
-  become; Firefox runs the same ones). It is read when the frames' turn
+  the frame, whoever asks, its own document among them
+  (`chrome_f37x.txt`, 99 rows of what the attribute was and has
+  become; Firefox runs the same ones). For a link or a form it is read as
+  the element acts; for a `src` or a `location`, when the frames' turn
   performs the ask, where those browsers read it at the ask itself
   (`chrome_f37y.txt`; DEBTS.md, "A frame's sandbox is read at the frames'
   turn"). Whether scripts run is the document's word alone: without
   `allow-scripts` there nothing runs.
   Otherwise a `location.href` or `location.replace()` from another origin
   throws a SecurityError in the setter, before anything is queued (libdom
-  `context_navigate`); a `src` set from another origin runs nothing and
-  says nothing. A frame whose sandbox lacks `allow-scripts` runs nothing
-  and says so on the record; one whose page has scripts off runs nothing
-  silently; one whose page's scripts have stopped says `not run: this
-  page's scripts have stopped`.
+  `context_navigate`); a `src` set from another origin runs nothing. Nor
+  does a frame whose sandbox lacks `allow-scripts`, one whose scripts are
+  off, or one whose page's scripts have stopped.
+  **An ask that is refused is said**, on the page's record, with its
+  reason: the asker's other origin, a `sandbox` without `allow-same-origin`
+  or without `allow-scripts`, scripts off or stopped, another ask still
+  waiting to run, or no window or memory for it. Code a navigation or a
+  `document.open()` cancels is not said: it runs in no browser.
 - **When it runs.** The ask queues the code as a task of the frame's
   document (`yonder_scripts_address_string`), one at a time: a second ask
-  while one waits is dropped. A navigation of the frame that begins while
+  while one waits is dropped.
+  **A frame no script has touched** has no window to queue it in, and
+  yonder can make none while libdom is inside its `follow` call
+  (`s_follow_answering`), which is where a script's `click()` or `submit()`
+  asks, and where a frame the lookup of a name gives birth to asks for its
+  own `src`. The address is kept on the
+  frame's Page (`Page.js_kept`), and the frames' turn joins the frame and
+  queues it. The page's load waits for it, and a navigation of the frame
+  cancels it, as for one queued at the ask. The kit's
+  `named/chrome_door_js.txt` is the capture: a link, a form's action and
+  `window.open` at a named frame run the code there whether or not a
+  script has touched it. A navigation of the frame that begins while
   the code waits cancels it (`frame_js_cancel`), and so does a
   `document.open()` on its document (`frame_js_reopened`, rows M, O and
   P): the code never runs. One that begins after the run and before the
@@ -3447,7 +3587,8 @@ host it is given (`MODE_ADDRESS`). Two functions there call it:
   page (`followed_code`). It runs in the page's document, and its string is
   dropped. One of the page's that names a frame is that frame's address
   (below).
-- `yonder_scripts_address_string`, from `frame_js_ask`: a frame's address.
+- `yonder_scripts_address_string`, from `frame_js_queue`: a frame's address,
+  as `frame_js_ask` judged it.
   It runs in the frame's document. A link or a form aimed at the frame
   asks it, the frame's own, another frame's or the page's
   (`followed_code`), and so does `frame_navigate_to`, for:

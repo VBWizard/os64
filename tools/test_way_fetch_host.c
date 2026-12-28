@@ -1719,9 +1719,9 @@ static void cookies_left_out(void)
 // A FRAME'S LOAD (way_leg_t.frame): mixed content stopped at the first
 // request and at a redirect before it is dialled, the final head's framing
 // judged before its body is handed over (a redirect's own lines not
-// counted), lines too long or too many read as unread, no save offered,
-// and the frame's own Accept and Fetch Metadata. A page's leg reads none of
-// it.
+// counted), lines too long or too many read as unread, a file offered to
+// save as a page's is, whatever its framing lines say, and the frame's own
+// Accept and Fetch Metadata. A page's leg reads no framing.
 static way_frame_load_t s_frame;
 
 static way_leg_t frame_leg(way_session_t *session, const char *parent)
@@ -1864,13 +1864,162 @@ static void frames_judged(void)
            s_frame.verdict == WAY_FRAME_UNREADABLE && s_frame.lines_len <= sizeof(s_frame.lines) &&
            s_frame.omitted_len == strlen("Content-Security-Policy\r\n"), leg.status);
 
-    // Not a page: no save offered.
+    // Not a page: a save is offered, and framing is a document's rule, not a
+    // file's.
+#define FILE_REPLY(lines) "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n" lines "Content-Length: 2\r\n\r\nPK"
+    static const struct { const char *name, *reply; } files[] = {
+        {"frame: a reply that is no page offers its save", FILE_REPLY("")},
+        {"frame: and does so past X-Frame-Options", FILE_REPLY("X-Frame-Options: DENY\r\n")},
+        {"frame: and past frame-ancestors", FILE_REPLY("Content-Security-Policy: frame-ancestors 'none'\r\n")},
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        fresh();
+        script("b.test", files[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        expect(files[i].name, !frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_ALLOWED &&
+               strcmp(leg.offer.url, "http://b.test/f") == 0 && strcmp(leg.offer.type, "application/zip") == 0 &&
+               strstr(leg.status, "that is application/zip, not a page") != NULL, leg.status);
+    }
+    // A 204 or 205 is no file, whatever type it names: a frame may be refused
+    // by its framing lines, and with none of those there is nothing to save.
+    static const struct { const char *name, *reply; int32_t status; } empties[] = {
+        {"a 204", "HTTP/1.1 204 No Content\r\nContent-Type: application/zip\r\n\r\n", 204},
+        {"a 205", "HTTP/1.1 205 Reset Content\r\nContent-Type: application/zip\r\nContent-Length: 0\r\n\r\n", 205},
+        {"a 204 that forbids framing",
+         "HTTP/1.1 204 No Content\r\nContent-Type: application/zip\r\nX-Frame-Options: DENY\r\n\r\n", 0},
+        {"a 205 that forbids framing", "HTTP/1.1 205 Reset Content\r\nContent-Type: application/zip\r\n"
+         "X-Frame-Options: DENY\r\nContent-Length: 0\r\n\r\n", 0},
+    };
+    for (size_t i = 0; i < sizeof(empties) / sizeof(empties[0]); i++) {
+        fresh();
+        script("b.test", empties[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        char name[120];
+        snprintf(name, sizeof(name), "frame: %s of a file's type is no file", empties[i].name);
+        expect(name, !frame_open(&leg, "http://b.test/f") && leg.no_content == empties[i].status &&
+               leg.offer.url[0] == '\0' && leg.offer.type[0] == '\0' &&
+               s_frame.verdict == (empties[i].status != 0 ? WAY_FRAME_ALLOWED : WAY_FRAME_XFO_DENY), leg.status);
+    }
+    // The offer's size is the file's own, as the final head gives it: not
+    // that of a body sent under a coding, nor one made up when none is said.
+    static const struct { const char *name, *reply; int64_t length; } sizes[] = {
+        {"frame: a file's offer says its size", FILE_REPLY(""), 2},
+        {"frame: a body sent under a coding is not the file's size", FILE_REPLY("Content-Encoding: gzip\r\n"), -1},
+        {"frame: a head with no length gives no size",
+         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nConnection: close\r\n\r\nPK", -1},
+        {"frame: an empty file's size is said",
+         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 0\r\n\r\n", 0},
+        {"frame: a page has no offer, and no size of one", PAGE_REPLY(""), -1},
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        fresh();
+        script("b.test", sizes[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        leg.offer.length = 77;
+        (void)frame_open(&leg, "http://b.test/f");
+        expect(sizes[i].name, leg.offer.length == sizes[i].length, leg.status);
+    }
+    // After a redirect the offer is the address that answered.
     fresh();
-    script("b.test", "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 2\r\n\r\nPK");
+    script("a.test", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", FILE_REPLY(""));
     leg = frame_leg(&session, "http://a.test/p");
-    expect("frame: a reply that is no page offers no save", !frame_open(&leg, "http://b.test/f") &&
-           leg.offer.url[0] == '\0' && strstr(leg.status, "not a page") != NULL &&
-           strstr(leg.status, "os64get") == NULL, leg.status);
+    expect("frame: a file after a redirect is offered at the address that answered", !frame_open(&leg, "http://a.test/go") &&
+           strcmp(leg.offer.url, "http://b.test/f") == 0, leg.status);
+    // A POST's file has no address to save from: its type alone says so.
+    os64_page_request_t sent = {.method = OS64_PAGE_METHOD_POST, .body = "a=1", .body_len = 3,
+                                .content_type = "application/x-www-form-urlencoded"};
+    way_opening_t post_opening;
+    os64_fetch_status_t post_why;
+    fresh();
+    script("b.test", FILE_REPLY(""));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: a POST's file is offered at no address, its type said",
+           !way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why) && leg.offer.url[0] == '\0' &&
+           strcmp(leg.offer.type, "application/zip") == 0, leg.status);
+
+    // SENT AS AN ATTACHMENT: of a type that is a page, a file all the same,
+    // in a frame and in a page's own load, judged before the framing rule.
+    // The final head says it, never a redirect's.
+#define SENT_REPLY(type, lines) "HTTP/1.1 200 OK\r\n" type lines "Content-Length: 2\r\n\r\nhi"
+#define SENT_HTML "Content-Type: text/html\r\n"
+#define SENT_GO(lines) "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\n" lines "Content-Length: 0\r\n\r\n"
+    static char sent_long[WAY_DISPOSITION_MAX + 200];
+    int sent_at = snprintf(sent_long, sizeof(sent_long),
+                           "HTTP/1.1 200 OK\r\n" SENT_HTML "Content-Disposition: attachment; filename=");
+    memset(sent_long + sent_at, 'n', WAY_DISPOSITION_MAX);
+    strcpy(sent_long + sent_at + WAY_DISPOSITION_MAX, "\r\nContent-Length: 2\r\n\r\nhi");
+    static const struct { const char *name, *go, *reply; bool file; const char *type, *line, *says; } sents[] = {
+        {"HTML", NULL, SENT_REPLY(SENT_HTML, "Content-Disposition: attachment; filename=a.html\r\n"), true, "text/html",
+         "attachment; filename=a.html", "that is text/html, sent as an attachment"},
+        {"HTML, forbidding framing", NULL,
+         SENT_REPLY(SENT_HTML, "X-Frame-Options: DENY\r\nContent-Disposition: attachment\r\n"), true, "text/html",
+         "attachment", "that is text/html, sent as an attachment"},
+        {"text", NULL, SENT_REPLY("Content-Type: text/plain\r\n", "Content-Disposition: attachment\r\n"), true,
+         "text/plain", "attachment", "that is text/plain, sent as an attachment"},
+        {"a reply of no type", NULL, SENT_REPLY("", "Content-Disposition: attachment\r\n"), true, "", "attachment",
+         "that is a file, sent as an attachment"},
+        {"by a line too long to keep", NULL, sent_long, true, "text/html", "",
+         "that is text/html, sent as an attachment"},
+        {"HTML, after a redirect", SENT_GO(""), SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"), true,
+         "text/html", "attachment", "that is text/html, sent as an attachment"},
+        {"inline", NULL, SENT_REPLY(SENT_HTML, "Content-Disposition: inline; filename=a.html\r\n"), false, "", NULL, NULL},
+        {"HTML after a redirect that said attachment", SENT_GO("Content-Disposition: attachment\r\n"),
+         SENT_REPLY(SENT_HTML, ""), false, "", NULL, NULL},
+        {"HTML with a redirect's status and no Location", NULL,
+         "HTTP/1.1 302 Found\r\n" SENT_HTML "Content-Disposition: attachment\r\nContent-Length: 2\r\n\r\nhi", true,
+         "text/html", "attachment", "that is text/html, sent as an attachment"},
+    };
+    for (size_t i = 0; i < sizeof(sents) / sizeof(sents[0]); i++) {
+        for (int framed_leg = 0; framed_leg < 2; framed_leg++) {
+            fresh();
+            if (sents[i].go != NULL)
+                script("a.test", sents[i].go);
+            script("b.test", sents[i].reply);
+            leg = framed_leg ? frame_leg(&session, "http://a.test/p") : way_leg(&session);
+            way_opening_t o;
+            os64_fetch_status_t sent_why;
+            bool opened = way_open(&leg, sents[i].go != NULL ? "http://a.test/go" : "http://b.test/f", NULL, &o, &sent_why);
+            char name[200];
+            snprintf(name, sizeof(name), "attachment: %s, in %s", sents[i].name, framed_leg ? "a frame" : "a page's load");
+            expect(name, opened == !sents[i].file && leg.offer.file == sents[i].file &&
+                   leg.offer.attachment == sents[i].file &&
+                   strcmp(leg.offer.url, sents[i].file ? "http://b.test/f" : "") == 0 &&
+                   strcmp(leg.offer.type, sents[i].type) == 0 &&
+                   (!sents[i].file || (strcmp(leg.offer.disposition, sents[i].line) == 0 &&
+                                       strstr(leg.status, sents[i].says) != NULL)), leg.status);
+            if (opened)
+                os64_fetch_close(o.fetch);
+        }
+    }
+    fresh();
+    script("b.test", SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"));
+    leg = way_leg(&session);
+    {
+        bool shown = way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why);
+        expect("attachment: a POST's, which cannot be asked for again, is shown", shown && !leg.offer.file, leg.status);
+        if (shown)
+            os64_fetch_close(post_opening.fetch);
+    }
+    fresh();
+    script("b.test", "HTTP/1.1 204 No Content\r\nContent-Disposition: attachment\r\n\r\n");
+    leg = way_leg(&session);
+    expect("attachment: a 204 has nothing to save",
+           !way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why) && !leg.offer.file &&
+           leg.no_content == 204, leg.status);
+    // A leg used again: nothing of the file it met is the next load's.
+    fresh();
+    script("b.test", SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"));
+    script("b.test", SENT_REPLY(SENT_HTML, ""));
+    leg = way_leg(&session);
+    {
+        bool first = way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why), was = leg.offer.file;
+        bool second = way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why);
+        expect("attachment: the leg's next load is judged by its own head",
+               !first && was && second && !leg.offer.file && !leg.offer.attachment, leg.status);
+        if (second)
+            os64_fetch_close(post_opening.fetch);
+    }
 
     // The frame's own Accept, and its Fetch Metadata to a trustworthy host.
     static const way_identity_t framed = {

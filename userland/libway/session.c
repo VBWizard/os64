@@ -430,6 +430,36 @@ bool way_body_of_type(const char *type, const char *pictures, const char *sounds
     return false;
 }
 
+// A byte an HTTP token is made of (RFC 9110 § 5.6.2).
+static bool token_byte(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c != '\0' && os64_strchr("!#$%&'*+-.^_`|~", c) != NULL);
+}
+
+bool way_disposition_saves(const char *value, size_t len)
+{
+    static const char shown[] = "inline";
+    size_t from = 0, end = 0;
+    while (end < len && value[end] != ';')
+        end++;
+    while (from < end && (value[from] == ' ' || value[from] == '\t'))
+        from++;
+    while (end > from && (value[end - 1] == ' ' || value[end - 1] == '\t'))
+        end--;
+    if (from == end)
+        return false;
+    bool is_shown = end - from == sizeof(shown) - 1;
+    for (size_t i = from; i < end; i++) {
+        if (!token_byte(value[i]))
+            return false;
+        // A token's letters differ from the small ones in this bit alone.
+        if (is_shown && (value[i] | 0x20) != shown[i - from])
+            is_shown = false;
+    }
+    return !is_shown;
+}
+
 const char *way_accept_compose(const char *pages, const char *pictures, char *out, size_t cap)
 {
     if (cap == 0 || os64_strcopy(out, cap, pages != NULL ? pages : "") >= cap)

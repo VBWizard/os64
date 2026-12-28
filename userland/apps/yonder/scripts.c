@@ -1232,9 +1232,9 @@ static void broken(void *opaque, const char *sentence)
     yonder_diag_failed(s->options.diag, "page", sentence);
 }
 
-// A stream a script wrote into a document of its own, cut by the page's
-// limits (libdom's options.refused): a page failure line beside the page
-// parser's own refusal, so a cut stream shows in a reading.
+// What a script asked and libdom did not do (libdom's options.refused): a
+// page failure line, beside the page parser's own refusal for a stream it
+// wrote that was cut, so it shows in a reading.
 static void refused(void *opaque, const char *sentence)
 {
     yonder_scripts_t *s = opaque;
@@ -2378,6 +2378,7 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     out->origin = r->snapshot.source_origin;
     out->asked_us = r->asked_us;
     out->encrypted = r->snapshot.source_encrypted;
+    out->sandbox = (uint32_t)r->snapshot.restrictions;
     // The request's are lent for this call only.
     out->blob = os64_dom_blob_hold(r->blob);
     out->policies = way_csp_hold(r->policies);

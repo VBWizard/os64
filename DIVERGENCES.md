@@ -142,10 +142,19 @@ purpose; ORIGIN.md carries each argument.
 | A Date parameter in the policy's value (`same-origin;x=@1`): Chrome 159 refuses the whole value (RFC 8941's items had no Dates), Firefox 161 takes it | Taken, as RFC 9651 reads an item | HTML's structured fields are RFC 9651's, and a parameter's kind changes nothing the policy says | WINDOW_OPEN.md § WO.4a, as built |
 | `MessagePort.postMessage` never throws for a full queue (HTML) | A post on a port whose partner is in another window throws QuotaExceededError with nothing detached when the link's send queue is full, as a post through the handle does; a window relaying a port drops the message and counts it | The other window is another program behind a bounded pipe. Holding without bound breaks the send bound, and a silent drop loses data no page can detect; a page that catches the error can wait and post again | WINDOW_OPEN.md § WO.6, as built |
 | A port sent through another context and back is one port entangled with its partner; the context it passed through holds nothing of it, so the pair outlives that context (HTML; Chrome) | A port sent to another window or a worker and handed on, or back, is a relay: the context it passed through pairs the two lanes, so the pair ends when that window closes or that worker ends | Each yonder window and each worker is a runtime of its own, and a lane belongs to one link; rewiring a pair across links needs the two far ends to agree with no relayer, which the lanes do not do | WINDOW_OPEN.md § WO.6, as built; WORKERS.md § W3, as built |
-| A `javascript:` link aimed at `_blank` runs its script in a new window, an `about:blank` one of the page's origin (HTML's follow-the-hyperlink steps; Chrome and Firefox) | Run in the document that holds the link, the page's or a frame's, as a `javascript:` link with no target is; no window opens and nothing is asked | A new window would start a second yonder whose only document is the opener's script, run against an empty page; a link of this kind is a button in all but name, and its script expects the page it was written for | WINDOW_OPEN.md § WO.5, as built |
+| A window's name is of any length (HTML) | A name over 255 bytes opens no window: `window.open` answers `null`, a link or a form aimed at it goes nowhere, and the status line says "A page asked for a window by a name over 255 bytes; it was refused." | The name goes to the new window in a field of its first record, which has a bound; refused rather than cut, since two long names cut alike would be one window | WINDOW_OPEN.md § WO.5, as built; DEBTS.md |
+| A `javascript:` link aimed at `_blank`, or at a name nobody has, runs its script in a new window, an `about:blank` one of the page's origin (HTML's follow-the-hyperlink steps; Chrome and Firefox) | Run in the document that holds the link, the page's or a frame's, as a `javascript:` link with no target is; no window opens and nothing is asked | A new window would start a second yonder whose only document is the opener's script, run against an empty page; a link of this kind is a button in all but name, and its script expects the page it was written for | WINDOW_OPEN.md § WO.5, as built |
 | HTML clears a top-level window's name when a document of another origin is committed in it, unless the window is auxiliary (a script opened it and it still has its opener) ("finalize a cross-document navigation"). Chrome 159 keeps the name across another origin and another site, with an opener or without one, and clears it only when an opener-policy switch commits a document (the frames-f3 kit's chrome_f38.txt: t_xback, t_xsite_back, w_noopener_x, w_opener_null; w_coop) | Kept, as the capture shows Chrome 159 doing, frames off or on: the one clear is the opener-policy switch, at the departure (`coop_departs`) | Under the Chrome agent yonder follows what Chrome does. The cost, plainly: a name a page sets is readable by the next site the window visits, so a page that keeps anything in `window.name` hands it to wherever the window goes next. Firefox and Safari are not captured and may follow HTML | IFRAME.md § The window's name; yonder.c § The window's name |
 | An element's own `target` wins over `<base target>` whenever it is present, an empty one included (HTML's "get an element's target"), so `target=""` under a base goes in place. Chrome 159 takes the base's for a link, a form and a button's `formtarget`; Firefox 161 takes it for a link and goes in place for the other two (the frames-f3 kit's `named/chrome_nt.txt` and `named/firefox_nt.txt`) | The base's, for all three, as Chrome does | Both browsers differ from the text for a link, and one rule for the three is what a page tested in Chrome was written against | libpage `os64_page_target`; IFRAME.md § As built, F.10.3 |
 | A popup blocker asks nothing: Chrome and Firefox open a window a page asks for at a press, refuse one with none, and show the refusal beside the address, where the person may allow it | `popups = ask`, the default, puts every window a script asks for to the person on the question bar, press or not; a link or a form the person pressed or sent is never asked | A window in yonder is another program on the desktop, started for the page: the person decides whether the page may start one, and a handle returned at once makes the wait invisible to the page (WINDOW_OPEN.md § 4) | WINDOW_OPEN.md § 4 and § WO.5, as built |
+
+## The browser's downloads (yonder, 2026-12-27)
+
+| The standard / browsers | yonder | Why | Recorded |
+|---|---|---|---|
+| Chrome 159 without a window saves every file a page or a frame comes to, one sent as an attachment included, and asks nothing | The Save question, one at a time, whoever asked for the file | A file lands on the person's disk because the person said so, under a name they saw | IFRAME.md § A file aimed at a frame; DEBTS.md (files nobody pressed for) |
+| A 204 with `Content-Disposition: attachment`: Chrome 159 saves an empty file | Nothing is saved; the page or frame keeps its document, as at any 204 | The status says there is no content, and an empty file nobody asked for is no use to a person | libway `load.c` `way_open`; `tools/test_way_fetch_host.c` |
+| A path in a `Content-Disposition` name: Chrome 159 keeps all of it as one name, each slash made `_` (`../../etc/passwd` is `_.._etc_passwd`) | Its last part alone (`passwd`) | RFC 6266 § 4.3 says to take the last path segment; both keep the file inside the folder | `download.c` `yonder_download_name`; `tools/test_yonder_host.c` |
 
 ## The browser's identity (yonder, 2026-10-24)
 
@@ -332,16 +341,20 @@ page's script can see them.
   `IntersectionObserver` callbacks are never called; its window hears no `resize`,
   `scroll`, media list change or `popstate`. Each is a DEBTS.md row; other
   browsers deliver all of them.
-- **A frame never offers to save what it was sent.** A frame's address
-  that answers with something no page is made of (a download, an archive)
-  fails the frame: an empty document, and a FAILED line on the page's
-  record with libway's sentence for what came instead. A picture is shown
-  in the document a page shows one in; a sound, whatever the scripts
-  setting, is not played in a frame: an empty document of its final
-  address's origin and a MISSING line, where other browsers play it.
-  Other browsers start a download from a frame, which is how a page can
-  push a file at someone who never asked for it (yonder.c § A frame's
-  load).
+- **A frame sent straight to a sound does not play it.** Whatever the
+  scripts setting, the frame shows an empty document of the sound's final
+  address's origin and the page's record has a MISSING line, where other
+  browsers play it. A picture is shown, in the document a page shows one
+  in (yonder.c § A frame's load).
+- **A file sent to a frame is asked about, never saved unasked.** Chrome
+  159 saves a file a frame is sent to, a page's own `src` included, without
+  a word (IFRAME.md § A file aimed at a frame). yonder asks first, with
+  the question a page's own file is asked with, and nothing reaches the
+  disk without a Yes. A file a page only embeds, which nobody pressed for,
+  raises no question: the frame's box names it and has a Save button
+  (IFRAME.md § A file nobody pressed for). A `data:` file (DEBTS.md) and a
+  file that answers a POST, both of which Chrome saves, are not saved here,
+  in a frame or in a page.
 - **A frame's navigation aborts its document at the frames' turn, not
   inside the act that asked.** Chrome 159 aborts the document a frame
   shows as the navigation starts, as HTML's navigate does (the frames-f3

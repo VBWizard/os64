@@ -12,12 +12,16 @@
  * nobody answers, so it is refused, as the kernel refuses a handle it does
  * not know; the count says how many were made. */
 uint64_t yonder_host_syscalls;
+uint64_t yonder_host_rung;
 
 uint64_t os64_host_syscall(uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2,
                            uint64_t a3, uint64_t a4, uint64_t a5)
 {
-    (void)nr; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    yonder_host_syscalls++;
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5;
+    // Worker threads call here too.
+    __atomic_fetch_add(&yonder_host_syscalls, 1, __ATOMIC_RELAXED);
+    if (nr == SYSCALL_GUI_EVENT_RING)
+        __atomic_fetch_or(&yonder_host_rung, a1, __ATOMIC_RELAXED);
     return (uint64_t)-1;
 }
 

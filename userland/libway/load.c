@@ -139,6 +139,7 @@ static void leg_header(void *ctx, const char *name, size_t name_len, const char 
     }
     if (value == NULL || !name_is(name, name_len, "content-disposition"))
         return;
+    s->offer.attachment = way_disposition_saves(value, value_len);
     if (value_len >= sizeof(s->offer.disposition)) {
         s->offer.disposition[0] = '\0';
         return;
@@ -479,7 +480,12 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
         policies_aside(s);
         return OS64_FETCH_HOP_STOP;
     }
-    s->offer.disposition[0] = '\0';     // the redirect's own, heard before this
+    // The redirect's own, heard before this: an attachment is a final
+    // head's to say, which one with no Location is for a page's load too.
+    if (hop->kind != OS64_FETCH_HOP_NONE) {
+        s->offer.disposition[0] = '\0';
+        s->offer.attachment = false;
+    }
     // The redirect's opener policy lines and sandbox are kept aside, not
     // emptied: a page's load that stops here shows this head (way_open).
     s->coop_hop = s->coop;
@@ -570,6 +576,8 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     os64_memset(&s->coop_hop, 0, sizeof(s->coop_hop));
     s->sandbox = s->sandbox_hop = 0;
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
+    s->offer.file = s->offer.attachment = false;
+    s->offer.length = -1;
     s->no_content = 0;
     way_frame_load_t *frame = s->frame;
     if (frame != NULL) {
@@ -668,9 +676,22 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
         os64_fetch_close(f);
         return false;
     }
+    // A reply that is no page is a file, and so is one of any type its
+    // server sent as an attachment, whatever its status but a 204's or
+    // 205's, which are no reply to show or to save. A POST's attachment is
+    // judged by its type alone: a file is saved by asking for it again,
+    // which a POST's cannot be, so one that can be shown is shown rather
+    // than lost (DEBTS.md, a POST's file).
+    way_body_t body = WAY_BODY_HTML;
+    bool posted = head != NULL && head->method == OS64_FETCH_METHOD_POST;
+    bool sent = head != NULL && s->offer.attachment && !posted;
+    bool file = head != NULL && head->status != 204 && head->status != 205 &&
+                (sent || !way_body_of_type(head->content_type, s->pictures, s->sounds, posted, &body));
     // THE FRAMING IS JUDGED BEFORE A BYTE OF BODY IS READ: a server that
-    // refuses to be framed has said so in its head (way_frame_framing).
-    if (frame != NULL && head != NULL) {
+    // refuses to be framed has said so in its head (way_frame_framing). A
+    // file is never shown in the frame, so no framing line refuses it, as
+    // in Chrome 159.
+    if (frame != NULL && head != NULL && !file) {
         way_origin_t from;
         way_origin_of(head->url_text, 0, &from);
         way_response_t resp = {head->status, frame->lines, frame->lines_len,
@@ -707,29 +728,32 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     // in a refusal: servers say a great deal in the body of a reply a
     // downloader would throw away.
     const char *type = head->content_type;
-    way_body_t body;
-    if (!way_body_of_type(type, s->pictures, s->sounds, head->method == OS64_FETCH_METHOD_POST, &body)) {
-        // Not a page at all. Say what it is and how to keep it — unless the
+    if (file) {
+        // Not to be shown. Say what it is and how to keep it — unless the
         // reply was to a POST, which a new GET of the address cannot fetch
         // again. The FINAL method decides: a redirect may have turned it.
         // A GET's is offered too (way_leg_t.offer), for a face that saves
         // it itself; the sentence is for one that does not.
-        if (head->method == OS64_FETCH_METHOD_POST) {
+        // An attachment may be of a type that is a page, or of none, so it is
+        // called what its server called it.
+        s->offer.file = true;
+        os64_strcopy(s->offer.type, sizeof(s->offer.type), type);
+        if (head->has_length && head->encoding[0] == '\0' && head->length <= INT64_MAX)
+            s->offer.length = (int64_t)head->length;
+        if (type[0] == '\0')
+            type = "a file";
+        const char *what = sent ? "sent as an attachment" : "not a page";
+        if (posted) {
             leg_say(s, " that is %s - %s cannot display or save this POST response",
                     type, s->session->name);
-        } else if (frame != NULL) {
-            // A frame never offers a save: nobody asked for this reply but
-            // the page around it.
-            leg_say(s, " that is %s, not a page", type);
         } else {
             os64_strcopy(s->offer.url, sizeof(s->offer.url), head->url_text);
-            os64_strcopy(s->offer.type, sizeof(s->offer.type), type);
             if (way_shell_quotable(head->url_text))
-                leg_say(s, " that is %s, not a page - save it with:  os64get '%s'",
-                        type, head->url_text);
+                leg_say(s, " that is %s, %s - save it with:  os64get '%s'",
+                        type, what, head->url_text);
             else
-                leg_say(s, " that is %s, not a page - and its address holds a quote,"
-                           " so save it by hand", type);
+                leg_say(s, " that is %s, %s - and its address holds a quote,"
+                           " so save it by hand", type, what);
         }
         os64_fetch_close(f);
         return false;
