@@ -113,6 +113,8 @@ mutants = [
      '    (void)stopped_at;\n', (SCRIPTS,)),
     ('part-loaded-importer-missed', MODULES_C, '                    more = mod->partial = true;', '                    more = false;',
      (SCRIPTS,)),
+    ('refused-reason-freed-early', MODULES_C, '    mod->why = why;\n',
+     '    os64_free(mod->words);\n    mod->why = mod->words = copy(why);\n', (SCRIPTS,)),
     ('cap-asked-again', MODULES_C, '    mod->again = false;\n', '    mod->again = true;\n', (SCRIPTS,)),
     ('failed-evaluated-again', RUNTIME_C, '    if (module->run && JS_VALUE_GET_TAG(module->promise) == JS_TAG_OBJECT) {',
      '    if (false) {', (JS,)),

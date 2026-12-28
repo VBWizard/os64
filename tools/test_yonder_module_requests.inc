@@ -498,6 +498,25 @@ static void mr_waiters_case(void) {
     mr_drop();
 }
 
+/* A deferred script whose module failed has not heard it yet when an
+ * import() asks for the module again and that fails too: the script's
+ * failure is the one it was given. */
+static void mr_held_case(void) {
+    fake_fetch_reset();
+    fake_answer(NULL,"https://fixture.test/h/dead.js",404,MR_JS,"");
+    mr_page(MR_ADD "<script type=module src=/h/dead.js onerror=\"note('error')\"></script>"
+            "<script src=/h/one.js></script><p>a</p>",true);
+    check(fmod_land("/h/dead.js",NULL) && loop_settle(),"module requests: a deferred script's module fails");
+    fake_answer(NULL,"https://fixture.test/h/dead.js",200,"Content-Type: text/plain\r\n","");
+    check(script_land("/h/one.js","import('/h/dead.js').catch(()=>note('again'))"),
+          "module requests: and fails another way for an import() before the script's turn");
+    mr_settle();
+    check(script_rebuild() && probe_text_is("out","again|error") && fmod_sent("https://fixture.test/h/dead.js")==2 &&
+          strstr(fmod_record(),"FAILED script https://fixture.test/h/dead.js: the module's server did not answer it")!=NULL,
+          "module requests: the script hears its own failure");
+    mr_drop();
+}
+
 /* A module an import() loaded in part, the engine having stopped at its
  * first import that failed, and the module that imported it: a script
  * element of either asks for the imports nobody had asked for, and one of
@@ -631,6 +650,7 @@ static void module_request_cases(void) {
     mr_retry_case();
     mr_preload_once_case();
     mr_waiters_case();
+    mr_held_case();
     mr_partial_case();
     mr_cut_case();
     mr_inline_file_case();

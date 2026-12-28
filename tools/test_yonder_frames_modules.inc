@@ -608,7 +608,8 @@ static void fmod_cap_lines_case(void) {
           fmod_no_line_for("/big/over-b.js"),
           "frame modules, caps: the four are one counted line, an element's has its element's line alone, an import's none");
     /* The page still has no room, so asking again would change nothing. */
-    check(frames_js("heard=0;var b=document.createElement('script');b.type='module';b.src='/big/over-a.js';add(b);"
+    check(frames_js("heard=0;var b=document.createElement('script');b.type='module';b.src='/big/over-a.js';"
+                    "b.addEventListener('error',function(){heard++});document.body.appendChild(b);"
                     "import('/big/over-b.js').then(function(){},function(){heard++})") &&
           (frames_scripts_settle(),true) && (fmod_settle(),true) && (frames_scripts_settle(),true) &&
           frames_js("out.textContent=heard") && probe_text_is("out","2") &&

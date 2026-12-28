@@ -76,7 +76,12 @@ typedef struct {
     yonder_bytecode_t *bytecode;
     int32_t *deps;          // the modules its static imports name
     uint32_t ndeps, depcap;
-    char *why;              // FAILED
+    // FAILED: one of this file's own strings, or `words`, the engine's. A
+    // script that has not heard its failure yet holds it still when a second
+    // fetch of the module fails with another, so neither is freed before the
+    // map is: only a failure that is kept has the engine's words.
+    const char *why;
+    char *words;
     bool run;               // run as an entry
     uint32_t walk;          // the graph walk that last reached it
 } Module;
@@ -213,8 +218,8 @@ static void record(yonder_modules_t *m, int32_t i, const char *why, const char *
     yonder_diag_failed(m->diag, key, placed);
 }
 
-// The module failed, `why` what a graph reaching it fails with: false
-// when it had failed already.
+// The module failed, `why` what a graph reaching it fails with (Module.why;
+// kept, not copied): false when it had failed already.
 static bool fail_unsaid(yonder_modules_t *m, int32_t i, const char *why)
 {
     Module *mod = &m->mods[i];
@@ -228,8 +233,7 @@ static bool fail_unsaid(yonder_modules_t *m, int32_t i, const char *why)
     mod->job = 0;
     yonder_bytecode_free(mod->bytecode);
     mod->bytecode = NULL;
-    os64_free(mod->why);
-    mod->why = copy(why);
+    mod->why = why;
     return true;
 }
 
@@ -491,7 +495,9 @@ static void try_compile(yonder_modules_t *m, int32_t i, const char *url)
         return;
     }
     if (handle == NULL) {
-        fail(m, i, out.message[0] != '\0' ? out.message : "the module did not compile");
+        if (m->mods[i].words == NULL && out.message[0] != '\0')
+            m->mods[i].words = copy(out.message);
+        fail(m, i, m->mods[i].words != NULL ? m->mods[i].words : "the module did not compile");
         return;
     }
     m->mods[i].handle = handle;
@@ -835,7 +841,7 @@ void yonder_modules_free(yonder_modules_t *m)
         os64_free(m->mods[i].source);
         yonder_bytecode_free(m->mods[i].bytecode);
         os64_free(m->mods[i].deps);
-        os64_free(m->mods[i].why);
+        os64_free(m->mods[i].words);
     }
     os64_free(m->mods);
     os64_free(m->from_referrer);
@@ -932,7 +938,7 @@ yonder_graph_t yonder_modules_graph(yonder_modules_t *m, int32_t entry, const ch
     while (top > 0) {
         Module *mod = &m->mods[stack[--top]];
         if (mod->state == MOD_FAILED) {
-            *why = mod->why != NULL ? mod->why : "a module it imports failed";
+            *why = mod->why;
             result = YONDER_GRAPH_FAILED;
             break;
         }
