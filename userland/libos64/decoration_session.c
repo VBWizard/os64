@@ -43,7 +43,8 @@ static int publish(const os64_switcher_icons_t *icons,const void *bytes,size_t l
 {
     os64_decor_view_t view;
     if (!os64_decor_validate(bytes,length,&view)) return -1;
-    size_t prefix=icons ? sizeof(*icons) : 0;
+    size_t prefix=icons ? os64_switcher_icon_bytes(icons->count) : 0;
+    if (icons && (!prefix || icons->version!=OS64_SWITCHER_VERSION)) return -1;
     length+=prefix;
     int64_t fd=os64_open(icons?OS64_SWITCHER_PATH:"/sys/decorations","w");
     if (fd<0) return -1;
@@ -76,7 +77,10 @@ int os64_decor_apply(const void *bytes,size_t length,uint64_t expected)
     return publish(NULL,bytes,length,expected);
 }
 
-int os64_switcher_publish(const os64_switcher_icons_t *icons,const void *bytes,size_t length,uint64_t expected)
+int os64_switcher_publish(const os64_switcher_icons_t *icons,size_t icon_capacity,
+                          const void *bytes,size_t length,uint64_t expected)
 {
-    return icons ? publish(icons,bytes,length,expected) : -1;
+    if (!icons || icon_capacity<sizeof(*icons) ||
+        os64_switcher_icon_bytes(icons->count)>icon_capacity) return -1;
+    return publish(icons,bytes,length,expected);
 }

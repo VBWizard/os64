@@ -2,8 +2,11 @@
 #include "os64/switcher_settings.h"
 #include "os64/str.h"
 #include "image/icon_theme.h"
+#include "os64/app_icon.h"
+#include "os64/io.h"
 
 static os64_ui_settings_t dialog;
+static os64_app_icons_t app_icons;
 static os64_switcher_status_t live;
 static os64_ui_checkbox_t gallery, icons;
 static os64_ui_widget_t heading, sample[3];
@@ -103,6 +106,8 @@ int main(int argc,char **argv)
     os64_ui_add_child(&dialog.body,&gallery.w);
     os64_ui_add_child(&dialog.body,&icons.w);
     os64_ui_add_child(&dialog.body,&heading);
+    if (!os64_app_icons_load(&app_icons))
+        os64_complain("taskswitcher: invalid appicon.conf, using generic icons\n");
     os64_icon_theme_t *theme=NULL;
     (void)os64_icon_theme_create(&theme);
     const os64_ui_icon_provider_t *provider=theme?os64_icon_theme_provider(theme):NULL;
@@ -110,7 +115,7 @@ int main(int argc,char **argv)
     const char *programs[]={"yonder","gterm","scribe"};
     for (int i=0;i<3;++i) {
         sample[i]=(os64_ui_widget_t){.cls=&preview_class,.text=names[i]};
-        (void)os64_ui_icon_acquire(provider,os64_app_icon_key(os64_app_icon(programs[i])),24,&images[i]);
+        (void)os64_ui_icon_acquire(provider,os64_app_icon_key(&app_icons,programs[i]),24,&images[i]);
         os64_ui_add_child(&dialog.body,&sample[i]);
     }
     os64_ui_settings_ready(&dialog);

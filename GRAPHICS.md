@@ -901,6 +901,16 @@ as-feedback there was no other way to show the user where they were. A
 visible list is the other way, and it is what every desktop grew for the
 same reason.
 
+### Why Classic is vertical
+
+The original proposal was a horizontal row of cells. Chris asked
+*"what's in each box? The name of the app?"* A window title can carry a
+document name or a page title as well. Sixteen cells across 1024 pixels
+leave barely five characters per title after padding at the original
+font size. Classic gives each title a row, in the tradition of twm's
+window menu and fvwm's `WindowList`. Gallery uses previews to distinguish
+windows when the caption has to be shortened.
+
 ### Views and settings
 
 **Classic** is a vertical list. **Gallery** lays out a row of window
@@ -915,8 +925,21 @@ Control Center launches `/bin/taskswitcher` through the `settings` menu in
 inside the compositor. **Apply** changes the current session. **Save as
 default** also writes `switcher.conf` through the configuration ladder.
 The defaults are `style = classic` and `icons = on`. The other choices are
-`gallery` and `off`. The launcher and window manager share executable
-basename to semantic icon mappings in `os64/app_icon.h`.
+`gallery` and `off`.
+
+The desktop, Task Switcher preview and root menu share `appicon.conf`.
+Each line maps an executable basename to a key in the theme selected by
+`icons.conf`. For example, `gterm = view-details` applies even when the
+title is `husk`. Use `* = app` for the fallback. Names are case sensitive
+and the last definition wins. The table holds up to 128 named programs
+and one fallback. Missing configuration uses the generic icon. An invalid
+mapping or oversized file discards the map and reports the fallback.
+
+To customize, copy `/etc/appicon.conf` to `/home/appicon.conf` and edit
+the copy. The first file in the configuration search path supplies the
+whole mapping. Reopen the menu or editor to reload it. The desktop rereads
+the mapping at startup and on appearance changes. Apply an appearance
+change to update the switcher without restarting the desktop.
 
 If a personal `menu.conf` takes precedence over `/etc/menu.conf`, add
 `item "Task Switcher" /bin/taskswitcher` inside its `menu settings`
@@ -942,8 +965,8 @@ assets it retains a contrasting built-in palette and the boot font.
   Alt+Up that reached no switcher would be silently stolen from the app.
 - **Releasing Alt commits**: the highlighted window is restored if
   minimized, otherwise raised — both paths focus and recency-stamp on their
-  own. ONE window changes, the rest stay exactly where they were. The strip
-  disappears. Escape during the hold cancels (strip goes, nothing changes);
+  own. ONE window changes, the rest stay exactly where they were. The switcher
+  disappears. Escape during the hold cancels the selection;
   its release edge is swallowed too, so no app is handed half a gesture.
 - **A VT switch away abandons a live hold.** It is the keyboard's version of
   the stale-pointer-grab bug the resize slice found: a hold ends on the first
@@ -965,20 +988,31 @@ overlay without opening a window or starting an application.
 `/sys/switcher` has two independent generation checks. The settings tool
 updates the preference record. The desktop stages the icon table and a
 prepared decoration bundle through the BEGIN/DATA/COMMIT protocol, separate
-from the installed window frame. A hold borrows its original assets through
+from the installed window frame. The table in version 2 has a count followed by 24×24 icons and executable
+basenames. Slot zero is the unnamed fallback. A zero count carries the font
+without icons. Window creation saves the executable name for primary and
+secondary windows. Each hold resolves those names against the current table,
+so a new publication also covers open windows. A hold borrows its original assets through
 dismissal. Replacement and reclamation use the GUI lock for ownership
 transfer and release retired memory outside it.
 
 After draining input, the compositor allocates Gallery scratch outside the
 GUI lock. It looks up each window by id under the lock and samples the
 published content and placed planes, respecting the blank interval across
-full-screen transitions. The lock can drop between windows. Captures are
+full-screen transitions. Between windows the compositor drops the lock and
+pauses briefly to give spinning clients a chance to acquire it. The
+test-and-set lock offers no guarantee of fairness. Captures are
 frozen for the hold and need at most 320 × 180 × 4 bytes per entry.
 Allocation refusal or insufficient space selects Classic for that hold.
 A quick toggle completed in one input drain skips capture.
 
 `tools/test_switcher_host.sh` checks standalone Classic, scrolling, clipping, frozen previews,
 plane overlays, equal-colour selection, allocation refusal and asset lifetime.
+It also drives settings and staged asset writes through the kernel handler,
+including stale generations and malformed tables. To measure contention on
+hardware, read `/sys/gui` around a Gallery hold during playback. Compare
+composite worst hold, plane worst wait and late frames with a playback-only
+interval of the same length. Each read resets the interval counters.
 
 ### The trap this slice found: ESCAPE IS NOT `ascii == 0x1B`
 
@@ -1016,16 +1050,16 @@ GUI entry, then:
 `bounce`. Since 2026-08-25 the desktop is `/bin/desktop` and what starts is
 whatever `gui.conf` lists, so put the windows you want in that file first —
 and note the DESKTOP window is skipped by the Alt+Tab walk, so it never
-appears in the strip.)*
+appears in the switcher.)*
 
 | Script | Confirmed by screendump |
 |---|---|
-| `down:alt down:tab up:tab`, shot BEFORE `up:alt` | strip up, highlight on entry 2, **z-order and focus unchanged from boot** |
+| `down:alt down:tab up:tab`, shot BEFORE `up:alt` | switcher visible, highlight on entry 2, **z-order and focus unchanged from boot** |
 | a second `down:tab up:tab` | highlight moved; the window walked PAST was not raised |
-| `up:alt` | that one window raised + focused, strip erased cleanly, others untouched |
-| `ctrl-alt-n`, then Alt+Tab onto the dim row | row drawn gray; **the window stays off the glass while highlighted** — the old rule, dead |
+| `up:alt` | that one window raised + focused, switcher erased cleanly, others untouched |
+| `ctrl-alt-n`, then Alt+Tab onto the minimized entry | the caption retains its minimize marker and the window stays hidden while highlighted |
 | release there | it comes back: restored, raised, focused |
-| `down:esc up:esc` mid-hold | strip gone, focus and z-order exactly as before |
+| `down:esc up:esc` mid-hold | switcher gone, focus and z-order exactly as before |
 | `down:down` / `down:up` mid-hold | highlight steps once per press (the log shows one `alt-tab step` per arrow, not three) |
 
 Zero panics across the runs; `grep alt-tab` on the serial log reads

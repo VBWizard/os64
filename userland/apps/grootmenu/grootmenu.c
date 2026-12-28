@@ -14,6 +14,7 @@
 
 #define ARGV_MAX 16
 static os64_menu_t gMenu;
+static os64_app_icons_t app_icons;
 static os64_ui_t ui;
 static os64_ui_actions_t *actions;
 static os64_ui_action_view_t *view;
@@ -30,7 +31,7 @@ static const char *command_icon(const char *command)
     char buf[OS64_MENU_COMMAND_MAX];
     char *argv[ARGV_MAX];
     int64_t argc = os64_menu_argv(command, buf, sizeof(buf), argv, ARGV_MAX);
-    return argc > 0 ? os64_app_icon_key(os64_app_icon(argv[0])) : "app";
+    return argc > 0 ? os64_app_icon_key(&app_icons,argv[0]) : "app";
 }
 
 static void launch(const os64_menu_node_t *node)
@@ -204,6 +205,8 @@ static int grootmenu_main(int argc, char **argv)
     }
     os64_ui_init(&ui, NULL);
     os64_ui_dispatcher_init(&dispatcher, NULL);
+    if (!os64_app_icons_load(&app_icons))
+        os64_complain("grootmenu: invalid appicon.conf, using generic icons\n");
     (void)os64_icon_theme_create(&icon_theme);
     os64_ui_status_code_t rc = build(first);
     if (!rc) rc = os64_ui_menu_session_create(&dispatcher,&ui,0,NULL,NULL,
