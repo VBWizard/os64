@@ -48,8 +48,9 @@ bubble. `persisted` is true when the browser keeps the page for Back.
 **`unload` in Chrome 159** is fired only where the response's
 `Permissions-Policy` gives the feature `unload` to the page's origin
 (`unload=*`, `unload=(self)`, or the origin in quotes), and a listener added
-without it prints a line on the console. The older `Feature-Policy: unload
-*` still gives it. Firefox fires it always.
+without it prints a line on the console, as a body's `onunload` attribute
+does, which is no handler then. The older `Feature-Policy: unload *` still
+gives it. Firefox fires it always.
 
 **`unloadEventStart`/`End`** on the next page are real only where the page
 before was of the same origin, had an `unload` listener that ran, and no

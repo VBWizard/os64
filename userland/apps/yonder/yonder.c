@@ -14601,11 +14601,10 @@ static void unload_told(void)
 // THE PAGE ON SCREEN DEPARTS: a navigation away from it has become a page,
 // whose parse begins now (stream_parser), or the window is closing. This is
 // where a browser unloads the document, and so does yonder: it hears that
-// it is being left (page_told_left), then its scripts'
-// runtime is retired (yonder_scripts_depart), its frames' first, so no
-// task of theirs runs again, and what they changed in storage is
-// committed now, so the next page's
-// scripts read it: localStorage in the file, sessionStorage in the
+// it is being left (page_told_left), then its scripts' runtime is retired
+// (yonder_scripts_depart), its frames' first, so no task of theirs runs
+// again, and what they changed in storage is committed now, so the next
+// page's scripts read it: localStorage in the file, sessionStorage in the
 // window's image. The page stays on screen, scriptless, until the new one
 // is laid out, and stays so if that one never is (Stop, or a layout out of
 // memory). The requests its scripts have out go with the runtime: draining

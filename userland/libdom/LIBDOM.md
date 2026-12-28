@@ -1639,6 +1639,15 @@ binding neither commits that result nor falls back to another navigation.
 Late native moves refuse and owed events are discarded. The finish protocol
 must still detach the provider before its opaque storage can be freed.
 
+A document that is being left has a state of its own between delivering and
+departed: the host says so (`os64_dom_leaving`), dispatches `pagehide`,
+`visibilitychange` and `unload` as the events they are
+(`OS64_DOM_EVENT_PAGE` makes a PageTransitionEvent), and retires the binding.
+In between, navigations, dialogs, windows and synchronous requests are
+refused as dom.h lists, and a request that starts outlives its page.
+`onpageshow`, `onpagehide`, `onunload` and `PageTransitionEvent` are a row
+of the table below. docs/design/pending/LEAVING.md is the design.
+
 ## The Modern Web's surface
 
 `os64_dom_options_t.modern` is the Modern Web arc's kill switch

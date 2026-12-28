@@ -262,14 +262,15 @@ int d_proto_parent(int kind);
  * languagechange and prerenderingchange, whose handlers exist though
  * nothing here ever fires them (browsing.c and document.c say why). A
  * script may listen for any other type. The handler properties of the ones
- * from SCROLL on are the Modern Web arc's, there only with its switch on. GlobalEventHandlers', WindowEventHandlers',
- * the body's, Document's own and the media elements' are installed
- * together by event.c on all their holders, in Chrome's order (§ THE
- * RUNS), SLOTCHANGE's only with shadow trees' switch too (observer.c fires
- * it). A handler defined by a standard that has an install of its own
- * here, on an interface of its own or in a partial one, is installed by
- * that install with the rest of its members, so it exists exactly when
- * they do; one whose standard has none is event.c's.
+ * from SCROLL on are the Modern Web arc's, there only with its switch on.
+ * GlobalEventHandlers', WindowEventHandlers', the body's, Document's own
+ * and the media elements' are installed together by event.c on all their
+ * holders, in Chrome's order (§ THE RUNS), SLOTCHANGE's only with shadow
+ * trees' switch too (observer.c fires it). A handler defined by a standard
+ * that has an install of its own here, on an interface of its own or in a
+ * partial one, is installed by that install with the rest of its members,
+ * so it exists exactly when they do; one whose standard has none is
+ * event.c's.
  * Fullscreen's view-step turn fires its two events (fullscreen.c).
  * Web Animations' update step fires the CSS animation events
  * (webanimation.c), and a media element's turn fires its media events
