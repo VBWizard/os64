@@ -10975,7 +10975,7 @@ static void diag_css_unasked_case(void) {
 /* A page with no sheet is styled all the same: a `style` attribute's
  * picture is asked for, once, and its vh follows the view's height. While a
  * sheet is waited for, which may take the attribute's word back, nothing is
- * asked for; with the wait over, whatever came of the sheet, it is. */
+ * asked for; when the sheet fails, with no layout to follow it, it is. */
 static void no_sheet_cases(void) {
     static const char html[]="<!doctype html><div id=b style='height:50vh;background:url(b.png)'></div>";
     probe_page(html,false);
@@ -10993,12 +10993,16 @@ static void no_sheet_cases(void) {
     probe_drop();
     probe_page(html,false);
     pictures_start(&g.page);
+    Sheet *late=sheet_new(&g.page,NULL,NULL,-1,-1);
+    if (late==NULL) { check(false,"no sheet: the table takes an entry"); probe_drop(); return; }
+    late->waiting=late->holds=true;
     g.page.sheets_waiting=1;
     css_pictures(&g.page);
     check(g.page.npics==0,"no sheet: nothing is asked for while one is waited for");
-    g.page.sheets_waiting=0;
-    css_pictures(&g.page);
-    check(g.page.npics==1,"no sheet: the wait over with none come, the picture is asked for");
+    yonder_sheet_job_t failed={.page=g.page.serial,.index=late->at};
+    sheet_arrived(&failed,NULL);
+    check(g.page.sheets_waiting==0 && g.page.npics==1,
+          "no sheet: the one waited for failed, and the picture is asked for");
     probe_drop();
 }
 

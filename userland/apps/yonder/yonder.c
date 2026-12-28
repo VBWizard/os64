@@ -16634,6 +16634,10 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);
         relayout(true);
         lt_why_end(why_was);
+    } else if (p == &g.page && p->sheets_waiting == 0) {
+        // The last sheet waited for came to nothing, so no layout follows:
+        // the pictures held for its word are asked for now (PictureWalk).
+        css_pictures(p);
     } else if (p->parent != NULL) {
         frame_owes(p);
     }
@@ -16775,10 +16779,11 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
                             os64_page_reason_t refused);
 static const char *written_attr(const os64_html_node_t *node, const char *attr);
 
-// What the walk after a layout carries beside each box: whether the page's
-// styles are in, to send for the pictures they name (a sheet still waited
-// for may take back what a `style` attribute says, and a page that waits for
-// none has all it will have); and the canvas's owner and the root,
+// What the walk after a layout carries beside each box: whether the pictures
+// its styles name are sent for, which they are once a sheet is in, or none
+// is waited for (Page.sheets_waiting). Before the first sheet, one that is
+// waited for may take back what a `style` attribute says, and what is asked
+// for is not taken back; and the canvas's owner and the root,
 // since the owner's layers are tiled in the ROOT's origin box (the
 // painter's rule, yonder_paint), which is the size they are drawn at.
 typedef struct {
@@ -16882,7 +16887,7 @@ static __attribute__((noinline)) bool css_pictures_of(Page *p, const flow_box_t 
     return fresh;
 }
 
-// After a layout: every picture the laid-out boxes' sheets put behind them
+// After a layout: every picture the laid-out boxes' styles put behind them
 // is sent for, once — a resize whose media query brings a new one fetches
 // it then — and every picture's need is found. The frame here must stay
 // small (css_pictures_of says why).
