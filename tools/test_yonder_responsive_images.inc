@@ -96,6 +96,10 @@ static void responsive_window_cases(void)
           "responsive resize: display and native selection converge");
     canvas_source_release(g.page.way.doc,&view);
     sizes_close();
+    /* An icon's two registered names, and not the two Chrome 159 passes over. */
+    check(image_type_supported("image/x-icon") && image_type_supported("image/vnd.microsoft.icon") &&
+          !image_type_supported("image/ico") && !image_type_supported("image/x-win-bitmap"),
+          "responsive picture: a source of an icon's type is taken");
 
     sizes_open("<!doctype html><base href='https://a.test/images/'><img id=pic srcset='small.png 400w, large.png 800w' sizes='auto, 400px'>",
         "SIZED 400x200");

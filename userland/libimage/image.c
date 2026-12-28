@@ -1,4 +1,4 @@
-// BMP/PPM decoding and format dispatch; GIF, PNG and JPEG have separate parsers.
+// BMP/PPM decoding and format dispatch; every other format has its own parser.
 #include "os64/os64.h"
 #include "image/image.h"
 #include "os64/slurp.h"
@@ -7,6 +7,7 @@
 #include "jpeg/jpeg.h"
 #include "webp/webp.h"
 #include "gif.h"
+#include "ico.h"
 
 const char *os64_image_status_name(os64_image_status_t status)
 {
@@ -355,8 +356,8 @@ static os64_image_status_t decode_bmp(const uint8_t *d, size_t len,
 
 // ── the front door ──────────────────────────────────────────────────────────
 
-os64_image_status_t os64_image_decode(const uint8_t *data, size_t len,
-                                      os64_image_t *out)
+os64_image_status_t os64_image_decode_near(const uint8_t *data, size_t len, uint32_t want,
+                                           os64_image_t *out)
 {
     if (out == NULL)
         return OS64_IMAGE_MALFORMED;
@@ -417,8 +418,15 @@ os64_image_status_t os64_image_decode(const uint8_t *data, size_t len,
         return decode_ppm(data, len, out);
     if (data[0] == 'B' && data[1] == 'M')
         return decode_bmp(data, len, out);
+    if (image_is_ico(data, len))
+        return image_decode_ico(data, len, want, out);
 
     return OS64_IMAGE_UNKNOWN_FORMAT;
+}
+
+os64_image_status_t os64_image_decode(const uint8_t *data, size_t len, os64_image_t *out)
+{
+    return os64_image_decode_near(data, len, 0, out);
 }
 
 os64_image_status_t os64_image_load(const char *path, size_t cap,

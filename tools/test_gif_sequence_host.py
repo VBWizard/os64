@@ -60,7 +60,7 @@ def guest_vectors(work, destination):
 
 
 def run(work, real, optimization='2'):
-    sources=['userland/libimage/image.c','userland/libimage/gif.c','tools/test_gif_sequence_host.c']
+    sources=['userland/libimage/image.c','userland/libimage/gif.c','userland/libimage/ico.c','tools/test_gif_sequence_host.c']
     includes=['userland/libimage/include','userland/libos64/include','userland/libpng/include',
               'userland/libjpeg/include', 'userland/libwebp/include','abi/include']
     subprocess.run(['cc','-std=c11','-O'+optimization,'-g','-Wall','-Wextra','-Werror',

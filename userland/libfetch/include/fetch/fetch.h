@@ -237,11 +237,12 @@ typedef struct {
 // alone is often past a kilobyte.
 #define OS64_FETCH_EXTRA_MAX    8192
 // What headers_for may write, NUL and all: the lines that say who is asking
-// (half a kilobyte), a hop's Cookie line (8 KiB, the most a common server
-// reads in one field: libway's WAY_COOKIE_LINE_MAX says which servers), and
-// its Referer (4 KiB and a line's name, the most Chrome and Firefox send).
-// libway asserts that its three parts fit here.
-#define OS64_FETCH_HOP_FIELDS_MAX (512 + 8192 + 4096 + 16)
+// (half a kilobyte), a POST's Origin (a scheme, the longest host and a
+// port), a hop's Cookie line (8 KiB, the most a common server reads in one
+// field: libway's WAY_COOKIE_LINE_MAX says which servers), and its Referer
+// (4 KiB and a line's name, the most Chrome and Firefox send). libway
+// asserts that its parts fit here.
+#define OS64_FETCH_HOP_FIELDS_MAX (512 + 320 + 8192 + 4096 + 16)
 #define OS64_FETCH_CONTENT_TYPE_MAX 256
 #define OS64_FETCH_METHOD_MAX   HTTP_METHOD_NAME_MAX
 // An order names each line a browser sends once: Chrome's longest, a
@@ -392,7 +393,7 @@ typedef struct {
     // request, most of which change with where a hop goes
     // (Accept-Language, Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform,
     // Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Sec-Fetch-User,
-    // Upgrade-Insecure-Requests, Priority, and a Reload's Cache-Control).
+    // Upgrade-Insecure-Requests, Priority, Cache-Control, and Origin).
     // Duplicates within this block or with retained static fields refuse
     // the hop. False or bad output is REQUEST_FAILED. encrypted describes
     // the actual transport, not just URL.

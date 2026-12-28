@@ -381,15 +381,22 @@ uint64_t yonder_diag_steps(void);
 
 // The file's text, as snprintf: the length it needs, writing what fits.
 size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap);
+
+// The longest `data:` run a line keeps whole (above), for a writer that
+// would rather shorten the address itself and keep what it says after it.
+#define YONDER_DIAG_DATA_RUN 200
+
 // The file's name, `<host>-<seq>.txt`: the host as an address names it,
 // in the characters a file name keeps (`file` for a file's, `page` for
 // none), the sequence zero-padded to four digits so `ls` lists in browse
 // order. False when it does not fit `cap`.
 bool yonder_diag_file_name(const yonder_diag_t *d, char *out, size_t cap);
 
-// A picture's format libimage does not decode, named by its first bytes
-// for a `MISSING image` line: "svg", "webp", "avif", "ico", "tiff", or
-// "unknown".
+// What a picture's bytes are, by the first of them, whether or not yonder
+// decodes it: "png", "jpeg", "gif", "webp", "bmp", "ppm", "ico", "cur",
+// "tiff", "avif", "heif" or "jxl"; "svg", "html" or another "markup" for
+// text that opens with a tag; "unknown" for anything else. It is the name
+// in a `MISSING image` line and in what a failed picture's line says came.
 const char *yonder_diag_image_format(const uint8_t *bytes, size_t len);
 
 // The sequence a run starts from in `dir`: one past the highest a file

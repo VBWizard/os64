@@ -68,6 +68,7 @@ os64_slurp_status_t os64_slurp(const char *path, size_t cap,
 }
 size_t  os64_strlen(const char *s) { (void)s; host_stub("os64_strlen"); return 0; }
 int64_t os64_ticks(os64_ticks_t *out) { (void)out; host_stub("os64_ticks"); return 0; }
+int64_t os64_micros(void) { host_stub("os64_micros"); return 0; }
 int64_t os64_sleep(uint64_t ms) { (void)ms; host_stub("os64_sleep"); return 0; }
 
 static int failures = 0;
@@ -782,6 +783,8 @@ static void test_accept(void)
         {"image/gif", {'G', 'I', 'F', '8', '9', 'a'}, 6},
         {"image/bmp", {'B', 'M'}, 2},
         {"image/x-ms-bmp", {'B', 'M'}, 2},
+        {"image/x-icon", {0, 0, 1, 0}, 4},
+        {"image/vnd.microsoft.icon", {0, 0, 1, 0}, 4},
         {"image/x-portable-pixmap", {'P', '6'}, 2},
     };
     printf("accept (the list is what the front door decodes)\n");

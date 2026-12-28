@@ -24,7 +24,8 @@ typedef struct {
     const char *agent;
     const way_identity_t *identity;
     // Who started the navigation, and from which page's origin
-    // (way_metadata_navigation): every hop's Fetch Metadata.
+    // (way_metadata_navigation): every hop's Fetch Metadata, and the
+    // `Origin` of one that is a POST.
     way_metadata_t metadata;
     int64_t window;                 // rung when there is mail
     uint32_t mail_bell;
