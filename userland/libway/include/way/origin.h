@@ -247,9 +247,14 @@ typedef struct {
                                             //   Origin too: a script element's, as the
                                             //   agent sends it (way_identity_t's
                                             //   script_origin)
+    bool post_names_origin;                 // a POST outside cors mode names the page's
+                                            //   origin whatever `policy` says, as the agent
+                                            //   sends it (way_identity_t's post_origin)
 
     way_tainting_t tainting;
     way_rtaint_t rtaint;
+    bool left;                              // a redirect went off the origin asked,
+                                            //   whatever way the hops since have gone
     way_origin_t current;                   // the origin of the URL list's last URL
     uint32_t urls;                          // the URL list's length
 } way_request_t;
@@ -296,6 +301,10 @@ bool way_request_origin(const way_request_t *r, char *out, size_t cap);
 // § 3.2: the Origin header's value for a hop to `url`. False when the hop
 // sends none (or it does not fit). The standard sends none with a GET or a
 // HEAD to the page's own host; `names_origin` is the agent that does.
+// Outside cors mode it is judged by the policy (`post_names_origin` is the
+// agent whose is not), and is `null` once a redirect has left the origin
+// asked (`left`): Chrome's rule, which says less than the standard's
+// redirect-taint does (DIVERGENCES.md).
 bool way_origin_header(const way_request_t *r, const char *url, char *out, size_t cap);
 
 // Referrer Policy § 8.3: the Referer a request to `to` carries from the page
@@ -493,8 +502,8 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to);
 // Referer and not this. `left`: a redirect has gone off the origin of the
 // address asked for, whatever way this hop goes, and from there on it is
 // `null`. Both are Chrome's rules for a navigation; Fetch judges each hop by
-// its own policy, and its redirect-taint, a script's request's, still names
-// the page on the first hop away (ORIGIN.md § 11). False when no document
+// its own policy, and its redirect-taint, a script's cors request's, still
+// names the page on the first hop away (ORIGIN.md § 11). False when no document
 // asked (site NONE): there is no origin to name.
 bool way_navigation_origin(const way_metadata_t *m, way_policy_t policy, bool left, const way_origin_t *to,
                            char *out, size_t cap);
@@ -569,6 +578,10 @@ typedef struct {
     // origin to the page's own host (way_request_t's names_origin), where
     // the Fetch standard names it to another host alone.
     bool script_origin;
+    // A script's POST outside cors mode names the page's origin whatever
+    // the referrer policy says (way_request_t's post_names_origin), where
+    // the standard says `null` under one that hides it.
+    bool post_origin;
 } way_identity_t;
 
 // The preset's order for a request `m` describes, NULL for none (`id` may
@@ -580,6 +593,9 @@ const char *way_identity_accept(const way_identity_t *id, way_dest_t dest);
 // Whether the preset's script elements name their origin to their own host
 // (false for a NULL `id`).
 bool way_identity_script_origin(const way_identity_t *id);
+// Whether the preset's scripts name their page's origin in a POST outside
+// cors mode whatever the referrer policy (false for a NULL `id`).
+bool way_identity_post_origin(const way_identity_t *id);
 // Whether the preset says `Connection: keep-alive` (false for a NULL `id`).
 bool way_identity_keep_alive(const way_identity_t *id);
 // The preset's HTTP/2 half for a request of `dest`: its greeting (NULL for

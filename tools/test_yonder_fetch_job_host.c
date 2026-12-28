@@ -844,6 +844,13 @@ static void fields(void)
     fake_answer(NULL, "https://b.test/s", 200, "", "x");
     g = run(&(Ask){"https://a.test/page", "https://a.test/r", "POST", .body = "x", .mode = WAY_MODE_NO_CORS});
     expect_text("origin: under the request's policy", field(0, "Origin"), "https://a.test");
+    expect_text("origin: off the origin asked names none", field(1, "Origin"), "null");
+    yonder_fetched_free(g);
+    // On the origin asked, the redirect's word is the next hop's policy.
+    fresh();
+    fake_answer(NULL, "https://a.test/r", 307, "Location: /s\r\nReferrer-Policy: no-referrer\r\n", NULL);
+    fake_answer(NULL, "https://a.test/s", 200, "", "x");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/r", "POST", .body = "x", .mode = WAY_MODE_NO_CORS});
     expect_text("origin: a redirect's no-referrer names none", field(1, "Origin"), "null");
     yonder_fetched_free(g);
 

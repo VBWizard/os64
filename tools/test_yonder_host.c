@@ -2791,6 +2791,14 @@ static void agent_identity_cases(void)
                p->name);
     }
     expect("identity: only Firefox sends a Priority (Chrome sends none over HTTP/1.1)", no_priority, NULL);
+    // What a preset's scripts say of their page's origin beyond the
+    // standard: Chrome's alone, as captured.
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const yonder_agent_preset_t *p = yonder_agent_preset(i);
+        expect("identity: only Chrome's scripts name their origin past the standard",
+               way_identity_script_origin(&p->identity) == (p == chrome) &&
+                   way_identity_post_origin(&p->identity) == (p == chrome), p->name);
+    }
     expect("identity: yonder's own and Safari send no hints",
            own->identity.hints == NULL && safari->identity.hints == NULL, NULL);
     expect("identity: Netscape and Lynx claim nothing beyond their strings", costumes, NULL);

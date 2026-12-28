@@ -8,9 +8,10 @@
  * it uses. */
 
 /* The window's agent as Chrome's preset is: a script element's CORS request
- * names its origin to its own host. */
+ * names its origin to its own host, and a no-cors POST names it whatever the
+ * referrer policy. */
 static const way_identity_t s_naming_identity={.hints="sec-ch-ua: \"Window\";v=\"1\"\r\n",.language="en",
-    .script_origin=true};
+    .script_origin=true,.post_origin=true};
 
 /* A cookie of each host, one another site's request may carry. */
 static way_jar_t *mr_jar(void) {
@@ -191,8 +192,8 @@ static void mr_import_case(void) {
     mr_check(urls[4],"script https://fixture.test - who=1","a string timer's names none, and resolves on the document");
     mr_check(urls[5],"script https://fixture.test " MR_PAGE " who=1","a handler attribute's names the document");
     mr_check(urls[6],"script https://fixture.test - who=1","another site's script, asked without CORS, is not named");
-    check(fmod_sent("https://b.test/far/rel.js")==0 && strstr(probe_text_of("out"),"TypeError: ")!=NULL &&
-          strstr(probe_text_of("out"),"resolved")==NULL,
+    check(fmod_sent("https://b.test/far/rel.js")==0 && fmod_sent("https://fixture.test/dir/rel.js")==0 &&
+          strstr(probe_text_of("out"),"TypeError: ")!=NULL && strstr(probe_text_of("out"),"resolved")==NULL,
           "module requests: and its relative import() is refused, a TypeError, with no request");
     mr_drop();
 }

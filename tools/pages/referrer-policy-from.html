@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A page that asks</title>
+<p>referrer-policy.html opens this page once for each policy. It follows a
+link, sends a form and shows a picture, to this server and to the one beside
+it.</p>
+<script>
+// Each ask is kept by the server it reaches under a name of its own, which
+// referrer-policy.html reads back.
+var ask = new URLSearchParams(location.search);
+var here = location.origin, there = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
+function add(kind, set) {
+    var e = document.createElement(kind);
+    for (var k in set) e.setAttribute(k, set[k]);
+    document.body.appendChild(e);
+    return e;
+}
+function send(server, name) {
+    function to(what, more) { return server + '/banner.png?' + more + 'heard=' + ask.get('run') + '-' + name + '-' + what; }
+    add('iframe', {name: name + '-link', width: 40, height: 20});
+    add('iframe', {name: name + '-form', width: 40, height: 20});
+    add('img', {src: to('picture', ''), width: 40});
+    add('a', {href: to('link', 'echo=1&'), target: name + '-link'}).click();
+    add('form', {action: to('form', 'echo=1&'), method: 'post', target: name + '-form'}).submit();
+}
+addEventListener('load', function () {
+    send(here, 'here');
+    send(there, 'there');
+});
+</script>
