@@ -2138,6 +2138,7 @@ static os64_page_t *page_model(const Page *p)
 }
 
 static void measured_forget(const os64_html_document_t *doc);
+static void commit_forget(const os64_html_document_t *doc);
 static Sheet *sheet_new(Page *p, const os64_html_node_t *node, const char *media,
                         int32_t importer, int32_t import_index);
 
@@ -2433,6 +2434,7 @@ static void page_clear(Page *p)
     fs_page_going(p);
     if (p->npics) layout_revision(&s_layout_resources.pictures);
     measured_forget(page_doc(p));
+    commit_forget(page_doc(p));
     page_session_free(p);
     census_depart(p);
     // The host borrows the record (its miss hook), so the record goes after
@@ -14498,10 +14500,11 @@ static void refresh_if_declared(void)
 // would run past that is stopped or not run at all. `unload` is raised only
 // where the page may hear it (Page.unload_refused).
 //
-// Three departures, one door: the page on screen as another's parse begins
-// (page_departs), one still arriving that is given up (stream_drop,
-// coming_drop), and every page as the window closes, with one deadline
-// between them. A closing window hides its document first, as Chrome 159
+// A page is left when it is on screen and another's parse begins
+// (page_departs), when it is given up before it was shown (stream_drop,
+// stream_finish, coming_drop), and when the window closes, every page then
+// with one deadline between them. One dropped because memory ran out is
+// told nothing. A closing window hides its document first, as Chrome 159
 // does (the frames-f3 kit's workerscope/leave/c1.txt). A frame of the page
 // hears none of the three (DEBTS.md).
 #define LEAVING_MS 2000
@@ -14523,10 +14526,24 @@ static uint64_t page_event_task(yonder_scripts_t *host, const os64_html_node_t *
     os64_js_outcome_t out;
     int64_t began = task_begin(host);
     yonder_scripts_dispatch(host, at, event, NULL, &out);
-    if (yonder_scripts_tasks(host) == tasks)
+    if (yonder_scripts_tasks(host) == tasks) {
+        yonder_slow_cancel();
         return 0;
+    }
     task_said(host, true, event->type, &out, began);
     return yonder_scripts_alive(host) ? yonder_scripts_listener_calls(host) - calls : 1;
+}
+
+// What a page being left asked of its widgets (script_activate: a focus, a
+// blur, a reset, a problem to report), the asks from `kept` on, is let go
+// undone: the page has no turn after this one, and its document, about to
+// be freed, may have no node of it held.
+static void asks_forget(int32_t kept)
+{
+    for (int32_t i = kept; i < g.nasks; i++)
+        os64_html_release(g.asks[i].doc, g.asks[i].node);
+    if (g.nasks > kept)
+        g.nasks = kept;
 }
 
 // `p` is being left: it hears so, once, and is not yet departed. Outside
@@ -14549,7 +14566,7 @@ static void page_told_left(Page *p, bool closing, int64_t until)
     if (name != NULL)
         window_name_keep(name, length);
     p->leaving = true;
-    const int32_t asked = p->npics;
+    const int32_t asked = p->npics, asks = g.nasks;
     uint64_t ran = 0;
     const int64_t began = os64_micros();
     static const char *const kLeft[2][3] = {{"pagehide", "visibilitychange", "unload"},
@@ -14583,8 +14600,11 @@ static void page_told_left(Page *p, bool closing, int64_t until)
             p->unload_at = event.at_us;
             p->unload_end = yonder_now_us();
         }
+        // After each, so a later listener that the time ends takes with it
+        // none of the pictures an earlier one asked for.
+        asks_forget(asks);
+        pictures_outlive(p, asked);
     }
-    pictures_outlive(p, asked);
     p->leaving = false;
     if (late)
         yonder_diag_failed(frames_diag(p), "leaving", "its listeners took all the time a page being left is given");
@@ -15389,6 +15409,7 @@ static void stream_drop(void)
     sheets_free(&g.stream.page);
     page_session_free(&g.stream.page);
     measured_forget(doc);
+    commit_forget(doc);
     window_host_going(g.stream.scripts);
     yonder_scripts_free(g.stream.scripts);
     preloads_free(&g.stream.page);
@@ -34470,6 +34491,16 @@ static void commit_take(const os64_html_document_t *doc, const os64_html_node_t 
     os64_memcpy(g.focus_value, text, g.focus_len);
 }
 
+// `doc` is going: `change` is judged by no control of it (commit_take). A
+// script's focus() takes one in a page that never reaches the screen too.
+static void commit_forget(const os64_html_document_t *doc)
+{
+    if (g.commit_node == NULL || g.commit_doc != doc)
+        return;
+    os64_html_release(g.commit_doc, g.commit_node);
+    g.commit_node = NULL;
+}
+
 // A document's word that the focus is taking `node` (commit_take) or
 // leaving it (whether `change` is owed), os64_dom_options_t.commit's, for
 // the document `opaque`.
@@ -35878,9 +35909,13 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         page_mark(fresh.scripts, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
         task_said(fresh.scripts, true, "DOMContentLoaded", &out, began);
         asks_perform(fresh.scripts, doc, false);
-        bool abandoned = g.finishing.abandoned;
+        bool given_up = g.stream.active || g.finishing.abandoned;
+        // While the finishing still names it: its listeners' reads of the
+        // page find it there.
+        if (given_up)
+            page_told_left(&fresh, false, leaving_deadline());
         os64_memset(&g.finishing, 0, sizeof(g.finishing));
-        if (g.stream.active || abandoned) {
+        if (given_up) {
             sheets_leave(&fresh);
             page_clear(&fresh);
             return;

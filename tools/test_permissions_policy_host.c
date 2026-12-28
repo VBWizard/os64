@@ -176,7 +176,10 @@ static const OldRow kOld[] = {
     {"another feature's origins", NULL, "unload 'none'; camera *", false},
     {"another feature first", NULL, "camera *; microphone *", false},
     {"any case, and spaces", NULL, " \t; UNLOAD   'SELF' ;", true},
-    {"twice, the last", NULL, "unload *; unload 'none'", false},
+    {"captured: twice, the first allowing", NULL, "unload *; unload 'none'", true},
+    {"captured: twice, the first refusing", NULL, "unload 'none'; unload *", false},
+    {"captured: twice by a comma, the first allowing", NULL, "unload *, unload 'none'", true},
+    {"captured: twice by a comma, the first refusing", NULL, "unload 'none', unload *", false},
     {"the newer header is asked first", "unload=()", "unload *", false},
     {"the newer header of other features", "camera=()", "unload *", true},
     {"the newer header refused", "unload=() junk", "unload *", true},
@@ -216,6 +219,18 @@ static void other_rules(void)
     hear(&heard, "Feature-Policy", "unload *");
     way_permissions_hear(&heard, "feature-policy", 14, NULL, 0);
     expect("and the older header", !gives(&heard, SELF, SELF));
+    hear(&heard, "Feature-Policy", "unload *");
+    expect("whatever a later line of it says", !gives(&heard, SELF, SELF));
+
+    // Two lines of the older header, as captured: the first one's list.
+    heard = (way_permissions_t){0};
+    hear(&heard, "Feature-Policy", "unload *");
+    hear(&heard, "Feature-Policy", "unload 'none'");
+    expect("the older header's first line allowing", gives(&heard, SELF, SELF));
+    heard = (way_permissions_t){0};
+    hear(&heard, "Feature-Policy", "unload 'none'");
+    hear(&heard, "Feature-Policy", "unload *");
+    expect("the older header's first line refusing", !gives(&heard, SELF, SELF));
 
     // An opaque document is its own self and nobody else's.
     heard = (way_permissions_t){0};

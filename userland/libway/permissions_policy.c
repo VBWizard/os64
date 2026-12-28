@@ -165,7 +165,9 @@ static bool is_space(char c)
 
 // `feature origin origin; feature ...`, a comma between lines or policies.
 // A feature with no origins is given to the document's own; `'none'` and
-// any word that is no origin name nobody.
+// any word that is no origin name nobody. A feature named twice keeps its
+// FIRST list, where the newer header's keeps its last, and a second line of
+// the header is more of the same list.
 static void parse_old(const char *s, size_t len, way_allowlist_t *unload)
 {
     for (size_t at = 0; at < len; at++) {
@@ -182,11 +184,9 @@ static void parse_old(const char *s, size_t len, way_allowlist_t *unload)
             }
             if (first) {
                 first = false;
-                ours = span_is_nocase(word, n, "unload");
-                if (ours) {
-                    os64_memset(unload, 0, sizeof(*unload));
+                ours = !unload->said && span_is_nocase(word, n, "unload");
+                if (ours)
                     unload->said = true;
-                }
                 continue;
             }
             if (!ours)
@@ -216,8 +216,10 @@ void way_permissions_hear(way_permissions_t *heard, const char *name, size_t nam
         if (value == NULL || !parse_dictionary(&in, &heard->unload))
             heard->refused = true;
     } else if (span_is_nocase(name, name_len, "feature-policy")) {
+        // Said, and to nobody: a later line, which could only add to what is
+        // lost here, gives nothing.
         if (value == NULL)
-            os64_memset(&heard->old_unload, 0, sizeof(heard->old_unload));
+            heard->old_unload = (way_allowlist_t){.said = true};
         else
             parse_old(value, value_len, &heard->old_unload);
     }

@@ -120,6 +120,10 @@ static void lv_heard_case(void) {
     check(yonder_scripts_tasks(g.page.scripts)==tasks && strstr(request_record_text(),"leaving:")==NULL,
           "leaving: a page that listens for none of them runs no task and has no line");
     lv_close();
+    lv_page("<p>one</p>",&s_window_identity,NULL,NULL);
+    page_told_left(&g.page,false,leaving_deadline());
+    check(yonder_scripts_binding(g.page.scripts)==NULL,"leaving: a page with no script and no handler is given no runtime to leave with");
+    lv_close();
     loop_scripts_off=true;
     loop_page("<body onpagehide=\"x()\">x");
     loop_scripts_off=false;
@@ -182,6 +186,17 @@ static void lv_time_case(void) {
     check(took>=(int64_t)LEAVING_MS*1000 && took<(int64_t)g.script_ms*1000,"leaving: in the time a leaving has and not a script's own");
     check(view_turns() && probe_text_is("out","two"),"leaving: and is whole");
     lv_is(lv_sent(),"first","what it sent before that is on its way, and the next event never came");
+    lv_close();
+    /* The runtime that ends with a later listener takes no earlier one's
+     * picture. */
+    lv_page("<script>onpagehide=function(){new Image().src='/i.gif'};onunload=function(){for(;;);}</script>",&s_window_identity,NULL,NULL);
+    fake_answer(NULL,"http://fixture.test/i.gif",200,"Content-Type: image/gif\r\n","GIF89a");
+    clock_step=1000;
+    page_told_left(&g.page,false,leaving_deadline());
+    clock_step=0;
+    check(!yonder_scripts_alive(g.page.scripts),"leaving: a listener past the time ends its page's scripts");
+    (void)lv_sent();
+    check(ol_sent("GET","http://fixture.test/i.gif",NULL)==1,"leaving: and the picture asked for before it is fetched");
     lv_close();
     /* The person's own limit where that is the shorter. */
     lv_page("<script>onpagehide=function(){for(;;);}</script>",&s_window_identity,NULL,NULL);
@@ -246,9 +261,86 @@ static void lv_doors_case(void) {
     s_storage=NULL;
 }
 
+/* WHAT A HANDLER ASKS OF THE PAGE'S WIDGETS is done to none of them, and
+ * holds nothing of a document that is freed next: on screen, as the window
+ * closes, while the page arrives, and while it waits to be shown. */
+#define LV_WIDGETS \
+    "<form id=f action=/form><input id=i required name=q></form><a id=l href=/link>l</a>" \
+    "<script>onpagehide=onunload=function(e){i.focus();i.blur();i.focus();f.reset();f.reportValidity();l.click();f.submit();" \
+    "f.requestSubmit();navigator.sendBeacon('/b',e.type)}</script>"
+static void lv_widgets_case(void) {
+    /* A field focused as the page arrives is what `change` is judged by; the
+     * page given up before it is shown lets it go. */
+    for (int waits=0;waits<2;waits++) {
+        loop_page(waits ? "<input id=i><script>i.focus()</script><link rel=stylesheet href=wait.css><p>x</p>"
+                        : "<input id=i><script>i.focus();document.addEventListener('DOMContentLoaded',"
+                          "function(){location.replace('/elsewhere')})</script>");
+        check(loop_settle() && (waits ? g.coming.active : g.stream.active),"leaving: a page that focused a field has not been shown");
+        if (waits) coming_drop();
+        check(g.commit_node==NULL,"leaving: and is gone with nothing of it held");
+        loop_drop();
+    }
+    lv_page(LV_WIDGETS,&s_window_identity,NULL,NULL);
+    const os64_work_id_t asked=pool_ids;
+    lv_go("<p>two</p>","http://fixture.test/two",false);
+    lv_is(lv_sent(),"pagehide|unload","a page whose listeners move the focus and reset a form");
+    check(g.nasks==0 && pool_ids==asked+1 && !g.stream.active,"leaving: and of what they asked nothing is left or done");
+    lv_close();
+
+    lv_page(LV_WIDGETS,&s_window_identity,NULL,NULL);
+    page_told_left(&g.page,true,leaving_deadline());
+    check(g.nasks==0,"leaving: nor as the window closes");
+    lv_is(lv_sent(),"pagehide|unload","where they are heard too");
+    lv_close();
+
+    for (int waits=0;waits<2;waits++) {
+        ol_open();
+        fake_answer(NULL,LV_TO,200,"","");
+        if (waits) {
+            loop_page(LV_WIDGETS "<link rel=stylesheet href=wait.css><p>x</p>");
+            check(loop_settle() && g.coming.active,"leaving: a page with widgets waits for its sheet");
+            coming_drop();
+        } else {
+            stream_window();
+            g.scripts_on=true; g.script_ms=5000; now_ms=100;
+            start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+            char *html=pad_page(LV_WIDGETS "<p>more</p>");
+            way_head_t h=stream_head("text/html","",false);
+            yonder_mail_post_head(g.stream.mail,&h);
+            stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+            free(html);
+            for (int i=0;i<50 && stream_turn();i++) {}
+            check(yonder_scripts_alive(g.stream.scripts),"leaving: a page with widgets has run its script as it arrives");
+            stream_drop();
+        }
+        check(g.nasks==0,waits ? "leaving: nor of one that waited" : "leaving: nor of one that arrived");
+        lv_is(lv_sent(),"pagehide|unload","heard before it was shown");
+        lv_close();
+    }
+}
+
+/* THROUGH A FRAME'S WINDOW a handler finds the same doors shut, a frame it
+ * makes there included, and what it sends goes out. */
+static void lv_through_frame_case(void) {
+    if (!s_frames_switch) return;
+    lv_page("<iframe id=a srcdoc='<p>f</p>'></iframe><script>"
+            "function tried(w){var x=new w.XMLHttpRequest;x.open('GET','/sync',false);var said;"
+            "try{x.send();said='sent'}catch(e){said=e.name}return String(w.open('/popped'))+' '+said}"
+            "onpagehide=function(){var w=frames[0],said=tried(w);w.fetch('/ff');"
+            "var n=document.createElement('iframe');document.body.appendChild(n);"
+            "navigator.sendBeacon('/b',said+'|'+tried(n.contentWindow))}</script>",&s_window_identity,NULL,NULL);
+    frames_scripts_settle();
+    fake_answer(NULL,"http://fixture.test/ff",200,"","");
+    lv_go("<p>two</p>","http://fixture.test/two",false);
+    lv_is(lv_sent(),"null NetworkError|null NetworkError","a frame's own open and synchronous request");
+    check(ol_sent("GET","http://fixture.test/ff",NULL)==1 && ol_sent("GET","http://fixture.test/sync",NULL)==0,
+          "leaving: a frame's fetch outlives them both");
+    lv_close();
+}
+
 /* A PAGE NEVER SHOWN hears them when its scripts ran: one still arriving
- * when another navigation takes its place, and one arrived that waits for
- * its sheet. */
+ * when another navigation takes its place, one that navigated from its
+ * DOMContentLoaded, and one arrived that waits for its sheet. */
 static void lv_unshown_case(void) {
     ol_open();
     fake_answer(NULL,LV_TO,200,"","");
@@ -264,6 +356,14 @@ static void lv_unshown_case(void) {
     check(g.stream.active && yonder_scripts_alive(g.stream.scripts),"leaving: a page still arriving has run its script");
     lv_go("<p>two</p>","http://fixture.test/two",false);
     lv_is(lv_sent(),"pagehideloading","one superseded while it arrived");
+    lv_close();
+
+    ol_open();
+    fake_answer(NULL,LV_TO,200,"","");
+    loop_page("<script>onpagehide=function(e){navigator.sendBeacon('/b',e.type+document.readyState)};"
+              "document.addEventListener('DOMContentLoaded',function(){location.replace('/elsewhere')})</script><p>one</p>");
+    check(loop_settle() && g.stream.active,"leaving: a page that navigates as its parse ends is on its way elsewhere");
+    lv_is(lv_sent(),"pagehideinteractive","one that navigated from DOMContentLoaded");
     lv_close();
 
     ol_open();
@@ -308,6 +408,8 @@ static void leaving_cases(void) {
         lv_time_case();
         lv_requests_case();
         lv_doors_case();
+        lv_widgets_case();
+        lv_through_frame_case();
         lv_unshown_case();
         lv_timing_case();
     }

@@ -2630,6 +2630,8 @@ static void member_bound(yonder_scripts_t *m, const os64_dom_child_t *child, os6
     m->context = context;
     binding_presenters(m);
     binding_services(m);
+    if (m->root->leaving)
+        os64_dom_leaving(m->dom);
     if (m->options.modern)
         m->modules = module_map_new(m);
     // The window's focus, as a root's binding takes it (ensure_runtime): a
@@ -5818,6 +5820,11 @@ bool yonder_scripts_leave(yonder_scripts_t *s)
     }
     s->leaving = true;
     os64_dom_leaving(s->dom);
+    // What is shut to the page is shut through its frames' windows, whose
+    // functions its handlers may call.
+    for (yonder_frame_t *f = s->frames; f != NULL; f = f->next)
+        if (f->own != NULL)
+            os64_dom_leaving(f->own->dom);
     return true;
 }
 

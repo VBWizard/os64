@@ -12,8 +12,8 @@
 // parsed as one: a capital in any key refuses the whole header, and a
 // feature named twice keeps its last list. The older Feature-Policy header,
 // which browsers still read, has a grammar of its own
-// (`feature origin origin; feature ...`) and is heard where the newer one
-// does not name the feature.
+// (`feature origin origin; feature ...`), keeps a feature's first list, and
+// is heard where the newer one does not name the feature.
 //
 // PURE, as way/origin.h is: no I/O, no clock, no globals, no allocation.
 // tools/test_permissions_policy_host.sh drives it, with one browser's

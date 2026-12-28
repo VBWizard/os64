@@ -133,6 +133,15 @@ mutants = [
     ('a-dead-page-woken-for-nothing', SCRIPTS,
      '        if ((named & (os64_dom_handler_bit("pagehide") | (s->options.unload_refused ? 0 : unload))) == 0)\n'
      '            return false;\n', '', CASES),
+    ('a-widget-ask-holds-the-page', YONDER, '        asks_forget(asks);\n', '        (void)asks;\n', CASES),
+    ('a-later-ask-takes-the-page-with-it', YONDER,
+     '    if (g.nasks > kept)\n        g.nasks = kept;\n', '', CASES),
+    ('a-page-that-navigates-as-it-ends-untold', YONDER,
+     '            page_told_left(&fresh, false, leaving_deadline());\n', '            (void)0;\n', CASES),
+    ('a-frames-doors-stay-open', SCRIPTS,
+     '            os64_dom_leaving(f->own->dom);\n', '            (void)0;\n', CASES),
+    ('a-new-frames-doors-stay-open', SCRIPTS,
+     '    if (m->root->leaving)\n        os64_dom_leaving(m->dom);\n', '', CASES),
     ('the-name-a-listener-set-carried', YONDER,
      'yonder_scripts_leaving(root) ? NULL : yonder_scripts_window_name', 'yonder_scripts_window_name', NAMES),
 ]

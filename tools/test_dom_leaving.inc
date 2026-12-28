@@ -2,7 +2,7 @@
  * dispatches as Chrome 159 makes them, the interface of two of them, what
  * no longer opens from inside a handler, the requests that outlive the
  * page, and the word a page is given for a listener it may not have. The
- * order the events come in is the host's (yonder's scripts.c). */
+ * order the events come in is the host's (yonder.c § Leaving a page). */
 
 #define LEAVING_URL "https://example.test/doc/page"
 
