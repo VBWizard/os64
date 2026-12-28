@@ -750,9 +750,13 @@ callback's timeout) are in the same table and draw from the same ids, and
 `clearTimeout` and `clearInterval` pass over them.
 
 The host drives it in its own clock (`options.now_ms`):
-`os64_dom_timer_next` answers the earliest due time, and
-`os64_dom_timer_fire` runs at most one due timer as one task. Two timers due
-together fire in the order they were set. An interval is re-armed before its
+`os64_dom_timer_next` says when one is next due, and
+`os64_dom_timer_fire` runs at most one due timer as one task: the first
+queued, a timer with no delay being queued as it is set and one with a
+delay at the first look after it falls due, by due time and then in the
+order set. `os64_dom_task_due` is that look, and says whether the page's
+next task is a timer or a message (MODERN_WEB.md § The order of the queued
+tasks). An interval is re-armed before its
 callback runs, so a callback that clears its own interval wins; a callback
 that clears the timer that is running finishes running.
 
@@ -2631,13 +2635,13 @@ has no WindowProxy to be the source. The poster is asked by origin alone
 through a live window's method: its WindowProxy is the source while its
 context still shows its document, and null after (IFRAME.md § A retired
 realm). The host runs
-them (`os64_dom_message_next` says when the oldest was posted, so a host
-can order them among its timers by time; `os64_dom_message_fire` runs
-one). A message whose targetOrigin the document's origin does not match
+them (`os64_dom_task_due` says when one is the page's next task,
+`os64_dom_message_next` when the oldest was posted, and
+`os64_dom_message_fire` runs one). A message whose targetOrigin the document's origin does not match
 as the task runs (binding origins compared as tuples, an opaque one by
 its token), or that nothing could hear, is dropped without a word
 and without entering the engine, at its own turn: a message behind it
-posted after a timer fell due waits for that timer, which may add its
+queued behind a timer waits for that timer, which may add its
 listener; else the clone is read in the target's
 realm and a MessageEvent `message` fired at window, with its data, the
 poster's origin, the poster's WindowProxy as `source`, `lastEventId` ""

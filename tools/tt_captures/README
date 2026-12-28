@@ -364,6 +364,18 @@ mode none)
     into a document that asks and out of one (moved): the one it is in by
     then decides. ?which= gives one section's rows.
 
+tt_hand_order.html, tt_hand_order.js, tt_hand_order_w.js,
+tt_hand_order_parsed.html (chrome_hand_order.txt; mode req)
+    Which of two things that a page queues in one task runs first, twenty
+    times each: a violation's event, a port's message, the window's own, a
+    file's read, a storage event, a worker's message and timers of 0, 1 and
+    4 ms, each way round, beside microtasks and animation frames, and with
+    the task busy past a timer's time; in the page, a frame (frame-) and a
+    worker (worker-). Then a message or a refusal that queues itself again
+    without end beside a timer of 0 and a frame (endless), and a refusal and
+    a timer while the document is parsed (parsed). None came out both ways.
+    ?which= gives one section's rows.
+
 tt_hand_documents.html (chrome_hand_documents.txt; mode req)
     What a default policy is asked by each markup member, by the kind of
     document its element is in: outside an HTML document never for options,

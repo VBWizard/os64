@@ -50,7 +50,7 @@ srcs=(userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/
     userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c
     userland/libsvg/{core,path,geometry,bounds,hit,measure,stroke,scene,paint,gradient,cache}.c
     userland/libway/origin.c userland/libway/sandbox.c userland/libway/csp.c userland/libway/suffix.c "$out/suffix_table.c" userland/libcanvas/gradient.c userland/libcanvas/core.c userland/libcanvas/path.c userland/libcanvas/shadow.c userland/libdraw2d/gradient.c userland/libdraw2d/paint.c userland/libdraw2d/stroke.c userland/libdraw2d/blur.c userland/libpng/encode.c userland/libos64/crc32.c)
-for name in core node collection content inner_text event timer window geometry classic chrome style mixin modern view \
+for name in core node collection content inner_text event timer task_number window geometry classic chrome style mixin modern view \
     storage performance url encoding screen base64 implementation attr all exception abort blob fetch xhr \
     browsing crypto subtle subtle_core report document frames data_transfer families trusted_types trusted_check meta_policies clone clone_pack message idle animation webanimation pointer state_chain options selection importmap controls elements members tables \
     forms validity compare custom observer streams \

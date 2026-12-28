@@ -225,8 +225,10 @@ typedef struct {
 } yonder_worker_item_t;
 
 // When `owner`'s oldest item was queued, on yonder_now_ms's clock, or
-// UINT64_MAX when it has none.
-uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner);
+// UINT64_MAX when it has none; and in `*number`, that item's place among the
+// owner's queued tasks (os64_dom_task_number), which says whether it runs
+// before the document's own (UINT64_MAX for none).
+uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner, uint64_t *number);
 // `owner`'s oldest item, taken: the caller runs it as a task of the owner,
 // hands it to yonder_workers_ran, and frees it with
 // yonder_workers_item_free. An END frees its record. The records of the
@@ -236,7 +238,7 @@ uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner)
 // one. Once it has handed on anything that is no task (a lane's record, a
 // failure's line for the record), it stops before the next task item and
 // answers false, so that item is judged against the document's timers by
-// its own time; and it hands on a bounded number before answering false,
+// its own number; and it hands on a bounded number before answering false,
 // so a burst of them does not hold the page's loop.
 bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_worker_item_t *item);
 // What a MESSAGE the owner ran leaves to do: a pack that broke a lane's
