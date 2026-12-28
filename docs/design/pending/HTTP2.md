@@ -1369,7 +1369,11 @@ or says more than it did:
   three digits, a request's method, scheme and path to be present
   (`:authority` may be absent, § 8.3.1), and a value to carry no NUL, CR
   or LF and no space or tab at either end (§ 8.2.1). CONNECT's different
-  pseudo-header set is not modelled (§ 2.10).
+  pseudo-header set is not modelled (§ 2.10). The connection takes those
+  spaces and tabs off a RESPONSE's values first (`h2_head_trim`, trailers
+  included, a pseudo-header's value left as it came), because Chrome 159
+  and Firefox 161 both do, and obey what is left, where the RFC calls the
+  head malformed. A server that sends one worked in both and reset here.
 - **Proof.** `tools/test_h2_host.sh` under ASan and UBSan, 630,000-odd
   checks in about eleven seconds: the Huffman code proved canonical and
   complete from its lengths; RFC 7541 C.1 to C.6, each block in both

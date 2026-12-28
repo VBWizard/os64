@@ -1337,12 +1337,6 @@ static bool on_h2_field(void *ctx, const h2_field_t *field)
             f->reply.status = (value[0] - '0') * 100 + (value[1] - '0') * 10 + (value[2] - '0');
         return true;
     }
-    while (value_len != 0 && (value[0] == ' ' || value[0] == '\t')) {
-        value++;
-        value_len--;
-    }
-    while (value_len != 0 && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t'))
-        value_len--;
     // The name NUL-terminated, for the reader of what the fetch depends on.
     // No name that reader knows is as long as this holds, so a longer one
     // is an observer's alone.

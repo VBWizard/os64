@@ -655,6 +655,44 @@ static void finish_dead(int dead_before)
     CHECK(peer_end() && host_bell_alive() == 0);
 }
 
+// Spaces and tabs round a value are taken off and the head obeyed: the
+// response's length holds its body to three bytes, and trailers end the
+// stream. A `:status` with one is a bad head.
+static void spaced_value_cases(void)
+{
+    int dead = atomic_load(&dead_calls);
+    fetch_t a;
+    char body[256];
+    size_t got;
+    h2_field_t spaced[] = {F(":status", "200"), F("content-length", " 3\t"), F("x-v", "\t a  b "), F("x-none", " \t")};
+    h2_field_t trailers[] = {F("x-sum", " s ")};
+    h2_field_t status[] = {F(":status", "200 ")};
+
+    begin();
+    fetch_init(&a, 3000);
+    CHECK(fetch_get(&a, conn, "/spaced") == H2_OK && server_request("/spaced") == 1);
+    peer_send_headers(1, spaced, 4, false);
+    peer_send_data(1, "abc", 3, false);
+    peer_send_headers(1, trailers, 1, true);
+    CHECK(fetch_head(&a) == H2_OK && strcmp(a.head, ":status: 200\ncontent-length: 3\nx-v: a  b\nx-none: \n") == 0);
+    CHECK(read_all(&a, body, sizeof(body), &got) == 0 && got == 3);
+    CHECK(h2_stream_ended(a.stream).how == H2_END_CLEAN);
+    fetch_done(&a);
+    fetch_init(&a, 3000);
+    CHECK(fetch_get(&a, conn, "/over") == H2_OK && server_request("/over") == 3);
+    peer_send_headers(3, spaced, 4, false);
+    peer_send_data(3, "abcd", 4, true);
+    CHECK(server_sees_rst(3, H2_ERR_PROTOCOL));
+    fetch_done(&a);
+    fetch_init(&a, 3000);
+    CHECK(fetch_get(&a, conn, "/status") == H2_OK && server_request("/status") == 5);
+    peer_send_headers(5, status, 1, true);
+    CHECK(server_sees_rst(5, H2_ERR_PROTOCOL) && fetch_head(&a) == H2_ENDED);
+    CHECK(h2_stream_ended(a.stream).how == H2_END_BAD_HEAD);
+    fetch_done(&a);
+    finish(dead);
+}
+
 static void head_cases(void)
 {
     int dead = atomic_load(&dead_calls);
@@ -2032,6 +2070,7 @@ int main(void)
     ending_cases();
     window_cases();
     head_cases();
+    spaced_value_cases();
     error_cases();
     queue_cases();
     wait_cases();
