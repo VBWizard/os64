@@ -265,8 +265,8 @@ mutants = [
      '    if (mine && s_measured.version == version && s_measured.width == width &&',
      '    if (mine && s_measured.width == width &&', WINDOW),
     ('join-measured-let-go-at-arrival', YONDER,
-     '    measured_forget(page_doc(&g.page));\n    g.page_serial++;',
-     '    g.page_serial++;', WINDOW),
+     '    measured_forget(page_doc(&g.page));\n    g.page.reloaded = kind == NAV_RELOAD;',
+     '    g.page.reloaded = kind == NAV_RELOAD;', WINDOW),
     # The count and the sentence, for every task kind.
     ('join-count-from-zero-each-task', YONDER,
      '    (void)yonder_scripts_geometry_stats(host, true);\n    s_task_phases',
