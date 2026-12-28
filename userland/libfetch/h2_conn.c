@@ -700,8 +700,8 @@ static bool is_named(const h2_field_t *f, const char *name)
 
 // A whole field block has arrived for the stream that `c->block.first`
 // names. Decoded with no lock, since the table must see it whoever it was
-// for, and its values' outer spaces taken off; then judged and handed to
-// its stream under the lock.
+// for, and its values' outer spaces taken off, a pseudo-header's excepted;
+// then judged and handed to its stream under the lock.
 static void on_block(h2_conn_t *c)
 {
     const h2_frame_t *first = &c->block.first;

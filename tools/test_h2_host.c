@@ -719,7 +719,8 @@ static h2_head_rule_t head(const h2_field_t *fields, size_t n, h2_head_kind_t ki
 }
 
 // h2_head_trim: spaces and tabs go from both ends of a regular field's value
-// and from nowhere else, and what is left passes the rules.
+// and from nowhere else, and the rules judge what is left: a CR, an LF or a
+// NUL in a value is refused with the spaces off it as it was with them on.
 static void trim_cases(void)
 {
     static const struct { const char *in, *out; } kValues[] = {
@@ -733,7 +734,12 @@ static void trim_cases(void)
         CHECK(list[0].value_len == 1 && list[0].value[0] == 'f');
         CHECK(list[1].value_len == want && memcmp(list[1].value, kValues[i].out, want) == 0);
         CHECK(list[1].name_len == 3 && memcmp(list[1].name, "x-v", 3) == 0);
+        bool legal = strpbrk(kValues[i].in, "\r\n") == NULL;
+        CHECK(head(list, 2, H2_HEAD_TRAILERS, legal ? 2 : 1) == (legal ? H2_HEAD_OK : H2_HEAD_VALUE_BYTES));
     }
+    h2_field_t nul[] = {{(const uint8_t *)"x-v", (const uint8_t *)" a\0b ", 3, 5, false}};
+    h2_head_trim(nul, 1);
+    CHECK(nul[0].value_len == 3 && head(nul, 1, H2_HEAD_TRAILERS, 0) == H2_HEAD_VALUE_BYTES);
     h2_field_t status[] = {F(":status", " 200"), F("a", " x")};
     h2_head_trim(status, 2);
     CHECK(status[0].value_len == 4 && status[1].value_len == 1);
