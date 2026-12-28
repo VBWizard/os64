@@ -225,7 +225,8 @@ static const char *kind(const os64_dirent_t *e)
     if (!dot || dot == e->name) return "File";
     if (os64_streq(dot, ".txt") || os64_streq(dot, ".md")) return "Text file";
     if (os64_streq(dot, ".png") || os64_streq(dot, ".jpg") || os64_streq(dot, ".jpeg") ||
-        os64_streq(dot, ".webp") || os64_streq(dot, ".bmp")) return "Image file";
+        os64_streq(dot, ".webp") || os64_streq(dot, ".bmp") || os64_streq(dot, ".gif") ||
+        os64_streq(dot, ".ico")) return "Image file";
     if (os64_streq(dot, ".c") || os64_streq(dot, ".h") || os64_streq(dot, ".s")) return "Source file";
     if (os64_streq(dot, ".pdf")) return "PDF document";
     return "File";

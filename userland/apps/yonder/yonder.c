@@ -15671,14 +15671,26 @@ static const char *picture_frame(Page *p, char *buf, size_t cap)
 // How the page's record names a picture: by its address, except that a
 // long data: address IS the picture, often kilobytes of base64, and may be
 // longer than the line it is written into, so it is named by its opening
-// and its length and the line keeps its reason. The record shortens a long
-// data: run itself (diag.c), but only a line that arrives whole.
-static const char *picture_name(const char *url, char *buf, size_t cap)
+// and its length, in `room` bytes or fewer (44 at least). The record
+// shortens a long data: run itself, whatever follows the address included
+// (diag.h), so a line whose tail may be long asks picture_name_room for the
+// room that keeps the whole run under that length.
+#define PICTURE_NAME_ROOM 96
+#define PICTURE_NAME_ROOM_LEAST 44
+static size_t picture_name_room(size_t tail)
+{
+    if (tail + PICTURE_NAME_ROOM <= YONDER_DIAG_DATA_RUN)
+        return PICTURE_NAME_ROOM;
+    // A tail too long for any name is cut by the record, in its middle.
+    return tail + PICTURE_NAME_ROOM_LEAST <= YONDER_DIAG_DATA_RUN ? YONDER_DIAG_DATA_RUN - tail : PICTURE_NAME_ROOM_LEAST;
+}
+static const char *picture_name(const char *url, size_t room, char *buf, size_t cap)
 {
     size_t n = os64_strlen(url);
-    if (!data_address(url, n) || n <= 200)
+    if (!data_address(url, n) || n <= room)
         return url;
-    os64_snprintf(buf, cap, "%.64s...(%lu bytes)", url, (unsigned long)n);
+    // 20: what follows the opening, "...(12345678 bytes)" at most here.
+    os64_snprintf(buf, cap, "%.*s...(%lu bytes)", (int)(room - 20), url, (unsigned long)n);
     return buf;
 }
 
@@ -17168,7 +17180,7 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
     if (named && !fetched) {
         yonder_diag_missing(diag, "picture-scheme", scheme, 1);
     } else if (url == NULL) {
-        const char *named_as = picture_name(addr, name, sizeof(name));
+        const char *named_as = picture_name(addr, PICTURE_NAME_ROOM, name, sizeof(name));
         if (refused != OS64_PAGE_REASON_OK)
             os64_snprintf(line, sizeof(line), "%.256s: the address was refused (%s)%s", named_as,
                           os64_page_reason_name(refused), frame);
@@ -17176,7 +17188,7 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
             os64_snprintf(line, sizeof(line), "%.256s: the address was refused%s", named_as, frame);
         yonder_diag_failed(diag, "picture", line);
     } else {
-        os64_snprintf(line, sizeof(line), "%s: %s%s", picture_name(url, name, sizeof(name)),
+        os64_snprintf(line, sizeof(line), "%s: %s%s", picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)),
                       p->modern && image_file_refused(p, url) ? "a file, which this document may not show"
                                                               : "past the pictures a page may name, or no memory",
                       frame);
@@ -17237,24 +17249,23 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
-    char why[128 + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
+    char why[128 + sizeof(product->seen) + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
     yonder_diag_t *diag = frames_diag(p);
-    url = picture_name(url, name, sizeof(name));
     picture_frame(p, frame, sizeof(frame));
+    const char *seen = product != NULL ? product->seen : "", *then = seen[0] != '\0' ? ": " : "";
     if (product != NULL && product->format != NULL) {
         yonder_diag_missing(diag, "image", product->format, 1);
         char key[OS64_FETCH_URL_MAX + 16];
-        os64_snprintf(key, sizeof(key), "picture %s", url);
-        if (product->why[0])
-            os64_snprintf(why, sizeof(why), "%s, %s%s", product->format, product->why, frame);
-        else
-            os64_snprintf(why, sizeof(why), "%s, which yonder does not decode%s", product->format, frame);
+        os64_snprintf(key, sizeof(key), "picture %s", picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)));
+        os64_snprintf(why, sizeof(why), "%s, %s%s%s%s", product->format,
+                      product->why[0] ? product->why : "which yonder does not decode", then, seen, frame);
         yonder_diag_fact(diag, key, why);
     } else {
-        os64_strcopy(why, sizeof(why), asked != NULL ? asked : product == NULL ? "no memory to fetch it" :
-                              product->why[0] != '\0' ? product->why : "no picture came");
-        char line[OS64_FETCH_URL_MAX + 80 + PICTURE_FRAME_SAID];
-        os64_snprintf(line, sizeof(line), "%s: %s%s", url, why, frame);
+        os64_snprintf(why, sizeof(why), "%s%s%s%s", asked != NULL ? asked : product == NULL ? "no memory to fetch it" :
+                              product->why[0] != '\0' ? product->why : "no picture came", then, seen, frame);
+        char line[OS64_FETCH_URL_MAX + sizeof(why) + 8];
+        const size_t room = picture_name_room(os64_strlen(why) + 2);
+        os64_snprintf(line, sizeof(line), "%s: %s", picture_name(url, room, name, sizeof(name)), why);
         yonder_diag_failed(diag, asked != NULL ? "picture" : "picture-fetch", line);
     }
     if (page_root(p) == &g.page)
@@ -17268,7 +17279,7 @@ static void pictures_judge(Page *p);
 static void picture_fact(Page *p, const Picture *pic, const char *what)
 {
     char key[OS64_FETCH_URL_MAX + 16], name[128], said[96 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
-    os64_snprintf(key, sizeof(key), "picture %s", picture_name(pic->url, name, sizeof(name)));
+    os64_snprintf(key, sizeof(key), "picture %s", picture_name(pic->url, PICTURE_NAME_ROOM, name, sizeof(name)));
     os64_snprintf(said, sizeof(said), "%s%s", what, picture_frame(p, frame, sizeof(frame)));
     yonder_diag_fact(frames_diag(p), key, said);
 }
@@ -27767,7 +27778,8 @@ static void media_failed(uint64_t serial, const char *line, const os64_html_node
     if (line == NULL) {
         media_element_name(node, element, sizeof(element));
         os64_snprintf(made, sizeof(made), "%s: %s, %s: %s (no request made)",
-                      url[0] != '\0' ? picture_name(url, name, sizeof(name)) : "(no address)", element, class, why);
+                      url[0] != '\0' ? picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)) : "(no address)",
+                      element, class, why);
         line = made;
     }
     yonder_diag_failed(p != NULL ? p->diag : NULL, "media", line);
@@ -27837,7 +27849,7 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
                                                    "a sound's or a video's bytes are not kept") : NULL;
     yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),
                                 yonder_scripts_referrer(host), serial, cors, g.way.agent, g.way.identity, blob,
-                                picture, element, picture_name(url, name, sizeof(name)), false, tap};
+                                picture, element, picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)), false, tap};
     yonder_media_t *session = yonder_media_open(&r);
     os64_dom_blob_release(blob);
     yonder_net_tap_done(tap);
