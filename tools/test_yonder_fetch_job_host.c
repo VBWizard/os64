@@ -167,6 +167,8 @@ typedef struct {
     bool beacon;                        // navigator.sendBeacon's
     bool worker;                        // a worker's script asks (the job's token)
     bool style;                         // native stylesheet response, never script delivery
+    bool media;                         // a media element's, a <video>'s with `video`
+    bool video, range_whole;
     yonder_net_tap_t *tap;              // the record's tap, the job's to let go; NULL for none
 } Ask;
 
@@ -218,6 +220,8 @@ static yonder_fetch_job_t *job_of(const Ask *a)
     j->script = a->script;
     j->classic = a->classic;
     j->beacon = a->beacon;
+    j->video = a->video;
+    j->range_whole = a->range_whole;
     j->worker = a->worker ? 5 : 0;
     return j;
 }
@@ -231,6 +235,8 @@ static yonder_fetched_t *run(const Ask *a)
     void *out = NULL;
     if (a->style)
         yonder_fetch_style_run(j, cancel_cb, NULL, &out);
+    else if (a->media)
+        yonder_fetch_media_run(j, cancel_cb, NULL, &out);
     else
         yonder_fetch_run(j, cancel_cb, NULL, &out);
     yonder_fetch_release(j, NULL);
@@ -1532,7 +1538,10 @@ static yonder_fetched_t *run_piped(const Ask *a, yonder_fetch_pipe_t **pipe)
     if (j == NULL)
         return NULL;
     void *out = NULL;
-    yonder_fetch_run(j, cancel_cb, NULL, &out);
+    if (a->media)
+        yonder_fetch_media_run(j, cancel_cb, NULL, &out);
+    else
+        yonder_fetch_run(j, cancel_cb, NULL, &out);
     yonder_fetch_release(j, NULL);
     return out;
 }
@@ -1885,6 +1894,101 @@ static void streamed_cache_cases(const char *page)
     expect("streamed cache: the POST's head invalidated the kept GET", g != NULL && g->served == WAY_SERVED_NETWORK &&
            nfake_requests == before + 1, NULL);
     yonder_fetched_free(g);
+}
+
+// A media element's first request, whose Range line asks for the whole
+// (`bytes=0-`), and the cache: answered from it and kept in it as a plain
+// GET is, whether the server answered 200 or with a 206 that is all of it;
+// a 206 that is not all of it is never kept, and drops what was.
+static void media_cache_cases(const char *page)
+{
+#define KEPT_FOR "Content-Type: audio/wav\r\nCache-Control: max-age=600\r\n"
+    static const struct { const char *name; int32_t status; const char *headers; bool kept; } rows[] = {
+        {"a 200", 200, KEPT_FOR, true},
+        {"a 206 for all of it", 206, KEPT_FOR "Content-Range: bytes 0-9/10\r\nX-After: 1\r\n", true},
+        {"a 206 for its first bytes", 206, KEPT_FOR "Content-Range: bytes 0-9/20\r\n", false},
+        {"a 206 for its last bytes", 206, KEPT_FOR "Content-Range: bytes 10-19/20\r\n", false},
+        {"a 206 of a length not said", 206, KEPT_FOR "Content-Range: bytes 0-9/*\r\n", false},
+        {"a 206 longer than what came", 206, KEPT_FOR "Content-Range: bytes 0-10/11\r\n", false},
+        {"a 206 that names no range", 206, KEPT_FOR, false},
+    };
+    char name[160], url[64];
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        fresh();
+        snprintf(url, sizeof(url), "https://a.test/sound%zu.wav", i);
+        fake_answer(NULL, url, rows[i].status, rows[i].headers, "ten bytes.");
+        Ask ask = {page, url, .mode = WAY_MODE_NO_CORS, .credentials = WAY_CREDENTIALS_INCLUDE,
+                   .headers = "Range: bytes=0-\r\n", .media = true, .video = i % 2 != 0, .range_whole = true};
+        yonder_fetch_pipe_t *pipe;
+        yonder_fetched_t *g = run_piped(&ask, &pipe);
+        snprintf(name, sizeof(name), "media cache: %s is the network's own answer", rows[i].name);
+        expect(name, g != NULL && g->ok && g->streamed && g->served == WAY_SERVED_NETWORK &&
+                         g->status == rows[i].status && nfake_requests == 1, g ? g->why : NULL);
+        yonder_fetched_free(g);
+        yonder_fetch_pipe_release(pipe);
+        snprintf(name, sizeof(name), "media cache: %s, asked for with its range", rows[i].name);
+        expect(name, strstr(fake_requests[0].extra, "Range: bytes=0-\r\n") != NULL && fake_requests[0].identity,
+               fake_requests[0].extra);
+        snprintf(name, sizeof(name), "media cache: %s, as the element it is for", rows[i].name);
+        expect_text(name, field(0, "Sec-Fetch-Dest"), ask.video ? "video" : "audio");
+
+        g = run(&ask);
+        snprintf(name, sizeof(name), "media cache: %s is %s", rows[i].name, rows[i].kept ? "kept" : "not kept");
+        expect(name, g != NULL && g->ok && nfake_requests == (rows[i].kept ? 1 : 2) &&
+                         g->served == (rows[i].kept ? WAY_SERVED_KEPT : WAY_SERVED_NETWORK), g ? g->why : NULL);
+        if (rows[i].kept) {
+            snprintf(name, sizeof(name), "media cache: %s is served as the whole reply", rows[i].name);
+            expect(name, g != NULL && g->status == 200 && g->body_len == 10 && !memcmp(g->body, "ten bytes.", 10) &&
+                             has_line(g, "Content-Type: audio/wav\r\n") && strstr(g->headers, "Content-Range") == NULL &&
+                             (rows[i].status == 200 || has_line(g, "X-After: 1\r\n")), g ? g->headers : NULL);
+        }
+        yonder_fetched_free(g);
+        // Any other request for the address, with no range, is answered alike.
+        g = run(&(Ask){page, url, .credentials = WAY_CREDENTIALS_INCLUDE});
+        snprintf(name, sizeof(name), "media cache: %s, to a plain GET after it", rows[i].name);
+        expect(name, g != NULL && g->ok &&
+                         (g->served == WAY_SERVED_KEPT) == rows[i].kept, g ? g->why : NULL);
+        yonder_fetched_free(g);
+    }
+
+    // A page's own request with that line is no media element's: a 206 for
+    // all of it is not kept.
+    fresh();
+    fake_answer(NULL, "https://a.test/own.wav", 206, rows[1].headers, "ten bytes.");
+    Ask own = {page, "https://a.test/own.wav", .headers = "Range: bytes=0-\r\n"};
+    yonder_fetched_free(run(&own));
+    yonder_fetched_t *g = run(&own);
+    expect("media cache: a page's own bytes=0- is as it was", g != NULL && g->served == WAY_SERVED_NETWORK &&
+           nfake_requests == 2, g ? g->why : NULL);
+    yonder_fetched_free(g);
+
+    // A stale kept sound is asked about with its validator beside the
+    // range; the 304 serves it, and a part instead drops it.
+    fresh();
+    fake_answer_t *v = fake_answer(NULL, "https://a.test/stale.wav", 200,
+                                   "Content-Type: audio/wav\r\nETag: \"s1\"\r\nCache-Control: max-age=0\r\n", "ten bytes.");
+    Ask stale = {page, "https://a.test/stale.wav", .mode = WAY_MODE_NO_CORS, .credentials = WAY_CREDENTIALS_INCLUDE,
+                 .headers = "Range: bytes=0-\r\n", .media = true, .range_whole = true};
+    yonder_fetched_free(run(&stale));
+    v->status = 304;
+    v->headers = "ETag: \"s1\"\r\nCache-Control: max-age=0\r\n";
+    v->body = NULL;
+    g = run(&stale);
+    expect("media cache: a stale one is asked about, and its 304 serves it whole",
+           g != NULL && g->ok && g->served == WAY_SERVED_CONFIRMED && g->status == 200 && g->body_len == 10 &&
+               strstr(fake_requests[1].extra, "If-None-Match: \"s1\"\r\n") != NULL &&
+               strstr(fake_requests[1].extra, "Range: bytes=0-\r\n") != NULL, g ? g->why : NULL);
+    yonder_fetched_free(g);
+    v->status = 206;
+    v->headers = "Content-Type: audio/wav\r\nETag: \"s2\"\r\nContent-Range: bytes 0-4/20\r\n";
+    v->body = "other";
+    yonder_fetched_free(run(&stale));
+    g = run(&stale);
+    expect("media cache: a part of a newer one drops the one that was kept",
+           g != NULL && g->served == WAY_SERVED_NETWORK && strstr(fake_requests[3].extra, "If-None-Match") == NULL,
+           fake_requests[3].extra);
+    yonder_fetched_free(g);
+#undef KEPT_FOR
 }
 
 static void native_styles(void)
@@ -2388,6 +2492,7 @@ static void http_cache_cases(void)
     fresh();
     module_bytecode_cases(page);
     streamed_cache_cases(page);
+    media_cache_cases(page);
     cache_sweep(page, SWEEP_STORE);
     cache_sweep(page, SWEEP_KEPT);
     cache_sweep(page, SWEEP_CONFIRMED);

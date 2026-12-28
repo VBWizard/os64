@@ -2754,7 +2754,8 @@ static void agent_identity_cases(void)
     static const char *const firefox_rows[WAY_DESTS] = {
         [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
         [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
-        [WAY_DEST_BEACON] = "u=6",      // Firefox 161's, off a server's log for a page of ours
+        // Firefox 161's, off a server's log for a page of ours.
+        [WAY_DEST_BEACON] = "u=6", [WAY_DEST_AUDIO] = "u=4", [WAY_DEST_VIDEO] = "u=4",
     };
     for (int d = 0; d < WAY_DESTS; d++) {
         const char *got = firefox->identity.priority[d], *want = firefox_rows[d];
@@ -2780,6 +2781,19 @@ static void agent_identity_cases(void)
     expect_text("identity: Chrome's line for a beacon over HTTP/2, captured",
                 chrome->identity.h2_priority[WAY_DEST_BEACON], "u=4, i");
     expect("identity: and the weight that goes with it", chrome->identity.h2_weight[WAY_DEST_BEACON] == 110, NULL);
+    // A media element's request, off a server's log for pages of ours: one
+    // line and one Accept for a sound and a picture in Chrome, two Accepts
+    // in Firefox, here without the types yonder cannot read.
+    for (int d = WAY_DEST_AUDIO; d <= WAY_DEST_VIDEO; d++) {
+        expect_text("identity: Chrome's line for a media element over HTTP/2, captured",
+                    chrome->identity.h2_priority[d], "i");
+        expect("identity: and its weight", chrome->identity.h2_weight[d] == 147, NULL);
+        expect_text("identity: Chrome's Accept for a media element, captured", chrome->identity.accept[d], "*/*");
+    }
+    expect_text("identity: Firefox's Accept for an <audio>, captured", firefox->identity.accept[WAY_DEST_AUDIO],
+                "audio/wav,audio/*;q=0.9,video/*;q=0.6,*/*;q=0.5");
+    expect_text("identity: Firefox's Accept for a <video>, captured", firefox->identity.accept[WAY_DEST_VIDEO],
+                "video/*;q=0.9,audio/*;q=0.6,*/*;q=0.5");
     expect("identity: Safari sends no client hints", safari->identity.hints == NULL, NULL);
     expect_text("identity: Safari's language, cited", safari->identity.language, "en-US,en;q=0.9");
     const yonder_agent_preset_t *own = yonder_agent_preset(0);
@@ -2799,8 +2813,9 @@ static void agent_identity_cases(void)
     // standard: Chrome's alone, as captured.
     for (size_t i = 0; i < yonder_agent_npresets(); i++) {
         const yonder_agent_preset_t *p = yonder_agent_preset(i);
-        expect("identity: only Chrome's elements name their origin past the standard",
+        expect("identity: only Chrome's elements name their origin past the standard, and its posters",
                way_identity_element_origin(&p->identity) == (p == chrome) &&
+                   way_identity_poster_cors(&p->identity) == (p == chrome) &&
                    way_identity_post_origin(&p->identity) == (p == chrome), p->name);
     }
     expect("identity: yonder's own and Safari send no hints",
@@ -3245,7 +3260,13 @@ static void wire_table_cases(void)
         for (int d = 0; d < WAY_DESTS; d++)
             for (size_t k = 0; k < sizeof(kNever) / sizeof(kNever[0]); k++) {
                 const char *a = yonder_agent_preset(i)->identity.accept[d];
-                honest &= a == NULL || strstr(a, kNever[k]) == NULL;
+                // A video is for a media element alone, and there never in
+                // the containers nothing here reads.
+                bool media = d == WAY_DEST_AUDIO || d == WAY_DEST_VIDEO;
+                if (media && strcmp(kNever[k], "video/") == 0)
+                    honest &= a == NULL || (strstr(a, "/webm") == NULL && strstr(a, "/ogg") == NULL);
+                else
+                    honest &= a == NULL || strstr(a, kNever[k]) == NULL;
             }
     expect("wire: no preset's Accept names a type yonder cannot decode", honest, NULL);
     expect("wire: the browsers and yonder's own say keep-alive; the costumes say nothing",

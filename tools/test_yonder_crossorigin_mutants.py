@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to what an element's `crossorigin` does
 (ORIGIN.md § 11): a classic script's CORS request and what its page is told
-of its errors, and the page's origin a Chrome agent names to its own host,
+of its errors, the page's origin a Chrome agent names to its own host, and
+what a sound's, a video's and a poster's requests say and may be kept as,
 against the harnesses that hold each rule. A mutant is CAUGHT when its
 harness fails, and MISSED when it passes, which means a test is missing and
 gets written. A build failure is neither.
@@ -33,7 +34,11 @@ JOB = 'userland/apps/yonder/script_job.c'
 DECODE = 'userland/apps/yonder/script_decode.c'
 SHEET = 'userland/apps/yonder/sheet.c'
 PICTURE = 'userland/apps/yonder/picture.c'
+MEDIA = 'userland/apps/yonder/media.c'
+FETCH = 'userland/apps/yonder/fetch_job.c'
 WAY = 'bash tools/test_way_origin_host.sh'
+THREADS = 'bash tools/test_yonder_media_threads_host.sh'
+FETCHES = 'bash tools/test_yonder_fetch_job_host.sh'
 DOM = 'bash tools/test_dom_host.sh --report'
 WORKER = 'bash tools/test_yonder_script_job_host.sh'
 WINDOW = 'YONDER_LOOP_ONLY=1 bash tools/test_yonder_scripts_host.sh'
@@ -75,6 +80,25 @@ mutants = [
      '        os64_memcpy(types + n, h.value', WAY),
     ('any-header-is-a-content-type', ORIGIN,
      '        if (!is_nocase(h.name, h.name_len, "Content-Type"))\n            continue;\n', '', WAY),
+    # 4. A media element's request: its range, and the cache behind it.
+    ('the-first-request-has-no-range', MEDIA,
+     '(from > 0 || is_scheme(m->url, "http:") || is_scheme(m->url, "https:"))', 'from > 0', THREADS),
+    ('a-data-address-has-a-range', MEDIA,
+     '(from > 0 || is_scheme(m->url, "http:") || is_scheme(m->url, "https:"))', 'true', THREADS),
+    ('a-seek-may-use-the-cache', MEDIA, 'job->range_whole = from == 0;', 'job->range_whole = true;', THREADS),
+    ('a-video-asks-as-a-sound', MEDIA, '    job->video = m->picture;\n', '', THREADS),
+    ('the-first-parts-version-is-forgotten', MEDIA, "        if (m->validator[0] == '\\0')\n", '        if (false)\n', THREADS),
+    ('its-whole-uses-no-cache', FETCH, 'while (!range && !job->range_whole && way_header_next(',
+     'while (!range && way_header_next(', FETCHES),
+    ('a-part-is-kept-as-the-whole', FETCH, 'first == 0 && total >= 0 && (uint64_t)total == got->body_len', 'true', FETCHES),
+    ('it-is-kept-as-a-part', FETCH, '        e->status = 200;\n', '        e->status = head->status;\n', FETCHES),
+    ('it-is-kept-with-its-range', FETCH, '        if (head->status == 206)\n', '        if (false)\n', FETCHES),
+    ('a-videos-body-does-not-stream', FETCH, ' || destination == WAY_DEST_VIDEO;', ';', FETCHES),
+    # 5. A video's poster.
+    ('every-agents-poster-follows-the-word', YONDER,
+     'way_identity_poster_cors(g.way.identity)\n', 'true\n', WINDOW),
+    ('no-poster-follows-the-word', YONDER,
+     'way_identity_poster_cors(g.way.identity)\n', 'false\n', WINDOW),
 ]
 
 caught, missed, unbuilt = [], [], []
