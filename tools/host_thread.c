@@ -17,7 +17,8 @@ static struct {
     void *arg;
 } s_threads[HOST_THREADS];
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool s_refuse;
+static pthread_cond_t s_released = PTHREAD_COND_INITIALIZER;
+static bool s_refuse, s_hold;
 static uint64_t s_last_stack;
 static char s_last_name[32];
 
@@ -25,6 +26,15 @@ void host_thread_refuse_next(void)
 {
     pthread_mutex_lock(&s_lock);
     s_refuse = true;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void host_thread_hold(bool hold)
+{
+    pthread_mutex_lock(&s_lock);
+    s_hold = hold;
+    if (!hold)
+        pthread_cond_broadcast(&s_released);
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -55,6 +65,8 @@ static void *trampoline(void *arg)
 {
     int i = (int)(intptr_t)arg;
     pthread_mutex_lock(&s_lock);
+    while (s_hold)
+        pthread_cond_wait(&s_released, &s_lock);
     int64_t (*fn)(void *) = s_threads[i].fn;
     void *fn_arg = s_threads[i].arg;
     pthread_mutex_unlock(&s_lock);

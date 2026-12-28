@@ -132,6 +132,33 @@ static int s_runtimes, s_doms, s_stores, s_spinning;
 static int s_echoed;    // echoes an "echo" worker has posted back
 static int s_runtime_refuse, s_binding_refuse;
 static size_t s_runtime_memory, s_runtime_stack;
+// Counts that only grow: runtimes and bindings made, and messages a binding
+// was handed.
+static int s_runtimes_made, s_doms_made, s_delivered;
+
+// Where a worker's thread is kept until the case lets it go, so that the
+// window's side acts while the thread is exactly there: before its
+// function (host_thread_hold), its runtime made and not yet looked at, its
+// script at its end, or about to take its next task.
+typedef enum { HOLD_NOWHERE, HOLD_BIRTH, HOLD_RUNTIME, HOLD_SCRIPT, HOLD_TASK } HoldPlace;
+static int s_hold;      // the HoldPlace in force
+static int s_held;      // threads hold_here keeps now
+
+static void hold_here(HoldPlace place)
+{
+    if (__atomic_load_n(&s_hold, __ATOMIC_ACQUIRE) != (int)place)
+        return;
+    __atomic_add_fetch(&s_held, 1, __ATOMIC_ACQ_REL);
+    while (__atomic_load_n(&s_hold, __ATOMIC_ACQUIRE) == (int)place)
+        usleep(200);
+    __atomic_sub_fetch(&s_held, 1, __ATOMIC_ACQ_REL);
+}
+
+static void hold_at(HoldPlace place)
+{
+    host_thread_hold(place == HOLD_BIRTH);
+    __atomic_store_n(&s_hold, (int)place, __ATOMIC_RELEASE);
+}
 
 os64_js_status_t os64_js_create_with_teardown(const os64_js_config_t *config, os64_js_teardown_policy_t policy,
                                               const char *caller_abi, os64_js_runtime_t **out,
@@ -147,6 +174,8 @@ os64_js_status_t os64_js_create_with_teardown(const os64_js_config_t *config, os
     __atomic_store_n(&s_runtime_stack, config->limits.stack_bytes, __ATOMIC_RELAXED);
     *out = calloc(1, sizeof(**out));
     __atomic_add_fetch(&s_runtimes, 1, __ATOMIC_ACQ_REL);
+    __atomic_add_fetch(&s_runtimes_made, 1, __ATOMIC_ACQ_REL);
+    hold_here(HOLD_RUNTIME);
     return OS64_JS_OK;
 }
 
@@ -281,7 +310,11 @@ os64_js_status_t os64_js_run(os64_js_runtime_t *runtime, const void *source, siz
     os64_dom_t *dom = runtime->dom;
     if (strcmp(word, "echo") == 0)
         dom->mode = RUN_ECHO;
-    else if (strcmp(word, "throw") == 0)
+    else if (strcmp(word, "hold") == 0) {
+        // An echo whose script is kept at its end, and hears no cancel there.
+        dom->mode = RUN_ECHO;
+        hold_here(HOLD_SCRIPT);
+    } else if (strcmp(word, "throw") == 0)
         runtime->threw = true;
     else if (strcmp(word, "close") == 0)
         dom->closed = true;
@@ -320,6 +353,7 @@ os64_dom_t *os64_dom_create_worker(os64_js_runtime_t *runtime, const os64_dom_wo
     dom->runtime = runtime;
     runtime->dom = dom;
     __atomic_add_fetch(&s_doms, 1, __ATOMIC_ACQ_REL);
+    __atomic_add_fetch(&s_doms_made, 1, __ATOMIC_ACQ_REL);
     return dom;
 }
 
@@ -496,6 +530,7 @@ os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t work
     memset(refusal, 0, sizeof(*refusal));
     memset(outcome, 0, sizeof(*outcome));
     check(worker == dom->token, "a message reaches the worker it was posted to");
+    __atomic_add_fetch(&s_delivered, 1, __ATOMIC_ACQ_REL);
     if (dom->mode == RUN_PORT && pack_length == 4) {
         uint32_t n;
         memcpy(&n, pack, 4);
@@ -687,7 +722,12 @@ bool os64_dom_port_closed(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane)
     return true;
 }
 
-size_t os64_dom_lanes_owed(const os64_dom_t *dom) { return dom->owed != 0; }
+// Asked before each task, which is where HOLD_TASK keeps a thread.
+size_t os64_dom_lanes_owed(const os64_dom_t *dom)
+{
+    hold_here(HOLD_TASK);
+    return dom->owed != 0;
+}
 
 void os64_dom_lanes_settle(os64_dom_t *dom)
 {
@@ -1581,6 +1621,55 @@ static void case_leave(void)
     check(__atomic_load_n(&s_stores, __ATOMIC_ACQUIRE) == 0, "every hold on the blob store is let go");
 }
 
+// A worker that has not got going when its page goes, as after a page
+// closed right behind its `new Worker` and a post: its thread is kept at
+// `place` with a message queued and not taken, the window leaves (`leaving`)
+// or the owner alone goes, and only then does the thread run on. It goes no
+// further than the next place it looks: no runtime for one not started, no
+// binding for one still making its runtime, and the message is dropped, not
+// delivered.
+static void case_gone_early(HoldPlace place, bool leaving)
+{
+    yonder_workers_t *w = yonder_workers_new(&kEnv);
+    int runtimes = __atomic_load_n(&s_runtimes_made, __ATOMIC_ACQUIRE);
+    int doms = __atomic_load_n(&s_doms_made, __ATOMIC_ACQUIRE);
+    int delivered = __atomic_load_n(&s_delivered, __ATOMIC_ACQUIRE);
+    hold_at(place);
+    os64_dom_link_t t = start(w, kOther, "http://test/early.js");
+    give_script(w, t, "hold");
+    check(post(w, t, pack_of(7), 4) == OS64_DOM_LINK_OK, "a post to a worker not yet going is queued");
+    (void)yonder_workers_turn(w);
+    check(host_thread_alive() == 1 && yonder_workers_counts(w).live == 1, "it has been given a thread");
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (place != HOLD_BIRTH && __atomic_load_n(&s_held, __ATOMIC_ACQUIRE) == 0 && now_us() < deadline)
+        usleep(200);
+    check(__atomic_load_n(&s_held, __ATOMIC_ACQUIRE) == (place != HOLD_BIRTH), "its thread is where it is kept");
+    if (leaving)
+        yonder_workers_leave_begin(w);
+    else
+        yonder_workers_owner_gone(w, t);
+    hold_at(HOLD_NOWHERE);
+    if (!leaving) {
+        deadline = now_us() + 10u * 1000000u;
+        while (yonder_workers_counts(w).live != 0 && now_us() < deadline) {
+            (void)yonder_workers_turn(w);
+            usleep(200);
+        }
+        yonder_workers_counts_t c = yonder_workers_counts(w);
+        check(c.live == 0 && c.ended == 1 && c.terminated == 1, "a worker its owner left early ends, terminated");
+    }
+    yonder_workers_free(w);
+    check(host_thread_alive() == 0 && host_bell_alive() == 0, "its thread and bell are closed");
+    check(__atomic_load_n(&s_runtimes_made, __ATOMIC_ACQUIRE) == runtimes + (place != HOLD_BIRTH),
+          "a worker not started when its page went makes no runtime");
+    check(__atomic_load_n(&s_doms_made, __ATOMIC_ACQUIRE) == doms + (place >= HOLD_SCRIPT),
+          "nor one still making its runtime a binding");
+    check(__atomic_load_n(&s_delivered, __ATOMIC_ACQUIRE) == delivered, "a message not taken when its page went is dropped");
+    check(__atomic_load_n(&s_runtimes, __ATOMIC_ACQUIRE) == 0 && __atomic_load_n(&s_doms, __ATOMIC_ACQUIRE) == 0 &&
+              __atomic_load_n(&s_stores, __ATOMIC_ACQUIRE) == 0,
+          "and nothing of its is left");
+}
+
 int main(void)
 {
     yonder_workers_env_t no_ring = kEnv;
@@ -1613,6 +1702,10 @@ int main(void)
 
     case_leave();
     check(host_bell_alive() == 0, "every bell is closed after the leave");
+    for (HoldPlace place = HOLD_BIRTH; place <= HOLD_TASK; place++) {
+        case_gone_early(place, true);
+        case_gone_early(place, false);
+    }
     check(__atomic_load_n(&s_rings, __ATOMIC_ACQUIRE) > 0, "the window was rung");
 
     printf("yonder workers: %d checks, %d failed\n", s_checks, s_failed);
