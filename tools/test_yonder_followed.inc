@@ -125,6 +125,14 @@ static const FwRow kFwRows[]={
     {.name="and none to the page",.act="l.rel='noreferrer';l.target='_top';l.click()",.went="page GET /to from -"},
     {.name="noopener alone keeps it",.act="l.rel='noopener';l.click()",.went="GET /to from /k.html"},
     {.name="a form's noreferrer keeps it",.act="f.rel='noreferrer';f.submit()",.went="GET /send?q=one from /k.html"},
+    /* The policy is the act's: what the document says while the ask waits
+     * for the frames' turn is the next request's. */
+#define FW_SAYS(word) "document.head.innerHTML='<meta name=referrer content=" word ">';"
+    {.name="a link keeps the policy it was clicked under",.act="l.click();" FW_SAYS("no-referrer"),.went="GET /to from /k.html"},
+    {.name="and gains no looser one",.act=FW_SAYS("no-referrer") "l.click();" FW_SAYS("unsafe-url"),.went="GET /to from -"},
+    {.name="one aimed at the page keeps it",.act="l.target='_top';" FW_SAYS("origin") "l.click();" FW_SAYS("unsafe-url"),
+     .went="page GET /to from /"},
+    {.name="and a frame's form",.act=FW_SAYS("no-referrer") "f.submit();" FW_SAYS("unsafe-url"),.went="GET /send?q=one from -"},
     {.name="another origin's frame sends its own origin to its own server",.url=FW_OTHER,.act="l.click()",
      .went="GET https://other.test/to from https://other.test/k.html"},
 
