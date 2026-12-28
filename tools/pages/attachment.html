@@ -14,7 +14,7 @@ li{margin:10px 0}
 <p>A server can say that what it sends is to be saved and not shown, even
 when it is a page the browser could show. (The page must be served by
 <code>tools/pages_serve.py</code>, and frames must be on in
-<code>yonder.conf</code> for steps 3 and 4.)</p>
+<code>yonder.conf</code> for steps 3 to 5.)</p>
 <ol>
 <li><a href="attachment-note.html?disposition=attachment;%20filename=%22my%20note.html%22">Press
 this link.</a> A window asks where to save <code>my note.html</code>. Press
@@ -23,11 +23,18 @@ Save. This page stays, and the file is in your downloads folder.</li>
 this link.</a> The same note, sent to be shown: a yellow page opens and
 nothing is asked. Press Back.</li>
 <li><a href="attachment-note.html?disposition=attachment" target="box">Press
-this link.</a> It is aimed at the frame below. A window asks where to save
+this link.</a> It is aimed at the first frame below. A window asks where to save
 <code>attachment-note.html</code>. Press Cancel. The frame stays green and
 empty.</li>
 <li><a href="attachment-note.html" target="box">Press this link.</a> Nothing
 is asked, and the frame shows the yellow note.</li>
+<li>Look at the lower of the two frames. This page put a note there that was
+sent to be saved, and you pressed nothing for it. The box says
+<code>attachment-note.html</code>, that it is a web page, and its size, with
+a Save button. Press Save: a window asks where to save it. It is wrong if
+that window came up by itself when this page opened, or if the box is
+yellow.</li>
 </ol>
 <p><iframe name="box"></iframe></p>
+<p><iframe src="attachment-note.html?disposition=attachment"></iframe></p>
 </main>
