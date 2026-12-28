@@ -1956,6 +1956,7 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
         if (os64_html_group_add(cluster->html, document, (uint8_t)cluster->count) != OS64_HTML_OK ||
             !os64_page_state_group_add(cluster->page, state))
             os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
+        dom->script_window = (uint32_t)cluster->count;
         cluster->members[cluster->count++] = dom;
         cluster->bytes += sizeof(*dom);
         *consumed = true;
@@ -2224,6 +2225,7 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
     if (os64_html_group_add(cluster->html, document, (uint8_t)cluster->count) != OS64_HTML_OK ||
         !os64_page_state_group_add(cluster->page, state))
         os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
+    dom->script_window = (uint32_t)cluster->count;
     cluster->members[cluster->count++] = dom;
     cluster->bytes += sizeof(*dom);
     child.binding = dom;

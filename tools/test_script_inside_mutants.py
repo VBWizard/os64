@@ -53,10 +53,10 @@ mutants = [
      '    else\n        os64_dom_set_current_script(owner, NULL);', DOM),
     # What it throws is reported as an inline script's.
     ('reported-as-a-handler', WINDOW,
-     'd_report_named(owner, ctx, error, D_SCRIPT_PAGE, "inline script");',
-     'd_report_named(owner, ctx, error, D_SCRIPT_PAGE, "event handler");', DOM),
+     'd_report_named(owner, ctx, error, number, "inline script");',
+     'd_report_named(owner, ctx, error, number, "event handler");', DOM),
     ('exception-not-reported', WINDOW,
-     '            d_report_named(owner, ctx, error, D_SCRIPT_PAGE, "inline script");\n',
+     '            d_report_named(owner, ctx, error, number, "inline script");\n',
      '', DOM),
     # A sticky failure is left uncatchable, ends the verb's later scripts
     # and ends the verb.

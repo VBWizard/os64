@@ -151,7 +151,7 @@ static void dom_report_retirement_cases(void)
             } else if (mode == RR_MODULE_RESOLVE || mode == RR_MODULE_SOURCE) {
                 realm_script(realms[1], "globalThis.sideEffect=0;globalThis.loaded=0;",
                              "report retirement: module effects ledger");
-                os64_js_module_loader_t loader = {&p[1], retiring_module_resolve, retiring_module_source};
+                os64_js_module_loader_t loader = {&p[1], retiring_module_resolve, retiring_module_source, NULL};
                 check(os64_js_realm_set_module_loader(realms[1], OS64_JS_ABI_ID, &loader, &out) == OS64_JS_OK,
                       "report retirement: native module provider installed");
                 os64_js_module_t *dep = NULL, *entry = NULL;
@@ -184,8 +184,8 @@ static void dom_report_retirement_cases(void)
                           own_name, sizeof(own_name)), "report retirement: offset callable script table");
                 check(os64_dom_script_name(p[0].binding, "https://reports.example/live.js", own_name, sizeof(own_name)) &&
                       os64_dom_script_name(p[1].binding, "https://foreign.example/muted.js", other_name, sizeof(other_name)) &&
-                      (mode == RR_CALLBACK_SCRIPT ? strcmp(own_name, other_name) != 0 : !strcmp(own_name, other_name)),
-                      "report retirement: independent script tables include collisions and unequal ids");
+                      strcmp(own_name, other_name) != 0,
+                      "report retirement: a name says its window, the same place in two tables or not");
                 realm_script(realms[0],
                     "globalThis.reaction=function(){throw new Error('reaction')};"
                     "globalThis.Failing=class extends B.HTMLElement{constructor(){super();throw new Error('constructor')}};",

@@ -111,7 +111,7 @@ mutants = [
      '    if(a->walk_why) { av_walk_ends(a,a->walk_why,BT_AVDTP_WALK_LATER); return; }'),
     ('a-failed-walk-is-no-sink', '    if(a->walk_why) { av_walk_ends(a,a->walk_why,BT_AVDTP_WALK_NEVER); return; }\n', ''),
     ('held-sinks-are-for-good', 'av_walk_ends(a,"no sink endpoint free",BT_AVDTP_WALK_LATER); return; }', 'av_walk_ends(a,"no sink endpoint free",BT_AVDTP_WALK_NEVER); return; }'),
-    ('held-sinks-are-no-sinks', '        if(av_audio_sink(&a->endpoints[i])) { av_walk_ends', '        if(0 && av_audio_sink(&a->endpoints[i])) { av_walk_ends'),
+    ('held-sinks-are-no-sinks', '        if(av_audio_sink(&a->endpoints[i]) && a->endpoints[i].in_use) { av_walk_ends', '        if(0 && av_audio_sink(&a->endpoints[i]) && a->endpoints[i].in_use) { av_walk_ends'),
     ('no-sink-is-for-a-while', '    av_walk_ends(a,"no sink endpoint",BT_AVDTP_WALK_NEVER);', '    av_walk_ends(a,"no sink endpoint",BT_AVDTP_WALK_LATER);'),
     ('get-all-of-1-2', 'bool all=(a->peer_version==0 || a->peer_version>=0x0103) && !a->no_get_all;',
      'bool all=(a->peer_version==0 || a->peer_version>=0x0102) && !a->no_get_all;'),
