@@ -476,6 +476,15 @@ static int report(os64_dom_t *dom, JSContext *ctx, uint32_t script)
     return 0;
 }
 
+/* A reaction the failed runtime cannot run: one before it spent the script's
+ * time and caught the throw that said so. -1, with an exception pending for
+ * the call that runs the reactions. */
+static int reaction_late(JSContext *ctx)
+{
+    d_error(ctx, "InvalidStateError", "The custom element's reactions exceeded the script budget");
+    return -1;
+}
+
 static void remember_failure(os64_dom_t *dom, JSContext *ctx, DDefinition *d, JSValueConst error)
 {
     if (d->failure != NULL) return;
@@ -507,7 +516,7 @@ static int upgrade(os64_dom_t *dom, JSContext *ctx, DCustom *r, DDefinition *d)
     os64_js_outcome_t outcome;
     JSContext *definition_ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
     if (definition_ctx) ctx = definition_ctx;
-    else if (outcome.status != OS64_JS_REALM_FAILED) return -1;
+    else if (outcome.status != OS64_JS_REALM_FAILED) return reaction_late(ctx);
     /* A retained definition can belong to a sealed realm while its callable
      * and current activity document remain healthy. Use the incoming context. */
     DScheduledCallback constructor = definition_callback_view(dom, d->constructor, d->constructor_settings);
@@ -591,7 +600,7 @@ static int callback(os64_dom_t *dom, JSContext *ctx, DCustom *r, DReaction *reac
     os64_js_outcome_t outcome;
     JSContext *definition_ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
     if (definition_ctx) ctx = definition_ctx;
-    else if (outcome.status != OS64_JS_REALM_FAILED) return -1;
+    else if (outcome.status != OS64_JS_REALM_FAILED) return reaction_late(ctx);
     uint32_t script = d->scripts[reaction->kind];
     DScheduledCallback captured = definition_callback_view(dom, d->callbacks[reaction->kind], d->callback_settings[reaction->kind]);
     int eligible = d_captured_eligible(d_owner(dom, r->element), ctx, &captured);

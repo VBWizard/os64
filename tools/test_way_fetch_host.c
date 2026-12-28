@@ -2094,6 +2094,13 @@ static void frames_judged(void)
     leg = frame_leg(&session, "http://a.test/p");
     expect("frame: a file after a redirect is offered at the address that answered", !frame_open(&leg, "http://a.test/go") &&
            strcmp(leg.offer.url, "http://b.test/f") == 0, leg.status);
+    fresh();
+    script("a.test", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\n"
+                     "Content-Disposition: attachment; filename=go.txt\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", FILE_REPLY(""));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: and by no name the redirect's own head gave", !frame_open(&leg, "http://a.test/go") &&
+           leg.offer.file && leg.offer.disposition[0] == '\0', leg.status);
     // A POST's file has no address to save from: its type alone says so.
     os64_page_request_t sent = {.method = OS64_PAGE_METHOD_POST, .body = "a=1", .body_len = 3,
                                 .content_type = "application/x-www-form-urlencoded"};

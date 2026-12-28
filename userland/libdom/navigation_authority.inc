@@ -178,8 +178,7 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     } else permitted = false;
     navigation_leave(&request);
     authority->busy = false;
-    os64_js_outcome_t out;
-    if (os64_js_check_budget(target->runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK) return JS_EXCEPTION;
+    if (!d_work_check(target, ctx, "Judging the navigation exceeded the script budget")) return JS_EXCEPTION;
     if (!permitted || !navigation_current(&request) ||
         origin_settings(target, OS64_JS_SETTINGS_ENTRY) != entry ||
         (action != D_NAV_RELOAD && origin_settings(target, OS64_JS_SETTINGS_INCUMBENT) != source)) return navigation_denied(ctx);
