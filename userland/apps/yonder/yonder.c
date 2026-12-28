@@ -28516,6 +28516,13 @@ static int64_t s_task_began_us;
 // root, and clears it. task_begin clears it too, which is why it is set
 // after the fire and not before.
 static yonder_scripts_t *s_task_realm;
+// Whether a task ran since the shown page's turn (script_turn) ended, a
+// step of a streamed answer (bodies_turn) or a media key's, say. What it
+// left to do, for any page, the pages' turns of this pass were too early
+// to see: a picture its script made is asked for, and a message it posted
+// runs, when a page's turn looks. The bell rings for another
+// (script_followup).
+static bool s_task_late;
 
 // A task is about to run: the layouts it forces are counted from zero
 // (DOM.md § Geometry), and the audit's clock starts, and the paint counts',
@@ -28570,6 +28577,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     uint64_t said_from = tr_now();
     yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
     s_task_realm = NULL;
+    s_task_late = true;
     task_cost(what);
     // Freeze both clocks before a final procfs read or report formatting.
     bool measure = yonder_slow_marker() != NULL;
@@ -33412,7 +33420,7 @@ static bool focus_asks_now(PassClock *clock)
 // then matches :focus and draws its ring, as in other browsers, without
 // waiting for the person's next move.
 static bool s_update_steps_ran;
-static bool script_turn(void)
+static bool script_turn_steps(void)
 {
     s_update_steps_ran = false;
     if (g.ninputs > 0)
@@ -33544,6 +33552,14 @@ static bool script_turn(void)
     return rendered;
 }
 
+// The shown page's turn (script_turn_steps), its own tasks no late ones.
+static bool script_turn(void)
+{
+    bool ran = script_turn_steps();
+    s_task_late = false;
+    return ran;
+}
+
 // A due CSS frame can refuse an idle grant without running a script task.
 // Once that frame paints, give runnable idle work another turn. Requiring
 // task or frame progress avoids polling when neither can make progress.
@@ -33553,11 +33569,13 @@ static bool script_turn(void)
 // the bell now. It is asked only after a turn that ran (`scripts_ready`)
 // or a painted frame; a pass with neither reads no clock. A turn that
 // stopped asking a document's sources with some left (s_queued_left) has
-// another whatever it ran.
+// another whatever it ran, and so has a pass that ran a task after the
+// turn (s_task_late), once a pass: that task's page may not be the shown
+// one, and nothing here asks what another page owes.
 static bool script_followup(bool scripts_ready, bool painted_frame)
 {
-    if (s_queued_left) {
-        s_queued_left = false;
+    if (s_queued_left || s_task_late) {
+        s_queued_left = s_task_late = false;
         return true;
     }
     bool idle_ready = scripts_ready || (painted_frame && g.scripts_on &&

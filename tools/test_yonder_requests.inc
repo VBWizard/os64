@@ -536,6 +536,93 @@ static void request_stream_case(void) {
     request_drop();
 }
 
+/* WHAT AN ANSWER'S TASK LEAVES (s_task_late): a streamed answer reaches
+ * its page after the pages' turns of the pass, so what its handler left to
+ * do waits for another pass, which the loop must ring itself: with nothing
+ * else on the page to wake it, it sleeps. Each case runs passes in the
+ * loop's order while they ring, and stops at the first that does not. */
+static bool late_pass(void) {
+    bool stream=stream_turn();
+    bool coming=coming_turn();
+    bool ready=script_turn();
+    bodies_turn();
+    bool more=script_followup(ready,false);
+    return stream || coming || s_bodies_asked || more;
+}
+static int late_passes(void) {
+    int n=1;
+    while(n<50 && late_pass()) n++;
+    return n;
+}
+/* The page's one picture, held for the case to answer: the pool's own slot
+ * holds the page's trip. */
+static yonder_picture_job_t *late_picture;
+static os64_work_id_t late_submit(const os64_work_t *work) {
+    if(*(const uint32_t *)work->job==YONDER_JOB_PICTURE && late_picture==NULL) {
+        late_picture=work->job;
+        return ++pool_ids;
+    }
+    pool_submit_hook=NULL;
+    os64_work_id_t id=os64_work_submit(g.pool,work);
+    pool_submit_hook=late_submit;
+    return id;
+}
+static void request_late_case(void) {
+    static const struct { const char *left, *what; } left[]={
+        {"var i=new Image();i.onload=()=>say('done');i.src='data:image/png,SIZED%2080x40'","a picture it made is asked for"},
+        {"onmessage=()=>say('done');postMessage(0,'*')","a message it posted runs"},
+        {"requestIdleCallback(()=>say('done'))","an idle callback it asked for runs"}};
+    char html[1024], name[160];
+    for(size_t k=0;k<sizeof(left)/sizeof(left[0]);k++) {
+        fake_fetch_reset();
+        fake_answer("GET","http://fixture.test/l",200,"Content-Type: text/plain\r\n","late");
+        snprintf(html,sizeof(html),"<p id=out>-</p><script>function say(t){document.getElementById('out').textContent=t}"
+            "var x=new XMLHttpRequest();x.open('GET','/l');x.onload=()=>{%s};x.send()</script>",left[k].left);
+        loop_page(html);
+        check(loop_settle() && late_passes()<50 && probe_text_is("out","-"),"late: the page waits for its answer, asleep");
+        pool_submit_hook=late_submit;
+        bool landed=request_land("/l");
+        int passes=late_passes();
+        pool_submit_hook=NULL;
+        if(late_picture!=NULL) {
+            void *shown=NULL;
+            (void)yonder_picture_run(late_picture,NULL,NULL,&shown);
+            picture_arrived(late_picture,shown);
+            yonder_picture_release(late_picture,shown);
+            late_picture=NULL;
+            (void)late_passes();
+        }
+        script_rebuild();
+        snprintf(name,sizeof(name),"late: an answer's handler, and %s in the passes the loop rings itself",left[k].what);
+        check(landed && passes<50 && probe_text_is("out","done"),name);
+        request_drop();
+    }
+
+    /* One that leaves nothing costs one pass more, and the loop sleeps. */
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/n",200,"Content-Type: text/plain\r\n","");
+    loop_page("<p id=out>-</p><script>var x=new XMLHttpRequest();x.open('GET','/n');x.onload=()=>{};x.send()</script>");
+    check(loop_settle() && late_passes()<50 && request_land("/n"),"late: an answer whose handler leaves nothing");
+    for(int i=0;i<50 && s_streamed!=NULL;i++) (void)late_pass();
+    check(!late_pass() && !late_pass(),"late: the loop then sleeps");
+    request_drop();
+
+    /* A page still arriving, its parse stopped at a script on the wire: its
+     * task is no task of the shown page's, and the message it left runs. */
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/a",200,"Content-Type: text/plain\r\n","arriving");
+    loop_page("<script>onmessage=()=>fetch('/told');var x=new XMLHttpRequest();x.open('GET','/a');"
+        "x.onload=()=>postMessage(0,'*');x.send()</script><script src=blocking.js></script><p>");
+    check(loop_settle() && late_passes()<50 && g.stream.stopped && nscript_jobs==1 && nrequest_jobs==1,
+          "late: a page stopped at a script, its request out");
+    check(request_land("/a") && late_passes()<50 && nrequest_jobs==1 &&
+          strcmp(request_jobs[0].job->url,"http://fixture.test/told")==0,
+          "late: the message an arriving page's answer left runs before its script comes");
+    check(script_land("/blocking.js",""),"late: the script comes");
+    check(loop_settle(),"late: the page arrives");
+    request_drop();
+}
+
 /* THE NETWORK RECORD (diagnostics_network): with it on, a page's fetch()
  * and XMLHttpRequest are each a message in the record's <name>.net folder,
  * the request as sent and the answer as it came, the record's request lines
@@ -627,4 +714,5 @@ static void request_cases(void) {
     request_xhr_case();
     request_cancel_case();
     request_stream_case();
+    request_late_case();
 }
