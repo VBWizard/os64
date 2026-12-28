@@ -666,7 +666,8 @@ is not the default: an element that writes the default out under a
 reads it, and not on `video`, `audio` or a form; `never` counts on `img`
 and `iframe` alone. `rel=noreferrer`, and `noreferrer` in `window.open`,
 are the word `no-referrer`, over any `referrerpolicy`; a form's `rel`
-counts only where it opens a window. A worker's requests go under its own
+counts only where it goes to a window, or is too large to and goes in place
+(WINDOW_OPEN.md, "A form's POST"). A worker's requests go under its own
 script's response's word, else the default, never its page's.
 
 **The word is copied when the request is made**, with the address it

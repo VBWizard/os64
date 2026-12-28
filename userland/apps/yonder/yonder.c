@@ -5340,10 +5340,10 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // else the asking document's at the ask. `policies`, that document's own at
 // the ask, borrowed, for the about:blank, data: or blob: document it asks a
 // frame for; for about:srcdoc, those of the document holding the iframe.
-// `request`, a link followed or a form sent (Followed), the caller's, what
-// a load wants of it moved out: its method, body and type, and `way`, how
-// libway judges it for a root. NULL is an address alone: a GET, judged as
-// the page's own (WAY_ASK_GO).
+// `request`, a link followed or a form sent (Followed), or another window's
+// form (windows_navigate), the caller's, what a load wants of it moved out:
+// its method, body and type, and `way`, how libway judges it for a root.
+// NULL is an address alone: a GET, judged as the page's own (WAY_ASK_GO).
 // `own`, the target's document asks this of itself, so a javascript:
 // address has no two origins to compare (frame_js_ask).
 // `sandbox`, the asking document's sandbox word at the ask (Page.sandbox),
@@ -22834,7 +22834,7 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 // as at the root. The root's own goes under the page's referrer policy as it
 // stands here, after the task that sent it, and not at the ask as a link's
 // does (Chrome 159, refpol v-submit). A form's `rel=noreferrer` counts only
-// where it opens a window (Chrome 159: windows_ask), and for one kept in its
+// where it goes to a window (Chrome 159: windows_ask), and for one kept in its
 // own place by its size (in_place), which a window would have hidden: a
 // form's size changes nothing about who is told.
 static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
@@ -29535,9 +29535,9 @@ static bool blob_follow(const os64_page_link_ask_t *link, os64_dom_blob_t *blob)
 // (NULL: the origin of `from`, which is a root page's own), `base` what
 // the address is read against, `by` who asked, and `record` takes a
 // refusal's line. `followed`, a link or a form a frame of the page's sent
-// here, is what is sent, judged with `way`: taken by the request, and left
-// the caller's where nothing is. NULL makes a GET of `url`, judged as the
-// page's own (WAY_ASK_GO).
+// here, or a form another window did, is what is sent, judged with `way`:
+// taken by the request, and left the caller's where nothing is. NULL makes a
+// GET of `url`, judged as the page's own (WAY_ASK_GO).
 static void page_go_url(const yonder_scripts_t *host, const char *url, bool replace_asked, bool replaces,
                         bool shown, Referrer from, const way_origin_t *initiator, const char *base,
                         way_initiator_t by, yonder_diag_t *record, os64_page_request_t *followed, way_ask_t way)

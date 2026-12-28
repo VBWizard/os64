@@ -1624,11 +1624,15 @@ static void posted_question_cases(void)
         ask.sent = i == 2 ? NULL : &sent;
         check(links_open(p.t, &ask, &token) == LINKS_ASKED, "posted question: asked");
         ask.sent = kNext[i];
+        ask.from = "";
+        ask.from_policy = 1;
         check(links_open(p.t, &ask, &found) == LINKS_FOUND && found == token, "posted question: asked again by its name");
         check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_STARTING, "posted question: Yes");
         check(pump(&p, until_state, &token, false), "posted question: it opens");
-        check(start_carries(only_window(&p) ? only_window(&p)->page : NULL, kNext[i]),
-              "posted question: with what was asked last and nothing of the first");
+        const Page *c = only_window(&p) ? only_window(&p)->page : NULL;
+        check(start_carries(c, kNext[i]), "posted question: with what was asked last and nothing of the first");
+        check(c && c->start.navigate.from.length == 0 && c->start.navigate.referrer_policy == 1,
+              "posted question: and names whom the last does");
         page_end(&p);
     }
     Page p;

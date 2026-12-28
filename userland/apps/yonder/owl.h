@@ -109,8 +109,8 @@ typedef struct {
 // this bit it is a GET, and a record carrying either breaks a rule.
 #define OWL_NAVIGATE_POST 0x04u
 // On a POST alone: the form's document came encrypted and `address` is not.
-// Only the asker knows it for certain, since `from` is empty for a document
-// that names no referrer.
+// Only the asker knows it for certain, since `from` is empty for a
+// rel=noreferrer form and for a document with no address to name.
 #define OWL_NAVIGATE_DOWNGRADE 0x08u
 #define OWL_NAVIGATE_BITS 0x0Fu
 #define OWL_CONTENT_TYPE_MAX 255u

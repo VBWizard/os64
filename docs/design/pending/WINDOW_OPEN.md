@@ -1977,8 +1977,9 @@ not found again.
 **A form's POST** (`links_sent_t`, links.h; `windows_request`, yonder.c).
 The window makes the request, so what it needs goes to it in the NAVIGATE:
 the address, the form's `Content-Type` and its body, and, as with any
-NAVIGATE, the Referer and the initiator, whose site `Sec-Fetch-Site` is
-judged against and whose origin the `Origin` line names (ORIGIN.md § 11).
+NAVIGATE, the address and policy its Referer is made of and the initiator,
+whose site `Sec-Fetch-Site` is judged against and whose origin the `Origin`
+line names (ORIGIN.md § 11).
 From then on it is that window's page: a Reload asks and sends the form
 again, and Back to it asks for its address, by the rules every page has.
 
@@ -1993,10 +1994,11 @@ again, and Back to it asks for its address, by the rules every page has.
   sandbox that refuses the window refuses such a form too: nothing is sent.
 - **The question.** A form that leaves an encrypted page for an address
   that is not is asked about first, as it is in place: in the new window,
-  whose request it is. The window reads that from the Referer, and a
-  `noreferrer` form or a document of an opaque origin has none, so the
+  whose request it is. The window reads that from the address its Referer
+  is made of, whether or not the policy lets one go, and a `noreferrer`
+  form or a document of an opaque origin sends the window none, so the
   NAVIGATE carries a bit that says it (`OWL_NAVIGATE_DOWNGRADE`). Either is
-  enough: a record with the bit clear silences nothing the Referer shows.
+  enough: a record with the bit clear silences nothing the address shows.
   The bit travels in the record alone and is sent to no server.
 - **A form that hides its page** (`rel=noreferrer`) sends no Referer and
   `Origin: null`, as in Chrome 159. The NAVIGATE says so in its referrer
@@ -2004,7 +2006,8 @@ again, and Back to it asks for its address, by the rules every page has.
   alone does not, since a document with no address to name still names its
   origin. The window's Reload keeps the policy. One over the bound hides its
   page where it is sent in place: the size of a form does not change who is
-  told.
+  told. One kept in place by `popups = off` is a form sent in place, whose
+  `rel` counts for nothing, and names its page.
 - **Whose act it is.** `Sec-Fetch-User: ?1` goes when the asker had the
   person's activation as it asked, for a form, a link and a script's
   address alike, and the window's Reload says it again. A form that starts

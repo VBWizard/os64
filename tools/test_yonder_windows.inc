@@ -59,6 +59,7 @@ typedef struct {
     bool asks, drives;           /* the question first; Reload and Back after */
     bool unlinked;               /* a window with no opener */
     bool nameless;               /* its Origin is null */
+    way_policy_t policy;         /* what it is asked for under */
 } WindowsPost;
 static WindowsPost s_window_post;
 /* A form's body is not in the page's record or on the status line: the
@@ -218,10 +219,11 @@ static void opened_post_checks(void) {
     snprintf(name,sizeof(name),"opened window (post, %s): it sends the form, its type and body whole, from the form's "
              "document",want->name);
     bool sent=s_nlanded>want->at && l->posted && l->matches && os64_streq(l->url,"http://b.test/post.html") &&
-              os64_streq(l->referrer,want->referrer) && os64_streq(l->initiator,want->initiator);
+              os64_streq(l->referrer,want->referrer) && os64_streq(l->initiator,want->initiator) &&
+              l->policy==want->policy;
     check(sent,name);
-    if (!sent) fprintf(stderr,"%s: %d landed; %s posted %d matches %d from [%s] of [%s]\n",name,s_nlanded,l->url,
-                       l->posted,l->matches,l->referrer,l->initiator);
+    if (!sent) fprintf(stderr,"%s: %d landed; %s posted %d matches %d from [%s] of [%s] under %d\n",name,s_nlanded,
+                       l->url,l->posted,l->matches,l->referrer,l->initiator,(int)l->policy);
     const char *origin=want->nameless ? "null" : "http://fixture.test";
     snprintf(name,sizeof(name),"opened window (post, %s): its Origin is %s",want->name,origin);
     check(os64_streq(l->origin,origin),name);
@@ -1282,7 +1284,8 @@ static bool windows_unlinked_reaped(void) {
     return windows_reaped();
 }
 static void windows_post_window_cases(void) {
-    static const struct { WindowsPost want; const char *act; bool frame, encrypted; const char *sandbox; } rows[]={
+    /* `more`: a frame's attributes, or what a page has before its form. */
+    static const struct { WindowsPost want; const char *act; bool frame, encrypted; const char *more; } rows[]={
         {{"a name",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,WINDOWS_OPENER_ADDRESS,"fixture.test",.drives=true},
          "p.submit()",false,false,NULL},
         {{"_blank, multipart","multipart/form-data; boundary=","name=\"q\"\r\n\r\n" WINDOWS_POST_PRIVATE "\r\n",0,
@@ -1309,14 +1312,21 @@ static void windows_post_window_cases(void) {
         {{"_blank, with no opener",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,WINDOWS_OPENER_ADDRESS,"fixture.test",
           .unlinked=true},"p.target='_blank';p.submit()",false,false,NULL},
         {{"noreferrer",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","fixture.test",.drives=true,.unlinked=true,
-          .nameless=true},"p.rel='noreferrer';p.submit()",false,false,NULL},
+          .nameless=true,.policy=WAY_POLICY_NO_REFERRER},"p.rel='noreferrer';p.submit()",false,false,NULL},
         {{"noreferrer, encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","fixture.test",.asks=true,
-          .unlinked=true,.nameless=true},"p.rel='noreferrer';p.submit()",false,true,NULL},
+          .unlinked=true,.nameless=true,.policy=WAY_POLICY_NO_REFERRER},"p.rel='noreferrer';p.submit()",false,true,NULL},
         {{"a sandboxed frame, encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","",.asks=true,
           .nameless=true},"p.submit()",true,true,
          " sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'"},
         {{"encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"https://fixture.test/final","fixture.test",
           .asks=true,.nameless=true},"p.submit()",false,true,NULL},
+        /* A page's own policy goes with its form. */
+        {{"a page that says no-referrer, encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,
+          "https://fixture.test/final","fixture.test",.asks=true,.nameless=true,.policy=WAY_POLICY_NO_REFERRER},
+         "p.submit()",false,true,"<meta name=referrer content=no-referrer>"},
+        {{"a page that says unsafe-url",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,WINDOWS_OPENER_ADDRESS,
+          "fixture.test",.policy=WAY_POLICY_UNSAFE_URL},
+         "p.submit()",false,false,"<meta name=referrer content=unsafe-url>"},
     };
     char name[240], html[4096];
     static char record[65536];
@@ -1326,8 +1336,8 @@ static void windows_post_window_cases(void) {
         if (rows[i].frame) {
             fake_answer(NULL,rows[i].encrypted ? "https://fixture.test/f.html" : "http://fixture.test/f.html",200,
                         "Content-Type: text/html\r\n",WINDOWS_POST_FRAME);
-            snprintf(html,sizeof(html),"<iframe id=f%s src=f.html></iframe>",rows[i].sandbox);
-        } else snprintf(html,sizeof(html),"%s",WINDOWS_POST_FORM);
+            snprintf(html,sizeof(html),"<iframe id=f%s src=f.html></iframe>",rows[i].more);
+        } else snprintf(html,sizeof(html),"%s%s",rows[i].more!=NULL ? rows[i].more : "",WINDOWS_POST_FORM);
         windows_post_open(html,rows[i].encrypted);
         uint64_t in_place=s_aimed_in_place;
         if (rows[i].want.unlinked) s_popups=LINKS_POPUPS_ASK;
@@ -1358,7 +1368,8 @@ static void windows_post_found_case(bool hides) {
     s_window_case=WINDOWS_POST;
     s_window_post=(WindowsPost){hides ? "a window already open, noreferrer" : "a window already open",
                                 WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,
-                                hides ? "" : WINDOWS_OPENER_ADDRESS,"fixture.test",.at=1,.nameless=hides};
+                                hides ? "" : WINDOWS_OPENER_ADDRESS,"fixture.test",.at=1,.nameless=hides,
+                                .policy=hides ? WAY_POLICY_NO_REFERRER : WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN};
     windows_post_open(WINDOWS_POST_FORM "<a id=c href=http://b.test/child.html target=kid>l</a>",false);
     check(frames_js("onmessage=null;document.getElementById('c').click()"),"windows post: a link opens the window");
     s_windows_heard=windows_info(1).in_records;
@@ -1504,13 +1515,18 @@ static void windows_post_large_cases(void) {
 }
 /* THE QUESTION AT THE WINDOW: a POST from an encrypted document to an
  * address that is not is asked about if the asker's bit says so or the
- * Referer shows it. A record is the other window's word, so one that says
+ * address its Referer is made of shows it, whether or not the policy lets a
+ * Referer go. A record is the other window's word, so one that says
  * nothing silences nothing. And who the request names: the initiator,
  * whether or not a Referer came with it, unless its policy hides it. */
 static void windows_post_record_cases(void) {
     static const struct { const char *from, *address; uint8_t bits; way_policy_t policy; bool asks;
                           const char *origin, *referer, *name; } rows[]={
-        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,0,true,"null","","the Referer alone"},
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,0,true,"null","","the address alone"},
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,WAY_POLICY_NO_REFERRER,true,"null","",
+         "the address of a page whose policy hides it"},
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,WAY_POLICY_UNSAFE_URL,true,"null","https://a.test/f",
+         "the address of a page whose policy shows it whole"},
         {"","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,0,true,"null","","the bit alone"},
         {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,0,true,"null","","both"},
         {"http://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,0,false,"null","http://a.test/","neither"},

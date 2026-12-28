@@ -1616,7 +1616,8 @@ of the asker's origin and its sandbox lets it run scripts, by that
 frame's policy.
 
 THE REST. A link's `rel=noreferrer` sends no Referer and a form's sends it,
-as Chrome does; a sandboxed frame without `allow-same-origin` names no
+as Chrome does, but for a form that was too large for the window it was aimed
+at (WINDOW_OPEN.md § WO.5, as built, A form's POST); a sandboxed frame without `allow-same-origin` names no
 address. A POST's answer is the frame's document, a 204 leaves the frame
 the one it had, and no entry is added to the history (DEBTS.md). A frame
 whose document ran no script has a window made for it when its `<body
