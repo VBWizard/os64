@@ -56,7 +56,16 @@ static int64_t link_close(int32_t handle) {
     return close(handle) == 0 ? 0 : -1;
 }
 
-/* Bells. */
+/* Whether this is one of the threads made here, and how far its own reads
+ * have moved os64_micros past the window's: a worker's budget and task
+ * times run on, and what the window measures is left alone. */
+static __thread bool s_link_thread;
+static __thread uint64_t s_link_thread_us;
+
+/* Bells. `s_link_slow_wake_ms`, set before any thread is made, has a
+ * thread that waited for a ring and took it wait that long before it goes
+ * on, as on a machine too busy to run it. */
+static unsigned s_link_slow_wake_ms;
 #define LINK_BELLS 256
 typedef struct { bool used, rung, closed; pthread_mutex_t mutex; pthread_cond_t cond; } LinkBell;
 static LinkBell s_link_bells[LINK_BELLS];
@@ -97,6 +106,7 @@ int64_t os64_bell_wait(os64_bell_t *bell, uint64_t timeout_ms) {
     if (b->closed) answer = 0;
     else if (b->rung) { b->rung = false; answer = 1; }
     pthread_mutex_unlock(&b->mutex);
+    for (unsigned i = 0; s_link_thread && answer == 1 && i < s_link_slow_wake_ms; i++) link_nap();
     return answer;
 }
 void os64_bell_close(os64_bell_t *bell) {
@@ -114,11 +124,6 @@ void os64_bell_close(os64_bell_t *bell) {
 typedef struct { bool used; pthread_t thread; int64_t (*fn)(void *); void *arg; } LinkThread;
 static LinkThread s_link_threads[LINK_THREADS];
 static pthread_mutex_t s_link_threads_lock = PTHREAD_MUTEX_INITIALIZER;
-/* Whether this is one of the threads made here, and how far its own reads
- * have moved os64_micros past the window's: a worker's budget and task
- * times run on, and what the window measures is left alone. */
-static __thread bool s_link_thread;
-static __thread uint64_t s_link_thread_us;
 static void *link_thread_main(void *arg) { LinkThread *t = arg; s_link_thread = true; t->fn(t->arg); return NULL; }
 /* A thread made with `stack` bytes of stack, 0 for the default. */
 static int64_t link_thread_start(int64_t (*fn)(void *), void *arg, uint64_t stack) {

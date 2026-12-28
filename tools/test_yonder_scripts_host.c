@@ -498,8 +498,10 @@ int64_t os64_sleep(uint64_t ms) {
  * reads through scripts.c): a fixed sequence from a fixed seed, so a page
  * that makes ids from it replays the same every run (REPLAY.md § 3), and
  * fake_entropy_fail refuses every ask, as a /dev/random that cannot be
- * read does. */
-static uint64_t fake_entropy_state=0x9E3779B97F4A7C15ull;
+ * read does. The sequence is each thread's own: one shared would give a
+ * page and its workers bytes by who asked first. */
+#define FAKE_ENTROPY_SEED 0x9E3779B97F4A7C15ull
+static __thread uint64_t fake_entropy_state=FAKE_ENTROPY_SEED;
 static bool fake_entropy_fail;
 bool os64_tls_entropy(void *out, size_t length) {
     if(fake_entropy_fail) return false;
