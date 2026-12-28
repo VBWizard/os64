@@ -37,7 +37,7 @@ LANES = 'bash tools/test_outlive_host.sh'
 WAY = 'bash tools/test_way_origin_host.sh'
 JOBS = 'bash tools/test_yonder_fetch_job_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=outliving bash tools/test_yonder_scripts_host.sh'
-FETCHES = 'python3 tools/test_dom_host_parallel.py --only fetch'
+FETCHES = 'bash tools/test_dom_host.sh --fetch'
 YONDERS = 'bash tools/test_yonder_host.sh'
 
 # (name, file, old, new, harness)

@@ -50,7 +50,11 @@ bubble. `persisted` is true when the browser keeps the page for Back.
 (`unload=*`, `unload=(self)`, or the origin in quotes), and a listener added
 without it prints a line on the console, as a body's `onunload` attribute
 does, which is no handler then. The older `Feature-Policy: unload *` still
-gives it. Firefox fires it always.
+gives it, and where that header names the feature twice the first list
+counts. Firefox fires it always.
+
+**Through a frame.** A handler that asks its own frame's window, and not its
+own, gets the second table's answers there too.
 
 **`unloadEventStart`/`End`** on the next page are real only where the page
 before was of the same origin, had an `unload` listener that ran, and no
@@ -78,12 +82,18 @@ A top document goes through three states:
 | gone | the retire, next | no | nothing |
 
 - **Where.** `page_departs`, before the runtime's retire; the drop of a page
-  still arriving and of one arrived that waits to be shown, whose scripts
-  ran; and the window's close, before the workers and the pool go, since a
-  handler may send. A page that has been told is not told again.
+  whose scripts ran and which is still arriving, is given up as its parse
+  ends, or waits to be shown; and the window's close, before the workers and
+  the pool go, since a handler may send. A page that has been told is not
+  told again, and one dropped because memory ran out is told nothing.
 - **Not raised**: with scripts off, for a runtime that has failed, and for a
   page nothing of which listens. A page whose only listener is a handler
   attribute gets its runtime then.
+- **The shut doors** are shut in every frame of the page as well, one made by
+  a handler included.
+- **What a handler asks of the window's widgets** (a focus, a blur, a
+  form's reset, a problem to report) is dropped after each event: the page it
+  is asked for is going.
 - **`unload`'s permission** is an agent's to ask for (`unload_asks`,
   way/origin.h): the Chrome identity's asks, and every other hears the event
   always. The header is parsed as the structured field it is, for that one
