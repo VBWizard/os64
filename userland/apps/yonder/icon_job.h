@@ -26,7 +26,6 @@ typedef struct {
     // The request and the decode, as any picture's (picture.h), its kind
     // YONDER_JOB_ICON and its hooks' destination WAY_DEST_ICON.
     yonder_picture_job_t picture;
-    uint64_t walk;                  // the walk of the page's links that asked
 } yonder_icon_job_t;
 
 typedef struct {
@@ -36,7 +35,7 @@ typedef struct {
     bool gone;
     uint32_t mark;                  // yonder_icon_mark of the sizes that came
     // For the page's record: the picture's own size, of an ICO's several
-    // the one nearest 32, of an SVG its natural one.
+    // the one it gives for 32, of an SVG its natural one.
     uint32_t width, height;
     yonder_icon_pixels_t pixels;
     bool fetched;                   // a server or the cache answered, as `served` says

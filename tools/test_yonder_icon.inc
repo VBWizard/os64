@@ -23,10 +23,14 @@ static void ic_turns(void) {
         icon_face_follow();
     }
 }
+/* The window's agent tells an icon's request from a picture's. */
+static const way_identity_t s_ic_identity={.language="en",
+    .h2_priority={[WAY_DEST_IMAGE]="a picture's",[WAY_DEST_ICON]="an icon's",[WAY_DEST_EMPTY]="a fetch's"}};
 static void ic_window(void) {
     fake_fetch_reset();
     stream_window();
     g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
+    g.way.identity=&s_ic_identity;
 }
 static void ic_page_as(const char *url, const char *rest, NavKind kind) {
     storage_page_as(url,rest,kind);
@@ -70,6 +74,8 @@ static void ic_answer(yonder_icon_job_t *job, int status, const char *type, cons
     fake_answer("GET",job->picture.url,status,lines,body)->body_len=len;
     void *got=NULL;
     (void)yonder_icon_run(job,frames_never_cancelled,NULL,&got);
+    check(nfake_requests==1 && !strcmp(fake_requests[0].h2_priority,"an icon's"),
+          "icon: one request goes out, at an icon's priority");
     reaped(s_ic_id,job,got);
 }
 static void ic_land(int status, const char *type, const char *body) {
@@ -212,9 +218,9 @@ static void ic_change_case(void) {
         "document.head.appendChild(n)},4000)</script>");
     ic_land_sized(16);
     ic_shows(IC_SITE "/a.png","the page's first icon");
-    uint64_t walks=g.page.icon!=NULL ? g.page.icon->walks : 99;
+    const yonder_icon_link_t *links=g.page.icon!=NULL ? g.page.icon->links : NULL;
     now_ms=700; ic_turns();
-    check(g.page.icon!=NULL && g.page.icon->walks==walks,"icon: a change that is not a link's starts nothing");
+    check(g.page.icon!=NULL && links!=NULL && g.page.icon->links==links,"icon: a change that is not a link's starts nothing");
     now_ms=1200; ic_turns();
     ic_asks(IC_SITE "/b.png","a link given another address is asked for");
     ic_shows(IC_SITE "/a.png","the first stays until it comes");
@@ -222,6 +228,8 @@ static void ic_change_case(void) {
     ic_asks(IC_SITE "/d.png","changed again while it was out, only the last is asked for");
     ic_land_sized(16);
     ic_shows(IC_SITE "/d.png","and replaces the first");
+    const char *fact=yonder_diag_fact_value(g.page.diag,"icon");
+    check(fact!=NULL && strstr(fact,"1 of 1 asked for")!=NULL,"icon: the record counts what the links of now asked for");
     now_ms=3200; ic_turns();
     ic_asks("","a link removed asks for nothing, /favicon.ico neither");
     ic_shows(IC_SITE "/d.png","and the picture stays");
@@ -231,20 +239,66 @@ static void ic_change_case(void) {
     ic_drop();
 }
 
-/* An answer to a page that has gone, or to links that have changed. */
-static void ic_late_case(void) {
+/* A page left with its request out: the request goes with it. */
+static void ic_left_case(void) {
     ic_window();
     ic_page(IC_SITE "/1","<link rel=icon href=/i.png>");
-    yonder_icon_job_t *job=ic_take();
-    os64_work_id_t id=s_ic_id;
+    ic_asks(IC_SITE "/i.png","a page asks for its icon");
     ic_page(IC_SITE "/2","<link rel=icon href=/other.png>");
-    ic_asks(IC_SITE "/other.png","the next page asks for its own");
-    s_ic_id=id;
-    ic_answer(job,200,"image/png","SIZED 16x16",11);
-    ic_shows("","the last page's icon, late, is not this page's");
-    ic_asks(IC_SITE "/other.png","whose request goes on");
+    ic_asks(IC_SITE "/other.png","left before it came, its request is given up and the next page asks for its own");
+    ic_land_sized(16);
     ic_page(IC_SITE "/3","<link rel=icon href=/i.png>");
-    ic_asks("","and what came late is remembered");
+    ic_asks(IC_SITE "/i.png","and one given up is not remembered");
+    ic_drop();
+}
+
+/* The page `bytes`, read from the disk at the root. */
+static void ic_file(const char *bytes) {
+    slurp_path="/p.html"; slurp_bytes=bytes;
+    open_address(slurp_path,NAV_GO,NULL,NULL);
+    ic_turns();
+    check(!g.stream.active && os64_streq(g.page.way.url,"file:///p.html"),"icon: a file arrives as the page");
+    slurp_path=NULL;
+}
+
+/* Which pages have an icon, by what they are and where they are from. */
+static void ic_pages_case(void) {
+    ic_window();
+    g.scripts_on=false;
+    ic_page(IC_SITE "/p",s_frames_switch ? "<p>a</p><iframe src=/f></iframe>" : "<p>a</p>");
+    if (s_frames_switch) {
+        ic_asks("","a page with its scripts off waits for its frames like any other");
+        fake_answer("GET",IC_SITE "/f",200,"Content-Type: text/html\r\n","f");
+        check(frame_land(IC_SITE "/f"),"icon: the frame comes");
+        ic_turns();
+    }
+    ic_asks(IC_SITE "/favicon.ico","a page with its scripts off asks for its icon too");
+    ic_drop();
+
+    ic_window();
+    ic_file("<p id=out>a</p>");
+    ic_asks("","a file with no link asks for nothing");
+    ic_file("<link rel=icon href=" IC_SITE "/i.png>");
+    ic_asks(IC_SITE "/i.png","a file's link is asked for");
+    ic_file("<link rel=icon href=i.png>");
+    ic_asks("file:///i.png","another file among them");
+    ic_page(IC_SITE "/p","<link rel=icon href=file:///i.png>");
+    ic_asks("","and a site's page asks for no file");
+    ic_drop();
+
+    fake_fetch_reset();
+    csp_page_at(IC_SITE "/p",WAY_SANDBOX_ALL,"<link rel=icon href=/i.png>");
+    g.way.identity=&s_ic_identity;
+    ic_turns();
+    ic_asks(IC_SITE "/i.png","a page its response sandboxes asks for its icon");
+    if (nicon_jobs==1) {
+        const yonder_picture_job_t *j=&((yonder_icon_job_t *)icon_jobs[0].job)->picture;
+        const char *line=rp_line(IC_SITE "/i.png",j->hooks.referrer,j->hooks.policy);
+        ic_check(j->hooks.metadata.origin.opaque && os64_streq(line,"-"),line,"-","as a page of no origin, with no Referer");
+        ic_land_sized(16);
+        ic_shows(IC_SITE "/i.png","shows it");
+        check(s_icons_known[0].key==NULL,"icon: and nothing of it is remembered");
+    }
     ic_drop();
 }
 
@@ -379,7 +433,8 @@ static void icon_cases(void) {
     ic_walk_case();
     ic_known_case();
     ic_change_case();
-    ic_late_case();
+    ic_left_case();
+    ic_pages_case();
     ic_drawn_case();
     ic_face_case();
     ic_favorite_case();

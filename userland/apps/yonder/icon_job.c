@@ -85,8 +85,9 @@ static bool is_ico(const uint8_t *bytes, size_t len)
     return len >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0;
 }
 
-// An ICO holds several sizes: each square is drawn from the one nearest it,
-// and the mark is of the two nearest what Chrome wants, 16 and 32.
+// An ICO holds several sizes: each square is drawn from the smallest that
+// fills it, else the largest there is (os64_image_decode_near), and the mark
+// is of the two that rule gives for what Chrome wants, 16 and 32.
 static bool draw_ico(const uint8_t *bytes, size_t len, yonder_icon_t *icon)
 {
     static const uint32_t kWanted[2] = {16, 32};

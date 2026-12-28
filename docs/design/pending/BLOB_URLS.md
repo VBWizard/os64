@@ -172,7 +172,8 @@ so that it can move (Chris, 2026-11-17).
    | A link followed without `download`, `window.open(url)`, a page's own `location = url` | — | — | **refused by name** (`opening a blob: URL as a page is not supported`), booked |
    | `<iframe src>`: set on a connected iframe, or an iframe connected with it, by any verb or written markup | inside the call (libdom's `d_frame_act`, the binding's frame rows) | `frame_navigate_to` → `frame_memory_take` (`os64_dom_frame_blob_take`) | the frame's document, read in place (IFRAME.md § data: and blob: frames) |
    | A frame's `location = url`, by its parent, itself or a same-origin frame | inside the call (libdom's frame navigation request) | `frames_navigation_perform` → `frame_navigate_to` | the frame's document, as above |
-   | `<track src>`, `<link rel=icon>`, `cursor: url()`, `<embed>`, `<object>`, SVG `<image href>`, an external SVG `<use href>` | — | yonder fetches none of these today | not applicable; each gains the take the day it fetches |
+   | `<link rel=icon>` | the icon's turn, after `load` (PAGE_ICON.md; later: **booked** with the pictures') | `icon_submit` → `icon_job.c` | the page's icon, decoded as a picture is |
+   | `<track src>`, `cursor: url()`, `<embed>`, `<object>`, SVG `<image href>`, an external SVG `<use href>` | — | yonder fetches none of these today | not applicable; each gains the take the day it fetches |
 
 9. **Nothing central lets a blob URL reach the network.** Below every door
    there is one floor already: libfetch refuses any scheme but `http` and

@@ -18,7 +18,8 @@ desktop is not this document's.
 | case | Chrome 159 | yonder |
 |---|---|---|
 | when it goes | 2 to 4 ms after the window's `load`, never before, however early the link was parsed. A slow picture, script or sheet holds it back with `load` | right after its own `load` has fired. That `load` waits for frames and sheets but not for a picture (DOM_D7.md) or an `async` script still out, so on a page with a slow one of those the icon goes out earlier than Chrome's |
-| left, or `window.stop()`, before `load` | never asked | same |
+| left before `load` | never asked | same |
+| `window.stop()` before `load` | never asked | **not matched**: yonder has no `window.stop`, so the page's script fails there and `load` fires (DEBTS.md) |
 | `location.replace` during the parse | only the second page's | same |
 | a page in a frame | the root page's alone | same |
 | scripts off; a 404 or 500 page; plain text, JSON, XML, SVG, a picture as a page | asked as for any page (`/favicon.ico` when there is no link; an SVG document's own XHTML `link` counts) | same |
@@ -103,8 +104,7 @@ all 13 "got this size, then that link" rows; they are `tools/test_icon_host.c`'s
 | a `file:` page without one | nothing; no `/favicon.ico` | same |
 | `about:blank`, also with a link added | nothing | same |
 | a `data:` page, with a link or without | nothing | same |
-| a `blob:` page with a link | asked for: `same-origin`, cookies, no `Referer` | same |
-| a `blob:` page without one | nothing | same |
+| a `blob:` page | with a link, asked for: `same-origin`, cookies, no `Referer`; without one, nothing | yonder opens no `blob:` address as a page (BLOB_URLS.md) |
 | a load that failed | nothing | same: yonder's page about it is its own |
 | yonder's own pages (start, Settings, history) | - | nothing asked; the plain `file` picture |
 | `document.open` and `write` over a loaded page, a new link in it | the new link was not asked for in 1.8 s and the old picture stayed | same: no new `load` of the navigation, and the links are read at the end of a task only while the document is the one that loaded |
@@ -138,7 +138,7 @@ own agent does as it does for pictures.
 | state | goes to | on what |
 |---|---|---|
 | WAITING (before `load`) | CHOOSING | `load` fired |
-| | gone, with nothing asked | the page is left or stopped |
+| | gone, with nothing asked | the page is left |
 | CHOOSING | SHOWN | the table has it, or it is a picture in hand and no better link is left |
 | | ASKING | a link not known: one job |
 | | NONE | no link left and nothing came |
@@ -147,11 +147,12 @@ own agent does as it does for pictures.
 | SHOWN, NONE | CHOOSING | the links changed. The picture shown stays until a better one comes |
 
 One job at a time per page. Links that change while a job is out cancel it and start the
-walk over; an answer already on its way is remembered in the table and shown by no one.
-An answer whose page has gone is remembered too.
+walk over. What a cancelled job would have brought is seen by no one and remembered by
+nothing, so a slow icon left behind is asked for again by the site's next page.
 
 **What the page record says** is one line: `icon: shown, 32x32, network, <address>; 2 of 3
-asked for; 1 gave nothing, the last: HTTP 500`. Its request is in the network record as
+asked for; 1 gave nothing, the last: HTTP 500`, the counts being those of the links the
+page has now. Its request is in the network record as
 `icon`, and its answer's time on the window's thread under `the title and icon`
 (YONDER_DIAGNOSTICS.md).
 
@@ -159,14 +160,15 @@ asked for; 1 gave nothing, the last: HTTP 500`. Its request is in the network re
 
 - **A table in the window's memory**, keyed by the page's origin and the icon's address: the
   two small pictures (3.3 KB together), or that there is none (404). 128 entries, the one
-  used longest ago leaving first, so under half a megabyte. A failure other than a 404 is
-  not kept. A page of an opaque origin keeps nothing.
+  used longest ago leaving first: under half a megabyte of pictures, and the addresses,
+  which are short but for a page that means them not to be (8 KB each at most). A failure
+  other than a 404 is not kept. A page of an opaque origin keeps nothing.
 - **No list of the sites visited goes to `/home`.** The one icon written there is a
   Favorite's own: its 16 pixel picture, in `favorites.html`'s `ICON` attribute as a `data:`
   PNG, where other browsers put it. It is saved while the address in the editor is still
   the page's, and pressing the star again and saving brings a Favorite up to date.
-- **Formats**: what `<img>` decodes, ICO among them (`libimage/ico.c`): the picture of an
-  ICO nearest each size is the one drawn.
+- **Formats**: what `<img>` decodes, ICO among them (`libimage/ico.c`): each size is drawn
+  from the smallest picture of an ICO that fills it, else from its largest.
 
 **Where it shows**: at the left of the address field, 16 or 24 pixels as the head buttons'
 pictures are, and on a Favorite's button on the bar. The Favorites menu's lists have words
@@ -188,6 +190,6 @@ per frame. A page whose site has an icon in the table costs a lookup.
 ## 5. How it is proved
 
 `tools/test_icon_host.sh` holds icon.c to the captured ladders. The scripts host's `icon`
-group (`tools/test_yonder_icon.inc`) runs the page's side: when it is asked for, the walk,
-the table, links that change, a late answer, what is drawn, and a Favorite's picture written
-and read back. `/tests/pages/icon.html` is the page to try by hand; its steps are on it.
+group (`tools/test_yonder_icon.inc`) runs the page's side: which pages ask and when, the
+walk, the table, links that change, a page left with its request out, what is drawn, and
+a Favorite's picture written and read back. `/tests/pages/icon.html` is the page to try by hand; its steps are on it.

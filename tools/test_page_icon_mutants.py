@@ -28,6 +28,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 ICON = 'userland/apps/yonder/icon.c'
 JOB = 'userland/apps/yonder/icon_job.c'
 PAGE = 'userland/apps/yonder/page_icon.inc'
+PICTURE = 'userland/apps/yonder/picture.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 UI = 'userland/apps/yonder/favorites_ui.inc'
 RULE = 'bash tools/test_icon_host.sh'
@@ -55,6 +56,12 @@ mutants = [
     ('icon-before-load', YONDER,
      '    p->loaded = true;\n    if (shown)\n        page_icon_begin(p);\n',
      '    p->loaded = true;\n', CASES),
+    ('icon-not-without-scripts', YONDER,
+     '        p->loaded = true;\n        page_icon_begin(p);\n', '        p->loaded = true;\n', CASES),
+    ('icon-of-no-files-page', PAGE,
+     '    bool links = http || os64_memcmp(p->way.url, "file:", 5) == 0;', '    bool links = http;', CASES),
+    ('icon-goes-out-as-a-picture', PICTURE,
+     '        request.icon=j->hooks.metadata.dest==WAY_DEST_ICON;\n', '', CASES),
     ('icon-links-of-the-body', PAGE,
      '        if (n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_HEAD)\n            return n;\n    return NULL;',
      '        if (n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_HEAD)\n            return root;\n    return NULL;', CASES),
@@ -85,8 +92,10 @@ mutants = [
     ('icon-table-drops-the-newest', PAGE,
      '            if (s_icons_known[i].used < k->used)', '            if (s_icons_known[i].used > k->used)', CASES),
     # Links that change, and answers that are late.
-    ('icon-late-answer-shown', PAGE,
-     '    if (icon == NULL || job->walk != icon->walks)', '    if (icon == NULL)', CASES),
+    ('icon-request-outlives-its-page', PAGE,
+     '    p->icon = NULL;\n    if (icon->id != 0 && g.pool != NULL)', '    p->icon = NULL;\n    if (false)', CASES),
+    ('icon-record-counts-every-walk', PAGE,
+     '    icon->asked = icon->failed = 0;\n', '', CASES),
     ('icon-change-not-followed', PAGE,
      '    if (!changed || os64_html_document_element(doc) != icon->root)', '    if (true)', CASES),
     ('icon-any-change-is-a-walk', PAGE,

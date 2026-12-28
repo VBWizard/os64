@@ -1818,11 +1818,12 @@ typedef struct Page {
     int32_t parser_fresh;
     garb_cascade_t *cascade;
     uint64_t serial;
-    // What names the page to its pictures' and web fonts' jobs, for its
-    // whole life (page_of_identity): its first serial, a root's being its
-    // navigation's, which its scripts' host carries too. `serial` cannot
-    // be it: it names the sheet table, and moves at every rebuild, while a
-    // picture asked for before the rebuild is still the page's.
+    // What names the page to the jobs that outlive a rebuild, a picture's
+    // say, for its whole life (page_of_identity): its first serial, a
+    // root's being its navigation's, which its scripts' host carries too.
+    // `serial` cannot be it: it names the sheet table, and moves at every
+    // rebuild, while a picture asked for before the rebuild is still the
+    // page's.
     uint64_t identity;
     // The pictures, one per address, and for each of libpage's pictures
     // (os64_page_image) and backgrounds (os64_page_background) which of
@@ -4895,8 +4896,7 @@ static Page *page_of_serial(uint64_t serial)
     return NULL;
 }
 
-// The Page `identity` names (Page.identity), NULL for none: a picture's or
-// a web font's job's owner.
+// The Page `identity` names (Page.identity), NULL for none: a job's owner.
 static Page *page_of_identity(uint64_t identity)
 {
     PageWalk w;
@@ -15869,7 +15869,7 @@ static bool picture_sized(const Page *p, const os64_html_node_t *node)
     return b != NULL && flow_replaced_fixed(b);
 }
 
-// Who asks for a page's picture, sheet, script or font, and what for: the
+// Who asks for a page's picture, sheet or the like, and what for: the
 // agent's preset lines, read with the agent, and the request's metadata
 // from a document of origin `page` (request_origin's, so a sandboxed
 // page asks as an opaque one). This display-resource path uses no-cors;
@@ -31461,12 +31461,15 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
 // with nothing owed asks nothing more for it (root_owed's `nevents`). Owed
 // once a wait, and the history may never take its slot. A frame born from
 // now on does not hold it (`load_begun`). A page with no live host (its
-// scripts off, or retired) has nobody to hear it: it is loaded at once.
+// scripts off, or retired) has nobody to hear it: it is loaded at once, and
+// its icon asked for, as page_load_fire does for a page that hears it. The
+// wait is a shown page's alone, so its icon is the window's.
 static void page_load_owe(Page *p)
 {
     p->load_begun = true;
     if (!yonder_scripts_alive(page_scripts(p))) {
         p->loaded = true;
+        page_icon_begin(p);
         return;
     }
     if (p->nevents > PAGE_EVENTS_MAX)

@@ -9,10 +9,12 @@
 // decodes and draws it (icon_job.h); the picture is shown at the address
 // field's left. The table below remembers it for the site's next page.
 //
-// THE STATES. No PageIcon: `load` has not fired, and nothing is asked. A
-// PageIcon with `id`: one address is with the pool. With none: the walk is
-// over, and what it found, if anything, is shown. The page's going
-// (page_icon_free) ends any of them.
+// THE STATES. No PageIcon: `load` has not fired, or the page is of a kind
+// that has no icon (page_icon_begin), and nothing is asked. A PageIcon with
+// `id`: one address is with the pool. With none: the walk is over, and what
+// it found, if anything, is shown. The page's going (page_icon_free) ends any
+// of them, and with it a request that is out: the pool cancels the job and
+// frees its product, so what it would have brought is never seen.
 
 struct PageIcon {
     // The document the links are of, its document element held: the links are
@@ -25,7 +27,6 @@ struct PageIcon {
     yonder_icon_link_t *links;      // their addresses this struct's own
     size_t n;
     yonder_icon_walk_t walk;
-    uint64_t walks;                 // which walk, as a job names it
     os64_work_id_t id;
     // A Reload asks again for a picture the table holds, while it shows it.
     bool reload;
@@ -34,8 +35,10 @@ struct PageIcon {
     char *shown;
     uint32_t mark;
     uint64_t moved;                 // s_icon_moves when `pixels` were last given
-    int32_t asked, failed;          // requests made and links that gave nothing, for the record
-    char why[64];                   // the last failure
+    // For the record, of the walk of `links`: addresses given to the pool,
+    // and links that gave nothing, with why the last one did not.
+    int32_t asked, failed;
+    char why[64];
     char how[96];                   // the picture shown, in the record's words
 };
 static uint64_t s_icon_moves;
@@ -220,7 +223,6 @@ static const char *icon_submit(Page *p, const char *address)
     j->dark = s_dark;
     j->reduced_motion = s_reduce_motion;
     j->prohibits_mixed = request_prohibits_mixed(p);
-    job->walk = p->icon->walks;
     if (data && (j->data_url = copy_text(address)) == NULL) {
         yonder_icon_release(job, NULL);
         return "no memory";
@@ -275,18 +277,18 @@ static void icon_step(Page *p)
     icon_fact(p);
 }
 
-// A request's answer, from the pool. The page may be gone: the answer is
-// remembered all the same.
+// A request's answer, from the pool: the one that is out, since a page or a
+// walk that ends cancels its own.
 static void icon_arrived(const yonder_icon_job_t *job, const yonder_icon_t *got)
 {
     const char *address = job->picture.data_url != NULL ? job->picture.data_url : job->picture.url;
-    if (got != NULL && (got->ok || got->gone))
-        icon_remember(icon_key(&job->picture.hooks.metadata.origin, address), got);
     Page *p = page_of_identity(job->picture.generation);
     PageIcon *icon = p != NULL ? p->icon : NULL;
-    if (icon == NULL || job->walk != icon->walks)
-        return;                     // or its links changed while it was out
+    if (icon == NULL)
+        return;
     icon->id = 0;
+    if (got != NULL && (got->ok || got->gone))
+        icon_remember(icon_key(&job->picture.hooks.metadata.origin, address), got);
     if (got == NULL || !got->ok)
         icon_failed(icon, got != NULL ? got->why : "no memory");
     else if (yonder_icon_walk_came(&icon->walk, got->mark))
@@ -355,13 +357,13 @@ static yonder_icon_link_t *icon_links(Page *p, size_t *n)
 }
 
 // The page on screen has fired its `load`: its icon is looked for. A page of
-// a site with no link that names one is asked for /favicon.ico; a file's, a
-// blob:'s only for what its links name; a page of any other address, this
-// browser's own among them, for nothing.
+// a site with no link that names one is asked for /favicon.ico; a file's only
+// for what its links name; a page of any other address, this browser's own
+// among them, for nothing.
 static void page_icon_begin(Page *p)
 {
     bool http = os64_memcmp(p->way.url, "http:", 5) == 0 || os64_memcmp(p->way.url, "https:", 6) == 0;
-    bool links = http || os64_memcmp(p->way.url, "file:", 5) == 0 || os64_memcmp(p->way.url, "blob:", 5) == 0;
+    bool links = http || os64_memcmp(p->way.url, "file:", 5) == 0;
     os64_html_document_t *doc = (os64_html_document_t *)page_doc(p);
     // A second `load`, of what document.open() wrote over the page, asks for
     // nothing (Chrome 159).
@@ -441,7 +443,7 @@ static void page_icon_follow(Page *p)
     if (icon->id != 0 && g.pool != NULL)
         os64_work_cancel(g.pool, icon->id);
     icon->id = 0;
-    icon->walks++;
+    icon->asked = icon->failed = 0;
     icon->reload = false;
     icon_links_free(icon->links, icon->n);
     icon->links = links;
