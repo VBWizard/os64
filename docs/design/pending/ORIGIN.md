@@ -605,7 +605,7 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 | a page; an `about:blank`, `srcdoc` or `blob:` frame | its origin (an `about:blank`'s is that of the document that asked for it, a `srcdoc`'s its holder's, a `blob:`'s its maker's), to any host, in place, into a frame, to `_top` |
 | a `data:` frame, a sandbox without `allow-same-origin` | `null` |
 | an `https` one, to an `http` address | `null` |
-| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`, in Chrome; yonder sends such a POST in place (DEBTS), and it names its page |
+| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`; the same for one too large to send there, which goes in its own place (WINDOW_OPEN.md, "A form's POST") |
 | none (no document asked: wend's or yonder's own request) | no line |
 
 | The policy it was sent under (§ 11a) | `Origin` |
@@ -677,7 +677,8 @@ is not the default: an element that writes the default out under a
 reads it, and not on `video`, `audio` or a form; `never` counts on `img`
 and `iframe` alone. `rel=noreferrer`, and `noreferrer` in `window.open`,
 are the word `no-referrer`, over any `referrerpolicy`; a form's `rel`
-counts only where it opens a window. A worker's requests go under its own
+counts only where it goes to a window, or is too large to and goes in place
+(WINDOW_OPEN.md, "A form's POST"). A worker's requests go under its own
 script's response's word, else the default, never its page's.
 
 **The word is copied when the request is made**, with the address it

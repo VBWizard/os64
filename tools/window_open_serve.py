@@ -48,9 +48,9 @@ a window that opens another does so unpressed, and is asked about.
                         and posts to its opener, which posts to its own;
                         the first fetches /api3.
   a.test /forms.html    the forms aimed at _blank (WO.5): a GET, a
-                        formtarget, a script's requestSubmit, a POST (sent
-                        in place), and /based.html, a page whose <base
-                        target> is _blank; each lands on b.test
+                        formtarget, a script's requestSubmit, a POST, and
+                        /based.html, a page whose <base target> is _blank;
+                        each lands on b.test
                         /formed.html, which says its address and opener.
   a.test /blank.html    a window opened at '' and sent to b.test
                         /landed.html 50 ms later, while its first load
@@ -274,8 +274,8 @@ this button's formtarget.</p>
 <input type="hidden" name="q" value="three"></form><button id="submit">The script sends it</button>
 the page's script sends a form aimed at _blank: asked under ask.</p>
 <p>4. <form action="{b}/formed.html" method="post" target="_blank" style="display:inline">
-<input type="hidden" name="q" value="four"><button>Post</button></form> a POST aimed at _blank
-is sent in this window (DEBTS.md).</p>
+<input type="hidden" name="q" value="four"><button>Post</button></form> a POST aimed at _blank:
+a window at once, never asked, with no opener.</p>
 <p>5. <a href="/based.html">A page whose base target is _blank</a>: its link, which names no
 target, opens a window.</p>
 <script>
@@ -578,8 +578,8 @@ def handler_for(name, origins, secure):
             return self.send(body, extra=extra)
 
         def do_POST(self):
-            # A POST aimed at _blank is sent in place: the page it lands on
-            # is served as a GET's would be, its body read and dropped.
+            # The page a POST lands on is served as a GET's would be, its
+            # body read and dropped.
             self.rfile.read(int(self.headers.get('Content-Length', '0') or '0'))
             return self.do_GET()
 

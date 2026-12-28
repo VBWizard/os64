@@ -3275,6 +3275,20 @@ static void wire_table_cases(void)
                cors == firefox->identity.order[WAY_ORDER_CORS] &&
                preflight == firefox->identity.order[WAY_ORDER_PREFLIGHT] && nav && nocors && cors && preflight &&
                nocors != cors && cors != preflight, NULL);
+    // What the browser itself starts: its Reload, and a window with no opener.
+    const char *chromes = chrome->identity.order[WAY_ORDER_BROWSER];
+    const char *origin = strstr(chromes, "Origin, "), *type = strstr(chromes, "Content-Type, ");
+    for (int own_start = 0; own_start < 2; own_start++) {
+        way_metadata_navigation(&m, WAY_BY_PAGE, &from);
+        *(own_start ? &m.unopened : &m.reload) = true;
+        expect(own_start ? "wire: a POST that starts a window with no opener has the browser's order"
+                         : "wire: the browser's Reload has the browser's order",
+               way_identity_order(&chrome->identity, &m) == chromes && chromes != nav && origin && type && origin < type &&
+                   strlen(chromes) == strlen(nav), NULL);
+        expect("wire: which for Firefox is a navigation's",
+               way_identity_order(&firefox->identity, &m) == firefox->identity.order[WAY_ORDER_NAVIGATE], NULL);
+    }
+    way_metadata_request(&m, &from, WAY_DEST_EMPTY, WAY_MODE_SAME_ORIGIN);
     expect("wire: yonder's own, Safari and the costumes keep libfetch's order",
            way_identity_order(&own->identity, &m) == NULL && way_identity_order(&safari->identity, &m) == NULL &&
                way_identity_order(NULL, &m) == NULL, NULL);
