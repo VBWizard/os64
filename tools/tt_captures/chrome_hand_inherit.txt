@@ -1,0 +1,24 @@
+none|window|inherit|a blob: address in an iframe: free makes, held loads|result|ok undefined undefined
+none|window|inherit|a blob: address in an iframe: free makes, held loads|calls|later blob refused
+none|window|inherit|a blob: address in an iframe: held makes, free loads|result|ok undefined undefined
+none|window|inherit|a blob: address in an iframe: held makes, free loads|calls|later blob allowed
+none|window|inherit|a blob: worker: free makes, held loads|result|ok undefined undefined
+none|window|inherit|a blob: worker: free makes, held loads|calls|later worker refused
+none|window|inherit|a blob: worker: held makes, free loads|result|ok undefined undefined
+none|window|inherit|a blob: worker: held makes, free loads|calls|later worker allowed
+none|window|inherit|about:blank child of free, sent to about:blank by held|result|ok undefined undefined
+none|window|inherit|about:blank child of free, sent to about:blank by held|calls|later refused
+none|window|inherit|about:blank child of held, sent to about:blank by free|result|ok undefined undefined
+none|window|inherit|about:blank child of held, sent to about:blank by free|calls|later allowed
+none|window|inherit|srcdoc of held set by free|result|ok undefined undefined
+none|window|inherit|srcdoc of held set by free|calls|later srcdoc refused
+none|window|inherit|document.open of held's child by free|result|ok string refused
+none|window|inherit|document.open of free's child by held|result|ok string allowed
+none|window|inherit|ours: a blob: made and a srcdoc set before our meta|result|ok undefined undefined
+none|window|inherit|ours: a meta|result|ok string refused
+none|window|inherit|ours: that blob: loaded after the meta|result|ok undefined undefined
+none|window|inherit|ours: that blob: loaded after the meta|calls|later blob before the meta refused
+none|window|inherit|ours: that srcdoc connected after the meta|result|ok undefined undefined
+none|window|inherit|ours: that srcdoc connected after the meta|calls|later srcdoc set before the meta refused
+none|window|inherit|ours: a frame of the server, after the meta|result|ok undefined undefined
+none|window|inherit|ours: a frame of the server, after the meta|calls|later server allowed

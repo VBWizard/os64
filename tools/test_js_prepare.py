@@ -407,6 +407,37 @@ class PrepareTests(unittest.TestCase):
                       '                js_autoinit_get_id(pr) == JS_AUTOINIT_ID_HOST) {\n'
                       '                if (!(prs->flags & JS_PROP_ENUMERABLE))\n                    continue;\n'
                       '            } else {\n', source)
+        # 0071: eval asks the host what an object stands for only when the
+        # argument is an object and a callback is set; every other argument
+        # takes upstream's two lines.
+        self.assertIn('        if (!JS_IsObject(val) || !rt->host_code_for_eval)\n'
+                      '            return JS_DupValue(ctx, val);\n', source)
+        self.assertIn('        if (!JS_IsString(code)) {\n            JS_FreeValue(ctx, code);\n'
+                      '            return JS_DupValue(ctx, val);\n        }\n', source)
+        # 0072: JS_EvalObject is upstream's, eval alone goes through
+        # js_eval_value, and each compiler asks the host once, by its kind.
+        def body(text, start):
+            at = text.index(start)
+            return text[at:text.index('\n}\n', at)]
+        definition = ('static JSValue JS_EvalObject(JSContext *ctx, JSValueConst this_obj,\n'
+                      '                             JSValueConst val, int flags, int scope_idx)\n{')
+        upstream = ROOT / 'userland/libjs/upstream/quickjs.c'
+        self.assertEqual(body(source, definition), body(upstream.read_text(), definition))
+        self.assertEqual(source.count('ret_val = js_eval_value(ctx, JS_UNDEFINED, obj,'), 2)
+        self.assertIn('    return js_eval_value(ctx, js_global_this(ctx), argv[0], JS_EVAL_TYPE_INDIRECT, -1);\n', source)
+        self.assertEqual(source.count('= JS_EvalObject(ctx, '), 2)
+        self.assertEqual(source.count('host_can_compile(ctx, code, JS_HOST_COMPILE_EVAL, trusted, '), 1)
+        self.assertEqual(source.count('host_can_compile(ctx, s, JS_HOST_COMPILE_FUNCTION, FALSE, '), 1)
+        # 0073: a settings scope is refused for the barrier and a bad
+        # argument, never for its depth.
+        self.assertNotIn('SCOPE_LIMIT', source)
+        self.assertEqual(source.count('rt->settings_depth++;'), 2)
+        # 0071: each Function-constructor argument goes through the one
+        # helper, which asks the host only for an object with a callback set
+        # and otherwise takes upstream's ToString.
+        self.assertEqual(source.count('if (js_function_concat_arg(ctx, b, argv['), 2)
+        self.assertIn('    if (JS_IsObject(v) && ctx->rt->host_code_for_eval) {\n', source)
+        self.assertIn('        JS_FreeValue(ctx, code);\n    }\n    return string_buffer_concat_value(b, v);\n}\n', source)
         # Both toLocaleStrings hand each element the locales and the options.
         self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
         self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
@@ -421,7 +452,11 @@ class PrepareTests(unittest.TestCase):
                      'return JS_GetPropertyInternal(ctx, this_obj, prop, this_obj, JS_GET_PROPERTY_UNHEARD);',
                      'JSValue JS_GetPropertyStrUnheard(JSContext *ctx, JSValueConst this_obj,',
                      'struct JSAutoInitHost {\n    JSAutoInitHostFunc *init;\n};',
-                     'int JS_DefineAutoInitHostProperty(JSContext *ctx, JSValueConst obj,'):
+                     'int JS_DefineAutoInitHostProperty(JSContext *ctx, JSValueConst obj,',
+                     'typedef JSValue JSHostCodeForEval(JSContext *ctx, JSValueConst obj, void *opaque);',
+                     'void JS_SetHostCodeForEval(JSRuntime *rt, JSHostCodeForEval *cb, void *opaque);',
+                     'enum { JS_HOST_COMPILE_EVAL, JS_HOST_COMPILE_FUNCTION };',
+                     'void JS_SetHostCanCompile(JSRuntime *rt, JSHostCanCompile *cb, void *opaque);'):
             self.assertIn(name, header)
         # 0065: both native calls return through the strict answer, and its
         # include takes a blank line's place.

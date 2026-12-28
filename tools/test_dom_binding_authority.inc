@@ -1,10 +1,22 @@
 /* Real Location members with host-selected origins deliberately unrelated to URL. */
 #include "../userland/libdom/binding_authority.h"
 
+/* Mode 5's host: a classic script a verb connects runs, as yonder runs
+ * one (scripts.c). */
+static os64_dom_script_answer_t authority_script_run(void *opaque, const os64_html_node_t *script)
+{
+    (void)opaque;
+    (void)script;
+    return OS64_DOM_SCRIPT_RUN;
+}
+
 static bool authority_bindings_open(CeFixture *f, int policy, unsigned mode)
 {
     *f=(CeFixture){0};
     os64_js_config_t config=fixture_config();config.limits.memory_bytes=64u<<20;
+    /* Mode 5's pages chain more promises in one turn than the other modes'
+     * cases do (test_dom_tt.inc, `handed`). */
+    if(mode==5)config.limits.jobs_per_turn=10000;
     os64_js_outcome_t out;
     if(os64_js_create_with_teardown(&config,policy,OS64_JS_ABI_ID,&ce_runtime,&out)!=OS64_JS_OK)return false;
     os64_dom_cluster_limits_t limits={64u<<20,16u<<20,8u<<20,256u<<20,128u<<20};
@@ -23,7 +35,12 @@ static bool authority_bindings_open(CeFixture *f, int policy, unsigned mode)
         ce_contexts[i]=os64_js_realm_context(ce_realms[i],OS64_JS_ABI_ID,&out);
         DomFixture source=fixture_configured(0,0,&config);os64_js_destroy(source.runtime);
         os64_dom_options_t options=p2b_options("https://authority-b.test/document");
-        options.shadow_trees = mode == 3;
+        /* Mode 5: shadow trees and DOM Range on, and a host that runs the
+         * scripts a verb connects, as yonder's pages have them (the
+         * Trusted Types replay, test_dom_tt.inc). */
+        options.shadow_trees = mode == 3 || mode == 5;
+        options.ranges = mode == 5;
+        if (mode == 5) options.script_connected = authority_script_run;
         /* Mode 4: the same-origin child C made without the Modern Web's
          * objects, beside members made with them. */
         if (mode == 4 && i == 2) options.modern = false;

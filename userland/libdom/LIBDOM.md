@@ -237,7 +237,8 @@ lists and a mark's or measure's detail, a Range's rects, a
 `getComputedStyle` declaration, a `matchMedia` list, a
 `structuredClone` copy). What it throws is made in its own realm, as
 Chrome 159 makes it; Chrome's exceptions are kept where they are made: a
-WebIDL default `toJSON` makes its object in the member's realm, and
+WebIDL default `toJSON` makes its object, and Trusted Types'
+`getTypeMapping` its objects, in the member's realm, and
 `structuredClone`'s DataCloneError is the receiver's. A promise a
 member's steps make is the realm's of the object it was called on, and
 so are its value and what a step rejects it with: a window's member's
@@ -258,7 +259,8 @@ count) and acts on it. History, the Selection API's members,
 `crypto.subtle` and its methods, Navigator, Screen and the two plugin
 lists resolve this way. An object that keeps a record naming its window
 (Performance and its timing objects, a Range, a TreeWalker or
-NodeIterator, a MediaQueryList, a Storage) answers for that window, and
+NodeIterator, a MediaQueryList, a Storage, a Trusted Types factory or
+policy) answers for that window, and
 a document's makers (`createEvent`, `createRange`, `createTreeWalker`,
 `createNodeIterator`) make in the realm the document was made in, as
 `d_wrap` does. A receiver whose window is gone, its departure finished
@@ -279,6 +281,38 @@ origin is answered, as Chrome answers it. Every member that finds its
 window from its receiver, by identity or by its record, asks it when that window is
 another's; a node's members keep the node rules instead. Window and
 Location keep their own checks (`d_member_access`).
+
+**A callback whose answer is needed at once** (`DSynchronousCallback`,
+report.c). It is captured where it is handed over and called through
+`d_synchronous_call` or `d_synchronous_invoke`. It runs only while both
+its own window and the window whose code handed it over are there
+(`d_capture_retired`, Blink's rule), and a call of one that can run no
+more throws a plain Error, "The provided callback is no longer
+runnable." (Chrome's words have the member's name before them, and its
+Error is the callback's window's where yonder's is the member's:
+DEBTS.md, "Under the Chrome agent many of the binding's refusals".) Code
+of a window that has gone still runs, and a callback it hands over is
+taken with the ordinary answer and refused at its call. By what takes
+it, with Chrome 159's answer when a removed or navigated frame's code
+hands over a live page's function:
+
+| what takes it | Chrome 159 | yonder | captured |
+|---|---|---|---|
+| `createTreeWalker`, a function or an object | made, its `filter` the one given; `nextNode` throws the Error | the same | `tt_hand_handed.html`, the frame's code, `TreeWalker` |
+| `createNodeIterator`, a function or an object | the same | the same | the same page, `NodeIterator` |
+| `URLSearchParams`' `forEach` | throws the Error, nothing called | the same | the same page, `URLSearchParams` |
+| `Headers`' `forEach` | the same | the same | the same page, `Headers` |
+| `FormData`'s `forEach` | the same | the same | the same page, `FormData` |
+| `createPolicy`, a Trusted Types policy's callbacks | made; its `createHTML` throws the Error | the same | `tt_hand_callbacks.html`, the policies the frame's code made |
+| a stream's callbacks and a strategy's `size` | not this rule: the callback runs (but a transformer's `cancel`, which Chrome does not run for a live frame's code either) | the Error: thrown by the constructor for a `start`, else what the operation rejects with | `tt_hand_handed.html`, the frame's code; DEBTS.md, "A stream's callbacks are refused once their window" |
+
+The page's code handing over a removed frame's function is refused the
+same way by all of them, but for two: Chrome runs a stream's callback
+there too, and it asks the rule of a filter that is an object about the
+object's window, so a page's object whose `acceptNode` is the frame's
+function runs, where yonder refuses it (DEBTS.md, "A page's filter
+object is refused"). The pages are in `tools/tt_captures`; their rows
+are cases of the DOM host's `tt` part.
 
 Child collections and tag queries are native live objects with `length`,
 `item(index)` and indexed access. A query refreshes against the HTML version;
@@ -332,7 +366,8 @@ it like any other value: a page that asks in a loop holds only what it keeps.
 
 Template contents are a separate fragment:
 ordinary children/textContent follow actual children, while innerHTML uses
-that contents fragment. outerHTML is read-only in this slice.
+that contents fragment. outerHTML writes the element's own markup and, set,
+puts what it parses in the element's place (MEMBERS.md § The HTML family, as built).
 
 Strings cross the native boundary as UTF-8. NUL and lone UTF-16 surrogates
 become U+FFFD, while valid surrogate pairs retain their character; web
@@ -352,10 +387,10 @@ connect runs and a moved control keeps its form:
 
 - **ParentNode** (document, element, fragment): `append`, `prepend`,
   `replaceChildren`. **ChildNode** (element, text, comment, doctype): `before`,
-  `after`, `replaceWith`, `remove`. Arguments are nodes or strings (a string
-  is a Text node), and several are gathered into a fragment first, as the
-  standard does, so a refused insertion leaves them in that fragment. Every
-  argument is converted before the tree is read (a string's conversion
+  `after`, `replaceWith`, `remove`. Arguments are nodes or strings (a string,
+  or a TrustedScript's text, is a Text node), and several are gathered into
+  a fragment first, as the standard does, so a refused insertion leaves them
+  in that fragment. Every argument is converted before the tree is read (a string's conversion
   runs script), and a lone node replacing an element's children is judged
   (`os64_html_may_insert`) before it is moved anywhere.
   A document keeps its `<html>` element (libhtml's rule, which every reader
@@ -841,7 +876,8 @@ RUN, for a classic script with no `src`, runs it inside the verb, before
 the verb returns, in the realm of the document it was connected to, and
 tells the host how it ended through `options.script_ran`
 (docs/design/pending/SCRIPT_INSIDE.md). A script with no `src` and no text
-is neither marked nor told;
+is neither marked nor told, nor is one whose text the document's Trusted
+Types policies refuse;
 moving a started script tells nobody, and one connected to a document of
 its own (§ Documents of their own) is marked and tells nobody. A host that
 sets no callback gets no notices and no marks.
@@ -1674,16 +1710,24 @@ prototype, inherited from `Object.prototype` for the rest).
 `families.c` names interfaces on the global from the install and makes
 them on a page's first touch of one of them: a FAMILY is the interfaces
 made together, its names host autoinits (libjs CONTRACT.md § Host
-autoinits) that cost a property slot each until then. The WebGL family's
-thirteen are the first (the WebGLObject tree and WebGLContextEvent).
+autoinits) that cost a property slot each until then. Two families: the
+WebGL family's thirteen (the WebGLObject tree and WebGLContextEvent), and
+Trusted Types' seven (its values, policy, factory, parser options and
+SecurityPolicyViolationEvent; TRUSTED_TYPES.md), which the
+`trustedTypes` getter also makes (`trusted_types.c`).
 
-- **The table is Chrome's.** `gpu_tables.inc` is generated by
-  `tools/gen_gpu_tables.py` from Chrome 159's capture in
-  `tools/gpu_captures/`: each interface's parent, constructor length and
-  prototype members, each after its parent. `tools/test_gpu_tables.py`
-  fails when the committed table and the capture part. Whether an
-  interface constructs is the generator's list, since the capture's `new`
-  row cannot tell an illegal constructor from a required argument.
+- **The table is Chrome's.** `family_tables.inc` is generated by
+  `tools/gen_family_tables.py` from Chrome 159's captures, WebGL's in
+  `tools/gpu_captures/` and Trusted Types' in `tools/tt_captures/`: each
+  interface's parent, constructor length and prototype and static members,
+  each after its parent. `tools/test_family_tables.py` fails when the
+  committed table and the captures part, or when a frame of a capture has
+  an interface other than the table's realm has it. Whether an interface
+  constructs is the generator's list, since the capture's `new` row cannot
+  tell an illegal constructor from a required argument.
+- **A worker's column.** A row the worker capture lacks
+  (TrustedHTMLParserOptions, `createParserOptions`) has `workers` false:
+  a worker's global neither names nor makes it.
 - **The state.** Per binding and family: UNMADE from the install; MADE by
   a first touch, which makes every interface of it, parents first, and
   holds them in one registry value; a refused touch leaves it UNMADE and
@@ -1694,8 +1738,12 @@ thirteen are the first (the WebGLObject tree and WebGLContextEvent).
 - **What makes one.** A get, a descriptor read
   (`Object.getOwnPropertyDescriptors(window)` makes them all), and a
   script naming one of its names, at that script's start. Listings of
-  the global itself do not, `Object.keys` and `JSON.stringify` included;
-  listings of a window PROXY do, every family at once, since the proxy
+  the global's names do not (`Object.keys`, `for`-`in`,
+  `Object.getOwnPropertyNames`); listings that read the global's values
+  (a spread, `Object.assign`, `JSON.stringify`) call the enumerable
+  `trustedTypes` getter, which makes Trusted Types', as in Chrome, where
+  that getter makes the factory. Listings of a window PROXY make every
+  family, every family at once, since the proxy
   answers each name with the raw global's descriptor (DEBTS.md, "A window
   proxy's listings make every family"). libdom's own sweeps
   over window do: the targets row reads every global's value, so the
@@ -1707,8 +1755,55 @@ thirteen are the first (the WebGLObject tree and WebGLContextEvent).
   `CONSTRUCTS` and families.c's `constructor_of`, a member with a body in
   `kBodies` (any other member refuses its receiver, as Chrome refuses a
   member on what is not its object), and the names in the families' row in
-  `modern.c`; regenerate and run the DOM host's `gpu` part. A member the
-  generator cannot say stops it by name.
+  `modern.c`; regenerate and run the DOM host's `gpu` and `tt` parts. A
+  member the generator cannot say stops it by name.
+
+### Trusted Types
+
+`trusted_types.c` is the API (TRUSTED_TYPES.md § 3): the factory a
+binding's `trustedTypes` getter makes on its first read, its policies, the
+values they make, and the type table `tt_types.inc`, which
+`tools/gen_tt_types.py` writes from Chrome 159's
+`chrome_type_mapping.json`. A sink reads a value through
+`d_trusted_text` or `d_trusted_string`, which give a trusted value of
+the sink's kind its own text, read from its slot (so a replaced
+`toString` is never called), and any other value converted as the sink
+always did; setAttribute and setAttributeNS read through
+`d_trusted_attribute_text`, which gives a trusted value of any kind its
+text, as their `(TrustedType or DOMString)` value does in Chrome. Each
+converts first and reads the deciding document after, since the conversion
+is the page's code; a member that converts another argument after the value
+takes `d_trusted_input` for the one and `d_trusted_check` once all have
+converted (TRUSTED_TYPES.md § 5.6).
+The engine's eval and Function and its kin ask
+`d_trusted_types_install`'s callback for an object's text (libjs patch
+0071).
+
+`trusted_check.c` is the enforcement (TRUSTED_TYPES.md § 5). A binding has
+a list of policies (`way_csp_list_t`, libway): its host's
+`os64_dom_options_t.policies`, a hold of the binding's own, and what the
+`<meta>` elements that come under its head add. Where one requires
+trusted types, `d_trusted_asks`, a sink given anything else asks the
+document's default policy, then the list as it stands after that call, and
+each policy that requires them raises a `securitypolicyviolation` event as a
+task of its own. A script's text is known by a bit of its node and, once
+its children have changed, an entry of its binding's table; where neither
+says a policy gave it, it is judged at prepare, and `os64_dom_script_text`
+gives the host what runs. `os64_dom_source_judged` is asked by the host
+before a `javascript:` address's code runs, and before a script its parser
+handed over does when `os64_dom_script_asks` says so. That script is not
+started until it is answered, and the policy being the page's code, true
+means it is still one to run there: the host reads what kind it is by then.
+`os64_dom_head_policies` is a document's list where it has no binding.
+
+- **Held to Chrome's capture.** The DOM host's `tt` part replays the probe
+  of `tools/tt_captures/` in a window, a worker, a frame and a sandboxed
+  frame under Chrome's agent, and every row is Chrome's answer or one of
+  the differences it names with a reason (`kTtDifferences`); then the
+  hand page, the one-off pages line for line, and a refusal sweep of the
+  first read, `createPolicy`, a value's making and `emptyHTML`.
+  `tools/test_tt_types.py` holds `tt_types.inc` to the capture and the
+  srcdoc realm's rows to the frame's.
 
 ### The name-only interfaces
 

@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><!--META--><title>tt enforcement capture</title></head>
+<body>
+<p id="own" onclick="self.__ran+='own,'">The enforcement hand capture (README, § tt_hand_enforce.html).</p>
+<script id="ownscript">self.__ran = (self.__ran || '') + 'ownscript,';</script>
+<iframe id="heldframe" name="heldframe" src="tt_hand_empty.html"></iframe>
+<iframe id="freeframe" name="freeframe" src="/none/tt_hand_empty.html"></iframe>
+<iframe id="workerhost" src="/none/tt_hand_whost.html"></iframe>
+<script src="tt_hand_steps.js"></script>
+<script src="tt_hand_enforce.js"></script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

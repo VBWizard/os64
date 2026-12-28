@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>worker host</title></head><body>
+<script>
+// Served with no policy, so the worker it starts sees only its own
+// response's (tt_hand_enforce.html).
+addEventListener('message', function (e) {
+    if (!e.data || !e.data.start) return;
+    var w = new Worker(e.data.start);
+    w.onmessage = function (m) { parent.postMessage({rows: m.data}, '*'); };
+    w.onerror = function (m) { parent.postMessage({rows: ['worker|meta|error||' + m.message]}, '*'); };
+});
+</script>
+</body></html>

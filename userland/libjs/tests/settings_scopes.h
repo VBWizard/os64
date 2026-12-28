@@ -78,6 +78,8 @@ static JSValue settings_entry(JSContext *ctx, JSValueConst self, int argc, JSVal
     return result;
 }
 
+/* Scopes one inside another, more than any count of them once allowed. */
+#define SETTINGS_DEPTH 200
 static JSValue settings_depth(JSContext *ctx, void *opaque)
 {
     (void)opaque;
@@ -87,18 +89,8 @@ static JSValue settings_depth(JSContext *ctx, void *opaque)
     check(JS_GetEntryContext(rt) == ctx, "most recent host entry wins over outer entry");
     JSValue result = JS_NewInt32(ctx, 123);
     JSContext *next = settings_fixture->contexts[level % 3];
-    if (level < JS_SETTINGS_SCOPE_LIMIT) {
-        check(JS_RunWithSettings(next, next, settings_depth, NULL, &result), "bounded nested scope admitted");
-    } else {
-        JSValue pending = JS_NewObject(ctx);
-        JS_Throw(ctx, JS_DupValue(ctx, pending));
-        check(!JS_RunWithSettings(next, next, settings_unexpected, NULL, &result) &&
-              JS_VALUE_GET_INT(result) == 123, "scope overflow refuses before output or body mutation");
-        JSValue exception = JS_GetException(ctx);
-        check(JS_IsObject(exception) && JS_VALUE_GET_PTR(exception) == JS_VALUE_GET_PTR(pending),
-              "scope overflow preserves pending exception identity");
-        JS_FreeValue(ctx, exception); JS_FreeValue(ctx, pending);
-    }
+    if (level < SETTINGS_DEPTH)
+        check(JS_RunWithSettings(next, next, settings_depth, NULL, &result), "deeply nested scope admitted");
     check(settings_pair(rt) == before, "nested callback skip counter and backup unwind together");
     settings_fixture->depth--;
     return result;
@@ -151,7 +143,13 @@ static void settings_run(JSContext *entry, JSContext *incumbent, JSContext *code
     JSValue result = JS_UNDEFINED;
     check(JS_RunWithSettings(entry, incumbent, settings_eval, &eval, &result), "script entry admitted");
     check(!JS_IsException(result), label);
-    if (JS_IsException(result)) JS_FreeValue(code, JS_GetException(code));
+    if (JS_IsException(result)) {
+        JSValue thrown = JS_GetException(code);
+        const char *words = JS_ToCString(code, thrown);
+        check(false, words != NULL ? words : "what it threw has no words");
+        JS_FreeCString(code, words);
+        JS_FreeValue(code, thrown);
+    }
     JS_FreeValue(code, result);
     check(!JS_GetEntryContext(JS_GetRuntime(entry)) && !JS_GetIncumbentContext(JS_GetRuntime(entry)),
           "settings absent after script leaves scope");
@@ -272,7 +270,14 @@ static void settings_scope_cases(void)
               "if(ForeignFunction('return settings()')()!==12||indirect('(()=>settings())')()!==12)throw 8;"
               "let parts=raw();if(parts[0]!==11||parts[1]!==11)throw 9;globalThis.inherited=parts[2];"
               "if(advance().value!==12||advance().value!==12||!finish().done||throwAdvance(7).value!==12)throw 10;"
-              "if(deep()!==123||settings()!==11)throw 11;",
+              "if(deep()!==123||settings()!==11)throw 11;"
+              "let calls=0,ended;const again=()=>{calls++;callback(again)};"
+              "try{callback(again)}catch(e){ended=e}"
+              /* How deep it goes and whose realm runs out first are the
+               * stack's to say: a sanitized frame is a large one. deep()
+               * is the case that no count ends them. */
+              "if(calls<2)throw 13;if(!/Error$/.test(ended&&ended.name))throw 14;"
+              "if(settings()!==11)throw 15;if(callback(bound)!==23)throw 16;",
               JS_EVAL_TYPE_GLOBAL, false, "three distinct roles survive calls callbacks eval generators and nested suppression");
         settings_run(a, c, b, "if(finalPair!==12)throw 1", JS_EVAL_TYPE_GLOBAL, false,
                      "generator return resumes script-bearing finally and restores frame");
