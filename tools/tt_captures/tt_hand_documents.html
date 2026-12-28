@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt markup sinks by document, and a script moved during its check capture</title></head>
+<body>
+<iframe id="free" src="/none/tt_hand_empty.html"></iframe>
+<iframe id="own" src="tt_hand_reuse_f.html"></iframe>
+<iframe id="still" src="/none/tt_hand_empty.html" sandbox="allow-same-origin"></iframe>
+<script src="tt_hand_steps.js"></script>
+<script>
+// Which questions a default policy with both callbacks is asked by each
+// markup member, by the kind of document the element is in (mode req). Then
+// a script its own check moves into another document: where it runs, and
+// whether that document is asked too.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1], act = null, answer;
+    self.asked = function (s, sink) { S.log('the frame asked for ' + sink); return s; };
+    self.heard = function (e) { S.log('the frame heard ' + e.sample); };
+    var P = trustedTypes.createPolicy('page', {createHTML: function (s) { return s; }});
+    trustedTypes.createPolicy('default', {
+        createHTML: function (s) { S.log('html ' + s); return s; },
+        createParserOptions: function () { S.log('options'); return {}; },
+        createScript: function (s) {
+            S.log('script');
+            if (act) { var a = act; act = null; a(); }
+            return answer === undefined ? s : answer;
+        }
+    });
+    S.hear(document, '');
+    var HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg', I = document.implementation;
+    var KINDS = {
+        'an HTML document': function () { return document.createElement('div'); },
+        'a made HTML document': function () { return I.createHTMLDocument('').body; },
+        'an XML document': function () { return I.createDocument(null, 'r').documentElement; },
+        'an SVG document': function () { return I.createDocument(SVG, 'svg').documentElement; },
+        'an XHTML document': function () { var d = I.createDocument(HTML, 'html'); return d.documentElement.appendChild(d.createElement('div')); },
+        'new Document()': function () { var d = new Document(); return d.appendChild(d.createElement('r')); },
+        'an XML element adopted into HTML': function () { return document.adoptNode(I.createDocument(null, 'r').documentElement); },
+        'an HTML element adopted into XML': function () { return I.createDocument(null, 'r').adoptNode(document.createElement('div')); }
+    };
+    var MEMBERS = {
+        'innerHTML': function (e, m) { e.innerHTML = m; },
+        'outerHTML': function (e, m) { e.appendChild(e.ownerDocument.createElement('c')).outerHTML = m; },
+        'insertAdjacentHTML': function (e, m) { e.insertAdjacentHTML('beforeend', m); },
+        'setHTMLUnsafe': function (e, m) { e.setHTMLUnsafe(m); },
+        'createContextualFragment': function (e, m) { var r = document.createRange(); r.selectNodeContents(e); r.createContextualFragment(m); },
+        'a shadow root\'s innerHTML': function (e, m) { e.attachShadow({mode: 'open'}).innerHTML = m; }
+    };
+    Object.keys(MEMBERS).forEach(function (m) {
+        Object.keys(KINDS).forEach(function (k) {
+            // Only an HTML element hosts a shadow root.
+            if (m === 'a shadow root\'s innerHTML' && /XML doc|SVG|new Doc|XML el/.test(k) && k !== 'an XHTML document') return;
+            ['string', 'trusted'].forEach(function (v) {
+                S.step('member', m + ' in ' + k + ' (' + v + ')', function () { MEMBERS[m](KINDS[k](), v === 'string' ? '<a/>' : P.createHTML('<a/>')); });
+            });
+        });
+    });
+    function frame(id) { return document.getElementById(id).contentWindow; }
+    function script() {
+        var s = document.createElement('script');
+        s.appendChild(document.createTextNode("top.TTS.log('ran in '+(self===top?'the page':'the frame '+frameElement.id))"));
+        return s;
+    }
+    function moved(name, to, after) {
+        [undefined, null].forEach(function (a) {
+            S.step('during', name + (a === null ? ', refused' : ''), function () {
+                var s = script();
+                answer = a;
+                act = function () { to(s); };
+                document.body.appendChild(s);
+                answer = undefined;
+                if (after) after(s);
+                return 'connected ' + s.isConnected;
+            });
+        });
+    }
+    function into(id) { return function (s) { frame(id).document.body.appendChild(s); }; }
+    function back(s) { S.log('back'); document.body.appendChild(s); }
+    moved('a script moved into a frame with no policy', into('free'));
+    moved('a script moved into a frame with a policy and a default', into('own'));
+    moved('a script moved into a frame that may not run scripts', into('still'));
+    moved('a script moved into a frame that may not run scripts, then back', into('still'), back);
+    var made = I.createHTMLDocument('');
+    moved('a script moved into a document with no window', function (s) { made.body.appendChild(s); });
+    moved('a script moved into a document with no window, then back', function (s) { made.body.appendChild(s); }, back);
+    moved('a script adopted by a frame and left out', function (s) { frame('free').document.adoptNode(s); });
+    moved('a script adopted by a frame and left out, then back', function (s) { frame('free').document.adoptNode(s); }, back);
+    setTimeout(function () {
+        S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+    }, 500);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

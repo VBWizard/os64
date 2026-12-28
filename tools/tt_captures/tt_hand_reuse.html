@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a frame's first window capture</title></head><body>
+<script>
+// A frame's first document of the page's own origin keeps the window its
+// about:blank had, which took this page's policy. The document that comes
+// has no policy at all: whether its default policy is asked in that window,
+// and what becomes of the answer; then the same in the frame's next
+// document, whose window is new.
+(function () {
+    var mode = location.pathname.split('/')[1], rows = [], log = [], answer;
+    self.asked = function (s, sink) {
+        log.push('asked ' + JSON.stringify(s) + ' for ' + sink);
+        if (answer === 'a throw') throw new RangeError('from the default');
+        return answer === 'same' ? s : answer === 'null' ? null : s.replace('given', 'changed');
+    };
+    self.heard = function (e) { log.push('heard ' + e.effectiveDirective); };
+    self.ran = function (what) { log.push('ran ' + what); };
+    var ways = {
+        'innerHTML': function (w) { var d = w.document.createElement('div'); d.innerHTML = 'given'; log.push('is ' + d.innerHTML); },
+        'script.text': function (w) { var s = w.document.createElement('script'); s.text = "parent.ran('given')"; w.document.body.appendChild(s); },
+        'a script\'s text node': function (w) { var s = w.document.createElement('script'); s.appendChild(w.document.createTextNode("parent.ran('given')")); w.document.body.appendChild(s); },
+        'eval': function (w) { w.eval("parent.ran('given')"); },
+        'Function': function (w) { w.Function("parent.ran('given')")(); },
+        'a string timer': function (w) { w.setTimeout("parent.ran('given')", 0); },
+        'a javascript: address': function (w) { w.location.href = "javascript:void%20parent.ran('given')"; }
+    };
+    var steps = [];
+    // ?which=first or second: that half alone, for a browser that gives one
+    // page fewer windows than both halves make.
+    var half = new URLSearchParams(location.search).get('which');
+    ['the first document', 'the second document'].forEach(function (which) {
+        if (half && which.indexOf(half) < 0) return;
+        ['same', 'changed', 'null', 'a throw'].forEach(function (a) { Object.keys(ways).forEach(function (way) { steps.push([which, a, way]); }); });
+    });
+    function next() {
+        var s = steps.shift();
+        if (!s) {
+            fetch('/report?c=' + mode, {method: 'POST', body: rows.join('\n') + '\nDONE\n'});
+            return;
+        }
+        var f = document.createElement('iframe'), left = s[0] === 'the first document' ? 1 : 2;
+        f.src = '/none/tt_hand_reuse_f.html';
+        f.onload = function () {
+            if (--left > 0) { f.contentWindow.location.href = '/none/tt_hand_reuse_f.html?2'; return; }
+            f.onload = null;
+            log = [];
+            answer = s[1];
+            var thrown = '';
+            try { ways[s[2]](f.contentWindow); } catch (e) { thrown = 'throws ' + e.name + '; '; }
+            setTimeout(function () {
+                rows.push([mode, 'hand', 'reuse', s[0] + ', ' + s[2] + ', the default answering ' + s[1], '', thrown + (log.join('; ') || 'nothing')].join('|'));
+                f.remove();
+                next();
+            }, 120);
+        };
+        document.body.appendChild(f);
+    }
+    next();
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

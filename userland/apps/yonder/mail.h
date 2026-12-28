@@ -66,6 +66,11 @@ uint32_t yonder_mail_ask(yonder_mail_t *mail, const char *question);
 bool yonder_mail_wait(yonder_mail_t *mail, uint32_t number, bool (*cancelled)(void *ctx),
                       void *ctx);
 
+// The head's policies (way_head_t.csp) go with it: the post hands the
+// caller's hold to the mailbox and the take hands it to the window, so one
+// thread at a time has the list, and a mailbox dropped with its head
+// untaken lets go of it.
+//
 // The stream, the job's side. The head once, then the body as it is read,
 // then the verdict once. A post waits for room in 100 ms steps, asking
 // `cancelled` between them and waking early when the window makes room;

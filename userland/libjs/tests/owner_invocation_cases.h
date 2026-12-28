@@ -125,20 +125,21 @@ typedef struct {OwnerInvocationCase *state;unsigned depth;} OwnerInvocationNesti
 static JSValue owner_invocation_nesting(JSContext *context,void *opaque)
 {
     OwnerInvocationNesting *n=opaque;JSValue value=JS_UNDEFINED;
-    n->depth++;
-    if(JS_RunWithSettings(context,NULL,owner_invocation_nesting,n,&value)) {
+    if(++n->depth<200) {
+        n->state->check(JS_RunWithSettings(context,NULL,owner_invocation_nesting,n,&value),
+            "checked invocation: engine scopes nest");
         JS_FreeValue(context,value);
     } else {
         unsigned calls=0;os64_js_outcome_t out;JSOwnerRuntimeMetadata before,after;
         n->state->check(js_owner_runtime_metadata(n->state->runtime,&before) &&
             js_owner_runtime_with_settings(n->state->runtime,OS64_JS_ABI_ID,n->state->entry,&n->state->incumbent,
-                owner_invocation_empty,&calls,&out)==OS64_JS_ADMISSION_REFUSED && !calls &&
+                owner_invocation_empty,&calls,&out)==OS64_JS_OK && calls==1 &&
             js_owner_runtime_metadata(n->state->runtime,&after) && before.summary.loans==after.summary.loans,
-            "checked invocation: engine nesting refusal unwinds both loans without callback");
+            "checked invocation: a call under many engine scopes is admitted and unwinds both loans");
     }
     return JS_UNDEFINED;
 }
-static JSValue owner_invocation_nested_limit(JSOwnerRuntimeScope *scope,JSContext *context,void *opaque)
+static JSValue owner_invocation_nested_deep(JSOwnerRuntimeScope *scope,JSContext *context,void *opaque)
 {
     (void)scope;OwnerInvocationNesting n={opaque,0};return owner_invocation_nesting(context,&n);
 }
@@ -203,8 +204,8 @@ static void owner_invocation_cases(void (*check)(bool,const char *))
         check(js_owner_runtime_task_run(runtime,OS64_JS_ABI_ID,primary,"borrow selected settings",owner_invocation_borrow,&s,&out)==OS64_JS_OK && s.jobs==1,
             "checked invocation: outer task alone checkpoints queued work after callback scope ends");
         s=(OwnerInvocationCase){.runtime=runtime,.entry=a,.incumbent=b,.check=check};
-        check(js_owner_runtime_task_run(runtime,OS64_JS_ABI_ID,primary,"nesting bound",owner_invocation_nested_limit,&s,&out)==OS64_JS_OK,
-            "checked invocation: engine settings refusal preserves enclosing task");
+        check(js_owner_runtime_task_run(runtime,OS64_JS_ABI_ID,primary,"deep nesting",owner_invocation_nested_deep,&s,&out)==OS64_JS_OK,
+            "checked invocation: deep engine scopes preserve the enclosing task");
         check(js_owner_runtime_retire(runtime,OS64_JS_ABI_ID,a,&out)==OS64_JS_OK &&
             os64_js_task_begin(runtime,OS64_JS_ABI_ID,"retired role refusal",&out)==OS64_JS_OK &&
             js_owner_runtime_with_settings(runtime,OS64_JS_ABI_ID,primary,&a,owner_invocation_empty,&calls,&out)==OS64_JS_REALM_RETIRED && !calls &&

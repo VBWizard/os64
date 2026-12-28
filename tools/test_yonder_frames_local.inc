@@ -490,6 +490,29 @@ static void frames_local_cases(void) {
     os64_dom_blob_release(left);
     frames_load_drop();
 
+    /* The about:blank a refused frame shows is under the policies its page
+     * had when the address was asked for, not the ones a <meta> adds before
+     * the frames' turn (TRUSTED_TYPES.md § 5.3). */
+    for (int first=0;first<2;first++) {
+        static const char kAdd[]="var m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';"
+                                 "m.content=\"require-trusted-types-for 'script'\";document.head.appendChild(m);";
+        char page[1024];
+        snprintf(page,sizeof(page),"<p id=out>-</p><div id=many></div><script>"
+                 "var d=document.getElementById('many');"
+                 "for(var i=0;i<=%d;i++)d.appendChild(document.createElement('iframe')).id='f'+i;"
+                 "%sdocument.getElementById('f%d').src='other.html';%s</script>",
+                 WAY_FRAME_TREE_MAX,first?kAdd:"",WAY_FRAME_TREE_MAX,first?"":kAdd);
+        snprintf(many,sizeof(many),"f%d",WAY_FRAME_TREE_MAX);
+        frames_load_page(page,"https://fixture.test/page",true);
+        frames_scripts_settle();
+        overp=frames_of(&g.page,many);
+        check(overp!=NULL && overp->frame_failed && frames_record_has("too-many") &&
+              way_csp_requires(overp->policies)==(first!=0),
+              first ? "frames local: a refused frame has the policy its page had at the ask"
+                    : "frames local: a refused frame has no policy its page got after the ask");
+        frames_load_drop();
+    }
+
     /* B6gif's picture is the entry its navigation took: revoked in the
      * same script, and in a sandbox whose image document has an opaque
      * origin no take could answer, its picture is still served. */

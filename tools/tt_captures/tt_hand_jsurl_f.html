@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt javascript: addresses, the frame</title></head><body>
+<script>
+// tt_hand_jsurl.html's frame: its default policy answers what the page's
+// step says, and it tells the page what its policy was asked and what its
+// document heard refused.
+var where = 'frame';
+trustedTypes.createPolicy('default', {createScript: function (s, type, sink) { return parent.asked('frame', s, type, sink); }});
+document.addEventListener('securitypolicyviolation', function (e) { parent.heard('frame', e); });
+</script>
+</body></html>

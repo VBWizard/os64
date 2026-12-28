@@ -133,7 +133,8 @@ static const char kGpuListings[] = GPU_ASSERT
     "assert(Object.keys(window).indexOf('WebGLBuffer')<0,'not enumerable');";
 
 /* The window: made by no listing, once by a touch, then the capture and a
- * WebGLContextEvent; and the descriptor listing, which must make it. */
+ * WebGLContextEvent; and the descriptor listing, which must make every
+ * family, since it reads each name's descriptor. */
 static void gpu_window_cases(const char *capture, size_t capture_length, const char *check_script)
 {
     for (int exact = 0; exact < 2; exact++) {
@@ -178,7 +179,7 @@ static void gpu_window_cases(const char *capture, size_t capture_length, const c
     if (!fixture_ready(&f)) return;
     uint64_t before = d_families_made;
     dom_script(&f, "Object.getOwnPropertyDescriptors(window)", "gpu: the descriptor listing");
-    check(d_families_made == before + 1, "gpu: the descriptor listing makes the family");
+    check(d_families_made == before + D_FAMILY_COUNT, "gpu: the descriptor listing makes every family");
     fixture_free(&f);
 }
 
@@ -348,19 +349,22 @@ static void gpu_frame_cases(const char *capture, size_t capture_length, const ch
  * (identity_open): a listing of the proxy reads each name's descriptor
  * through it, which makes every family, and a listing of the raw global
  * makes none (DEBTS.md, "A window proxy's listings make every family";
- * these pins flip when the proxy answers flags alone). One fresh page a
+ * these pins flip when the proxy answers flags alone), unless it reads
+ * values: `trustedTypes` is an enumerable accessor, and its getter makes
+ * the Trusted Types family for the factory it answers. One fresh page a
  * row; A's globalThis is its proxy, PC a same-origin frame's proxy, C
  * that frame's raw global, whose JSON walks on into its own `window`, a
- * proxy, and so makes C's family. Printed: what one Object.keys leaves behind in
- * the engine, after a collection. */
+ * proxy, and so makes every family of C's. Printed: what one Object.keys
+ * leaves behind in the engine, after a collection. */
 static void gpu_proxy_cases(void)
 {
+    enum { EVERY = D_FAMILY_COUNT, GETTER = 1 };
     static const struct { const char *source; unsigned makes; } kRows[] = {
-        {"Object.keys(globalThis)", 1}, {"for(var k in globalThis);", 1}, {"({...globalThis})", 1},
-        {"Object.assign({},globalThis)", 1}, {"JSON.stringify(globalThis)", 1}, {"Object.keys(PC)", 1},
+        {"Object.keys(globalThis)", EVERY}, {"for(var k in globalThis);", EVERY}, {"({...globalThis})", EVERY},
+        {"Object.assign({},globalThis)", EVERY}, {"JSON.stringify(globalThis)", EVERY}, {"Object.keys(PC)", EVERY},
         {"Object.getOwnPropertyNames(globalThis)", 0}, {"Reflect.ownKeys(globalThis)", 0},
-        {"Object.keys(C)", 0}, {"for(var k in C);", 0}, {"({...C})", 0}, {"Object.assign({},C)", 0},
-        {"JSON.stringify(C)", 1},
+        {"Object.keys(C)", 0}, {"for(var k in C);", 0}, {"({...C})", GETTER}, {"Object.assign({},C)", GETTER},
+        {"JSON.stringify(C)", EVERY},
     };
     for (size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); i++) {
         CeFixture f;
@@ -379,7 +383,7 @@ static void gpu_proxy_cases(void)
         os64_js_outcome_t out;
         char label[200];
         snprintf(label, sizeof(label), "gpu proxy: %s makes %s", kRows[i].source,
-                 kRows[i].makes ? "the family" : "none");
+                 kRows[i].makes == EVERY ? "every family" : kRows[i].makes ? "the Trusted Types family" : "none");
         check(os64_js_realm_run(ce_realms[0], source, strlen(source), "gpu proxy", &out) == OS64_JS_OK &&
               d_families_made - before == kRows[i].makes, label);
         JS_RunGC(engine);

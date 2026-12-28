@@ -1,0 +1,57 @@
+none|window|place|an element between two|result|ok string [<i>, <p>[#text:1], <p>[#text:2], <u>] parent=null
+none|window|place|nothing|result|ok string [<i>, <u>]
+none|window|place|text beside text|result|ok string [#text:onemidtwo]
+none|window|place|text before an element, beside text|result|ok string [#text:onemid, <i>, #text:two]
+none|window|place|text after an element, beside text|result|ok string [#text:one, <i>, #text:midtwo]
+none|window|place|nothing between two texts|result|ok string [#text:onetwo]
+none|window|place|elements between two texts|result|ok string [#text:one, <i>, #text:two]
+none|window|place|text beside text, the nodes|result|ok string true false null
+none|window|place|no parent|result|ok string <b id="x"></b>
+none|window|place|no parent, a value whose toString is asked|result|ok number 1
+none|window|place|no parent, a value whose toString throws|result|ok string throws RangeError: mine 
+none|window|place|the document element|result|ok string throws NoModificationAllowedError: Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified. html
+none|window|place|the document element, a value whose toString throws|result|ok string throws RangeError: mine 
+none|window|place|a fragment's child|result|ok string [#text:a, <p>[#text:b]]
+none|window|place|a shadow root's child|result|ok string [#text:a, <p>[#text:b]]
+none|window|place|a template's content's child|result|ok string [<p>[#text:a]]true
+none|window|place|the parent is a template element|result|ok string [<p>[#text:a]] content []
+none|window|place|another document's element|result|ok string [<p>[#text:a]]true
+none|window|place|another document's head|result|ok string [<head>[<title>[#text:t]], <body>[<p>[#text:q]], <body>]
+none|window|place|another document's body|result|ok string [<head>[<title>[#text:x]], <head>, <body#n>[<p>[#text:q]]]
+none|window|context|a row in a tbody|result|ok string [<table>[<tbody>[<tr>[<td>[#text:a]]]]]
+none|window|context|a cell in a row, given a cell|result|ok string [<table>[<tbody>[<tr>[<th>[#text:a], <p>[#text:b]]]]]
+none|window|context|an option in a select|result|ok string [<select>[<option>[#text:a], <p>[#text:b]]]
+none|window|context|an svg child|result|ok string [<svg:svg>[<svg:circle>, <svg:foreignObject>[<p>[#text:b]]]]
+none|window|context|a child of foreignObject|result|ok string [<svg:svg>[<svg:foreignObject>[<circle>[<p>[#text:b]]]]]
+none|window|context|a child of a script|result|ok string [#text:<p>a</p>]
+none|window|context|a child of a textarea|result|ok string [#text:<p>a</p>]
+none|window|context|a child of an element in no namespace|result|ok string [<p>[#text:a], <td>]
+none|window|xml|well formed|result|ok string <r xmlns:q="u:q"><q:z>t</q:z>u</r>
+none|window|xml|not well formed|result|ok string throws SyntaxError: Failed to set the 'outerHTML' property on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document. <r><a/></r>
+none|window|xml|the document element|result|ok string throws NoModificationAllowedError: Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified. 
+none|window|value|null|result|ok string []
+none|window|value|undefined|result|ok string [#text:undefined]
+none|window|value|5|result|ok string [#text:5]
+none|window|value|a Symbol|result|ok string throws TypeError: Failed to set the 'outerHTML' property on 'Element': Cannot convert a Symbol value to a string [<b>]
+none|window|value|TrustedHTML|result|ok string [<i>[#text:t]]
+none|window|value|its toString removes the element|result|ok string [<i>]
+none|window|value|its toString moves the element|result|ok string [<i>][<p>]
+none|window|after|scripts|result|ok string [<script>[#text:self.__ran+="s,"]]
+none|window|after|a script in a template, its content cloned in|result|ok string [<template>, <script>[#text:self.__ran+="t,"]]
+none|window|after|a script in a template, its content moved in|result|ok string [<template>, <script>[#text:self.__ran+="t,"]]
+none|window|after|an event handler attribute|result|ok string [<p>]
+none|window|after|an event handler attribute|ran|c,
+none|window|after|the mutation records|result|ok string childList target=DIV +#text,I -B prev=#text next=#text ; characterData target=#text + - prev=null next=null ; childList target=DIV + -#text prev=#text next=I
+none|window|after|the records of elements alone|result|ok string childList +I,P -B prev=U next=S
+none|window|after|custom elements|result|ok boolean true
+none|window|after|custom elements|calls|connected stage ; connected stage ; disconnected
+none|window|after|a range inside|result|ok string DIV 1 DIV 3
+none|window|after|a range inside|calls|disconnected
+none|window|after|a declarative shadow root|result|ok string [<div>[<template>]] root=null
+none|window|after|an iframe loads|result|ok string [<iframe>][object Window]
+none|window|after|an iframe loads|calls|frame loaded
+none|window|after|an iframe's load moves the parent into another frame|result|ok string [#text:onex, <iframe>, #text:ytwo] false
+none|window|after|the focused element|result|ok string body
+none|window|shape|the descriptor|result|ok string function set outerHTML 1 e=true c=true
+none|window|shape|on another receiver|result|throws TypeError: Illegal invocation
+none|window|shape|on no argument|result|ok undefined undefined

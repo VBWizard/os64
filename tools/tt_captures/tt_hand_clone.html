@@ -1,0 +1,8 @@
+<!DOCTYPE html><body><script>
+var out = [], p = trustedTypes.createPolicy('p', {createHTML: function (s) { return s; }}), h = p.createHTML('<b>x</b>');
+try { var c = structuredClone(h); out.push('structuredClone: ' + Object.prototype.toString.call(c)); } catch (e) { out.push('structuredClone throws ' + e.name + ': ' + e.message); }
+try { postMessage(h, '*'); out.push('postMessage: sent'); } catch (e) { out.push('postMessage throws ' + e.name + ': ' + e.message); }
+try { structuredClone(p); out.push('clone policy: ok'); } catch (e) { out.push('clone policy throws ' + e.name); }
+try { structuredClone(trustedTypes); out.push('clone factory: ok'); } catch (e) { out.push('clone factory throws ' + e.name); }
+document.body.textContent = out.join('\n');
+</script></body>

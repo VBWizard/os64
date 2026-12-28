@@ -548,6 +548,59 @@ static void fn_pressed_code(int input) {
     }
 }
 
+/* Code aimed by name where `require-trusted-types-for 'script'` holds is
+ * judged as code in place is, by the document that would run it, its window
+ * made for it or there already (TRUSTED_TYPES.md § 5.6, row 28; Chrome 159
+ * in tools/tt_captures/chrome_hand_jsurl.txt, a link of the page aimed at
+ * the frame). */
+static void fn_code_judged(void) {
+    #define FN_TT "require-trusted-types-for 'script'"
+    #define FN_META "<meta http-equiv=Content-Security-Policy content=\"" FN_TT "\">"
+    #define FN_SAME ".createPolicy('default',{createScript:function(s){return s}});"
+    static const struct { const char *name, *head, *frame, *act, *out; } rows[]={
+        {"in place: it runs nothing",FN_META,"","l.href=" FN_CODE ";l.click()",""},
+        {"nor in the frame a link names, which no script has touched",FN_META,"","l.target='n';l.href=" FN_CODE ";l.click()",""},
+        {"nor a form",FN_META,"","f.target='n';f.action=" FN_CODE ";f.submit()",""},
+        {"nor open()",FN_META,"","open(" FN_CODE ",'n')",""},
+        {"nor in one a script has touched",FN_META,"","W('n');l.target='n';l.href=" FN_CODE ";l.click()",""},
+        {"the page's own default policy is not asked for the frame's code",FN_META,"",
+         "trustedTypes" FN_SAME "l.target='n';l.href=" FN_CODE ";l.click()",""},
+        {"the frame's is, and it runs",FN_META,"",
+         "W('n').trustedTypes" FN_SAME "l.target='n';l.href=" FN_CODE ";l.click()","ran in about:blank"},
+        {"nor in a frame whose own response asks for it","","Content-Security-Policy: " FN_TT "\r\n",
+         "l.target='n';l.href=" FN_CODE ";l.click()",""},
+        {"where nothing asks for them it runs in a document of an address","","X-A: b\r\n",
+         "l.target='n';l.href=" FN_CODE ";l.click()","ran in " FW_ORIGIN "/n.html"},
+        {"and under a page that asks, in one whose response does not",FN_META,"X-A: b\r\n",
+         "l.target='n';l.href=" FN_CODE ";l.click()","ran in " FW_ORIGIN "/n.html"},
+    };
+    char name[200], html[2048], headers[256];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        const bool served=rows[i].frame[0]!='\0';
+        snprintf(headers,sizeof(headers),"Content-Type: text/html\r\n%s",rows[i].frame);
+        if (served) fake_answer(NULL,FW_ORIGIN "/n.html",200,headers,"<p id=x>n</p>");
+        /* The act is a script of the page's own: frames_js's is a
+         * javascript: address of the page, which is judged too. */
+        snprintf(html,sizeof(html),"%s<p id=out></p><p id=did></p>" FN_PAGE "<iframe id=n name=n%s></iframe>"
+                 "<script>setTimeout(function(){%s;E('did').textContent='asked'},1000)</script>",rows[i].head,
+                 served ? " src=/n.html" : "",rows[i].act);
+        frames_load_page(html,FW_ORIGIN "/page",true);
+        fi_settle();
+        fi_settle();
+        check(probe_text_of("did")[0]=='\0',"named, trusted types asked for: the frame is there before the act");
+        now_ms+=1000;
+        fi_settle();
+        fi_settle();
+        snprintf(name,sizeof(name),"named, trusted types asked for: %s",rows[i].name);
+        fw_check(os64_streq(probe_text_of("did"),"asked") && os64_streq(probe_text_of("out"),rows[i].out) && s_frames_js==0,
+                 name);
+        fw_drop();
+    }
+    #undef FN_TT
+    #undef FN_META
+    #undef FN_SAME
+}
+
 /* A page its response sandboxes finds its own frames, of its origin or not,
  * and a frame of one of them. */
 static void fn_page_sandboxed(void) {
@@ -666,6 +719,7 @@ static void frames_named_cases(void) {
     fn_popups_off();
     for (int input=0;input<3;input++) fn_pressed(input);
     for (int input=0;input<3;input++) fn_pressed_code(input);
+    fn_code_judged();
     fn_page_sandboxed();
     fn_scripts_ended();
     fn_refusals();

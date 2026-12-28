@@ -1,0 +1,41 @@
+<!DOCTYPE html><body><script>
+var out = [];
+function t(n, f) { var line; try { line = n + ' = ' + String(f()); } catch (e) { line = n + ' throws ' + e.name + ': ' + e.message; } out.push(line); }
+var p = trustedTypes.createPolicy('kp', {createHTML: function (s) { return s; }, createScript: function (s) { return s; },
+                                         createScriptURL: function (s) { return s; }});
+var html = p.createHTML('<i>kept</i>'), script = p.createScript('"kept"'), url = p.createScriptURL('data:text/plain,kept');
+// The values' own methods, before they are replaced, called on each kind.
+[['TrustedHTML', TrustedHTML], ['TrustedScript', TrustedScript], ['TrustedScriptURL', TrustedScriptURL]].forEach(function (c) {
+    ['toString', 'toJSON'].forEach(function (m) {
+        [['TrustedHTML', html], ['TrustedScript', script], ['TrustedScriptURL', url]].forEach(function (v) {
+            t(c[0] + '.prototype.' + m + ' called on a ' + v[0], function () { return c[1].prototype[m].call(v[1]); });
+        });
+    });
+});
+TrustedHTML.prototype.toString = function () { return '<i>replaced</i>'; };
+TrustedScript.prototype.toString = function () { return '"replaced"'; };
+TrustedScriptURL.prototype.toString = function () { return 'data:text/plain,replaced'; };
+function make(tag) { return document.createElement(tag); }
+[['TrustedScript', script], ['TrustedHTML', html]].forEach(function (v) {
+    t('ShadowRoot innerHTML ' + v[0], function () { var r = make('div').attachShadow({mode: 'open'}); r.innerHTML = v[1]; return r.innerHTML; });
+    t('insertAdjacentHTML ' + v[0], function () { var d = make('div'); d.insertAdjacentHTML('beforeend', v[1]); return d.innerHTML; });
+    t('setHTMLUnsafe ' + v[0], function () { var d = make('div'); d.setHTMLUnsafe(v[1]); return d.innerHTML; });
+    t('createContextualFragment ' + v[0], function () { var d = make('div'); d.appendChild(document.createRange().createContextualFragment(v[1])); return d.innerHTML; });
+    t('DOMParser ' + v[0], function () { return new DOMParser().parseFromString(v[1], 'text/html').body.innerHTML; });
+    t('parseHTMLUnsafe ' + v[0], function () { return Document.parseHTMLUnsafe(v[1]).body.innerHTML; });
+    t('a made document write ' + v[0], function () { var d = document.implementation.createHTMLDocument(''); d.open(); d.write(v[1], v[1]); d.close(); return d.body.innerHTML; });
+    t('iframe srcdoc ' + v[0], function () { var f = make('iframe'); f.srcdoc = v[1]; return f.srcdoc; });
+});
+[['TrustedScriptURL', url], ['TrustedScript', script]].forEach(function (v) {
+    t('script src ' + v[0], function () { var s = make('script'); s.src = v[1]; return s.getAttribute('src'); });
+    t('embed src ' + v[0], function () { var e = make('embed'); e.src = v[1]; return e.getAttribute('src'); });
+    t('object data ' + v[0], function () { var o = make('object'); o.data = v[1]; return o.getAttribute('data'); });
+    t('img src ' + v[0], function () { var i = make('img'); i.src = v[1]; return i.getAttribute('src'); });
+});
+t('new Worker, its text no URL', function () { try { return new Worker(p.createScriptURL('http://[')); } catch (e) { return e.name; } });
+[['5', 5], ['a string', 's'], ['true', true], ['a symbol', Symbol.iterator], ['a bigint', BigInt(1)], ['null', null], ['undefined', undefined],
+ ['a function', function () {}], ['an array', []]].forEach(function (v) {
+    t('createPolicy options ' + v[0], function () { return trustedTypes.createPolicy('o', v[1]).name; });
+});
+document.body.textContent = out.join('\n');
+</script></body>

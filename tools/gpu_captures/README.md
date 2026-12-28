@@ -9,10 +9,11 @@
 
 What reads it:
 
-- `tools/gen_gpu_tables.py` writes `userland/libdom/gpu_tables.inc` from the
-  rows of the interfaces its families name;
-- `tools/test_gpu_tables.py` fails when the committed table and the capture
-  disagree;
+- `tools/gen_family_tables.py` writes the WebGL family's rows of
+  `userland/libdom/family_tables.inc` from the rows of the interfaces it
+  names;
+- `tools/test_family_tables.py` fails when the committed table and the
+  capture disagree;
 - the DOM host's `gpu` part (`tools/test_dom_gpu.inc`) holds a realm to the
   capture's rows for those interfaces.
 

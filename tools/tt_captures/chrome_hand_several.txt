@@ -1,0 +1,1080 @@
+none|window|several|nothing, the default policy answering same|result|ok string self.__ran+='n1,';
+none|window|several|nothing, the default policy answering same|calls|put
+none|window|several|nothing, the default policy answering same|ran|n1,
+none|window|several|append of two, the default policy answering same|result|ok string self.__ran+='n2,';self.__ran+='n3,';self.__ran+='n4,';
+none|window|several|append of two, the default policy answering same|calls|put
+none|window|several|append of two, the default policy answering same|ran|n2,n3,n4,
+none|window|several|append of three, the default policy answering same|result|ok string self.__ran+='n5,';self.__ran+='n6,';self.__ran+='n7,';self.__ran+='n8,';
+none|window|several|append of three, the default policy answering same|calls|put
+none|window|several|append of three, the default policy answering same|ran|n5,n6,n7,n8,
+none|window|several|append of an empty text and one, the default policy answering same|result|ok string self.__ran+='n9,';self.__ran+='n10,';
+none|window|several|append of an empty text and one, the default policy answering same|calls|put
+none|window|several|append of an empty text and one, the default policy answering same|ran|n9,n10,
+none|window|several|append of a comment and one, the default policy answering same|result|ok string self.__ran+='n11,';self.__ran+='n12,';
+none|window|several|append of a comment and one, the default policy answering same|calls|put
+none|window|several|append of a comment and one, the default policy answering same|ran|n11,n12,
+none|window|several|append of an element and one, the default policy answering same|result|ok string self.__ran+='n13,';self.__ran+='n14,';
+none|window|several|append of an element and one, the default policy answering same|calls|put
+none|window|several|append of an element and one, the default policy answering same|ran|n13,n14,
+none|window|several|append of two, the first taken out, the default policy answering same|result|ok string self.__ran+='n15,';self.__ran+='n17,';
+none|window|several|append of two, the first taken out, the default policy answering same|calls|put
+none|window|several|append of two, the first taken out, the default policy answering same|ran|n15,n17,
+none|window|several|append of two, the second taken out, the default policy answering same|result|ok string self.__ran+='n18,';self.__ran+='n19,';
+none|window|several|append of two, the second taken out, the default policy answering same|calls|put
+none|window|several|append of two, the second taken out, the default policy answering same|ran|n18,n19,
+none|window|several|append of two, both taken out, the default policy answering same|result|ok string self.__ran+='n21,';
+none|window|several|append of two, both taken out, the default policy answering same|calls|put
+none|window|several|append of two, both taken out, the default policy answering same|ran|n21,
+none|window|several|append of its own text and one, the default policy answering same|result|ok string self.__ran+='n24,';self.__ran+='n25,';
+none|window|several|append of its own text and one, the default policy answering same|calls|put
+none|window|several|append of its own text and one, the default policy answering same|ran|n24,n25,
+none|window|several|append of one and its own text, the default policy answering same|result|ok string self.__ran+='n27,';self.__ran+='n26,';
+none|window|several|append of one and its own text, the default policy answering same|calls|put
+none|window|several|append of one and its own text, the default policy answering same|ran|n27,n26,
+none|window|several|prepend of two, the default policy answering same|result|ok string self.__ran+='n29,';self.__ran+='n30,';self.__ran+='n28,';
+none|window|several|prepend of two, the default policy answering same|calls|put
+none|window|several|prepend of two, the default policy answering same|ran|n29,n30,n28,
+none|window|several|prepend of an empty text and one, the default policy answering same|result|ok string self.__ran+='n32,';self.__ran+='n31,';
+none|window|several|prepend of an empty text and one, the default policy answering same|calls|put
+none|window|several|prepend of an empty text and one, the default policy answering same|ran|n32,n31,
+none|window|several|prepend of one and an empty text, the default policy answering same|result|ok string self.__ran+='n34,';self.__ran+='n33,';
+none|window|several|prepend of one and an empty text, the default policy answering same|calls|put
+none|window|several|prepend of one and an empty text, the default policy answering same|ran|n34,n33,
+none|window|several|replaceChildren of two, the default policy answering same|result|ok string self.__ran+='n36,';self.__ran+='n37,';
+none|window|several|replaceChildren of two, the default policy answering same|calls|put
+none|window|several|replaceChildren of two, the default policy answering same|ran|n36,n37,
+none|window|several|replaceChildren of an empty text and one, the default policy answering same|result|ok string self.__ran+='n39,';
+none|window|several|replaceChildren of an empty text and one, the default policy answering same|calls|put
+none|window|several|replaceChildren of an empty text and one, the default policy answering same|ran|n39,
+none|window|several|replaceChildren of its own text and one, the default policy answering same|result|ok string self.__ran+='n40,';self.__ran+='n41,';
+none|window|several|replaceChildren of its own text and one, the default policy answering same|calls|put
+none|window|several|replaceChildren of its own text and one, the default policy answering same|ran|n40,n41,
+none|window|several|replaceChildren of its own text in two, the default policy answering same|result|ok string self.__ran+='n42,';
+none|window|several|replaceChildren of its own text in two, the default policy answering same|calls|put
+none|window|several|replaceChildren of its own text in two, the default policy answering same|ran|n42,
+none|window|several|replaceChildren of nothing, the default policy answering same|result|ok string 
+none|window|several|replaceChildren of nothing, the default policy answering same|calls|put
+none|window|several|appendChild of a fragment of three, the default policy answering same|result|ok string self.__ran+='n44,';self.__ran+='n45,';self.__ran+='n46,';self.__ran+='n47,';
+none|window|several|appendChild of a fragment of three, the default policy answering same|calls|put
+none|window|several|appendChild of a fragment of three, the default policy answering same|ran|n44,n45,n46,n47,
+none|window|several|insertBefore of a fragment of three, the default policy answering same|result|ok string self.__ran+='n49,';self.__ran+='n50,';self.__ran+='n51,';self.__ran+='n48,';
+none|window|several|insertBefore of a fragment of three, the default policy answering same|calls|put
+none|window|several|insertBefore of a fragment of three, the default policy answering same|ran|n49,n50,n51,n48,
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering same|result|ok string self.__ran+='n53,';self.__ran+='n52,';
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering same|calls|put
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering same|ran|n53,n52,
+none|window|several|replaceChild by a fragment of two, the default policy answering same|result|ok string self.__ran+='n55,';self.__ran+='n56,';
+none|window|several|replaceChild by a fragment of two, the default policy answering same|calls|put
+none|window|several|replaceChild by a fragment of two, the default policy answering same|ran|n55,n56,
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering same|result|ok string self.__ran+='n58,';
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering same|calls|put
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering same|ran|n58,
+none|window|several|before of two on its text, the default policy answering same|result|ok string self.__ran+='n60,';self.__ran+='n61,';self.__ran+='n59,';
+none|window|several|before of two on its text, the default policy answering same|calls|put
+none|window|several|before of two on its text, the default policy answering same|ran|n60,n61,n59,
+none|window|several|before of an empty text and one on its text, the default policy answering same|result|ok string self.__ran+='n63,';self.__ran+='n62,';
+none|window|several|before of an empty text and one on its text, the default policy answering same|calls|put
+none|window|several|before of an empty text and one on its text, the default policy answering same|ran|n63,n62,
+none|window|several|after of two on its text, the default policy answering same|result|ok string self.__ran+='n64,';self.__ran+='n65,';self.__ran+='n66,';
+none|window|several|after of two on its text, the default policy answering same|calls|put
+none|window|several|after of two on its text, the default policy answering same|ran|n64,n65,n66,
+none|window|several|after of an empty text and one on its text, the default policy answering same|result|ok string self.__ran+='n67,';self.__ran+='n68,';
+none|window|several|after of an empty text and one on its text, the default policy answering same|calls|put
+none|window|several|after of an empty text and one on its text, the default policy answering same|ran|n67,n68,
+none|window|several|replaceWith two on its text, the default policy answering same|result|ok string self.__ran+='n70,';self.__ran+='n71,';
+none|window|several|replaceWith two on its text, the default policy answering same|calls|put
+none|window|several|replaceWith two on its text, the default policy answering same|ran|n70,n71,
+none|window|several|replaceWith an empty text and one on its text, the default policy answering same|result|ok string self.__ran+='n73,';
+none|window|several|replaceWith an empty text and one on its text, the default policy answering same|calls|put
+none|window|several|replaceWith an empty text and one on its text, the default policy answering same|ran|n73,
+none|window|several|replaceWith its own text and one on its text, the default policy answering same|result|ok string self.__ran+='n74,';self.__ran+='n75,';
+none|window|several|replaceWith its own text and one on its text, the default policy answering same|calls|put
+none|window|several|replaceWith its own text and one on its text, the default policy answering same|ran|n74,n75,
+none|window|several|replaceWith nothing on its text, the default policy answering same|result|ok string 
+none|window|several|replaceWith nothing on its text, the default policy answering same|calls|put
+none|window|several|append of two, normalized, the default policy answering same|result|ok string self.__ran+='n77,';self.__ran+='n78,';self.__ran+='n79,';
+none|window|several|append of two, normalized, the default policy answering same|calls|put
+none|window|several|append of two, normalized, the default policy answering same|ran|n77,n78,n79,
+none|window|several|its text split, then an append of two, the default policy answering same|result|ok string self.__ran+='n80,';self.__ran+='n81,';
+none|window|several|its text split, then an append of two, the default policy answering same|calls|put
+none|window|several|its text split, then an append of two, the default policy answering same|ran|n80,n81,
+none|window|several|a range over it given a fragment of two, the default policy answering same|result|ok string self.__ran+='n82,';self.__ran+='n83,';
+none|window|several|a range over it given a fragment of two, the default policy answering same|calls|put
+none|window|several|a range over it given a fragment of two, the default policy answering same|ran|n82,n83,
+none|window|several|a range over it emptied after an append of two, the default policy answering same|result|ok string self.__ran+='n84,';
+none|window|several|a range over it emptied after an append of two, the default policy answering same|calls|put
+none|window|several|a range over it emptied after an append of two, the default policy answering same|ran|n84,
+none|window|several|nothing, the default policy answering null|result|ok string self.__ran+='n87,';
+none|window|several|nothing, the default policy answering null|calls|put
+none|window|several|nothing, the default policy answering null|ran|n87,
+none|window|several|append of two, the default policy answering null|result|ok string self.__ran+='n88,';self.__ran+='n89,';self.__ran+='n90,';
+none|window|several|append of two, the default policy answering null|calls|put
+none|window|several|append of two, the default policy answering null|ran|n88,n89,n90,
+none|window|several|append of three, the default policy answering null|result|ok string self.__ran+='n91,';self.__ran+='n92,';self.__ran+='n93,';self.__ran+='n94,';
+none|window|several|append of three, the default policy answering null|calls|put
+none|window|several|append of three, the default policy answering null|ran|n91,n92,n93,n94,
+none|window|several|append of an empty text and one, the default policy answering null|result|ok string self.__ran+='n95,';self.__ran+='n96,';
+none|window|several|append of an empty text and one, the default policy answering null|calls|put
+none|window|several|append of an empty text and one, the default policy answering null|ran|n95,n96,
+none|window|several|append of a comment and one, the default policy answering null|result|ok string self.__ran+='n97,';self.__ran+='n98,';
+none|window|several|append of a comment and one, the default policy answering null|calls|put
+none|window|several|append of a comment and one, the default policy answering null|ran|n97,n98,
+none|window|several|append of an element and one, the default policy answering null|result|ok string self.__ran+='n99,';self.__ran+='n100,';
+none|window|several|append of an element and one, the default policy answering null|calls|put
+none|window|several|append of an element and one, the default policy answering null|ran|n99,n100,
+none|window|several|append of two, the first taken out, the default policy answering null|result|ok string self.__ran+='n101,';self.__ran+='n103,';
+none|window|several|append of two, the first taken out, the default policy answering null|calls|put
+none|window|several|append of two, the first taken out, the default policy answering null|ran|n101,n103,
+none|window|several|append of two, the second taken out, the default policy answering null|result|ok string self.__ran+='n104,';self.__ran+='n105,';
+none|window|several|append of two, the second taken out, the default policy answering null|calls|put
+none|window|several|append of two, the second taken out, the default policy answering null|ran|n104,n105,
+none|window|several|append of two, both taken out, the default policy answering null|result|ok string self.__ran+='n107,';
+none|window|several|append of two, both taken out, the default policy answering null|calls|put
+none|window|several|append of two, both taken out, the default policy answering null|ran|n107,
+none|window|several|append of its own text and one, the default policy answering null|result|ok string self.__ran+='n110,';self.__ran+='n111,';
+none|window|several|append of its own text and one, the default policy answering null|calls|put
+none|window|several|append of its own text and one, the default policy answering null|ran|n110,n111,
+none|window|several|append of one and its own text, the default policy answering null|result|ok string self.__ran+='n113,';self.__ran+='n112,';
+none|window|several|append of one and its own text, the default policy answering null|calls|put
+none|window|several|append of one and its own text, the default policy answering null|ran|n113,n112,
+none|window|several|prepend of two, the default policy answering null|result|ok string self.__ran+='n115,';self.__ran+='n116,';self.__ran+='n114,';
+none|window|several|prepend of two, the default policy answering null|calls|put
+none|window|several|prepend of two, the default policy answering null|ran|n115,n116,n114,
+none|window|several|prepend of an empty text and one, the default policy answering null|result|ok string self.__ran+='n118,';self.__ran+='n117,';
+none|window|several|prepend of an empty text and one, the default policy answering null|calls|put
+none|window|several|prepend of an empty text and one, the default policy answering null|ran|n118,n117,
+none|window|several|prepend of one and an empty text, the default policy answering null|result|ok string self.__ran+='n120,';self.__ran+='n119,';
+none|window|several|prepend of one and an empty text, the default policy answering null|calls|put
+none|window|several|prepend of one and an empty text, the default policy answering null|ran|n120,n119,
+none|window|several|replaceChildren of two, the default policy answering null|result|ok string self.__ran+='n122,';self.__ran+='n123,';
+none|window|several|replaceChildren of two, the default policy answering null|calls|put
+none|window|several|replaceChildren of two, the default policy answering null|ran|n122,n123,
+none|window|several|replaceChildren of an empty text and one, the default policy answering null|result|ok string self.__ran+='n125,';
+none|window|several|replaceChildren of an empty text and one, the default policy answering null|calls|put
+none|window|several|replaceChildren of an empty text and one, the default policy answering null|ran|n125,
+none|window|several|replaceChildren of its own text and one, the default policy answering null|result|ok string self.__ran+='n126,';self.__ran+='n127,';
+none|window|several|replaceChildren of its own text and one, the default policy answering null|calls|put
+none|window|several|replaceChildren of its own text and one, the default policy answering null|ran|n126,n127,
+none|window|several|replaceChildren of its own text in two, the default policy answering null|result|ok string self.__ran+='n128,';
+none|window|several|replaceChildren of its own text in two, the default policy answering null|calls|put
+none|window|several|replaceChildren of its own text in two, the default policy answering null|ran|n128,
+none|window|several|replaceChildren of nothing, the default policy answering null|result|ok string 
+none|window|several|replaceChildren of nothing, the default policy answering null|calls|put
+none|window|several|appendChild of a fragment of three, the default policy answering null|result|ok string self.__ran+='n130,';self.__ran+='n131,';self.__ran+='n132,';self.__ran+='n133,';
+none|window|several|appendChild of a fragment of three, the default policy answering null|calls|put
+none|window|several|appendChild of a fragment of three, the default policy answering null|ran|n130,n131,n132,n133,
+none|window|several|insertBefore of a fragment of three, the default policy answering null|result|ok string self.__ran+='n135,';self.__ran+='n136,';self.__ran+='n137,';self.__ran+='n134,';
+none|window|several|insertBefore of a fragment of three, the default policy answering null|calls|put
+none|window|several|insertBefore of a fragment of three, the default policy answering null|ran|n135,n136,n137,n134,
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering null|result|ok string self.__ran+='n139,';self.__ran+='n138,';
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering null|calls|put
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering null|ran|n139,n138,
+none|window|several|replaceChild by a fragment of two, the default policy answering null|result|ok string self.__ran+='n141,';self.__ran+='n142,';
+none|window|several|replaceChild by a fragment of two, the default policy answering null|calls|put
+none|window|several|replaceChild by a fragment of two, the default policy answering null|ran|n141,n142,
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering null|result|ok string self.__ran+='n144,';
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering null|calls|put
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering null|ran|n144,
+none|window|several|before of two on its text, the default policy answering null|result|ok string self.__ran+='n146,';self.__ran+='n147,';self.__ran+='n145,';
+none|window|several|before of two on its text, the default policy answering null|calls|put
+none|window|several|before of two on its text, the default policy answering null|ran|n146,n147,n145,
+none|window|several|before of an empty text and one on its text, the default policy answering null|result|ok string self.__ran+='n149,';self.__ran+='n148,';
+none|window|several|before of an empty text and one on its text, the default policy answering null|calls|put
+none|window|several|before of an empty text and one on its text, the default policy answering null|ran|n149,n148,
+none|window|several|after of two on its text, the default policy answering null|result|ok string self.__ran+='n150,';self.__ran+='n151,';self.__ran+='n152,';
+none|window|several|after of two on its text, the default policy answering null|calls|put
+none|window|several|after of two on its text, the default policy answering null|ran|n150,n151,n152,
+none|window|several|after of an empty text and one on its text, the default policy answering null|result|ok string self.__ran+='n153,';self.__ran+='n154,';
+none|window|several|after of an empty text and one on its text, the default policy answering null|calls|put
+none|window|several|after of an empty text and one on its text, the default policy answering null|ran|n153,n154,
+none|window|several|replaceWith two on its text, the default policy answering null|result|ok string self.__ran+='n156,';self.__ran+='n157,';
+none|window|several|replaceWith two on its text, the default policy answering null|calls|put
+none|window|several|replaceWith two on its text, the default policy answering null|ran|n156,n157,
+none|window|several|replaceWith an empty text and one on its text, the default policy answering null|result|ok string self.__ran+='n159,';
+none|window|several|replaceWith an empty text and one on its text, the default policy answering null|calls|put
+none|window|several|replaceWith an empty text and one on its text, the default policy answering null|ran|n159,
+none|window|several|replaceWith its own text and one on its text, the default policy answering null|result|ok string self.__ran+='n160,';self.__ran+='n161,';
+none|window|several|replaceWith its own text and one on its text, the default policy answering null|calls|put
+none|window|several|replaceWith its own text and one on its text, the default policy answering null|ran|n160,n161,
+none|window|several|replaceWith nothing on its text, the default policy answering null|result|ok string 
+none|window|several|replaceWith nothing on its text, the default policy answering null|calls|put
+none|window|several|append of two, normalized, the default policy answering null|result|ok string self.__ran+='n163,';self.__ran+='n164,';self.__ran+='n165,';
+none|window|several|append of two, normalized, the default policy answering null|calls|put
+none|window|several|append of two, normalized, the default policy answering null|ran|n163,n164,n165,
+none|window|several|its text split, then an append of two, the default policy answering null|result|ok string self.__ran+='n166,';self.__ran+='n167,';
+none|window|several|its text split, then an append of two, the default policy answering null|calls|put
+none|window|several|its text split, then an append of two, the default policy answering null|ran|n166,n167,
+none|window|several|a range over it given a fragment of two, the default policy answering null|result|ok string self.__ran+='n168,';self.__ran+='n169,';
+none|window|several|a range over it given a fragment of two, the default policy answering null|calls|put
+none|window|several|a range over it given a fragment of two, the default policy answering null|ran|n168,n169,
+none|window|several|a range over it emptied after an append of two, the default policy answering null|result|ok string self.__ran+='n170,';
+none|window|several|a range over it emptied after an append of two, the default policy answering null|calls|put
+none|window|several|a range over it emptied after an append of two, the default policy answering null|ran|n170,
+none|window|several|nothing, the default policy answering change|result|ok string self.__ran+='n173,';
+none|window|several|nothing, the default policy answering change|calls|put
+none|window|several|nothing, the default policy answering change|ran|n173,
+none|window|several|append of two, the default policy answering change|result|ok string self.__ran+='n174,';self.__ran+='n175,';self.__ran+='n176,';
+none|window|several|append of two, the default policy answering change|calls|put
+none|window|several|append of two, the default policy answering change|ran|n174,n175,n176,
+none|window|several|append of three, the default policy answering change|result|ok string self.__ran+='n177,';self.__ran+='n178,';self.__ran+='n179,';self.__ran+='n180,';
+none|window|several|append of three, the default policy answering change|calls|put
+none|window|several|append of three, the default policy answering change|ran|n177,n178,n179,n180,
+none|window|several|append of an empty text and one, the default policy answering change|result|ok string self.__ran+='n181,';self.__ran+='n182,';
+none|window|several|append of an empty text and one, the default policy answering change|calls|put
+none|window|several|append of an empty text and one, the default policy answering change|ran|n181,n182,
+none|window|several|append of a comment and one, the default policy answering change|result|ok string self.__ran+='n183,';self.__ran+='n184,';
+none|window|several|append of a comment and one, the default policy answering change|calls|put
+none|window|several|append of a comment and one, the default policy answering change|ran|n183,n184,
+none|window|several|append of an element and one, the default policy answering change|result|ok string self.__ran+='n185,';self.__ran+='n186,';
+none|window|several|append of an element and one, the default policy answering change|calls|put
+none|window|several|append of an element and one, the default policy answering change|ran|n185,n186,
+none|window|several|append of two, the first taken out, the default policy answering change|result|ok string self.__ran+='n187,';self.__ran+='n189,';
+none|window|several|append of two, the first taken out, the default policy answering change|calls|put
+none|window|several|append of two, the first taken out, the default policy answering change|ran|n187,n189,
+none|window|several|append of two, the second taken out, the default policy answering change|result|ok string self.__ran+='n190,';self.__ran+='n191,';
+none|window|several|append of two, the second taken out, the default policy answering change|calls|put
+none|window|several|append of two, the second taken out, the default policy answering change|ran|n190,n191,
+none|window|several|append of two, both taken out, the default policy answering change|result|ok string self.__ran+='n193,';
+none|window|several|append of two, both taken out, the default policy answering change|calls|put
+none|window|several|append of two, both taken out, the default policy answering change|ran|n193,
+none|window|several|append of its own text and one, the default policy answering change|result|ok string self.__ran+='n196,';self.__ran+='n197,';
+none|window|several|append of its own text and one, the default policy answering change|calls|put
+none|window|several|append of its own text and one, the default policy answering change|ran|n196,n197,
+none|window|several|append of one and its own text, the default policy answering change|result|ok string self.__ran+='n199,';self.__ran+='n198,';
+none|window|several|append of one and its own text, the default policy answering change|calls|put
+none|window|several|append of one and its own text, the default policy answering change|ran|n199,n198,
+none|window|several|prepend of two, the default policy answering change|result|ok string self.__ran+='n201,';self.__ran+='n202,';self.__ran+='n200,';
+none|window|several|prepend of two, the default policy answering change|calls|put
+none|window|several|prepend of two, the default policy answering change|ran|n201,n202,n200,
+none|window|several|prepend of an empty text and one, the default policy answering change|result|ok string self.__ran+='n204,';self.__ran+='n203,';
+none|window|several|prepend of an empty text and one, the default policy answering change|calls|put
+none|window|several|prepend of an empty text and one, the default policy answering change|ran|n204,n203,
+none|window|several|prepend of one and an empty text, the default policy answering change|result|ok string self.__ran+='n206,';self.__ran+='n205,';
+none|window|several|prepend of one and an empty text, the default policy answering change|calls|put
+none|window|several|prepend of one and an empty text, the default policy answering change|ran|n206,n205,
+none|window|several|replaceChildren of two, the default policy answering change|result|ok string self.__ran+='n208,';self.__ran+='n209,';
+none|window|several|replaceChildren of two, the default policy answering change|calls|put
+none|window|several|replaceChildren of two, the default policy answering change|ran|n208,n209,
+none|window|several|replaceChildren of an empty text and one, the default policy answering change|result|ok string self.__ran+='n211,';
+none|window|several|replaceChildren of an empty text and one, the default policy answering change|calls|put
+none|window|several|replaceChildren of an empty text and one, the default policy answering change|ran|n211,
+none|window|several|replaceChildren of its own text and one, the default policy answering change|result|ok string self.__ran+='n212,';self.__ran+='n213,';
+none|window|several|replaceChildren of its own text and one, the default policy answering change|calls|put
+none|window|several|replaceChildren of its own text and one, the default policy answering change|ran|n212,n213,
+none|window|several|replaceChildren of its own text in two, the default policy answering change|result|ok string self.__ran+='n214,';
+none|window|several|replaceChildren of its own text in two, the default policy answering change|calls|put
+none|window|several|replaceChildren of its own text in two, the default policy answering change|ran|n214,
+none|window|several|replaceChildren of nothing, the default policy answering change|result|ok string 
+none|window|several|replaceChildren of nothing, the default policy answering change|calls|put
+none|window|several|appendChild of a fragment of three, the default policy answering change|result|ok string self.__ran+='n216,';self.__ran+='n217,';self.__ran+='n218,';self.__ran+='n219,';
+none|window|several|appendChild of a fragment of three, the default policy answering change|calls|put
+none|window|several|appendChild of a fragment of three, the default policy answering change|ran|n216,n217,n218,n219,
+none|window|several|insertBefore of a fragment of three, the default policy answering change|result|ok string self.__ran+='n221,';self.__ran+='n222,';self.__ran+='n223,';self.__ran+='n220,';
+none|window|several|insertBefore of a fragment of three, the default policy answering change|calls|put
+none|window|several|insertBefore of a fragment of three, the default policy answering change|ran|n221,n222,n223,n220,
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering change|result|ok string self.__ran+='n225,';self.__ran+='n224,';
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering change|calls|put
+none|window|several|insertBefore of a fragment of an empty text and one, the default policy answering change|ran|n225,n224,
+none|window|several|replaceChild by a fragment of two, the default policy answering change|result|ok string self.__ran+='n227,';self.__ran+='n228,';
+none|window|several|replaceChild by a fragment of two, the default policy answering change|calls|put
+none|window|several|replaceChild by a fragment of two, the default policy answering change|ran|n227,n228,
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering change|result|ok string self.__ran+='n230,';
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering change|calls|put
+none|window|several|replaceChild by a fragment of an empty text and one, the default policy answering change|ran|n230,
+none|window|several|before of two on its text, the default policy answering change|result|ok string self.__ran+='n232,';self.__ran+='n233,';self.__ran+='n231,';
+none|window|several|before of two on its text, the default policy answering change|calls|put
+none|window|several|before of two on its text, the default policy answering change|ran|n232,n233,n231,
+none|window|several|before of an empty text and one on its text, the default policy answering change|result|ok string self.__ran+='n235,';self.__ran+='n234,';
+none|window|several|before of an empty text and one on its text, the default policy answering change|calls|put
+none|window|several|before of an empty text and one on its text, the default policy answering change|ran|n235,n234,
+none|window|several|after of two on its text, the default policy answering change|result|ok string self.__ran+='n236,';self.__ran+='n237,';self.__ran+='n238,';
+none|window|several|after of two on its text, the default policy answering change|calls|put
+none|window|several|after of two on its text, the default policy answering change|ran|n236,n237,n238,
+none|window|several|after of an empty text and one on its text, the default policy answering change|result|ok string self.__ran+='n239,';self.__ran+='n240,';
+none|window|several|after of an empty text and one on its text, the default policy answering change|calls|put
+none|window|several|after of an empty text and one on its text, the default policy answering change|ran|n239,n240,
+none|window|several|replaceWith two on its text, the default policy answering change|result|ok string self.__ran+='n242,';self.__ran+='n243,';
+none|window|several|replaceWith two on its text, the default policy answering change|calls|put
+none|window|several|replaceWith two on its text, the default policy answering change|ran|n242,n243,
+none|window|several|replaceWith an empty text and one on its text, the default policy answering change|result|ok string self.__ran+='n245,';
+none|window|several|replaceWith an empty text and one on its text, the default policy answering change|calls|put
+none|window|several|replaceWith an empty text and one on its text, the default policy answering change|ran|n245,
+none|window|several|replaceWith its own text and one on its text, the default policy answering change|result|ok string self.__ran+='n246,';self.__ran+='n247,';
+none|window|several|replaceWith its own text and one on its text, the default policy answering change|calls|put
+none|window|several|replaceWith its own text and one on its text, the default policy answering change|ran|n246,n247,
+none|window|several|replaceWith nothing on its text, the default policy answering change|result|ok string 
+none|window|several|replaceWith nothing on its text, the default policy answering change|calls|put
+none|window|several|append of two, normalized, the default policy answering change|result|ok string self.__ran+='n249,';self.__ran+='n250,';self.__ran+='n251,';
+none|window|several|append of two, normalized, the default policy answering change|calls|put
+none|window|several|append of two, normalized, the default policy answering change|ran|n249,n250,n251,
+none|window|several|its text split, then an append of two, the default policy answering change|result|ok string self.__ran+='n252,';self.__ran+='n253,';
+none|window|several|its text split, then an append of two, the default policy answering change|calls|put
+none|window|several|its text split, then an append of two, the default policy answering change|ran|n252,n253,
+none|window|several|a range over it given a fragment of two, the default policy answering change|result|ok string self.__ran+='n254,';self.__ran+='n255,';
+none|window|several|a range over it given a fragment of two, the default policy answering change|calls|put
+none|window|several|a range over it given a fragment of two, the default policy answering change|ran|n254,n255,
+none|window|several|a range over it emptied after an append of two, the default policy answering change|result|ok string self.__ran+='n256,';
+none|window|several|a range over it emptied after an append of two, the default policy answering change|calls|put
+none|window|several|a range over it emptied after an append of two, the default policy answering change|ran|n256,
+none|window|several|append of two, the script empty and never given a text|result|ok string self.__ran+='n259,';self.__ran+='n260,';
+none|window|several|append of two, the script empty and never given a text|ran|n259,n260,
+none|window|several|append of two, the script connected and empty|result|ok string self.__ran+='n261,';self.__ran+='n262,';
+none|window|several|append of two, the script connected and empty|ran|n261,n262,
+none|window|several|append of an empty text and one, the script empty and never given a text|result|ok string self.__ran+='n263,';
+none|window|several|append of an empty text and one, the script empty and never given a text|ran|n263,
+none|window|several|append of an empty text and one, the script connected and empty|result|ok string self.__ran+='n264,';
+none|window|several|append of an empty text and one, the script connected and empty|ran|n264,
+none|window|several|replaceChildren of two, the script empty and never given a text|result|ok string self.__ran+='n265,';self.__ran+='n266,';
+none|window|several|replaceChildren of two, the script empty and never given a text|ran|n265,n266,
+none|window|several|replaceChildren of two, the script connected and empty|result|ok string self.__ran+='n267,';self.__ran+='n268,';
+none|window|several|replaceChildren of two, the script connected and empty|ran|n267,n268,
+none|window|several|replaceChildren of an empty text and one, the script empty and never given a text|result|ok string self.__ran+='n269,';
+none|window|several|replaceChildren of an empty text and one, the script empty and never given a text|ran|n269,
+none|window|several|replaceChildren of an empty text and one, the script connected and empty|result|ok string self.__ran+='n270,';
+none|window|several|replaceChildren of an empty text and one, the script connected and empty|ran|n270,
+none|window|meta|a meta, both in no namespace, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, both in no namespace, set before it is put in the head|calls|later innerHTML TypeError ; later one made ; later at the first document
+none|window|meta|a meta, http-equiv in a namespace, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, http-equiv in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, content in a namespace, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, content in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, both in a namespace, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, both in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, http-equiv in a namespace with a prefix, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, http-equiv in a namespace with a prefix, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, content in a namespace, then one in none, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, content in a namespace, then one in none, set before it is put in the head|calls|later innerHTML TypeError ; later one made ; later at the first document
+none|window|meta|a meta, http-equiv in a namespace naming another, then one in none, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, http-equiv in a namespace naming another, then one in none, set before it is put in the head|calls|later innerHTML TypeError ; later one made ; later at the first document
+none|window|meta|a meta, a refresh, both in no namespace, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, a refresh, both in no namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at ?refreshed
+none|window|meta|a meta, a refresh, http-equiv in a namespace, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, a refresh, http-equiv in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, a refresh, content in a namespace, set before it is put in the head|result|ok undefined undefined
+none|window|meta|a meta, a refresh, content in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, both in no namespace, set after|result|ok undefined undefined
+none|window|meta|a meta, both in no namespace, set after|calls|later innerHTML TypeError ; later one made ; later at the first document
+none|window|meta|a meta, http-equiv in a namespace, set after|result|ok undefined undefined
+none|window|meta|a meta, http-equiv in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, content in a namespace, set after|result|ok undefined undefined
+none|window|meta|a meta, content in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, both in a namespace, set after|result|ok undefined undefined
+none|window|meta|a meta, both in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, http-equiv in a namespace with a prefix, set after|result|ok undefined undefined
+none|window|meta|a meta, http-equiv in a namespace with a prefix, set after|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, content in a namespace, then one in none, set after|result|ok undefined undefined
+none|window|meta|a meta, content in a namespace, then one in none, set after|calls|later innerHTML TypeError ; later one made ; later at the first document
+none|window|meta|a meta, http-equiv in a namespace naming another, then one in none, set after|result|ok undefined undefined
+none|window|meta|a meta, http-equiv in a namespace naming another, then one in none, set after|calls|later innerHTML TypeError ; later one made ; later at the first document
+none|window|meta|a meta, a refresh, both in no namespace, set after|result|ok undefined undefined
+none|window|meta|a meta, a refresh, both in no namespace, set after|calls|later innerHTML set ; later one made ; later at ?refreshed
+none|window|meta|a meta, a refresh, http-equiv in a namespace, set after|result|ok undefined undefined
+none|window|meta|a meta, a refresh, http-equiv in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+none|window|meta|a meta, a refresh, content in a namespace, set after|result|ok undefined undefined
+none|window|meta|a meta, a refresh, content in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+none|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering same|calls|later load
+none|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering same|ran|mark,
+none|window|load|a script with src in no namespace and a plain text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in no namespace and a plain text, connected, the default policy answering same|calls|later load
+none|window|load|a script with src in no namespace and a plain text, connected, the default policy answering same|ran|mark,
+none|window|load|a script with src in no namespace and no text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js"></script>
+none|window|load|a script with src in no namespace and no text, connected, the default policy answering same|calls|later load
+none|window|load|a script with src in no namespace and no text, connected, the default policy answering same|ran|mark,
+none|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering same|result|ok string <script type="module" src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering same|calls|later load
+none|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering same|ran|mark,
+none|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering same|result|ok string <script type="module" src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering same|calls|later load
+none|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering same|result|ok string <script type="module" src="tt_hand_mark.js"></script>
+none|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering same|calls|later load
+none|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering same|result|ok string <script src="http://[">self.__ran+='text,';</script>
+none|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering same|calls|later error
+none|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering same|result|ok string <script src="http://[">self.__ran+='text,';</script>
+none|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering same|calls|later error
+none|window|load|a script with src that cannot be read and no text, connected, the default policy answering same|result|ok string <script src="http://["></script>
+none|window|load|a script with src that cannot be read and no text, connected, the default policy answering same|calls|later error
+none|window|load|a script with an empty src and a trusted text, connected, the default policy answering same|result|ok string <script src="">self.__ran+='text,';</script>
+none|window|load|a script with an empty src and a trusted text, connected, the default policy answering same|calls|later error
+none|window|load|a script with an empty src and a plain text, connected, the default policy answering same|result|ok string <script src="">self.__ran+='text,';</script>
+none|window|load|a script with an empty src and a plain text, connected, the default policy answering same|calls|later error
+none|window|load|a script with an empty src and no text, connected, the default policy answering same|result|ok string <script src=""></script>
+none|window|load|a script with an empty src and no text, connected, the default policy answering same|calls|later error
+none|window|load|a script with src in a namespace and a trusted text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace and a trusted text, connected, the default policy answering same|ran|text,
+none|window|load|a script with src in a namespace and a plain text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace and a plain text, connected, the default policy answering same|ran|text,
+none|window|load|a script with src in a namespace and no text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js"></script>
+none|window|load|a script with src in a namespace with a prefix and a trusted text, connected, the default policy answering same|result|ok string <script x:src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace with a prefix and a trusted text, connected, the default policy answering same|ran|text,
+none|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering same|result|ok string <script x:src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering same|ran|text,
+none|window|load|a script with src in a namespace with a prefix and no text, connected, the default policy answering same|result|ok string <script x:src="tt_hand_mark.js"></script>
+none|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering same|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering same|calls|later load
+none|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering same|ran|mark,
+none|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering same|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering same|calls|later load
+none|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering same|ran|mark,
+none|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering same|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js"></script>
+none|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering same|calls|later load
+none|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering same|ran|mark,
+none|window|load|a script with type in a namespace that does not run and a trusted text, connected, the default policy answering same|result|ok string <script type="unknown">self.__ran+='text,';</script>
+none|window|load|a script with type in a namespace that does not run and a trusted text, connected, the default policy answering same|ran|text,
+none|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering same|result|ok string <script type="unknown">self.__ran+='text,';</script>
+none|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering same|ran|text,
+none|window|load|a script with type in a namespace that does not run and no text, connected, the default policy answering same|result|ok string <script type="unknown"></script>
+none|window|load|a script with type in none that does not run, one in a namespace that does and a trusted text, connected, the default policy answering same|result|ok string <script type="text/javascript" type="unknown">self.__ran+='text,';</script>
+none|window|load|a script with type in none that does not run, one in a namespace that does and a plain text, connected, the default policy answering same|result|ok string <script type="text/javascript" type="unknown">self.__ran+='text,';</script>
+none|window|load|a script with type in none that does not run, one in a namespace that does and no text, connected, the default policy answering same|result|ok string <script type="text/javascript" type="unknown"></script>
+none|window|load|a script with language in a namespace that does not run and a trusted text, connected, the default policy answering same|result|ok string <script language="unknown">self.__ran+='text,';</script>
+none|window|load|a script with language in a namespace that does not run and a trusted text, connected, the default policy answering same|ran|text,
+none|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering same|result|ok string <script language="unknown">self.__ran+='text,';</script>
+none|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering same|ran|text,
+none|window|load|a script with language in a namespace that does not run and no text, connected, the default policy answering same|result|ok string <script language="unknown"></script>
+none|window|load|a script with type module in a namespace and a trusted text, connected, the default policy answering same|result|ok string <script type="module">self.__ran+='text,';</script>
+none|window|load|a script with type module in a namespace and a trusted text, connected, the default policy answering same|ran|text,
+none|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering same|result|ok string <script type="module">self.__ran+='text,';</script>
+none|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering same|ran|text,
+none|window|load|a script with type module in a namespace and no text, connected, the default policy answering same|result|ok string <script type="module"></script>
+none|window|load|a script with nomodule in a namespace and a trusted text, connected, the default policy answering same|result|ok string <script nomodule="">self.__ran+='text,';</script>
+none|window|load|a script with nomodule in a namespace and a trusted text, connected, the default policy answering same|ran|text,
+none|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering same|result|ok string <script nomodule="">self.__ran+='text,';</script>
+none|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering same|ran|text,
+none|window|load|a script with nomodule in a namespace and no text, connected, the default policy answering same|result|ok string <script nomodule=""></script>
+none|window|load|a connected empty script given a src in a namespace, the default policy answering same|result|ok undefined undefined
+none|window|load|a connected empty script given an Attr named src in a namespace, the default policy answering same|result|ok undefined undefined
+none|window|load|a connected script's own Attr src set again, the default policy answering same|result|ok string a
+none|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering null|calls|later load
+none|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering null|ran|mark,
+none|window|load|a script with src in no namespace and a plain text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in no namespace and a plain text, connected, the default policy answering null|calls|later load
+none|window|load|a script with src in no namespace and a plain text, connected, the default policy answering null|ran|mark,
+none|window|load|a script with src in no namespace and no text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js"></script>
+none|window|load|a script with src in no namespace and no text, connected, the default policy answering null|calls|later load
+none|window|load|a script with src in no namespace and no text, connected, the default policy answering null|ran|mark,
+none|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering null|result|ok string <script type="module" src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering null|calls|later load
+none|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering null|result|ok string <script type="module" src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering null|calls|later load
+none|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering null|result|ok string <script type="module" src="tt_hand_mark.js"></script>
+none|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering null|calls|later load
+none|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering null|result|ok string <script src="http://[">self.__ran+='text,';</script>
+none|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering null|calls|later error
+none|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering null|result|ok string <script src="http://[">self.__ran+='text,';</script>
+none|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering null|calls|later error
+none|window|load|a script with src that cannot be read and no text, connected, the default policy answering null|result|ok string <script src="http://["></script>
+none|window|load|a script with src that cannot be read and no text, connected, the default policy answering null|calls|later error
+none|window|load|a script with an empty src and a trusted text, connected, the default policy answering null|result|ok string <script src="">self.__ran+='text,';</script>
+none|window|load|a script with an empty src and a trusted text, connected, the default policy answering null|calls|later error
+none|window|load|a script with an empty src and a plain text, connected, the default policy answering null|result|ok string <script src="">self.__ran+='text,';</script>
+none|window|load|a script with an empty src and a plain text, connected, the default policy answering null|calls|later error
+none|window|load|a script with an empty src and no text, connected, the default policy answering null|result|ok string <script src=""></script>
+none|window|load|a script with an empty src and no text, connected, the default policy answering null|calls|later error
+none|window|load|a script with src in a namespace and a trusted text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace and a trusted text, connected, the default policy answering null|ran|text,
+none|window|load|a script with src in a namespace and a plain text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace and a plain text, connected, the default policy answering null|ran|text,
+none|window|load|a script with src in a namespace and no text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js"></script>
+none|window|load|a script with src in a namespace with a prefix and a trusted text, connected, the default policy answering null|result|ok string <script x:src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace with a prefix and a trusted text, connected, the default policy answering null|ran|text,
+none|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering null|result|ok string <script x:src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering null|ran|text,
+none|window|load|a script with src in a namespace with a prefix and no text, connected, the default policy answering null|result|ok string <script x:src="tt_hand_mark.js"></script>
+none|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering null|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering null|calls|later load
+none|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering null|ran|mark,
+none|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering null|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js">self.__ran+='text,';</script>
+none|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering null|calls|later load
+none|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering null|ran|mark,
+none|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering null|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js"></script>
+none|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering null|calls|later load
+none|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering null|ran|mark,
+none|window|load|a script with type in a namespace that does not run and a trusted text, connected, the default policy answering null|result|ok string <script type="unknown">self.__ran+='text,';</script>
+none|window|load|a script with type in a namespace that does not run and a trusted text, connected, the default policy answering null|ran|text,
+none|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering null|result|ok string <script type="unknown">self.__ran+='text,';</script>
+none|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering null|ran|text,
+none|window|load|a script with type in a namespace that does not run and no text, connected, the default policy answering null|result|ok string <script type="unknown"></script>
+none|window|load|a script with type in none that does not run, one in a namespace that does and a trusted text, connected, the default policy answering null|result|ok string <script type="text/javascript" type="unknown">self.__ran+='text,';</script>
+none|window|load|a script with type in none that does not run, one in a namespace that does and a plain text, connected, the default policy answering null|result|ok string <script type="text/javascript" type="unknown">self.__ran+='text,';</script>
+none|window|load|a script with type in none that does not run, one in a namespace that does and no text, connected, the default policy answering null|result|ok string <script type="text/javascript" type="unknown"></script>
+none|window|load|a script with language in a namespace that does not run and a trusted text, connected, the default policy answering null|result|ok string <script language="unknown">self.__ran+='text,';</script>
+none|window|load|a script with language in a namespace that does not run and a trusted text, connected, the default policy answering null|ran|text,
+none|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering null|result|ok string <script language="unknown">self.__ran+='text,';</script>
+none|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering null|ran|text,
+none|window|load|a script with language in a namespace that does not run and no text, connected, the default policy answering null|result|ok string <script language="unknown"></script>
+none|window|load|a script with type module in a namespace and a trusted text, connected, the default policy answering null|result|ok string <script type="module">self.__ran+='text,';</script>
+none|window|load|a script with type module in a namespace and a trusted text, connected, the default policy answering null|ran|text,
+none|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering null|result|ok string <script type="module">self.__ran+='text,';</script>
+none|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering null|ran|text,
+none|window|load|a script with type module in a namespace and no text, connected, the default policy answering null|result|ok string <script type="module"></script>
+none|window|load|a script with nomodule in a namespace and a trusted text, connected, the default policy answering null|result|ok string <script nomodule="">self.__ran+='text,';</script>
+none|window|load|a script with nomodule in a namespace and a trusted text, connected, the default policy answering null|ran|text,
+none|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering null|result|ok string <script nomodule="">self.__ran+='text,';</script>
+none|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering null|ran|text,
+none|window|load|a script with nomodule in a namespace and no text, connected, the default policy answering null|result|ok string <script nomodule=""></script>
+none|window|load|a connected empty script given a src in a namespace, the default policy answering null|result|ok undefined undefined
+none|window|load|a connected empty script given an Attr named src in a namespace, the default policy answering null|result|ok undefined undefined
+none|window|load|a connected script's own Attr src set again, the default policy answering null|result|ok string a
+none|window|load|an element's own Attr set again, the default policy answering change|result|ok string <div onclick="1"></div> true
+req|window|several|nothing, the default policy answering same|result|ok string self.__ran+='n1,';
+req|window|several|nothing, the default policy answering same|calls|put
+req|window|several|nothing, the default policy answering same|ran|n1,
+req|window|several|append of two, the default policy answering same|result|ok string self.__ran+='n2,';self.__ran+='n3,';self.__ran+='n4,';
+req|window|several|append of two, the default policy answering same|calls|put ; script(self.__ran+='n2,';self.__ran+='n3,';self.__ran+='n4,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the default policy answering same|ran|n2,n3,n4,
+req|window|several|append of three, the default policy answering same|result|ok string self.__ran+='n5,';self.__ran+='n6,';self.__ran+='n7,';self.__ran+='n8,';
+req|window|several|append of three, the default policy answering same|calls|put ; script(self.__ran+='n5,';self.__ran+='n6,';self.__ran+='n7,';self.__ran+='n8,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of three, the default policy answering same|ran|n5,n6,n7,n8,
+req|window|several|append of an empty text and one, the default policy answering same|result|ok string self.__ran+='n9,';self.__ran+='n10,';
+req|window|several|append of an empty text and one, the default policy answering same|calls|put ; script(self.__ran+='n9,';self.__ran+='n10,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of an empty text and one, the default policy answering same|ran|n9,n10,
+req|window|several|append of a comment and one, the default policy answering same|result|ok string self.__ran+='n11,';self.__ran+='n12,';
+req|window|several|append of a comment and one, the default policy answering same|calls|put ; script(self.__ran+='n11,';self.__ran+='n12,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of a comment and one, the default policy answering same|ran|n11,n12,
+req|window|several|append of an element and one, the default policy answering same|result|ok string self.__ran+='n13,';self.__ran+='n14,';
+req|window|several|append of an element and one, the default policy answering same|calls|put ; script(self.__ran+='n13,';self.__ran+='n14,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of an element and one, the default policy answering same|ran|n13,n14,
+req|window|several|append of two, the first taken out, the default policy answering same|result|ok string self.__ran+='n15,';self.__ran+='n17,';
+req|window|several|append of two, the first taken out, the default policy answering same|calls|put ; script(self.__ran+='n15,';self.__ran+='n17,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the first taken out, the default policy answering same|ran|n15,n17,
+req|window|several|append of two, the second taken out, the default policy answering same|result|ok string self.__ran+='n18,';self.__ran+='n19,';
+req|window|several|append of two, the second taken out, the default policy answering same|calls|put ; script(self.__ran+='n18,';self.__ran+='n19,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the second taken out, the default policy answering same|ran|n18,n19,
+req|window|several|append of two, both taken out, the default policy answering same|result|ok string self.__ran+='n21,';
+req|window|several|append of two, both taken out, the default policy answering same|calls|put
+req|window|several|append of two, both taken out, the default policy answering same|ran|n21,
+req|window|several|append of its own text and one, the default policy answering same|result|ok string self.__ran+='n24,';self.__ran+='n25,';
+req|window|several|append of its own text and one, the default policy answering same|calls|put ; script(self.__ran+='n24,';self.__ran+='n25,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of its own text and one, the default policy answering same|ran|n24,n25,
+req|window|several|append of one and its own text, the default policy answering same|result|ok string self.__ran+='n27,';self.__ran+='n26,';
+req|window|several|append of one and its own text, the default policy answering same|calls|put ; script(self.__ran+='n27,';self.__ran+='n26,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of one and its own text, the default policy answering same|ran|n27,n26,
+req|window|several|prepend of two, the default policy answering same|result|ok string self.__ran+='n29,';self.__ran+='n30,';self.__ran+='n28,';
+req|window|several|prepend of two, the default policy answering same|calls|put ; script(self.__ran+='n29,';self.__ran+='n30,';self.__ran+='n28,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of two, the default policy answering same|ran|n29,n30,n28,
+req|window|several|prepend of an empty text and one, the default policy answering same|result|ok string self.__ran+='n32,';self.__ran+='n31,';
+req|window|several|prepend of an empty text and one, the default policy answering same|calls|put ; script(self.__ran+='n32,';self.__ran+='n31,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of an empty text and one, the default policy answering same|ran|n32,n31,
+req|window|several|prepend of one and an empty text, the default policy answering same|result|ok string self.__ran+='n34,';self.__ran+='n33,';
+req|window|several|prepend of one and an empty text, the default policy answering same|calls|put ; script(self.__ran+='n34,';self.__ran+='n33,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of one and an empty text, the default policy answering same|ran|n34,n33,
+req|window|several|replaceChildren of two, the default policy answering same|result|ok string self.__ran+='n36,';self.__ran+='n37,';
+req|window|several|replaceChildren of two, the default policy answering same|calls|put ; script(self.__ran+='n36,';self.__ran+='n37,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of two, the default policy answering same|ran|n36,n37,
+req|window|several|replaceChildren of an empty text and one, the default policy answering same|result|ok string self.__ran+='n39,';
+req|window|several|replaceChildren of an empty text and one, the default policy answering same|calls|put ; script(self.__ran+='n39,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of an empty text and one, the default policy answering same|ran|n39,
+req|window|several|replaceChildren of its own text and one, the default policy answering same|result|ok string self.__ran+='n40,';self.__ran+='n41,';
+req|window|several|replaceChildren of its own text and one, the default policy answering same|calls|put ; script(self.__ran+='n40,';self.__ran+='n41,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of its own text and one, the default policy answering same|ran|n40,n41,
+req|window|several|replaceChildren of its own text in two, the default policy answering same|result|ok string self.__ran+='n42,';
+req|window|several|replaceChildren of its own text in two, the default policy answering same|calls|put
+req|window|several|replaceChildren of its own text in two, the default policy answering same|ran|n42,
+req|window|several|replaceChildren of nothing, the default policy answering same|result|ok string 
+req|window|several|replaceChildren of nothing, the default policy answering same|calls|put ; script(, TrustedScript, HTMLScriptElement text)
+req|window|several|appendChild of a fragment of three, the default policy answering same|result|ok string self.__ran+='n44,';self.__ran+='n45,';self.__ran+='n46,';self.__ran+='n47,';
+req|window|several|appendChild of a fragment of three, the default policy answering same|calls|put ; script(self.__ran+='n44,';self.__ran+='n45,';self.__ran+='n46,';self.__ran+='n47,';, TrustedScript, HTMLScriptElement text)
+req|window|several|appendChild of a fragment of three, the default policy answering same|ran|n44,n45,n46,n47,
+req|window|several|insertBefore of a fragment of three, the default policy answering same|result|ok string self.__ran+='n49,';self.__ran+='n50,';self.__ran+='n51,';self.__ran+='n48,';
+req|window|several|insertBefore of a fragment of three, the default policy answering same|calls|put ; script(self.__ran+='n49,';self.__ran+='n50,';self.__ran+='n51,';self.__ran+='n48,';, TrustedScript, HTMLScriptElement text)
+req|window|several|insertBefore of a fragment of three, the default policy answering same|ran|n49,n50,n51,n48,
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering same|result|ok string self.__ran+='n53,';self.__ran+='n52,';
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering same|calls|put ; script(self.__ran+='n53,';self.__ran+='n52,';, TrustedScript, HTMLScriptElement text)
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering same|ran|n53,n52,
+req|window|several|replaceChild by a fragment of two, the default policy answering same|result|ok string self.__ran+='n55,';self.__ran+='n56,';
+req|window|several|replaceChild by a fragment of two, the default policy answering same|calls|put ; script(self.__ran+='n55,';self.__ran+='n56,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChild by a fragment of two, the default policy answering same|ran|n55,n56,
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering same|result|ok string self.__ran+='n58,';
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering same|calls|put ; script(self.__ran+='n58,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering same|ran|n58,
+req|window|several|before of two on its text, the default policy answering same|result|ok string self.__ran+='n60,';self.__ran+='n61,';self.__ran+='n59,';
+req|window|several|before of two on its text, the default policy answering same|calls|put ; script(self.__ran+='n60,';self.__ran+='n61,';self.__ran+='n59,';, TrustedScript, HTMLScriptElement text)
+req|window|several|before of two on its text, the default policy answering same|ran|n60,n61,n59,
+req|window|several|before of an empty text and one on its text, the default policy answering same|result|ok string self.__ran+='n63,';self.__ran+='n62,';
+req|window|several|before of an empty text and one on its text, the default policy answering same|calls|put ; script(self.__ran+='n63,';self.__ran+='n62,';, TrustedScript, HTMLScriptElement text)
+req|window|several|before of an empty text and one on its text, the default policy answering same|ran|n63,n62,
+req|window|several|after of two on its text, the default policy answering same|result|ok string self.__ran+='n64,';self.__ran+='n65,';self.__ran+='n66,';
+req|window|several|after of two on its text, the default policy answering same|calls|put ; script(self.__ran+='n64,';self.__ran+='n65,';self.__ran+='n66,';, TrustedScript, HTMLScriptElement text)
+req|window|several|after of two on its text, the default policy answering same|ran|n64,n65,n66,
+req|window|several|after of an empty text and one on its text, the default policy answering same|result|ok string self.__ran+='n67,';self.__ran+='n68,';
+req|window|several|after of an empty text and one on its text, the default policy answering same|calls|put ; script(self.__ran+='n67,';self.__ran+='n68,';, TrustedScript, HTMLScriptElement text)
+req|window|several|after of an empty text and one on its text, the default policy answering same|ran|n67,n68,
+req|window|several|replaceWith two on its text, the default policy answering same|result|ok string self.__ran+='n70,';self.__ran+='n71,';
+req|window|several|replaceWith two on its text, the default policy answering same|calls|put ; script(self.__ran+='n70,';self.__ran+='n71,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith two on its text, the default policy answering same|ran|n70,n71,
+req|window|several|replaceWith an empty text and one on its text, the default policy answering same|result|ok string self.__ran+='n73,';
+req|window|several|replaceWith an empty text and one on its text, the default policy answering same|calls|put ; script(self.__ran+='n73,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith an empty text and one on its text, the default policy answering same|ran|n73,
+req|window|several|replaceWith its own text and one on its text, the default policy answering same|result|ok string self.__ran+='n74,';self.__ran+='n75,';
+req|window|several|replaceWith its own text and one on its text, the default policy answering same|calls|put ; script(self.__ran+='n74,';self.__ran+='n75,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith its own text and one on its text, the default policy answering same|ran|n74,n75,
+req|window|several|replaceWith nothing on its text, the default policy answering same|result|ok string 
+req|window|several|replaceWith nothing on its text, the default policy answering same|calls|put ; script(, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, normalized, the default policy answering same|result|ok string self.__ran+='n77,';self.__ran+='n78,';self.__ran+='n79,';
+req|window|several|append of two, normalized, the default policy answering same|calls|put ; script(self.__ran+='n77,';self.__ran+='n78,';self.__ran+='n79,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, normalized, the default policy answering same|ran|n77,n78,n79,
+req|window|several|its text split, then an append of two, the default policy answering same|result|ok string self.__ran+='n80,';self.__ran+='n81,';
+req|window|several|its text split, then an append of two, the default policy answering same|calls|put ; script(self.__ran+='n80,';self.__ran+='n81,';, TrustedScript, HTMLScriptElement text)
+req|window|several|its text split, then an append of two, the default policy answering same|ran|n80,n81,
+req|window|several|a range over it given a fragment of two, the default policy answering same|result|ok string self.__ran+='n82,';self.__ran+='n83,';
+req|window|several|a range over it given a fragment of two, the default policy answering same|calls|put ; script(self.__ran+='n82,';self.__ran+='n83,';, TrustedScript, HTMLScriptElement text)
+req|window|several|a range over it given a fragment of two, the default policy answering same|ran|n82,n83,
+req|window|several|a range over it emptied after an append of two, the default policy answering same|result|ok string self.__ran+='n84,';
+req|window|several|a range over it emptied after an append of two, the default policy answering same|calls|put
+req|window|several|a range over it emptied after an append of two, the default policy answering same|ran|n84,
+req|window|several|nothing, the default policy answering null|result|ok string self.__ran+='n87,';
+req|window|several|nothing, the default policy answering null|calls|put
+req|window|several|nothing, the default policy answering null|ran|n87,
+req|window|several|append of two, the default policy answering null|result|ok string self.__ran+='n88,';self.__ran+='n89,';self.__ran+='n90,';
+req|window|several|append of two, the default policy answering null|calls|put ; script(self.__ran+='n88,';self.__ran+='n89,';self.__ran+='n90,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n88,';self.__ran+='n89,';se target=#document
+req|window|several|append of three, the default policy answering null|result|ok string self.__ran+='n91,';self.__ran+='n92,';self.__ran+='n93,';self.__ran+='n94,';
+req|window|several|append of three, the default policy answering null|calls|put ; script(self.__ran+='n91,';self.__ran+='n92,';self.__ran+='n93,';self.__ran+='n94,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of three, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n91,';self.__ran+='n92,';se target=#document
+req|window|several|append of an empty text and one, the default policy answering null|result|ok string self.__ran+='n95,';self.__ran+='n96,';
+req|window|several|append of an empty text and one, the default policy answering null|calls|put ; script(self.__ran+='n95,';self.__ran+='n96,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of an empty text and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n95,';self.__ran+='n96,'; target=#document
+req|window|several|append of a comment and one, the default policy answering null|result|ok string self.__ran+='n97,';self.__ran+='n98,';
+req|window|several|append of a comment and one, the default policy answering null|calls|put ; script(self.__ran+='n97,';self.__ran+='n98,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of a comment and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n97,';self.__ran+='n98,'; target=#document
+req|window|several|append of an element and one, the default policy answering null|result|ok string self.__ran+='n99,';self.__ran+='n100,';
+req|window|several|append of an element and one, the default policy answering null|calls|put ; script(self.__ran+='n99,';self.__ran+='n100,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of an element and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n99,';self.__ran+='n100,'; target=#document
+req|window|several|append of two, the first taken out, the default policy answering null|result|ok string self.__ran+='n101,';self.__ran+='n103,';
+req|window|several|append of two, the first taken out, the default policy answering null|calls|put ; script(self.__ran+='n101,';self.__ran+='n103,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the first taken out, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n101,';self.__ran+='n103,'; target=#document
+req|window|several|append of two, the second taken out, the default policy answering null|result|ok string self.__ran+='n104,';self.__ran+='n105,';
+req|window|several|append of two, the second taken out, the default policy answering null|calls|put ; script(self.__ran+='n104,';self.__ran+='n105,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the second taken out, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n104,';self.__ran+='n105,'; target=#document
+req|window|several|append of two, both taken out, the default policy answering null|result|ok string self.__ran+='n107,';
+req|window|several|append of two, both taken out, the default policy answering null|calls|put
+req|window|several|append of two, both taken out, the default policy answering null|ran|n107,
+req|window|several|append of its own text and one, the default policy answering null|result|ok string self.__ran+='n110,';self.__ran+='n111,';
+req|window|several|append of its own text and one, the default policy answering null|calls|put ; script(self.__ran+='n110,';self.__ran+='n111,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of its own text and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n110,';self.__ran+='n111,'; target=#document
+req|window|several|append of one and its own text, the default policy answering null|result|ok string self.__ran+='n113,';self.__ran+='n112,';
+req|window|several|append of one and its own text, the default policy answering null|calls|put ; script(self.__ran+='n113,';self.__ran+='n112,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of one and its own text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n113,';self.__ran+='n112,'; target=#document
+req|window|several|prepend of two, the default policy answering null|result|ok string self.__ran+='n115,';self.__ran+='n116,';self.__ran+='n114,';
+req|window|several|prepend of two, the default policy answering null|calls|put ; script(self.__ran+='n115,';self.__ran+='n116,';self.__ran+='n114,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of two, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n115,';self.__ran+='n116,'; target=#document
+req|window|several|prepend of an empty text and one, the default policy answering null|result|ok string self.__ran+='n118,';self.__ran+='n117,';
+req|window|several|prepend of an empty text and one, the default policy answering null|calls|put ; script(self.__ran+='n118,';self.__ran+='n117,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of an empty text and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n118,';self.__ran+='n117,'; target=#document
+req|window|several|prepend of one and an empty text, the default policy answering null|result|ok string self.__ran+='n120,';self.__ran+='n119,';
+req|window|several|prepend of one and an empty text, the default policy answering null|calls|put ; script(self.__ran+='n120,';self.__ran+='n119,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of one and an empty text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n120,';self.__ran+='n119,'; target=#document
+req|window|several|replaceChildren of two, the default policy answering null|result|ok string self.__ran+='n122,';self.__ran+='n123,';
+req|window|several|replaceChildren of two, the default policy answering null|calls|put ; script(self.__ran+='n122,';self.__ran+='n123,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of two, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n122,';self.__ran+='n123,'; target=#document
+req|window|several|replaceChildren of an empty text and one, the default policy answering null|result|ok string self.__ran+='n125,';
+req|window|several|replaceChildren of an empty text and one, the default policy answering null|calls|put ; script(self.__ran+='n125,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of an empty text and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n125,'; target=#document
+req|window|several|replaceChildren of its own text and one, the default policy answering null|result|ok string self.__ran+='n126,';self.__ran+='n127,';
+req|window|several|replaceChildren of its own text and one, the default policy answering null|calls|put ; script(self.__ran+='n126,';self.__ran+='n127,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of its own text and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n126,';self.__ran+='n127,'; target=#document
+req|window|several|replaceChildren of its own text in two, the default policy answering null|result|ok string self.__ran+='n128,';
+req|window|several|replaceChildren of its own text in two, the default policy answering null|calls|put
+req|window|several|replaceChildren of its own text in two, the default policy answering null|ran|n128,
+req|window|several|replaceChildren of nothing, the default policy answering null|result|ok string 
+req|window|several|replaceChildren of nothing, the default policy answering null|calls|put ; script(, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of nothing, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p target=#document
+req|window|several|appendChild of a fragment of three, the default policy answering null|result|ok string self.__ran+='n130,';self.__ran+='n131,';self.__ran+='n132,';self.__ran+='n133,';
+req|window|several|appendChild of a fragment of three, the default policy answering null|calls|put ; script(self.__ran+='n130,';self.__ran+='n131,';self.__ran+='n132,';self.__ran+='n133,';, TrustedScript, HTMLScriptElement text)
+req|window|several|appendChild of a fragment of three, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n130,';self.__ran+='n131,'; target=#document
+req|window|several|insertBefore of a fragment of three, the default policy answering null|result|ok string self.__ran+='n135,';self.__ran+='n136,';self.__ran+='n137,';self.__ran+='n134,';
+req|window|several|insertBefore of a fragment of three, the default policy answering null|calls|put ; script(self.__ran+='n135,';self.__ran+='n136,';self.__ran+='n137,';self.__ran+='n134,';, TrustedScript, HTMLScriptElement text)
+req|window|several|insertBefore of a fragment of three, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n135,';self.__ran+='n136,'; target=#document
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering null|result|ok string self.__ran+='n139,';self.__ran+='n138,';
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering null|calls|put ; script(self.__ran+='n139,';self.__ran+='n138,';, TrustedScript, HTMLScriptElement text)
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n139,';self.__ran+='n138,'; target=#document
+req|window|several|replaceChild by a fragment of two, the default policy answering null|result|ok string self.__ran+='n141,';self.__ran+='n142,';
+req|window|several|replaceChild by a fragment of two, the default policy answering null|calls|put ; script(self.__ran+='n141,';self.__ran+='n142,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChild by a fragment of two, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n141,';self.__ran+='n142,'; target=#document
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering null|result|ok string self.__ran+='n144,';
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering null|calls|put ; script(self.__ran+='n144,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n144,'; target=#document
+req|window|several|before of two on its text, the default policy answering null|result|ok string self.__ran+='n146,';self.__ran+='n147,';self.__ran+='n145,';
+req|window|several|before of two on its text, the default policy answering null|calls|put ; script(self.__ran+='n146,';self.__ran+='n147,';self.__ran+='n145,';, TrustedScript, HTMLScriptElement text)
+req|window|several|before of two on its text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n146,';self.__ran+='n147,'; target=#document
+req|window|several|before of an empty text and one on its text, the default policy answering null|result|ok string self.__ran+='n149,';self.__ran+='n148,';
+req|window|several|before of an empty text and one on its text, the default policy answering null|calls|put ; script(self.__ran+='n149,';self.__ran+='n148,';, TrustedScript, HTMLScriptElement text)
+req|window|several|before of an empty text and one on its text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n149,';self.__ran+='n148,'; target=#document
+req|window|several|after of two on its text, the default policy answering null|result|ok string self.__ran+='n150,';self.__ran+='n151,';self.__ran+='n152,';
+req|window|several|after of two on its text, the default policy answering null|calls|put ; script(self.__ran+='n150,';self.__ran+='n151,';self.__ran+='n152,';, TrustedScript, HTMLScriptElement text)
+req|window|several|after of two on its text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n150,';self.__ran+='n151,'; target=#document
+req|window|several|after of an empty text and one on its text, the default policy answering null|result|ok string self.__ran+='n153,';self.__ran+='n154,';
+req|window|several|after of an empty text and one on its text, the default policy answering null|calls|put ; script(self.__ran+='n153,';self.__ran+='n154,';, TrustedScript, HTMLScriptElement text)
+req|window|several|after of an empty text and one on its text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n153,';self.__ran+='n154,'; target=#document
+req|window|several|replaceWith two on its text, the default policy answering null|result|ok string self.__ran+='n156,';self.__ran+='n157,';
+req|window|several|replaceWith two on its text, the default policy answering null|calls|put ; script(self.__ran+='n156,';self.__ran+='n157,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith two on its text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n156,';self.__ran+='n157,'; target=#document
+req|window|several|replaceWith an empty text and one on its text, the default policy answering null|result|ok string self.__ran+='n159,';
+req|window|several|replaceWith an empty text and one on its text, the default policy answering null|calls|put ; script(self.__ran+='n159,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith an empty text and one on its text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n159,'; target=#document
+req|window|several|replaceWith its own text and one on its text, the default policy answering null|result|ok string self.__ran+='n160,';self.__ran+='n161,';
+req|window|several|replaceWith its own text and one on its text, the default policy answering null|calls|put ; script(self.__ran+='n160,';self.__ran+='n161,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith its own text and one on its text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n160,';self.__ran+='n161,'; target=#document
+req|window|several|replaceWith nothing on its text, the default policy answering null|result|ok string 
+req|window|several|replaceWith nothing on its text, the default policy answering null|calls|put ; script(, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith nothing on its text, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p target=#document
+req|window|several|append of two, normalized, the default policy answering null|result|ok string self.__ran+='n163,';self.__ran+='n164,';self.__ran+='n165,';
+req|window|several|append of two, normalized, the default policy answering null|calls|put ; script(self.__ran+='n163,';self.__ran+='n164,';self.__ran+='n165,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, normalized, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n163,';self.__ran+='n164,'; target=#document
+req|window|several|its text split, then an append of two, the default policy answering null|result|ok string self.__ran+='n166,';self.__ran+='n167,';
+req|window|several|its text split, then an append of two, the default policy answering null|calls|put ; script(self.__ran+='n166,';self.__ran+='n167,';, TrustedScript, HTMLScriptElement text)
+req|window|several|its text split, then an append of two, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n166,';self.__ran+='n167,'; target=#document
+req|window|several|a range over it given a fragment of two, the default policy answering null|result|ok string self.__ran+='n168,';self.__ran+='n169,';
+req|window|several|a range over it given a fragment of two, the default policy answering null|calls|put ; script(self.__ran+='n168,';self.__ran+='n169,';, TrustedScript, HTMLScriptElement text)
+req|window|several|a range over it given a fragment of two, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n168,';self.__ran+='n169,'; target=#document
+req|window|several|a range over it emptied after an append of two, the default policy answering null|result|ok string self.__ran+='n170,';
+req|window|several|a range over it emptied after an append of two, the default policy answering null|calls|put
+req|window|several|a range over it emptied after an append of two, the default policy answering null|ran|n170,
+req|window|several|nothing, the default policy answering change|result|ok string self.__ran+='n173,';
+req|window|several|nothing, the default policy answering change|calls|put
+req|window|several|nothing, the default policy answering change|ran|n173,
+req|window|several|append of two, the default policy answering change|result|ok string self.__ran+='n174,';self.__ran+='n175,';self.__ran+='n176,';
+req|window|several|append of two, the default policy answering change|calls|put ; script(self.__ran+='n174,';self.__ran+='n175,';self.__ran+='n176,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the default policy answering change|ran|n174,n175,n176,C,
+req|window|several|append of three, the default policy answering change|result|ok string self.__ran+='n177,';self.__ran+='n178,';self.__ran+='n179,';self.__ran+='n180,';
+req|window|several|append of three, the default policy answering change|calls|put ; script(self.__ran+='n177,';self.__ran+='n178,';self.__ran+='n179,';self.__ran+='n180,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of three, the default policy answering change|ran|n177,n178,n179,n180,C,
+req|window|several|append of an empty text and one, the default policy answering change|result|ok string self.__ran+='n181,';self.__ran+='n182,';
+req|window|several|append of an empty text and one, the default policy answering change|calls|put ; script(self.__ran+='n181,';self.__ran+='n182,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of an empty text and one, the default policy answering change|ran|n181,n182,C,
+req|window|several|append of a comment and one, the default policy answering change|result|ok string self.__ran+='n183,';self.__ran+='n184,';
+req|window|several|append of a comment and one, the default policy answering change|calls|put ; script(self.__ran+='n183,';self.__ran+='n184,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of a comment and one, the default policy answering change|ran|n183,n184,C,
+req|window|several|append of an element and one, the default policy answering change|result|ok string self.__ran+='n185,';self.__ran+='n186,';
+req|window|several|append of an element and one, the default policy answering change|calls|put ; script(self.__ran+='n185,';self.__ran+='n186,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of an element and one, the default policy answering change|ran|n185,n186,C,
+req|window|several|append of two, the first taken out, the default policy answering change|result|ok string self.__ran+='n187,';self.__ran+='n189,';
+req|window|several|append of two, the first taken out, the default policy answering change|calls|put ; script(self.__ran+='n187,';self.__ran+='n189,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the first taken out, the default policy answering change|ran|n187,n189,C,
+req|window|several|append of two, the second taken out, the default policy answering change|result|ok string self.__ran+='n190,';self.__ran+='n191,';
+req|window|several|append of two, the second taken out, the default policy answering change|calls|put ; script(self.__ran+='n190,';self.__ran+='n191,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the second taken out, the default policy answering change|ran|n190,n191,C,
+req|window|several|append of two, both taken out, the default policy answering change|result|ok string self.__ran+='n193,';
+req|window|several|append of two, both taken out, the default policy answering change|calls|put
+req|window|several|append of two, both taken out, the default policy answering change|ran|n193,
+req|window|several|append of its own text and one, the default policy answering change|result|ok string self.__ran+='n196,';self.__ran+='n197,';
+req|window|several|append of its own text and one, the default policy answering change|calls|put ; script(self.__ran+='n196,';self.__ran+='n197,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of its own text and one, the default policy answering change|ran|n196,n197,C,
+req|window|several|append of one and its own text, the default policy answering change|result|ok string self.__ran+='n199,';self.__ran+='n198,';
+req|window|several|append of one and its own text, the default policy answering change|calls|put ; script(self.__ran+='n199,';self.__ran+='n198,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of one and its own text, the default policy answering change|ran|n199,n198,C,
+req|window|several|prepend of two, the default policy answering change|result|ok string self.__ran+='n201,';self.__ran+='n202,';self.__ran+='n200,';
+req|window|several|prepend of two, the default policy answering change|calls|put ; script(self.__ran+='n201,';self.__ran+='n202,';self.__ran+='n200,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of two, the default policy answering change|ran|n201,n202,n200,C,
+req|window|several|prepend of an empty text and one, the default policy answering change|result|ok string self.__ran+='n204,';self.__ran+='n203,';
+req|window|several|prepend of an empty text and one, the default policy answering change|calls|put ; script(self.__ran+='n204,';self.__ran+='n203,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of an empty text and one, the default policy answering change|ran|n204,n203,C,
+req|window|several|prepend of one and an empty text, the default policy answering change|result|ok string self.__ran+='n206,';self.__ran+='n205,';
+req|window|several|prepend of one and an empty text, the default policy answering change|calls|put ; script(self.__ran+='n206,';self.__ran+='n205,';, TrustedScript, HTMLScriptElement text)
+req|window|several|prepend of one and an empty text, the default policy answering change|ran|n206,n205,C,
+req|window|several|replaceChildren of two, the default policy answering change|result|ok string self.__ran+='n208,';self.__ran+='n209,';
+req|window|several|replaceChildren of two, the default policy answering change|calls|put ; script(self.__ran+='n208,';self.__ran+='n209,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of two, the default policy answering change|ran|n208,n209,C,
+req|window|several|replaceChildren of an empty text and one, the default policy answering change|result|ok string self.__ran+='n211,';
+req|window|several|replaceChildren of an empty text and one, the default policy answering change|calls|put ; script(self.__ran+='n211,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of an empty text and one, the default policy answering change|ran|n211,C,
+req|window|several|replaceChildren of its own text and one, the default policy answering change|result|ok string self.__ran+='n212,';self.__ran+='n213,';
+req|window|several|replaceChildren of its own text and one, the default policy answering change|calls|put ; script(self.__ran+='n212,';self.__ran+='n213,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of its own text and one, the default policy answering change|ran|n212,n213,C,
+req|window|several|replaceChildren of its own text in two, the default policy answering change|result|ok string self.__ran+='n214,';
+req|window|several|replaceChildren of its own text in two, the default policy answering change|calls|put
+req|window|several|replaceChildren of its own text in two, the default policy answering change|ran|n214,
+req|window|several|replaceChildren of nothing, the default policy answering change|result|ok string 
+req|window|several|replaceChildren of nothing, the default policy answering change|calls|put ; script(, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of nothing, the default policy answering change|ran|C,
+req|window|several|appendChild of a fragment of three, the default policy answering change|result|ok string self.__ran+='n216,';self.__ran+='n217,';self.__ran+='n218,';self.__ran+='n219,';
+req|window|several|appendChild of a fragment of three, the default policy answering change|calls|put ; script(self.__ran+='n216,';self.__ran+='n217,';self.__ran+='n218,';self.__ran+='n219,';, TrustedScript, HTMLScriptElement text)
+req|window|several|appendChild of a fragment of three, the default policy answering change|ran|n216,n217,n218,n219,C,
+req|window|several|insertBefore of a fragment of three, the default policy answering change|result|ok string self.__ran+='n221,';self.__ran+='n222,';self.__ran+='n223,';self.__ran+='n220,';
+req|window|several|insertBefore of a fragment of three, the default policy answering change|calls|put ; script(self.__ran+='n221,';self.__ran+='n222,';self.__ran+='n223,';self.__ran+='n220,';, TrustedScript, HTMLScriptElement text)
+req|window|several|insertBefore of a fragment of three, the default policy answering change|ran|n221,n222,n223,n220,C,
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering change|result|ok string self.__ran+='n225,';self.__ran+='n224,';
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering change|calls|put ; script(self.__ran+='n225,';self.__ran+='n224,';, TrustedScript, HTMLScriptElement text)
+req|window|several|insertBefore of a fragment of an empty text and one, the default policy answering change|ran|n225,n224,C,
+req|window|several|replaceChild by a fragment of two, the default policy answering change|result|ok string self.__ran+='n227,';self.__ran+='n228,';
+req|window|several|replaceChild by a fragment of two, the default policy answering change|calls|put ; script(self.__ran+='n227,';self.__ran+='n228,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChild by a fragment of two, the default policy answering change|ran|n227,n228,C,
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering change|result|ok string self.__ran+='n230,';
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering change|calls|put ; script(self.__ran+='n230,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChild by a fragment of an empty text and one, the default policy answering change|ran|n230,C,
+req|window|several|before of two on its text, the default policy answering change|result|ok string self.__ran+='n232,';self.__ran+='n233,';self.__ran+='n231,';
+req|window|several|before of two on its text, the default policy answering change|calls|put ; script(self.__ran+='n232,';self.__ran+='n233,';self.__ran+='n231,';, TrustedScript, HTMLScriptElement text)
+req|window|several|before of two on its text, the default policy answering change|ran|n232,n233,n231,C,
+req|window|several|before of an empty text and one on its text, the default policy answering change|result|ok string self.__ran+='n235,';self.__ran+='n234,';
+req|window|several|before of an empty text and one on its text, the default policy answering change|calls|put ; script(self.__ran+='n235,';self.__ran+='n234,';, TrustedScript, HTMLScriptElement text)
+req|window|several|before of an empty text and one on its text, the default policy answering change|ran|n235,n234,C,
+req|window|several|after of two on its text, the default policy answering change|result|ok string self.__ran+='n236,';self.__ran+='n237,';self.__ran+='n238,';
+req|window|several|after of two on its text, the default policy answering change|calls|put ; script(self.__ran+='n236,';self.__ran+='n237,';self.__ran+='n238,';, TrustedScript, HTMLScriptElement text)
+req|window|several|after of two on its text, the default policy answering change|ran|n236,n237,n238,C,
+req|window|several|after of an empty text and one on its text, the default policy answering change|result|ok string self.__ran+='n239,';self.__ran+='n240,';
+req|window|several|after of an empty text and one on its text, the default policy answering change|calls|put ; script(self.__ran+='n239,';self.__ran+='n240,';, TrustedScript, HTMLScriptElement text)
+req|window|several|after of an empty text and one on its text, the default policy answering change|ran|n239,n240,C,
+req|window|several|replaceWith two on its text, the default policy answering change|result|ok string self.__ran+='n242,';self.__ran+='n243,';
+req|window|several|replaceWith two on its text, the default policy answering change|calls|put ; script(self.__ran+='n242,';self.__ran+='n243,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith two on its text, the default policy answering change|ran|n242,n243,C,
+req|window|several|replaceWith an empty text and one on its text, the default policy answering change|result|ok string self.__ran+='n245,';
+req|window|several|replaceWith an empty text and one on its text, the default policy answering change|calls|put ; script(self.__ran+='n245,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith an empty text and one on its text, the default policy answering change|ran|n245,C,
+req|window|several|replaceWith its own text and one on its text, the default policy answering change|result|ok string self.__ran+='n246,';self.__ran+='n247,';
+req|window|several|replaceWith its own text and one on its text, the default policy answering change|calls|put ; script(self.__ran+='n246,';self.__ran+='n247,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith its own text and one on its text, the default policy answering change|ran|n246,n247,C,
+req|window|several|replaceWith nothing on its text, the default policy answering change|result|ok string 
+req|window|several|replaceWith nothing on its text, the default policy answering change|calls|put ; script(, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceWith nothing on its text, the default policy answering change|ran|C,
+req|window|several|append of two, normalized, the default policy answering change|result|ok string self.__ran+='n249,';self.__ran+='n250,';self.__ran+='n251,';
+req|window|several|append of two, normalized, the default policy answering change|calls|put ; script(self.__ran+='n249,';self.__ran+='n250,';self.__ran+='n251,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, normalized, the default policy answering change|ran|n249,n250,n251,C,
+req|window|several|its text split, then an append of two, the default policy answering change|result|ok string self.__ran+='n252,';self.__ran+='n253,';
+req|window|several|its text split, then an append of two, the default policy answering change|calls|put ; script(self.__ran+='n252,';self.__ran+='n253,';, TrustedScript, HTMLScriptElement text)
+req|window|several|its text split, then an append of two, the default policy answering change|ran|n252,n253,C,
+req|window|several|a range over it given a fragment of two, the default policy answering change|result|ok string self.__ran+='n254,';self.__ran+='n255,';
+req|window|several|a range over it given a fragment of two, the default policy answering change|calls|put ; script(self.__ran+='n254,';self.__ran+='n255,';, TrustedScript, HTMLScriptElement text)
+req|window|several|a range over it given a fragment of two, the default policy answering change|ran|n254,n255,C,
+req|window|several|a range over it emptied after an append of two, the default policy answering change|result|ok string self.__ran+='n256,';
+req|window|several|a range over it emptied after an append of two, the default policy answering change|calls|put
+req|window|several|a range over it emptied after an append of two, the default policy answering change|ran|n256,
+req|window|several|append of two, the script empty and never given a text|result|ok string self.__ran+='n259,';self.__ran+='n260,';
+req|window|several|append of two, the script empty and never given a text|calls|script(self.__ran+='n259,';self.__ran+='n260,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the script empty and never given a text|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n259,';self.__ran+='n260,'; target=#document
+req|window|several|append of two, the script connected and empty|result|ok string self.__ran+='n261,';self.__ran+='n262,';
+req|window|several|append of two, the script connected and empty|calls|script(self.__ran+='n261,';self.__ran+='n262,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of two, the script connected and empty|ran|n261,n262,
+req|window|several|append of an empty text and one, the script empty and never given a text|result|ok string self.__ran+='n263,';
+req|window|several|append of an empty text and one, the script empty and never given a text|calls|script(self.__ran+='n263,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of an empty text and one, the script empty and never given a text|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n263,'; target=#document
+req|window|several|append of an empty text and one, the script connected and empty|result|ok string self.__ran+='n264,';
+req|window|several|append of an empty text and one, the script connected and empty|calls|script(self.__ran+='n264,';, TrustedScript, HTMLScriptElement text)
+req|window|several|append of an empty text and one, the script connected and empty|ran|n264,
+req|window|several|replaceChildren of two, the script empty and never given a text|result|ok string self.__ran+='n265,';self.__ran+='n266,';
+req|window|several|replaceChildren of two, the script empty and never given a text|calls|script(self.__ran+='n265,';self.__ran+='n266,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of two, the script empty and never given a text|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n265,';self.__ran+='n266,'; target=#document
+req|window|several|replaceChildren of two, the script connected and empty|result|ok string self.__ran+='n267,';self.__ran+='n268,';
+req|window|several|replaceChildren of two, the script connected and empty|calls|script(self.__ran+='n267,';self.__ran+='n268,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of two, the script connected and empty|ran|n267,n268,
+req|window|several|replaceChildren of an empty text and one, the script empty and never given a text|result|ok string self.__ran+='n269,';
+req|window|several|replaceChildren of an empty text and one, the script empty and never given a text|calls|script(self.__ran+='n269,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of an empty text and one, the script empty and never given a text|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n269,'; target=#document
+req|window|several|replaceChildren of an empty text and one, the script connected and empty|result|ok string self.__ran+='n270,';
+req|window|several|replaceChildren of an empty text and one, the script connected and empty|calls|script(self.__ran+='n270,';, TrustedScript, HTMLScriptElement text)
+req|window|several|replaceChildren of an empty text and one, the script connected and empty|ran|n270,
+req|window|meta|a meta, both in no namespace, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, both in no namespace, set before it is put in the head|calls|later innerHTML TypeError ; later one made ; later at the first document
+req|window|meta|a meta, http-equiv in a namespace, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, http-equiv in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, content in a namespace, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, content in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, both in a namespace, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, both in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, http-equiv in a namespace with a prefix, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, http-equiv in a namespace with a prefix, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, content in a namespace, then one in none, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, content in a namespace, then one in none, set before it is put in the head|calls|later innerHTML TypeError ; later one made ; later at the first document
+req|window|meta|a meta, http-equiv in a namespace naming another, then one in none, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, http-equiv in a namespace naming another, then one in none, set before it is put in the head|calls|later innerHTML TypeError ; later one made ; later at the first document
+req|window|meta|a meta, a refresh, both in no namespace, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, a refresh, both in no namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at ?refreshed
+req|window|meta|a meta, a refresh, http-equiv in a namespace, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, a refresh, http-equiv in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, a refresh, content in a namespace, set before it is put in the head|result|ok undefined undefined
+req|window|meta|a meta, a refresh, content in a namespace, set before it is put in the head|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, both in no namespace, set after|result|ok undefined undefined
+req|window|meta|a meta, both in no namespace, set after|calls|later innerHTML TypeError ; later one made ; later at the first document
+req|window|meta|a meta, http-equiv in a namespace, set after|result|ok undefined undefined
+req|window|meta|a meta, http-equiv in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, content in a namespace, set after|result|ok undefined undefined
+req|window|meta|a meta, content in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, both in a namespace, set after|result|ok undefined undefined
+req|window|meta|a meta, both in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, http-equiv in a namespace with a prefix, set after|result|ok undefined undefined
+req|window|meta|a meta, http-equiv in a namespace with a prefix, set after|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, content in a namespace, then one in none, set after|result|ok undefined undefined
+req|window|meta|a meta, content in a namespace, then one in none, set after|calls|later innerHTML TypeError ; later one made ; later at the first document
+req|window|meta|a meta, http-equiv in a namespace naming another, then one in none, set after|result|ok undefined undefined
+req|window|meta|a meta, http-equiv in a namespace naming another, then one in none, set after|calls|later innerHTML TypeError ; later one made ; later at the first document
+req|window|meta|a meta, a refresh, both in no namespace, set after|result|ok undefined undefined
+req|window|meta|a meta, a refresh, both in no namespace, set after|calls|later innerHTML set ; later one made ; later at ?refreshed
+req|window|meta|a meta, a refresh, http-equiv in a namespace, set after|result|ok undefined undefined
+req|window|meta|a meta, a refresh, http-equiv in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+req|window|meta|a meta, a refresh, content in a namespace, set after|result|ok undefined undefined
+req|window|meta|a meta, a refresh, content in a namespace, set after|calls|later innerHTML set ; later one made ; later at the first document
+req|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; later load
+req|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering same|ran|mark,
+req|window|load|a script with src in no namespace and a plain text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in no namespace and a plain text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text) ; later load
+req|window|load|a script with src in no namespace and a plain text, connected, the default policy answering same|ran|mark,
+req|window|load|a script with src in no namespace and no text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js"></script>
+req|window|load|a script with src in no namespace and no text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; later load
+req|window|load|a script with src in no namespace and no text, connected, the default policy answering same|ran|mark,
+req|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering same|result|ok string <script type="module" src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; later load
+req|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering same|ran|mark,
+req|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering same|result|ok string <script type="module" src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text) ; later load
+req|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering same|result|ok string <script type="module" src="tt_hand_mark.js"></script>
+req|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; later load
+req|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering same|result|ok string <script src="http://[">self.__ran+='text,';</script>
+req|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering same|calls|url(http://[, TrustedScriptURL, HTMLScriptElement src) ; later error
+req|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering same|result|ok string <script src="http://[">self.__ran+='text,';</script>
+req|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering same|calls|url(http://[, TrustedScriptURL, HTMLScriptElement src) ; script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text) ; later error
+req|window|load|a script with src that cannot be read and no text, connected, the default policy answering same|result|ok string <script src="http://["></script>
+req|window|load|a script with src that cannot be read and no text, connected, the default policy answering same|calls|url(http://[, TrustedScriptURL, HTMLScriptElement src) ; later error
+req|window|load|a script with an empty src and a trusted text, connected, the default policy answering same|result|ok string <script src="">self.__ran+='text,';</script>
+req|window|load|a script with an empty src and a trusted text, connected, the default policy answering same|calls|url(, TrustedScriptURL, HTMLScriptElement src) ; later error
+req|window|load|a script with an empty src and a plain text, connected, the default policy answering same|result|ok string <script src="">self.__ran+='text,';</script>
+req|window|load|a script with an empty src and a plain text, connected, the default policy answering same|calls|url(, TrustedScriptURL, HTMLScriptElement src) ; script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text) ; later error
+req|window|load|a script with an empty src and no text, connected, the default policy answering same|result|ok string <script src=""></script>
+req|window|load|a script with an empty src and no text, connected, the default policy answering same|calls|url(, TrustedScriptURL, HTMLScriptElement src) ; later error
+req|window|load|a script with src in a namespace and a trusted text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace and a trusted text, connected, the default policy answering same|ran|text,
+req|window|load|a script with src in a namespace and a plain text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace and a plain text, connected, the default policy answering same|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with src in a namespace and a plain text, connected, the default policy answering same|ran|text,
+req|window|load|a script with src in a namespace and no text, connected, the default policy answering same|result|ok string <script src="tt_hand_mark.js"></script>
+req|window|load|a script with src in a namespace with a prefix and a trusted text, connected, the default policy answering same|result|ok string <script x:src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace with a prefix and a trusted text, connected, the default policy answering same|ran|text,
+req|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering same|result|ok string <script x:src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering same|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering same|ran|text,
+req|window|load|a script with src in a namespace with a prefix and no text, connected, the default policy answering same|result|ok string <script x:src="tt_hand_mark.js"></script>
+req|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering same|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; later load
+req|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering same|ran|mark,
+req|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering same|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text) ; later load
+req|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering same|ran|mark,
+req|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering same|result|ok string <script src="tt_hand_none.js" src="tt_hand_mark.js"></script>
+req|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering same|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src) ; later load
+req|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering same|ran|mark,
+req|window|load|a script with type in a namespace that does not run and a trusted text, connected, the default policy answering same|result|ok string <script type="unknown">self.__ran+='text,';</script>
+req|window|load|a script with type in a namespace that does not run and a trusted text, connected, the default policy answering same|ran|text,
+req|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering same|result|ok string <script type="unknown">self.__ran+='text,';</script>
+req|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering same|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering same|ran|text,
+req|window|load|a script with type in a namespace that does not run and no text, connected, the default policy answering same|result|ok string <script type="unknown"></script>
+req|window|load|a script with type in none that does not run, one in a namespace that does and a trusted text, connected, the default policy answering same|result|ok string <script type="text/javascript" type="unknown">self.__ran+='text,';</script>
+req|window|load|a script with type in none that does not run, one in a namespace that does and a plain text, connected, the default policy answering same|result|ok string <script type="text/javascript" type="unknown">self.__ran+='text,';</script>
+req|window|load|a script with type in none that does not run, one in a namespace that does and a plain text, connected, the default policy answering same|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with type in none that does not run, one in a namespace that does and no text, connected, the default policy answering same|result|ok string <script type="text/javascript" type="unknown"></script>
+req|window|load|a script with language in a namespace that does not run and a trusted text, connected, the default policy answering same|result|ok string <script language="unknown">self.__ran+='text,';</script>
+req|window|load|a script with language in a namespace that does not run and a trusted text, connected, the default policy answering same|ran|text,
+req|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering same|result|ok string <script language="unknown">self.__ran+='text,';</script>
+req|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering same|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering same|ran|text,
+req|window|load|a script with language in a namespace that does not run and no text, connected, the default policy answering same|result|ok string <script language="unknown"></script>
+req|window|load|a script with type module in a namespace and a trusted text, connected, the default policy answering same|result|ok string <script type="module">self.__ran+='text,';</script>
+req|window|load|a script with type module in a namespace and a trusted text, connected, the default policy answering same|ran|text,
+req|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering same|result|ok string <script type="module">self.__ran+='text,';</script>
+req|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering same|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering same|ran|text,
+req|window|load|a script with type module in a namespace and no text, connected, the default policy answering same|result|ok string <script type="module"></script>
+req|window|load|a script with nomodule in a namespace and a trusted text, connected, the default policy answering same|result|ok string <script nomodule="">self.__ran+='text,';</script>
+req|window|load|a script with nomodule in a namespace and a trusted text, connected, the default policy answering same|ran|text,
+req|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering same|result|ok string <script nomodule="">self.__ran+='text,';</script>
+req|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering same|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering same|ran|text,
+req|window|load|a script with nomodule in a namespace and no text, connected, the default policy answering same|result|ok string <script nomodule=""></script>
+req|window|load|a connected empty script given a src in a namespace, the default policy answering same|result|ok undefined undefined
+req|window|load|a connected empty script given an Attr named src in a namespace, the default policy answering same|result|ok undefined undefined
+req|window|load|a connected script's own Attr src set again, the default policy answering same|result|ok string a
+req|window|load|a connected script's own Attr src set again, the default policy answering same|calls|url(a, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src in no namespace and a trusted text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with src in no namespace and a plain text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src in no namespace and a plain text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src in no namespace and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with src in no namespace and no text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src in no namespace and no text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src in no namespace and no text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with a module, src in no namespace and a trusted text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with a module, src in no namespace and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with a module, src in no namespace and no text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering null|calls|url(http://[, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src that cannot be read and a trusted text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\phttp://[ target=#document
+req|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering null|calls|url(http://[, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src that cannot be read and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\phttp://[ target=#document
+req|window|load|a script with src that cannot be read and no text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src that cannot be read and no text, connected, the default policy answering null|calls|url(http://[, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src that cannot be read and no text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\phttp://[ target=#document
+req|window|load|a script with an empty src and a trusted text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with an empty src and a trusted text, connected, the default policy answering null|calls|url(, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with an empty src and a trusted text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\p target=#document
+req|window|load|a script with an empty src and a plain text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with an empty src and a plain text, connected, the default policy answering null|calls|url(, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with an empty src and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\p target=#document
+req|window|load|a script with an empty src and no text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with an empty src and no text, connected, the default policy answering null|calls|url(, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with an empty src and no text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\p target=#document
+req|window|load|a script with src in a namespace and a trusted text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace and a trusted text, connected, the default policy answering null|ran|text,
+req|window|load|a script with src in a namespace and a plain text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace and a plain text, connected, the default policy answering null|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with src in a namespace and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='text,'; target=#document
+req|window|load|a script with src in a namespace and no text, connected, the default policy answering null|result|ok string <script src="tt_hand_mark.js"></script>
+req|window|load|a script with src in a namespace with a prefix and a trusted text, connected, the default policy answering null|result|ok string <script x:src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace with a prefix and a trusted text, connected, the default policy answering null|ran|text,
+req|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering null|result|ok string <script x:src="tt_hand_mark.js">self.__ran+='text,';</script>
+req|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering null|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with src in a namespace with a prefix and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='text,'; target=#document
+req|window|load|a script with src in a namespace with a prefix and no text, connected, the default policy answering null|result|ok string <script x:src="tt_hand_mark.js"></script>
+req|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src in a namespace, then one in none and a trusted text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src in a namespace, then one in none and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNS' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering null|calls|url(tt_hand_mark.js, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a script with src in a namespace, then one in none and no text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\ptt_hand_mark.js target=#document
+req|window|load|a script with type in a namespace that does not run and a trusted text, connected, the default policy answering null|result|ok string <script type="unknown">self.__ran+='text,';</script>
+req|window|load|a script with type in a namespace that does not run and a trusted text, connected, the default policy answering null|ran|text,
+req|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering null|result|ok string <script type="unknown">self.__ran+='text,';</script>
+req|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering null|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with type in a namespace that does not run and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='text,'; target=#document
+req|window|load|a script with type in a namespace that does not run and no text, connected, the default policy answering null|result|ok string <script type="unknown"></script>
+req|window|load|a script with type in none that does not run, one in a namespace that does and a trusted text, connected, the default policy answering null|result|ok string <script type="text/javascript" type="unknown">self.__ran+='text,';</script>
+req|window|load|a script with type in none that does not run, one in a namespace that does and a plain text, connected, the default policy answering null|result|ok string <script type="text/javascript" type="unknown">self.__ran+='text,';</script>
+req|window|load|a script with type in none that does not run, one in a namespace that does and a plain text, connected, the default policy answering null|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with type in none that does not run, one in a namespace that does and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='text,'; target=#document
+req|window|load|a script with type in none that does not run, one in a namespace that does and no text, connected, the default policy answering null|result|ok string <script type="text/javascript" type="unknown"></script>
+req|window|load|a script with language in a namespace that does not run and a trusted text, connected, the default policy answering null|result|ok string <script language="unknown">self.__ran+='text,';</script>
+req|window|load|a script with language in a namespace that does not run and a trusted text, connected, the default policy answering null|ran|text,
+req|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering null|result|ok string <script language="unknown">self.__ran+='text,';</script>
+req|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering null|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with language in a namespace that does not run and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='text,'; target=#document
+req|window|load|a script with language in a namespace that does not run and no text, connected, the default policy answering null|result|ok string <script language="unknown"></script>
+req|window|load|a script with type module in a namespace and a trusted text, connected, the default policy answering null|result|ok string <script type="module">self.__ran+='text,';</script>
+req|window|load|a script with type module in a namespace and a trusted text, connected, the default policy answering null|ran|text,
+req|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering null|result|ok string <script type="module">self.__ran+='text,';</script>
+req|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering null|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with type module in a namespace and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='text,'; target=#document
+req|window|load|a script with type module in a namespace and no text, connected, the default policy answering null|result|ok string <script type="module"></script>
+req|window|load|a script with nomodule in a namespace and a trusted text, connected, the default policy answering null|result|ok string <script nomodule="">self.__ran+='text,';</script>
+req|window|load|a script with nomodule in a namespace and a trusted text, connected, the default policy answering null|ran|text,
+req|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering null|result|ok string <script nomodule="">self.__ran+='text,';</script>
+req|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering null|calls|script(self.__ran+='text,';, TrustedScript, HTMLScriptElement text)
+req|window|load|a script with nomodule in a namespace and a plain text, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='text,'; target=#document
+req|window|load|a script with nomodule in a namespace and no text, connected, the default policy answering null|result|ok string <script nomodule=""></script>
+req|window|load|a connected empty script given a src in a namespace, the default policy answering null|result|ok undefined undefined
+req|window|load|a connected empty script given an Attr named src in a namespace, the default policy answering null|result|ok undefined undefined
+req|window|load|a connected script's own Attr src set again, the default policy answering null|result|throws TypeError: Failed to execute 'setAttributeNode' on 'Element': This document requires 'TrustedScriptURL' assignment and the 'default' policy failed to execute.
+req|window|load|a connected script's own Attr src set again, the default policy answering null|calls|url(a, TrustedScriptURL, HTMLScriptElement src)
+req|window|load|a connected script's own Attr src set again, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement src\pa target=#document
+req|window|load|an element's own Attr set again, the default policy answering change|result|ok string <div onclick="1"></div> true
+req|window|load|an element's own Attr set again, the default policy answering change|calls|script(1, TrustedScript, Element onclick) ; script(1, TrustedScript, Element onclick)

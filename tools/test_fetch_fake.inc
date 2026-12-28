@@ -71,6 +71,8 @@ static int nfake_answers;
 /* A host's own answers (the WPT runner's checkout). `scratch` holds
  * whatever the answer points into, the fake's to free after the fetch. */
 static bool (*fake_resolve)(const char *method, const char *url, fake_answer_t *out, char **scratch);
+/* Told each request as it is sent, its body whole, when a host set one. */
+static void (*fake_sent)(const char *method, const char *url, const char *body, size_t body_len);
 
 typedef struct {
     char method[64];
@@ -98,6 +100,7 @@ __attribute__((unused)) static void fake_fetch_reset(void) {
     memset(fake_requests,0,sizeof(fake_requests)); nfake_requests=0;
     fake_reads=fake_closes=fake_opens=0;
     fake_resolve=NULL;
+    fake_sent=NULL;
     fake_read_hook=NULL;
 }
 
@@ -253,6 +256,7 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
         if((fake_answers[i].method==NULL || !strcmp(fake_answers[i].method,method)) && !strcmp(fake_answers[i].url,url)) {
             f->a=fake_answers[i]; found=true;
         }
+    if(fake_sent!=NULL) fake_sent(method,url,opt->body,opt->body_len);
     if(!found && fake_resolve!=NULL) found=fake_resolve(method,url,&f->a,&f->scratch);
     if(!found) {
         f->status=OS64_FETCH_DIAL_FAILED; snprintf(f->reason,sizeof(f->reason),"fake: no answer for %s %s",method,url);

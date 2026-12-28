@@ -47,8 +47,10 @@ static void dom_script_elsewhere_cases(void)
             ? os64_html_create_element(outside.document, OS64_HTML_NS_HTML, "script", &status) : NULL;
         check(stranger && !os64_html_insert(outside.document, native_id(outside.document->document, "box"), stranger, NULL) &&
               os64_dom_script_start(f.binding, stranger) == -1 && os64_dom_script_start(f.binding, NULL) == -1 &&
-              os64_dom_script_start(NULL, moved) == -1,
-              "script elsewhere: a script of no document of the group is -1, and so is no node or no binding");
+              os64_dom_script_start(NULL, box) == -1,
+              "script elsewhere: a script of no document of the group is -1, and so is no node, or a node that is no script");
+        check(stranger && os64_dom_script_start(NULL, stranger) == 1 && os64_dom_script_start(NULL, stranger) == 0,
+              "script elsewhere: before there is a binding the mark is made all the same");
         os64_page_state_free(outside.state);
         os64_html_document_free(outside.document);
     }
