@@ -28743,6 +28743,7 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     job->module = (token & YONDER_MODULE_TOKEN) != 0;
     job->script = q->initiator == OS64_DOM_BY_MODULE;
     job->request.names_origin = job->script && way_identity_script_origin(job->identity);
+    job->request.post_names_origin = way_identity_post_origin(job->identity);
     // The entry the binding took where it parsed the URL (BLOB_URLS.md
     // § 1.3), held for the run.
     job->blob = os64_dom_blob_hold(q->blob);

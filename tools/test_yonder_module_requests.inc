@@ -8,9 +8,10 @@
  * it uses. */
 
 /* The window's agent as Chrome's preset is: a script element's CORS request
- * names its origin to its own host. */
+ * names its origin to its own host, and a no-cors POST names it whatever the
+ * referrer policy. */
 static const way_identity_t s_naming_identity={.hints="sec-ch-ua: \"Window\";v=\"1\"\r\n",.language="en",
-    .script_origin=true};
+    .script_origin=true,.post_origin=true};
 
 /* A cookie of each host, one another site's request may carry. */
 static way_jar_t *mr_jar(void) {
