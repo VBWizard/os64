@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a file that comes to a frame (IFRAME.md
 § A file aimed at a frame and § A file nobody pressed for): libway's
-judgement of the head, against its fetch host; yonder's answer to it, the
+judgement of the head and its reading of a Content-Disposition line, against
+its fetch host and its own; yonder's answer to it, the
 question or the line in the frame's box, against the scripted-page host's
 file cases (YONDER_FRAMES_ONLY=files); and which iframes are the parser's,
 against libhtml's DOM host. A mutant is CAUGHT when its cases fail, and
@@ -36,7 +37,9 @@ POINTER = 'userland/apps/yonder/pointer_input.inc'
 HOVER = 'userland/apps/yonder/hover_input.inc'
 HTML_CORE = 'userland/libhtml/core.c'
 HTML_TREE = 'userland/libhtml/tree.c'
+SESSION = 'userland/libway/session.c'
 WAY = 'bash tools/test_way_fetch_host.sh'
+WAY_WORDS = 'bash tools/test_way_host.sh'
 FILES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=files bash tools/test_yonder_scripts_host.sh'
 DOM = 'bash tools/test_html_dom_host.sh'
 
@@ -58,6 +61,93 @@ mutants = [
     ('way-size-outlives-its-load', LOAD,
      '    s->offer.length = -1;\n',
      '', WAY),
+    # A reply sent as an attachment: how the header's line is read, whose
+    # head it is, and what the reply is then called.
+    ('disposition-inline-in-small-letters-alone', SESSION,
+     '(value[i] | 0x20) != shown[i - from]',
+     'value[i] != shown[i - from]', WAY_WORDS),
+    ('disposition-of-no-token-saves', SESSION,
+     '        if (!token_byte(value[i]))\n',
+     '        if (false && !token_byte(value[i]))\n', WAY_WORDS),
+    ('disposition-of-nothing-saves', SESSION,
+     '    if (from == end)\n        return false;\n    bool is_shown',
+     '    if (from == end)\n        return true;\n    bool is_shown', WAY_WORDS),
+    ('disposition-parameters-read-as-its-type', SESSION,
+     "while (end < len && value[end] != ';')",
+     'while (end < len)', WAY_WORDS),
+    ('disposition-blank-before-kept', SESSION,
+     "while (from < end && (value[from] == ' ' || value[from] == '\\t'))",
+     "while (from < end && value[from] == '\\t')", WAY_WORDS),
+    ('disposition-blank-after-kept', SESSION,
+     "while (end > from && (value[end - 1] == ' ' || value[end - 1] == '\\t'))",
+     "while (end > from && value[end - 1] == '\\t')", WAY_WORDS),
+    ('disposition-nobody-knows-is-shown', SESSION,
+     '    return !is_shown;\n',
+     "    return !is_shown && end - from == sizeof(\"attachment\") - 1;\n", WAY_WORDS),
+    ('way-long-disposition-not-heard', LOAD,
+     's->offer.attachment = way_disposition_saves(value, value_len);',
+     's->offer.attachment = value_len < sizeof(s->offer.disposition) && way_disposition_saves(value, value_len);',
+     WAY),
+    ('way-redirects-attachment-kept', LOAD,
+     "        s->offer.disposition[0] = '\\0';\n        s->offer.attachment = false;\n",
+     "        s->offer.disposition[0] = '\\0';\n", WAY),
+    ('way-redirects-file-name-kept', LOAD,
+     "        s->offer.disposition[0] = '\\0';\n        s->offer.attachment = false;\n",
+     '        s->offer.attachment = false;\n', WAY),
+    ('way-final-heads-attachment-forgotten', LOAD,
+     '    if (hop->kind != OS64_FETCH_HOP_NONE) {',
+     '    if (true) {', WAY),
+    ('way-attachment-outlives-its-load', LOAD,
+     '    s->offer.file = s->offer.attachment = false;',
+     '    s->offer.file = false;', WAY),
+    ('way-file-outlives-its-load', LOAD,
+     '    s->offer.file = s->offer.attachment = false;',
+     '    s->offer.attachment = false;', WAY),
+    ('way-attachment-is-shown', LOAD,
+     '(sent || !way_body_of_type(',
+     '(!way_body_of_type(', WAY),
+    ('way-posts-attachment-is-a-file', LOAD,
+     'head != NULL && s->offer.attachment && !posted;',
+     'head != NULL && s->offer.attachment;', WAY),
+    ('way-file-not-said', LOAD,
+     '        s->offer.file = true;\n',
+     '', WAY),
+    ('way-attachment-called-no-page', LOAD,
+     'sent ? "sent as an attachment" : "not a page"',
+     'sent ? "not a page" : "not a page"', WAY),
+    ('way-file-of-no-type-unnamed', LOAD,
+     '            type = "a file";',
+     '            type = "";', WAY),
+    ('frame-file-known-by-its-type', YONDER,
+     '} else if (l->verdict.offer.file) {',
+     "} else if (l->verdict.offer.type[0] != '\\0') {", FILES),
+    ('frame-attachment-not-carried', YONDER,
+     '.attachment = offer.attachment};',
+     '.attachment = false};', FILES),
+    ('frame-attachment-recorded-as-no-page', YONDER,
+     'f->attachment ? "sent as an attachment" : "not a page");',
+     '"not a page");', FILES),
+    ('frame-file-of-no-type-unnamed', YONDER,
+     """f->type[0] != '\\0' ? f->type : "no type",""",
+     'f->type,', FILES),
+    ('line-attachment-not-kept', LINE,
+     '    line->attachment = f->attachment;\n',
+     '', FILES),
+    ('line-of-no-type-unnamed', LINE,
+     """line->type[0] != '\\0' ? line->type : "no type",""",
+     'line->type,', FILES),
+    ('offer-web-page-is-a-file', OFFER,
+     '        {"text/html", "Web page"},\n',
+     '', FILES),
+    ('offer-xhtml-is-a-file', OFFER,
+     '        {"application/xhtml+xml", "Web page"},\n',
+     '', FILES),
+    ('offer-text-is-a-file', OFFER,
+     '        {"text/plain", "Text file"},\n',
+     '', FILES),
+    ('offer-csv-is-a-file', OFFER,
+     '        {"text/csv", "CSV file"},\n',
+     '', FILES),
     # The question: who may be asked, what the frame keeps, and what the
     # request and the record say.
     ('file-sandbox-not-asked', YONDER,
