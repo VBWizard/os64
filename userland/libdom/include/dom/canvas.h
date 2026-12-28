@@ -67,6 +67,12 @@ void os64_dom_set_images(os64_dom_t *,const os64_dom_image_provider_t *);
  * With the provider's answers, a poll when nothing could have changed since
  * one that found nothing walks no element. */
 bool os64_dom_image_event(os64_dom_t *,const os64_html_node_t **,bool *failed,bool consume);
+/* Asks the provider once about every image element the scripts of `dom`'s
+ * cluster hold, each through the member whose document it is in, so a host
+ * that is leaving the page has heard of each address given to one. The
+ * poll above stops at the first event it owes. Owner thread, no script
+ * entered. */
+void os64_dom_images_read(os64_dom_t *dom);
 /* After the host dispatches the load (failed false) or error event that
  * os64_dom_image_event answered for `node`, the decode() promises the image
  * had kept when that event was taken settle, as one task: resolved after a

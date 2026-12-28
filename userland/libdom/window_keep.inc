@@ -232,6 +232,7 @@ static void keep_swap(os64_dom_keep_t *keep)
     dom->trusted_epoch++;
     dom->options.response_status = keep->response_status;
     dom->sandbox_told = 0;
+    dom->leaving = dom->hidden = false;
     dom->readiness = OS64_DOM_LOADING;
     /* A navigation the old document asked for is void: one is under way. */
     d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, 0);

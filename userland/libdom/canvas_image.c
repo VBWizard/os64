@@ -430,6 +430,24 @@ bool os64_dom_image_event(os64_dom_t *dom,const os64_html_node_t **node,bool *fa
     dom->image_quiet=quiet;
     return false;
 }
+void os64_dom_images_read(os64_dom_t *dom)
+{
+    if(!d_delivery_active(dom)||!dom->options.modern||!dom->image_provider.acquire)return;
+    size_t members=dom->cluster?dom->cluster->count:1;
+    for(size_t i=0;i<members;++i) {
+        os64_dom_t *storage=dom->cluster?dom->cluster->members[i]:dom;
+        for(size_t k=storage->nimages;k>0;--k) {
+            const os64_html_node_t *node=storage->images[k-1]->node;
+            os64_dom_t *owner=image_element(node)?d_owner(dom,node):NULL;
+            if(!owner||!d_delivery_active(owner))continue;
+            os64_dom_image_view_t view;
+            DImageLoan loan;
+            (void)image_acquire(owner,node,false,&view,&loan);
+            image_release(&loan,&view);
+            if(!d_delivery_active(dom))return;
+        }
+    }
+}
 static JSValue image_member(JSContext *ctx,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data)
 {
     os64_dom_t *dom=d_callback(ctx,data,OS64_JS_ABI_ID);if(!dom)return JS_EXCEPTION;
