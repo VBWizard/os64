@@ -24801,6 +24801,7 @@ int main(void)
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
+         * =filedoor who may read a file of this machine and by which door,
          * =files a file aimed at a frame,
          * =policy the referrer policy each kind of request goes under,
          * =pictures what a frame's scripts are told of its pictures,
