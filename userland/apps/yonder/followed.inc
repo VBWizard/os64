@@ -324,8 +324,8 @@ static window_fit_t form_fits_window(const os64_page_request_t *request)
 
 // A form kept in its own place by its size carries that word with its
 // request (os64_page_request_t.in_place), and hides its page if the window
-// would have (rel=noreferrer): where the answer is shown changes nothing
-// about who is told.
+// would have (rel=noreferrer): a form's size changes nothing about who is
+// told.
 static Page *form_aimed(Page *p, os64_page_form_ask_t *ask)
 {
     if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE)

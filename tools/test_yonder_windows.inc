@@ -61,7 +61,8 @@ typedef struct {
     bool nameless;               /* its Origin is null */
 } WindowsPost;
 static WindowsPost s_window_post;
-/* A form's body is in no record: the cases that look for one send this. */
+/* A form's body is not in the page's record or on the status line: the
+ * cases that look for one there send this. */
 #define WINDOWS_POST_PRIVATE "kept-to-itself"
 /* WINDOWS_SANDBOX, the sandbox's cases and the named windows': how many
  * pages the window lands, the first of them, and the words its leaving
@@ -1487,8 +1488,71 @@ static void windows_post_record_cases(void) {
         load_drop();
     }
 }
+/* WHOSE ACT A NAVIGATE IS, which Sec-Fetch-User says: the asker's activation
+ * as it asked, but for a form that starts a window with an opener. */
+static void windows_navigate_act_cases(void) {
+    static const struct { uint8_t bits; bool starts, alone, act; const char *name; } rows[]={
+        {OWL_NAVIGATE_POST|OWL_NAVIGATE_ACTIVATION,true,true,true,"a pressed form that starts a window with no opener"},
+        {OWL_NAVIGATE_POST|OWL_NAVIGATE_ACTIVATION,true,false,false,"a pressed form that starts a window with one"},
+        {OWL_NAVIGATE_POST|OWL_NAVIGATE_ACTIVATION,false,false,true,"a pressed form to an open window"},
+        {OWL_NAVIGATE_POST,true,true,false,"a script's form that starts a window with no opener"},
+        {OWL_NAVIGATE_POST,false,false,false,"a script's form to an open window"},
+        {OWL_NAVIGATE_ACTIVATION,true,false,true,"a pressed link that starts a window"},
+        {OWL_NAVIGATE_ACTIVATION,false,false,true,"a pressed link to an open window"},
+        {0,true,false,false,"a script's address that starts a window"},
+        {0,false,false,false,"a script's address to an open window"},
+    };
+    char name[200];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        windows_load("<p id=out>-</p>");
+        const bool posts=(rows[i].bits&OWL_NAVIGATE_POST)!=0;
+        owl_navigate_t n={.bits=rows[i].bits,.address={(const uint8_t *)"http://b.test/s",15},
+                          .from={(const uint8_t *)"http://a.test/f",15},.initiator={(const uint8_t *)"http://a.test",13}};
+        if (posts) { n.type=(owl_span_t){(const uint8_t *)"text/plain",10}; n.body=(owl_span_t){(const uint8_t *)"q=1",3}; }
+        s_start.hello.bits=rows[i].alone ? OWL_HELLO_NOOPENER : 0;
+        windows_navigate(NULL,rows[i].starts ? LINKS_NO_TOKEN : LINKS_NO_TOKEN+1,NULL,&n);
+        s_start.hello.bits=0;
+        const yonder_trip_t *t=fnav_trip();
+        snprintf(name,sizeof(name),"windows: %s is %s",rows[i].name,rows[i].act ? "a person's act" : "nobody's");
+        check(t!=NULL && t->has_request==posts && t->metadata.activation==rows[i].act,name);
+        fnav_trip_drop();
+        load_drop();
+    }
+}
+/* A POST whose request cannot be kept is not sent, and leaves nothing. */
+static void windows_post_short_cases(void) {
+    static const owl_navigate_t n={.bits=OWL_NAVIGATE_POST,.address={(const uint8_t *)"http://b.test/s#x",17},
+                                   .from={(const uint8_t *)"http://a.test/f",15},
+                                   .initiator={(const uint8_t *)"http://a.test",13},
+                                   .type={(const uint8_t *)"text/plain",10},.body={(const uint8_t *)"q=1",3}};
+    size_t refused=0;
+    bool reached=true;
+    for (size_t cut=1;reached && cut<64;cut++) {
+        char address[]="http://b.test/s#x";
+        os64_page_request_t request={0};
+        size_t before=live;
+        cut_arm(&engine_cut,attempts+cut);
+        bool made=windows_request(&n,address,"http://a.test/f",&request);
+        reached=cut_end(&engine_cut);
+        if (reached) refused++;
+        check(made!=reached && os64_streq(address,"http://b.test/s#x"),"windows post: a request short of memory is refused");
+        if (made) os64_page_request_free(&request);
+        check(live==before,"windows post: and leaves nothing");
+    }
+    check(refused>=4 && !reached,"windows post: each piece of the request is refused once");
+    windows_load("<p id=out>-</p>");
+    cut_arm(&engine_cut,attempts+1);
+    windows_navigate(NULL,LINKS_NO_TOKEN,NULL,&n);
+    cut_disarm(&engine_cut);
+    check(fnav_trip()==NULL && g.asker==ASK_NONE &&
+          strstr(g.status_rest,os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY))!=NULL,
+          "windows post: a form with no memory for it goes nowhere, and the status line says why");
+    load_drop();
+}
 static void windows_post_case(void) {
     windows_post_record_cases();
+    windows_navigate_act_cases();
+    windows_post_short_cases();
     windows_post_window_cases();
     windows_post_found_case(false);
     windows_post_found_case(true);

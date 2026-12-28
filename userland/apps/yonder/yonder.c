@@ -5248,7 +5248,8 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // base URL (`base`, NULL for none) and encryption, which an about:blank it
 // asks a frame for is made of (Page.frame_asked);
 // `by_person`, a person's input on it asked rather than the page itself,
-// which the request says (WAY_BY_PERSON, Sec-Fetch-User);
+// which the request says (WAY_BY_PERSON, Sec-Fetch-User), or, for another
+// window's ask, that window's activation (windows_navigate);
 // `replace`, the navigation replaces the target's entry, as libdom decided
 // it (replace(), or the target not yet loaded and no activation);
 // `replace_asked`, replace() itself, the one of the two a fragment
@@ -41550,9 +41551,15 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
         return;
     }
     // The window's own start comes from no link (windows_start).
-    request.unopened = posts && link == LINKS_NO_TOKEN && (s_start.hello.bits & OWL_HELLO_NOOPENER) != 0;
+    const bool starts = link == LINKS_NO_TOKEN, unopened = (s_start.hello.bits & OWL_HELLO_NOOPENER) != 0;
+    request.unopened = posts && starts && unopened;
+    // The asker's activation is what Sec-Fetch-User says, as in HTML. A form
+    // that starts a window with an opener says none, as in Chrome 159, where
+    // starting the window has used it up; a link says it there. A GET's
+    // record does not say which of the two asked, and is read as a link's.
+    const bool by_person = activated && !(posts && starts && !unopened);
     PageAsk ask = {.from = from, .origin = &origin, .replace = replace || page_navigation_replaces(p, activated),
-                   .replace_asked = replace, .request = posts ? &request : NULL,
+                   .by_person = by_person, .replace_asked = replace, .request = posts ? &request : NULL,
                    .way = posts ? WAY_ASK_SEND : WAY_ASK_GO, .activated = activated};
     page_navigate(p, address, &ask);
     if (posts)

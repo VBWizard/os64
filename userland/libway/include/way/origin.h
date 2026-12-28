@@ -366,13 +366,13 @@ typedef enum {
     // Reload replay the entry's own asking instead (way_crumb_t.asked), and
     // are this only for an entry that kept none.
     WAY_BY_BROWSER = 0,
-    // A person, on the page: a link followed, a form sent. The page's site,
-    // and a person's.
+    // A person, on the page: a link followed, a form sent, another window
+    // sent somewhere by their act. The page's site, and a person's.
     WAY_BY_PERSON,
     // The page itself: a refresh, a script. The page's site, and nobody's
     // in yonder: HTML gives a script's navigation the person's activation
     // when it runs inside their gesture (transient activation), which
-    // yonder does not track, so it under-claims there (DIVERGENCES).
+    // yonder does not ask here, so it under-claims (DIVERGENCES).
     WAY_BY_PAGE,
 } way_initiator_t;
 

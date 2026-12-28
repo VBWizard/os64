@@ -93,8 +93,8 @@ The default is **ask**.
 
 **Admission comes first and is the same for every window a page asks
 for**, whatever kind of window it then gets: `window.open`, with or
-without `noopener`; a link or a GET form aimed at `_blank` or at a name
-no frame of the page has (by its own `target` or `formtarget`, or the
+without `noopener`; a link or a form aimed at `_blank` or at a name no
+frame of the page has (by its own `target` or `formtarget`, or the
 document's `<base target>`); a script's
 `click()` or submission of either. In order (`links_open`):
 
@@ -210,7 +210,7 @@ runs as an ordinary window with no opener.
 | HELLO | both, first | version; from the opener also the name, the size, the cookie mode, and `noopener` | the link is up |
 | JAR | both | cookie changes (§ 8) | sent before any record below that the other side might act on |
 | STATE | both | the document's address and its origin, serialized | sent at HELLO and at every commit: the mirror. An address does not always say its document's origin (a popup's first `about:blank` is its opener's; a `data:` document's is opaque), so the origin travels too; before HELLO the mirror is `about:blank` of the opener document's origin (§ WO.2, as built) |
-| NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the referrer to send or none, whether the ask had the person's activation, (on the first, from the opener) the opener policy the first document starts from (§ 6), and, for a form's POST, its type and body and whether it leaves an encrypted document (§ WO.5, as built, A form's POST) | the first load; `w.location = ...`; `opener.location = ...` |
+| NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the referrer to send or none, whether the ask had the person's activation, (on the first, from the opener) the opener policy the first document starts from (§ 6), and, for a form's POST, its type and body, whether it leaves an encrypted document and whether it hides its page (§ WO.5, as built, A form's POST) | the first load; `w.location = ...`; `opener.location = ...` |
 | MESSAGE | both | sender's origin, target origin, a packed clone | `postMessage` |
 | FOCUS | both | none | `focus()` |
 | CLOSE | opener to opened | none | `w.close()` |
@@ -1893,9 +1893,10 @@ window.open 82.
 
 **What it is.** Admission in full (§ 4): `popups = ask`, the default; the
 question bar; Settings' windows row; the status lines; and the doors that
-reach it besides `window.open`: a link or a GET form aimed at `_blank` or
-at a window's name.
-No kernel, ABI, libos64 or owl change: `OWL_VERSION` stays 2.
+reach it besides `window.open`: a link or a form aimed at `_blank` or at
+a window's name.
+No kernel, ABI or libos64 change. owl carries a form's POST (below), which
+is `OWL_VERSION` 3.
 
 **Admission** is `links_open`, read from what `windows_ask` gathers the
 moment a document asks (yonder.c): the setting, the asking context and its
@@ -2006,8 +2007,18 @@ again, and Back to it asks for its address, by the rules every page has.
   NAVIGATE that carries the asking document's own (DEBTS, "A document's own
   `Referrer-Policy` header is not read") says this one in the same byte and
   has no use for it.
-- **What is written down.** The body is in no record: not the page
-  record's, not the status line, not a log line.
+- **Whose act it is.** `Sec-Fetch-User: ?1` goes when the asker had the
+  person's activation as it asked, for a form, a link and a script's
+  address alike, and the window's Reload says it again. A form that starts
+  a window with an opener says none, as in Chrome 159, where a link that
+  starts one does say it. A GET's record does not say which of the two
+  asked, so a GET form says it there too (DIVERGENCES.md). A page such an
+  act sends the window on from did not leave by itself, and Back in that
+  window returns to it.
+- **What is written down.** The window's side of it adds the body to no
+  record: not the page record's, not the status line, not a log line. The
+  network record, a setting of its own that is off until it is turned on,
+  keeps the start of any request's body it is shown, this one's too.
 
 | Held in | From | Freed |
 |---|---|---|

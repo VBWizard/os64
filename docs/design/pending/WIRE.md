@@ -114,11 +114,12 @@ capture or a standard disagreed with § 1 above, the build follows them:
   user-activation once, from the source's transient activation, and its
   redirects are the same request; Fetch Metadata § 2.4 reads only that
   flag. So a script's `click()`, `submit()` or `location=` run inside a
-  person's gesture carries `?1` in HTML and the browsers; yonder tracks
-  no transient activation, and every navigation a page's script asks for
-  (a refresh, `location`, `location.reload()`, `history.go()`, `click()`,
-  `submit()`) is nobody's, on every hop: it under-claims (DIVERGENCES;
-  transient activation is booked in BROWSER_DEBTS).
+  person's gesture carries `?1` in HTML and the browsers; in yonder a
+  navigation a page's script asks for in its own window (a refresh,
+  `location`, `location.reload()`, `history.go()`, `click()`, `submit()`)
+  is nobody's, on every hop: it under-claims (DIVERGENCES; booked in
+  BROWSER_DEBTS). One asked of another window carries the activation there
+  (WINDOW_OPEN.md § WO.5, as built).
 - **The browser's Reload and Back replay the entry's own asking.** Both
   browsers' Reload of the clicked link sends its `same-origin` and `?1`
   again (capture-26-chrome-win-get-clicked,
