@@ -141,6 +141,24 @@ static os64_image_status_t unknown_format(const char *name, yonder_picture_t *p)
     return OS64_IMAGE_UNKNOWN_FORMAT;
 }
 
+// What the decoder says of a refused picture or of one that is not whole,
+// for the page's record: its word, the rows that came where some did not,
+// and what the picture's own header says it is. The bytes are never in the
+// record, so this is what tells two faults apart. Empty when it says nothing.
+static void say_told(const os64_image_told_t *told, bool shown, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (told->why == NULL)
+        return;
+    char rows[48] = "", header[72] = "";
+    if (shown)
+        os64_snprintf(rows, sizeof(rows), " after %u of %u rows", (unsigned)told->rows_shown, (unsigned)told->rows);
+    if (told->colour != NULL)
+        os64_snprintf(header, sizeof(header), ", %u x %u, %u-bit %s%s", (unsigned)told->width, (unsigned)told->height,
+                      (unsigned)told->bit_depth, told->colour, told->interlaced ? " interlaced" : "");
+    os64_snprintf(out, cap, "%s%s%s", told->why, rows, header);
+}
+
 // A display GIF keeps its sequence; a Canvas source decodes its default
 // frame at full resolution. SVG keeps a tree rather than fixed-size pixels.
 // Raster formats retain libimage's signature-based decoding contract.
@@ -189,7 +207,8 @@ static os64_image_status_t decode(const uint8_t *bytes, size_t len, const char *
         }
         os64_image_sequence_free(seq);
     }
-    os64_image_status_t st = os64_image_decode(bytes, len, &p->image);
+    os64_image_told_t told;
+    os64_image_status_t st = os64_image_decode_told(bytes, len, 0, &p->image, &told);
     p->width = p->image.width;
     p->height = p->image.height;
     if (st == OS64_IMAGE_OK && !job->canvas_request)
@@ -203,8 +222,14 @@ static os64_image_status_t decode(const uint8_t *bytes, size_t len, const char *
     if (st == OS64_IMAGE_UNSUPPORTED && p->format && os64_strcmp(p->format, "webp") == 0 &&
         len >= 30 && os64_memcmp(bytes + 12, "VP8X", 4) == 0 && (bytes[20] & 2))
         os64_strcopy(p->why, sizeof(p->why), "animated");
-    else if (st != OS64_IMAGE_OK)
-        os64_snprintf(p->why, sizeof(p->why), "would not decode (%s)", os64_image_status_name(st));
+    else if (st != OS64_IMAGE_OK) {
+        char said[YONDER_PICTURE_TOLD];
+        say_told(&told, false, said, sizeof(said));
+        os64_snprintf(p->why, sizeof(p->why), "would not decode (%s%s%s)", os64_image_status_name(st),
+                      said[0] != '\0' ? ": " : "", said);
+    } else {
+        say_told(&told, true, p->not_whole, sizeof(p->not_whole));
+    }
     return st;
 }
 

@@ -347,8 +347,8 @@ static void frames_pictures_cases(void) {
     fpic_settle();
     diag_observe(&g.page,"test");
     /* (The status's name is this host's own stub.) */
-    check(frames_record_count("FAILED picture-fetch: data:image/png;base64,iVBORw0KGgo000000000000000000000...(222 bytes): would not decode (fixture "
-              "status): 150 bytes, begins as png, in frame 1 of https://a-frame-whose-host-has-a-long-name.b.test")==1,
+    check(frames_record_count("FAILED picture-fetch: data:image/png;base64,iVBORw0KGgo00000000...(222 bytes): would not decode (fixture "
+              "status: chunk order): 150 bytes, begins as png, in frame 1 of https://a-frame-whose-host-has-a-long-name.b.test")==1,
           "frames pictures: a long data: picture's record is not cut at a long frame's name");
     fpic_drop();
 }

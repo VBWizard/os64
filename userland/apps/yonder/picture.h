@@ -92,6 +92,8 @@ typedef struct {
 
 // The most of a picture's media type its page's record says.
 #define YONDER_PICTURE_TYPE_SAID 48
+// Room for what a decoder says of a picture, its fault, size and colours.
+#define YONDER_PICTURE_TOLD 128
 
 // A tagged product: raster pixels, a moving GIF sequence, or an independently
 // owned SVG document. `cost` charges retained storage to the page account;
@@ -121,9 +123,14 @@ typedef struct {
     // Otherwise, why there is no picture, for the page's record: "HTTP
     // 404" (an error's body is not read as a picture), "did not fetch
     // (tls-failed)", "an empty reply", "could not be read", "would not
-    // decode (malformed image)". Empty when there is a picture, and when
-    // `format` says why.
-    char why[64];
+    // decode (malformed image: crc, 16 x 16, 8-bit RGB)", the words after
+    // the colon being the decoder's own where it has some. Empty when
+    // there is a picture, and when `format` says why.
+    char why[64 + YONDER_PICTURE_TOLD];
+    // With a picture, what ended its pixels before its last row, whose
+    // rows from there on are clear: "truncated after 7 of 16 rows, 16 x
+    // 16, 8-bit RGB interlaced". Empty for a whole one, and with none.
+    char not_whole[YONDER_PICTURE_TOLD];
     // What came when bytes came and are no picture yonder shows: "type
     // image/png, 5120 bytes, begins as webp". Empty otherwise.
     char seen[YONDER_PICTURE_TYPE_SAID + 64];
