@@ -431,11 +431,14 @@ alive has ended); the queue is per window, oldest first.
    own script asks for goes through the relay (§ Fetch).
 4. Run it as a classic script in the global, under the task deadline;
    drain the job queue (microtasks). Then loop: `os64_bell_wait(bell,
-   until the next timer)`; on wake take, in this order and one each,
-   a `closing` mark (→ step 5), an inbox message (fire `message`), a
-   request's news (a whole answer, or a pipe's head, piece or end,
-   handed to the binding as the window does for the page), a task the binding queued
-   for itself (a port's message), a due timer. Each is a task: deadline
+   until the next timer)`; on wake take one: a `closing` mark (→ step
+   5) before all; an inbox message (fire `message`), a task the binding
+   queued for itself (a port's message) and a due timer in the order they
+   were queued (MODERN_WEB.md § The order of the queued tasks); and a
+   request's news (a whole answer, or a pipe's head, piece or end, handed
+   to the binding as the window does for the page) behind the inbox and
+   ahead of the binding's own, but not twice running while it has one due.
+   Each is a task: deadline
    armed, microtasks drained after, the outcome read; `LIMIT` or
    `FAILED_RUNTIME` → step 5 with the record line § What this settles 7
    names; an exception → § What this settles 8's report, and the loop
@@ -1033,9 +1036,9 @@ the lock publish it and go `RUNNING` unless closing. Make the binding
 (`os64_dom_create_worker`: the script's final URL, the copied agent, the
 clock, entropy, the blob store, the providers). Run the script as a
 classic script, draining what it queued if it threw. Then the loop, one
-task a pass, in this order: a message from the page, a task the binding
-queued for itself (a port's message), a due timer; with none, park on
-the bell until the next is due. **The end** (`serving_end`): drain the
+task a pass, the first queued of a message from the page, a task the
+binding queued for itself (a port's message) and a due timer
+(`serving_task`); with none, park on the bell until the next is due. **The end** (`serving_end`): drain the
 binding; take `runtime` back under the lock; destroy it outside the
 lock; then free the binding, after the runtime, as a page's are, since
 the runtime's last collection finalizes the binding's objects and they
@@ -1330,17 +1333,18 @@ inbox's items between its tasks, and a record is no task (nothing
 judges it against the budget): the window in `yonder_workers_take`,
 a `PORT` or `PORT_CLOSE` handed to the owner's runtime
 (`os64_dom_port_message`, `os64_dom_port_closed`) and never returned as
-an item; the serving thread in its task loop, ahead of the task it
-would run. A take that has handed something on stops before the next
+an item; the serving thread in its task loop, when the record's number
+comes before the binding's own next task's. A take that has handed something on stops before the next
 task item and answers nothing, so that item is judged against the
-document's timers and messages by its own time, and it hands on at most
-`TAKE_HANDED_MAX` before answering nothing, so a burst over a port does not hold the
-page's loop (the next pass comes straight back, since the head's time
-is still the record's); the pass then reads the document's message
-queue again (`queued_task`, `frame_queued_task`), so a port's message
-waits on nothing. That message is stamped when it is handed over
+document's timers and messages by its own number (MODERN_WEB.md § The
+order of the queued tasks), and it hands on at most
+`TAKE_HANDED_MAX` before answering nothing. The turn then asks all the
+document's sources again (`queued_task`), its own queue among them, where
+a port's message now is, up to `QUEUED_ASKS` times, and past that has the
+loop come straight back, so a burst over a port neither holds the page's
+loop nor is left waiting. That message is numbered when it is handed over
 (`os64_dom_port_message`), not when the worker posted it, so a timer
-that came due in between runs before it, where a message the worker
+queued in between runs before it, where a message the worker
 posted to the `Worker` at the same moment would run first; HTML orders
 nothing between a timer's task and a port's. A record delivered or relayed is
 done; one dropped, errored or on a lane no longer known has its pack's

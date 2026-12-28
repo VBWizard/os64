@@ -2,7 +2,9 @@
 # tools/test_yonder_tt_enforce.py. A `=` line gives the beginning of the
 # DEBTS.md row that books what follows it, which has to stand there, open. Then
 # a row by its page, mode and first five fields, and under it the value yonder
-# gives, `-` for no row at all. A row that is not seen as written fails.
+# gives, `-` for no row at all, `*` for a row whose value is not judged, since
+# which of the host's threads was quicker decides it. A row that is not seen as
+# written fails.
 
 = **A DOM error's message lacks the words
 enforce/none none|window|attr|invalid name with a sink-less value|result
@@ -929,3 +931,35 @@ said/none none|window|said|a data: address|calls
   later heard Element innerHTML\px, document data, status 0
 said/none none|window|said|a javascript: address's string|calls
   later throws TypeError: This document requires 'TrustedHTML' assignment. ; later heard Element innerHTML\px, document /req/tt_hand_empty.html, status 0, referrer /none/tt_hand_said.html
+
+= **A FileReader's read is ordered from its call, not from when its bytes are ready**
+order/req req|window|queue|file read, timer 0|orders
+  file read, timer 0 x20
+order/req req|window|queue|file read, refusal|orders
+  file read, refusal x20
+order/req req|window|queue|file read, message|orders
+  file read, message x20
+order/req req|window|frame-queue|file read, timer 0|orders
+  file read, timer 0 x20
+order/req req|window|frame-queue|file read, refusal|orders
+  file read, refusal x20
+order/req req|window|frame-queue|file read, message|orders
+  file read, message x20
+order/req req|window|worker-queue|file read, timer 0|orders
+  file read, timer 0 x20
+order/req req|window|worker-queue|file read, refusal|orders
+  file read, refusal x20
+order/req req|window|worker-queue|file read, message|orders
+  file read, message x20
+
+= **A message a script posts while its document is parsed can wait until after `load`**
+order/req req|window|parsed|a refusal and a timer 0 while the document is parsed|orders
+  refusal, timer, DOMContentLoaded, load x20
+
+= **A replay's clock stands while its page has more to do, and its workers run between the page's turns**
+order/req req|window|queue|worker message, timer 0|orders
+  *
+order/req req|window|endless|message without end|orders
+  the timer ran before it ended
+order/req req|window|endless|window message without end|orders
+  the timer ran before it ended

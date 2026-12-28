@@ -605,10 +605,13 @@ yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
 // The frame's next timer, posted message and animation frame, as the
 // root's host reads its own (yonder_scripts_timer_next ...): UINT64_MAX
 // for none, and for a frame not served. A timer's 0 is custom element
-// reactions owed, run in a timer's place.
+// reactions owed, run in a timer's place. They say when, and
+// yonder_frame_task_due which runs first.
 uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
+// yonder_scripts_task_due for a frame; NONE for one not served.
+os64_dom_task_t yonder_frame_task_due(const yonder_frame_t *frame, uint64_t now, uint64_t *number);
 // Both halves of the frame's rendering step in one ask: when its animation
 // frame callbacks are due (yonder_frame_animation_next's answer), and in
 // `*step` when its Web Animations update step is, as the root's host reads
@@ -628,7 +631,7 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 // frame's task may report through the root's binding. Nothing runs for a
 // frame not served.
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
-bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+bool yonder_frame_message_fire(yonder_frame_t *frame, uint64_t before, os64_js_outcome_t *out);
 // A message another window's link brought, run as yonder_scripts_window_message
 // runs one in the frame's member.
 bool yonder_frame_window_message(yonder_frame_t *frame, os64_dom_link_t link,
@@ -1009,6 +1012,9 @@ bool yonder_scripts_report_message(const yonder_scripts_t *scripts, const os64_h
 void yonder_scripts_set_note(yonder_scripts_t *scripts, const char *line);
 const char *yonder_scripts_note(const yonder_scripts_t *scripts);
 uint64_t yonder_scripts_timer_next(const yonder_scripts_t *scripts);
+// Which of the page's own queued tasks is first at `now`, and its number
+// (os64_dom_task_due); NONE for a host with no page to run one in.
+os64_dom_task_t yonder_scripts_task_due(const yonder_scripts_t *scripts, uint64_t now, uint64_t *number);
 bool yonder_scripts_timer_fire(yonder_scripts_t *scripts, uint64_t now, os64_js_outcome_t *outcome);
 // The site that set the timer the last fire ran (os64_dom_timer_site): NULL
 // without timer_sites, or when it ran none or one whose site is not known.
@@ -1069,12 +1075,13 @@ bool yonder_scripts_births_due(const yonder_scripts_t *scripts);
 bool yonder_scripts_births(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 bool yonder_scripts_custom_failure(const yonder_scripts_t *scripts, const char *name, char *out, size_t cap);
 // The page's posted messages and the binding's own tasks on their queue
-// (os64_dom_message_next/_fire/_kind): when the oldest was queued, on
+// (os64_dom_message_next/_fire_until/_kind): when the oldest was queued, on
 // yonder_now_ms' clock (UINT64_MAX for none), the oldest run as one task
-// (false when nothing ran), and the source of the task the last fire ran,
+// (false when nothing ran; past one nobody hears, none numbered after
+// `before`, the first of what the loop holds for the page), and the source of the task the last fire ran,
 // for the record ("message" before any).
 uint64_t yonder_scripts_message_next(const yonder_scripts_t *scripts);
-bool yonder_scripts_message_fire(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
+bool yonder_scripts_message_fire(yonder_scripts_t *scripts, uint64_t before, os64_js_outcome_t *outcome);
 const char *yonder_scripts_message_kind(const yonder_scripts_t *scripts);
 // A message another window's link brought (os64_dom_window_message), run
 // now as one task of the host's document and judged as a message's task

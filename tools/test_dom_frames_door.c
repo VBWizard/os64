@@ -4267,8 +4267,8 @@ static void door_keep_classic_cases(door_settled_fn settled)
 }
 
 /* A cut XMLHttpRequest whose timeout is due before the commit's failure
- * comes: the timer runs first, as a host's queue runs a due timer before
- * a posted task, and does nothing; the failure takes the abort steps. A
+ * comes: the timer runs first, as when it was queued first, and does
+ * nothing; the failure takes the abort steps. A
  * cut fetch whose signal aborts before its failure comes rejects with the
  * failure's TypeError all the same. */
 static void door_keep_timeout_cases(door_settled_fn settled)

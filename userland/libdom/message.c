@@ -146,7 +146,8 @@ struct DMessage {
     char *origin;              /* the poster's document's origin, serialized */
     way_origin_t *target;      /* T_ORIGIN: the origin the target's document must have */
     uint8_t target_kind;
-    uint64_t posted;           /* the host's now_ms when it was posted, for the task order */
+    uint64_t posted;           /* the host's now_ms when it was posted, for how long it has waited */
+    uint64_t number;           /* its place among the queued tasks, had as it joins the queue */
     /* The host's now_us when it was posted: its event's timeStamp, as other
      * browsers stamp a message at its postMessage (CLOCKS.md § 4); the
      * arrival's instant for one that came down a lane from another window. */
@@ -218,6 +219,7 @@ static void message_free(os64_dom_t *dom, DMessage *message)
 static void message_enqueue(os64_dom_t *dom, DMessage *message)
 {
     message->next = NULL;
+    message->number = os64_dom_task_number();
     if (dom->messages_last != NULL) dom->messages_last->next = message;
     else dom->messages = message;
     dom->messages_last = message;
@@ -525,6 +527,11 @@ uint64_t os64_dom_message_next(const os64_dom_t *dom)
     return d_delivery_active(dom) && dom->messages != NULL ? dom->messages->posted : UINT64_MAX;
 }
 
+uint64_t d_message_number(const os64_dom_t *dom)
+{
+    return dom->messages != NULL ? dom->messages->number : UINT64_MAX;
+}
+
 const char *os64_dom_message_kind(const os64_dom_t *dom)
 {
     return dom != NULL ? dom->message_ran : NULL;
@@ -579,14 +586,20 @@ bool d_message_native(os64_dom_t *dom, const char *kind, DMessageNative run, voi
 
 bool os64_dom_message_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
 {
+    return os64_dom_message_fire_until(dom, UINT64_MAX, outcome);
+}
+
+bool os64_dom_message_fire_until(os64_dom_t *dom, uint64_t before, os64_js_outcome_t *outcome)
+{
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
     if (outcome == NULL || !d_delivery_active(dom)) return false;
     for (bool dropped = false; d_delivery_active(dom) && dom->messages != NULL; dropped = true) {
         DMessage *message = dom->messages;
-        /* Past one dropped, a message posted after the page's next timer
-         * fell due waits for that timer's task, which may add a listener
-         * for it. */
-        if (dropped && os64_dom_timer_next(dom) <= message->posted) return false;
+        /* Past one dropped, a message queued behind a timer, or behind what
+         * the host holds, waits for that task, which may add a listener for
+         * it. A timer whose time came since the host looked is behind them
+         * all (timer.c). */
+        if (dropped && (d_timer_number(dom) < message->number || before < message->number)) return false;
         dom->messages = message->next;
         if (dom->messages == NULL) dom->messages_last = NULL;
         /* The binding's own task runs whoever listens: it changes state a

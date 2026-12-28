@@ -2951,6 +2951,11 @@ uint64_t yonder_frame_message_next(const yonder_frame_t *f)
     return yonder_frame_serves(f) ? os64_dom_message_next(f->binding) : UINT64_MAX;
 }
 
+os64_dom_task_t yonder_frame_task_due(const yonder_frame_t *f, uint64_t now, uint64_t *number)
+{
+    return os64_dom_task_due(yonder_frame_serves(f) ? f->binding : NULL, now, number);
+}
+
 uint64_t yonder_frame_task_next(const yonder_frame_t *f)
 {
     if (!yonder_frame_serves(f))
@@ -3014,9 +3019,9 @@ bool yonder_frame_timer_fire(yonder_frame_t *f, uint64_t now, os64_js_outcome_t 
     return frame_task_begin(f, out) && yonder_scripts_timer_fire(f->own, now, out);
 }
 
-bool yonder_frame_message_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+bool yonder_frame_message_fire(yonder_frame_t *f, uint64_t before, os64_js_outcome_t *out)
 {
-    return frame_task_begin(f, out) && yonder_scripts_message_fire(f->own, out);
+    return frame_task_begin(f, out) && yonder_scripts_message_fire(f->own, before, out);
 }
 
 bool yonder_frame_window_message(yonder_frame_t *f, os64_dom_link_t link, const os64_dom_window_message_t *message,
@@ -4800,6 +4805,11 @@ uint64_t yonder_scripts_timer_next(const yonder_scripts_t *s)
     return s != NULL && !s->dead ? os64_dom_timer_next(s->dom) : UINT64_MAX;
 }
 
+os64_dom_task_t yonder_scripts_task_due(const yonder_scripts_t *s, uint64_t now, uint64_t *number)
+{
+    return os64_dom_task_due(s != NULL && !s->dead ? s->dom : NULL, now, number);
+}
+
 const char *yonder_scripts_timer_site(const yonder_scripts_t *s)
 {
     return s != NULL ? os64_dom_timer_site(s->dom) : NULL;
@@ -5049,7 +5059,7 @@ const char *yonder_scripts_message_kind(const yonder_scripts_t *s)
     return kind != NULL ? kind : "message";
 }
 
-bool yonder_scripts_message_fire(yonder_scripts_t *s, os64_js_outcome_t *out)
+bool yonder_scripts_message_fire(yonder_scripts_t *s, uint64_t before, os64_js_outcome_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
     if (s == NULL || s->dead)
@@ -5057,7 +5067,7 @@ bool yonder_scripts_message_fire(yonder_scripts_t *s, os64_js_outcome_t *out)
     s->written = 0;
     s->task_address = NULL;
     s->task_us = -1;
-    if (!os64_dom_message_fire(s->dom, out))
+    if (!os64_dom_message_fire_until(s->dom, before, out))
         return false;
     judged(s, out);
     return true;

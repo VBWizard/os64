@@ -80,6 +80,7 @@ WPT_DIRS=(
     html/webappapis/animation-frames
     html/webappapis/microtask-queuing
     html/webappapis/scripting
+    html/webappapis/timers
     secure-contexts
     WebCryptoAPI
     web-animations
