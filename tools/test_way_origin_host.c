@@ -1142,6 +1142,80 @@ static void origin_headers(void)
     q.r.names_origin = true;
     hop(&q, "https://a.test/m", &why);
     expect("no-cors names none", !way_origin_header(&q.r, "https://a.test/m", out, sizeof(out)), NULL);
+
+    // A page's no-cors POST through 307s, by an agent that names the page
+    // whatever the policy says (post_names_origin, Chrome 159's rows in the
+    // kit's rcc and rs307) and by one that does not: `null` from the first
+    // hop off the origin asked, and at every hop after it, by both.
+    static const struct {
+        const char *name;
+        way_policy_t policy;
+        const char *hops[3], *named, *standard;
+    } posts[] = {
+        {"to its own host", 0, {"https://a.test/x"}, "https://a.test", "https://a.test"},
+        {"to another", 0, {"https://b.test/x"}, "https://a.test", "https://a.test"},
+        {"under no-referrer, its own host", WAY_POLICY_NO_REFERRER, {"https://a.test/x"}, "https://a.test", "null"},
+        {"under no-referrer, another", WAY_POLICY_NO_REFERRER, {"https://b.test/x"}, "https://a.test", "null"},
+        {"under same-origin, another", WAY_POLICY_SAME_ORIGIN, {"https://b.test/x"}, "https://a.test", "null"},
+        {"on the origin asked", 0, {"https://b.test/x", "https://b.test/y"}, "https://a.test", "https://a.test"},
+        {"on the origin asked, under no-referrer", WAY_POLICY_NO_REFERRER,
+         {"https://a.test/x", "https://a.test/y"}, "https://a.test", "null"},
+        {"off its own host", 0, {"https://a.test/x", "https://b.test/y"}, "null", "null"},
+        {"off another, to its own", 0, {"https://b.test/x", "https://a.test/y"}, "null", "null"},
+        {"away and back", WAY_POLICY_UNSAFE_URL, {"https://a.test/x", "https://b.test/y", "https://a.test/z"},
+         "null", "null"},
+        {"away, and on where it went", 0, {"https://a.test/x", "https://b.test/y", "https://b.test/z"}, "null", "null"},
+    };
+    for (size_t i = 0; i < sizeof(posts) / sizeof(posts[0]); i++)
+        for (int names = 0; names < 2; names++) {
+            req(&q, "https://a.test/", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", posts[i].hops[0]);
+            q.r.policy = posts[i].policy;
+            q.r.post_names_origin = names;
+            const char *at = posts[i].hops[0];
+            hop(&q, at, &why);
+            for (int h = 1; h < 3 && posts[i].hops[h] != NULL; h++) {
+                if (way_redirect_follow(&q.r, 307, at, posts[i].hops[h], &drop) != WAY_FOLLOW_GO)
+                    expect("a no-cors POST follows its 307", false, posts[i].name);
+                at = posts[i].hops[h];
+                hop(&q, at, &why);
+            }
+            char name[96];
+            snprintf(name, sizeof(name), "a no-cors POST %s, %s", posts[i].name, names ? "named" : "the standard's");
+            strcpy(out, "<none>");
+            (void)way_origin_header(&q.r, at, out, sizeof(out));
+            expect_text(name, out, names ? posts[i].named : posts[i].standard);
+        }
+    // From https to loopback http, the downgrade the default policy hides,
+    // and mode same-origin, which is judged as no-cors is (the kit's rq2 and
+    // ffq2).
+    for (int names = 0; names < 2; names++) {
+        req(&q, "https://a.test/", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "http://127.0.0.1/x");
+        q.r.post_names_origin = names;
+        hop(&q, "http://127.0.0.1/x", &why);
+        strcpy(out, "<none>");
+        (void)way_origin_header(&q.r, "http://127.0.0.1/x", out, sizeof(out));
+        expect_text("a no-cors POST from https to loopback http", out, names ? "https://a.test" : "null");
+        req(&q, "https://a.test/", WAY_MODE_SAME_ORIGIN, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "https://a.test/x");
+        q.r.policy = WAY_POLICY_NO_REFERRER;
+        q.r.post_names_origin = names;
+        hop(&q, "https://a.test/x", &why);
+        strcpy(out, "<none>");
+        (void)way_origin_header(&q.r, "https://a.test/x", out, sizeof(out));
+        expect_text("a same-origin POST under no-referrer", out, names ? "https://a.test" : "null");
+    }
+    // An opaque page has no name to give whatever the agent, and a cors
+    // request's is the standard's.
+    req(&q, "data:text/html,", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "https://b.test/x");
+    q.r.post_names_origin = true;
+    hop(&q, "https://b.test/x", &why);
+    expect("an opaque page's no-cors POST", way_origin_header(&q.r, "https://b.test/x", out, sizeof(out)) &&
+           strcmp(out, "null") == 0, out);
+    req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "https://a.test/x");
+    hop(&q, "https://a.test/x", &why);
+    way_redirect_follow(&q.r, 307, "https://a.test/x", "https://b.test/y", &drop);
+    hop(&q, "https://b.test/y", &why);
+    expect("a cors POST off its own host is still the standard's", way_origin_header(&q.r, "https://b.test/y", out, sizeof(out)) &&
+           strcmp(out, "https://a.test") == 0, out);
     // 146: the preflight sends way_origin_header for its cors request, the
     // same call; proved on the wire by the scripted-page host.
 }
