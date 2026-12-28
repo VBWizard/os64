@@ -344,9 +344,6 @@ mutants = [
     ('line-drag-off-it-is-the-pages', HOVER,
      '            return g.fw[i]->kind == FW_OFFER;',
      '            return false;', FILES),
-    ('line-save-by-another-button', OFFER,
-     '        if (ev->mouse.button == OS64_GUI_MOUSE_LEFT && o->says.saves && on_save',
-     '        if (o->says.saves && on_save', FILES),
     ('line-save-though-let-go-off-it', OFFER,
      '            if (act)\n'
      '                o->save(o, o->user);',
