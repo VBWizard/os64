@@ -1001,6 +1001,14 @@ static os64_dom_context_t *wo_find_made(os64_dom_t *asker, const char *name, siz
     return NULL;
 }
 
+/* A lookup that takes longer than its script may run, and finds nobody. */
+static os64_dom_context_t *wo_find_late(os64_dom_t *asker, const char *name, size_t length)
+{
+    (void)asker; (void)name; (void)length;
+    dom_clock += 60000000;
+    return NULL;
+}
+
 /* The front door's page helpers (test_dom_frames_door.c has its own: that
  * file is a translation unit of public headers alone). */
 static os64_html_document_t *wo_parse(const char *html, os64_page_state_t **state)
@@ -1157,6 +1165,14 @@ static void wo_frames_cases(void)
         "window.open frames: a frame the hook refuses, by name");
     check(wanted.offered == 4 && wo.opens == 2 && !strcmp(wo.asked_name, "refused") && wo.asked_context == NULL,
           "window.open frames: the refused frame's name is a new window's");
+    /* A script whose budget the lookup spends ends there: open() neither
+     * asks for a window nor returns. */
+    wo.name_make = wo_find_late;
+    static const char late[] = "open('/late','late');globalThis.late=1";
+    os64_js_realm_run(realm, late, strlen(late), "late-lookup", &out);
+    check(out.status == OS64_JS_LIMIT && wo.opens == 2, "window.open frames: a lookup past the script's time asks for no window");
+    wo_realm_run(realm, "assert(globalThis.late===undefined,'the script ended in open()');",
+                 "window.open frames: nor does the script go on");
     wo.name_make = NULL;
     /* An answer that cannot be navigated is none: a frame taken out in this
      * task keeps its context until the host's turn. */
