@@ -37,7 +37,11 @@ function next(n) {
   row.className = 'row';
   document.getElementById('rows').appendChild(row);
   var ask = new XMLHttpRequest();
-  ask.open('GET', location.pathname + '?delay=' + (500 + n % 6 * 70) + '&round=' + n);
+  // The server's list of what it was told to keep under this name, which is
+  // empty: two bytes, and marked not to be cached. A longer answer, or one
+  // the browser writes to its cache, is still being finished when its
+  // handler runs, and the end of that work wakes the browser by itself.
+  ask.open('GET', location.pathname + '?kept=nothing&delay=' + (500 + n % 6 * 70) + '&round=' + n);
   ask.onload = function () {
     var asked = performance.now(), over = false, picture = new Image();
     function end(came) {
