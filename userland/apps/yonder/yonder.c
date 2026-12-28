@@ -27811,7 +27811,14 @@ static int64_t script_write(void *opaque, const char *utf8, size_t length)
                                  : frame_parser_of(opaque);
     if (parser == NULL)
         return OS64_HTML_BAD_ARGUMENT;
-    return os64_html_parser_write(parser, utf8, length);
+    const os64_html_node_t *at = os64_html_parser_script(parser);
+    int64_t r = os64_html_parser_write(parser, utf8, length);
+    // A stop this write made at a script with nothing to run is no stop:
+    // the parse goes on inside the write.
+    while (r == OS64_HTML_SCRIPT && os64_html_parser_script(parser) != at &&
+           !os64_dom_script_written(os64_html_parser_script(parser)))
+        r = os64_html_parser_pass(parser);
+    return r;
 }
 
 static const char *script_user_agent(void *opaque)

@@ -2684,14 +2684,24 @@ static bool script_empty(const os64_html_node_t *script, bool src)
     return true;
 }
 
+static bool script_runs(const os64_html_node_t *script)
+{
+    return os64_dom_script_kind(script) != OS64_DOM_SCRIPT_NONE &&
+        !script_empty(script, os64_html_attr_ns(script, NULL, "src") != NULL);
+}
+
 bool os64_dom_script_parsed(const os64_html_node_t *node)
 {
     if (!html_element(node, OS64_HTML_TAG_SCRIPT)) return false;
     os64_html_script_taken(node);
     if (os64_html_attr_ns(node, NULL, "async") == NULL)
         os64_html_set_binding(node, (uint8_t)(node->binding | D_BINDING_FORCE_ASYNC));
-    return os64_dom_script_kind(node) != OS64_DOM_SCRIPT_NONE &&
-        !script_empty(node, os64_html_attr_ns(node, NULL, "src") != NULL);
+    return script_runs(node);
+}
+
+bool os64_dom_script_written(const os64_html_node_t *node)
+{
+    return script_runs(node) || os64_dom_script_parsed(node);
 }
 
 /* A script its parser has not handed over: it is still being read, its

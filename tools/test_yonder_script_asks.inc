@@ -351,6 +351,115 @@ static void script_heard_map_cases(void) {
     }
 }
 
+/* A script document.write wrote with nothing to run, then filled, moved or
+ * taken out by its writer. Each row is what ran and when, once each, as
+ * Chrome 159 runs it. A writer that was itself written runs after the
+ * script that wrote it ("end" comes first: DEBTS.md), where Chrome runs it
+ * inside the write; what it does to its own script is Chrome's. When the
+ * window's `load` comes is left out: it waits for no script still on its
+ * way (DEBTS.md). */
+static void script_written_empty_cases(void) {
+#define WROTE_EMPTY "<script id=x></'+'script>"
+#define WROTE_NO_TYPE "<script id=x type=text/plain>say(\"ran\")</'+'script>"
+#define WROTE_TWO WROTE_EMPTY "<p id=q>q</p><script id=y></'+'script><p>r</p>"
+#define WROTE_WRITER(act) "<script>document.write(\"<script id=x></scr\"+\"ipt>\");" act ";say(\"inner\")</'+'script>"
+    static const struct { const char *name, *wrote, *act, *want; } rows[]={
+        {"left alone",WROTE_EMPTY,"",
+         "end next"},
+        {"given a src",WROTE_EMPTY,"x.src='/js.js'",
+         "end next js"},
+        {"given text",WROTE_EMPTY,"x.text='say(\"ran\")'",
+         "ran end next"},
+        {"given a src, then text",WROTE_EMPTY,"x.src='/js.js';x.text='say(\"ran\")'",
+         "end next js"},
+        {"given text, then a src",WROTE_EMPTY,"x.text='say(\"ran\")';x.src='/js.js'",
+         "ran end next"},
+        {"given a src and text, the src taken off by a timer",WROTE_EMPTY,"x.src='/js.js';x.text='say(\"ran\")';setTimeout(function(){x.removeAttribute('src')},50)",
+         "end next js"},
+        {"made async, then given a src",WROTE_EMPTY,"x.async=true;x.src='/js.js'",
+         "end next js"},
+        {"made a module, then given text",WROTE_EMPTY,"x.type='module';x.text='say(\"ran\")'",
+         "end next ran"},
+        {"given a src, then moved",WROTE_EMPTY,"x.src='/js.js';document.head.appendChild(x)",
+         "end next js"},
+        {"moved, then given a src",WROTE_EMPTY,"document.head.appendChild(x);x.src='/js.js'",
+         "end next js"},
+        {"removed",WROTE_EMPTY,"x.remove()",
+         "end next"},
+        {"removed, then given text",WROTE_EMPTY,"var n=x;n.remove();n.text='say(\"ran\")'",
+         "end next"},
+        {"removed, given text, put back by a timer",WROTE_EMPTY,"var n=x;n.remove();n.text='say(\"ran\")';setTimeout(function(){document.body.append(n)},50)",
+         "end next ran"},
+        {"removed, given a src, put back by a timer",WROTE_EMPTY,"var n=x;n.remove();n.src='/js.js';setTimeout(function(){document.body.append(n)},50)",
+         "end next js"},
+        {"given text, then removed",WROTE_EMPTY,"x.text='say(\"ran\")';x.remove()",
+         "ran end next"},
+        {"given a src, then removed",WROTE_EMPTY,"x.src='/js.js';x.remove()",
+         "end next js"},
+        {"given a src, then a write",WROTE_EMPTY,"x.src='/js.js';document.write('<p>a</p>')",
+         "end next js"},
+        {"given text, then a write",WROTE_EMPTY,"x.text='say(\"ran\")';document.write('<p>a</p>')",
+         "ran end next"},
+        {"a write, then given a src",WROTE_EMPTY,"document.write('<p>a</p>');x.src='/js.js'",
+         "end next js"},
+        {"a write, then given text",WROTE_EMPTY,"document.write('<p>a</p>');x.text='say(\"ran\")'",
+         "ran end next"},
+        {"given a src by a timer",WROTE_EMPTY,"setTimeout(function(){x.src='/js.js'},50)",
+         "end next js"},
+        {"given text by a timer",WROTE_EMPTY,"setTimeout(function(){x.text='say(\"ran\")'},50)",
+         "end next ran"},
+        {"of no script type, its type taken off",WROTE_NO_TYPE,"x.removeAttribute('type')",
+         "end next"},
+        {"of no script type, its type taken off, then moved",WROTE_NO_TYPE,"x.removeAttribute('type');document.head.appendChild(x)",
+         "ran end next"},
+        {"of no script type, its type taken off, then given a src",WROTE_NO_TYPE,"x.removeAttribute('type');x.src='/js.js'",
+         "end next js"},
+        {"what the write has after it is in the tree",WROTE_TWO,"say(document.getElementById('q')?'there':'gone')",
+         "there end next"},
+        {"two in one write, given text in order",WROTE_TWO,"x.text='say(\"one\")';y.text='say(\"two\")'",
+         "one two end next"},
+        {"two in one write, given text last first",WROTE_TWO,"y.text='say(\"two\")';x.text='say(\"one\")'",
+         "two one end next"},
+        {"by a written writer, left alone",WROTE_WRITER(""),"",
+         "end inner next"},
+        {"by a written writer, given text",WROTE_WRITER("x.text=\"say(1)\""),"",
+         "end 1 inner next"},
+        {"by a written writer, given a src",WROTE_WRITER("x.src=\"/js.js\""),"",
+         "end inner next js"},
+        {"by a written writer, given a src and text",WROTE_WRITER("x.src=\"/js.js\";x.text=\"say(1)\""),"",
+         "end inner next js"},
+        {"by a written writer, removed",WROTE_WRITER("x.remove()"),"",
+         "end inner next"},
+        {"by a written writer, given a src, then removed",WROTE_WRITER("x.src=\"/js.js\";x.remove()"),"",
+         "end inner next js"},
+    };
+#undef WROTE_EMPTY
+#undef WROTE_NO_TYPE
+#undef WROTE_TWO
+#undef WROTE_WRITER
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char html[2048], name[256];
+        snprintf(html,sizeof(html),"<!DOCTYPE html><head></head><body><p id=out>-</p><script>var got=[];"
+            "function say(w){got.push(w);document.getElementById('out').textContent=got.join(' ')}"
+            "</script>"
+            "<script>document.write('%s');%s;say('end')</script><script>say('next')</script>",
+            rows[i].wrote,rows[i].act);
+        load_open(html);
+        bool settled=true;
+        for(int k=0;k<4;k++) {
+            settled=script_ask_settle() && settled;
+            now_ms+=60; clock_us=(int64_t)now_ms*1000;
+            (void)script_land("/js.js","say('js')");
+        }
+        settled=script_ask_settle() && settled;
+        snprintf(name,sizeof(name),"script written: %s: %s",rows[i].name,rows[i].want);
+        bool right=settled && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+        check(right,name);
+        load_drop();
+    }
+}
+
 /* What that callback measures has the sheets above the script in it. */
 static void script_heard_measure_case(void) {
     load_open("<!DOCTYPE html><body><p id=out>-</p><script>var got=[];"
@@ -418,6 +527,7 @@ static void script_heard_cases(void) {
     script_checkpoint_cost_cases();
     script_heard_measure_case();
     script_heard_map_cases();
+    script_written_empty_cases();
     script_heard_write_cases();
     script_changed_unread_cases();
     for(size_t a=0;a<sizeof(kHeardActs)/sizeof(*kHeardActs);a++)

@@ -276,6 +276,12 @@ mutants = [
     # Handed over as the host begins to prepare it: a policy that moves the
     # script it is asked about prepares it again.
     ('ce-stop-held-while-prepared', 'userland/libdom/window.c', '    os64_html_script_taken(node);\n', '', [WINDOW]),
+    # Inside the write: one filled by its writer runs there, and once.
+    ('ce-written-empty-left', YONDER_C,
+     '           !os64_dom_script_written(os64_html_parser_script(parser)))\n        r = os64_html_parser_pass(parser);\n',
+     '           false)\n        r = os64_html_parser_pass(parser);\n', [WINDOW]),
+    ('ce-written-empty-untold', 'userland/libdom/window.c',
+     '    return script_runs(node) || os64_dom_script_parsed(node);\n', '    return script_runs(node);\n', [WINDOW]),
     ('ce-stop-out-of-the-tree', SCRIPTS_C,
      '    if (os64_html_shadow_including_root(script)->kind != OS64_HTML_DOCUMENT)\n        return YONDER_STOP_RESUME;\n',
      '', [WINDOW]),

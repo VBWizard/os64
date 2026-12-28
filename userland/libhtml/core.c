@@ -1937,6 +1937,20 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
     h_pump(p);
     return settle(p);
 }
+int64_t os64_html_parser_pass(os64_html_parser_t *p)
+{
+    if (!p)
+        return OS64_HTML_NO_MEMORY;
+    if (p->status->refusal)
+        return p->status->refusal;
+    if (!p->running || p->script == p->running)
+        return OS64_HTML_BAD_ARGUMENT;
+    p->moved = false;
+    h_ref_set(p, &p->script, p->running);
+    p->script_held = false;
+    h_pump(p);
+    return settle(p);
+}
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len)
 {
     if (!p)

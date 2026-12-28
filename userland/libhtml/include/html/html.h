@@ -286,7 +286,11 @@ const char *os64_html_namespace_uri(const os64_html_node_t *node);
  * the writer's later writes wait behind it. `resume` then means "the
  * script that was running is done": if what it wrote stopped the parse, it
  * answers OS64_HTML_SCRIPT at once and parses nothing, so the host runs
- * that script next, and its own writes go just after it. Written text is
+ * that script next, and its own writes go just after it. A script a write
+ * stopped at with nothing to run needs no such turn: `pass`, called while
+ * the writer is still running, puts the parse back with the writer and goes
+ * on with what it wrote, answering as the write would have. With no such
+ * stop it is OS64_HTML_BAD_ARGUMENT and changes nothing. Written text is
  * INPUT and not tree: it is kept on the heap and counted against
  * `max_bytes`, which ends the input where it falls as it does for fed
  * bytes (a write is cut there on a character, not a byte): whatever was
@@ -342,6 +346,7 @@ bool os64_html_script_stopped(const os64_html_node_t *node);
 void os64_html_script_taken(const os64_html_node_t *node);
 int64_t os64_html_parser_resume(os64_html_parser_t *p);
 int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t len);
+int64_t os64_html_parser_pass(os64_html_parser_t *p);
 int64_t os64_html_parser_end(os64_html_parser_t *p);
 os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p);
 os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
