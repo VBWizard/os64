@@ -234,6 +234,10 @@ typedef struct {
                                             //   https, or `origin` is an opaque
                                             //   one made for an https document,
                                             //   which the caller knows
+    bool names_origin;                      // a cors GET to the page's own host carries
+                                            //   Origin too: a script element's, as the
+                                            //   agent sends it (way_identity_t's
+                                            //   script_origin)
 
     way_tainting_t tainting;
     way_rtaint_t rtaint;
@@ -281,13 +285,23 @@ bool way_credentials_included(const way_request_t *r);
 bool way_request_origin(const way_request_t *r, char *out, size_t cap);
 
 // § 3.2: the Origin header's value for a hop to `url`. False when the hop
-// sends none (or it does not fit).
+// sends none (or it does not fit). The standard sends none with a GET or a
+// HEAD to the page's own host; `names_origin` is the agent that does.
 bool way_origin_header(const way_request_t *r, const char *url, char *out, size_t cap);
 
 // Referrer Policy § 8.3: the Referer a hop to `url` carries from the page at
 // `referrer` under the request's policy. False for none.
 bool way_referrer_for(const way_request_t *r, const char *referrer, const char *url, char *out,
                       size_t cap);
+
+// Referrer Policy § 8.1, "parse a referrer policy from a Referrer-Policy
+// header", over a response's header block: the last policy its lines name,
+// words it does not know passed over, into `*policy`. False, and `*policy`
+// left alone, when they name none.
+bool way_policy_of_headers(const char *block, size_t len, way_policy_t *policy);
+// The policy a word names (Referrer Policy § 3), in any case; false for any
+// other word, the empty one among them.
+bool way_policy_named(const char *word, size_t len, way_policy_t *policy);
 
 // ── Who is asking, and for what ─────────────────────────────────────────
 //
@@ -465,6 +479,10 @@ typedef struct {
     const char *h2_priority[WAY_DESTS];
     // The client never spoke HTTP/2: every request offers HTTP/1.1 alone.
     bool http1;
+    // A script element's CORS request, and what it imports, name the page's
+    // origin to the page's own host (way_request_t's names_origin), where
+    // the Fetch standard names it to another host alone.
+    bool script_origin;
 } way_identity_t;
 
 // The preset's order for a request `m` describes, NULL for none (`id` may
@@ -473,6 +491,9 @@ const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m
 // The preset's Accept for a request of `dest`, NULL for none (`id` may be
 // NULL).
 const char *way_identity_accept(const way_identity_t *id, way_dest_t dest);
+// Whether the preset's script elements name their origin to their own host
+// (false for a NULL `id`).
+bool way_identity_script_origin(const way_identity_t *id);
 // Whether the preset says `Connection: keep-alive` (false for a NULL `id`).
 bool way_identity_keep_alive(const way_identity_t *id);
 // The preset's HTTP/2 half for a request of `dest`: its greeting (NULL for

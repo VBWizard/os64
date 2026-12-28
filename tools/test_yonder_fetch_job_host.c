@@ -162,6 +162,7 @@ typedef struct {
     const way_identity_t *identity;     // the agent's preset lines, NULL for none
     way_cache_mode_t cache_mode;        // how the request uses http_cache
     bool module;                        // a module script's fetch
+    bool script;                        // any module's: the request is for a script
     bool worker;                        // a worker's script asks (the job's token)
     bool style;                         // native stylesheet response, never script delivery
     yonder_net_tap_t *tap;              // the record's tap, the job's to let go; NULL for none
@@ -212,6 +213,7 @@ static yonder_fetch_job_t *job_of(const Ask *a)
     j->cache = http_cache;
     j->cache_mode = a->cache_mode;
     j->module = a->module;
+    j->script = a->script;
     j->worker = a->worker ? 5 : 0;
     return j;
 }
@@ -916,6 +918,15 @@ static void who_is_asking(void)
     expect_text("who: the preset's hints", field(0, "sec-ch-ua"), "\"Fixture\";v=\"1\"");
     expect_text("who: the preset's language", field(0, "Accept-Language"), "en-US,en;q=0.9");
     expect_text("who: the preset's priority for an empty destination", field(0, "Priority"), "u=4");
+    yonder_fetched_free(g);
+
+    // A module's request is for a script.
+    fresh();
+    fake_answer(NULL, "https://a.test/m.js", 200, "", "x");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/m.js", .identity = &kWho, .script = true});
+    expect_text("who: a module's dest", field(0, "Sec-Fetch-Dest"), "script");
+    expect_text("who: a module's mode", field(0, "Sec-Fetch-Mode"), "cors");
+    expect_text("who: and no empty destination's priority", field(0, "Priority"), "");
     yonder_fetched_free(g);
 
     // The modes a page may name.

@@ -28533,6 +28533,8 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     job->cache = g.cache;
     job->cache_mode = q->cache <= WAY_CACHE_ONLY_IF_CACHED ? (way_cache_mode_t)q->cache : WAY_CACHE_DEFAULT;
     job->module = (token & YONDER_MODULE_TOKEN) != 0;
+    job->script = q->initiator == OS64_DOM_BY_MODULE;
+    job->request.names_origin = job->script && way_identity_script_origin(job->identity);
     // The entry the binding took where it parsed the URL (BLOB_URLS.md
     // § 1.3), held for the run.
     job->blob = os64_dom_blob_hold(q->blob);
@@ -28560,9 +28562,11 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     // The page's own address goes as no referrer when the host names none
     // (yonder_scripts_referrer: it kept only its start, or the document's
     // sandbox refuses it an origin), which is the address the binding
-    // names for "about:client".
+    // names for "about:client". A module's request says which it means
+    // (scripts.c's module_request).
     const char *referrer = q->referrer != NULL ? q->referrer : "";
-    if (yonder_scripts_referrer(host) == NULL && os64_streq(referrer, yonder_scripts_url(host)))
+    if (q->initiator != OS64_DOM_BY_MODULE && yonder_scripts_referrer(host) == NULL &&
+        os64_streq(referrer, yonder_scripts_url(host)))
         referrer = "";
     return request_job_as(host, serial, token, q, &origin, referrer);
 }

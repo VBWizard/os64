@@ -59,6 +59,9 @@ typedef struct {
     // response's, after its redirects (yonder_scripts_fetched): where the
     // script came from is what HTML mutes it by and names it by.
     char *address;
+    // What its element said when it was prepared of how what it imports is
+    // asked for (HTML's script fetch options).
+    os64_dom_script_options_t options;
     // HTML's "from an external file": prepared with a `src` attribute,
     // fetchable or not. Such a script fires `load` at its element after it
     // ran, and `error` when it failed (script_event).
@@ -3268,8 +3271,10 @@ static Item *item_new(yonder_scripts_t *s, const os64_html_node_t *script, Mode 
     it->node = script;
     it->mode = mode;
     it->state = STATE_READY;
-    if (script != NULL)
+    if (script != NULL) {
         os64_html_hold(s->doc, script);
+        os64_dom_script_options(script, &it->options);
+    }
     return it;
 }
 
@@ -3298,7 +3303,7 @@ static void fail_item(yonder_scripts_t *s, Item *it, const char *why)
 // the member's inline scripts.
 static void inline_name(yonder_scripts_t *s, Item *it)
 {
-    os64_snprintf(it->name, sizeof(it->name), "%.*s#inline-%u", (int)(sizeof(it->name) - 24),
+    os64_snprintf(it->name, sizeof(it->name), "%.*s" OS64_DOM_INLINE_MARK "%u", (int)(sizeof(it->name) - 24),
                   s->url, ++s->inline_count);
 }
 
@@ -3375,16 +3380,20 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
 }
 
 // A module's request as HTML's "fetch a single module script" makes it: a
-// CORS GET with same-origin credentials, its Referer the page's, through
-// the page's own request path (slice 2's fetch job), so the page's origin
-// rules decide it as they decide a fetch().
-static void module_request(yonder_scripts_t *s, const char *url, os64_dom_request_t *q)
+// CORS GET as `ask` says, through the page's own request path (slice 2's
+// fetch job), so the page's origin rules decide it as they decide a
+// fetch(). A document whose sandbox refuses it an origin has no referrer as
+// a client and keeps its base URL, which its scripts' imports name; one
+// whose address was cut has neither.
+static void module_request(yonder_scripts_t *s, const yonder_module_ask_t *ask, os64_dom_request_t *q)
 {
-    const char *referrer = yonder_scripts_referrer(s);
-    *q = (os64_dom_request_t){.url = url, .method = "GET", .headers = "", .mode = WAY_MODE_CORS,
-                              .credentials = WAY_CREDENTIALS_SAME_ORIGIN, .redirect = WAY_REDIRECT_FOLLOW,
-                              .policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
-                              .referrer = referrer != NULL ? referrer : ""};
+    const char *referrer = ask->referrer != NULL ? ask->referrer : yonder_scripts_referrer(s);
+    if (referrer == NULL || (s->url_cut && os64_streq(referrer, s->url)))
+        referrer = "";
+    *q = (os64_dom_request_t){.url = ask->url, .method = "GET", .headers = "", .mode = WAY_MODE_CORS,
+                              .credentials = ask->options.credentials, .redirect = WAY_REDIRECT_FOLLOW,
+                              .policy = ask->options.policy, .referrer = referrer,
+                              .initiator = OS64_DOM_BY_MODULE};
 }
 
 // A module's blob: address is taken when its graph asks for it, the
@@ -3393,12 +3402,12 @@ static void module_request(yonder_scripts_t *s, const char *url, os64_dom_reques
 // carries the DOCUMENT's serial, since its answer goes into the
 // document's module map by index, and a map of the document before a
 // kept window's next one must take nothing meant for that one's.
-static uint64_t module_start(void *opaque, const char *url, uint32_t token)
+static uint64_t module_start(void *opaque, const yonder_module_ask_t *ask, uint32_t token)
 {
     yonder_scripts_t *s = opaque;
     os64_dom_request_t q;
-    module_request(s, url, &q);
-    q.blob = yonder_scripts_blob_take(s, url, NULL);
+    module_request(s, ask, &q);
+    q.blob = yonder_scripts_blob_take(s, ask->url, NULL);
     uint64_t id = s->options.request != NULL ? s->options.request(s->options.opaque, s->options.serial, token, &q) : 0;
     os64_dom_blob_release(q.blob);
     return id;
@@ -3416,12 +3425,12 @@ static bool module_stop(void *opaque)
 
 // A module run to its end inside the task that asked, which nothing can
 // outlive: it asks by the window's serial, as a synchronous request does.
-static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *response)
+static bool module_run_now(void *opaque, const yonder_module_ask_t *ask, os64_dom_response_t *response)
 {
     yonder_scripts_t *s = opaque;
     os64_dom_request_t q;
-    module_request(s, url, &q);
-    q.blob = yonder_scripts_blob_take(s, url, NULL);
+    module_request(s, ask, &q);
+    q.blob = yonder_scripts_blob_take(s, ask->url, NULL);
     bool ran = s->options.run != NULL &&
                s->options.run(s->options.opaque, s->window_serial, &q, module_stop, s, response);
     os64_dom_blob_release(q.blob);
@@ -3434,10 +3443,11 @@ static bool module_document_base(void *opaque, char *out, size_t cap)
     return os64_page_base_in(s->doc, fallback_base(s), out, cap);
 }
 
-static const char *module_script_base(void *opaque, const char *name)
+static os64_dom_imports_t module_script(void *opaque, const char *name, os64_dom_script_options_t *options,
+                                        const char **address)
 {
     yonder_scripts_t *s = opaque;
-    return os64_dom_script_address(s->dom, name);
+    return os64_dom_script_imports(s->dom, name, options, address);
 }
 
 static void module_release(void *opaque, os64_dom_response_t *response)
@@ -3476,7 +3486,7 @@ static yonder_modules_t *module_map_new(yonder_scripts_t *s)
     if (realm == NULL || s->dead)
         return NULL;
     const yonder_modules_net_t net = {s, module_start, net_cancel, module_run_now, module_release,
-                                      module_document_base, module_script_base,
+                                      module_document_base, module_script,
                                       s->options.keep_bytecode != NULL ? module_keep : NULL,
                                       s->options.kept_module != NULL && s->frame == NULL ? module_kept : NULL};
     return yonder_modules_new(realm, &top(s)->modules_page, s->frame != NULL, &net, s->options.diag);
@@ -3551,13 +3561,13 @@ static void module_prepare(yonder_scripts_t *s, const os64_html_node_t *script, 
             return;
         }
         it->address = url;
-        entry = yonder_modules_entry_src(s->modules, url);
+        entry = yonder_modules_entry_src(s->modules, url, &it->options);
     } else {
         if (!inline_source(s, it)) {
             fail_item(s, it, "the inline script is longer than a script may be");
             return;
         }
-        entry = yonder_modules_entry_inline(s->modules, it->source, it->length, it->name);
+        entry = yonder_modules_entry_inline(s->modules, it->source, it->length, it->name, &it->options);
         it = &s->items[index];
         os64_free(it->source);
         it->source = NULL;
@@ -3694,8 +3704,11 @@ void yonder_scripts_preload(yonder_scripts_t *s)
             // The map is made for the first preload, as for the first
             // module script; its runtime may retire the host.
             bool ready = url != NULL && ensure_modules(s);
-            if (ready)
-                (void)yonder_modules_entry_src(s->modules, url);
+            if (ready) {
+                os64_dom_script_options_t options;
+                os64_dom_script_options(n, &options);
+                yonder_modules_preload(s->modules, url, &options);
+            }
             os64_free(url);
             if (url != NULL && !ready)
                 return;
@@ -4026,7 +4039,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
         // how the binding tells another site's script's failures from the
         // page's (libdom's report.c); the outcome keeps the item's name.
         char engine_name[32];
-        if (!os64_dom_script_name(s->dom, s->task_address, engine_name, sizeof(engine_name)))
+        if (!os64_dom_script_name_as(s->dom, s->task_address, &it->options, engine_name, sizeof(engine_name)))
             os64_strcopy(engine_name, sizeof(engine_name), name);
         int64_t began = os64_micros();
         // document.currentScript, while it runs, while the microtasks it
