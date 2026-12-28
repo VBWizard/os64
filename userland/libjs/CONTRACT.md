@@ -1181,7 +1181,7 @@ wrapper's module entry (`js_engine.h`) is built on that:
   hands each static import and export-from specifier, as written, in
   source order. A host fetches what they name and compiles each as it
   arrives, and asks each of those for its own.
-- **The loader** (`os64_js_set_module_loader`) is the host's two answers:
+- **The loader** (`os64_js_set_module_loader`) is the host's answers:
   `resolve(base, specifier)`, the name a specifier means in the module
   named `base` (os64_malloc'd; NULL names nothing and the import throws),
   and `source(name)`, a module's source (borrowed for the call; false for
@@ -1193,10 +1193,10 @@ wrapper's module entry (`js_engine.h`) is built on that:
   they are no longer found by name), so a host answers `source` for any
   name of its map, not only for names it has not fetched. Both run inside
   a call and must run no script; `source` may block (a browser fetches a
-  dynamic import there). A third answer, `baseless(base)`, may be NULL: it
-  is asked when an `import()`'s own specifier resolved to nothing, and
-  says the script named `base` has no address to resolve against (a
-  classic script of another site), which the thrown words then say.
+  dynamic import there). `baseless(base)` may be NULL: it is asked when an
+  `import()`'s own specifier resolved to nothing, and says the script named
+  `base` has no address to resolve against (a classic script of another
+  site), which the thrown words then say.
 - **Which `import()` is asking** is `os64_js_realm_import_call`'s answer
   (patch 0071), for a loader and at any other time: the call's place in the
   runtime's count, how many calls have been made, and whether the

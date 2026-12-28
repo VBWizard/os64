@@ -3678,7 +3678,7 @@ void yonder_scripts_preload(yonder_scripts_t *s)
             if (ready) {
                 os64_dom_script_options_t options;
                 os64_dom_script_options(n, &options);
-                (void)yonder_modules_entry_src(s->modules, url, &options);
+                yonder_modules_preload(s->modules, url, &options);
             }
             os64_free(url);
             if (url != NULL && !ready)

@@ -1062,6 +1062,17 @@ static void dom_report_import_cases(void)
     }
     os64_dom_script_options_t got;
     const char *address;
+    /* No room to record a script: one that said something names no referrer,
+     * rather than one it asked to keep quiet. */
+    const struct { const char *address; const os64_dom_script_options_t *options; os64_dom_imports_t is; } kRefused[] = {
+        {kOwn, &with, OS64_DOM_IMPORT_TIMER}, {kOwn, NULL, OS64_DOM_IMPORT_DOCUMENT}, {kFar, &with, OS64_DOM_IMPORT_NONE}};
+    for (size_t i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        cut_arm(&binding_cut, dom_attempts + 1);
+        bool named = os64_dom_script_name_as(f.binding, kRefused[i].address, kRefused[i].options, name, sizeof(name));
+        cut_disarm(&binding_cut);
+        check(named && os64_dom_script_imports(f.binding, name, &got, &address) == kRefused[i].is && address == NULL &&
+              got.credentials == WAY_CREDENTIALS_SAME_ORIGIN, "imports: a script no record could be made for");
+    }
     check(os64_dom_script_imports(f.binding, "onclick attribute", &got, &address) == OS64_DOM_IMPORT_DOCUMENT &&
           address == NULL && got.credentials == WAY_CREDENTIALS_SAME_ORIGIN,
           "imports: code of no script's, a handler attribute's, is the document's");

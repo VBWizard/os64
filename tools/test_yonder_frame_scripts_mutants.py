@@ -227,7 +227,8 @@ mutants = [
     # enters PENDING by, so `owed` reads it and walks nothing (the host
     # build traps when it and a walk disagree).
     ('mod-pending-raised', MODULES,
-     '        state_set(m, i, MOD_PENDING);\n', '        m->mods[i].state = MOD_PENDING;\n', MODS),
+     '        state_set(m, i, MOD_PENDING);\n        return;\n',
+     '        m->mods[i].state = MOD_PENDING;\n        return;\n', MODS),
     ('mod-pending-lowered-at-compiled', MODULES,
      '    state_set(m, i, MOD_COMPILED);\n', '    m->mods[i].state = MOD_COMPILED;\n', MODS),
     ('mod-pending-lowered-at-broken', MODULES,

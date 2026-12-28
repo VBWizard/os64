@@ -3427,9 +3427,10 @@ kept records said `MISSING script module`.
   `currentScript`, its owed error events settled after. `type=importmap`
   was on the record as missing until § Import maps, as built, registered
   it. A classic script's `import()` resolves against the script's own
-  address (`os64_dom_script_address`), which is how a bundler's lazy
-  chunk loads. With the switch off nothing of this exists and a module is
-  missing, as before.
+  address (`os64_dom_script_imports`), which is how a bundler's lazy
+  chunk loads; another site's script has none to resolve against without
+  `crossorigin` (§ How a module is asked for). With the switch off nothing
+  of this exists and a module is missing, as before.
 - **libdom** tells the host of a module a verb connects, as of a classic
   script (it skipped them, so a loader's module never reached yonder), and
   reflects a script's `type`, `defer` and `noModule`: a loader's
@@ -3536,18 +3537,25 @@ no origin on a same-origin GET, and Chrome does for a script element's CORS
 request, though not for its own `fetch()`.
 
 **A module that could not be had is asked for again** by the next script
-element, preload or `import()` that reaches it, as HTML's map keeps no
-failed fetch. Whoever asked before it failed shares the failure: three
-`import()`s of one address made together are one request, and the engine
-tells the loader which call it is serving (libjs patch 0071). An ask walks
-its graph once and asks once for whatever in it failed. What was fetched is
+element or `import()` that reaches it, as HTML's map keeps no failed fetch.
+Three `import()`s of one address made together are still one request, whose
+failure they share: the engine tells the loader which call it is serving
+(libjs patch 0071). A script waiting on the module hears `error`, unless
+something asked for the module again before its graph was next looked at. An
+ask walks its graph once and asks once for whatever in it failed. A module
+the engine loaded for an `import()` in part, having stopped at an import
+that failed, is compiled by the map when a script's graph reaches it, so
+the imports after that one are asked for before anything runs. A preload is
+one ask, though the parse looks at its link many times. What was fetched is
 never fetched again: a module with a syntax error, or one that threw,
 throws its error again for a second script element, evaluating nothing.
 
 **What a page is told.** An `import()` that fails throws a TypeError naming
 the address the call was given, however deep the module that failed; the
 words are the agent's, in one table (libjs `words.inc`). `window.onerror`'s
-file is the one its line and column count in, a module's own.
+file is the one its line and column count in, a module's own or another
+frame's script's. An error with no place, as a thrown value that is no
+Error or an import that names no module, is said to be in the page's.
 
 Left: a module's `integrity`, the place of a throw apart from the error's,
 and the page's own `Referrer-Policy` header (DEBTS.md).
@@ -3573,8 +3581,8 @@ Integrity at all (DEBTS.md).
   yonder's `importmap.c` is the rest, pure: "normalize a specifier key",
   "sort and normalize a module specifier map" and the scopes, the merge,
   the resolved module set, and "resolve a module specifier", which every
-  import, static or dynamic, now goes through (`modules.c`
-  `resolve_against`).
+  import, static or dynamic, now goes through
+  (`yonder_import_map_resolve`).
 - **One spelling for an address.** A rule's key and a specifier meet only
   when they are spelled alike, so the map's keys and addresses, the base
   URLs it is asked against and every specifier go through libpage's rule

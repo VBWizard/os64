@@ -33,11 +33,14 @@
 // first's.
 //
 // A FAILED MODULE MAY BE ASKED FOR AGAIN, as HTML's map keeps no failed
-// fetch: by a script element, a preload or an import() made after it
-// failed, each of which asks for everything it reaches that failed, once.
-// Whoever asked before it failed shares the failure. A failure that asking
-// again could not change (a cap of the page's, no memory) is kept, and a
-// module that was fetched is never fetched again.
+// fetch: by a script element, or by an import() made after it failed, each
+// of which asks for everything it reaches that failed, once. import()s made
+// together therefore share one request and its failure. A script waiting on
+// a module when it fails hears `error`, unless the module was asked for
+// again before the host next walked the script's graph
+// (yonder_modules_graph): it then waits for the new answer. A failure that
+// asking again could not change (a cap of the page's, no memory) is kept,
+// and a module that was fetched is never fetched again.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -156,6 +159,11 @@ void yonder_modules_free(yonder_modules_t *m);
 int32_t yonder_modules_entry_src(yonder_modules_t *m, const char *url, const os64_dom_script_options_t *options);
 int32_t yonder_modules_entry_inline(yonder_modules_t *m, const char *source, size_t length, const char *name,
                                     const os64_dom_script_options_t *options);
+// A preload's module, begun as a `src` entry's is unless the map has the
+// module already, whatever became of it: the caller names its links over
+// and over as the parse goes on, and a link that failed is not a new ask
+// each time.
+void yonder_modules_preload(yonder_modules_t *m, const char *url, const os64_dom_script_options_t *options);
 
 // HTML's "register an import map", for a map that parsed: `parsed` (a
 // parse result, importmap.h; consumed) merged into the window's map, which

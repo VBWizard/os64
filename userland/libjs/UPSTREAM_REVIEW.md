@@ -280,9 +280,9 @@ object. The peeks do not tell a payload job apart: a callback reached
 inside any job is a borrowed callback, watched by the call the drain runs
 in (CONTRACT.md § Fast queries), so no host needs to know. Every public
 structure keeps the layout it had before patch 0050, and the identifier
-is os64-js/8 all the same, because an identifier is never reused (os64-js/7
-named the `JSJobInfo` that told payload jobs apart). Covered by the runtime
-host suite's job-payload cases (a payload runs and is finalized once;
+went to os64-js/8 all the same, because an identifier is never reused
+(os64-js/7 named the `JSJobInfo` that told payload jobs apart). Covered by
+the runtime host suite's job-payload cases (a payload runs and is finalized once;
 teardown, failed code and a retired realm each finalize a queued one once,
 its body never run) and the DOM host suite's scheduled-settings cases
 (teardown with a payload job queued, and each enqueue allocation refused).

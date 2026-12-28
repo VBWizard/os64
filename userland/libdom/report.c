@@ -635,15 +635,18 @@ void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_op
 }
 
 /* The number of a script at `address`, or of an inline one: the page's
- * record serves every inline script that says nothing of its imports. */
+ * record serves every inline script that says nothing of its imports. With
+ * no room for a record, one that says something takes the timer's: its
+ * imports name no referrer and carry nobody's cookies to another site,
+ * where the page's record would name a page the script asked to keep quiet. */
 static uint32_t script_number(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options)
 {
-    if (address == NULL && (options == NULL || (options->credentials == WAY_CREDENTIALS_SAME_ORIGIN &&
-                                                options->policy == (way_policy_t)0)))
-        return D_SCRIPT_PAGE;
+    bool says = options != NULL && (options->credentials != WAY_CREDENTIALS_SAME_ORIGIN ||
+                                    options->policy != (way_policy_t)0);
+    if (address == NULL && !says) return D_SCRIPT_PAGE;
     bool muted = address != NULL && foreign(dom, address);
     uint32_t script = script_record(dom, address, muted, options);
-    return script != D_NO_SCRIPT ? script : muted ? D_SCRIPT_FOREIGN : D_SCRIPT_PAGE;
+    return script != D_NO_SCRIPT ? script : muted ? D_SCRIPT_FOREIGN : says ? D_SCRIPT_TIMER : D_SCRIPT_PAGE;
 }
 
 bool os64_dom_script_name_as(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options,
@@ -970,7 +973,7 @@ static void here_location(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint3
  * the file that is in, the script's own when the error has no place. */
 typedef struct {
     char message[OS64_JS_MESSAGE_CAP + 16];
-    const char *filename;      /* the binding's, while it lives, or `module` */
+    const char *filename;      /* a binding's of the cluster, while it lives, or `module` */
     char *module;              /* facts_free's */
     uint32_t line, col;
 } ErrorFacts;
@@ -990,13 +993,30 @@ static bool inline_module(const char *name)
     return digits < end && digits >= mark && os64_memcmp(name + digits - mark, OS64_DOM_INLINE_MARK, mark) == 0;
 }
 
+/* The binding whose window made `error`, NULL when that window is gone or
+ * no member of the cluster's. Each binding numbers its own scripts, so a
+ * frame's name means a script in the table of the window it ran in. The
+ * engine says no window for a frame, and the error's is the one its first
+ * frame ran in, unless a script made it with another window's constructor. */
+static const os64_dom_t *error_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst error)
+{
+    if (dom->cluster == NULL || !JS_IsObject(error)) return dom;
+    JSContext *made = JS_GetObjectRealm(ctx, error);
+    os64_js_realm_t *realm = made != NULL ? os64_js_query_realm_from_context(&dom->query, made) : NULL;
+    for (size_t i = 0; realm != NULL && i < dom->cluster->count; i++)
+        if (dom->cluster->members[i]->realm == realm) return dom->cluster->members[i];
+    return NULL;
+}
+
 /* The address the frame at `file` has, for the event's filename to say the
  * file its line and column count in: a module is compiled under its own
- * address, which has a scheme and no space after it; a script of the
- * binding's is named by its record. Any other name (eval'd code's, an
- * inline module's, a host's own words for a script) is `script`'s,
- * whose failure it is, as another site's script is. */
-static void frame_filename(os64_dom_t *dom, JSContext *ctx, JSAtom file, uint32_t script, ErrorFacts *f)
+ * address, which has a scheme and no space after it; a script of a
+ * binding's is named by its record in `made`, whose window made the error.
+ * Any other name (eval'd code's, an inline module's, a host's own words
+ * for a script) is `script`'s, whose failure it is, as another site's
+ * script is. */
+static void frame_filename(os64_dom_t *dom, const os64_dom_t *made, JSContext *ctx, JSAtom file, uint32_t script,
+                           ErrorFacts *f)
 {
     f->filename = script_address(dom, script);
     const char *name = file != JS_ATOM_NULL ? JS_AtomToCString(ctx, file) : NULL;
@@ -1004,11 +1024,11 @@ static void frame_filename(os64_dom_t *dom, JSContext *ctx, JSAtom file, uint32_
         if (file != JS_ATOM_NULL) discard(ctx);
         return;
     }
-    uint32_t framed = script_named(dom, name);
+    uint32_t framed = made != NULL ? script_named(made, name) : D_NO_SCRIPT;
     size_t scheme = 0;
     while ((name[scheme] | 32) >= 'a' && (name[scheme] | 32) <= 'z') scheme++;
     if (framed != D_NO_SCRIPT) {
-        if (!script_muted(dom, framed)) f->filename = script_address(dom, framed);
+        if (!script_muted(made, framed)) f->filename = script_address(made, framed);
     } else if (scheme > 1 && name[scheme] == ':' && name[scheme + 1] > ' ' && !inline_module(name)) {
         size_t length = os64_strlen(name) + 1;
         f->module = d_alloc(dom, length);
@@ -1033,9 +1053,13 @@ static void error_facts(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uin
     char text[OS64_JS_MESSAGE_CAP];
     d_error_text(dom, ctx, error, text, sizeof(text));
     os64_snprintf(f->message, sizeof(f->message), "Uncaught %s", text);
-    if (f->line == 0 && running) here_location(dom, ctx, &f->line, &f->col, &file);
+    const os64_dom_t *made = error_binding(dom, ctx, error);
+    if (f->line == 0 && running) {
+        here_location(dom, ctx, &f->line, &f->col, &file);
+        made = dom;
+    }
     f->module = NULL;
-    frame_filename(dom, ctx, file, script, f);
+    frame_filename(dom, made, ctx, file, script, f);
     JS_FreeAtom(ctx, file);
 }
 

@@ -2397,9 +2397,9 @@ bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_
 #define OS64_DOM_INLINE_MARK "#inline-"
 /* HTML's script fetch options, what a script says of how the modules it
  * imports are asked for: their credentials mode and referrer policy.
- * `cors` says the script was itself asked for under CORS (a crossorigin
- * attribute), so its address is its imports' to resolve against and to
- * name; without it another site's script has neither. Zeroed is a script
+ * `cors` says its element has a crossorigin attribute, HTML's CORS
+ * request, whose script's address is its imports' to resolve against and
+ * to name; without it another site's script has neither. Zeroed is a script
  * that says nothing. */
 typedef struct {
     way_credentials_t credentials;

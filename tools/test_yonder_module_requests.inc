@@ -273,12 +273,12 @@ static void mr_star_case(void) {
 }
 
 /* A module that could not be fetched is asked for again by the next ask,
- * whichever it is: a script element's, a preload's, an import()'s; a graph
- * one of whose imports failed keeps its outer module and asks for the
- * import alone. The second asker's options are the request's. */
+ * whichever it is: a script element's or an import()'s; a graph one of
+ * whose imports failed keeps its outer module and asks for the import
+ * alone. The second asker's options are the request's. */
 static void mr_again_case(void) {
     fake_fetch_reset();
-    static const char *const kFail[]={"https://fixture.test/g/el.js","https://fixture.test/g/pre.js",
+    static const char *const kFail[]={"https://fixture.test/g/el.js","https://fixture.test/g/twice.js",
         "https://fixture.test/g/dyn.js","https://fixture.test/g/type.js","https://b.test/cors.js",
         "https://fixture.test/g/in.js"};
     enum { NFAIL=sizeof(kFail)/sizeof(kFail[0]) };
@@ -289,7 +289,7 @@ static void mr_again_case(void) {
     mr_page("<script>function add(src,attr){var s=document.createElement('script');s.type='module';s.src=src;"
             "if(attr)s.setAttribute(attr,'use-credentials');"
             "s.onload=()=>note('load');s.onerror=()=>note('error');document.head.append(s)}</script>"
-            "<script type=module src=/g/el.js></script><script type=module src=/g/pre.js></script>"
+            "<script type=module src=/g/el.js></script><script type=module src=/g/twice.js></script>"
             "<script type=module src=/g/type.js></script><script type=module src=https://b.test/cors.js></script>"
             "<script type=module src=/g/outer.js></script>"
             "<script>import('/g/dyn.js').catch(e=>note('dyn '+e.name))</script>",true);
@@ -302,10 +302,9 @@ static void mr_again_case(void) {
     check(nrequest_jobs==1 && fmod_job("/g/el.js",NULL)>=0,"module requests: which is a new request");
     mr_settle();
     check(probe_text_is("out","dyn TypeError|got|load"),"module requests: and runs, its answer good now");
-    check(frames_js("var l=document.createElement('link');l.rel='modulepreload';l.href='/g/pre.js';"
-                    "document.head.append(l);add('/g/pre.js')"),"module requests: and a preload's");
+    check(frames_js("add('/g/twice.js');add('/g/twice.js')"),"module requests: two script elements name another together");
     mr_settle();
-    check(fmod_sent(kFail[1])==2,"module requests: a second ask of one address asks once");
+    check(fmod_sent(kFail[1])==2,"module requests: which is one request");
     check(frames_js("import('/g/dyn.js').then(()=>note('dyn'));import('/g/type.js').then(()=>note('type'))"),
           "module requests: an import() names two failed modules again");
     frames_answers_settle();
@@ -350,12 +349,12 @@ static void mr_together_case(void) {
     mr_drop();
 }
 
-/* A module that loaded is never asked for again, by any of the three; nor
- * is one with a syntax error or one that threw, whose failure an import()
- * is given and whose second script element hears `load`, its error at the
- * window again. The broken one is last: a module that has not run when
- * another fails to resolve is evaluated again by an import() (DEBTS.md, "A
- * module's body can run twice after a failed resolve"). */
+/* A module that loaded is never asked for again, by either; nor is one with
+ * a syntax error or one that threw, whose failure an import() is given and
+ * whose second script element hears `load`, its error at the window again.
+ * The broken one is last: a module that has not run when another fails to
+ * resolve is evaluated again by an import() (DEBTS.md, "A module's body can
+ * run twice after a failed resolve"). */
 static void mr_kept_case(void) {
     fake_fetch_reset();
     mr_answer("https://fixture.test/k/good.js",MR_JS,"note('good')");
@@ -377,8 +376,7 @@ static void mr_kept_case(void) {
     for (size_t i=0;i<sizeof(kKinds)/sizeof(kKinds[0]);i++) {
         char code[512], name[256], url[128];
         snprintf(url,sizeof(url),"https://fixture.test%s",kKinds[i].path);
-        snprintf(code,sizeof(code),"order=[];note('-');var l=document.createElement('link');l.rel='modulepreload';l.href='%s';"
-                 "document.head.append(l);order=[];add('%s')",kKinds[i].path,kKinds[i].path);
+        snprintf(code,sizeof(code),"order=[];add('%s')",kKinds[i].path);
         bool ran=frames_js(code);
         mr_settle();
         snprintf(name,sizeof(name),"module requests: a second script element of %s: \"%s\", heard \"%s\"",
@@ -390,7 +388,7 @@ static void mr_kept_case(void) {
         snprintf(name,sizeof(name),"module requests: and an import() of it: \"%s\", heard \"%s\"",kKinds[i].import,
                  probe_text_of("out"));
         check(ran && probe_text_is("out",kKinds[i].import),name);
-        snprintf(name,sizeof(name),"module requests: neither, nor a preload, asks for %s again",kKinds[i].path);
+        snprintf(name,sizeof(name),"module requests: neither asks for %s again",kKinds[i].path);
         check(fmod_sent(url)==1,name);
     }
     mr_drop();
@@ -443,6 +441,130 @@ static void mr_retry_case(void) {
     check(one && nrequest_jobs==1 && fmod_sent("https://fixture.test/r.js")==12 && probe_text_is("out","12"),
           "module requests: an error handler that asks again makes one request a failure, each in its own task");
     mr_drop();
+}
+
+/* The page of the cases that follow: add(src) puts a module script in the
+ * head, whose load or error it notes by the file's name, and an error at
+ * the window is noted. */
+#define MR_ADD "<script>onerror=(m,f)=>note('window '+f);" \
+    "function add(src){var s=document.createElement('script'),n=src.replace(/.*\\//,'');s.type='module';s.src=src;" \
+    "s.onload=()=>note('load '+n);s.onerror=()=>note('error '+n);document.head.append(s)}</script>"
+
+/* A preload the parser met is one ask: its module, not to be had, is not
+ * asked for again at each of the parse's later looks at the tree. A script
+ * element that names it then is a new ask. */
+static void mr_preload_once_case(void) {
+    fake_fetch_reset();
+    fake_answer(NULL,"https://fixture.test/p/dead.js",404,MR_JS,"");
+    mr_page(MR_ADD "<link rel=modulepreload href=/p/dead.js><script src=/p/one.js></script><p>a</p>"
+            "<script src=/p/two.js></script><p>b</p>",true);
+    check(fmod_land("/p/dead.js",NULL) && loop_settle(),"module requests: a preload fails while the parse waits on a script");
+    check(script_land("/p/one.js","note('one')") && loop_settle() && nrequest_jobs==0,
+          "module requests: the parse's next look asks for nothing");
+    check(script_land("/p/two.js","note('two')") && loop_settle() && nrequest_jobs==0 &&
+          fmod_sent("https://fixture.test/p/dead.js")==1,"module requests: nor the one after it");
+    mr_answer_now("https://fixture.test/p/dead.js",200,MR_JS,"note('ran')");
+    check(script_rebuild() && frames_js("add('/p/dead.js')"),"module requests: a script element names it");
+    mr_settle();
+    check(probe_text_is("out","one|two|ran|load dead.js"),"module requests: and has it");
+    mr_drop();
+}
+
+/* Two scripts waiting on one module that fails both hear `error`, though the
+ * first's handler asks for it again before the second hears; and an ask
+ * over a cycle of modules reaches each once. */
+static void mr_waiters_case(void) {
+    fake_fetch_reset();
+    fake_answer(NULL,"https://fixture.test/w/bad.js",404,MR_JS,"");
+    mr_answer("https://fixture.test/w/a.js",MR_JS,"import './bad.js';note('a')");
+    mr_answer("https://fixture.test/w/b.js",MR_JS,"import './bad.js';note('b')");
+    mr_page(MR_ADD "<script>var once=0;addEventListener('error',e=>{if(e.target.src&&!once++)add('/w/bad.js')},true);"
+            "add('/w/a.js');add('/w/b.js')</script>",true);
+    mr_settle();
+    check(probe_text_is("out","error a.js|error b.js|error bad.js") && fmod_sent("https://fixture.test/w/bad.js")==2,
+          "module requests: two scripts share an import's failure, and one's handler asks for it once more");
+    fake_answer(NULL,"https://fixture.test/w/late.js",404,MR_JS,"");
+    mr_answer("https://fixture.test/w/x.js",MR_JS,"import './y.js';import './late.js';note('x')");
+    mr_answer("https://fixture.test/w/y.js",MR_JS,"import './x.js';note('y')");
+    check(frames_js("order=[];add('/w/x.js')"),"module requests: a cycle one of whose imports fails");
+    mr_settle();
+    check(probe_text_is("out","error x.js"),"module requests: fails");
+    mr_answer_now("https://fixture.test/w/late.js",200,MR_JS,"note('late')");
+    check(frames_js("order=[];add('/w/y.js');add('/w/x.js')"),"module requests: asked for again from both its sides");
+    mr_settle();
+    check(probe_text_is("out","late|x|y|load y.js|load x.js") && fmod_sent("https://fixture.test/w/late.js")==2 &&
+          fmod_sent("https://fixture.test/w/x.js")==1 && fmod_sent("https://fixture.test/w/y.js")==1,
+          "module requests: the failed import is asked for once more, and the cycle never");
+    mr_drop();
+}
+
+/* A module an import() loaded in part, the engine having stopped at its
+ * first import that failed, and the module that imported it: a script
+ * element of either asks for the imports nobody had asked for, and one of
+ * those failing is the element's `error`, with nothing run. */
+static void mr_partial_case(void) {
+    fake_fetch_reset();
+    static const char *const kFail[]={"https://fixture.test/q/a.js","https://fixture.test/q/b.js",
+        "https://fixture.test/q/c.js"};
+    for (int i=0;i<3;i++) fake_answer(NULL,kFail[i],404,MR_JS,"");
+    mr_answer("https://fixture.test/q/m.js",MR_JS,"import './a.js';import './b.js';note('m')");
+    mr_answer("https://fixture.test/q/top.js",MR_JS,"import './m.js';import './c.js';note('top')");
+    mr_page(MR_ADD,true);
+    check(frames_js("import('/q/top.js').catch(e=>note(e.name))"),"module requests: an import() stops two modules down");
+    mr_settle();
+    check(probe_text_is("out","TypeError") && fmod_sent(kFail[0])==1 && fmod_sent(kFail[1])==0 && fmod_sent(kFail[2])==0,
+          "module requests: at the first import that fails, the others not asked for");
+    mr_answer_now(kFail[0],200,MR_JS,"note('a')");
+    check(frames_js("order=[];add('/q/m.js')"),"module requests: a script element of the inner one, its failure mended");
+    mr_settle();
+    check(probe_text_is("out","error m.js") && fmod_sent(kFail[0])==2 && fmod_sent(kFail[1])==1,
+          "module requests: asks for the import nobody had, whose failure is the element's error");
+    mr_answer_now(kFail[1],200,MR_JS,"note('b')");
+    check(frames_js("order=[];add('/q/top.js')"),"module requests: and one of the outer, the inner whole");
+    mr_settle();
+    check(probe_text_is("out","error top.js") && fmod_sent(kFail[2])==1,"module requests: asks for the outer's own");
+    mr_answer_now(kFail[2],200,MR_JS,"note('c')");
+    check(frames_js("order=[];add('/q/top.js')"),"module requests: and once more, all mended");
+    mr_settle();
+    check(probe_text_is("out","a|b|m|c|top|load top.js") && fmod_sent("https://fixture.test/q/m.js")==1 &&
+          fmod_sent("https://fixture.test/q/top.js")==1,"module requests: runs, each module once, neither fetched again");
+    mr_drop();
+}
+
+/* A page whose address its scripts' host holds only the start of: that start
+ * is not the page's address, and no module's request names it. */
+static void mr_cut_case(void) {
+    static char address[OS64_DOM_URL_MAX+1024];
+    int n=snprintf(address,sizeof(address),"https://fixture.test/long?q=");
+    memset(address+n,'a',sizeof(address)-1-n);
+    address[sizeof(address)-1]='\0';
+    fake_fetch_reset();
+    mr_answer("https://fixture.test/cut-src.js",MR_JS,"");
+    mr_answer("https://fixture.test/cut-in.js",MR_JS,"");
+    loop_asked=loop_final=address; loop_encrypted=true;
+    loop_page("<script type=module src=/cut-src.js></script><script type=module>import '/cut-in.js'</script>");
+    loop_asked=loop_final=NULL; loop_encrypted=false;
+    g.way.identity=&s_naming_identity;
+    g.way.jar=s_mr_jar=mr_jar();
+    mr_settle();
+    mr_check("https://fixture.test/cut-src.js","script https://fixture.test - who=1","a cut address is no src's referrer");
+    mr_check("https://fixture.test/cut-in.js","script https://fixture.test - who=1","nor an inline module's import's");
+    mr_drop();
+}
+
+/* An error a frame's script made, uncaught in its parent: the file its line
+ * counts in is the frame's, whose scripts are numbered apart from the
+ * parent's. */
+static void mr_frame_file_case(void) {
+    fake_answer(NULL,"https://fixture.test/f/lib.html",200,FMOD_HTML,"<script>function boom(){throw Error('b')}</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=/f/lib.html></iframe>",MR_PAGE,true);
+    frames_scripts_settle();
+    check(frames_js("onerror=(m,f)=>{document.getElementById('out').textContent=f};"
+                    "addEventListener('go',()=>document.getElementById('a').contentWindow.boom());"
+                    "dispatchEvent(new Event('go'))"),"module requests: a page calls its frame's function, which throws");
+    fmod_settle();
+    check(probe_text_is("out","https://fixture.test/f/lib.html"),"module requests: the error is in the frame's file");
+    frames_load_drop();
 }
 
 /* An error in an inline module is in the page's file; HTML names it by the
@@ -507,6 +629,13 @@ static void module_request_cases(void) {
     mr_kept_case();
     mr_imported_first_case();
     mr_retry_case();
+    mr_preload_once_case();
+    mr_waiters_case();
+    mr_partial_case();
+    mr_cut_case();
     mr_inline_file_case();
-    if (s_frames_switch) mr_frames_case();
+    if (s_frames_switch) {
+        mr_frames_case();
+        mr_frame_file_case();
+    }
 }

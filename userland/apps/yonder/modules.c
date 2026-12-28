@@ -15,9 +15,10 @@
 
 typedef enum {
     MOD_FETCHING,
-    // Its source in hand and not compiled yet: it arrived while a script
-    // ran (an inline module a script connected, or document.write wrote),
-    // and a compile waits for the runtime to be between tasks
+    // Its source in hand and not compiled by the map: it arrived while a
+    // script ran (an inline module a script connected, or document.write
+    // wrote), or an import() loaded it in part (Module.partial). The
+    // compile waits for the runtime to be between tasks
     // (yonder_modules_settle).
     MOD_PENDING,
     MOD_COMPILED,           // in the engine under its name, unresolved until an entry runs
@@ -60,6 +61,11 @@ typedef struct {
     // calls had been made when it failed, each of which shares the failure.
     bool again;
     uint64_t failed_calls;
+    // LOADED: one of its imports, or of theirs, could not be had, and the
+    // engine asked for no import after it. `deps` lacks those, so a graph
+    // that reaches the module has it compiled by the map, which reads them
+    // all (reach).
+    bool partial;
     uint64_t job;           // FETCHING
     char *source;           // the text the loader answers from (CONTRACT.md)
     size_t length;
@@ -104,7 +110,8 @@ struct yonder_modules {
     // nothing, and a settle with nothing to compile walks nothing. Every
     // write of a made slot's state goes through state_set, which keeps
     // it: a module enters PENDING when its compile is refused
-    // because a script is running (try_compile), and leaves when a settle's
+    // because a script is running (try_compile), or when a graph reaches
+    // one loaded in part (reach), and leaves when a settle's
     // compile ends it COMPILED, BROKEN or FAILED. A new slot is FETCHING.
     // The map's end and drop leave the count as it is, since an ended map
     // owes nothing. The host build compares it with a walk at every `owed`
@@ -283,13 +290,21 @@ static bool depend(yonder_modules_t *m, int32_t from, int32_t to)
 
 // Ask `seq` reaches module `i`, which `asker` names with `options`: true
 // when it had not and the module's imports are to be reached too. One that
-// failed is fetched again, and reaches them when it compiles.
+// failed is fetched again, and reaches them when it compiles, as one loaded
+// in part does. The engine holds no copy of that one, having let go of
+// every module whose imports it could not resolve.
 static bool reach(yonder_modules_t *m, int32_t i, uint32_t seq, os64_dom_script_options_t options, int32_t asker)
 {
     Module *mod = &m->mods[i];
     if (mod->asked >= seq)
         return false;
     mod->asked = seq;
+    if (mod->state == MOD_LOADED && mod->partial && (mod->meta = copy(mod->base)) != NULL) {
+        mod->partial = false;
+        mod->ndeps = 0;
+        state_set(m, i, MOD_PENDING);
+        return false;
+    }
     if (mod->state != MOD_FAILED || !mod->again)
         return true;
     state_set(m, i, MOD_FETCHING);
@@ -625,17 +640,37 @@ static bool engine_baseless(void *opaque, const char *base)
            m->net.script(m->net.opaque, base, &options, &address) == OS64_DOM_IMPORT_NONE;
 }
 
-static bool engine_source(void *opaque, const char *name, const char **bytes, size_t *length)
+// The engine stops at an import of `from`'s that could not be had: `from`
+// and every module it is loading `from` for are known in part. Each of
+// those named the next among its imports before asking for it, and none is
+// a module the engine has whole, which asks for no import again.
+static void stopped_at(yonder_modules_t *m, int32_t from)
 {
-    yonder_modules_t *m = opaque;
-    if (m->ended)
-        return false;
+    if (m->mods[from].state != MOD_LOADED)
+        return;
+    m->mods[from].partial = true;
+    for (bool more = true; more;) {
+        more = false;
+        for (uint32_t i = 0; i < m->count; i++) {
+            Module *mod = &m->mods[i];
+            for (uint32_t d = 0; mod->state == MOD_LOADED && !mod->partial && d < mod->ndeps; d++)
+                if (m->mods[mod->deps[d]].partial)
+                    more = mod->partial = true;
+        }
+    }
+}
+
+// engine_source's answer.
+static bool source_of(yonder_modules_t *m, const char *name, const char **bytes, size_t *length)
+{
     int32_t i = find(m, name);
     if (i >= 0 && m->mods[i].source != NULL) {
         // The engine compiles a LOADED one afresh, and names its imports
         // again as it does.
-        if (m->mods[i].state == MOD_LOADED)
+        if (m->mods[i].state == MOD_LOADED) {
             m->mods[i].ndeps = 0;
+            m->mods[i].partial = false;
+        }
         *bytes = m->mods[i].source;
         *length = m->mods[i].length;
         return true;
@@ -717,6 +752,18 @@ static bool engine_source(void *opaque, const char *name, const char **bytes, si
     *bytes = source;
     *length = got;
     return true;
+}
+
+static bool engine_source(void *opaque, const char *name, const char **bytes, size_t *length)
+{
+    yonder_modules_t *m = opaque;
+    if (m->ended)
+        return false;
+    if (source_of(m, name, bytes, length))
+        return true;
+    if (m->imported)
+        stopped_at(m, m->from);
+    return false;
 }
 
 yonder_modules_t *yonder_modules_new(os64_js_realm_t *realm, yonder_modules_page_t *page, bool frame,
@@ -822,6 +869,12 @@ int32_t yonder_modules_entry_src(yonder_modules_t *m, const char *url, const os6
         fetch_start(m, i, *options, ASKER_CLIENT);
     }
     return i;
+}
+
+void yonder_modules_preload(yonder_modules_t *m, const char *url, const os64_dom_script_options_t *options)
+{
+    if (m != NULL && url != NULL && find(m, url) < 0)
+        (void)yonder_modules_entry_src(m, url, options);
 }
 
 int32_t yonder_modules_entry_inline(yonder_modules_t *m, const char *source, size_t length, const char *name,
