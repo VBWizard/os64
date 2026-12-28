@@ -514,7 +514,7 @@ static void pointer_window_cases(void)
     probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0}a{display:block;width:100px;height:80px}</style>"
-        "<a id=a href=/before>menu</a><p id=out>-</p><script>var a=document.getElementById('a'),log=[];"
+        "<a id=a rel=noreferrer href=/before>menu</a><p id=out>-</p><script>var a=document.getElementById('a'),log=[];"
         "a.onpointerdown=e=>{e.preventDefault();a.setPointerCapture(e.pointerId);a.href='/after';"
         "log.push('down');document.getElementById('out').textContent=log.join()};"
         "a.onpointercancel=e=>{log.push('cancel');document.getElementById('out').textContent=log.join()};"
@@ -528,6 +528,8 @@ static void pointer_window_cases(void)
           "pointer: eligible right press delivers down and cancel before opening the native menu");
     check(strstr(g.context_link,"/before")!=NULL,
           "pointer: menu address is captured before the press listener rewrites the link");
+    check(g.context_link_word==WAY_POLICY_NO_REFERRER && g.context_picture_word==WAY_POLICY_UNSAID,
+          "pointer: the menu keeps the referrer policy its link says, for a Save of it");
     pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,10,10,OS64_GUI_MOUSE_RIGHT,0);
     check(probe_text_is("out","down,cancel"),"pointer: menu release tail cannot emit auxclick");
     g.menus=NULL;

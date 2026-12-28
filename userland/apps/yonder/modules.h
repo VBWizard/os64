@@ -82,7 +82,8 @@ typedef struct {
 } yonder_modules_page_t;
 
 // One request for a module, borrowed for the call: a CORS GET of `url`, its
-// credentials and referrer policy the options', and its referrer: NULL for
+// credentials the options', its referrer policy theirs or, where they say
+// none, the document's as it is at the call, and its referrer: NULL for
 // the document's own (HTML's "client", which an element asks as), "" for
 // none, else the asking script's base URL.
 typedef struct {

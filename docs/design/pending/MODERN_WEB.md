@@ -2203,7 +2203,8 @@ address libpage's grammar refuses; a clone's body not reached by an
 abort; an XHR the host would not start erroring inside `send()`; a
 request the pool has no slot for; non-enumerable operations; QuickJS's
 Proxy `ownKeys` duplicates; the WPT runner's port; a released reader's
-`closed` not marked handled; a redirect's `Referrer-Policy` not applied;
+`closed` not marked handled; a redirect's `Referrer-Policy` not applied
+(paid 2026-12-27, ORIGIN.md § 11a);
 `XMLHttpRequest.send(document)` sending the object's string.
 QuickJS's four further parser paths (§ libjs) become libjs patch 0011, a
 small PR of its own right after this slice merges (Fable's ruling); the
@@ -2281,7 +2282,7 @@ prototype makes it.
 |---|---|
 | `os64_dom_options_t.entropy` | `length` bytes (at most 65,536) of the host's randomness into the binding's scratch, true when all are there; NULL refuses every ask |
 | `os64_tls_entropy` (libtls, `tls.h`) | `/dev/random` read until every byte is in, false for a source that cannot be opened or runs short; the TLS engine's entropy callback and yonder's hook both call it |
-| `way_url_trustworthy` (libway, `origin.h`) | Secure Contexts' potentially trustworthy URL, the one copy: mixed content, the referrer's downgrade and `isSecureContext` ask it |
+| `way_url_trustworthy` (libway, `origin.h`) | Secure Contexts' potentially trustworthy URL, the one copy: mixed content and `isSecureContext` ask it |
 | `d_interface_class` (classic.c) | an interface whose objects the binding makes: its class, its held prototype and its Illegal-constructor interface object |
 | `d_view_kind` (encoding.c) | WebIDL's ArrayBufferView told by class: a typed array's kind, a DataView, or neither |
 | `D_EVENT_ONLINE`, `_OFFLINE`, `_LANGUAGECHANGE` | event kinds the binding names and nothing fires, so window has handlers for them and the body reflects them |
@@ -3594,8 +3595,9 @@ file is the one its line and column count in, a module's own or another
 frame's script's. An error with no place, as a thrown value that is no
 Error or an import that names no module, is said to be in the page's.
 
-Left: a module's `integrity`, the place of a throw apart from the error's,
-and the page's own `Referrer-Policy` header (DEBTS.md).
+Left: a module's `integrity`, and the place of a throw apart from the
+error's (DEBTS.md). Where the table says none for a policy, the document's
+is the one it goes under (ORIGIN.md § 11a).
 
 ### Import maps, as built
 

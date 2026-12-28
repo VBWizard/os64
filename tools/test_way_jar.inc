@@ -1,4 +1,4 @@
-// The cookie jar and the Referer policy (way/jar.h, YONDER.md § Y3b):
+// The cookie jar and a hop's lines (way/jar.h, YONDER.md § Y3b):
 // RFC 6265's dates, attributes, matching and order, the 6265bis rules the
 // browsers ship, the limits, and what a hop is sent. Each expected epoch
 // was worked out with a calendar, and the famous one is RFC 6265's own
@@ -274,7 +274,7 @@ static void cookie_order_and_room(void)
 
     char lines[256];
     int32_t off = way_hop_headers(jar, "http://o.test/page", &u, false, 5, lines, sizeof(lines));
-    expect("hop: a Cookie line, then a Referer", off == 0 && strcmp(lines,
+    expect("hop: a Cookie line, then the Referer as given", off == 0 && strcmp(lines,
            "Cookie: d=4; b=2; a=1; c=3\r\nReferer: http://o.test/page\r\n") == 0, lines);
     off = way_hop_headers(jar, "http://o.test/page", &u, false, 5, lines, 40);
     expect("hop: the cookies first, the Referer left off when it will not fit",
@@ -468,46 +468,6 @@ static void cookie_budget(void)
     expect("short: the most, and the host it went to", s.left == 3 && strcmp(s.host, "a.test") == 0, s.host);
     way_cookies_short_note(&s, &b, 5);
     expect("short: a worse one replaces it", s.left == 5 && strcmp(s.host, "b.test") == 0, s.host);
-}
-
-static void referrers(void)
-{
-    char out[512];
-    os64_url_t to = url_of("https://a.test/x");
-    expect("referer: same origin, the whole address, no fragment",
-           way_referrer("https://a.test/p?q=1#frag", &to, out, sizeof(out)) &&
-               strcmp(out, "https://a.test/p?q=1") == 0,
-           out);
-    to = url_of("https://b.test/");
-    expect("referer: another origin, just the origin",
-           way_referrer("https://a.test/p?q=1", &to, out, sizeof(out)) &&
-               strcmp(out, "https://a.test/") == 0,
-           out);
-    to = url_of("http://a.test/");
-    expect("referer: https to http, nothing", !way_referrer("https://a.test/p", &to, out, sizeof(out)),
-           NULL);
-    to = url_of("https://a.test/");
-    expect("referer: http to https, the origin",
-           way_referrer("http://a.test/p", &to, out, sizeof(out)) && strcmp(out, "http://a.test/") == 0,
-           out);
-    to = url_of("http://a.test:8080/z");
-    expect("referer: a port is part of the origin",
-           way_referrer("http://a.test:8080/p", &to, out, sizeof(out)) &&
-               strcmp(out, "http://a.test:8080/p") == 0,
-           out);
-    to = url_of("http://a.test/z");
-    expect("referer: another port is another origin",
-           way_referrer("http://a.test:8080/p", &to, out, sizeof(out)) &&
-               strcmp(out, "http://a.test:8080/") == 0,
-           out);
-    to = url_of("https://a.test:443/z");
-    expect("referer: the default port spelled is the same origin",
-           way_referrer("https://a.test/p", &to, out, sizeof(out)) &&
-               strcmp(out, "https://a.test/p") == 0,
-           out);
-    expect("referer: a page from disk names nothing",
-           !way_referrer("file:///home/page.html", &to, out, sizeof(out)), NULL);
-    expect("referer: no page names nothing", !way_referrer(NULL, &to, out, sizeof(out)), NULL);
 }
 
 // A page's script (document.cookie): it reads what a request would carry
@@ -1988,5 +1948,4 @@ static void jar_cases(void)
     cookie_text();
     cookie_order_and_room();
     cookie_budget();
-    referrers();
 }

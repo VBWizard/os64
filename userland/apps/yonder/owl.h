@@ -24,7 +24,7 @@
 #define OWL_HEADER_BYTES 12u
 // HELLO's version. Two windows of different versions do not link: a
 // build that adds a record a peer would refuse as unknown moves it.
-#define OWL_VERSION 3u
+#define OWL_VERSION 5u
 // An address is a document's URL: libdom's OS64_DOM_URL_MAX less its NUL.
 #define OWL_ADDRESS_MAX 8191u
 // A scheme, a host at the URL parser's bound and a port, serialized.
@@ -112,11 +112,7 @@ typedef struct {
 // Only the asker knows it for certain, since `from` is empty for a document
 // that names no referrer.
 #define OWL_NAVIGATE_DOWNGRADE 0x08u
-// On a POST alone: the form hides its page (rel=noreferrer), so the request
-// goes with `Origin: null`. An empty `from` does not say it: a document
-// with no address to name still names its origin.
-#define OWL_NAVIGATE_NO_REFERRER 0x10u
-#define OWL_NAVIGATE_BITS 0x1Fu
+#define OWL_NAVIGATE_BITS 0x0Fu
 #define OWL_CONTENT_TYPE_MAX 255u
 // A POST's body: with it the start still fits an empty pipe (OWL_START_MAX).
 #define OWL_BODY_MAX (32u << 10)
@@ -125,9 +121,14 @@ typedef struct {
 // NAVIGATE; 0 on every later one, which a link refuses otherwise. owl reads
 // the number and not its meaning: the policies are libway's.
 #define OWL_OPENER_POLICIES 4u
+// `referrer_policy` says how much of `from` the load's Referer may give,
+// a number below OWL_REFERRER_POLICIES, libway's too: the asking element's
+// own word, else its document's policy at the ask.
+#define OWL_REFERRER_POLICIES 8u
 typedef struct {
     uint8_t bits;          // OWL_NAVIGATE_*
     uint8_t opener_policy; // 0, or 1 to OWL_OPENER_POLICIES
+    uint8_t referrer_policy; // below OWL_REFERRER_POLICIES
     owl_span_t address;    // 1 to OWL_ADDRESS_MAX
     owl_span_t from;       // 0 to OWL_ADDRESS_MAX: the asking document's address, empty for none
     owl_span_t initiator;  // 1 to OWL_ORIGIN_MAX: the asking document's origin
@@ -176,7 +177,7 @@ typedef struct {
 #define OWL_STRING_MAX(bound) (4u + (bound))
 #define OWL_HELLO_MAX (2u + 1u + 1u + 1u + 1u + 4u + 4u + OWL_STRING_MAX(OWL_NAME_MAX))
 #define OWL_STATE_MAX (OWL_STRING_MAX(OWL_ADDRESS_MAX) + OWL_STRING_MAX(OWL_ORIGIN_MAX))
-#define OWL_NAVIGATE_MAX (1u + 1u + 2u * OWL_STRING_MAX(OWL_ADDRESS_MAX) + OWL_STRING_MAX(OWL_ORIGIN_MAX) + \
+#define OWL_NAVIGATE_MAX (1u + 1u + 1u + 2u * OWL_STRING_MAX(OWL_ADDRESS_MAX) + OWL_STRING_MAX(OWL_ORIGIN_MAX) + \
                           OWL_STRING_MAX(OWL_CONTENT_TYPE_MAX) + OWL_STRING_MAX(OWL_BODY_MAX))
 #define OWL_MESSAGE_HEAD_MAX (2u * OWL_STRING_MAX(OWL_ORIGIN_MAX) + 4u)
 #define OWL_MESSAGE_MAX (OWL_MESSAGE_HEAD_MAX + OWL_PACK_MAX)

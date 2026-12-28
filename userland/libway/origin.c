@@ -1133,7 +1133,7 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
     way_origin_t to;
     way_origin_of(url, 0, &to);
     bool null = false;
-    switch (r->policy) {
+    switch (way_policy_or(r->policy, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN)) {
     case WAY_POLICY_NO_REFERRER:
         null = true;
         break;
@@ -1153,13 +1153,14 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
     return true;
 }
 
-bool way_navigation_origin(const way_metadata_t *m, bool left, const way_origin_t *to, char *out, size_t cap)
+bool way_navigation_origin(const way_metadata_t *m, way_policy_t policy, bool left, const way_origin_t *to,
+                           char *out, size_t cap)
 {
     if (m->site == WAY_SITE_NONE)
         return false;
     way_request_t r = {
-        .origin = m->origin, .mode = WAY_MODE_NO_CORS, .method = "POST", .tainting = WAY_TAINT_BASIC,
-        .rtaint = left ? WAY_RTAINT_CROSS_SITE : WAY_RTAINT_SAME_ORIGIN, .policy = m->policy,
+        .origin = m->origin, .mode = WAY_MODE_NO_CORS, .method = "POST", .tainting = WAY_TAINT_BASIC, .policy = policy,
+        .rtaint = left ? WAY_RTAINT_CROSS_SITE : WAY_RTAINT_SAME_ORIGIN,
     };
     // An origin's text is an address of it, and of an address the rules
     // read its origin alone.
@@ -1167,80 +1168,173 @@ bool way_navigation_origin(const way_metadata_t *m, bool left, const way_origin_
     return way_origin_serialize(to, at, sizeof(at)) && way_origin_header(&r, at, out, cap);
 }
 
-// Referrer Policy § 8.4 "strip url for use as a referrer": the address
-// without its fragment (os64's URL never holds userinfo), or its origin
-// alone as a URL ("https://a.test/"). Only http(s) pages are referrers
-// here; the standard lets file: be one, Chrome does not, and neither does
-// way_referrer.
-static bool strip_referrer(const char *referrer, bool origin_only, char *out, size_t cap)
+way_policy_t way_policy_or(way_policy_t word, way_policy_t document)
 {
-    if (!http_scheme(referrer))
+    if ((unsigned)word < WAY_POLICY_UNSAID)
+        return word;
+    return (unsigned)document < WAY_POLICY_UNSAID ? document : WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
+}
+
+// The origin of the page at `page`, false when it can be no referrer: only
+// an http(s) page is one here (the standard lets file: be one, and Chrome
+// does not). Read from the address up to its path, since a page may stand at
+// one longer than OS64_URL_REF_MAX, which os64_url_parse refuses whole.
+static bool referrer_origin(const char *page, way_origin_t *out)
+{
+    if (!http_scheme(page))
         return false;
+    char start[OS64_URL_SCHEME_MAX + OS64_URL_HOST_MAX + sizeof("://:65535")];
+    const char *host = page;
+    while (*host != ':')
+        host++;
+    host++;
+    while (*host == '/')
+        host++;
+    size_t n = (size_t)(host - page);
+    while (page[n] != '\0' && page[n] != '/' && page[n] != '?' && page[n] != '#')
+        n++;
+    if (n >= sizeof(start))
+        return false;
+    os64_memcpy(start, page, n);
+    start[n] = '\0';
+    way_origin_of(start, 0, out);
+    return !out->opaque;
+}
+
+// Referrer Policy § 8.4 "strip url for use as a referrer": the address
+// without its fragment (os64's URL never holds userinfo).
+static bool strip_referrer(const char *referrer, char *out, size_t cap)
+{
     os64_url_t *u = os64_malloc(sizeof(*u));
     if (u == NULL)
         return false;
-    bool ok = os64_url_parse(referrer, u) == OS64_URL_OK;
-    if (ok && origin_only)
-        os64_strcopy(u->path, sizeof(u->path), "/");
-    ok = ok && os64_url_spell(u, out, cap);
+    bool ok = os64_url_parse(referrer, u) == OS64_URL_OK && os64_url_spell(u, out, cap);
     os64_free(u);
     return ok;
 }
 
+static const char *const kPolicyNames[WAY_POLICY_UNSAID] = {
+    [WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN] = "strict-origin-when-cross-origin",
+    [WAY_POLICY_NO_REFERRER] = "no-referrer",
+    [WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE] = "no-referrer-when-downgrade",
+    [WAY_POLICY_SAME_ORIGIN] = "same-origin",
+    [WAY_POLICY_ORIGIN] = "origin",
+    [WAY_POLICY_STRICT_ORIGIN] = "strict-origin",
+    [WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN] = "origin-when-cross-origin",
+    [WAY_POLICY_UNSAFE_URL] = "unsafe-url",
+};
+
+const char *way_policy_name(way_policy_t policy)
+{
+    return (unsigned)policy < WAY_POLICY_UNSAID ? kPolicyNames[policy] : "";
+}
+
 bool way_policy_named(const char *word, size_t len, way_policy_t *policy)
 {
-    static const char *const kNames[] = {
-        [WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN] = "strict-origin-when-cross-origin",
-        [WAY_POLICY_NO_REFERRER] = "no-referrer",
-        [WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE] = "no-referrer-when-downgrade",
-        [WAY_POLICY_SAME_ORIGIN] = "same-origin",
-        [WAY_POLICY_ORIGIN] = "origin",
-        [WAY_POLICY_STRICT_ORIGIN] = "strict-origin",
-        [WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN] = "origin-when-cross-origin",
-        [WAY_POLICY_UNSAFE_URL] = "unsafe-url",
-    };
-    for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++)
-        if (is_nocase(word, len, kNames[i])) {
+    for (size_t i = 0; i < WAY_POLICY_UNSAID; i++)
+        if (is_nocase(word, len, kPolicyNames[i])) {
             *policy = (way_policy_t)i;
             return true;
         }
     return false;
 }
 
-bool way_policy_of_headers(const char *block, size_t len, way_policy_t *policy)
+way_policy_t way_policy_written(way_policy_writer_t who, const char *word)
+{
+    static const struct { const char *word; way_policy_t policy; bool picture; } kOld[] = {
+        {"never", WAY_POLICY_NO_REFERRER, true},
+        {"default", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, false},
+        {"always", WAY_POLICY_UNSAFE_URL, false},
+        {"origin-when-crossorigin", WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN, false},
+    };
+    if (word == NULL)
+        return WAY_POLICY_UNSAID;
+    size_t len = os64_strlen(word);
+    way_policy_t policy = WAY_POLICY_UNSAID;
+    if (way_policy_named(word, len, &policy) || who == WAY_POLICY_WRITER_PLAIN)
+        return policy;
+    for (size_t i = 0; i < sizeof(kOld) / sizeof(kOld[0]); i++)
+        if ((who == WAY_POLICY_WRITER_META || kOld[i].picture) && is_nocase(word, len, kOld[i].word))
+            return kOld[i].policy;
+    return WAY_POLICY_UNSAID;
+}
+
+// § 8.1 over one Referrer-Policy line's value: the last word it knows.
+static bool policy_of_value(const char *value, size_t len, way_policy_t *policy)
 {
     bool named = false;
-    way_header_t h;
-    for (size_t at = 0; way_header_next(block, len, &at, &h);) {
-        if (!is_nocase(h.name, h.name_len, "referrer-policy"))
-            continue;
-        for (size_t i = 0; i < h.value_len;) {
-            while (i < h.value_len && (h.value[i] == ',' || h.value[i] == ' ' || h.value[i] == '\t'))
-                i++;
-            size_t start = i;
-            while (i < h.value_len && h.value[i] != ',')
-                i++;
-            size_t end = i;
-            while (end > start && (h.value[end - 1] == ' ' || h.value[end - 1] == '\t'))
-                end--;
-            named |= way_policy_named(h.value + start, end - start, policy);
-        }
+    for (size_t i = 0; i < len;) {
+        while (i < len && (value[i] == ',' || value[i] == ' ' || value[i] == '\t'))
+            i++;
+        size_t start = i;
+        while (i < len && value[i] != ',')
+            i++;
+        size_t end = i;
+        while (end > start && (value[end - 1] == ' ' || value[end - 1] == '\t'))
+            end--;
+        named |= way_policy_named(value + start, end - start, policy);
     }
     return named;
 }
 
-bool way_referrer_for(const way_request_t *r, const char *referrer, const char *url, char *out,
-                      size_t cap)
+bool way_policy_of_headers(const char *block, size_t len, way_policy_t *policy)
 {
-    if (referrer == NULL || referrer[0] == '\0' || r->policy == WAY_POLICY_NO_REFERRER)
+    bool named = false;
+    way_header_t h;
+    for (size_t at = 0; way_header_next(block, len, &at, &h);)
+        if (is_nocase(h.name, h.name_len, "referrer-policy"))
+            named |= policy_of_value(h.value, h.value_len, policy);
+    return named;
+}
+
+void way_referer_start(way_referer_t *r, const char *page, way_policy_t policy)
+{
+    r->asked = r->policy = way_policy_or(policy, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN);
+    r->heard = WAY_POLICY_UNSAID;
+    // The address as the most open policy would send it, which is what every
+    // hop cuts from; "" when there is none to name, or no memory to say.
+    static const way_origin_t kNowhere = {.opaque = true};
+    if (!way_referrer_for(WAY_POLICY_UNSAFE_URL, page, &kNowhere, r->from, sizeof(r->from)))
+        r->from[0] = '\0';
+}
+
+const char *way_referer_hop(way_referer_t *r, const way_origin_t *to)
+{
+    r->policy = way_policy_or(r->heard, r->policy);
+    r->heard = WAY_POLICY_UNSAID;
+    char sent[sizeof(r->from)];
+    if (r->from[0] == '\0' || !way_referrer_for(r->policy, r->from, to, sent, sizeof(sent)))
+        sent[0] = '\0';
+    os64_strcopy(r->from, sizeof(r->from), sent);
+    return r->from;
+}
+
+void way_referer_hear(way_referer_t *r, const char *name, size_t name_len, const char *value, size_t value_len)
+{
+    if (!is_nocase(name, name_len, "referrer-policy"))
+        return;
+    if (value == NULL)
+        r->heard = WAY_POLICY_NO_REFERRER;
+    else
+        (void)policy_of_value(value, value_len, &r->heard);
+}
+
+bool way_referer_told(const way_referer_t *r, const way_origin_t *to, char *out, size_t cap)
+{
+    return way_referrer_for(r->asked, r->from, to, out, cap);
+}
+
+bool way_referrer_for(way_policy_t policy, const char *page, const way_origin_t *to, char *out, size_t cap)
+{
+    if (page == NULL || page[0] == '\0' || policy == WAY_POLICY_NO_REFERRER)
         return false;
-    way_origin_t from, to;
-    way_origin_of(referrer, 0, &from);
-    way_origin_of(url, 0, &to);
-    bool same = way_origin_same(&from, &to);
-    bool downgrade = way_url_trustworthy(referrer) && !way_url_trustworthy(url);
+    way_origin_t from;
+    if (!referrer_origin(page, &from))
+        return false;
+    bool same = way_origin_same(&from, to);
+    bool downgrade = os64_streq(from.scheme, "https") && (to->opaque || !os64_streq(to->scheme, "https"));
     bool whole;
-    switch (r->policy) {
+    switch (policy) {
     case WAY_POLICY_ORIGIN: whole = false; break;
     case WAY_POLICY_UNSAFE_URL: whole = true; break;
     case WAY_POLICY_STRICT_ORIGIN:
@@ -1269,11 +1363,15 @@ bool way_referrer_for(const way_request_t *r, const char *referrer, const char *
         whole = false;
         break;
     }
-    if (!strip_referrer(referrer, !whole, out, cap))
+    // § 8.3 step 7: an address longer than WAY_REFERER_BYTES goes as its
+    // origin, and so does one longer than the caller has room for.
+    if (whole && strip_referrer(page, out, cap) && os64_strlen(out) <= WAY_REFERER_BYTES)
+        return true;
+    if (cap < 2 || !way_origin_serialize(&from, out, cap - 1))
         return false;
-    // § 8.3 step 7: an address longer than 4096 bytes goes as its origin.
-    if (whole && os64_strlen(out) > 4096)
-        return strip_referrer(referrer, true, out, cap);
+    size_t n = os64_strlen(out);
+    out[n] = '/';
+    out[n + 1] = '\0';
     return true;
 }
 

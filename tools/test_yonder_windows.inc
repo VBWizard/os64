@@ -73,10 +73,16 @@ static const char *s_sandbox_leaving;
 /* The document that opens the window, and its origin's host. */
 static const char *s_window_referrer=WINDOWS_OPENER_ADDRESS, *s_window_initiator="fixture.test";
 
-/* The child's record of each page it landed: the trip's address, Referer
- * and initiator, and the page's `out` as it was when the next trip came. */
+/* The policies its first pages are asked for under, WAY_POLICY_UNSAID for
+ * one not looked at. */
+static way_policy_t s_window_words[2]={WAY_POLICY_UNSAID,WAY_POLICY_UNSAID};
+
+/* The child's record of each page it landed: the trip's address, Referer,
+ * policy and initiator, and the page's `out` as it was when the next trip
+ * came. */
 typedef struct {
     char url[128], referrer[128], initiator[64], said[256];
+    way_policy_t policy;
     char origin[64];             /* what its Origin line would say, "" for none */
     bool posted, matches;        /* a POST; the one s_window_post says */
     way_order_t order;           /* whose order its lines go in */
@@ -85,7 +91,13 @@ static WindowsLanded s_landed[4];
 /* What the Origin line of a trip's POST says, sent straight to `t->url`. */
 static const char *trip_origin(const yonder_trip_t *t, char *out, size_t cap) {
     way_origin_t to; way_origin_of(t->url,0,&to);
-    if (!way_navigation_origin(&t->metadata,false,&to,out,cap)) out[0]='\0';
+    if (!way_navigation_origin(&t->metadata,t->policy,false,&to,out,cap)) out[0]='\0';
+    return out;
+}
+/* And its Referer line, "" for none. */
+static const char *trip_referer(const yonder_trip_t *t, char *out, size_t cap) {
+    way_origin_t to; way_origin_of(t->url,0,&to);
+    if (!way_referrer_for(t->policy,t->referrer,&to,out,cap)) out[0]='\0';
     return out;
 }
 static bool body_holds(const void *body, size_t length, const char *piece) {
@@ -128,6 +140,7 @@ static bool opened_land(void) {
         WindowsLanded *l=&s_landed[s_nlanded++];
         os64_strcopy(l->url,sizeof(l->url),t->url);
         os64_strcopy(l->referrer,sizeof(l->referrer),t->referrer);
+        l->policy=t->policy;
         os64_strcopy(l->initiator,sizeof(l->initiator),t->metadata.origin.host);
         l->posted=t->has_request && t->request.method==OS64_PAGE_METHOD_POST;
         l->matches=opened_post_matches(t);
@@ -289,6 +302,15 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
               s_leaving!=NULL && strstr(s_leaving,s_sandbox_leaving)!=NULL,name);
         if (s_nlanded!=s_sandbox_landed || s_leaving==NULL || strstr(s_leaving,s_sandbox_leaving)==NULL)
             fprintf(stderr,"opened window (sandbox): landed %d, leaving %s\n",s_nlanded,s_leaving ? s_leaving : "-");
+        for (int i=0;i<2;i++) {
+            if (s_window_words[i]==WAY_POLICY_UNSAID) continue;
+            const char *got=way_policy_name(s_landed[i].policy), *want=way_policy_name(s_window_words[i]);
+            snprintf(name,sizeof(name),"opened window: its page %d names its opener under %s (got %s)",i+1,want,got);
+            bool named=s_nlanded>i && s_landed[i].policy==s_window_words[i] &&
+                       os64_streq(s_landed[i].referrer,WINDOWS_OPENER_ADDRESS);
+            check(named,name);
+            if (!named) fprintf(stderr,"%s\n",name);
+        }
     } else if (s_window_case==WINDOWS_LOCAL) {
         check(s_nlanded==1 && os64_streq(s_landed[0].url,"http://b.test/two.html") &&
               os64_streq(s_landed[0].referrer,""),
@@ -958,6 +980,19 @@ static void windows_named_case(const char *mode) {
     windows_named_over(name);
     s_window_referrer=WINDOWS_OPENER_ADDRESS;
 
+    /* THE POLICY GOES WITH THE ADDRESS (WINDOW_OPEN.md): the page's own for
+     * the window its link opens, and a link's own word over it for one that
+     * finds the window. */
+    s_window_words[0]=WAY_POLICY_UNSAFE_URL; s_window_words[1]=WAY_POLICY_ORIGIN;
+    windows_named_open("<meta name=referrer content=unsafe-url>" WINDOWS_NAMED,2,"window.close");
+    check(frames_js("c.click()") && windows_until(windows_said_hello),"named windows: a page that says unsafe-url opens one");
+    check(frames_js("c.referrerPolicy='origin';c.href='http://b.test/two.html';c.click()"),
+          "named windows: a link that says origin, to the same name");
+    snprintf(name,sizeof(name),"named windows (%s): the window goes under its page's policy, then under the link's",mode);
+    check(windows_counts().opened==1 && windows_counts().found==1,name);
+    windows_named_over(name);
+    s_window_words[0]=s_window_words[1]=WAY_POLICY_UNSAID;
+
     /* An address no window loads is the document's own to refuse. */
     windows_named_open(WINDOWS_NAMED,0,"-");
     check(frames_js("c.href='mailto:someone@fixture.test';c.click();c.target='_blank';c.click()"),
@@ -1433,7 +1468,7 @@ static void windows_post_large_cases(void) {
             fake_field(asked,"Referer",from,sizeof(from));
         } else {
             origin[0]=from[0]='\0';
-            if (t!=NULL) { (void)trip_origin(t,origin,sizeof(origin)); os64_strcopy(from,sizeof(from),t->referrer); }
+            if (t!=NULL) { (void)trip_origin(t,origin,sizeof(origin)); (void)trip_referer(t,from,sizeof(from)); }
         }
         snprintf(name,sizeof(name),"windows post: a form too large for a window, %s, %s",rows[i].name,
                  rows[i].hides ? "hides its page" : "names its page");
@@ -1471,23 +1506,25 @@ static void windows_post_large_cases(void) {
  * address that is not is asked about if the asker's bit says so or the
  * Referer shows it. A record is the other window's word, so one that says
  * nothing silences nothing. And who the request names: the initiator,
- * whether or not a Referer came with it, unless the record hides it. */
+ * whether or not a Referer came with it, unless its policy hides it. */
 static void windows_post_record_cases(void) {
-    static const struct { const char *from, *address; uint8_t bits; bool asks; const char *origin, *name; } rows[]={
-        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,true,"null","the Referer alone"},
-        {"","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,true,"null","the bit alone"},
-        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,true,"null","both"},
-        {"http://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,false,"null","neither"},
-        {"https://a.test/f","https://b.test/s#x",OWL_NAVIGATE_POST,false,"https://a.test","an encrypted address"},
-        {"","https://b.test/s",OWL_NAVIGATE_POST,false,"https://a.test","a document with no address to name"},
-        {"","https://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_NO_REFERRER,false,"null","a hidden page"},
-        {"https://a.test/f","https://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_NO_REFERRER,false,"null",
+    static const struct { const char *from, *address; uint8_t bits; way_policy_t policy; bool asks;
+                          const char *origin, *referer, *name; } rows[]={
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,0,true,"null","","the Referer alone"},
+        {"","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,0,true,"null","","the bit alone"},
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,0,true,"null","","both"},
+        {"http://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,0,false,"null","http://a.test/","neither"},
+        {"https://a.test/f","https://b.test/s#x",OWL_NAVIGATE_POST,0,false,"https://a.test","https://a.test/",
+         "an encrypted address"},
+        {"","https://b.test/s",OWL_NAVIGATE_POST,0,false,"https://a.test","","a document with no address to name"},
+        {"","https://b.test/s",OWL_NAVIGATE_POST,WAY_POLICY_NO_REFERRER,false,"null","","a hidden page"},
+        {"https://a.test/f","https://b.test/s",OWL_NAVIGATE_POST,WAY_POLICY_NO_REFERRER,false,"null","",
          "a hidden page whose address came all the same"},
     };
     char name[200];
     for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
         windows_load("<p id=out>-</p>");
-        owl_navigate_t n={.bits=rows[i].bits,
+        owl_navigate_t n={.bits=rows[i].bits,.referrer_policy=(uint8_t)rows[i].policy,
                           .address={(const uint8_t *)rows[i].address,(uint32_t)strlen(rows[i].address)},
                           .from={(const uint8_t *)rows[i].from,(uint32_t)strlen(rows[i].from)},
                           .initiator={(const uint8_t *)"https://a.test",14},
@@ -1503,11 +1540,11 @@ static void windows_post_record_cases(void) {
               memcmp(t->request.body,"q=1",3)==0 && os64_streq(t->request.content_type,"text/plain") &&
               strncmp(t->url,rows[i].address,strcspn(rows[i].address,"#"))==0 &&
               g.stream.has_fragment==(strchr(rows[i].address,'#')!=NULL),name);
-        char origin[64]="";
-        snprintf(name,sizeof(name),"windows post: by %s, its Origin is %s",rows[i].name,rows[i].origin);
-        const bool hides=(rows[i].bits&OWL_NAVIGATE_NO_REFERRER)!=0;
+        char origin[64]="", referer[64]="";
+        snprintf(name,sizeof(name),"windows post: by %s, its Origin is %s and its Referer [%s]",rows[i].name,
+                 rows[i].origin,rows[i].referer);
         check(t!=NULL && os64_streq(trip_origin(t,origin,sizeof(origin)),rows[i].origin) &&
-              os64_streq(t->referrer,hides ? "" : rows[i].from),name);
+              os64_streq(trip_referer(t,referer,sizeof(referer)),rows[i].referer),name);
         fnav_trip_drop();
         load_drop();
     }

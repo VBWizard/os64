@@ -448,6 +448,7 @@ typedef struct {
     bool same_document;      // it named this document then (os64_page_link_t's)
     const char *target;      // what it is aimed at (os64_page_target); NULL for nothing
     const char *rel;         // NULL without one
+    const char *referrerpolicy;  // the attribute as written; NULL without one
     const char *download;    // the attribute's value, "" when it is bare; NULL without one
 } os64_page_link_ask_t;
 // `link` read against `doc`'s base, `fallback` standing for a document with
@@ -938,9 +939,6 @@ typedef struct {
     // place. It goes with the request so that the page the answer makes can
     // say so, however long the request waits.
     bool in_place;
-    // THE FACE'S WORD too, false from libpage: whoever answers is not told
-    // which page the form was on, in `Referer` or in `Origin`.
-    bool no_referrer;
     // THE FACE'S WORD too, false from libpage: the form starts a window
     // that has no opener.
     bool unopened;

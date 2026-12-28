@@ -201,8 +201,10 @@ typedef struct {
     void (*alert)(void *opaque, const char *utf8, size_t length);
     // A `src` script's fetch: the host submits it and answers its job id, 0
     // when it could not; the source comes back through yonder_scripts_fetched.
+    // `policy` is the element's own `referrerpolicy`, WAY_POLICY_UNSAID for
+    // none.
     uint64_t (*fetch)(void *opaque, uint64_t serial, uint32_t token, const char *url,
-                      const char *fallback);
+                      const char *fallback, way_policy_t policy);
     void (*cancel)(void *opaque, uint64_t job);
     // A `src` script or a module compiled from its source, whose body the
     // cache holds: its blob (libjs's, taken) to be kept where `where` says
@@ -294,11 +296,12 @@ typedef struct {
     // (yonder_frame_document_t.sandbox).
     uint32_t sandbox;
     // The policies the document was born with and its response's status
-    // (os64_dom_options_t.policies and response_status): a root's are its
-    // response's, a frame's member takes its document's
+    // (os64_dom_options_t.policies, referrer_policy and response_status): a
+    // root's are its response's, a frame's member takes its document's
     // (yonder_frame_document_t), `policies_asked` with them. Borrowed for
     // the call: the host holds the list for the binding it makes later.
     struct way_csp_list *policies;
+    way_policy_t referrer_policy;
     bool policies_asked;
     uint16_t response_status;
     // A root's own opaque origin when `sandbox` refuses it one: the host
@@ -530,10 +533,12 @@ typedef struct {
     // kept window's arrival carries; 0 for none.
     uint32_t sandbox;
     // The policies it was born with, borrowed (the member holds its own),
-    // and its response's status, 0 for a document no response made; and
-    // whether the window it shows in showed one before, made no binding
-    // of, whose policies required (os64_dom_options_t.policies_asked).
+    // the referrer policy among them, and its response's status, 0 for a
+    // document no response made; and whether the window it shows in showed
+    // one before, made no binding of, whose policies required
+    // (os64_dom_options_t.policies_asked).
     struct way_csp_list *policies;
+    way_policy_t referrer_policy;
     bool policies_asked;
     uint16_t response_status;
     // Its navigation timing as far as it has gone, copied at admission and
@@ -740,9 +745,11 @@ void yonder_frame_free(yonder_frame_t *frame);
 // navigation's time origin is), and the blob: entry libdom took at the ask
 // for a blob: address (`blob`, frames.h's request.blob), a hold of this
 // copy's own that its taker releases (NULL for none), the asking
-// document's policies then (`policies`, held as the blob is), which a
-// document made of the asker's takes, and the source's sandbox word
-// (`sandbox`, the request's `restrictions`). It names no window
+// document's policies then (`policies`, held as the blob is, and
+// `referrer_policy`), which a document made of the asker's takes, the
+// referrer policy the request itself goes under (`request_policy`), and
+// the source's sandbox word (`sandbox`, the request's `restrictions`). It
+// names no window
 // of the source's: a request outlives its source (frames.h § NAVIGATION),
 // which may have been removed, replaced or navigated since.
 typedef struct {
@@ -755,6 +762,7 @@ typedef struct {
     uint64_t asked_us;
     os64_dom_blob_t *blob;
     struct way_csp_list *policies;
+    way_policy_t referrer_policy, request_policy;
     uint32_t sandbox;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was

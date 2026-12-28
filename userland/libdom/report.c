@@ -236,7 +236,7 @@ static uint32_t script_record(os64_dom_t *dom, const char *address, bool muted,
         os64_memcpy(copy, address, n);
     }
     dom->script_names[dom->script_name_count] = (struct DScriptName){
-        copy, options != NULL ? *options : (os64_dom_script_options_t){0}, muted};
+        copy, options != NULL ? *options : OS64_DOM_SCRIPT_SAYS_NOTHING, muted};
     return dom->script_name_count++;
 }
 
@@ -725,13 +725,13 @@ void d_script_leave(os64_dom_t *dom, const DScripts *before, bool top)
 
 void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_options_t *options)
 {
-    *options = (os64_dom_script_options_t){0};
+    *options = OS64_DOM_SCRIPT_SAYS_NOTHING;
     const os64_html_attr_t *cors = os64_html_attr_ns(element, NULL, "crossorigin");
     const os64_html_attr_t *policy = os64_html_attr_ns(element, NULL, "referrerpolicy");
     options->cors = cors != NULL;
     if (cors != NULL && os64_streq_nocase(cors->value, "use-credentials"))
         options->credentials = WAY_CREDENTIALS_INCLUDE;
-    if (policy != NULL) (void)way_policy_named(policy->value, os64_strlen(policy->value), &options->policy);
+    options->policy = way_policy_written(WAY_POLICY_WRITER_PLAIN, policy != NULL ? policy->value : NULL);
 }
 
 /* The number of a script at `address`, or of an inline one: the page's
@@ -742,7 +742,7 @@ void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_op
 static uint32_t script_number(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options)
 {
     bool says = options != NULL && (options->credentials != WAY_CREDENTIALS_SAME_ORIGIN ||
-                                    options->policy != (way_policy_t)0);
+                                    options->policy != WAY_POLICY_UNSAID);
     if (address == NULL && !says) return D_SCRIPT_PAGE;
     bool muted = address != NULL && foreign(dom, address);
     uint32_t script = script_record(dom, address, muted, options);
@@ -780,7 +780,7 @@ void d_script_timer_name(os64_dom_t *dom, char *out, size_t cap)
 os64_dom_imports_t os64_dom_script_imports(const os64_dom_t *dom, const char *name,
                                            os64_dom_script_options_t *options, const char **address)
 {
-    *options = (os64_dom_script_options_t){0};
+    *options = OS64_DOM_SCRIPT_SAYS_NOTHING;
     *address = NULL;
     uint32_t script = dom != NULL ? script_named(dom, name) : D_NO_SCRIPT;
     if (script == D_NO_SCRIPT) return OS64_DOM_IMPORT_DOCUMENT;

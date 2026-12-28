@@ -76,6 +76,7 @@ int64_t yonder_trip_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void
     way_leg_t leg = way_leg_as(trip->session, trip->agent, trip->identity);
     leg.metadata = trip->metadata;
     os64_strcopy(leg.referrer, sizeof(leg.referrer), trip->referrer);
+    leg.policy = trip->policy;
     leg.face = trip->frame != NULL ? (way_face_t){&r, frame_confirm, run_cancelled, NULL}
                                    : (way_face_t){&r, run_confirm, run_cancelled, run_progress};
     leg.pictures = OS64_IMAGE_ACCEPT;

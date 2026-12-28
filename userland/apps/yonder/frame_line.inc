@@ -34,6 +34,7 @@ typedef enum { LINE_UNJUDGED, LINE_SHOWN, LINE_HIDDEN } LineState;
 typedef struct FrameLine {
     // os64_malloc'd, and NULL for a file that cannot be saved from here.
     char *url, *referrer, *disposition;
+    way_policy_t policy;            // what `referrer` is named under
     way_origin_t initiator;
     os64_dom_blob_t *blob;          // a blob: address's entry, held
     yonder_offer_says_t says;
@@ -127,7 +128,8 @@ static void frame_line_set(Page *c, const FrameFile *f)
     FrameLine *line = os64_calloc(1, sizeof(*line));
     if (line != NULL && why == NULL) {
         line->url = text_copy(f->url);
-        line->referrer = text_copy(f->referrer);
+        line->referrer = text_copy(f->referrer.page);
+        line->policy = f->referrer.policy;
         line->disposition = text_copy(f->disposition != NULL ? f->disposition : "");
         if (line->url == NULL || line->referrer == NULL || line->disposition == NULL) {
             frame_line_free(line);
@@ -272,7 +274,7 @@ static void frame_line_ask(Page *c)
     way_metadata_t asked;
     way_metadata_frame(&asked, &line->initiator);
     asked.activation = true;
-    const char *why = download_ask(line->url, line->referrer, &asked,
+    const char *why = download_ask(line->url, (Referrer){line->referrer, line->policy}, &asked,
                                    line->disposition[0] != '\0' ? line->disposition : NULL, line->blob);
     if (why != NULL) {
         frame_file_unsaved(c, line->url, why);

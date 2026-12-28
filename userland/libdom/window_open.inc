@@ -1057,9 +1057,11 @@ static bool frameless_named(const os64_dom_t *dom, const char *name, size_t leng
 }
 
 /* An existing context navigated as `<its window>.location.href = address`
- * is: the same door and its permission. `window` is the window a
- * standalone binding opens in, which has no context. */
-static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSContext *ctx, const char *address)
+ * is: the same door and its permission, but for `noreferrer`, whose request
+ * names nobody. `window` is the window a standalone binding opens in, which
+ * has no context. */
+static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSContext *ctx, const char *address,
+                             bool noreferrer)
 {
     os64_dom_t *target = context ? d_browsing_context_target(context, d_browsing_context_generation(context)) : window;
     if (!target) return JS_UNDEFINED;
@@ -1078,7 +1080,10 @@ static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSCo
     }
     JSValue text = JS_NewString(ctx, address);
     if (JS_IsException(text)) return text;
+    /* Nothing asks between the two: converting a string runs no script. */
+    target->asked_noreferrer = noreferrer;
     JSValue result = location_member(target, ctx, target->location->value, text, L_HREF, true);
+    target->asked_noreferrer = false;
     JS_FreeValue(ctx, text);
     return result;
 }
@@ -1147,7 +1152,7 @@ JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
          * returned, except a named frame asked with noopener (other
          * browsers differ: WINDOW_OPEN.md § WO.2, as built). */
         if (address[0]) {
-            JSValue navigated = open_navigate(dom, chosen, ctx, address);
+            JSValue navigated = open_navigate(dom, chosen, ctx, address, asked.noreferrer);
             if (JS_IsException(navigated)) goto done;
             JS_FreeValue(ctx, navigated);
         }

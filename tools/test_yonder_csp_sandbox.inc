@@ -63,8 +63,7 @@ static void csp_root_cases(const char *mode) {
     way_origin_t asks;
     request_origin(&g.page,7,&asks);
     snprintf(what,sizeof(what),"csp sandbox (%s): its origin is opaque, and its requests ask as one with no Referer",mode);
-    check(o.opaque && asks.opaque && os64_streq(request_referrer(&g.page),"") &&
-          os64_streq(page_referrer_address(&g.page),""),what);
+    check(o.opaque && asks.opaque && os64_streq(page_referrer_address(&g.page),""),what);
     /* The next document is its own response's: no word, and its script
      * runs with its tuple origin. */
     start_trip("http://fixture.test/next",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
@@ -216,7 +215,7 @@ static void csp_root_asks_cases(const char *mode) {
          * allow-same-origin, from its tuple. */
         csp_page(word,"<p>again</p>");
         settled=csp_settled();
-        reload_as(WAY_BY_PAGE);
+        reload_as(WAY_BY_PAGE,NULL);
         t=fnav_trip();
         snprintf(what,sizeof(what),"csp sandbox (%s): its own reload is asked %s",mode,
                  same ? "from its tuple" : "with no Referer from an opaque origin");
@@ -232,7 +231,7 @@ static void csp_root_asks_cases(const char *mode) {
         settled=csp_settled();
         g.page.sent=(os64_page_request_t){.url=copy_text("http://fixture.test/final"),.method=OS64_PAGE_METHOD_POST,
                                           .scheme="http",.leaves_machine=true};
-        reload_as(WAY_BY_PAGE);
+        reload_as(WAY_BY_PAGE,NULL);
         bool resent=g.asker==ASK_REQUEST;
         if (resent) bar_answered(true);
         t=fnav_trip();
@@ -915,7 +914,7 @@ static const yonder_download_job_t *csp_download_yes(void) {
     if (s_ask.url==NULL) return NULL;
     char *url=s_ask.url, *referrer=s_ask.referrer;
     s_ask.url=s_ask.referrer=NULL;
-    download_start(url,referrer,&s_ask.asked,"/home/downloads/f.txt",false,NULL);
+    download_start(url,referrer,s_ask.policy,&s_ask.asked,"/home/downloads/f.txt",false,NULL);
     return door_download;
 }
 
@@ -977,11 +976,14 @@ static void csp_root_attachment_case(void) {
  * question to download_start as downloads_turn does. */
 static void csp_root_download_case(const char *mode) {
     char what[200];
-    for (int sandboxed=1; sandboxed>=0; sandboxed--) {
+    static const struct { bool sandboxed; way_policy_t word; } kSaves[]={
+        {true,WAY_POLICY_UNSAID}, {false,WAY_POLICY_UNSAID}, {false,WAY_POLICY_NO_REFERRER}};
+    for (size_t i=0;i<sizeof(kSaves)/sizeof(kSaves[0]);i++) {
+        const bool sandboxed=kSaves[i].sandboxed;
         csp_page_at("https://fixture.test/page",sandboxed ? WAY_SANDBOX_ALL : 0,"<p>a page</p>");
         bool settled=csp_settled();
         int dirs=csp_downloads_folder();
-        download_ask_page("http://fixture.test/f.txt", NULL);
+        download_ask_page("http://fixture.test/f.txt", kSaves[i].word);
         nfake_dirs=dirs;
         os64_work_id_t (*was)(const os64_work_t *)=pool_submit_hook;
         int32_t row=s_ndownloads;
@@ -998,6 +1000,9 @@ static void csp_root_download_case(const char *mode) {
                   !job->hooks.metadata.origin.opaque && os64_streq(job->hooks.metadata.origin.host,"fixture.test") &&
                   job->hooks.metadata.activation,what);
         }
+        snprintf(what,sizeof(what),"csp sandbox (%s): a Save is asked under its element's word, else the page's",mode);
+        check(job!=NULL && job->hooks.policy==way_policy_or(kSaves[i].word,WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN),
+              what);
         if (door_download!=NULL) yonder_download_release(door_download,NULL);
         while (s_ndownloads>row) download_forget(s_ndownloads-1);
         pool_submit_hook=was;

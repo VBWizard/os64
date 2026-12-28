@@ -210,7 +210,7 @@ runs as an ordinary window with no opener.
 | HELLO | both, first | version; from the opener also the name, the size, the cookie mode, and `noopener` | the link is up |
 | JAR | both | cookie changes (§ 8) | sent before any record below that the other side might act on |
 | STATE | both | the document's address and its origin, serialized | sent at HELLO and at every commit: the mirror. An address does not always say its document's origin (a popup's first `about:blank` is its opener's; a `data:` document's is opaque), so the origin travels too; before HELLO the mirror is `about:blank` of the opener document's origin (§ WO.2, as built) |
-| NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the referrer to send or none, whether the ask had the person's activation, (on the first, from the opener) the opener policy the first document starts from (§ 6), and, for a form's POST, its type and body, whether it leaves an encrypted document and whether it hides its page (§ WO.5, as built, A form's POST) | the first load; `w.location = ...`; `opener.location = ...` |
+| NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the address its Referer is made of or none, and the referrer policy it is made under (the asking element's own word, else the document's), whether the ask had the person's activation, (on the first, from the opener) the opener policy the first document starts from (§ 6), and, for a form's POST, its type and body and whether it leaves an encrypted document (§ WO.5, as built, A form's POST) | the first load; `w.location = ...`; `opener.location = ...` |
 | MESSAGE | both | sender's origin, target origin, a packed clone | `postMessage` |
 | FOCUS | both | none | `focus()` |
 | CLOSE | opener to opened | none | `w.close()` |
@@ -982,8 +982,7 @@ and dispatches nothing, the listeners counted outside the page's runtime.
 the arrival's own refusals fail 90 arrivals.
 
 **Booked** (DEBTS.md § Classic browser scripting): the mirror's other
-keys; `noreferrer` on an existing context; HTML's termination nesting
-level; `w.opener` after the opened window disowned; the name search's
+keys; HTML's termination nesting level; `w.opener` after the opened window disowned; the name search's
 reach and order; `window.name` with frames off and across navigations; a
 `MessagePort` across a link; `window.open` with the Modern Web switch off.
 The row "`open()` with three arguments opens nothing" is paid.
@@ -1840,7 +1839,9 @@ N; asked later N` (opened: lanes this side gave; closed: PORT_CLOSEs sent
 and taken; asked later: each time the page answered that a record waits,
 so a stuck one shows as a count that climbs).
 
-**Another version.** HELLO's version is 2. A window started by an opener
+**Another version.** HELLO's version is `OWL_VERSION`: 2 when the ports
+came, 4 when NAVIGATE gained a referrer policy (ORIGIN.md § 11a), 5 since
+it carries a form's POST (§ WO.5, as built). A window started by an opener
 of another version (an older yonder still running after an install)
 answers with its own HELLO and says on its status line that it was
 opened by another version of yonder, and to restart yonder; the opener,
@@ -1896,7 +1897,7 @@ question bar; Settings' windows row; the status lines; and the doors that
 reach it besides `window.open`: a link or a form aimed at `_blank` or at
 a window's name.
 No kernel, ABI or libos64 change. owl carries a form's POST (below), which
-is `OWL_VERSION` 3.
+is `OWL_VERSION` 5.
 
 **Admission** is `links_open`, read from what `windows_ask` gathers the
 moment a document asks (yonder.c): the setting, the asking context and its
@@ -1998,15 +1999,12 @@ again, and Back to it asks for its address, by the rules every page has.
   enough: a record with the bit clear silences nothing the Referer shows.
   The bit travels in the record alone and is sent to no server.
 - **A form that hides its page** (`rel=noreferrer`) sends no Referer and
-  `Origin: null`, as in Chrome 159. The NAVIGATE says so with a bit
-  (`OWL_NAVIGATE_NO_REFERRER`): an empty Referer alone does not, since a
-  document with no address to name still names its origin. The request goes
-  under the policy no-referrer, which the window's Reload keeps. One over
-  the bound hides its page where it is sent in place: the size of a form
-  does not change who is told. The bit says one policy of the eight; a
-  NAVIGATE that carries the asking document's own (DEBTS, "A document's own
-  `Referrer-Policy` header is not read") says this one in the same byte and
-  has no use for it.
+  `Origin: null`, as in Chrome 159. The NAVIGATE says so in its referrer
+  policy, which is then no-referrer (ORIGIN.md § 11a): an empty Referer
+  alone does not, since a document with no address to name still names its
+  origin. The window's Reload keeps the policy. One over the bound hides its
+  page where it is sent in place: the size of a form does not change who is
+  told.
 - **Whose act it is.** `Sec-Fetch-User: ?1` goes when the asker had the
   person's activation as it asked, for a form, a link and a script's
   address alike, and the window's Reload says it again. A form that starts

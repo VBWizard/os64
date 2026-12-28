@@ -39,12 +39,15 @@ typedef struct Followed {
     // origin, encryption and sandbox word (`restrictions`). The snapshot's
     // other fields are the policy's and are not written.
     os64_dom_frame_nav_snapshot_t from;
+    // What the request names that address under: the element's own word,
+    // else the asker's policy then.
+    way_policy_t policy;
     // `activated`: a person's act, or the asker's activation live (PageAsk).
     bool by_person, activated, replace;
     way_ask_t way;
     uint64_t at_us;
     os64_dom_blob_t *blob;              // held
-    way_csp_list_t *policies;           // held (followed_policies)
+    Policies policies;                  // `csp` held (followed_policies)
     char url[];                         // the whole address, its fragment included
 } Followed;
 
@@ -52,7 +55,7 @@ static void followed_free(Followed *f)
 {
     os64_page_request_free(&f->request);
     os64_dom_blob_release(f->blob);
-    way_csp_release(f->policies);
+    way_csp_release(f->policies.csp);
     os64_free(f);
 }
 
@@ -77,7 +80,8 @@ static void followed_drop(Page *p)
 static void followed_perform(Page *p)
 {
     Followed *f = followed_take(p);
-    PageAsk ask = {.from = f->from.source_url, .origin = &f->from.source_origin, .by_person = f->by_person,
+    PageAsk ask = {.from = f->from.source_url, .policy = f->policy,
+                   .origin = &f->from.source_origin, .by_person = f->by_person,
                    .replace = f->replace, .base = f->from.source_base[0] != '\0' ? f->from.source_base : NULL,
                    .encrypted = f->from.source_encrypted, .at_us = f->at_us, .blob = f->blob, .policies = f->policies,
                    .request = &f->request, .way = f->way, .sandbox = (uint32_t)f->from.restrictions,
@@ -114,8 +118,8 @@ static bool followed_leaves(const Page *p)
 // The policies a document that `asker`'s link or form to `url` makes in
 // `target` takes, as they stand now, held (TRUSTED_TYPES.md § 5.3): the
 // asker's, but for about:srcdoc, whose document is made of the one holding
-// the iframe, whoever asks (libdom's navigation_policies, for a location).
-static way_csp_list_t *followed_policies(Page *asker, Page *target, const char *url)
+// the iframe, whoever asks (libdom's navigation_policies_of, for a location).
+static Policies followed_policies(Page *asker, Page *target, const char *url)
 {
     static const char kSrcdoc[] = "about:srcdoc";
     bool srcdoc = target->parent != NULL && before_fragment(url) == sizeof(kSrcdoc) - 1 &&
@@ -323,17 +327,12 @@ static window_fit_t form_fits_window(const os64_page_request_t *request)
 }
 
 // A form kept in its own place by its size carries that word with its
-// request (os64_page_request_t.in_place), and hides its page if the window
-// would have (rel=noreferrer): a form's size changes nothing about who is
-// told.
+// request (os64_page_request_t.in_place).
 static Page *form_aimed(Page *p, os64_page_form_ask_t *ask)
 {
     if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE)
         return p;
-    const admit_t door = admit_door(ask->target, ask->rel);
-    Page *target = aimed_page(p, door, form_fits_window(&ask->request), &ask->request.in_place);
-    ask->request.no_referrer = ask->request.in_place && door.noreferrer;
-    return target;
+    return aimed_page(p, admit_door(ask->target, ask->rel), form_fits_window(&ask->request), &ask->request.in_place);
 }
 
 // `address`, a javascript: address of the document `from` describes, that
@@ -376,13 +375,10 @@ static bool followed_address(const char *url, const char *fragment, bool has_fra
 // aimed elsewhere, read as it acted, goes to `target` (aimed_page of
 // `door`), or, for NULL, to a window (windows_aimed): `request`, taken
 // here, `blob` the entry a blob: address named, `by_person` a press or a
-// submission of theirs. In a Page `rel=noreferrer` empties a link's
-// Referer, and not a form's, as Chrome 159 sends them, but for a form that
-// a window could not take (form_aimed); a window's is windows_ask's. A
-// local page's address is not a Referer and stays, being what lets it name
-// another file.
+// submission of theirs. `word`, the policy the element itself says
+// (link_policy, form_sent), WAY_POLICY_UNSAID for none.
 static void frame_followed(Page *c, Page *target, os64_page_request_t *request, admit_t door, bool link,
-                           os64_dom_blob_t *blob, bool by_person)
+                           way_policy_t word, os64_dom_blob_t *blob, bool by_person)
 {
     const bool code = os64_streq(request->scheme, "javascript");
     char address[OS64_FETCH_URL_MAX];
@@ -395,9 +391,8 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
     }
     if (target == NULL) {
         links_sent_t sent = {.type = request->content_type, .body = request->body, .body_length = request->body_len,
-                             .downgrade = page_encrypted(c) && os64_streq(request->scheme, "http"),
-                             .no_referrer = door.noreferrer};
-        windows_aimed(c, address, request->method == OS64_PAGE_METHOD_POST ? &sent : NULL, door, by_person);
+                             .downgrade = page_encrypted(c) && os64_streq(request->scheme, "http")};
+        windows_aimed(c, address, request->method == OS64_PAGE_METHOD_POST ? &sent : NULL, door, word, by_person);
         os64_page_request_free(request);
         return;
     }
@@ -441,9 +436,7 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
         return;
     }
     f->request.downgrade = f->from.source_encrypted && os64_streq(f->request.scheme, "http");
-    if (((link && door.noreferrer) || f->request.no_referrer) &&
-        !(os64_strlen(f->from.source_url) >= 7 && os64_memcmp(f->from.source_url, "file://", 7) == 0))
-        f->from.source_url[0] = '\0';
+    f->policy = way_policy_or(word, page_referrer_policy(c));
     f->by_person = by_person;
     f->activated = activated;
     f->replace = page_navigation_replaces(target, link && activated);
@@ -486,7 +479,8 @@ static void frame_link_followed(Page *c, Page *target, const os64_page_link_ask_
         return;
     }
     request.has_fragment = link->href.has_fragment;
-    frame_followed(c, target, &request, admit_door(link->target, link->rel), true, blob, by_person);
+    frame_followed(c, target, &request, admit_door(link->target, link->rel), true, link_policy(link), blob,
+                   by_person);
 }
 
 // The page's own link is its binding's to keep (navigation_perform), but for

@@ -238,7 +238,6 @@ typedef struct {
     const uint8_t *body;   // `body_length` bytes
     size_t body_length;
     bool downgrade;        // the form's document came encrypted and its address is not
-    bool no_referrer;      // the form hides its page (rel=noreferrer)
 } links_sent_t;
 
 typedef struct {
@@ -256,9 +255,12 @@ typedef struct {
     bool popup, noopener, noreferrer;
     uint8_t cookies;        // below OWL_COOKIE_MODES
     // The asking document: its address and origin now, and the snapshot a
-    // script's own navigation takes (`from`: its referrer, "" when cut).
+    // script's own navigation takes (`from`: the address its Referer is made
+    // of, "" for none; `from_policy`, the referrer policy the load goes
+    // under, as NAVIGATE carries it: owl.h).
     const char *document_address, *document_origin;
     const char *from;
+    uint8_t from_policy;
     // `activation`: the asking document's transient activation (a press in
     // the last moments). `pressed`: the person's own press of a link or a
     // form, never asked about. `touched`: the top document has been used
@@ -435,11 +437,12 @@ void links_break(links_t *t, links_token_t link, uint32_t rule);
 // deadline (links_wake_us).
 links_answer_t links_close(links_t *t, links_token_t link, uint64_t now_us);
 links_answer_t links_focus(links_t *t, links_token_t link);
-// `sent`: a form's POST, copied into the record; NULL for a GET. For a
-// window not started yet this is its first navigation, in place of the one
-// asked before it, that one's body and all.
+// `from`, `from_policy`: links_open_ask_t's. `sent`: a form's POST, copied
+// into the record; NULL for a GET. For a window not started yet this is its
+// first navigation, in place of the one asked before it, that one's body and
+// all.
 links_answer_t links_navigate(links_t *t, links_token_t link, const char *address, bool replace, const char *from,
-                              const char *initiator, bool activation, const links_sent_t *sent);
+                              uint8_t from_policy, const char *initiator, bool activation, const links_sent_t *sent);
 // window.opener = null: the flag a later document's birth reads.
 void links_disown(links_t *t);
 bool links_disowned(const links_t *t);
