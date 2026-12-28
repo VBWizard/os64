@@ -661,6 +661,9 @@ bool yonder_frame_media_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
 // or its dispatch failed).
 bool yonder_frame_owed_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+// The reactions and mutation records the agent is owed
+// (yonder_scripts_reactions_run), run as those fires run a task.
+bool yonder_frame_reactions_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The birth loads the frame's document is owed (yonder_scripts_births),
 // run as those fires run a task.
 bool yonder_frame_births_fire(yonder_frame_t *frame, os64_js_outcome_t *out);

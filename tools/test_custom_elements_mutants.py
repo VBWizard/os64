@@ -279,6 +279,19 @@ mutants = [
     ('ce-stop-out-of-the-tree', SCRIPTS_C,
      '    if (os64_html_shadow_including_root(script)->kind != OS64_HTML_DOCUMENT)\n        return YONDER_STOP_RESUME;\n',
      '', [WINDOW]),
+    # The same checkpoint in a frame: its parse stops undecided, the frame's
+    # turn runs what is owed, and the script is decided after it.
+    ('ce-frame-stop-decided-early', YONDER_C,
+     '        if (yonder_scripts_reactions_owed(yonder_frame_member(c->frame_host))) {\n            l->stopped = l->undecided = true;',
+     '        if (false) {\n            l->stopped = l->undecided = true;', [WINDOW]),
+    ('ce-frame-checkpoint', YONDER_C, '        ran = yonder_frame_reactions_fire(c->frame_host, out);\n',
+     '        ran = false;\n', [WINDOW]),
+    # A callback that writes replaces the load it was called for.
+    ('ce-frame-load-replaced', YONDER_C, '            if (c->load != l || !l->undecided || !yonder_scripts_alive(m))\n                return ran;\n',
+     '', [WINDOW]),
+    # Another realm's turn can run what the agent owes; the script is then
+    # decided with no task run, and may be one the parse waits for.
+    ('ce-frame-decided-not-ready', YONDER_C, '        if (ran || !frame_stop_due(c))\n', '        if (ran)\n', [WINDOW]),
     ('ce-census-message', YONDER_C,
      '        else if (yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {',
      '        else if (false && yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {', [WINDOW]),
