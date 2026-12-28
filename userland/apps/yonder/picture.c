@@ -367,6 +367,7 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
         request.request.mode=mode==1?WAY_MODE_NO_CORS:WAY_MODE_CORS;
         request.request.credentials=mode==2?WAY_CREDENTIALS_SAME_ORIGIN:WAY_CREDENTIALS_INCLUDE;
         request.request.redirect=WAY_REDIRECT_FOLLOW;
+        request.icon=j->hooks.metadata.dest==WAY_DEST_ICON;
         request.request.policy=j->hooks.policy;
         /* The document's origin, which hooks_ask_from set: a frame's about:blank
          * document is of the origin it inherited, which its address, the
@@ -382,6 +383,7 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
             p->served = got->served;
             p->body_bytes = got->body_len;
         }
+        if(got&&got->ok)p->http_status=got->status;
         p->status=OS64_IMAGE_IO_ERROR;
         if(got&&got->ok&&got->status>=200&&got->status<300&&got->has_body) {
             char type[WAY_MIME_SERIALIZED_MAX]={0};
@@ -410,6 +412,7 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
         return 0;
     }
     p->fetched = true;
+    p->http_status = body.status;
     p->served = body.served;
     p->body_bytes = body.len;
     // An error's body is the server's page about the error, not the picture.

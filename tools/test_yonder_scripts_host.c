@@ -671,6 +671,12 @@ static unsigned request_cancels;
 static struct { os64_work_id_t id; yonder_webfont_job_t *job; } font_jobs[32];
 static int nfont_jobs;
 static unsigned font_cancels;
+/* A page's icon, asked for after every page's `load`: refused, as by a full
+ * pool, unless a case holds them (test_yonder_icon.inc). */
+static struct { os64_work_id_t id; void *job; } icon_jobs[8];
+static int nicon_jobs;
+static unsigned icon_submits;
+static bool icon_hold;
 /* A frame's trip too: held until a case runs it (frame_land), counted
  * when the window cancels one. */
 static struct { os64_work_id_t id; yonder_trip_t *job; } frame_jobs[16];
@@ -716,6 +722,9 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
     for(int i=0;i<nfont_jobs;i++) if(font_jobs[i].id==id) {
         os64_free(font_jobs[i].job); font_jobs[i]=font_jobs[--nfont_jobs]; font_cancels++; return;
     }
+    for(int i=0;i<nicon_jobs;i++) if(icon_jobs[i].id==id) {
+        yonder_icon_release(icon_jobs[i].job,NULL); icon_jobs[i]=icon_jobs[--nicon_jobs]; return;
+    }
     for(int i=0;i<nrequest_jobs;i++) if(request_jobs[i].id==id) {
         yonder_fetch_release(request_jobs[i].job,NULL); request_jobs[i]=request_jobs[--nrequest_jobs];
         request_cancels++; return;
@@ -731,6 +740,12 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
 }
 os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work) {
     (void)pool;
+    if(pool_submit_hook==NULL && *(const uint32_t *)work->job==YONDER_JOB_ICON) {
+        if(!icon_hold || nicon_jobs==8) return 0;
+        icon_submits++;
+        icon_jobs[nicon_jobs].id=++pool_ids; icon_jobs[nicon_jobs].job=work->job;
+        return icon_jobs[nicon_jobs++].id;
+    }
     if(!pool_open) { check(false,"unexpected background submission"); return 0; }
     if(pool_submit_hook!=NULL) return pool_submit_hook(work);
     if(*(const uint32_t *)work->job==YONDER_JOB_SCRIPT) {
@@ -988,7 +1003,22 @@ os64_image_status_t os64_image_decode(const uint8_t *bytes,size_t len,os64_image
             out->width=w; out->height=h; return OS64_IMAGE_OK;
         }
     }
+    /* An ICO: its magic, then a byte a picture, its side. Which one is given
+     * for `want` is libimage's rule cut short: the nearest, a side of 0
+     * wanted giving the first. */
+    if(len>4 && !memcmp(bytes,"\0\0\1\0",4)) return os64_image_decode_near(bytes,len,0,out);
     return OS64_IMAGE_UNKNOWN_FORMAT;
+}
+os64_image_status_t os64_image_decode_near(const uint8_t *bytes,size_t len,uint32_t want,os64_image_t *out) {
+    memset(out,0,sizeof(*out));
+    if(len<=4 || memcmp(bytes,"\0\0\1\0",4)) return OS64_IMAGE_UNKNOWN_FORMAT;
+    uint32_t side=bytes[4];
+    for(size_t i=5;want>0 && i<len;i++)
+        if(abs((int)bytes[i]-(int)want)<abs((int)side-(int)want)) side=bytes[i];
+    out->pixels=os64_malloc((size_t)side*side*4); if(!out->pixels) return OS64_IMAGE_NO_MEMORY;
+    for(uint32_t i=0;i<side*side;i++) out->pixels[i]=0xff000000u|side;     /* its blue says which */
+    out->width=out->height=side;
+    return OS64_IMAGE_OK;
 }
 os64_image_status_t os64_image_sequence_decode(const uint8_t *bytes,size_t len,
                                                os64_image_sequence_t **out) {
@@ -24462,6 +24492,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
 #include "test_yonder_referrer_policy.inc"
+#include "test_yonder_icon.inc"
 #include "test_yonder_link_asks.inc"
 #include "test_yonder_script_asks.inc"
 #include "test_yonder_followed.inc"
@@ -24588,6 +24619,8 @@ int main(void)
             module_request_cases();
         } else if (os64_streq(only,"policy")) {
             referrer_policy_cases();
+        } else if (os64_streq(only,"icon")) {
+            icon_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25191,6 +25224,7 @@ int main(void)
     frames_sandbox_cases();
     csp_sandbox_cases();
     referrer_policy_cases();
+    icon_cases();
     frames_blob_cases();
     frames_local_cases();
     frame_file_cases();

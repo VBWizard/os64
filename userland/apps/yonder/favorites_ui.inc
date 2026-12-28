@@ -5,12 +5,14 @@ static struct {
     yonder_favorites_t *tree;
     char profile[OS64_PATH_MAX];
     bool show, importing, picker_failed, filled, choosing_edit, editing, request;
-    char *shown_url, *request_url;
+    char *shown_url, *request_url, *request_icon;
     char request_title[512];
     yonder_favorite_t *original;
     os64_ui_file_dialog_t picker;
     os64_ui_widget_t menu, buttons[FAVORITES_SLOTS], more, star;
     char titles[FAVORITES_SLOTS][40];
+    yonder_icon_pixels_t icons[FAVORITES_SLOTS];    // the bar's own pictures, where `pictured`
+    bool pictured[FAVORITES_SLOTS];
     yonder_favorite_t *overflow;
     struct {
         yonder_favorite_t *first;
@@ -205,6 +207,9 @@ static void favorite_request(const char *url, const char *title, yonder_favorite
             status_rest("Out of memory opening the Favorites editor.");
             return;
         }
+        os64_free(favorites.request_icon);
+        // A link saved from its menu is another page, whose icon is not known.
+        favorites.request_icon = os64_streq(url, g.page.way.url) ? page_icon_text(&g.page) : NULL;
         os64_strcopy(favorites.request_title, sizeof(favorites.request_title), title);
     }
     favorites.request = true;
@@ -268,6 +273,7 @@ static void favorites_bind(void)
         os64_ui_widget_t *w = &favorites.buttons[i];
         w->user = e;
         favorites.titles[i][0] = 0;
+        favorites.pictured[i] = e && e->url && e->icon && yonder_icon_read(e->icon, &favorites.icons[i]);
         if (e) {
             favorite_label(favorites.titles[i], sizeof(favorites.titles[i]), e, false);
             e = e->next;
@@ -318,13 +324,14 @@ static void favorites_turn(void)
         if (!why) {
             favorites.editing = yonder_favorite_dialog_open(g.win, &g.dispatcher, favorites.profile,
                 favorites.tree, original, favorites.request_title[0] ? favorites.request_title : favorites.request_url,
-                favorites.request_url);
+                favorites.request_url, favorites.request_icon);
             if (!favorites.editing)
                 why = "Could not open the Favorites editor.";
         }
         favorites.original = NULL;
         os64_free(favorites.request_url);
-        favorites.request_url = NULL;
+        os64_free(favorites.request_icon);
+        favorites.request_url = favorites.request_icon = NULL;
         if (why)
             status_rest(why);
     }

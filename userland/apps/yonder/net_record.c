@@ -101,7 +101,7 @@ struct yonder_net {
 
 static const char *const kAskers[YONDER_NET_ASKERS] = {
     "document", "frame document", "form", "fetch", "xhr", "module", "script",
-    "sheet", "picture", "font", "media",
+    "sheet", "picture", "font", "media", "icon",
 };
 
 const char *yonder_net_asker_name(yonder_net_asker_t asker)

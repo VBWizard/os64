@@ -141,15 +141,14 @@ In the import build, the Favorites menu shares the row with the toolbar
 folder’s entries. Hiding the row moves Favorites beside Downloads and saves
 `favorites_bar = off` in `yonder.conf`. Each folder opens a scrollable
 list, with a Back row inside a subfolder. The overflow button opens the
-remaining siblings. Bar entries use the themed folder and file icons.
+remaining siblings. A folder on the bar wears the themed folder icon, and a link its own
+site's, or the themed file icon when it has none that can be read.
 
-**Site icons, proposed for discussion.** Use the themed Os64 folder icon on the bar
-and in its menus. For links, prefer a saved site icon. Chrome can include one
-as a PNG data URL in a bookmark's `ICON` attribute, which allows Yonder to
-show it immediately on import. Use the themed file icon when a usable image
-is missing. For a page saved in Yonder, look for its declared icon on a visit
-and keep a small local copy. Opening the bar or a folder should use local
-images, including offline. [Chromium bookmark writer](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/bookmarks/bookmark_html_writer.cc)
+**Site icons.** Chrome can include one as a PNG data URL in a bookmark's
+`ICON` attribute, which the bar shows from the import on, and Yonder writes the
+same when a page is saved (PAGE_ICON.md § 3), so the bar draws local images,
+offline too. Still proposed for discussion: pictures in the Favorites menus'
+lists, and filling in a link's picture on a later visit. [Chromium bookmark writer](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/bookmarks/bookmark_html_writer.cc)
 and [HTML icon link type](https://html.spec.whatwg.org/multipage/links.html#rel-icon).
 
 **Hardware acceptance.** Import a real Windows Chrome bookmarks export on the

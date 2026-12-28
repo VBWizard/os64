@@ -66,7 +66,7 @@ typedef enum {
     YONDER_TR_DOWNLOADS,        // upkeep: downloads
     YONDER_TR_HOLD,             // upkeep: a held Back or Forward
     YONDER_TR_PICTURES,         // upkeep: pictures settled
-    YONDER_TR_TITLE,            // upkeep: the window's title
+    YONDER_TR_TITLE,            // upkeep: the window's title, the page's icon
     YONDER_TR_RESIZES,          // observers: resize observers
     YONDER_TR_BEFORE_PAINT,     // observers: the work before a paint
     YONDER_TR_INTERSECTIONS,    // observers: intersection observers

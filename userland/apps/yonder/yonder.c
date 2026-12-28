@@ -862,6 +862,7 @@ static struct {
 // yonder's to hand over; WAITING is in the pool.
 typedef enum { PIC_QUEUED, PIC_WAITING, PIC_SHOWN, PIC_FAILED, PIC_NOT_KEPT } PictureState;
 typedef struct ImageSource ImageSource;
+typedef struct PageIcon PageIcon;
 
 typedef struct {
     const char *url;
@@ -1802,6 +1803,10 @@ typedef struct Page {
     // only once its source completes (image_sources_flush, which the
     // image check's update runs before the answers are read).
     uint64_t image_answers;
+    // A root's icon (page_icon.inc), NULL until its `load`; and whether the
+    // page came by a Reload, which asks again for an icon already known.
+    PageIcon *icon;
+    bool reloaded;
     Sheet **sheets;
     int32_t nsheets, sheets_waiting, sheets_ready;
     bool sheets_changed;
@@ -2048,6 +2053,8 @@ static void svg_free(void *ctx, void *bytes, size_t size);
 #define PICTURE_FRAME_SAID (OS64_URL_HOST_MAX + 64)
 static const char *picture_frame(Page *p, char *buf, size_t cap);
 static void image_sources_free(Page *p);
+static void page_icon_begin(Page *p);
+static void page_icon_free(Page *p);
 static size_t image_sources_cost(const Page *p);
 static void image_sources_flush(Page *p);
 static void image_sources_environment(Page *p, int32_t width, int32_t height, uint32_t zoom);
@@ -2311,7 +2318,7 @@ static void preloads_free(Page *p);
 // something (the design state's C.7), with `notify` false when the page's
 // scripts are gone and hear nothing; a page that goes; and the provider a
 // page's scripts are given.
-#define FS_ROWS 16                  // the widgets the full-screen layout hides (kFsRows)
+#define FS_ROWS 17                  // the widgets the full-screen layout hides (kFsRows)
 static struct {
     uint64_t serial;                // the page that asked
     bool enter_owed, leave_owed;
@@ -2418,6 +2425,7 @@ static void page_clear(Page *p)
     p->scripts = NULL;
     preloads_free(p);
     image_sources_free(p);
+    page_icon_free(p);
     diag_leave(p);
     yonder_svg_cache_free(p->svg_cache);
     p->svg_cache = NULL;
@@ -4476,6 +4484,8 @@ static struct {
     os64_ui_widget_t root, status, view, back, forward, reload, stop;
     // The downloads button, at the address row's right end (§ Downloads).
     os64_ui_widget_t downloads;
+    // The page's icon, before the address field (page_icon.inc).
+    os64_ui_widget_t icon;
     // The badge at the right of the status bar: the shown page's MISSING
     // and FAILED counts, the file's own tokens, present only when nonzero.
     os64_ui_widget_t badge;
@@ -14552,6 +14562,8 @@ static void page_load_fire(Page *p, bool shown)
             status_rest(note);
     }
     p->loaded = true;
+    if (shown)
+        page_icon_begin(p);
 }
 
 static void frames_wait_begin(Page *p, uint64_t due);
@@ -14683,6 +14695,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     os64_memset(&s_arriving, 0, sizeof(s_arriving));
     // On screen, its scripts measure the page's own layout from now on.
     measured_forget(page_doc(&g.page));
+    g.page.reloaded = kind == NAV_RELOAD;
     g.page_serial++;
     g.page.rendered_version = os64_html_version(page_doc(&g.page));
     g.page.state_version = os64_page_state_version(os64_page_shared_state(page_model(&g.page)));
@@ -23053,6 +23066,8 @@ static bool frame_has_controls(const Page *c)
 static bool forms_run(Page *p, FormWidget **fresh, int32_t *n, int32_t depth);
 
 #include "frame_line.inc"
+
+#include "page_icon.inc"
 
 // One control of `p`'s model, index `at`, into the run: its widget kept
 // when it has one of its kind, else made at its box in `p`'s tree. False
@@ -35068,6 +35083,11 @@ static void reaped(os64_work_id_t id, void *job, void *product)
             diag_pictures_in(p);
         return;
     }
+    if (*(const uint32_t *)job == YONDER_JOB_ICON) {
+        icon_arrived(job, product);
+        yonder_icon_release(job, product);
+        return;
+    }
     if (*(const uint32_t *)job == YONDER_JOB_FONT) {
         // A frame's table's job (its serial is not 0) goes to that table,
         // or nowhere (webfont_frame_reaped); the rest are the page on
@@ -43092,6 +43112,24 @@ static int32_t head_width(os64_ui_widget_t *w, int32_t bh)
     return width;
 }
 
+// `pixels` at the size that fits `width`.
+static os64_ui_icon_lease_t icon_lease(const yonder_icon_pixels_t *pixels, int32_t width)
+{
+    uint32_t size = width >= (int32_t)YONDER_ICON_LARGE ? YONDER_ICON_LARGE : YONDER_ICON_SMALL;
+    return (os64_ui_icon_lease_t){.pixels = size == YONDER_ICON_LARGE ? pixels->large : pixels->small,
+                                  .width = size, .height = size, .pitch = size};
+}
+
+// Whether `w` is a Favorite on the bar with a picture of its own, given in
+// `own`. One without wears the icon set's picture of a file.
+static bool favorite_picture(const os64_ui_widget_t *w, os64_ui_icon_lease_t *own)
+{
+    if (w < favorites.buttons || w >= favorites.buttons + FAVORITES_SLOTS || !favorites.pictured[w - favorites.buttons])
+        return false;
+    *own = icon_lease(&favorites.icons[w - favorites.buttons], (int32_t)s_face_size);
+    return true;
+}
+
 // The button's face, its picture at the left and its caption centred in
 // what is left; the stock paint when it has no picture. The caption is the
 // run the button stages, measured and drawn as the stock paint does.
@@ -43105,7 +43143,8 @@ static void head_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
     os64_ui_button_face(w, ctx, t);
     os64_gui_rect_t b = w->bounds;
     os64_gui_rect_t slot = {b.x + 2 * t->pad, b.y, (int32_t)s_face_size, b.h};
-    os64_ui_icon_draw(&ctx->surf, slot, &f->icon, !os64_ui_widget_enabled(w));
+    os64_ui_icon_lease_t own;
+    os64_ui_icon_draw(&ctx->surf, slot, favorite_picture(w, &own) ? &own : &f->icon, !os64_ui_widget_enabled(w));
     os64_ui_t *ui = os64_ui_of(w);
     const char *text = w->text != NULL ? w->text : "";
     size_t len = os64_strlen(text);
@@ -43117,6 +43156,16 @@ static void head_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
     int32_t ty = b.y + (b.h - os64_ui_font_row_height(ui, OS64_FONT_ROLE_UI)) / 2;
     uint32_t face = w->pressed ? t->button_face_pressed : w->hovered ? t->button_face_hover : t->button_face;
     os64_ui_draw_run(ui, w->run, OS64_FONT_ROLE_UI, &ctx->surf, b, tx, ty, text, len, t->button_fg, face);
+}
+
+// The page's icon at the row's size, or the set's picture of a file while
+// the page has none (s_icon_face).
+static void page_icon_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_theme_t *t)
+{
+    os64_draw_fill_rect(&ctx->surf, w->bounds, t->panel_bg);
+    const os64_ui_icon_lease_t own = icon_lease(&s_icon_face.pixels, w->bounds.w);
+    size_t count = sizeof(s_head_faces) / sizeof(s_head_faces[0]);
+    os64_ui_icon_draw(&ctx->surf, w->bounds, s_icon_face.any ? &own : &s_head_faces[count - 1].icon, false);
 }
 
 // Font adoption measures candidate metrics before replacing the live face.
@@ -43324,7 +43373,7 @@ static bool page_covered(const flow_box_t *b, flow_point_t scroll)
 // The rows the full-screen layout hides.
 static os64_ui_widget_t *const kFsRows[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.downloads, &g.field.w,
                                             &g.vbar.w, &g.hbar.w, &g.qpanel, &g.qno, &g.qyes, &g.qlabel, &g.badge,
-                                            &g.status, &favorites.menu, &favorites.star};
+                                            &g.status, &g.icon, &favorites.menu, &favorites.star};
 _Static_assert(sizeof(kFsRows) / sizeof(kFsRows[0]) == FS_ROWS, "FS_ROWS counts kFsRows");
 
 // The full-screen layout: the view is the window, and every row is hidden.
@@ -43420,6 +43469,10 @@ static os64_font_status_t layout_window(bool staged)
         layout_place(tools[i], (os64_gui_rect_t){x, pad, bw, bh}, staged);
         x += bw + gap;
     }
+    // Its place is kept with no picture in it, so the field stands still.
+    int32_t iw = (int32_t)head_icon_size(bh);
+    layout_place(&g.icon, (os64_gui_rect_t){x, pad, iw, bh}, staged);
+    x += iw + gap;
     // When the favorites row is hidden its menu shares the address row.
     int32_t dw = head_width(&g.downloads, bh);
     layout_place(&g.downloads, (os64_gui_rect_t){area.w - pad - dw, pad, dw, bh}, staged);
@@ -44406,6 +44459,12 @@ int main(int argc, char **argv)
     s_step_class.cancel = step_cancel;
     g.back.cls = g.forward.cls = &s_step_class;
     g.back.on_context = g.forward.on_context = step_context;
+    static os64_ui_class_t icon_class;
+    os64_ui_label(&g.icon, "");
+    icon_class = *g.icon.cls;
+    icon_class.name = "page-icon";
+    icon_class.paint = page_icon_paint;
+    g.icon.cls = &icon_class;
     favorite_star_init();
     os64_ui_button(&favorites.menu, "Favorites", favorite_click, NULL);
     os64_ui_button(&favorites.more, ">>", favorite_click, NULL);
@@ -44434,8 +44493,8 @@ int main(int argc, char **argv)
     os64_ui_button(&g.qno, "No", NULL, NULL);
     // The status widget ends the permanent controls. page_widgets_chain
     // replaces its following siblings when the page changes.
-    os64_ui_widget_t *kids[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.field.w, &favorites.star, &g.downloads,
-                                &favorites.menu, &g.view, &g.vbar.w, &g.hbar.w, &g.qpanel,
+    os64_ui_widget_t *kids[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.icon, &g.field.w, &favorites.star,
+                                &g.downloads, &favorites.menu, &g.view, &g.vbar.w, &g.hbar.w, &g.qpanel,
                                 &g.qlabel, &g.qyes, &g.qno, &g.badge, &g.status};
     for (size_t i = 0; i < sizeof(kids) / sizeof(kids[0]); i++) {
         os64_ui_add_child(&g.root, kids[i]);
@@ -44662,6 +44721,8 @@ int main(int argc, char **argv)
         pictures_settle();
         tr_call(YONDER_TR_TITLE);
         title_follow();
+        page_icon_follow(&g.page);
+        icon_face_follow();
         lt_step(YONDER_LT_OBSERVERS);
         tr_call(YONDER_TR_RESIZES);
         bool observed = resizes_turn();
@@ -44728,6 +44789,7 @@ int main(int argc, char **argv)
     os64_free(g.context_page);
     os64_free(favorites.shown_url);
     os64_free(favorites.request_url);
+    os64_free(favorites.request_icon);
     if (favorites.picker.window > 0)
         (void)os64_ui_file_dialog_close(&favorites.picker);
     if (g.menus)
@@ -44825,6 +44887,7 @@ int main(int argc, char **argv)
     os64_ui_font_release(&g.ui);
     webfonts_leave();
     webfonts_families_free(&s_arriving.families);
+    icons_forget();
     os64_font_family_cache_destroy(s_faces.families);
     os64_text_destroy(s_faces.text);
     if (!window_gone)

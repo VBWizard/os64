@@ -9,7 +9,7 @@
 typedef struct yonder_favorite {
     char *title;
     char *url;  /* NULL for a folder. */
-    char *icon; /* Imported ICON attribute, if present. */
+    char *icon; /* The ICON attribute: a data: address, or whatever a file imported said. */
     struct yonder_favorite *children, *next, *parent;
 } yonder_favorite_t;
 
@@ -31,11 +31,14 @@ char *yonder_favorites_write(const yonder_favorites_t *tree, size_t *length);
 
 /* A draft borrows its original entry and selected folder from its snapshot.
  * Root is NULL. new_folder, when nonempty, is created under that selection
- * as part of Save. Changes are applied to a freshly read, disposable tree. */
+ * as part of Save. icon, when there is one, is the picture of the page at
+ * url, a data: address; without it an entry whose address stays the same
+ * keeps the one it has. Changes are applied to a freshly read, disposable
+ * tree. */
 typedef struct {
     const yonder_favorites_t *snapshot;
     const yonder_favorite_t *original, *folder;
-    const char *title, *url, *new_folder;
+    const char *title, *url, *new_folder, *icon;
     bool remove;
 } yonder_favorite_edit_t;
 

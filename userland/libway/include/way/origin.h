@@ -392,9 +392,10 @@ typedef enum {
     WAY_DEST_AUDIO,         // a media element's resource
     WAY_DEST_IFRAME,        // a frame's navigation: its mode is navigate, as a page's
     WAY_DEST_WORKER,        // a dedicated worker's script: its mode is same-origin
+    WAY_DEST_ICON,          // a page's icon: an image to the server, asked with a priority of its own
 } way_dest_t;
 // How many destinations there are: what a table indexed by one holds.
-#define WAY_DESTS (WAY_DEST_WORKER + 1)
+#define WAY_DESTS (WAY_DEST_ICON + 1)
 // Whether `dest` is a navigation's: a page's or a frame's. Each is mode
 // navigate, written in the navigation's order, and asks for an upgrade
 // (Upgrade-Insecure-Requests).

@@ -60,6 +60,7 @@ typedef enum {
     YONDER_NET_PICTURE,
     YONDER_NET_FONT,
     YONDER_NET_MEDIA,
+    YONDER_NET_ICON,            // the page's own icon
     YONDER_NET_ASKERS
 } yonder_net_asker_t;
 const char *yonder_net_asker_name(yonder_net_asker_t asker);

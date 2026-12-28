@@ -39,7 +39,7 @@ yonder_picture_backing_t *yonder_picture_backing_hold(yonder_picture_backing_t *
 void yonder_picture_backing_free(yonder_picture_backing_t *);
 
 typedef struct {
-    uint32_t kind;                  // YONDER_JOB_PICTURE
+    uint32_t kind;                  // YONDER_JOB_PICTURE, or YONDER_JOB_ICON at an icon job's head
     int32_t index;                  // which of the page's pictures
     uint64_t generation;            // the page it belongs to (Page.identity)
     const char *agent;              // the browser's, read-only for the run
@@ -107,6 +107,9 @@ typedef struct {
     // Observations of this worker, not retained allocation charges. Body
     // bytes are the fetched entity length, not compressed wire traffic.
     size_t body_bytes;
+    // The answer's HTTP status, whatever it was; 0 for no answer, and for a
+    // picture no server was asked for.
+    int32_t http_status;
     bool fetched, decoded, reduced, decode_timed;
     way_served_t served;
     uint64_t decode_us;             // includes reduction and codec/parser work

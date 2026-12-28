@@ -1432,7 +1432,7 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
 int64_t yonder_fetch_run(void *job,bool (*cancelled)(void *),void *ctx,void **out)
 { return fetch_timed(job,cancelled,ctx,out,((yonder_fetch_job_t *)job)->script?WAY_DEST_SCRIPT:WAY_DEST_EMPTY); }
 int64_t yonder_fetch_image_run(void *job,bool (*cancelled)(void *),void *ctx,void **out)
-{ return fetch_timed(job,cancelled,ctx,out,WAY_DEST_IMAGE); }
+{ return fetch_timed(job,cancelled,ctx,out,((yonder_fetch_job_t *)job)->icon?WAY_DEST_ICON:WAY_DEST_IMAGE); }
 
 int64_t yonder_fetch_style_run(void *job, bool (*cancelled)(void *), void *ctx, void **out)
 { return fetch_timed(job, cancelled, ctx, out, WAY_DEST_STYLE); }

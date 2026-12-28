@@ -450,6 +450,14 @@ the message the rest, so a long failure is cut in its message and never
 loses the line's end. An address's file is the last part of its path, found
 before its query, so a slash in a query never names it.
 
+**The page's icon** (PAGE_ICON.md) is one line once the page has fired its
+`load`: `icon: shown, 32x32, network, <address>; 2 of 3 asked for; 1 gave
+nothing, the last: HTTP 500`, or `icon: none; ...`. Where the picture came
+from is `network`, `kept` (the page cache's), `known from before` (the
+window's own table, with no request) or `the page's own` (a `data:` or
+`blob:` address, or a file). `one still out` says a request had no answer
+when the record was written.
+
 ### The page's fonts (S9a4, PILE3.md § Web fonts)
 
 A page with `@font-face` rules, or one whose layout asked for a family,
@@ -1417,7 +1425,7 @@ many messages were kept and where.
 **What a message is.** Each request libfetch makes for the page, its
 frames and their scripts: a document's and a frame document's (a form's
 when it carries a body), a `fetch()`, an XHR, a module, a classic script,
-a sheet, a picture, a font, and a sound's or a video's bytes. Each hop of
+a sheet, a picture, the page's icon, a font, and a sound's or a video's bytes. Each hop of
 a redirect is a message, and so is each CORS preflight; a request sent
 again on a fresh connection, because the one it was sent on had closed,
 is the same message, and its file says `twice`. An answer from the HTTP
@@ -1462,8 +1470,8 @@ backslash `\\`. The answer's body is the decoded one, shown for a
 `fetch()`, an XHR and a frame's document, and for the page's own document
 unless `keep_pages` keeps it in `<name>.html`; any other is counted and
 not shown, with the reason: a script's, a module's and a sheet's are kept
-in `<name>.d` with `keep_pages`, and a picture's, a font's and a sound's
-are not kept. The outcome is one of `answered whole`,
+in `<name>.d` with `keep_pages`, and a picture's, an icon's, a font's and
+a sound's are not kept. The outcome is one of `answered whole`,
 `redirected; its body was not read`, `a redirect, handed back to its
 asker to follow or refuse` (a job that follows its own redirects, whose
 next hop is the next message), `cancelled`, `ended early: <why>`,

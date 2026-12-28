@@ -329,10 +329,11 @@ LIBTLS_PROGRAMS := tlslibtest tlstransportprobe yonder h2probe
 BIG_STACK_PROGRAMS := yonder stacktest
 BIG_STACK_LDFLAGS := -z stack-size=4194304
 
-# pngtest directly checks the codec; gview and desktop use libimage.
+# pngtest directly checks the codec and yonder writes a Favorite's icon with
+# it; gview and desktop use libimage.
 # libpng carries its own DT_NEEDED edge on
 # libgzip, so consumers name the codec they asked for rather than its engine.
-LIBPNG_PROGRAMS := pngtest
+LIBPNG_PROGRAMS := pngtest yonder
 
 # Every apps/<name>/ directory holding .c files is an app named <name>.
 # $(sort) both orders and DEDUPES — essential since apps went multi-file

@@ -395,10 +395,14 @@ const char *yonder_favorites_apply(yonder_favorites_t *tree, const yonder_favori
         parent = folder;
     }
     yonder_favorite_t *entry = make_entry(edit->title, edit->url);
+    if (entry && edit->icon && !(entry->icon = copy(edit->icon))) {
+        free_entries(entry);
+        entry = NULL;
+    }
     if (!entry)
         return memory;
     if (old) {
-        if (os64_streq(old->url, entry->url)) {
+        if (!entry->icon && os64_streq(old->url, entry->url)) {
             entry->icon = old->icon;
             old->icon = NULL;
         }

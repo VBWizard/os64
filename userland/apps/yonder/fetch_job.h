@@ -90,6 +90,9 @@ typedef struct {
     // Any module's, a dynamic import()'s among them: yonder_fetch_run's
     // request is for a script, not a page's fetch().
     bool script;
+    // The page's icon (PAGE_ICON.md): yonder_fetch_image_run's request is
+    // an image's with an icon's priority.
+    bool icon;
     // When the window handed it to the pool, on os64_micros' clock; 0
     // when it was not (a synchronous request runs where it is made).
     int64_t submitted_us;

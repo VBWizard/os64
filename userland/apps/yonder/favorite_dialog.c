@@ -18,6 +18,7 @@ static struct {
     FolderRow *rows;
     size_t count, capacity;
     char *title, *url;
+    char *icon, *icon_url;  /* The page's picture and the address it is of, or NULL. */
     char new_name[256];
     const char *profile;
     yonder_favorite_edit_t edit;
@@ -120,6 +121,7 @@ static void apply(os64_ui_settings_t *d, bool save)
     s.edit.title = s.title;
     s.edit.url = s.url;
     s.edit.new_folder = s.create.checked ? s.new_name : NULL;
+    s.edit.icon = s.icon && os64_streq(s.url, s.icon_url) ? s.icon : NULL;
     const char *error = yonder_favorites_save(s.profile, &s.edit, &s.result);
     if (error)
         os64_ui_settings_report(d, error);
@@ -134,13 +136,24 @@ static void submit(os64_ui_textfield_t *field, void *user)
     apply(&s.dialog, true);
 }
 
+static char *duplicate(const char *text)
+{
+    size_t bytes = os64_strlen(text) + 1;
+    char *result = os64_malloc(bytes);
+    if (result)
+        os64_memcpy(result, text, bytes);
+    return result;
+}
+
 static void release_fields(void)
 {
     os64_free(s.rows);
     os64_free(s.title);
     os64_free(s.url);
+    os64_free(s.icon);
+    os64_free(s.icon_url);
     s.rows = NULL;
-    s.title = s.url = NULL;
+    s.title = s.url = s.icon = s.icon_url = NULL;
     s.count = s.capacity = 0;
 }
 
@@ -167,11 +180,20 @@ void yonder_favorite_dialog_close(void)
 
 bool yonder_favorite_dialog_open(int64_t parent, os64_ui_dispatcher_t *dispatcher, const char *profile,
                                  yonder_favorites_t *tree, const yonder_favorite_t *original,
-                                 const char *title, const char *url)
+                                 const char *title, const char *url, const char *icon)
 {
     if (original) {
         title = original->title;
         url = original->url;
+    }
+    if (icon) {
+        // Without the memory for them the favorite is saved with no picture.
+        s.icon = duplicate(icon);
+        s.icon_url = s.icon ? duplicate(url) : NULL;
+        if (!s.icon_url) {
+            os64_free(s.icon);
+            s.icon = NULL;
+        }
     }
     size_t tc = os64_strlen(title) + 1025, uc = os64_strlen(url) + 2049;
     s.title = os64_malloc(tc);

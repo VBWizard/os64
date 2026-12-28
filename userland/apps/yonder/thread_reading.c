@@ -35,7 +35,7 @@ static const struct {
     [YONDER_TR_DOWNLOADS] = {YONDER_LT_UPKEEP, "downloads"},
     [YONDER_TR_HOLD] = {YONDER_LT_UPKEEP, "a held step's list"},
     [YONDER_TR_PICTURES] = {YONDER_LT_UPKEEP, "pictures settled"},
-    [YONDER_TR_TITLE] = {YONDER_LT_UPKEEP, "the title"},
+    [YONDER_TR_TITLE] = {YONDER_LT_UPKEEP, "the title and icon"},
     [YONDER_TR_RESIZES] = {YONDER_LT_OBSERVERS, "resize observers"},
     [YONDER_TR_BEFORE_PAINT] = {YONDER_LT_OBSERVERS, "the work before a paint"},
     [YONDER_TR_INTERSECTIONS] = {YONDER_LT_OBSERVERS, "intersection observers"},

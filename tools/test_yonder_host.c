@@ -2754,7 +2754,21 @@ static void agent_identity_cases(void)
     static const char *const firefox_rows[WAY_DESTS] = {
         [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
         [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
+        [WAY_DEST_ICON] = "u=6",
     };
+    // A page's icon is a picture to the server but for its priority, by
+    // each preset (PAGE_ICON.md § The request).
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const way_identity_t *id = &yonder_agent_preset(i)->identity;
+        const char *picture = id->accept[WAY_DEST_IMAGE], *icon = id->accept[WAY_DEST_ICON];
+        expect("identity: an icon's Accept is a picture's",
+               (picture == NULL && icon == NULL) || (picture != NULL && icon != NULL && strcmp(picture, icon) == 0),
+               yonder_agent_preset(i)->name);
+    }
+    expect("identity: Chrome asks for an icon as it does for a fetch, Firefox after its pictures",
+           chrome->identity.h2_weight[WAY_DEST_ICON] == chrome->identity.h2_weight[WAY_DEST_EMPTY] &&
+               strcmp(chrome->identity.h2_priority[WAY_DEST_ICON], "u=1, i") == 0 &&
+               firefox->identity.h2_weight[WAY_DEST_ICON] == firefox->identity.h2_weight[WAY_DEST_IMAGE], NULL);
     for (int d = 0; d < WAY_DESTS; d++) {
         const char *got = firefox->identity.priority[d], *want = firefox_rows[d];
         char name[96];
@@ -3946,6 +3960,18 @@ static void favorites_editor_cases(void)
     expect("editor: rename preserves order and embedded icon",
            !why && !strcmp(first->title, "Reviews") && first->icon && first->next && !first->next->url, why);
     expect("editor: stale second rename refused", yonder_favorites_apply(disk, &edit) != NULL, NULL);
+    size_t reviews_len = 0;
+    char *reviews = yonder_favorites_write(disk, &reviews_len);
+    yonder_favorites_t *seen = reviews ? yonder_favorites_read(reviews, reviews_len) : NULL;
+    os64_free(reviews);
+    edit = (yonder_favorite_edit_t){.snapshot = seen, .title = "Reviews", .url = pull->url,
+        .original = seen ? yonder_favorite_by_url(seen->first, pull->url) : NULL,
+        .folder = seen ? seen->bar->children : NULL, .icon = "data:image/png;base64,AA=="};
+    why = seen ? yonder_favorites_apply(disk, &edit) : "no memory";
+    first = disk->bar->children->children;
+    expect("editor: the page's own picture replaces the one saved",
+           !why && first->icon && !strcmp(first->icon, "data:image/png;base64,AA=="), why);
+    yonder_favorites_free(seen);
     edit = (yonder_favorite_edit_t){.snapshot = view, .original = later, .folder = video,
         .title = "Second copy", .url = later->url, .new_folder = "Watch later"};
     why = yonder_favorites_apply(disk, &edit);

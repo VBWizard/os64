@@ -2801,10 +2801,12 @@ static svg_status_t glyphs(void *ctx, void *snapshot, const svg_style_request_t 
     *out = (svg_glyphs_t){seg->count ? l->glyphs + seg->first : NULL, seg->count, seg->scale, l->box};
     return SVG_OK;
 }
-// The text's preparation begins: a serial the glyph cache pins by.
+// The text's preparation begins: a serial the glyph cache pins by. Taken
+// atomically: a drawing on a worker (a page's icon) and one on the window's
+// thread must not be given the same.
 static void text_begin(Adapter *a)
 {
-    a->serial = ++s_text_serial;
+    a->serial = __atomic_add_fetch(&s_text_serial, 1, __ATOMIC_RELAXED);
     if (a->text && a->text->glyphs)
         a->text->glyphs->pin = a->serial;
 }
