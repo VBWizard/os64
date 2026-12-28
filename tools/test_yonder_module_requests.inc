@@ -500,8 +500,17 @@ static void mr_waiters_case(void) {
 
 /* A deferred script whose module failed has not heard it yet when an
  * import() asks for the module again and that fails too: the script's
- * failure is the one it was given. */
+ * failure is the one it was given, whether its turn comes or its page goes
+ * first. */
 static void mr_held_case(void) {
+    fake_fetch_reset();
+    fake_answer(NULL,"https://fixture.test/h/dead.js",404,MR_JS,"");
+    mr_page("<script async src=/h/again.js></script>"
+            "<script defer src=/h/one.js></script><script type=module src=/h/dead.js></script><p>a</p>",true);
+    check(fmod_land("/h/dead.js",NULL) && loop_settle() &&
+          script_land("/h/again.js","import('/h/dead.js').catch(()=>{})") && loop_settle() &&
+          fmod_sent("https://fixture.test/h/dead.js")==2,"module requests: a page with a failure unheard, asked for again");
+    mr_drop();
     fake_fetch_reset();
     fake_answer(NULL,"https://fixture.test/h/dead.js",404,MR_JS,"");
     mr_page(MR_ADD "<script type=module src=/h/dead.js onerror=\"note('error')\"></script>"
@@ -569,6 +578,147 @@ static void mr_cut_case(void) {
     mr_check("https://fixture.test/cut-src.js","script https://fixture.test - who=1","a cut address is no src's referrer");
     mr_check("https://fixture.test/cut-in.js","script https://fixture.test - who=1","nor an inline module's import's");
     mr_drop();
+}
+
+/* WHAT GOES WHILE SOMETHING WAITS ON IT, under the sanitizers. A frame holds
+ * a deferred script that has not heard its module's failure, a graph with a
+ * fetch out, and a second fetch of the failed module, which failed another
+ * way; then the frame is removed, or navigated, or the page goes. The fetch
+ * is cancelled and nothing is heard. */
+static void mr_gone_case(void) {
+    static const char kFrame[]="<script>function again(){return import('/g/dead.js')}</script>"
+        "<script type=module src=/g/dead.js onerror=\"parent.note('frame heard')\"></script>"
+        "<script type=module src=/g/up.js onload=\"parent.note('frame ran')\"></script><script src=/g/one.js></script>";
+    static const char *const kGo[]={"document.getElementById('a').remove()","document.getElementById('a').src='/g/next.html'",NULL};
+    for (int how=0;how<3;how++) {
+        fake_answer(NULL,"https://fixture.test/g/f.html",200,FMOD_HTML,kFrame);
+        fake_answer(NULL,"https://fixture.test/g/next.html",200,FMOD_HTML,
+                    "<script type=module src=/g/dead.js onerror=\"parent.note('next heard')\"></script>");
+        fake_answer(NULL,"https://fixture.test/g/dead.js",404,MR_JS,"");
+        mr_answer("https://fixture.test/g/up.js",MR_JS,"import './slow.js'");
+        mr_answer("https://fixture.test/g/slow.js",MR_JS,"parent.note('slow')");
+        frames_load_page("<p id=out>-</p><script>var order=[];function note(n){order.push(n);"
+                         "document.getElementById('out').textContent=order.join('|')}</script>"
+                         "<iframe id=a src=/g/f.html></iframe>",MR_PAGE,true);
+        frames_scripts_settle();
+        check(fmod_land("/g/dead.js",NULL) && fmod_land("/g/up.js",NULL) &&
+              (frames_scripts_settle(),fmod_job("/g/slow.js",NULL)>=0),
+              "module requests: a frame's deferred script has a failure to hear, another's graph a fetch out");
+        mr_answer_now("https://fixture.test/g/dead.js",200,"Content-Type: text/plain\r\n","");
+        check(frames_js("document.getElementById('a').contentWindow.again().catch(()=>note('again'))") &&
+              (frames_scripts_settle(),probe_text_is("out","again")) && fmod_sent("https://fixture.test/g/dead.js")==2,
+              "module requests: the failed module fails again, another way");
+        if (kGo[how]!=NULL) {
+            unsigned cancels=request_cancels;
+            check(frames_js(kGo[how]) && (frames_scripts_settle(),request_cancels==cancels+1) &&
+                  fmod_job("/g/slow.js",NULL)<0,"module requests: the frame goes, and its fetch is cancelled");
+            fmod_settle();
+            check(probe_text_is("out",how==0 ? "again" : "again|next heard"),
+                  "module requests: nothing it waited for is heard, and its next document hears its own");
+        }
+        frames_load_drop();
+        check(nrequest_jobs==0,"module requests: the page goes with no fetch left out");
+    }
+}
+
+/* Two of a frame's scripts wait on one module that fails, and the handler of
+ * the first asks for it again and removes the frame, or navigates it: the
+ * module's record, asked for a second time, goes with the frame. */
+static void mr_gone_in_handler_case(void) {
+    static const char *const kGo[]={"parent.document.getElementById('a').remove()","location.href='/g/after.html'"};
+    for (int how=0;how<2;how++) {
+        char frame[1024];
+        snprintf(frame,sizeof(frame),"<script>var once=0;function heard(){parent.note('heard');if(once++)return;"
+                 "var s=document.createElement('script');s.type='module';s.src='/g/bad.js';document.head.append(s);%s}</script>"
+                 "<script type=module src=/g/a.js onerror=heard()></script>"
+                 "<script type=module src=/g/b.js onerror=heard()></script>",kGo[how]);
+        fake_answer(NULL,"https://fixture.test/g/f.html",200,FMOD_HTML,frame);
+        fake_answer(NULL,"https://fixture.test/g/after.html",200,FMOD_HTML,"<script>parent.note('after')</script>");
+        mr_answer("https://fixture.test/g/a.js",MR_JS,"import './bad.js'");
+        mr_answer("https://fixture.test/g/b.js",MR_JS,"import './bad.js'");
+        fake_answer(NULL,"https://fixture.test/g/bad.js",404,MR_JS,"");
+        frames_load_page("<p id=out>-</p><script>var order=[];function note(n){order.push(n);"
+                         "document.getElementById('out').textContent=order.join('|')}</script>"
+                         "<iframe id=a src=/g/f.html></iframe>",MR_PAGE,true);
+        frames_scripts_settle();
+        fmod_settle();
+        /* Whether the second script of a document on its way out hears its
+         * failure first is the navigation's to say, not the map's. */
+        const char *log=probe_text_of("out");
+        check(log!=NULL && (how==0 ? os64_streq(log,"heard") : strncmp(log,"heard|",6)==0 && strstr(log,"|after")!=NULL) &&
+              fmod_sent("https://fixture.test/g/bad.js")==1 && nrequest_jobs==0,
+              "module requests: a frame its own error handler sends away takes the module's second fetch with it");
+        frames_load_drop();
+    }
+}
+
+/* A frame touched before its document comes keeps its window, and the map of
+ * the document it was born with is replaced: a fetch that map had out and a
+ * module it asked for twice are the old document's, and the next one's
+ * modules, numbered from one again, take no answer of theirs. */
+static void mr_gone_kept_case(void) {
+    fake_answer(NULL,"https://fixture.test/g/f.html",200,FMOD_HTML,"<script type=module src=/g/new.js></script>");
+    fake_answer(NULL,"https://fixture.test/g/dead.js",404,MR_JS,"");
+    mr_answer("https://fixture.test/g/old.js",MR_JS,"parent.note('old')");
+    mr_answer("https://fixture.test/g/new.js",MR_JS,"parent.note('new')");
+    frames_load_page("<p id=out>-</p><iframe id=a src=/g/f.html></iframe>",MR_PAGE,true);
+    check(frames_js("var w=document.getElementById('a').contentWindow,d=w.document;w.mark='born';window.order=[];"
+                    "window.note=n=>{order.push(n);document.getElementById('out').textContent=order.join('|')};"
+                    "function put(src){var s=d.createElement('script');s.type='module';s.src=src;"
+                    "s.onerror=()=>{note('dead');w.eval(\"import('/g/dead.js').catch(()=>parent.note('again'))\")};"
+                    "d.head.append(s)}put('/g/old.js');put('/g/dead.js')") &&
+          fmod_job("/g/old.js",NULL)>=0 && fmod_land("/g/dead.js",NULL) && script_turn() &&
+          probe_text_is("out","dead|again") && fmod_sent("https://fixture.test/g/dead.js")==2,
+          "module requests: a frame's first document has a fetch out and a module that failed twice");
+    unsigned cancels=request_cancels;
+    frames_scripts_settle();
+    check(frames_js("note(document.getElementById('a').contentWindow.mark)") && request_cancels==cancels+1 &&
+          fmod_job("/g/old.js",NULL)<0 && fmod_job("/g/new.js",NULL)>=0,
+          "module requests: its next document keeps its window, and the old one's fetch is cancelled");
+    fmod_settle();
+    check(probe_text_is("out","dead|again|born|new"),"module requests: and only the next document's module runs");
+    frames_load_drop();
+}
+
+/* An import() a frame's function made, waiting on its module's top-level
+ * await when the frame goes: the module goes on, what it asks for next is
+ * refused, and the parent holds the promise. */
+static void mr_gone_import_case(void) {
+    fake_answer(NULL,"https://fixture.test/g/f.html",200,FMOD_HTML,"<script>function load(){return import('/g/wait.js')}</script>");
+    mr_answer("https://fixture.test/g/wait.js",MR_JS,"const p=parent;await p.gate;p.note('on');"
+              "await import('./later.js').catch(e=>p.note(e.name))");
+    frames_load_page("<p id=out>-</p><script>var order=[],open,gate=new Promise(r=>open=r);function note(n){order.push(n);"
+                     "document.getElementById('out').textContent=order.join('|')}</script>"
+                     "<iframe id=a src=/g/f.html></iframe>",MR_PAGE,true);
+    frames_scripts_settle();
+    check(frames_js("document.getElementById('a').contentWindow.load().then(()=>note('done'),e=>note('lost'))") &&
+          (frames_scripts_settle(),frames_js("document.getElementById('a').remove()")) &&
+          fmod_sent("https://fixture.test/g/wait.js")==1,
+          "module requests: a frame's import() waits on its module's await, and the frame goes");
+    frames_scripts_settle();
+    check(frames_js("open()"),"module requests: then what it awaits comes");
+    frames_scripts_settle();
+    check(probe_text_is("out","on|TypeError|done") && !frames_requested("https://fixture.test/g/later.js"),
+          "module requests: a gone frame's module goes on, asks for nothing, and settles the import()");
+    frames_load_drop();
+}
+
+/* A frame's error, uncaught in its parent, whose first listener removes the
+ * frame that made it: a second listener, and the event kept until the frame
+ * has gone, name its file still. */
+static void mr_gone_report_case(void) {
+    fake_answer(NULL,"https://fixture.test/g/lib.html",200,FMOD_HTML,"<script>function boom(){throw Error('b')}</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=/g/lib.html></iframe>",MR_PAGE,true);
+    frames_scripts_settle();
+    check(frames_js("window.said=[];var f=document.getElementById('a');"
+                    "addEventListener('error',e=>{window.kept=e;f.remove()});addEventListener('error',e=>said.push(e.filename));"
+                    "addEventListener('go',()=>f.contentWindow.boom());dispatchEvent(new Event('go'))"),
+          "module requests: a listener for a frame's error removes the frame");
+    fmod_settle();
+    check(frames_js("said.push(kept.filename);document.getElementById('out').textContent=said.join('|')") &&
+          probe_text_is("out","https://fixture.test/g/lib.html|https://fixture.test/g/lib.html"),
+          "module requests: the error's file is the frame's to the next listener, and once the frame is gone");
+    frames_load_drop();
 }
 
 /* An error a frame's script made, uncaught in its parent: the file its line
@@ -657,5 +807,10 @@ static void module_request_cases(void) {
     if (s_frames_switch) {
         mr_frames_case();
         mr_frame_file_case();
+        mr_gone_case();
+        mr_gone_in_handler_case();
+        mr_gone_kept_case();
+        mr_gone_import_case();
+        mr_gone_report_case();
     }
 }
