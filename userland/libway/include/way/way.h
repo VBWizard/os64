@@ -250,11 +250,11 @@ typedef struct {
     // What that agent's preset sends beside it, NULL for none: read with
     // the agent, from the same place.
     const way_identity_t *identity;
-    // What the load is and who started it, which each hop's Fetch Metadata
-    // says (way_metadata_navigation). way_leg makes it the browser's own,
-    // an address given to it; a face whose load a person on the page or the
-    // page itself started sets it before the load. The load steps it hop by
-    // hop.
+    // What the load is and who started it (way_metadata_navigation): each
+    // hop's Fetch Metadata, and the `Origin` a hop that is a POST names, on
+    // plain http too. way_leg makes it the browser's own, an address given
+    // to it; a face whose load a person on the page or the page itself
+    // started sets it before the load. The load steps it hop by hop.
     way_metadata_t metadata;
     way_face_t face;
     // Parser noscript policy for this load, captured by the requesting face.

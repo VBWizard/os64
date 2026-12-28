@@ -2890,8 +2890,9 @@ static void agent_identity_cases(void)
     snprintf(detail, sizeof(detail), "the longest is %zu bytes", longest);
     expect("identity: the longest block leaves 150 bytes of WAY_IDENTITY_MAX spare",
            longest + 1 + 150 <= WAY_IDENTITY_MAX, detail);
-    expect("identity: the Cookie and Referer lines keep their room beside it",
-           OS64_FETCH_HOP_FIELDS_MAX - WAY_IDENTITY_MAX >= WAY_COOKIE_LINE_MAX + WAY_REFERER_LINE_MAX, NULL);
+    expect("identity: the Origin, Cookie and Referer lines keep their room beside it",
+           OS64_FETCH_HOP_FIELDS_MAX - WAY_IDENTITY_MAX >=
+               WAY_ORIGIN_LINE_MAX + WAY_COOKIE_LINE_MAX + WAY_REFERER_LINE_MAX, NULL);
 }
 
 // One request as yonder writes it under preset `p`: the preset's lines for
@@ -3014,7 +3015,8 @@ static void wire_request_cases(void)
                 "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-User: ?1\r\n"
                 "Sec-Fetch-Dest: document\r\n" CHROME_TAIL);
     // The kit's frames-f3/named origin_c1 (Chrome 159): a form its page's
-    // script sent, and the GET a 303 makes of it.
+    // script sent, and the lines of the GET a 303 makes of it, in the first
+    // hop's order (Chrome's client hints move on a later hop, WIRE.md § 1).
     way_metadata_t posted;
     way_metadata_navigation(&posted, WAY_BY_PAGE, &from);
     way_metadata_hop(&posted, &from);

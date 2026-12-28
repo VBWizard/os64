@@ -138,10 +138,12 @@ capture or a standard disagreed with § 1 above, the build follows them:
   `Origin` after `Accept-Encoding` (the kit's `frames-f3/named/origin_c1`,
   `origin_f1`). Chrome's `Cache-Control` goes on every hop of a navigation
   that began as a POST, the GET a redirect made of it too; a form sent by
-  GET carries none, and Firefox sends none. Two orders are left alone: on a
-  307's hop Chrome puts its client hints after the `Sec-Fetch-` lines and
-  Firefox its `Referer` before `Origin`, and yonder sends its first hop's
-  order. What `Origin` says is ORIGIN.md § 11's.
+  GET carries none, and Firefox sends none. Three orders are left alone:
+  after any redirect Chrome puts its client hints after the `Sec-Fetch-`
+  lines, and on a 307's hop Firefox its `Referer` before `Origin`, where
+  yonder keeps its first hop's order; and Chrome puts `Content-Type` after
+  `Origin` for a form sent into a new window. What `Origin` says is
+  ORIGIN.md § 11's.
 - **The site is the public-suffix list's.** `way_origin_site` answers
   `same-origin`, `same-site` (the same scheme and registrable domain,
   PUBLIC_SUFFIX.md; HTML's "same site" is schemeful, and Fetch Metadata

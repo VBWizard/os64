@@ -49,10 +49,12 @@
 // (Content-Length, Content-Type, Origin) where the browser puts them (the
 // kit's frames-f3/named origin_c1 and origin_f1, Chrome 159 and Firefox).
 //
-// A FRAME'S NAVIGATION (WAY_DEST_IFRAME) was captured from no browser. It
-// is a navigation, so it asks with the navigation's Accept and is written
-// in the navigation's order; its priority is one step below the
-// navigation's, since a frame is less urgent than the page it sits in.
+// A FRAME'S NAVIGATION (WAY_DEST_IFRAME) is written in the navigation's
+// order, as both browsers write a form's POST into one (the same captures).
+// Its Accept and its priority are captured from no browser: it is a
+// navigation, so it asks with the navigation's Accept, and its priority is
+// one step below the navigation's, since a frame is less urgent than the
+// page it sits in.
 static const char *const kYonderNavigationAccept = "text/html,application/xhtml+xml,text/*;q=0.9,*/*;q=0.8";
 static const char *const kBrowserNavigationAccept =
     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";

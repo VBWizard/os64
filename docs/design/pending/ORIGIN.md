@@ -591,9 +591,10 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 
 | The document that sent the form | `Origin` |
 |---|---|
-| a page; an `about:blank`, `srcdoc` or `blob:` frame | its origin (an `about:blank`'s and a `srcdoc`'s are their holder's, a `blob:`'s its maker's), to any host, in place, into a frame, to `_top` |
+| a page; an `about:blank`, `srcdoc` or `blob:` frame | its origin (an `about:blank`'s is that of the document that asked for it, a `srcdoc`'s its holder's, a `blob:`'s its maker's), to any host, in place, into a frame, to `_top` |
 | a `data:` frame, a sandbox without `allow-same-origin` | `null` |
 | an `https` one, to an `http` address | `null` |
+| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`, in Chrome; yonder sends such a POST in place (DEBTS), and it names its page |
 | none (no document asked: wend's or yonder's own request) | no line |
 
 | The hop | `Origin` |
