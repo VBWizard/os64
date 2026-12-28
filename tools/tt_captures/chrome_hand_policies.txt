@@ -1,0 +1,668 @@
+uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=require-trusted-types-for%20%27script%27%3B%20report-uri%20%2Fcsp_report%3Fc%3Duri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"require-trusted-types-for","effective-directive":"require-trusted-types-for","original-policy":"require-trusted-types-for 'script'; report-uri /csp_report?c=uri","disposition":"enforce","blocked-uri":"trusted-types-sink","line-number":20,"column-number":38,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"eval|1"}}
+uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=require-trusted-types-for%20%27script%27%3B%20report-uri%20%2Fcsp_report%3Fc%3Duri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"require-trusted-types-for","effective-directive":"require-trusted-types-for","original-policy":"require-trusted-types-for 'script'; report-uri /csp_report?c=uri","disposition":"enforce","blocked-uri":"trusted-types-sink","line-number":19,"column-number":74,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"Element innerHTML|q"}}
+uri_ro|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?ro=require-trusted-types-for%20%27script%27%3B%20report-uri%20%2Fcsp_report%3Fc%3Duri_ro","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"require-trusted-types-for","effective-directive":"require-trusted-types-for","original-policy":"require-trusted-types-for 'script'; report-uri /csp_report?c=uri_ro","disposition":"report","blocked-uri":"trusted-types-sink","line-number":19,"column-number":74,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"Element innerHTML|q"}}
+uri_ro|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?ro=require-trusted-types-for%20%27script%27%3B%20report-uri%20%2Fcsp_report%3Fc%3Duri_ro","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"require-trusted-types-for","effective-directive":"require-trusted-types-for","original-policy":"require-trusted-types-for 'script'; report-uri /csp_report?c=uri_ro","disposition":"report","blocked-uri":"trusted-types-sink","line-number":20,"column-number":38,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"eval|1"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"one"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"three"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"two"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"One"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"a!b"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"a-b#c=d_e/f@g.h%i"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"café"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":""}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"none"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"'none'"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"*"}}
+tt_uri|application/csp-report|{"csp-report":{"document-uri":"http://127.0.0.1:8811/none/tt_hand_policies_f.html?csp=trusted-types%20none1%3B%20report-uri%20%2Fcsp_report%3Fc%3Dtt_uri","referrer":"http://127.0.0.1:8811/none/tt_hand_policies.html","violated-directive":"trusted-types","effective-directive":"trusted-types","original-policy":"trusted-types none1; report-uri /csp_report?c=tt_uri","disposition":"enforce","blocked-uri":"trusted-types-policy","line-number":17,"column-number":58,"source-file":"http://127.0.0.1:8811/none/tt_hand_policies_f.html","status-code":200,"script-sample":"default"}}
+hand|policies|header|no policy|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|no policy|1|innerHTML allowed
+hand|policies|header|no policy|2|eval allowed
+hand|policies|header|names|0|"one" made, "one" TypeError, "two" made, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|names|1|innerHTML allowed
+hand|policies|header|names|2|eval allowed
+hand|policies|header|names|3|event enforce trusted-types sample=one policy=[trusted-types one two]
+hand|policies|header|names|4|event enforce trusted-types sample=three policy=[trusted-types one two]
+hand|policies|header|names|5|event enforce trusted-types sample=One policy=[trusted-types one two]
+hand|policies|header|names|6|event enforce trusted-types sample=a!b policy=[trusted-types one two]
+hand|policies|header|names|7|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one two]
+hand|policies|header|names|8|event enforce trusted-types sample=café policy=[trusted-types one two]
+hand|policies|header|names|9|event enforce trusted-types sample= policy=[trusted-types one two]
+hand|policies|header|names|10|event enforce trusted-types sample=none policy=[trusted-types one two]
+hand|policies|header|names|11|event enforce trusted-types sample='none' policy=[trusted-types one two]
+hand|policies|header|names|12|event enforce trusted-types sample=* policy=[trusted-types one two]
+hand|policies|header|names|13|event enforce trusted-types sample=default policy=[trusted-types one two]
+hand|policies|header|names, any whitespace|0|"one" made, "one" TypeError, "two" made, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|names, any whitespace|1|innerHTML allowed
+hand|policies|header|names, any whitespace|2|eval allowed
+hand|policies|header|names, any whitespace|3|event enforce trusted-types sample=one policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|4|event enforce trusted-types sample=three policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|5|event enforce trusted-types sample=One policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|6|event enforce trusted-types sample=a!b policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|7|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|8|event enforce trusted-types sample=café policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|9|event enforce trusted-types sample= policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|10|event enforce trusted-types sample=none policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|11|event enforce trusted-types sample='none' policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|12|event enforce trusted-types sample=* policy=[trusted-types   one	two]
+hand|policies|header|names, any whitespace|13|event enforce trusted-types sample=default policy=[trusted-types   one	two]
+hand|policies|header|directive name upper case|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|directive name upper case|1|innerHTML allowed
+hand|policies|header|directive name upper case|2|eval allowed
+hand|policies|header|directive name upper case|3|event enforce trusted-types sample=one policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|4|event enforce trusted-types sample=two policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|5|event enforce trusted-types sample=three policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|6|event enforce trusted-types sample=One policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|7|event enforce trusted-types sample=a!b policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|9|event enforce trusted-types sample=café policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|10|event enforce trusted-types sample= policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|11|event enforce trusted-types sample=none policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|12|event enforce trusted-types sample='none' policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|13|event enforce trusted-types sample=* policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name upper case|14|event enforce trusted-types sample=default policy=[TRUSTED-TYPES one]
+hand|policies|header|directive name mixed, require|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|directive name mixed, require|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|directive name mixed, require|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|directive name mixed, require|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[Require-Trusted-Types-For 'script']
+hand|policies|header|directive name mixed, require|4|event enforce require-trusted-types-for sample=eval\p1 policy=[Require-Trusted-Types-For 'script']
+hand|policies|header|names keep their case|0|"one" TypeError, "one" TypeError, "two" TypeError, "three" TypeError, "One" made, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|names keep their case|1|innerHTML allowed
+hand|policies|header|names keep their case|2|eval allowed
+hand|policies|header|names keep their case|3|event enforce trusted-types sample=one policy=[trusted-types One]
+hand|policies|header|names keep their case|4|event enforce trusted-types sample=one policy=[trusted-types One]
+hand|policies|header|names keep their case|5|event enforce trusted-types sample=two policy=[trusted-types One]
+hand|policies|header|names keep their case|6|event enforce trusted-types sample=three policy=[trusted-types One]
+hand|policies|header|names keep their case|7|event enforce trusted-types sample=a!b policy=[trusted-types One]
+hand|policies|header|names keep their case|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types One]
+hand|policies|header|names keep their case|9|event enforce trusted-types sample=café policy=[trusted-types One]
+hand|policies|header|names keep their case|10|event enforce trusted-types sample= policy=[trusted-types One]
+hand|policies|header|names keep their case|11|event enforce trusted-types sample=none policy=[trusted-types One]
+hand|policies|header|names keep their case|12|event enforce trusted-types sample='none' policy=[trusted-types One]
+hand|policies|header|names keep their case|13|event enforce trusted-types sample=* policy=[trusted-types One]
+hand|policies|header|names keep their case|14|event enforce trusted-types sample=default policy=[trusted-types One]
+hand|policies|header|no value|0|"one" TypeError, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|no value|1|innerHTML allowed
+hand|policies|header|no value|2|eval allowed
+hand|policies|header|no value|3|event enforce trusted-types sample=one policy=[trusted-types]
+hand|policies|header|no value|4|event enforce trusted-types sample=one policy=[trusted-types]
+hand|policies|header|no value|5|event enforce trusted-types sample=two policy=[trusted-types]
+hand|policies|header|no value|6|event enforce trusted-types sample=three policy=[trusted-types]
+hand|policies|header|no value|7|event enforce trusted-types sample=One policy=[trusted-types]
+hand|policies|header|no value|8|event enforce trusted-types sample=a!b policy=[trusted-types]
+hand|policies|header|no value|9|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types]
+hand|policies|header|no value|10|event enforce trusted-types sample=café policy=[trusted-types]
+hand|policies|header|no value|11|event enforce trusted-types sample= policy=[trusted-types]
+hand|policies|header|no value|12|event enforce trusted-types sample=none policy=[trusted-types]
+hand|policies|header|no value|13|event enforce trusted-types sample='none' policy=[trusted-types]
+hand|policies|header|no value|14|event enforce trusted-types sample=* policy=[trusted-types]
+hand|policies|header|no value|15|event enforce trusted-types sample=default policy=[trusted-types]
+hand|policies|header|'none'|0|"one" TypeError, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|'none'|1|innerHTML allowed
+hand|policies|header|'none'|2|eval allowed
+hand|policies|header|'none'|3|event enforce trusted-types sample=one policy=[trusted-types 'none']
+hand|policies|header|'none'|4|event enforce trusted-types sample=one policy=[trusted-types 'none']
+hand|policies|header|'none'|5|event enforce trusted-types sample=two policy=[trusted-types 'none']
+hand|policies|header|'none'|6|event enforce trusted-types sample=three policy=[trusted-types 'none']
+hand|policies|header|'none'|7|event enforce trusted-types sample=One policy=[trusted-types 'none']
+hand|policies|header|'none'|8|event enforce trusted-types sample=a!b policy=[trusted-types 'none']
+hand|policies|header|'none'|9|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types 'none']
+hand|policies|header|'none'|10|event enforce trusted-types sample=café policy=[trusted-types 'none']
+hand|policies|header|'none'|11|event enforce trusted-types sample= policy=[trusted-types 'none']
+hand|policies|header|'none'|12|event enforce trusted-types sample=none policy=[trusted-types 'none']
+hand|policies|header|'none'|13|event enforce trusted-types sample='none' policy=[trusted-types 'none']
+hand|policies|header|'none'|14|event enforce trusted-types sample=* policy=[trusted-types 'none']
+hand|policies|header|'none'|15|event enforce trusted-types sample=default policy=[trusted-types 'none']
+hand|policies|header|'NONE'|0|"one" TypeError, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|'NONE'|1|innerHTML allowed
+hand|policies|header|'NONE'|2|eval allowed
+hand|policies|header|'NONE'|3|event enforce trusted-types sample=one policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|4|event enforce trusted-types sample=one policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|5|event enforce trusted-types sample=two policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|6|event enforce trusted-types sample=three policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|7|event enforce trusted-types sample=One policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|8|event enforce trusted-types sample=a!b policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|9|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|10|event enforce trusted-types sample=café policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|11|event enforce trusted-types sample= policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|12|event enforce trusted-types sample=none policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|13|event enforce trusted-types sample='none' policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|14|event enforce trusted-types sample=* policy=[trusted-types 'NONE']
+hand|policies|header|'NONE'|15|event enforce trusted-types sample=default policy=[trusted-types 'NONE']
+hand|policies|header|'none' and a name|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|'none' and a name|1|innerHTML allowed
+hand|policies|header|'none' and a name|2|eval allowed
+hand|policies|header|'none' and a name|3|event enforce trusted-types sample=one policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|4|event enforce trusted-types sample=two policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|5|event enforce trusted-types sample=three policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|6|event enforce trusted-types sample=One policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|7|event enforce trusted-types sample=a!b policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|9|event enforce trusted-types sample=café policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|10|event enforce trusted-types sample= policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|11|event enforce trusted-types sample=none policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|12|event enforce trusted-types sample='none' policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|13|event enforce trusted-types sample=* policy=[trusted-types 'none' one]
+hand|policies|header|'none' and a name|14|event enforce trusted-types sample=default policy=[trusted-types 'none' one]
+hand|policies|header|a name and 'none'|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|a name and 'none'|1|innerHTML allowed
+hand|policies|header|a name and 'none'|2|eval allowed
+hand|policies|header|a name and 'none'|3|event enforce trusted-types sample=one policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|4|event enforce trusted-types sample=two policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|5|event enforce trusted-types sample=three policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|6|event enforce trusted-types sample=One policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|7|event enforce trusted-types sample=a!b policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|9|event enforce trusted-types sample=café policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|10|event enforce trusted-types sample= policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|11|event enforce trusted-types sample=none policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|12|event enforce trusted-types sample='none' policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|13|event enforce trusted-types sample=* policy=[trusted-types one 'none']
+hand|policies|header|a name and 'none'|14|event enforce trusted-types sample=default policy=[trusted-types one 'none']
+hand|policies|header|'none' and 'allow-duplicates'|0|"one" TypeError, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|'none' and 'allow-duplicates'|1|innerHTML allowed
+hand|policies|header|'none' and 'allow-duplicates'|2|eval allowed
+hand|policies|header|'none' and 'allow-duplicates'|3|event enforce trusted-types sample=one policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|4|event enforce trusted-types sample=one policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|5|event enforce trusted-types sample=two policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|6|event enforce trusted-types sample=three policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|7|event enforce trusted-types sample=One policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|8|event enforce trusted-types sample=a!b policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|9|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|10|event enforce trusted-types sample=café policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|11|event enforce trusted-types sample= policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|12|event enforce trusted-types sample=none policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|13|event enforce trusted-types sample='none' policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|14|event enforce trusted-types sample=* policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|'none' and 'allow-duplicates'|15|event enforce trusted-types sample=default policy=[trusted-types 'none' 'allow-duplicates']
+hand|policies|header|star|0|"one" made, "one" TypeError, "two" made, "three" made, "One" made, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" made, "café" TypeError, "" made, "none" made, "'none'" TypeError, "*" TypeError, "default" made
+hand|policies|header|star|1|innerHTML allowed
+hand|policies|header|star|2|eval allowed
+hand|policies|header|star|3|event enforce trusted-types sample=one policy=[trusted-types *]
+hand|policies|header|star|4|event enforce trusted-types sample=a!b policy=[trusted-types *]
+hand|policies|header|star|5|event enforce trusted-types sample=café policy=[trusted-types *]
+hand|policies|header|star|6|event enforce trusted-types sample='none' policy=[trusted-types *]
+hand|policies|header|star|7|event enforce trusted-types sample=* policy=[trusted-types *]
+hand|policies|header|star and none|0|"one" made, "one" TypeError, "two" made, "three" made, "One" made, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" made, "café" TypeError, "" made, "none" made, "'none'" TypeError, "*" TypeError, "default" made
+hand|policies|header|star and none|1|innerHTML allowed
+hand|policies|header|star and none|2|eval allowed
+hand|policies|header|star and none|3|event enforce trusted-types sample=one policy=[trusted-types * 'none']
+hand|policies|header|star and none|4|event enforce trusted-types sample=a!b policy=[trusted-types * 'none']
+hand|policies|header|star and none|5|event enforce trusted-types sample=café policy=[trusted-types * 'none']
+hand|policies|header|star and none|6|event enforce trusted-types sample='none' policy=[trusted-types * 'none']
+hand|policies|header|star and none|7|event enforce trusted-types sample=* policy=[trusted-types * 'none']
+hand|policies|header|star and dups|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" made, "café" TypeError, "" made, "none" made, "'none'" TypeError, "*" TypeError, "default" made
+hand|policies|header|star and dups|1|innerHTML allowed
+hand|policies|header|star and dups|2|eval allowed
+hand|policies|header|star and dups|3|event enforce trusted-types sample=a!b policy=[trusted-types * 'allow-duplicates']
+hand|policies|header|star and dups|4|event enforce trusted-types sample=café policy=[trusted-types * 'allow-duplicates']
+hand|policies|header|star and dups|5|event enforce trusted-types sample='none' policy=[trusted-types * 'allow-duplicates']
+hand|policies|header|star and dups|6|event enforce trusted-types sample=* policy=[trusted-types * 'allow-duplicates']
+hand|policies|header|'allow-duplicates' and a name|0|"one" made, "one" made, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|'allow-duplicates' and a name|1|innerHTML allowed
+hand|policies|header|'allow-duplicates' and a name|2|eval allowed
+hand|policies|header|'allow-duplicates' and a name|3|event enforce trusted-types sample=two policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|4|event enforce trusted-types sample=three policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|5|event enforce trusted-types sample=One policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|6|event enforce trusted-types sample=a!b policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|7|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|8|event enforce trusted-types sample=café policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|9|event enforce trusted-types sample= policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|10|event enforce trusted-types sample=none policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|11|event enforce trusted-types sample='none' policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|12|event enforce trusted-types sample=* policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'allow-duplicates' and a name|13|event enforce trusted-types sample=default policy=[trusted-types 'allow-duplicates' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|0|"one" made, "one" made, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|'ALLOW-DUPLICATES' and a name|1|innerHTML allowed
+hand|policies|header|'ALLOW-DUPLICATES' and a name|2|eval allowed
+hand|policies|header|'ALLOW-DUPLICATES' and a name|3|event enforce trusted-types sample=two policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|4|event enforce trusted-types sample=three policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|5|event enforce trusted-types sample=One policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|6|event enforce trusted-types sample=a!b policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|7|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|8|event enforce trusted-types sample=café policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|9|event enforce trusted-types sample= policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|10|event enforce trusted-types sample=none policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|11|event enforce trusted-types sample='none' policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|12|event enforce trusted-types sample=* policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'ALLOW-DUPLICATES' and a name|13|event enforce trusted-types sample=default policy=[trusted-types 'ALLOW-DUPLICATES' one]
+hand|policies|header|'allow-duplicates' alone|0|"one" TypeError, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|'allow-duplicates' alone|1|innerHTML allowed
+hand|policies|header|'allow-duplicates' alone|2|eval allowed
+hand|policies|header|'allow-duplicates' alone|3|event enforce trusted-types sample=one policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|4|event enforce trusted-types sample=one policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|5|event enforce trusted-types sample=two policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|6|event enforce trusted-types sample=three policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|7|event enforce trusted-types sample=One policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|8|event enforce trusted-types sample=a!b policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|9|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|10|event enforce trusted-types sample=café policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|11|event enforce trusted-types sample= policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|12|event enforce trusted-types sample=none policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|13|event enforce trusted-types sample='none' policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|14|event enforce trusted-types sample=* policy=[trusted-types 'allow-duplicates']
+hand|policies|header|'allow-duplicates' alone|15|event enforce trusted-types sample=default policy=[trusted-types 'allow-duplicates']
+hand|policies|header|an unknown keyword and a name|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|an unknown keyword and a name|1|innerHTML allowed
+hand|policies|header|an unknown keyword and a name|2|eval allowed
+hand|policies|header|an unknown keyword and a name|3|event enforce trusted-types sample=one policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|4|event enforce trusted-types sample=two policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|5|event enforce trusted-types sample=three policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|6|event enforce trusted-types sample=One policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|7|event enforce trusted-types sample=a!b policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|9|event enforce trusted-types sample=café policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|10|event enforce trusted-types sample= policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|11|event enforce trusted-types sample=none policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|12|event enforce trusted-types sample='none' policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|13|event enforce trusted-types sample=* policy=[trusted-types 'foo' one]
+hand|policies|header|an unknown keyword and a name|14|event enforce trusted-types sample=default policy=[trusted-types 'foo' one]
+hand|policies|header|a name outside the grammar|0|"one" made, "one" TypeError, "two" made, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|a name outside the grammar|1|innerHTML allowed
+hand|policies|header|a name outside the grammar|2|eval allowed
+hand|policies|header|a name outside the grammar|3|event enforce trusted-types sample=one policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|4|event enforce trusted-types sample=three policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|5|event enforce trusted-types sample=One policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|6|event enforce trusted-types sample=a!b policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|7|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|8|event enforce trusted-types sample=café policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|9|event enforce trusted-types sample= policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|10|event enforce trusted-types sample=none policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|11|event enforce trusted-types sample='none' policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|12|event enforce trusted-types sample=* policy=[trusted-types one a!b two]
+hand|policies|header|a name outside the grammar|13|event enforce trusted-types sample=default policy=[trusted-types one a!b two]
+hand|policies|header|the grammar's punctuation|0|"one" TypeError, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" made, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|the grammar's punctuation|1|innerHTML allowed
+hand|policies|header|the grammar's punctuation|2|eval allowed
+hand|policies|header|the grammar's punctuation|3|event enforce trusted-types sample=one policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|4|event enforce trusted-types sample=one policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|5|event enforce trusted-types sample=two policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|6|event enforce trusted-types sample=three policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|7|event enforce trusted-types sample=One policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|8|event enforce trusted-types sample=a!b policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|9|event enforce trusted-types sample=café policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|10|event enforce trusted-types sample= policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|11|event enforce trusted-types sample=none policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|12|event enforce trusted-types sample='none' policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|13|event enforce trusted-types sample=* policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|the grammar's punctuation|14|event enforce trusted-types sample=default policy=[trusted-types a-b#c=d_e/f@g.h%i]
+hand|policies|header|a non-ASCII name|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|a non-ASCII name|1|innerHTML allowed
+hand|policies|header|a non-ASCII name|2|eval allowed
+hand|policies|header|first of two directives|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|first of two directives|1|innerHTML allowed
+hand|policies|header|first of two directives|2|eval allowed
+hand|policies|header|first of two directives|3|event enforce trusted-types sample=one policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|4|event enforce trusted-types sample=two policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|5|event enforce trusted-types sample=three policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|6|event enforce trusted-types sample=One policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|7|event enforce trusted-types sample=a!b policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|9|event enforce trusted-types sample=café policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|10|event enforce trusted-types sample= policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|11|event enforce trusted-types sample=none policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|12|event enforce trusted-types sample='none' policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|13|event enforce trusted-types sample=* policy=[trusted-types one; trusted-types two]
+hand|policies|header|first of two directives|14|event enforce trusted-types sample=default policy=[trusted-types one; trusted-types two]
+hand|policies|header|two policies on one line|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|two policies on one line|1|innerHTML allowed
+hand|policies|header|two policies on one line|2|eval allowed
+hand|policies|header|two policies on one line|3|event enforce trusted-types sample=one policy=[trusted-types one]
+hand|policies|header|two policies on one line|4|event enforce trusted-types sample=one policy=[trusted-types one two]
+hand|policies|header|two policies on one line|5|event enforce trusted-types sample=two policy=[trusted-types one]
+hand|policies|header|two policies on one line|6|event enforce trusted-types sample=three policy=[trusted-types one]
+hand|policies|header|two policies on one line|7|event enforce trusted-types sample=three policy=[trusted-types one two]
+hand|policies|header|two policies on one line|8|event enforce trusted-types sample=One policy=[trusted-types one]
+hand|policies|header|two policies on one line|9|event enforce trusted-types sample=One policy=[trusted-types one two]
+hand|policies|header|two policies on one line|10|event enforce trusted-types sample=a!b policy=[trusted-types one]
+hand|policies|header|two policies on one line|11|event enforce trusted-types sample=a!b policy=[trusted-types one two]
+hand|policies|header|two policies on one line|12|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one]
+hand|policies|header|two policies on one line|13|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one two]
+hand|policies|header|two policies on one line|14|event enforce trusted-types sample=café policy=[trusted-types one]
+hand|policies|header|two policies on one line|15|event enforce trusted-types sample=café policy=[trusted-types one two]
+hand|policies|header|two policies on one line|16|event enforce trusted-types sample= policy=[trusted-types one]
+hand|policies|header|two policies on one line|17|event enforce trusted-types sample= policy=[trusted-types one two]
+hand|policies|header|two policies on one line|18|event enforce trusted-types sample=none policy=[trusted-types one]
+hand|policies|header|two policies on one line|19|event enforce trusted-types sample=none policy=[trusted-types one two]
+hand|policies|header|two policies on one line|20|event enforce trusted-types sample='none' policy=[trusted-types one]
+hand|policies|header|two policies on one line|21|event enforce trusted-types sample='none' policy=[trusted-types one two]
+hand|policies|header|two policies on one line|22|event enforce trusted-types sample=* policy=[trusted-types one]
+hand|policies|header|two policies on one line|23|event enforce trusted-types sample=* policy=[trusted-types one two]
+hand|policies|header|two policies on one line|24|event enforce trusted-types sample=default policy=[trusted-types one]
+hand|policies|header|two policies on one line|25|event enforce trusted-types sample=default policy=[trusted-types one two]
+hand|policies|header|two lines|0|"one" TypeError, "one" TypeError, "two" made, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|two lines|1|innerHTML allowed
+hand|policies|header|two lines|2|eval allowed
+hand|policies|header|two lines|3|event enforce trusted-types sample=one policy=[trusted-types two]
+hand|policies|header|two lines|4|event enforce trusted-types sample=one policy=[trusted-types two]
+hand|policies|header|two lines|5|event enforce trusted-types sample=three policy=[trusted-types one two]
+hand|policies|header|two lines|6|event enforce trusted-types sample=three policy=[trusted-types two]
+hand|policies|header|two lines|7|event enforce trusted-types sample=One policy=[trusted-types one two]
+hand|policies|header|two lines|8|event enforce trusted-types sample=One policy=[trusted-types two]
+hand|policies|header|two lines|9|event enforce trusted-types sample=a!b policy=[trusted-types one two]
+hand|policies|header|two lines|10|event enforce trusted-types sample=a!b policy=[trusted-types two]
+hand|policies|header|two lines|11|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one two]
+hand|policies|header|two lines|12|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types two]
+hand|policies|header|two lines|13|event enforce trusted-types sample=café policy=[trusted-types one two]
+hand|policies|header|two lines|14|event enforce trusted-types sample=café policy=[trusted-types two]
+hand|policies|header|two lines|15|event enforce trusted-types sample= policy=[trusted-types one two]
+hand|policies|header|two lines|16|event enforce trusted-types sample= policy=[trusted-types two]
+hand|policies|header|two lines|17|event enforce trusted-types sample=none policy=[trusted-types one two]
+hand|policies|header|two lines|18|event enforce trusted-types sample=none policy=[trusted-types two]
+hand|policies|header|two lines|19|event enforce trusted-types sample='none' policy=[trusted-types one two]
+hand|policies|header|two lines|20|event enforce trusted-types sample='none' policy=[trusted-types two]
+hand|policies|header|two lines|21|event enforce trusted-types sample=* policy=[trusted-types one two]
+hand|policies|header|two lines|22|event enforce trusted-types sample=* policy=[trusted-types two]
+hand|policies|header|two lines|23|event enforce trusted-types sample=default policy=[trusted-types one two]
+hand|policies|header|two lines|24|event enforce trusted-types sample=default policy=[trusted-types two]
+hand|policies|header|empty policies|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|empty policies|1|innerHTML allowed
+hand|policies|header|empty policies|2|eval allowed
+hand|policies|header|empty policies|3|event enforce trusted-types sample=one policy=[trusted-types one]
+hand|policies|header|empty policies|4|event enforce trusted-types sample=two policy=[trusted-types one]
+hand|policies|header|empty policies|5|event enforce trusted-types sample=three policy=[trusted-types one]
+hand|policies|header|empty policies|6|event enforce trusted-types sample=One policy=[trusted-types one]
+hand|policies|header|empty policies|7|event enforce trusted-types sample=a!b policy=[trusted-types one]
+hand|policies|header|empty policies|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one]
+hand|policies|header|empty policies|9|event enforce trusted-types sample=café policy=[trusted-types one]
+hand|policies|header|empty policies|10|event enforce trusted-types sample= policy=[trusted-types one]
+hand|policies|header|empty policies|11|event enforce trusted-types sample=none policy=[trusted-types one]
+hand|policies|header|empty policies|12|event enforce trusted-types sample='none' policy=[trusted-types one]
+hand|policies|header|empty policies|13|event enforce trusted-types sample=* policy=[trusted-types one]
+hand|policies|header|empty policies|14|event enforce trusted-types sample=default policy=[trusted-types one]
+hand|policies|header|require|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|require|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|require|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|require|4|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|require, SCRIPT|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require, SCRIPT|1|innerHTML allowed
+hand|policies|header|require, SCRIPT|2|eval allowed
+hand|policies|header|require, no quotes|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require, no quotes|1|innerHTML allowed
+hand|policies|header|require, no quotes|2|eval allowed
+hand|policies|header|require, no value|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require, no value|1|innerHTML allowed
+hand|policies|header|require, no value|2|eval allowed
+hand|policies|header|require, unknown|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require, unknown|1|innerHTML allowed
+hand|policies|header|require, unknown|2|eval allowed
+hand|policies|header|require, unknown and script|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require, unknown and script|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|require, unknown and script|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|require, unknown and script|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'style' 'script']
+hand|policies|header|require, unknown and script|4|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'style' 'script']
+hand|policies|header|require, wildcard|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require, wildcard|1|innerHTML allowed
+hand|policies|header|require, wildcard|2|eval allowed
+hand|policies|header|require, first of two|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require, first of two|1|innerHTML allowed
+hand|policies|header|require, first of two|2|eval allowed
+hand|policies|header|require twice|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|require twice|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|require twice|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|require twice|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|require twice|4|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|require twice|5|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|require twice|6|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|require and names|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|require and names|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+hand|policies|header|require and names|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|require and names|3|event enforce trusted-types sample=one policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|4|event enforce trusted-types sample=two policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|5|event enforce trusted-types sample=three policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|6|event enforce trusted-types sample=One policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|7|event enforce trusted-types sample=a!b policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|9|event enforce trusted-types sample=café policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|10|event enforce trusted-types sample= policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|11|event enforce trusted-types sample=none policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|12|event enforce trusted-types sample='none' policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|13|event enforce trusted-types sample=* policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|14|event enforce trusted-types sample=default policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|15|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|require and names|16|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script'; trusted-types one]
+hand|policies|header|originalPolicy's whitespace|0|"one" made, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|originalPolicy's whitespace|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+hand|policies|header|originalPolicy's whitespace|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|originalPolicy's whitespace|3|event enforce trusted-types sample=one policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|4|event enforce trusted-types sample=two policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|5|event enforce trusted-types sample=three policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|6|event enforce trusted-types sample=One policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|7|event enforce trusted-types sample=a!b policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|8|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|9|event enforce trusted-types sample=café policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|10|event enforce trusted-types sample= policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|11|event enforce trusted-types sample=none policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|12|event enforce trusted-types sample='none' policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|13|event enforce trusted-types sample=* policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|14|event enforce trusted-types sample=default policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|15|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|originalPolicy's whitespace|16|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for   'script' ;  trusted-types one ; img-src 	* ;;]
+hand|policies|header|script-src with no unsafe-eval, and require|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|script-src with no unsafe-eval, and require|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|script-src with no unsafe-eval, and require|2|eval EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'unsafe-inline' 'self'".\n
+hand|policies|header|script-src with no unsafe-eval, and require|3|eval trusted EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'unsafe-inline' 'self'".\n
+hand|policies|header|script-src with no unsafe-eval, and require|4|Function trusted EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'unsafe-inline' 'self'".\n
+hand|policies|header|script-src with no unsafe-eval, and require|5|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[script-src 'unsafe-inline' 'self'; require-trusted-types-for 'script']
+hand|policies|header|script-src with no unsafe-eval, and require|6|event enforce require-trusted-types-for sample=eval\p1 policy=[script-src 'unsafe-inline' 'self'; require-trusted-types-for 'script']
+hand|policies|header|script-src with no unsafe-eval, and require|7|event enforce script-src sample= policy=[script-src 'unsafe-inline' 'self'; require-trusted-types-for 'script']
+hand|policies|header|script-src with no unsafe-eval, and require|8|event enforce script-src sample= policy=[script-src 'unsafe-inline' 'self'; require-trusted-types-for 'script']
+hand|policies|header|script-src 'trusted-types-eval', and require|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|script-src 'trusted-types-eval', and require|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|script-src 'trusted-types-eval', and require|2|eval EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'unsafe-inline' 'self' 'trusted-types-eval'".\n
+hand|policies|header|script-src 'trusted-types-eval', and require|3|eval trusted allowed
+hand|policies|header|script-src 'trusted-types-eval', and require|4|Function trusted EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'unsafe-inline' 'self' 'trusted-types-eval'".\n
+hand|policies|header|script-src 'trusted-types-eval', and require|5|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[script-src 'unsafe-inline' 'self' 'trusted-types-eval'; require-trusted-types-for 'script']
+hand|policies|header|script-src 'trusted-types-eval', and require|6|event enforce require-trusted-types-for sample=eval\p1 policy=[script-src 'unsafe-inline' 'self' 'trusted-types-eval'; require-trusted-types-for 'script']
+hand|policies|header|script-src 'trusted-types-eval', and require|7|event enforce require-trusted-types-for sample=Function\p(\n) {\n1\n}) policy=[script-src 'unsafe-inline' 'self' 'trusted-types-eval'; require-trusted-types-for 'script']
+hand|policies|header|script-src 'trusted-types-eval' alone|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|script-src 'trusted-types-eval' alone|1|innerHTML allowed
+hand|policies|header|script-src 'trusted-types-eval' alone|2|eval EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'unsafe-inline' 'self' 'trusted-types-eval'".\n
+hand|policies|header|script-src 'trusted-types-eval' alone|3|eval trusted EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'unsafe-inline' 'self' 'trusted-types-eval'".\n
+hand|policies|header|script-src 'trusted-types-eval' alone|4|Function trusted EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'unsafe-inline' 'self' 'trusted-types-eval'".\n
+hand|policies|header|script-src 'trusted-types-eval' alone|5|event enforce script-src sample= policy=[script-src 'unsafe-inline' 'self' 'trusted-types-eval']
+hand|policies|header|script-src 'trusted-types-eval' alone|6|event enforce script-src sample= policy=[script-src 'unsafe-inline' 'self' 'trusted-types-eval']
+hand|policies|header|script-src 'trusted-types-eval' alone|7|event enforce script-src sample= policy=[script-src 'unsafe-inline' 'self' 'trusted-types-eval']
+hand|policies|header|sandbox and require|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|sandbox and require|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|sandbox and require|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|sandbox and require|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[sandbox allow-scripts allow-same-origin; require-trusted-types-for 'script']
+hand|policies|header|sandbox and require|4|event enforce require-trusted-types-for sample=eval\p1 policy=[sandbox allow-scripts allow-same-origin; require-trusted-types-for 'script']
+hand|policies|header|report-only names|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|report-only names|1|innerHTML allowed
+hand|policies|header|report-only names|2|eval allowed
+hand|policies|header|report-only names|3|event report trusted-types sample=one policy=[trusted-types one]
+hand|policies|header|report-only names|4|event report trusted-types sample=two policy=[trusted-types one]
+hand|policies|header|report-only names|5|event report trusted-types sample=three policy=[trusted-types one]
+hand|policies|header|report-only names|6|event report trusted-types sample=One policy=[trusted-types one]
+hand|policies|header|report-only names|7|event report trusted-types sample=a!b policy=[trusted-types one]
+hand|policies|header|report-only names|8|event report trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one]
+hand|policies|header|report-only names|9|event report trusted-types sample=café policy=[trusted-types one]
+hand|policies|header|report-only names|10|event report trusted-types sample= policy=[trusted-types one]
+hand|policies|header|report-only names|11|event report trusted-types sample=none policy=[trusted-types one]
+hand|policies|header|report-only names|12|event report trusted-types sample='none' policy=[trusted-types one]
+hand|policies|header|report-only names|13|event report trusted-types sample=* policy=[trusted-types one]
+hand|policies|header|report-only names|14|event report trusted-types sample=default policy=[trusted-types one]
+hand|policies|header|report-only require|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|report-only require|1|innerHTML allowed
+hand|policies|header|report-only require|2|eval allowed
+hand|policies|header|report-only require|3|event report require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|report-only require|4|event report require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|enforce and report-only require|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|enforce and report-only require|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|enforce and report-only require|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|enforce and report-only require|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|enforce and report-only require|4|event report require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|enforce and report-only require|5|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|enforce and report-only require|6|event report require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|enforce names, report-only other names|0|"one" made, "one" TypeError, "two" made, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|enforce names, report-only other names|1|innerHTML allowed
+hand|policies|header|enforce names, report-only other names|2|eval allowed
+hand|policies|header|enforce names, report-only other names|3|event report trusted-types sample=one policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|4|event enforce trusted-types sample=one policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|5|event report trusted-types sample=one policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|6|event enforce trusted-types sample=three policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|7|event report trusted-types sample=three policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|8|event enforce trusted-types sample=One policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|9|event report trusted-types sample=One policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|10|event enforce trusted-types sample=a!b policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|11|event report trusted-types sample=a!b policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|12|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|13|event report trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|14|event enforce trusted-types sample=café policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|15|event report trusted-types sample=café policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|16|event enforce trusted-types sample= policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|17|event report trusted-types sample= policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|18|event enforce trusted-types sample=none policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|19|event report trusted-types sample=none policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|20|event enforce trusted-types sample='none' policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|21|event report trusted-types sample='none' policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|22|event enforce trusted-types sample=* policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|23|event report trusted-types sample=* policy=[trusted-types two]
+hand|policies|header|enforce names, report-only other names|24|event enforce trusted-types sample=default policy=[trusted-types one two]
+hand|policies|header|enforce names, report-only other names|25|event report trusted-types sample=default policy=[trusted-types two]
+hand|policies|header|a report-only require sent before an enforced one|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|a report-only require sent before an enforced one|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|a report-only require sent before an enforced one|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|a report-only require sent before an enforced one|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|a report-only require sent before an enforced one|4|event report require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|a report-only require sent before an enforced one|5|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|a report-only require sent before an enforced one|6|event report require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|report-only and enforced lines in turn|0|"one" TypeError, "one" TypeError, "two" made, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|header|report-only and enforced lines in turn|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment.
+hand|policies|header|report-only and enforced lines in turn|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|report-only and enforced lines in turn|3|event enforce trusted-types sample=one policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|4|event report trusted-types sample=one policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|5|event enforce trusted-types sample=one policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|6|event report trusted-types sample=one policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|7|event report trusted-types sample=two policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|8|event report trusted-types sample=two policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|9|event enforce trusted-types sample=three policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|10|event report trusted-types sample=three policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|11|event enforce trusted-types sample=One policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|12|event report trusted-types sample=One policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|13|event report trusted-types sample=One policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|14|event enforce trusted-types sample=a!b policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|15|event report trusted-types sample=a!b policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|16|event report trusted-types sample=a!b policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|17|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|18|event report trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|19|event report trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|20|event enforce trusted-types sample=café policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|21|event report trusted-types sample=café policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|22|event report trusted-types sample=café policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|23|event enforce trusted-types sample= policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|24|event report trusted-types sample= policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|25|event report trusted-types sample= policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|26|event enforce trusted-types sample=none policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|27|event report trusted-types sample=none policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|28|event report trusted-types sample=none policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|29|event enforce trusted-types sample='none' policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|30|event report trusted-types sample='none' policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|31|event report trusted-types sample='none' policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|32|event enforce trusted-types sample=* policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|33|event report trusted-types sample=* policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|34|event report trusted-types sample=* policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|35|event enforce trusted-types sample=default policy=[trusted-types two]
+hand|policies|header|report-only and enforced lines in turn|36|event report trusted-types sample=default policy=[trusted-types one]
+hand|policies|header|report-only and enforced lines in turn|37|event report trusted-types sample=default policy=[trusted-types three]
+hand|policies|header|report-only and enforced lines in turn|38|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|report-only and enforced lines in turn|39|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|a report-only require, and a meta that requires|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|header|a report-only require, and a meta that requires|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|header|a report-only require, and a meta that requires|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|header|a report-only require, and a meta that requires|3|event report require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|a report-only require, and a meta that requires|4|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script']
+hand|policies|header|a report-only require, and a meta that requires|5|event report require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|header|a report-only require, and a meta that requires|6|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script']
+hand|policies|meta|in the head, a script each side|0|before allowed
+hand|policies|meta|in the head, a script each side|1|after refused
+hand|policies|meta|in the head, a script each side|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|in the body|0|after allowed
+hand|policies|meta|http-equiv in another case|0|after refused
+hand|policies|meta|http-equiv in another case|1|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|Report-Only in a meta|0|after allowed
+hand|policies|meta|no content|0|after allowed
+hand|policies|meta|two metas|0|after refused
+hand|policies|meta|two metas|1|two refused
+hand|policies|meta|two metas|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|two metas|3|event enforce two status 0 uri about policy trusted-types one
+hand|policies|meta|two policies in one meta|0|after refused
+hand|policies|meta|two policies in one meta|1|two refused
+hand|policies|meta|two policies in one meta|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|two policies in one meta|3|event enforce two status 0 uri about policy trusted-types one
+hand|policies|meta|a script puts one in the head|0|after refused
+hand|policies|meta|a script puts one in the head|1|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|a script puts one in the body|0|after allowed
+hand|policies|meta|a script puts one in a div in the head|0|after refused
+hand|policies|meta|a script puts one in a div in the head|1|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|a script connects one, then gives it content|0|connected allowed
+hand|policies|meta|a script connects one, then gives it content|1|content set refused
+hand|policies|meta|a script connects one, then gives it content|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|a script connects one, then gives it http-equiv|0|connected allowed
+hand|policies|meta|a script connects one, then gives it http-equiv|1|http-equiv set refused
+hand|policies|meta|a script connects one, then gives it http-equiv|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|its content changed afterwards|0|added allowed
+hand|policies|meta|its content changed afterwards|1|content changed refused
+hand|policies|meta|its content changed afterwards|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|removed afterwards|0|removed refused
+hand|policies|meta|removed afterwards|1|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|connected twice: two events?|0|twice refused
+hand|policies|meta|connected twice: two events?|1|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|connected twice: two events?|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|the head's innerHTML|0|after refused
+hand|policies|meta|the head's innerHTML|1|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|document.write in the head|0|at once refused
+hand|policies|meta|document.write in the head|1|next script refused
+hand|policies|meta|document.write in the head|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|document.write in the head|3|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|an about:blank child made before it|0|parent refused
+hand|policies|meta|an about:blank child made before it|1|child allowed
+hand|policies|meta|an about:blank child made before it|2|event enforce Element innerHTML\pq status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|an about:blank child made after it|0|child refused
+hand|policies|meta|document.open on the child of a policy|0|child refused
+hand|policies|meta|a made document's head|0|ours allowed
+hand|policies|meta|a made document's head|1|made allowed
+hand|policies|meta|a handler set before it, fired after|0|fired
+hand|policies|meta|a timer string set before it, due after|0|timer ran
+hand|policies|meta|a script given text before it, connected after|0|ran
+hand|policies|meta|a text-node script made before it, connected after|0|event enforce HTMLScriptElement text\pout.push("ran") status 0 uri about policy require-trusted-types-for 'script'
+hand|policies|meta|policy names taken before it|0|one again refused
+hand|policies|meta|policy names taken before it|1|event enforce one status 0 uri about policy trusted-types one
+hand|policies|meta|the parser's own later script|0|inline script ran
+hand|policies|report|report-uri|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|report|report-uri|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|report|report-uri|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|report|report-uri|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script'; report-uri /csp_report?c=uri]
+hand|policies|report|report-uri|4|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script'; report-uri /csp_report?c=uri]
+hand|policies|report|report-uri, report-only|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|report|report-uri, report-only|1|innerHTML allowed
+hand|policies|report|report-uri, report-only|2|eval allowed
+hand|policies|report|report-uri, report-only|3|event report require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script'; report-uri /csp_report?c=uri_ro]
+hand|policies|report|report-uri, report-only|4|event report require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script'; report-uri /csp_report?c=uri_ro]
+hand|policies|report|report-to|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|report|report-to|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|report|report-to|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|report|report-to|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script'; report-to ep]
+hand|policies|report|report-to|4|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script'; report-to ep]
+hand|policies|report|report-to and report-uri|0|"one" made, "one" made, "two" made, "three" made, "One" made, "a!b" made, "a-b#c=d_e/f@g.h%i" made, "café" made, "" made, "none" made, "'none'" made, "*" made, "default" made
+hand|policies|report|report-to and report-uri|1|innerHTML TypeError: Failed to set the 'innerHTML' property on 'Element': This document requires 'TrustedHTML' assignment and no 'default' policy for 'TrustedHTML' has been defined.
+hand|policies|report|report-to and report-uri|2|eval EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+hand|policies|report|report-to and report-uri|3|event enforce require-trusted-types-for sample=Element innerHTML\pq policy=[require-trusted-types-for 'script'; report-to ep; report-uri /csp_report?c=both_uri]
+hand|policies|report|report-to and report-uri|4|event enforce require-trusted-types-for sample=eval\p1 policy=[require-trusted-types-for 'script'; report-to ep; report-uri /csp_report?c=both_uri]
+hand|policies|report|trusted-types and report-uri|0|"one" TypeError, "one" TypeError, "two" TypeError, "three" TypeError, "One" TypeError, "a!b" TypeError, "a-b#c=d_e/f@g.h%i" TypeError, "café" TypeError, "" TypeError, "none" TypeError, "'none'" TypeError, "*" TypeError, "default" TypeError
+hand|policies|report|trusted-types and report-uri|1|innerHTML allowed
+hand|policies|report|trusted-types and report-uri|2|eval allowed
+hand|policies|report|trusted-types and report-uri|3|event enforce trusted-types sample=one policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|4|event enforce trusted-types sample=one policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|5|event enforce trusted-types sample=two policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|6|event enforce trusted-types sample=three policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|7|event enforce trusted-types sample=One policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|8|event enforce trusted-types sample=a!b policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|9|event enforce trusted-types sample=a-b#c=d_e/f@g.h%i policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|10|event enforce trusted-types sample=café policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|11|event enforce trusted-types sample= policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|12|event enforce trusted-types sample=none policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|13|event enforce trusted-types sample='none' policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|14|event enforce trusted-types sample=* policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]
+hand|policies|report|trusted-types and report-uri|15|event enforce trusted-types sample=default policy=[trusted-types none1; report-uri /csp_report?c=tt_uri]

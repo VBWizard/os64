@@ -8,7 +8,11 @@ from its own response). A meta mode writes its policy into the page's
 <!--META--> slot instead. Every answer is no-store. POST /report?c=C
 appends the body to <report>; GET /hold?c=C answers a gif once C's DONE
 line came (at most 300 s), which holds the page's load and so Chrome's
---dump-dom."""
+--dump-dom. A query's csp=, ro= and h= add an enforced policy line, a
+Report-Only one and any "Name: value" line of their own to that one answer
+(the hand pages' grammar and reporting cases). POST /csp_report?c=C appends
+one line to <report>: C, the content type and the body a browser sent for a
+report-uri or report-to."""
 import http.server, os, sys, threading, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +38,8 @@ MODES = {
     'star': [(CSP, 'trusted-types *')],
     'two': [(CSP, 'trusted-types one two default'), (CSP, 'trusted-types two three default')],
     'list_ro': [(RO, REQ + '; trusted-types one')],
+    'req_and_req_ro': [(CSP, REQ), (RO, REQ)],
+    'req_twice': [(CSP, REQ), (CSP, REQ)],
     'req_and_ro': [(CSP, REQ + '; trusted-types one two default'), (RO, 'trusted-types one')],
 }
 
@@ -72,6 +78,9 @@ class H(http.server.BaseHTTPRequestHandler):
             body = f.read()
         ext = os.path.splitext(parts[1])[1]
         headers = [(h, p) for h, p in MODES[parts[0]] if h != META]
+        many = urllib.parse.parse_qs(url.query, keep_blank_values=True)
+        headers += [(CSP, p) for p in many.get('csp', [])] + [(RO, p) for p in many.get('ro', [])]
+        headers += [tuple(p.split(': ', 1)) for p in many.get('h', [])]
         meta = ''.join('<meta http-equiv="Content-Security-Policy" content="%s">' % p.replace('"', '&quot;')
                        for h, p in MODES[parts[0]] if h == META)
         if ext == '.html':
@@ -82,6 +91,12 @@ class H(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         n = int(self.headers.get('Content-Length', '0'))
+        if url.path == '/csp_report' and n <= 1 << 20:
+            body = self.rfile.read(n).decode('utf-8', 'replace').replace('\n', ' ')
+            with open(REPORT, 'a', encoding='utf-8') as f:
+                f.write('%s|%s|%s\n' % (q.get('c', '?'), self.headers.get('Content-Type', ''), body))
+            self.answer(204, 'text/plain', b'')
+            return
         if url.path != '/report' or n > 8 << 20:
             self.answer(400, 'text/plain', b'')
             return

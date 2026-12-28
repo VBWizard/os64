@@ -433,6 +433,11 @@
       "path": "patches/0071-host-code-for-eval.patch",
       "sha256": "43586ac462713a0a34780ffa9035c951715b086a72dcdf46db1aaeff897805fa",
       "reason": "ECMA-262's HostGetCodeForEval for Trusted Types' TrustedScript: JS_SetHostCodeForEval gives the runtime a callback that eval, direct or indirect, asks when handed an object; a string it answers is evaluated as the object's code, any other answer returns the object unevaluated, and an exception it throws is eval's. The Function constructor and its generator, async and async-generator kin ask the same callback for each object argument, left to right, before that argument's ToString: a string answer is the argument's text, anything else falls through to ToString. The callback is asked in the realm of the function called, and runs no script. With no callback, and for an argument that is a string or not an object, both are upstream's."
+    },
+    {
+      "path": "patches/0072-host-can-compile.patch",
+      "sha256": "6211d87c2b438e83e5379faefda11c7958c2f08696ebec655ff7d1a429c1ffca",
+      "reason": "ECMA-262's HostEnsureCanCompileStrings for Trusted Types' enforcement: JS_SetHostCanCompile gives the runtime a callback that eval, direct or indirect, asks of the string it is about to compile (its argument, or the code 0071's callback gave for an object, which it is told), and the Function constructor and its generator, async and async-generator kin ask of the whole function they assembled. It is asked in the realm of the function called, before the parse, and may run script: both callers hold the string they own across it. Nonzero, with an exception pending, is what the caller throws. 0071's question moves from JS_EvalObject into js_eval_value, the way eval alone takes to it, and JS_EvalObject is upstream's text again. With no callback set, both are as they were."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

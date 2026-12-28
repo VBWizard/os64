@@ -247,6 +247,89 @@ as frame A and starts tt_hand_w.js as its worker. Its rows, by section:
               A's values, and A's innerHTML takes the window's.
 
 
+The enforcement pages
+---------------------
+
+Pages served by tt_serve.py and captured with tt_cap.sh (PAGE=), for
+what the probe's one default policy cannot show. tt_hand_steps.js runs
+their steps one after another, two tasks apart, and writes a row for what
+each step answered or threw (result), the default policy's calls (calls),
+the violation events it raised with when each was heard (events), and what
+its scripts ran (ran). A key with nothing to say is left out. "later" on a
+call means after the step returned.
+
+tt_hand_enforce.html (chrome_hand_enforce.txt; modes none, req, req_ro)
+    Every step runs with no default policy and then, its name ending
+    "(default)", with one that answers its input. Sections: method, attr,
+    value, sample, realm, compile, slot, jsurl, load, event, inherit,
+    write; answer gives the default policy each kind of answer (throw,
+    null, undefined, a number, "", an object, an object whose toString
+    throws, a changed string) at each kind of sink. The worker's steps
+    (tt_hand_enforce_w.js) are under tt_hand_whost.html, a frame with no
+    policy, so making the worker is not itself refused. Two enforcing
+    policies, or one of each disposition (modes req_twice,
+    req_and_req_ro), change one thing: each violation is raised once a
+    policy.
+
+tt_hand_enforce_opt.html (chrome_hand_enforce_opt.txt; the same modes)
+    createParserOptions at the markup sinks. A document has one default
+    policy, so each kind of it has a frame of its own, and the section is
+    the kind: nodefault; html_only and options_only, with that callback
+    alone; both; and both with createParserOptions answering {}, null,
+    undefined, a number, a TrustedHTMLParserOptions, {runScripts: true},
+    or throwing.
+
+tt_hand_policies.html (chrome_hand_policies.txt; mode none)
+    The policies' grammar: one frame a case (tt_hand_policies_f.html, its
+    policies in its query), each asked to make the same names and to use
+    innerHTML and eval (the last three send enforced lines after
+    report-only ones, for the order of the events); then <meta> policies, by where they are and what is
+    changed after; then report-uri and report-to with the reports the
+    server was sent (their rows come first, in the order they arrived).
+
+tt_hand_inherit.html (chrome_hand_inherit.txt; mode none)
+    Whose policies a local document or worker takes: blob: made in one
+    frame and loaded in the other, about:blank navigated by each, srcdoc,
+    document.open, and a page that gains a <meta> policy half-way.
+
+tt_hand_during.html (chrome_hand_during.txt; mode req)
+    What a default policy may do while a sink waits for its answer, a case
+    a frame (during), three of them in a worker its own policy closes
+    (tt_hand_during_w.js); and whose factory, default policy and names a
+    window has after its frame's first navigation and after its second
+    (kept).
+
+tt_hand_jsstring.html (chrome_hand_jsstring.txt; none, req)
+    The document a frame's javascript: address makes of its string, the
+    frame served with no policy, a requirement, and a requirement with a
+    list: it is under the policy of the document it replaced, not the
+    page's, in a new window with a factory that has no policy and no name.
+
+tt_hand_jsurl.html, tt_hand_jsurl_f.html (chrome_hand_jsurl.txt; none, req)
+    A javascript: address given ten ways (a link of the page or the frame,
+    aimed at itself or the other; either's location; the frame's src), the
+    frame served with and without the policy, and the two default policies
+    answering apart. The document it runs in judges it, always: that one's
+    default policy is asked, and that one hears the violation. A frame with
+    no policy whose page has one is asked too (tt_hand_reuse.html).
+
+tt_hand_reuse.html, tt_hand_reuse_f.html (chrome_hand_reuse.txt; none, req)
+    A frame with no policy in a page that has one. Its first document keeps
+    the window about:blank had, and with it the asking: innerHTML,
+    script.text, a script's prepare, a string timer and a javascript:
+    address ask the default policy and use a string it answers; null
+    leaves the input and nobody hears a violation; a throw is the sink's. eval and Function do not
+    ask. Its second document, in a window of its own, asks nothing.
+
+tt_hand_nodes.html (chrome_hand_nodes.txt; modes none, req)
+    append, prepend, replaceChildren, before, after and replaceWith on a
+    script, given a string and a TrustedScript, with a default policy that
+    accepts and one that refuses: none is a sink, and the text each leaves is
+    asked about when the script is prepared, a TrustedScript's too. And that
+    textContent and innerText on a div, textContent on an SVG script and
+    outerText on a script check nothing.
+
+
 tt_html_*.html and chrome_html_*.txt
 ------------------------------------
 

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a frame's first window, the frame</title></head><body>
+<script>
+// tt_hand_reuse.html's frame: a default policy the page answers for.
+trustedTypes.createPolicy('default', {
+    createHTML: function (s, type, sink) { return parent.asked(s, sink); },
+    createScript: function (s, type, sink) { return parent.asked(s, sink); }
+});
+document.addEventListener('securitypolicyviolation', function (e) { parent.heard(e); });
+</script>
+</body></html>

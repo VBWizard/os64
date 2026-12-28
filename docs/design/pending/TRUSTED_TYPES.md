@@ -62,11 +62,26 @@ The feature is finished when all of these hold, and not before:
   plain string under an enforcing response and see it refused; see the
   violation the refusal raised.
 
-**Two slices, stacked** (§ 4). TT-1 is the API with nothing enforced; TT-2
-is enforcement, built on TT-1's branch. TT-1's pull request is based on
-the integration branch and TT-2's on TT-1's branch, so each shows only its
-own diff. Each gets its own Codex rounds.
-Neither merges into the integration branch until both are clean, and then
+**What finished excludes.** Each is something yonder does not have, or
+does not do, with or without Trusted Types, and each is booked in DEBTS.md:
+
+| not there | what a page sees | DEBTS.md |
+|---|---|---|
+| a Sanitizer | parser options naming `sanitizer`, a page's or its policy's, throw NotSupportedError | "`setHTMLUnsafe` and its family take no Sanitizer" |
+| reports to a server (`report-uri`, `report-to`) | nothing: the event fires, and no request is sent | "Content Security Policy violations are not reported to a server" |
+| `script-src`, `'unsafe-eval'`, `'trusted-types-eval'` | they limit nothing | "Only the `sandbox` directive of a `Content-Security-Policy` is enforced", which TT-2 rewrites to name its two |
+| SVG scripts | they do not run, so nothing asks about their text | "An SVG `script` never runs" |
+| `document.execCommand` | absent | "`document.execCommand` is absent" |
+| SharedWorker, ServiceWorker | absent | "There is no SharedWorker and no service worker" |
+
+`fromLiteral`, which some WPT pages ask for, is a proposal that Chrome 159
+does not have; yonder has no row for it.
+
+**The slices are stacked** (§ 4). TT-1 is the API with nothing enforced;
+TT-2 is enforcement and what it stands on, in several pull requests built on
+TT-1's branch. Each is based on the one below it, so each shows only its
+own diff, and each gets its own Codex rounds.
+None merges into the integration branch until all are clean, and then
 they merge together, so the feature never ships half-made.
 
 **The debt between them.** TT-1 adds the DEBTS row "Trusted Types: the API
@@ -121,20 +136,25 @@ is left out of the count:
 | # | What Chrome does | What the specification says | Capture |
 |---|---|---|---|
 | D1 | `trustedTypes.getTypeMapping(ns?)` exists: a new object on every call with no argument or "", null for any other namespace | not defined | `chrome_type_mapping.json`; `shape` and `api` rows |
-| D2 | `Function(...)` whose every argument is a TrustedScript is refused under `require-trusted-types-for` (EvalError): Chrome checks the source it assembled. Firefox 161 accepts it | to be read against the specification's string-compilation check in TT-2's design; TT-2 matches Chrome either way | `req` rows, sink `Function`; `firefox_secure.txt` |
-| D3 | A default policy that CHANGES its input is refused for eval and Function (EvalError), even under Report-Only | to be read in TT-2's design | `chrome_extra_secure.txt` |
-| D4 | A `javascript:` URL in a frame does not run under enforcement, even with the parent's default policy: it runs in the child document, whose factory has none. Firefox ran it through the parent's default policy | to be read in TT-2's design | `req` rows, sink `iframe.src javascript:` |
+| D2 | `Function(...)` whose every argument is a TrustedScript is refused under `require-trusted-types-for` (EvalError): Chrome checks the source it assembled. Firefox 161 accepts it | it is accepted: CSP § 4.4.1 counts the source trusted when the body and every parameter are TrustedScript, and asks no policy then | `req` rows, sink `Function`; `firefox_secure.txt` |
+| D3 | A default policy that CHANGES its input is refused for eval and Function (EvalError), even under Report-Only | the same, so not a difference: CSP § 4.4.1 throws an EvalError when the policy's string is not the source, and it asks the default policy for a report-only policy too | `chrome_extra_secure.txt` |
+| D4 | A `javascript:` URL in a frame does not run under enforcement, even with the parent's default policy: it runs in the child document, whose factory has none. Firefox ran it through the parent's default policy | the default policy asked is the request's client's, which is the document that navigated, and it is given the address still percent-encoded (Trusted Types § 4.2.1.1). Firefox does that; Chrome asks the target document's and gives it the decoded source | `req` rows, sink `iframe.src javascript:` |
 | D5 | The 364 event-handler attributes Chrome knows are the attributes `getAttributeType` answers TrustedScript for | the specification asks the element's event-handler content attributes | `chrome_type_mapping.json` |
 | D6 | A SecurityPolicyViolationEvent a script constructs has `bubbles` true, `cancelable` false and `composed` true, whatever its init says. A plain `new Event` in the same run obeys its init | EventInit's members, false unless given | `chrome_hand_realms.txt`, section `spve` |
 | D6a | Its `lineNumber` and `columnNumber` are signed 32-bit numbers: -1 reads back as -1, 2147483648 as -2147483648 | `unsigned long` both (CSP3) | `chrome_hand_realms.txt`, section `spve` |
-| D7 | `Function`, and the generator, async and async-generator constructors, read each TrustedScript argument's text from its slot: a replaced `TrustedScript.prototype.toString` is never called. Other arguments go through ToString, left to right | ECMA-262's CreateDynamicFunction converts each argument with ToString, as this document reads it; to be confirmed against the text in TT-2's design | `chrome_hand_realms.txt`, sections `tostring` and `order` |
+| D7 | `Function`, and the generator, async and async-generator constructors, read each TrustedScript argument's text from its slot: a replaced `TrustedScript.prototype.toString` is never called. Other arguments go through ToString, left to right | the same, so not a difference: CreateDynamicFunction asks HostGetCodeForEval for each object argument before ToString | `chrome_hand_realms.txt`, sections `tostring` and `order` |
+| D8 | The source `Function` gives the default policy, and its violation's sample, have the whole function in parentheses: `(function anonymous(a\n) {\nbody\n})` | no parentheses (ECMA-262 CreateDynamicFunction). Firefox has none | `chrome_hand_enforce.txt`, section `compile` |
+| D9 | `object.codeBase` and the `codebase` attribute are TrustedScriptURL sinks | in neither of the specification's tables; not a sink in Firefox | the same, section `attr` |
+| D10 | `trusted-types *` admits only names in the directive's own grammar (or the empty name): `a!b` and a name outside ASCII are refused | the wildcard admits every name. Firefox does that | `chrome_hand_policies.txt` |
+| D11 | A `<meta>` policy counts anywhere inside `head`, not only as its child, and is read again whenever its `content` or `http-equiv` is set | only as a child of `head`, and only when it is inserted | the same, `meta` rows |
+| D12 | A violation's sample is the value's first 40 UTF-16 units with leading whitespace taken off, and a surrogate cut in half becomes U+FFFD | the first 40, with nothing taken off | `chrome_hand_enforce.txt`, section `sample` |
 
 The specification has TrustedHTMLParserOptions and `createParserOptions`
 (Window only), as Chrome does; Firefox 161 does not. They are not a
 difference.
 
-TT-2's design reads D2, D3 and D4 against the specification's text and
-fills in the middle column.
+TT-2 matches Chrome in every row. D3 and D7 stay in the table, read and
+found to be no difference, so that nobody reads them again.
 
 ## 2. The capture
 
@@ -288,7 +308,7 @@ that hands its value to a shared function.
 | 4 | ShadowRoot.innerHTML | H, `ShadowRoot innerHTML` | `shadow.c` `shadow_member`, then `d_content_set` | as row 1 | as row 1 |
 | 5 | the HTMLUnsafe methods libdom has: set, append and prepend on Element and ShadowRoot; before, after and replaceWith on Element and CharacterData | H, `Element setHTMLUnsafe`, `ShadowRoot appendHTMLUnsafe` and so on; `Node beforeHTMLUnsafe`, `Node afterHTMLUnsafe` and `Node replaceWithHTMLUnsafe`, an Element's too | `members.c` `member`, then `d_html_member` | `d_trusted_string` H, by the verb | the same place |
 | 6 | Document.parseHTMLUnsafe | H, `Document parseHTMLUnsafe` | `implementation.c` `parse_html_unsafe`, `d_string` | `d_trusted_text` H | the entry |
-| 7 | DOMParser.parseFromString | H, `DOMParser parseFromString` | `implementation.c` `parse_from_string`, `d_string` | `d_trusted_text` H | the entry (whether Chrome checks before judging the type is a capture owed) |
+| 7 | DOMParser.parseFromString | H, `DOMParser parseFromString` | `implementation.c` `parse_from_string`, `d_string` | `d_trusted_text` H | the entry, once the type is judged (§ 5.1) |
 | 8 | Range.createContextualFragment | H, `Range createContextualFragment` | `range.c` `range_member`, `d_string` | `d_trusted_text` H | the entry |
 | 9 | document.write, writeln | H, `Document write` | `window.c` `window_member`, then one of three writers (a live document's, a made document's, a retired window's) | `d_trusted_text` H, per argument, in each writer: `window.c` `document_write` (a live document's), `implementation.c` `d_made_write` (a made document's), and `window_member`'s retired path | once, on the joined text, where the writers share it |
 | 10 | execCommand('insertHTML') | H, `Document execCommand` | absent: libdom has no execCommand | nothing | its entry, the day it is built |
@@ -304,13 +324,13 @@ that hands its value to a shared function.
 | 19 | embed.src, object.data | U, `HTMLEmbedElement src`, `HTMLObjectElement data` | `frames.c` `embedded_member`, then `d_reflection_set` | `d_trusted_text` U, at those rows | the same rows |
 | 20 | object.codeBase | U | absent | the attribute through row 12 | the attribute through row 12 |
 | 21 | an event handler attribute's compile | S | `event.c` `d_handler_attribute_set`, compiled at first use by `slot_compile_body` through the Function constructor | nothing: the value was converted at its set (row 12) | at the set, as Chrome does: a refused set stores nothing. The compile is not checked again, so it passes TT-2's engine check exempt |
-| 22 | eval, indirect eval | S, `eval` | **the engine's**: `JS_EvalObject`, which returns a non-string unevaluated | the 0071 callback reads the slot (§ 3.4) | TT-2's engine check, before compiling |
+| 22 | eval, indirect eval | S, `eval` | **the engine's**: `js_eval_value` (0071 and 0072), whose `JS_EvalObject` returns a non-string unevaluated | the 0071 callback reads the slot (§ 3.4) | TT-2's engine check, before compiling |
 | 23 | Function, and the generator, async and async-generator constructors | S, `Function` | **the engine's**: `js_function_constructor`, which converts each argument with ToString into one source | the 0071 callback reads each trusted argument's slot, left to right (§ 3.4, D7) | TT-2's engine check, on the assembled source |
 | 24 | setTimeout, setInterval with a string | S, `Window setTimeout`, `Window setInterval`, `WorkerGlobalScope setTimeout`, `WorkerGlobalScope setInterval` | **libdom's**: `timer.c` `timer_set`, `d_string`; the kept text is compiled when it fires | `d_trusted_text` S, at the entry (Chrome's timer reads the slot: the hand capture's `tostring` section) | the entry; the default policy's result is what is kept |
 | 25 | new Worker | U, `Worker constructor` | `worker.c` `worker_constructor`, `d_string_text` | `d_trusted_text` U | the entry |
 | 26 | importScripts | U, `WorkerGlobalScope importScripts` | `worker.c` `import_scripts`, then `d_url_parse` (shared with fetch and XHR) | `d_trusted_text` U, per argument | the entry, per argument |
 | 27 | SharedWorker, ServiceWorker | U | absent | nothing | their entries, the day they are built |
-| 28 | a `javascript:` URL | S | `scripts.c` `yonder_scripts_address`, for an anchor or area followed on the top page; a frame's `javascript:` src and `window.open` run nothing | nothing: an address is a string | `yonder_scripts_address`, before decoding, with the target document's own factory and default policy (D4) |
+| 28 | a `javascript:` URL | S | `scripts.c` `yonder_scripts_address`, for an anchor or area followed on the top page and, since F.12.5, for a frame's `javascript:` address (its src set by the page, its location set by anyone); a link aimed at another window, a link inside a frame and `window.open` run nothing | nothing: an address is a string | the queued address's own turn, on the decoded source, by the document that would run it (§ 5.6) |
 | 29 | Element.setHTML, the stream*HTMLUnsafe methods, XSLT | — | absent | nothing | their entries, the day they are built |
 
 - A sink libdom does not have needs no check. Each gets its check the day it
@@ -318,12 +338,9 @@ that hands its value to a shared function.
 - Rows 1 and 12 depend on the type table (§ 3.2).
 - Row 12's entries that reach the attribute store include NamedNodeMap's
   setNamedItem and setNamedItemNS and an attached Attr's nodeValue and
-  textContent. Whether Chrome treats each as a sink is a capture owed
-  (§ 4); TT-2's design gives each its answer.
-- Row 28 changes with a frame's `javascript:` src: once a `javascript:`
-  URL's string result counts in a frame, a frame is a second place one
-  runs. Whichever of that change and TT-2 lands second updates row 28 and
-  D4's case.
+  textContent. Each is a sink in Chrome while the Attr has an element
+  (§ 5.1).
+- Row 28's two callers and its one check are § 5.6's.
 
 ### 3.2 One type table
 
@@ -444,8 +461,8 @@ text; "toString" is what the replaced toString answered.
 
 createTextNode, createComment, the Text and Comment constructors and
 document.title call toString. A TrustedHTML is its toString at every one of
-these members. These rows are taken with no policy enforced; what append and
-its kin do on a script under one is a capture TT-2 owes.
+these members. These rows are taken with no policy enforced; under one,
+append and its kin check nothing and leave a script's text untrusted (§ 5.10).
 
 ### 3.3b Whose window a member answers for
 
@@ -533,7 +550,7 @@ the engine asks it:
 - **It reads, and runs nothing.** The callback reads a slot. It calls no
   script, so it cannot throw a page's exception or change what the
   conversion does to the other arguments.
-- **eval** (`JS_EvalObject`: direct eval, indirect eval, another window's
+- **eval** (`js_eval_value`: direct eval, indirect eval, another window's
   eval). A non-string argument is offered to the callback. A string answer
   is evaluated; "not mine" returns the object unevaluated, as upstream does.
 - **Function and its kin** (`js_function_constructor`, which serves
@@ -556,8 +573,9 @@ runtime cases replay with plain toString recorders:
 | the same three for the generator, async and async-generator constructors | the same | the same |
 | `Function(throwingPlain1, trustedBody)` | the thrower | the thrower's RangeError; nothing after it is converted |
 
-TT-2 adds a second patch, a host check before compiling a string, which is
-reviewed then.
+TT-2 adds a second patch, 0072, a host check before compiling a string
+(§ 5.9). It also moves this patch's question for eval out of
+`JS_EvalObject` into `js_eval_value`, which asks both.
 
 ### 3.5 Lifecycle
 
@@ -583,9 +601,8 @@ a navigation keeps nothing else alive.
   An engine refusal is sticky, as everywhere.
 
 **Bounds.** Policies and values are ordinary garbage-collected objects,
-bounded by the script heap, as in Chrome. TT-2's set of names taken grows
-only under a `trusted-types` directive without `'allow-duplicates'`, at
-most one entry per policy made. No new cap is proposed.
+bounded by the script heap, as in Chrome. The set of names taken (§ 5.4)
+holds one entry a distinct name, on the same heap. No new cap is proposed.
 
 ## 4. The slices
 
@@ -611,25 +628,597 @@ most one entry per policy made. No new cap is proposed.
   - the family's cost, measured with diagnostics off, as the WebGL
     family's is.
 
-### TT-2: enforcement
+### TT-2a: what HTML lacks, no policy involved
 
-- CSP's tokenizer in libway, pure and host-tested as `sandbox.c` is.
-  - It reads enforce and report-only header lines, and meta policies as
-    the parser meets them.
-  - Local documents inherit a copy; a worker takes its own response's.
+Each captured in Chrome 159 before its code.
+
+- `outerHTML`'s setter, a sink of the type table (its DEBTS row).
+- `runScripts` at every member of the HTMLUnsafe family, both ways.
+- A connected script that has not started is prepared again when its
+  children change and when it gains `src` (its DEBTS row).
+
+### TT-2b: two parts nothing uses yet
+
+- The policy reader in libway, pure, with its host test (§ 5.2).
+- libjs patch 0072 with its runtime cases (§ 5.9). With no callback
+  installed the engine is upstream's, byte for byte.
+
+### TT-2c: enforcement
+
 - `trusted-types` at createPolicy, and `require-trusted-types-for` at every
   sink, with the default policy called by Chrome's sink names.
-- Report-Only, and the script element's text slot (a text-node script does
-  not run).
-- The engine's compile check.
+- Policies reach a document or worker by § 5.3; Report-Only beside enforce.
+- The script element's text slot.
 - SecurityPolicyViolationEvent fired, with the capture's fields.
-- The DEBTS row deleted.
-- The page of § 1.2 (c).
-- **Captures owed before TT-2's code:**
-  - writeln's sink name, and the javascript: URL's sink name and realm;
-  - a default policy that throws, or answers null, at a sink;
-  - a name refused in a worker;
-  - whether NamedNodeMap.setNamedItem and setNamedItemNS, and an attached
-    Attr's nodeValue and textContent, are sinks, and with which names;
-  - document.write with several arguments;
-  - parseFromString with a type other than text/html.
+- The WPT runner's policy headers and its frames.
+- The DEBTS row of § 1.2 deleted; the page of § 1.2 (c) gains its half.
+
+## 5. TT-2's design state
+
+Every rule here is Chrome 159's, from the captures of § 5.1, unless the row
+says otherwise. "Enforce" and "report-only" are a policy's two dispositions.
+
+### 5.1 The captures, and what each owed question got
+
+`tools/tt_captures/README`, § The enforcement pages, says how each was
+taken. Firefox 161 ran the enforcement and policy pages beside them; where it
+differs and the specification has a say, § 1.3 has the row.
+
+| owed | answer | rows |
+|---|---|---|
+| writeln's sink name | `Document writeln`; the sample is the arguments joined, without the newline | `enforce`, `write` |
+| a `javascript:` URL's sink and realm | `Location href`, asked in a later task by the document that will run it, of the decoded source | `enforce`, `jsurl` |
+| a default policy that throws or answers null | § 5.8 | `enforce`, `answer` |
+| a name refused in a worker | as in a window; the event's target is the worker's global, its `documentURI` the worker's script and its `statusCode` 0 | the probe's `list` mode, worker rows |
+| setNamedItem, setNamedItemNS, setAttributeNode, setAttributeNodeNS | sinks, by the Attr's name: the element's own Attr set again is checked too. The Attr's value is a string, so a TrustedScript put in it earlier does not help | `enforce`, `attr` |
+| Attr.value, nodeValue, textContent | sinks while the Attr has an element, for a trusted value as for a string; not while it has none | the same |
+| an attribute's name | HTML's setAttribute folds it; setAttributeNS and a non-HTML element's setAttribute do not, so `ONCLICK` there is no sink. A handler's name in a namespace is no sink, nor any attribute of an element in no namespace | the same |
+| toggleAttribute, removeAttribute, `el.onclick = "x"` | not sinks | the same |
+| document.write with several arguments | every argument converts, then one check of the joined text, unless every argument is TrustedHTML. No arguments, no check | `enforce`, `write` |
+| parseFromString of another type | the type is judged first, then the check, for every valid type | `enforce`, `method` |
+
+`tt_hand_during.html` asked two more: what a default policy may do inside a
+sink (§ 5.6), and what a window kept across its frame's first navigation
+keeps (§ 5.3).
+
+Two things the captures found that nothing had asked:
+
+- **The default policy's `createParserOptions` is part of enforcement**
+  (§ 5.7). Chrome runs it at every HTML fragment sink, for trusted markup
+  too.
+- **A name is taken by the first createPolicy, policy or none.** A name used
+  before a `<meta>` policy arrives is a duplicate after it, so the set of
+  names is kept always (§ 5.4), not only under a directive.
+
+### 5.2 The policy reader (`userland/libway/csp.c`, `way/csp.h`)
+
+Pure, like `sandbox.c`: spans in, a value out, no document.
+
+**What it keeps.** A list of the policies that name `trusted-types` or
+`require-trusted-types-for`. A policy naming neither is not kept: nothing
+reads it. The `sandbox` directive has its own reader (`sandbox.c`), and
+`frame-ancestors` its own (`frame_policy.c`); every other directive,
+`script-src` with them, is still read past and limits nothing (DEBTS.md,
+"Only the `sandbox` directive"). Each entry is:
+
+- its text, trimmed, exactly as sent (`originalPolicy`);
+- its disposition;
+- `requires`: its first `require-trusted-types-for` holds `'script'`;
+- `limits`, and the span of its first `trusted-types` value in the text.
+
+**Their order** is the order a refusal's events are told in: a response's
+enforced policies, then its report-only ones, whichever line was sent first,
+then each `<meta>`'s (`chrome_hand_policies.txt`, the last three `header`
+cases).
+
+Names are not copied out: createPolicy scans the span, which happens as
+often as policies are made. So a list has no cap on names.
+
+**The grammar.**
+
+| step | rule |
+|---|---|
+| a header line | split at `,` into policies; an empty one is no policy |
+| a policy | split at `;` into directives, each trimmed of ASCII whitespace; an empty one is skipped |
+| a directive holding a byte over 0x7F | skipped whole |
+| a directive's name | up to the first whitespace, ASCII-folded; the first of a name counts and a later one is ignored |
+| `require-trusted-types-for` | tokens split at whitespace. `'script'` exactly, case included, sets `requires`; any other token is ignored |
+| `trusted-types` | tokens split at whitespace. `'none'` and `'allow-duplicates'` fold; `*`; a name, compared verbatim; anything else is ignored |
+
+**May this name be made?** (`way_csp_name(policy, name, taken)`), asked of
+each policy that `limits`:
+
+| the value | the name | answer |
+|---|---|---|
+| holds the name | any | yes |
+| holds `*` | the empty name, or one wholly in the grammar's characters | yes |
+| anything else, `'none'` or no value included | any | no |
+| no `'allow-duplicates'`, and the name is `taken` | any | no, whatever the rows above said |
+
+`'none'` beside a name or `*` therefore says nothing.
+
+**Bounds, and what is past each.**
+
+| bound | past it |
+|---|---|
+| a response's head: 64 KiB (`HTTP_HEAD_MAX`), its fields 128 | the load fails, as today |
+| one header line: `HTTP_LINE_MAX`. A longer one is heard by name with no value | enforce line: the list becomes `closed`. A document: `way_csp_sandbox_hear` already answers it with every sandbox flag, so the document runs no script and there is nothing left to enforce. Enforce line, a worker's response: the worker does not start and its `error` fires. Report-only line: ignored, and said in the page's diagnostics |
+| `<meta>` policies: 64 KiB of text a document (`WAY_CSP_META_MAX`), counting the text of KEPT policies alone. A meta naming neither directive adds nothing, however often it is set | the list becomes `closed` |
+| memory, making a list | the list becomes `closed` |
+| memory, copying one for a worker | the copy is refused, and § 5.3 says what the worker does |
+
+A **closed** list answers as one more enforce policy that requires
+`'script'` and admits no name, with an empty `originalPolicy`. It is a flag on the list, so the policies heard
+before still answer; for want of memory it is one list the reader holds
+ready, closed and empty. It is the cautious direction: a page that asked for
+a policy yonder could not keep gets refusals, never silence. Closed is for
+the document's life: no later policy and no removal opens it, and a child
+that takes the list takes it closed.
+
+**Its host test**, `tools/test_way_csp_host.sh`, in `test_way_sandbox_host`'s
+shape: the header cases of `chrome_hand_policies.txt` replayed against
+Chrome's rows; each grammar row above; every prefix of a set of headers under
+ASan with the bytes past the span unreadable; every allocation refused in
+turn, each giving `closed`; and a mutant list for after the review.
+
+`frame_policy.c` and `sandbox.c` keep their own readers. Sharing one would
+rewrite two shipped, tested files for no change of behaviour; the three
+share the grammar's words in `way/csp.h`'s comment.
+
+### 5.3 A document's policy list
+
+The list is immutable and counted (`way_csp_list_t`, one page thread, no
+atomics). Adding a policy makes a new list and moves the document to it, so
+a list handed to a child stays what it was.
+
+| event | the document's list |
+|---|---|
+| a response's commit | the final head's lines, both header names, in order. A redirect's are dropped as its sandbox is (`leg_header`, `hop_ask`), and a load that stops shows the pair set aside |
+| a `<meta http-equiv>` becomes connected inside `head`, or has `content` or `http-equiv` set there | its `content` is read as an enforce header line and added. `sandbox`, `frame-ancestors` and `report-uri` in it do nothing. Connected again, or set again, it is added again, and each copy raises its own event |
+| a `<meta>` outside `head`, in a made document, or `Content-Security-Policy-Report-Only` | nothing |
+| that `<meta>` changed or removed | the policies it added stay |
+| the document a `javascript:` address's string makes | a reference to the list of the document it replaces, whoever gave the address, beside the sandbox word it takes from it. The window is a new one, with a new factory: no default policy, and no name taken (`chrome_hand_jsstring.txt`) |
+| about:blank, about:srcdoc, data:, blob: commits | a reference to the list, as it stands at the commit, of: the document that asked for the navigation; for srcdoc, the one holding the iframe. Not the blob's maker. A `<meta>` the parent gains later does not reach the child |
+| a frame's response from the network | its own alone |
+| `document.open()` | unchanged, whoever calls it |
+| a made document (createHTMLDocument, DOMParser, a template's) | has none; its sinks ask the document that made it (§ 5.6) |
+| the window kept across a first navigation (`frame_commit_kept`) | the new document's own list judges. The factory, its default policy and its names stay with the window, as Chrome's do: `chrome_hand_during.txt`, section `kept` (after about:blank then `list`, the old default policy still answers, and a name taken before is "already exists"). The frame's second navigation makes a new window and a new factory |
+| that kept window, when a list it had before named `require-trusted-types-for 'script'` and the new document's does not | nothing is enforced and nothing is reported, but every libdom sink, a script's prepare, a string timer and a `javascript:` address still ask its default policy, and a string it answers is used; null leaves the input as it was; a throw is the sink's own, and the script or the address does not run. eval and Function do not ask. So the window keeps a bit, "asks", set by the first such list and never cleared (`chrome_hand_reuse.txt`; a window made new has it clear) |
+| a worker's response | its own head's lines |
+| a data: or blob: worker | a COPY of the text of its creator's list: it crosses to the worker's thread. No memory for it: the worker does not start |
+| importScripts, module and classic script responses | nothing |
+| the document's teardown | its reference dropped |
+
+**When a `<meta>` is heard.** One a verb connects or sets is read before the
+verb returns, at the connecting walk and at the attribute's door. One the
+page's own parser places is read at the parser's next stop, before the
+script it stopped for runs; no script can look sooner. libhtml counts the
+`<meta http-equiv>` elements it places, as it does the iframes owed a birth
+load (`births_placed`), so a stop with the count unmoved does no walk. A
+bit in the node's binding byte says the parser's copy was read (bits are the
+element kind's own: a script's two are § 5.10's).
+
+Both hosts already carry the sandbox word along this exact route (Page,
+FrameLoad, `yonder_frame_document_t`, `os64_dom_options_t`), so the list
+travels beside it as one more field. A page's document is fetched each time
+and never comes from the disk cache, so no policy is kept there.
+
+**With no list, a sink costs one pointer test.**
+
+### 5.4 The names taken
+
+| | |
+|---|---|
+| what | an object with no prototype in the factory, a property a name; the factory's marker holds it |
+| made | at the realm's first createPolicy |
+| a name goes in | after its policy is made, so a refused or thrown createPolicy takes none. A name only a report-only policy refused is made, and goes in |
+| read | by § 5.2's `taken`. `'allow-duplicates'` does not admit a second "default": the factory's own rule comes after |
+| freed | with the factory |
+
+createPolicy's order: the options convert (script runs), every policy is
+asked and every refusal queues its event, then the "default" rule, then the
+policy, then the name. The TypeErrors are `Policy "two" disallowed.` and,
+for a taken name, `Policy with name "one" already exists.`
+
+### 5.5 The check
+
+`d_trusted_string` and its attribute sibling gain the check. Its contract,
+in order:
+
+1. A value of the sink's kind: its kept text. No list is looked at.
+2. Anything else converts, as today. A throw there is the sink's, and no
+   event is raised.
+3. **The deciding document is fixed** (§ 5.6) and held to the end. No policy
+   of its list `requires`, now: the string.
+4. The default policy's callback is called with (string, type name, sink
+   name). It throws: that error, and no event. It answers a value: that
+   value converted to a string is what the sink gets, "" included.
+5. It answered null or undefined, or there is no such callback or no default
+   policy. **The list is read again, now, after the callback**, from the
+   document fixed in step 3: each policy in it that `requires` queues one
+   event there. If any is enforce, TypeError; else the string as it was.
+
+Two cases pin step 5. A `<meta>` policy added inside the callback counts for
+this same sink: two events under enforce, and a document whose own policy is
+report-only refuses. An element adopted inside the callback by a document
+with no policy is still judged by the first document's list, and the event
+is heard there (`chrome_hand_during.txt`, the `meta` and `adopted` rows).
+
+The TypeError's text is Chrome's: "This document requires 'T' assignment.";
+with a default policy lacking the callback, "This document requires 'T'
+assignment and no 'default' policy for 'T' has been defined."; with one that
+answered null, "... and the 'default' policy failed to execute."; each
+behind the usual prefix naming the interface the member is on. The error is
+made in the called member's realm.
+
+**Enforce and report-only** differ only in step 5's last sentence. The
+default policy is called under report-only, its answer is used, and its
+throw is thrown.
+
+| | no list, or none requires | report-only | enforce |
+|---|---|---|---|
+| a string, no default policy | taken | taken, one event | refused, one event |
+| a string, the policy answers another | not asked | the answer | the answer |
+| the policy answers null | not asked | the string, one event | refused, one event |
+| the policy throws | not asked | thrown | thrown |
+| eval or Function, the policy answers another | not asked | EvalError | EvalError |
+| a name § 5.2 refuses | made | made, one event | TypeError, one event |
+| two policies | | each raises its own | each raises its own, whatever its disposition |
+
+### 5.6 Who decides, and where each sink asks
+
+| sink | the deciding document |
+|---|---|
+| a node's member or method | the node's document, or for a made document the one that made it. An adopted element follows its new document |
+| parseFromString, parseHTMLUnsafe, createContextualFragment | the method's own realm's |
+| a timer | the window or worker it was called on |
+| eval, Function | the function's own realm's (§ 5.9) |
+| new Worker, importScripts | the constructor's or global's realm's |
+| a script's text at prepare | the script's document |
+| a `javascript:` URL | the document that would run it |
+
+§ 3.1's rows stand, with these settled. Row 9: one check on the joined text.
+Row 12: each entry calls `d_trusted_attribute_text` with the element, the
+namespace and the stored name. Row 20: Chrome names both forms (D9);
+libdom has only the attribute. Row 26: every argument is checked before any
+URL is parsed.
+
+**Row 28, with F.12.5** (a frame's `javascript:` address runs; its rules are
+named R1 to R6 in IFRAME.md's record of it). `scripts.c`'s `address_queue`
+is where every such address is decoded and queued on the document that would
+run it, and the check is the first thing in that queued task (R2), after the
+decoding and before the run. It is the first policy asked at that place:
+no Content-Security-Policy check stands there for it to join, `script-src`
+limiting nothing. In Chrome the document that runs it judges it,
+whoever gave the address (`chrome_hand_jsurl.txt`, ten ways to give one, the
+page and the frame each with and without the policy); here:
+
+| the address is given by | it is run, and judged, in |
+|---|---|
+| a link or an area of the page, followed (`yonder_scripts_address`) | the page's document |
+| a frame's `src`, set by the page, or its `location`, set by anyone (`yonder_scripts_address_string`) | the frame's document |
+| the page's own `location`, a link inside a frame, or a link aimed at another window | nothing runs (DEBTS.md); Chrome runs it in the window that would navigate |
+
+- The document that would run it decides, the frame's own for a frame, with
+  that window's own factory and default policy. Its parent's default policy
+  is not asked, so a frame that has none runs nothing under enforcement
+  (D4), and its violation is heard in the frame's document.
+- Who may ask at all (R1), a sandbox, scripts off and a later navigation
+  that cancels the script (R3b) are all judged first: none of those asks.
+- Refused, or a default policy that throws: the script does not run, so
+  there is no string result. That is F.12.5's "no result": nothing
+  navigates, and a load held at the frame's birth is owed (R6).
+- A changed string is what runs, and its string result is the document.
+- The task holds the frame by its id, as F.12.5's run does, so a default
+  policy that removes its own frame leaves nothing to run in.
+
+**After a callback, nothing learned before it holds.** The default policy is
+page script. Most sinks ask where they convert today, which already lets a
+toString run, and read the tree after. Three do not, and each reads again
+after the check:
+
+- setAttributeNode and an attached Attr's value: DOM's order is check, then
+  "the Attr belongs to another element" (InUseAttributeError), then the old
+  Attr looked up.
+- a script at prepare: whether it is still connected in this document. It is
+  not asked again whether it has started (§ 5.10).
+- `document.write`: the parser and its insertion point.
+
+**What a default policy may do during the call.** Each row is a case, run in
+the sanitized build, and its answer is Chrome's (`chrome_hand_during.txt`,
+section `during`).
+
+| the callback | the sink then | held across the call, by |
+|---|---|---|
+| removes the element | innerHTML writes the detached element; outerHTML does nothing; insertAdjacentHTML beside it throws NoModificationAllowedError; a script at prepare does not run | the node, by the wrapper the engine's frame holds (`this`, or the Attr's); at prepare by `d_tree_change`'s holds |
+| moves the element to another parent | outerHTML replaces it where it now is | the same |
+| removes its own iframe | innerHTML, write, eval and Function finish in the old window; null answered still throws; no event is heard; a timer gives a number and never fires; a script at prepare does not run | the binding: a removed frame's window is torn down at the frames' turn, never under a running script. The value and its realm by the engine's frame |
+| calls document.open() | innerHTML writes the element, now detached; a write goes into the new document | the node as above. The parser is read after the check |
+| calls document.write() inside a write | the inner text goes first | the outer text is a string of its own, not the parser's |
+| adopts the element elsewhere | the write happens; the first document judged and hears the event | the deciding document, by its binding, which outlives the script |
+| sets the same sink again, a few deep | each inner sink finishes first; the outermost writes last | nothing shared: the check keeps no state on the element or the binding |
+| the same without end | innerHTML throws RangeError "Maximum call stack size exceeded.", eval throws EvalError (the RangeError is a policy that threw). Never a native overflow: each round passes the engine's own stack check, and a case runs it on a worker's thread too, whose stack is the smaller | |
+| changes the script's text at prepare | the text the policy answered runs | the answer, a string of its own |
+| gives the Attr to another element | setAttributeNode throws InUseAttributeError | the Attr, by its wrapper |
+| self.close() in a worker | importScripts loads, eval answers, a timer gives a number and never fires; no later task runs | the worker's runtime: closing is a flag the loop reads after the task |
+| makes a policy | it is made; "default" is refused as already existing | the factory, by the window |
+| adds a `<meta>` policy | it counts for this sink (§ 5.5) | the list is immutable, so the one being read stays whole; step 5 reads the document's again |
+
+### 5.7 Parser options
+
+At an HTML fragment sink (innerHTML, outerHTML, insertAdjacentHTML,
+createContextualFragment, the HTMLUnsafe family, parseHTMLUnsafe) in a
+document some policy of which `requires`, before step 1 of § 5.5:
+
+| the options given | the default policy | what happens |
+|---|---|---|
+| a TrustedHTMLParserOptions | not asked | the markup is taken as it is, string or trusted |
+| anything else | has createParserOptions | called with ({runScripts, and `sanitizer` if given}, "TrustedHTMLParserOptions", the sink), for trusted markup too. Its answer is the options used, and the markup is taken with no createHTML call. A throw is thrown. Null or undefined: one event a policy, sample `sink\|`, and under enforce the TypeError "The TrustedHTMLParserOptions parser options transform failed and the 'default' policy failed to execute." Under report-only the given options stand and § 5.5 follows |
+| a dictionary with `runScripts: true` or a non-empty `sanitizer` | has none | refused the same way, trusted markup too: "This document requires 'TrustedHTMLParserOptions' assignment.", or with a default policy "... parser options transform failed and no 'default' policy for 'TrustedHTMLParserOptions' has been defined." |
+| any other | has none | § 5.5 |
+
+XML documents' innerHTML, parseFromString, srcdoc and write never ask it.
+
+What yonder does with the answer: `sanitizer` present and not undefined is
+the NotSupportedError the family throws today (DEBTS.md), since parsing
+unfiltered markup a policy asked to filter is the one wrong answer.
+`runScripts` in the answer means what it means in a page's own options
+(TT-2a), and it also overrules createContextualFragment, whose scripts run
+with no policy: absent or false in the answer, they are born started.
+
+### 5.8 Refusals: what has changed when a sink is refused
+
+**Rule: nothing.** The check is the conversion, so it is over before the
+sink touches its target. Old children, attribute, `srcdoc` or script text
+stay; no timer number is used; no worker starts; no mutation record is made.
+
+| the default policy | a sink | eval, Function | a script at prepare | a `javascript:` URL |
+|---|---|---|---|---|
+| throws | its error; no event | EvalError; no event | does not run; no event | does not run; no event |
+| null, undefined | TypeError; event | EvalError; event | does not run; event | does not run; event |
+| a number or an object | its string is used; an object's toString is called once, and its throw is as "throws", with "Failed to execute 'invoke' on 'CreateHTMLCallback': " (or CreateScript, CreateURL) before a native error's message | EvalError unless the string is the source; no event | the string runs | the string runs |
+| "" | taken | EvalError unless the source is "" | runs nothing | runs nothing |
+
+**Make then commit.** An event record is allocated before the refusal is
+thrown or the value taken. No memory for it under enforce: the refusal
+stands and the event is lost, counted in the page's diagnostics. Under
+report-only: the same count, and the value is taken. An engine refusal is
+sticky, as everywhere.
+
+### 5.9 The engine's check before a string is compiled (libjs patch 0072)
+
+`JS_SetHostCanCompile(rt, cb, opaque)`, one per runtime, in 0071's words:
+
+- **The callback.** `int cb(JSContext *ctx, JSValueConst source, int kind,
+  JS_BOOL trusted, void *opaque)`: 0 compiles the source, -1 with an
+  exception pending is what eval or the constructor throws. It cannot change
+  the source.
+- **Whose realm.** `ctx` is the realm of the eval function or constructor
+  called, as 0071's.
+- **When.** After 0071 has said what an object stands for, and before the
+  parse, so a refused source with a syntax error gets the EvalError and not
+  the SyntaxError. `source` is eval's string, or the whole function the
+  constructor assembled.
+- **`trusted`** is true for eval of an object 0071 gave a string for. For
+  the constructors it is always false (D2).
+- **It may run script**, which 0071's may not: the default policy is the
+  page's. At both places the engine holds only values it owns, and a direct
+  eval's frame is as it is across any call. Nothing is read before the
+  callback and used after but those values.
+- **No callback:** byte for byte upstream. `tools/test_js_prepare.py` pins
+  the text and a runtime case runs each place without one.
+
+Upstream's constructor compiles through `JS_EvalObject`, the function eval
+uses. The check therefore sits in the two callers (`js_eval_value`, which
+the direct and indirect evals share, and `js_function_constructor`), never in
+`JS_EvalObject`, or Function would be asked twice.
+
+| what compiles | asked |
+|---|---|
+| eval, direct or indirect, of a string or a TrustedScript; "" too | yes, `eval` |
+| eval of anything else | no: it is returned unevaluated |
+| Function, GeneratorFunction, AsyncFunction, AsyncGeneratorFunction, with or without arguments | yes, `Function` |
+| a string timer | not here: § 5.5 checked and kept the text when it was set (sink `Window setTimeout`), and it runs by `JS_Eval` |
+| a script element, a `javascript:` URL | not here: §§ 5.5 and 5.10, and `JS_Eval` |
+| an event handler attribute's body | exempt, by the rule below |
+| import(), a module, importScripts' text | no |
+
+**The rule for row 21:** a handler's body was checked when its attribute was
+set, and is never checked again. `slot_compile_body` first gives the body to
+the intrinsic Function constructor, to refuse one that is not a function
+body, and that call would reach the check. So the binding holds a flag across
+that one call, and libdom's callback answers 0 while it is up. Page code
+cannot run under it: both arguments are strings and the constructor is the
+realm's own, so the call parses and returns. The flag comes down on every
+way out. Its cases: a handler attribute set through a policy fires; one set
+before a `<meta>` policy fires after it; `eval` and `Function` inside a
+handler's body are refused; and a body that is not a function body leaves
+the flag down (the next `Function` is refused).
+
+**Its runtime cases** (`tools/test_js_runtime_host.c`, sanitized), beside a case a row of
+the table above:
+
+- the callback throws: its error is what eval and each constructor throw,
+  and nothing was compiled;
+- it calls eval and Function itself, once and without end;
+- it forces a collection, with the only reference to the source being the
+  engine's own;
+- it changes the variable that was eval's argument: the first value is what
+  compiles;
+- a direct eval in a function: the source sees the function's locals and
+  the callback does not;
+- a syntax error with the callback refusing: the callback's error;
+- no callback set, and one set and then cleared: upstream's answers.
+
+Row 21's flag has two more: down after a constructor that threw, and down
+after one refused memory while it parsed (an engine-refusal sweep over
+`slot_compile_body`, asking a refused `Function` after each cut).
+
+libdom's callback throws the EvalError "Evaluating a string as JavaScript
+violates this document's Trusted Type assignment requirements."
+
+### 5.10 The script element's text slot
+
+The slot is "the text a compliant sink or the parser gave this script". Only
+an unstarted script's slot is ever read. Keeping a second copy of every
+inline script would cost each page its scripts' size again, so it is kept as
+a state, in the two free bits of the node's binding byte, and a copy of the
+text only once the two differ:
+
+| state | means |
+|---|---|
+| EMPTY | the slot is ""; a script a page creates, and any clone |
+| SAME | the slot is the child text as it stands |
+| KEPT | the slot is some other text: a copy of it is in the binding's table, keyed by the node and charged to the binding's budget |
+
+| event | the slot becomes |
+|---|---|
+| the parser ends a script (a page's, write's, a fragment's, DOMParser's) | SAME |
+| `text`, `textContent`, `innerText` set through § 5.5, policy or none | SAME |
+| a clone or an import of it | EMPTY; "already started" is copied, so a run script's clone neither runs nor asks |
+| its child text about to change by anything else, `innerHTML = TrustedHTML` included | an unstarted script's SAME becomes KEPT, the text copied before the change; EMPTY and KEPT stay, so a script is copied once however often it changes |
+| `append`, `prepend`, `replaceChildren` on it, or `before`, `after`, `replaceWith` inside it, given a string or a TrustedScript | as the row above: Chrome checks nothing at these members, and a TrustedScript given to one does not make the script's text trusted (`chrome_hand_nodes.txt`) |
+| a comment added, `split`, `normalize` | as the row above; the texts compare equal at prepare |
+| adoption | the state goes with the node. Into another window's document the KEPT entry moves to that binding, or the slot becomes EMPTY if it has no room |
+| the script starts, or its node is freed | the table's entry goes |
+
+No memory for the KEPT entry: EMPTY, so the script is asked about. An SVG
+script keeps none of this: yonder runs no SVG script.
+
+**At prepare** (`d_script_connected`), after "already started" and before
+the script is marked started or its type and `src` are judged, where some
+policy `requires`:
+
+1. EMPTY and the child text is "", SAME, or KEPT with the same text: go on.
+2. Otherwise § 5.5 on the child text, sink `HTMLScriptElement text`, with
+   its TypeError or the policy's error dropped rather than thrown.
+3. Refused: return. The script is **not** marked started, so connecting it
+   again asks again.
+4. No longer connected in this document: return, unmarked, as if it had not
+   been prepared.
+5. Mark it started. The answer is the text that runs. The child text does
+   not change. The host is handed the text with the script
+   (`os64_dom_script_text`), so `inline_source` and `run_inside` never read
+   the children themselves.
+
+A script with `src` and text, or of a type that does not run, is asked too,
+and refused before its fetch. So where a policy `requires`,
+`d_connect_collect` collects every script element, not only those of a type
+that runs. A parser-inserted script is SAME and is never asked.
+
+**Prepare has three doors, HTML's:** the script is connected, its children
+change while it is connected, or it gains `src` while it is connected. TT-2a
+builds the last two, so an empty connected script given a text node asks
+then, and one given `text` through a policy runs then.
+
+**A script connected again inside its own check runs once for each.** It is
+marked only after the check, so the inner connect finds it unstarted, asks,
+marks it and runs it; the outer prepare then goes on and runs its own
+answer. Chrome does the same: a callback that connects it once gives two
+runs, twice nested gives three, and an outer check that is refused leaves
+one. Every run is a prepare that asked the policy and was answered, so none
+is half done. Each prepare hands the host its own text, so the host's queue
+takes the same element twice.
+
+What bounds the depth is the engine's stack guard, and nothing else. A
+callback that connects the script without end reaches it: the innermost call
+throws RangeError, which that prepare drops as it drops any policy's throw,
+and every prepare outside it that was answered runs. Nothing reaches the
+page's `appendChild`. libdom's own frames are on the same stack the guard
+measures, so a round costs the guard their size too.
+
+After the outermost prepare returns, the script is started, once: marking is
+setting a bit, and a second mark finds it set. Its slot's entry went at the
+first mark, and a later one finds none. Cases: the three depths (1, 2, and 1
+with the outer refused, that one with its count of violations), the endless
+one in the sanitized build, and after each the bit and the entry read back
+and the script connected once more, which asks nothing.
+
+### 5.11 The violation event
+
+| | |
+|---|---|
+| made | at the refusal, one a policy: a native record with every field copied |
+| queued | on the binding's own task queue (`d_message_native`), so it is always heard in a later task, in the order raised |
+| target, a window | the deciding document, never the element; it bubbles to the window |
+| target, a worker | the worker's global. `onsecuritypolicyviolation` is not a name there |
+| the document goes first | the queue is cleared with it and the record freed unheard. Chrome's too: `chrome_hand_enforce.txt`, section `event`, "a frame removed after its sink" (refused, and nothing heard) and "a sink in a frame already removed" (allowed: the markup goes in, nothing heard). So the check asks first whether the deciding document still has its browsing context |
+| nobody listens | it is still queued: a listener added in the same task hears it |
+| bounded by | the record's bytes are charged to the binding. Over it, the event is counted and lost (§ 5.8) |
+
+Its fields: `documentURI` and `referrer` the document's; `violatedDirective`
+and `effectiveDirective` the directive's name; `blockedURI`
+`trusted-types-sink` or `trusted-types-policy`; `originalPolicy` and
+`disposition` the policy's; `statusCode` the response's, 0 where the
+document had none and in a worker; `sample` D12's, `sink|text` for a sink
+and the name for a policy; `sourceFile` the running script's address as the
+engine's stack names it, `lineNumber` and `columnNumber` from the same
+frame. For `Function` the sample drops `(function anonymous` and its kin and
+keeps the rest.
+
+### 5.12 `report-uri` and `report-to`
+
+Chrome sends them. For each violation of a policy with `report-uri`, either
+disposition, it POSTs `application/csp-report`, the event's fields in
+`{"csp-report": {...}}`; with `report-to` naming an endpoint it reports there
+instead. In a `<meta>` policy `report-uri` does nothing.
+
+TT-2 parses past both and sends nothing. The reader keeps no field for them,
+since nothing would read it. `originalPolicy` still shows them. A new DEBTS
+row says so: "Content Security Policy violations are not reported to a
+server". Its cost to a page is that its owner is not told; nothing in the
+page can see the difference.
+
+`script-src`, `'unsafe-eval'` and `'trusted-types-eval'` are not enforced:
+yonder enforces no `script-src`, and TT-2 does not start.
+
+### 5.13 WPT
+
+`tools/test_yonder_wpt_host.c` delivers the two header names from a page's
+sidecar with its document, and a worker script's with the worker. The
+policy pages' lines are deleted from `[passing]` and taken again.
+
+**Frames.** The runner leaves yonder's frames switch off, though the P5 has
+it on. Turning it on takes a flag and some twenty lines: a frame's trip is
+answered from the checkout by the fake libfetch, which already sends a
+`.headers` sidecar, so a frame's policy arrives through libway as a real
+one does. Tried on TT-1 it runs the whole directory, loses no pass and wins
+eight. TT-2c takes it, for this directory; the frames then count, and the
+other directories' lists keep the switch they were taken with.
+
+Today, of 3,478 tests, 1,445 pass: 763 on pages with no policy, the claim,
+and 682 of 2,527 on pages with one. What enforcement cannot win, counted
+from today's failures:
+
+| why | tests, about |
+|---|---|
+| SVG scripts do not run, and SVGScriptElement has no `href` | 70 |
+| navigation pages that open a second window or need a server's own answer | not counted: this row was 145 tests while the runner had no frames, and is counted again on TT-2c's first run |
+| the `fromLiteral` proposal, which Chrome 159's capture does not list | 21 |
+| `execCommand` | 8 |
+| SharedWorker, ServiceWorker, a worker's own Worker | 15 |
+| a WPT handler: `report.py`, `pipe=header()` | 25 |
+
+I expect to claim **about 3,050 of 3,478, and not under 2,900**, the
+estimate made before the frames and `outerHTML` joined, which can only add
+to it. The gap
+between them is the pages whose first failure hides what follows it (312
+tests never ran today). Every test that does not pass is named in the
+expectation file by group with its reason. A result under 2,900 stops the
+slice until each miss is explained.
+
+### 5.14 What TT-2 is held to
+
+- every row of the enforcement captures replayed in yonder, a
+  difference named with its reason, as TT-1's are;
+- § 5.2's host test; 0072's runtime cases; the slot's tables, a case a row;
+- a refusal sweep over: a list's making and copying, a refused sink's event,
+  the names set, the KEPT entry;
+- a page with no policy measured before and after: make time and window
+  bytes, and a page of `tools/pages/js-bench.js` whose rounds are innerHTML,
+  setAttribute and eval (a part `sinks`, since its others touch no sink), on
+  the host (named as host numbers) and on the P5 (the number that counts). What a
+  sink costs, said in one sentence with both measured: with no list, one
+  pointer test; with a list that requires nothing, that and one flag, since
+  a list keeps "some policy requires" as a flag of its own;
+- § 1.2 (c)'s page gains its enforcing half, with the server that sends it.
