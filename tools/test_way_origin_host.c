@@ -420,6 +420,25 @@ static void mime(void)
                ok && strcmp(e, kExtract[i].essence) == 0 && strcmp(c, kExtract[i].charset) == 0, kExtract[i].in);
     }
     expect("mime: nothing to extract", !way_mime_extract("bogus, */*", 10, e, sizeof(e), c, sizeof(c)), NULL);
+    // The same over a response's lines, its Content-Type ones joined, in any
+    // case, and no other line read.
+    static const struct { const char *in, *essence, *charset; } kLines[] = {
+        {"Content-Type: text/css;charset=gbk\r\n", "text/css", "gbk"},
+        {"ETag: \"a\"\r\ncontent-TYPE: text/html;charset=gbk\r\nX: text/x\r\nContent-Type: text/html;x=y\r\n", "text/html",
+         "gbk"},
+        {"Content-Type: text/css\r\nContent-Type: text/plain;charset=utf-8\r\n", "text/plain", "utf-8"},
+        {"Content-Types: text/css\r\nX-Content-Type: text/css\r\n", "", ""},
+        {"Content-Type: bogus\r\n", "", ""},
+        {"Content-Type:\r\n", "", ""},
+        {"", "", ""},
+    };
+    for (size_t i = 0; i < sizeof(kLines) / sizeof(kLines[0]); i++) {
+        strcpy(e, "left");
+        strcpy(c, "left");
+        expect("mime: read from a header block",
+               way_mime_of_headers(kLines[i].in, strlen(kLines[i].in), e, sizeof(e), c, sizeof(c)) &&
+                   strcmp(e, kLines[i].essence) == 0 && strcmp(c, kLines[i].charset) == 0, kLines[i].in);
+    }
     // The same, serialized whole: the chosen part's parameters kept, a
     // carried charset added (quoted when it is not a token).
     static const struct { const char *in, *out; } kExtracted[] = {
@@ -1151,7 +1170,7 @@ static void origin_headers(void)
                                             "http://127.0.0.1/"), "https://a.test");
     expect_text("145 cors mode ignores the policy", origin_header("https://a.test/", WAY_MODE_CORS, WAY_POLICY_NO_REFERRER,
                                                                   "POST", "https://a.test/x"), "https://a.test");
-    // The agent that names a script's origin to its own host (names_origin):
+    // The agent that names an element's origin to its own host (names_origin):
     // a cors request's alone, and a redirect that tainted it still says null.
     req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "https://a.test/m");
     q.r.names_origin = true;

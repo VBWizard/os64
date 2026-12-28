@@ -19,6 +19,7 @@
 #include "file_askers.h"
 #include "script_job.h"
 #include "dom/dom.h"
+#include "fetch_job.h"
 #include "os64/slurp.h"
 #include "os64/str.h"
 
@@ -132,6 +133,57 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
     return true;
 }
 
+/* The CORS request: what the job it was asked with said, and the answer. */
+static int s_cors_runs;
+static yonder_fetch_job_t s_cors;
+static char s_cors_url[OS64_FETCH_URL_MAX];
+static const char *s_cors_headers = "Content-Type: text/javascript\r\n", *s_cors_final = "https://x.test/app.js";
+static bool s_cors_refused;
+int64_t yonder_fetch_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out)
+{
+    (void)cancelled; (void)ctx;
+    s_cors_runs++;
+    s_cors = *(yonder_fetch_job_t *)job;
+    snprintf(s_cors_url, sizeof(s_cors_url), "%s", s_cors.url);
+    yonder_fetched_t *got = os64_calloc(1, sizeof(*got));
+    *out = got;
+    got->cookies_short.left = 3;
+    // A refusal's product says why, and here holds the whole answer beside
+    // it: `ok` alone says that it is nobody's to read.
+    got->ok = !s_cors_refused;
+    if (s_cors_refused)
+        snprintf(got->why, sizeof(got->why), "CORS: not this page's");
+    got->status = s_status;
+    got->url = os64_malloc(strlen(s_cors_final) + 1);
+    strcpy(got->url, s_cors_final);
+    got->headers_len = strlen(s_cors_headers);
+    got->headers = os64_malloc(got->headers_len + 1);
+    strcpy(got->headers, s_cors_headers);
+    got->body_len = strlen(s_body);
+    got->has_body = got->body_len != 0;
+    if (got->has_body) {
+        got->body = os64_malloc(got->body_len);
+        memcpy(got->body, s_body, got->body_len);
+    }
+    if (s_kept) {
+        got->bytecode = os64_calloc(1, sizeof(*got->bytecode));
+        strcpy(got->bytecode->partition, "https page.test");
+        strcpy(got->bytecode->url, s_cors.url);
+        got->bytecode->credentials = s_cors.request.credentials == WAY_CREDENTIALS_INCLUDE;
+    }
+    return 1;
+}
+void yonder_fetched_free(yonder_fetched_t *got)
+{
+    if (got == NULL)
+        return;
+    os64_free(got->url);
+    os64_free(got->headers);
+    os64_free(got->body);
+    yonder_bytecode_free(got->bytecode);
+    os64_free(got);
+}
+
 /* The cache's companions: what was asked for, and what is there. */
 static int s_gets;
 static char s_got_partition[WAY_PARTITION_MAX], s_got_url[OS64_FETCH_URL_MAX], s_got_tag[WAY_COMPANION_TAG_MAX];
@@ -197,6 +249,124 @@ static yonder_script_t *run(const char *url)
 static void release(yonder_script_t *got)
 {
     yonder_script_release(os64_calloc(1, sizeof(yonder_script_job_t)), got);
+}
+
+static yonder_script_job_t *cors_job(const char *url, way_credentials_t credentials)
+{
+    yonder_script_job_t *job = os64_calloc(1, sizeof(*job));
+    job->kind = YONDER_JOB_SCRIPT;
+    job->agent = "an agent";
+    snprintf(job->url, sizeof(job->url), "%s", url);
+    snprintf(job->hooks.referrer, sizeof(job->hooks.referrer), "https://page.test/p");
+    job->hooks.policy = WAY_POLICY_ORIGIN;
+    job->hooks.cache = (way_cache_t *)&s_gets;
+    job->hooks.jar = (way_jar_t *)&s_puts;
+    way_origin_of("https://page.test/", 0, &job->hooks.metadata.origin);
+    job->cors = true;
+    job->credentials = credentials;
+    return job;
+}
+
+// A crossorigin script's network fetch is the fetch job's, a CORS request:
+// what it says, whose agent names its own host's origin, and what is made
+// of each answer.
+static void cors_cases(void)
+{
+    static const way_identity_t names = {.element_origin = true};
+    s_body = "throw 1;";
+    s_kept = true;
+    s_companion = "a blob";
+    int gets = s_gets;
+    yonder_script_job_t *job = cors_job("https://x.test/app.js", WAY_CREDENTIALS_INCLUDE);
+    job->hooks.identity = &names;
+    job->prohibits_mixed = true;
+    void *out = NULL;
+    expect("cors: the script came", yonder_script_run(job, never, NULL, &out) == 1);
+    yonder_script_t *got = out;
+    expect("cors: by one CORS request of a script's, to its address", s_cors_runs == 1 &&
+           strcmp(s_cors_url, "https://x.test/app.js") == 0 && s_cors.request.mode == WAY_MODE_CORS &&
+           s_cors.script && s_cors.classic && !s_cors.module && strcmp(s_cors.request.method, "GET") == 0 &&
+           s_cors.request.redirect == WAY_REDIRECT_FOLLOW && strcmp(s_cors.default_accept, "*/*") == 0 &&
+           s_cors.max_body == SCRIPT_SOURCE_MAX);
+    expect("cors: which says what the job was told", s_cors.request.credentials == WAY_CREDENTIALS_INCLUDE &&
+           s_cors.request.policy == WAY_POLICY_ORIGIN && s_cors.request.prohibits_mixed &&
+           strcmp(s_cors.referrer, "https://page.test/p") == 0 &&
+           way_origin_same(&s_cors.request.origin, &job->hooks.metadata.origin) && s_cors.jar == job->hooks.jar &&
+           s_cors.cache == job->hooks.cache && strcmp(s_cors.agent, "an agent") == 0 && s_cors.identity == &names);
+    expect("cors: and names its origin to its own host, its agent doing so", s_cors.request.names_origin);
+    char tag[WAY_COMPANION_TAG_MAX];
+    yonder_script_bytecode_tag(s_body, strlen(s_body), tag, sizeof(tag));
+    expect("cors: its text, and not muted, another site's though it is",
+           got != NULL && got->ok && strcmp(got->source, s_body) == 0 && !got->muted &&
+               strcmp(got->url, "https://x.test/app.js") == 0);
+    expect("cors: the cookies it left out are the job's to report", job->hooks.cookies_short.left == 3);
+    job->cors = false;
+    expect("cors: the same answer to a plain request is muted", yonder_script_muted(job, "https://x.test/app.js") &&
+           !yonder_script_muted(job, "https://page.test/app.js"));
+    job->cors = true;
+    expect("cors: and to a CORS one is not", !yonder_script_muted(job, "https://x.test/app.js"));
+    expect("cors: its compiled form is read beside its entry, under its text's tag",
+           s_gets == gets + 1 && got != NULL && got->bytecode != NULL && got->bytecode->length == 6 &&
+               strcmp(got->bytecode->tag, tag) == 0 && strcmp(s_got_tag, tag) == 0 && s_got_credentials &&
+               strcmp(s_got_partition, "https page.test") == 0 && strcmp(s_got_url, "https://x.test/app.js") == 0);
+    yonder_script_release(job, got);
+
+    // An agent with nothing to add, an answer the cache does not hold,
+    // that came through a redirect, and that names a charset.
+    s_kept = false;
+    s_cors_headers = "Content-Type: text/plain\r\ncontent-type: text/javascript;charset=windows-1252\r\n";
+    s_cors_final = "https://y.test/moved.js";
+    s_body = "v='\xe9';";
+    job = cors_job("https://x.test/app.js", WAY_CREDENTIALS_SAME_ORIGIN);
+    snprintf(job->fallback, sizeof(job->fallback), "utf-8");
+    out = NULL;
+    yonder_script_run(job, never, NULL, &out);
+    got = out;
+    expect("cors: no origin past the standard's, and the job's credentials",
+           !s_cors.request.names_origin && s_cors.request.credentials == WAY_CREDENTIALS_SAME_ORIGIN);
+    expect("cors: read by its answer's charset, from where it ended",
+           got != NULL && got->ok && strcmp(got->source, "v='\xc3\xa9';") == 0 &&
+               strcmp(got->url, "https://y.test/moved.js") == 0 && got->bytecode == NULL && s_gets == gets + 1);
+    yonder_script_release(job, got);
+
+    // No text at all is a script.
+    s_cors_headers = "";
+    s_body = "";
+    job = cors_job("https://x.test/app.js", WAY_CREDENTIALS_SAME_ORIGIN);
+    out = NULL;
+    yonder_script_run(job, never, NULL, &out);
+    got = out;
+    expect("cors: an answer with no body is an empty script", got != NULL && got->ok && got->length == 0);
+    yonder_script_release(job, got);
+
+    // Refused, or not a success: no script.
+    s_body = "nobody runs this";
+    static const int32_t kStatus[] = {404, 500, 304, 199, 300, 299};
+    for (size_t i = 0; i <= sizeof(kStatus) / sizeof(kStatus[0]); i++) {
+        s_cors_refused = i == sizeof(kStatus) / sizeof(kStatus[0]);
+        s_status = s_cors_refused ? 200 : kStatus[i];
+        bool want = s_status == 299;
+        job = cors_job("https://x.test/app.js", WAY_CREDENTIALS_SAME_ORIGIN);
+        out = NULL;
+        int64_t verdict = yonder_script_run(job, never, NULL, &out);
+        got = out;
+        expect("cors: a refusal or a failure's status is no script",
+               got != NULL && got->ok == want && verdict == (want ? 1 : 0) && (want || got->source == NULL));
+        expect("cors: and a refusal says why, for the record",
+               got != NULL && strcmp(got->why, s_cors_refused ? "CORS: not this page's" : "") == 0);
+        yonder_script_release(job, got);
+    }
+    s_status = 200;
+    s_cors_refused = false;
+
+    // A blob: or data: one is its own body, and a plain one no CORS request.
+    int runs = s_cors_runs;
+    job = cors_job("data:text/javascript,1", WAY_CREDENTIALS_SAME_ORIGIN);
+    out = NULL;
+    expect("cors: a data: script's body is its own", yonder_script_run(job, never, NULL, &out) == 1);
+    yonder_script_release(job, out);
+    release(run("https://x.test/app.js"));
+    expect("cors: neither it nor a plain script asks so", s_cors_runs == runs);
 }
 
 int main(void)
@@ -274,6 +444,8 @@ int main(void)
     s_status = 200;
     way_csp_release(s_policies);
     s_policies = NULL;
+
+    cors_cases();
 
     // The write job writes what it holds, and its release frees it.
     yonder_bytecode_job_t *job = os64_calloc(1, sizeof(*job));

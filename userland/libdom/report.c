@@ -39,8 +39,9 @@
  * unhandled rejection is one. An exception's outcome is the wrapper's
  * diagnostic, whatever an error listener did with its event.
  *
- * MUTED ERRORS. What another site's script threw or reported is told to
- * the page as "Script error." and nothing more (error_event), and its
+ * MUTED ERRORS. What another site's script threw or reported, unless it was
+ * fetched with CORS and so the page may read it, is told to the page as
+ * "Script error." and nothing more (error_event), and its
  * rejections fire no event, not even a rejectionhandled when a handler
  * reaches one later (unhandled, handled_fire), so no page reads another
  * site's code through them. Whose failure it is is decided one way: by
@@ -738,15 +739,18 @@ void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_op
  * record serves every inline script that says nothing of its imports. With
  * no room for a record, one that says something takes the timer's: its
  * imports name no referrer and carry nobody's cookies to another site,
- * where the page's record would name a page the script asked to keep quiet. */
+ * where the page's record would name a page the script asked to keep quiet.
+ * Another site's is muted unless it was fetched with CORS, where its server
+ * let the page read it; with no room for a record it is muted either way,
+ * the shared record standing for no address its errors could name. */
 static uint32_t script_number(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options)
 {
     bool says = options != NULL && (options->credentials != WAY_CREDENTIALS_SAME_ORIGIN ||
                                     options->policy != WAY_POLICY_UNSAID);
     if (address == NULL && !says) return D_SCRIPT_PAGE;
-    bool muted = address != NULL && foreign(dom, address);
-    uint32_t script = script_record(dom, address, muted, options);
-    return script != D_NO_SCRIPT ? script : muted ? D_SCRIPT_FOREIGN : says ? D_SCRIPT_TIMER : D_SCRIPT_PAGE;
+    bool far = address != NULL && foreign(dom, address);
+    uint32_t script = script_record(dom, address, far && !(options != NULL && options->cors), options);
+    return script != D_NO_SCRIPT ? script : far ? D_SCRIPT_FOREIGN : says ? D_SCRIPT_TIMER : D_SCRIPT_PAGE;
 }
 
 bool os64_dom_script_name_as(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options,
@@ -786,7 +790,7 @@ os64_dom_imports_t os64_dom_script_imports(const os64_dom_t *dom, const char *na
     if (script == D_NO_SCRIPT) return OS64_DOM_IMPORT_DOCUMENT;
     const struct DScriptName *record = &dom->script_names[script];
     *options = record->options;
-    if (record->muted && !(record->options.cors && record->address != NULL)) return OS64_DOM_IMPORT_NONE;
+    if (record->muted) return OS64_DOM_IMPORT_NONE;
     if (record->address == NULL) return script == D_SCRIPT_TIMER ? OS64_DOM_IMPORT_TIMER : OS64_DOM_IMPORT_DOCUMENT;
     *address = record->address;
     return OS64_DOM_IMPORT_ADDRESS;
@@ -1487,12 +1491,12 @@ bool os64_dom_finalization_task_fire(os64_dom_t *dom, os64_js_outcome_t *outcome
 
 /* Whether a script came from another origin than the document's
  * (d_document_origin: an about:blank frame's is its parent's), which HTML's
- * muted errors are for: a classic script fetched without CORS, as the host
- * fetches every script. Only a name that is an address with a tuple origin
- * can be another site's script: an opaque one (data:), and a name that is
- * no address at all (a handler attribute's, one the address parser
- * refuses), is not. Against a page whose own origin cannot be read, such
- * an address is taken to be another site's. */
+ * muted errors are for when it was fetched without CORS, as the caller
+ * knows. Only a name that is an address with a tuple origin can be another
+ * site's script: an opaque one (data:), and a name that is no address at
+ * all (a handler attribute's, one the address parser refuses), is not.
+ * Against a page whose own origin cannot be read, such an address is taken
+ * to be another site's. */
 static bool origin_of(const char *address, char *out, size_t cap)
 {
     /* The query and the fragment name no part of an origin, and the

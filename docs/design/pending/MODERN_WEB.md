@@ -2701,9 +2701,9 @@ every rule).
   first placed frame of an Error's own stack (where the running script is
   when the binding reports and the value has none), the filename the
   address of the script whose failure it is, else the page's.
-- **Muted errors.** What a script from another origin than the page's (the
-  host fetches every script without CORS) throws or reports is told to the
-  page as `Script error.` and nothing more, and its rejections fire no
+- **Muted errors.** What a script from another origin than the page's,
+  fetched without CORS (its element has no `crossorigin`), throws or
+  reports is told to the page as `Script error.` and nothing more, and its rejections fire no
   event, nor a `rejectionhandled` when a handler reaches one later. ONE
   rule, never parsed from stack text (Opus's ruling on the cold read):
   every script is compiled under a synthetic name the binding owns,
@@ -2977,7 +2977,7 @@ makes one (the one `get message()` there is reportError's argument in
 
 **Booked** (DEBTS.md): an error event's place; the events in the failing
 task; a script's microtasks before its error event; the stack naming
-`os64-script:<n>`; muted `crossorigin` scripts; a task's second exception; the body's
+`os64-script:<n>`; a task's second exception; the body's
 IDL for the three new handlers; and, for 0011b and Fable, an Error made by
 code compiled under memory pressure reading past a heap block in
 `build_backtrace`, which P2a's first engine sweep (compile and run both
@@ -3569,10 +3569,11 @@ imports. So a module's request says `Sec-Fetch-Dest: script`, and:
 
 `crossorigin=use-credentials` sends another host its cookies; anything else
 sends them to the page's own alone. Two askers of one address are one
-request, the first's. **`Origin` to a script's own host** goes under the
-Chrome agent alone (the preset's `script_origin`): the Fetch standard names
-no origin on a same-origin GET, and Chrome does for a script element's CORS
-request, though not for its own `fetch()`.
+request, the first's. **`Origin` to an element's own host** goes under the
+Chrome agent alone (the preset's `element_origin`): the Fetch standard names
+no origin on a same-origin GET, and Chrome does for the CORS request of a
+script, a style sheet and a picture, though not for a sound's or a video's
+nor for its own `fetch()`. Firefox names none.
 
 **A module that could not be had is asked for again** by the next script
 element or `import()` that reaches it, as HTML's map keeps no failed fetch.

@@ -255,7 +255,7 @@ static void request_redirected_page_case(void) {
     os64_dom_response_t answer;
     int jobs=nrequest_jobs, scripts=nscript_jobs, sent=nfake_requests;
     check(script_request(NULL,gone,1,&q)==0 && !script_run(NULL,gone,&q,NULL,NULL,&answer) &&
-          script_fetch(NULL,gone,1,"https://fixture.test/gone.js","",WAY_POLICY_UNSAID)==0 &&
+          script_fetch(NULL,gone,1,"https://fixture.test/gone.js","",&OS64_DOM_SCRIPT_SAYS_NOTHING)==0 &&
           nrequest_jobs==jobs && nscript_jobs==scripts && nfake_requests==sent,
           "requests: a page that is gone has its requests refused");
     request_drop();

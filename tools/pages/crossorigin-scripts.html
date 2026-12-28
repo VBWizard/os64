@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scripts from another server</title>
+<style>
+body{margin:0;background:#edeaf2;color:#2b2735;font:17px sans-serif}
+main{max-width:980px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#6a6080;font-size:13px;letter-spacing:3px}
+button{font:17px sans-serif;padding:6px 14px}
+#said{padding:8px 14px;background:#fff;font-weight:bold}
+table{border-collapse:collapse;margin:14px 0;font-size:15px}
+td,th{border:1px solid #bdb4cc;padding:6px 9px;text-align:left;vertical-align:top}
+#said.good,td.good{background:#cfe8cf}#said.bad,td.bad{background:#f0c8c4}
+.others{color:#6a6080;font-size:13px}
+</style>
+<main>
+<p class="eyebrow">YONDER / PRIVACY / SCRIPTS FROM ANOTHER SERVER</p>
+<h1>What a page learns from another server's script</h1>
+<p>A page may run a script that another server holds. When that script goes
+wrong the page is told only "Script error.", because the rest could give away
+what the other server knows about you. A page can ask to read the script with
+<code>crossorigin</code>. The other server then decides. If it says yes, the
+page is told the whole error. If it says no, the script does not run at
+all.</p>
+<p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> on a
+port and again on the port after it, open this page from the first, and have
+scripts on.</p>
+
+<h2>What to do</h2>
+<ol>
+<li><button id="go">Ask the other server</button></li>
+<li>In a second or two this box should be green and say
+<em>PASS: 5 of 5</em>:<p id="said">not pressed</p></li>
+<li>The table says what happened to each script. The small line under it is
+what other browsers do.</li>
+</ol>
+<table id="table"><tr><th>The script<th>What happened</tr></table>
+<p>Rows 4 and 5 are about the cookie this page sets. Only the script asked for
+with <code>use-credentials</code> takes it to the other server, which says in
+the script what it was sent.</p>
+</main>
+<script>
+var here = location.origin, there = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
+var said = document.getElementById('said'), table = document.getElementById('table');
+var allowed = '&cors=' + encodeURIComponent(here), breaks = 'crossorigin-breaks.js';
+
+// `want` is how other browsers' answer reads, which the row's own is held
+// to. AT is the script's address without its question.
+var rows = [
+    {say: 'Asked for plainly, and it goes wrong', file: breaks,
+     want: 'It ran. The page was told: "Script error." and no file or line.'},
+    {say: 'crossorigin, its server says yes, and it goes wrong', file: breaks, cross: 'anonymous', more: allowed,
+     want: 'It ran. The page was told: "ReferenceError: theOtherServersSecret is not defined", in crossorigin-breaks.js, line 5.'},
+    {say: 'crossorigin, its server says nothing', file: breaks, cross: 'anonymous',
+     want: 'It did not run. The page was told that it failed to load.'},
+    {say: 'crossorigin=anonymous, with a cookie set', file: 'cookies', cross: 'anonymous', more: allowed + '&cookies=1',
+     want: 'It ran. The other server was sent no cookie.'},
+    {say: 'crossorigin=use-credentials, with a cookie set', file: 'cookies', cross: 'use-credentials',
+     more: allowed + '&credentials=1&cookies=1', want: 'It ran. The other server was sent the cookie.'}
+];
+
+// One script at a time, so the error heard is that script's.
+function ask(row, run, tell) {
+    var told = '', script = document.createElement('script');
+    window.itRan = false;
+    window.cookiesHeard = null;
+    window.onerror = function (message, file, line) {
+        message = message.replace(/^Uncaught /, '');
+        told = ' The page was told: "' + message + '"' + (file || line
+            ? ', in ' + file.replace(/\?.*/, '').replace(/.*\//, '') + ', line ' + line + '.' : ' and no file or line.');
+        return true;
+    };
+    script.onload = function () {
+        var cookie = window.cookiesHeard === null ? '' : ' The other server was sent '
+            + (window.cookiesHeard.indexOf('page_biscuit=' + run) >= 0 ? 'the cookie.' : 'no cookie.');
+        tell((window.itRan ? 'It ran.' : 'It loaded and did not run.') + told + cookie);
+    };
+    script.onerror = function () {
+        tell((window.itRan ? 'It ran, and' : 'It did not run.') + ' The page was told that it failed to load.');
+    };
+    if (row.cross) script.crossOrigin = row.cross;
+    script.src = there + '/' + row.file + '?run=' + run + (row.more || '');
+    document.head.appendChild(script);
+}
+
+document.getElementById('go').onclick = function () {
+    var run = String(Date.now()), good = 0;
+    while (table.rows.length > 1) table.deleteRow(1);
+    document.cookie = 'page_biscuit=' + run + '; path=/';
+    said.className = '';
+    said.textContent = 'asking';
+    (function next(n) {
+        if (n === rows.length) {
+            window.onerror = null;
+            var why = good === 0 ? '. Is a server on port ' + there.split(':')[2] + '?'
+                : document.cookie.indexOf(run) < 0 ? '. Cookies are off, which the last row needs.' : '';
+            said.className = good === n ? 'good' : 'bad';
+            said.textContent = (good === n ? 'PASS: ' : 'NOT RIGHT: ') + good + ' of ' + n + why;
+            return;
+        }
+        ask(rows[n], run, function (got) {
+            var row = table.insertRow(), cell, others = document.createElement('div');
+            row.insertCell().textContent = (n + 1) + '. ' + rows[n].say;
+            cell = row.insertCell();
+            cell.textContent = got;
+            cell.className = got === rows[n].want ? 'good' : 'bad';
+            others.className = 'others';
+            others.textContent = 'others: ' + rows[n].want;
+            cell.appendChild(others);
+            if (got === rows[n].want) good++;
+            next(n + 1);
+        });
+    })(0);
+};
+</script>

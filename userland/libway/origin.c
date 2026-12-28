@@ -895,6 +895,31 @@ bool way_mime_extract(const char *value, size_t len, char *essence, size_t ecap,
     return mime_extract(value, len, essence, ecap, charset, ccap, &part, &part_len, &own);
 }
 
+bool way_mime_of_headers(const char *headers, size_t len, char *essence, size_t ecap, char *charset, size_t ccap)
+{
+    essence[0] = '\0';
+    if (charset != NULL)
+        charset[0] = '\0';
+    char *types = os64_malloc(len + 1);
+    if (types == NULL)
+        return false;
+    // Each value came with its name, the colon and the line's end, so the
+    // values and a comma between them fit in the block's own length.
+    size_t at = 0, n = 0;
+    way_header_t h;
+    while (way_header_next(headers, len, &at, &h)) {
+        if (!is_nocase(h.name, h.name_len, "Content-Type"))
+            continue;
+        if (n != 0)
+            types[n++] = ',';
+        os64_memcpy(types + n, h.value, h.value_len);
+        n += h.value_len;
+    }
+    (void)way_mime_extract(types, n, essence, ecap, charset, ccap);
+    os64_free(types);
+    return true;
+}
+
 bool way_mime_extract_serialized(const char *value, size_t len, char *out, size_t cap)
 {
     char essence[WAY_MIME_ESSENCE_MAX], charset[WAY_MIME_CHARSET_MAX];
@@ -1482,9 +1507,9 @@ const char *way_identity_accept(const way_identity_t *id, way_dest_t dest)
     return id != NULL && dest < WAY_DESTS ? id->accept[dest] : NULL;
 }
 
-bool way_identity_script_origin(const way_identity_t *id)
+bool way_identity_element_origin(const way_identity_t *id)
 {
-    return id != NULL && id->script_origin;
+    return id != NULL && id->element_origin;
 }
 
 bool way_identity_post_origin(const way_identity_t *id)
