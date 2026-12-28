@@ -898,6 +898,7 @@ typedef struct {
     // An image naming it gives no width and height of its own, so its
     // arrival may require relayout; rebuilt models can add such a use.
     bool moves;
+    bool last_word;                 // asked for as the page was left (pictures_outlive)
     // Asked for at first (pictures_start) to cover this rectangle, the
     // largest fixed box an `img` draws it in with object-fit fill, contain
     // or cover, or 0 x 0 for whole: whole when any use is not such a box (a
@@ -14509,7 +14510,8 @@ static void refresh_if_declared(void)
 // hears none of the three (DEBTS.md).
 #define LEAVING_MS 2000
 
-static void pictures_outlive(Page *p, int32_t asked);
+static uint64_t pictures_before_leaving(Page *p);
+static void pictures_outlive(Page *p, uint64_t before);
 
 // Now, plus the time a leaving may take, on os64_micros' clock.
 static int64_t leaving_deadline(void)
@@ -14566,7 +14568,8 @@ static void page_told_left(Page *p, bool closing, int64_t until)
     if (name != NULL)
         window_name_keep(name, length);
     p->leaving = true;
-    const int32_t asked = p->npics, asks = g.nasks;
+    const uint64_t before = pictures_before_leaving(p);
+    const int32_t asks = g.nasks;
     uint64_t ran = 0;
     const int64_t began = os64_micros();
     static const char *const kLeft[2][3] = {{"pagehide", "visibilitychange", "unload"},
@@ -14603,7 +14606,7 @@ static void page_told_left(Page *p, bool closing, int64_t until)
         // After each, so a later listener that the time ends takes with it
         // none of the pictures an earlier one asked for.
         asks_forget(asks);
-        pictures_outlive(p, asked);
+        pictures_outlive(p, before);
     }
     p->leaving = false;
     if (late)
@@ -15413,6 +15416,9 @@ static void stream_drop(void)
     window_host_going(g.stream.scripts);
     yonder_scripts_free(g.stream.scripts);
     preloads_free(&g.stream.page);
+    // It has these only by its last events (pictures_outlive).
+    image_sources_free(&g.stream.page);
+    pictures_free(&g.stream.page);
     yonder_svg_measures_free(g.stream.page.svg_measures);
     yonder_svg_glyphs_free(g.stream.page.svg_glyphs);
     // A load that never became a page writes its record here, with what it
@@ -16271,34 +16277,6 @@ static uint64_t picture_submit(Page *p, int32_t index, uint32_t cover_w, uint32_
     return id;
 }
 
-// What the page's scripts asked pictures for as it was left (page_told_left),
-// the entries from `asked` on: each is fetched in the outliving lane, its
-// answer nobody's, so the page shows none of them. The way pages with no
-// other tool have always sent word of their leaving. Only an address the
-// network serves sends anything; what was asked for before stays the
-// page's own.
-static void pictures_outlive(Page *p, int32_t asked)
-{
-    yonder_scripts_t *host = page_scripts(p);
-    if (!yonder_scripts_alive(host))
-        return;
-    // The poll that finds an element's image request the binding has not
-    // handed over.
-    (void)yonder_scripts_images_pending(host);
-    image_sources_flush(p);
-    for (int32_t i = asked; i < p->npics; i++) {
-        Picture *pic = &p->pics[i];
-        if (pic->state != PIC_QUEUED)
-            continue;
-        pic->state = PIC_FAILED;
-        p->waiting--;
-        const char *why = NULL;
-        if (pic->url_len > 4 && os64_memcmp(pic->url, "http", 4) == 0 &&
-            picture_submit(p, i, 0, 0, false, yonder_scripts_document_serial(host), &why) == 0)
-            yonder_diag_failed(frames_diag(p), "leaving", why);
-    }
-}
-
 // Hands the pool the page's next pictures, in table order, while fewer than
 // PICTURES_AT_ONCE are in it, each asked to cover the box it was found in
 // (pictures_start). One it cannot take keeps its frame, and is named on the
@@ -16312,7 +16290,7 @@ static void pictures_outlive(Page *p, int32_t asked)
 static void pictures_feed(Page *p)
 {
     image_sources_flush(p);
-    if (p->leaving)
+    if (page_root(p)->leaving)
         return;
     bool refused = false;
     while (p->in_flight < PICTURES_AT_ONCE && p->next_pic < p->npics) {
@@ -16478,6 +16456,53 @@ static int32_t picture_for_img(Page *p, const os64_html_node_t *img, const char 
 }
 
 #include "image_sources.inc"
+
+// Root `p` is about to hear that it is left: the mark that tells a picture
+// its listeners ask for from one asked for before (pictures_outlive). A
+// page never shown was not asked for its scripts' pictures as it went
+// (image_sources_served), so theirs are read now, before the mark: they
+// stay the page's own, and go with it as its other loads do.
+static uint64_t pictures_before_leaving(Page *p)
+{
+    if (p != &g.page)
+        yonder_scripts_images_read(page_scripts(p));
+    return s_image_generations;
+}
+
+// What the scripts asked pictures for as root `p` was left
+// (page_told_left), in it or through a window of one of its frames: each
+// address chosen since `before`. It is fetched in the outliving lane, its
+// answer nobody's, so the page shows none of them. The way pages with no
+// other tool have always sent word of their leaving. Only an address the
+// network serves sends anything.
+static void pictures_outlive_in(Page *p, uint64_t before, uint64_t owner)
+{
+    image_sources_flush(p);
+    for (const ImageSource *s = p->image_sources; s != NULL; s = s->next)
+        if (s->generation > before && s->display >= 0)
+            p->pics[s->display].last_word = true;
+    for (int32_t i = 0; i < p->npics; i++) {
+        Picture *pic = &p->pics[i];
+        if (!pic->last_word || pic->state != PIC_QUEUED)
+            continue;
+        pic->state = PIC_FAILED;
+        p->waiting--;
+        const char *why = NULL;
+        if (pic->url_len > 4 && os64_memcmp(pic->url, "http", 4) == 0 &&
+            picture_submit(p, i, 0, 0, false, owner, &why) == 0)
+            yonder_diag_failed(frames_diag(p), "leaving", why);
+    }
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        pictures_outlive_in(c, before, owner);
+}
+static void pictures_outlive(Page *p, uint64_t before)
+{
+    yonder_scripts_t *host = page_scripts(p);
+    if (!yonder_scripts_alive(host))
+        return;
+    yonder_scripts_images_read(host);
+    pictures_outlive_in(p, before, yonder_scripts_document_serial(host));
+}
 
 // ── The page's sheets ───────────────────────────────────────────────────
 
@@ -36896,7 +36921,7 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     *out=(os64_dom_image_view_t){0};
     Page *p=page_of_doc(opaque);
     if(!p||!p->modern||!os64_html_owns_node(opaque,node))return OS64_DOM_IMAGE_BROKEN;
-    // A page still arriving answers when it is shown.
+    // A page still arriving answers when it is shown, or as it is left.
     if(!image_sources_served(p))return OS64_DOM_IMAGE_PENDING;
     if (pixels) p->image_pixel_reads++;
     else p->image_metadata_reads++;

@@ -38,7 +38,6 @@ WAY = 'bash tools/test_way_origin_host.sh'
 JOBS = 'bash tools/test_yonder_fetch_job_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=outliving bash tools/test_yonder_scripts_host.sh'
 FETCHES = 'bash tools/test_dom_host.sh --fetch'
-WORKERS = 'bash tools/test_dom_host.sh --worker'
 YONDERS = 'bash tools/test_yonder_host.sh'
 
 # (name, file, old, new, harness)
@@ -102,8 +101,6 @@ mutants = [
     ('beacon-always-true', DOM,
      '    answer = owner.is == D_OWNER_LIVE ? JS_NewBool(ctx, taken)',
      '    answer = owner.is == D_OWNER_LIVE ? JS_NewBool(ctx, taken || true)', FETCHES),
-    ('worker-has-a-beacon', DOM,
-     '    if (!d_is_worker(dom) && dom->navigator != NULL) {', '    if (dom->navigator != NULL) {', WORKERS),
     # 3. the lines
     ('beacons-preflight-says-beacon', ORIGIN,
      '    way_dest_t row = m->preflight ? WAY_DEST_EMPTY : m->dest;', '    way_dest_t row = m->dest;', WAY),

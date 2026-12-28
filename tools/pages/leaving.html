@@ -24,16 +24,19 @@ reached it, and scripts on.</p>
 <li><button id="go">1. Leave this page</button><span class="said" id="go-said">not pressed</span>
 Another page takes its place and brings you back in about three seconds.
 The box then is green and reads <i>heard: pagehide, visibilitychange;
-arrived: beacon, fetch, picture</i>.</li>
+arrived: beacon, fetch, picture</i>. The status bar may read <i>FAILED 1</i>,
+and that is right: under Chrome's name a page may not hear <code>unload</code>
+unless its server allows it, and yonder says so, as Chrome's console does.</li>
 <li><button id="allow">2. Leave a page that may hear unload</button><span class="said" id="allow-said">not pressed</span>
 Two pages pass, and you are back in about four seconds. The box is green
 and reads <i>heard: pagehide, visibilitychange, unload; arrived: beacon,
 fetch, picture; timed: yes</i>.</li>
 <li><button id="close">3. Close the window</button><span class="said" id="close-said">not pressed</span>
-Press it, then close this window with its X. It goes straight away. Open
-this page again: the box is green and reads <i>heard: visibilitychange,
-pagehide; arrived: beacon, fetch, picture</i>, the first two the other way
-round from step 1.</li>
+Press it, then close this window with its X. It goes straight away, so the
+answer is shown by the next yonder: right-click the desktop, choose
+<i>Terminal</i>, type <code>yonder</code> and Enter, and open this page there.
+The box is green and reads <i>heard: visibilitychange, pagehide; arrived:
+beacon, fetch, picture</i>, the first two the other way round from step 1.</li>
 </ol>
 </main>
 <script>

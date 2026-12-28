@@ -37,6 +37,7 @@ CORE = 'userland/libdom/core.c'
 OPEN = 'userland/libdom/window_open.inc'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
+SOURCES = 'userland/apps/yonder/image_sources.inc'
 POLICIES = 'bash tools/test_permissions_policy_host.sh 3000'
 WAY = 'bash tools/test_way_fetch_host.sh'
 DOM = 'bash tools/test_dom_host.sh --leaving'
@@ -120,7 +121,22 @@ mutants = [
     ('no-time-of-its-own', YONDER,
      '        yonder_scripts_leave_limit(host, (uint64_t)left_ms < own_ms ? (uint64_t)left_ms : own_ms);\n',
      '        (void)own_ms;\n', CASES),
-    ('a-picture-asked-is-dropped', YONDER, '    pictures_outlive(p, asked);\n', '    (void)asked;\n', CASES),
+    ('a-picture-asked-is-dropped', YONDER, '        pictures_outlive(p, before);\n', '        (void)before;\n', CASES),
+    ('a-page-not-shown-asks-for-none', SOURCES,
+     '!page_root(p)->frames_departed:p->leaving;', '!page_root(p)->frames_departed:false;', CASES),
+    ('a-frames-picture-is-dropped', YONDER,
+     '        pictures_outlive_in(c, before, owner);\n', '        (void)c;\n', CASES),
+    ('a-frames-picture-to-the-pool', YONDER,
+     '    if (page_root(p)->leaving)\n        return;\n    bool refused', '    if (p->leaving)\n        return;\n    bool refused',
+     CASES),
+    ('an-event-owed-hides-the-rest', SCRIPTS,
+     '{ if(s&&!s->dead)os64_dom_images_read(s->dom); }', '{ (void)yonder_scripts_images_pending(s); }', CASES),
+    ('a-left-frame-waits-for-its-view', SOURCES,
+     ' && !image_view_known(p) && !page_root(p)->leaving)return;', ' && !image_view_known(p))return;', CASES),
+    ('what-was-asked-before-goes-too', YONDER,
+     '        if (s->generation > before && s->display >= 0)', '        if (before + 1 > 0 && s->display >= 0)', CASES),
+    ('a-page-not-shown-not-read-first', YONDER,
+     '    if (p != &g.page)\n        yonder_scripts_images_read', '    if (p == NULL)\n        yonder_scripts_images_read', CASES),
     ('never-shown', YONDER,
      '            (void)page_event_task(host, NULL, &show);\n', '            (void)show;\n', CASES),
     ('unload-told-across-origins', YONDER,

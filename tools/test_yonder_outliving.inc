@@ -337,7 +337,8 @@ static void ol_kept_case(void) {
     /* Unheard means unwritten too: a record's line for an answer is written
      * by the document that hears it. */
     const char *record=request_record_text();
-    check(strstr(record,"request PUT " OL_TO ": 200 ")!=NULL && strstr(record,"request POST " OL_TO)==NULL,
+    check(strstr(record,"request PUT " OL_TO ": 200 ")!=NULL && strstr(record,"request POST " OL_TO)==NULL &&
+          strstr(record,"request: POST " OL_TO)==NULL,
           "outliving: the record has the second document's answer and not the first's");
     frames_load_drop();
     ol_close();

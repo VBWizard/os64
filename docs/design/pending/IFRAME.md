@@ -3395,8 +3395,9 @@ HOW: every Page keeps the table of its document's image sources
 (`image_sources.inc`), and the image provider (`canvas_source`) answers
 for the Page whose document holds the img, so `complete`, `naturalWidth`,
 `currentSrc`, `decode()` and `drawImage` read the same record in a frame
-as in the page (`image_sources_served`: the page on screen, and a frame
-until it goes or its page departs). A move to another document clears what
+as in the page (`image_sources_served`: the page on screen, one not yet
+shown while it hears that it is left (LEAVING.md § 3), and a frame until it
+goes or its page departs). A move to another document clears what
 an img's last event was for (`d_images_adopted`), so it is owed its event
 again even where it was told before, and a selection's number is unique in
 the program (`s_image_generations`), so two documents' answers are never

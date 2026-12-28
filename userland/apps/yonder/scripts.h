@@ -41,6 +41,9 @@ bool yonder_scripts_finalization_pending(const yonder_scripts_t *);
 // ready. Otherwise alternate sources. Each cleanup includes its checkpoint.
 bool yonder_scripts_finalization_fire(yonder_scripts_t *, bool idle, os64_js_outcome_t *);
 bool yonder_scripts_images_pending(const yonder_scripts_t *);
+// Has the provider asked about every image the page's scripts hold, its
+// frames' included (os64_dom_images_read).
+void yonder_scripts_images_read(const yonder_scripts_t *);
 bool yonder_scripts_image_fire(yonder_scripts_t *,os64_js_outcome_t *);
 // The page's media elements (dom/media.h): the turn that brings them up to
 // date with their sound (no script; true when a task waits), whether one

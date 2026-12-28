@@ -93,6 +93,10 @@ static void dom_turn_check_cases(void)
     dom_script(&f, "a.src='clean';b.src='broken';", "turn checks: two images settle");
     check(turn_poll(&f, false, &node, &visited) && !strcmp(turn_id(node), "b"),
           "turn checks: a peek finds the newest image's event");
+    /* The read a host makes as it leaves the page does not stop there. */
+    acquires = turn_acquires;
+    os64_dom_images_read(f.binding);
+    check(turn_acquires == acquires + 3, "turn checks: a read of every image asks for each, an event owed or not");
     check(turn_poll(&f, true, &node, &visited) && !strcmp(turn_id(node), "b"),
           "turn checks: and consumes it");
     check(turn_poll(&f, true, &node, &visited) && !strcmp(turn_id(node), "a"),

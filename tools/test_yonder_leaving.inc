@@ -244,6 +244,112 @@ static void lv_requests_case(void) {
     lv_close();
 }
 
+/* EVERY KIND OF LAST WORD BY EVERY WAY OF LEAVING: each request below is
+ * made in one `pagehide` listener and reaches the wire once, whether the
+ * page was on screen, still arriving, given up as its parse ended or
+ * waiting for its sheet, and whether another page, a reload or the window's
+ * close ends it. A picture whose address is an error, made last and so read
+ * first, hides none of those before it. A picture asked for before the page
+ * was left is no last word: a page never shown lets it go with itself,
+ * unless the listener asks for the same one. */
+#define LV_WORDS_BODY \
+    "<img id=pic><iframe id=fr srcdoc='<p>f</p>'></iframe><script>onpagehide=function(){" \
+    "navigator.sendBeacon('/b','beacon');fetch('/w-fetch');" \
+    "var x=new XMLHttpRequest;x.open('GET','/w-xhr');x.send();" \
+    "new Image().src='/w-image.gif';pic.src='/w-element.gif';" \
+    "var s=new Image();s.srcset='/w-set.gif 1x';" \
+    "var w=window.frames[0];if(w&&w.Image){w.navigator.sendBeacon('/b','child beacon');w.fetch('/w-child-fetch');" \
+    "new w.Image().src='/w-child-image.gif';var c=new w.Image();c.srcset='/w-child-set.gif 1x';" \
+    "var n=document.createElement('iframe');document.body.appendChild(n);" \
+    "new n.contentWindow.Image().src='/w-born-image.gif'}" \
+    "new Image().src='file:///nowhere.gif'}</script>"
+#define LV_WORDS_UNSHOWN LV_WORDS_BODY \
+    "<script>new Image().src='/w-before.gif';new Image().src='/w-again.gif';" \
+    "addEventListener('pagehide',function(){new Image().src='/w-again.gif'})</script>"
+enum { LV_BY_NEXT, LV_BY_RELOAD, LV_BY_CLOSE, LV_ARRIVING_NEXT, LV_ARRIVING_CLOSE, LV_PARSE_END, LV_SHEET_DROP,
+       LV_SHEET_CLOSE, LV_WAYS };
+static const char *const kLvWays[LV_WAYS]={"the page on screen, for another","the page on screen, reloaded",
+    "the page on screen, its window closed","a page arriving, for another","a page arriving, its window closed",
+    "a page given up as its parse ended","a page waiting for its sheet, let go",
+    "a page waiting for its sheet, its window closed"};
+static const struct { const char *url, *what; bool child; } kLvWords[]={
+    {"http://fixture.test/w-fetch","an ordinary fetch",false}, {"http://fixture.test/w-xhr","an XMLHttpRequest",false},
+    {"http://fixture.test/w-image.gif","a new Image",false},
+    {"http://fixture.test/w-element.gif","an image of the page given an address",false},
+    {"http://fixture.test/w-set.gif","an image given a srcset",false},
+    {"http://fixture.test/w-child-fetch","a fetch through a frame's window",true},
+    {"http://fixture.test/w-child-image.gif","a new Image of a frame's window",true},
+    {"http://fixture.test/w-child-set.gif","a srcset of a frame's window",true},
+    {"http://fixture.test/w-born-image.gif","a new Image of a frame the listener made",true},
+};
+#define LV_WORDS (sizeof(kLvWords)/sizeof(kLvWords[0]))
+static void lv_words_answers(void) {
+    fake_answer(NULL,"http://fixture.test/w-before.gif",200,"Content-Type: image/gif\r\n","GIF89a");
+    fake_answer(NULL,"http://fixture.test/w-again.gif",200,"Content-Type: image/gif\r\n","GIF89a");
+    for (size_t i=0;i<LV_WORDS;i++)
+        fake_answer(NULL,kLvWords[i].url,200,strstr(kLvWords[i].url,".gif") ? "Content-Type: image/gif\r\n" : "","GIF89a");
+}
+static void lv_words_leave(int way) {
+    if (way<=LV_BY_CLOSE) {
+        lv_page(LV_WORDS_BODY "<p>one</p>",&s_window_identity,NULL,NULL);
+        lv_words_answers();
+        if (s_frames_switch) frames_scripts_settle();
+        if (way==LV_BY_CLOSE) page_told_left(&g.page,true,leaving_deadline());
+        else if (way==LV_BY_NEXT) lv_go("<p>two</p>","http://fixture.test/two",false);
+        else {
+            start_trip("http://fixture.test/p",NULL,NULL,NAV_RELOAD,WAY_BY_BROWSER,NULL);
+            lv_arrive("<p>again</p>","http://fixture.test/p",NULL,NULL,false);
+            check(loop_settle() && view_turns(),"leaving: the page comes again");
+        }
+        return;
+    }
+    ol_open();
+    fake_answer(NULL,LV_TO,200,"","");
+    lv_words_answers();
+    if (way>=LV_PARSE_END) {
+        loop_page(way==LV_PARSE_END ? LV_WORDS_UNSHOWN "<script>document.addEventListener('DOMContentLoaded',"
+                                      "function(){location.replace('/elsewhere')})</script><p>one</p>"
+                                    : LV_WORDS_UNSHOWN "<link rel=stylesheet href=wait.css><p>x</p>");
+        check(loop_settle() && (way==LV_PARSE_END ? g.stream.active : g.coming.active),"leaving: a page not shown is at its place");
+        if (way==LV_SHEET_DROP) coming_drop();
+        else if (way==LV_SHEET_CLOSE) page_told_left(&g.coming.page,true,leaving_deadline());
+        return;
+    }
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100;
+    start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page(LV_WORDS_UNSHOWN "<p>more</p>");
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    free(html);
+    for (int i=0;i<50 && stream_turn();i++) {}
+    check(yonder_scripts_alive(g.stream.scripts),"leaving: a page still arriving has its listener");
+    if (way==LV_ARRIVING_NEXT) lv_go("<p>two</p>","http://fixture.test/two",false);
+    else page_told_left(&g.stream.page,true,leaving_deadline());
+}
+static void lv_words_case(void) {
+    for (int way=0;way<LV_WAYS;way++) {
+        char rule[300];
+        lv_words_leave(way);
+        const char *said=lv_sent();
+        snprintf(rule,sizeof(rule),"%s: its beacons",kLvWays[way]);
+        lv_is(said,s_frames_switch ? "beacon|child beacon" : "beacon",rule);
+        for (size_t i=0;i<LV_WORDS;i++) {
+            int sent=ol_sent("GET",kLvWords[i].url,NULL), want=kLvWords[i].child && !s_frames_switch ? 0 : 1;
+            snprintf(rule,sizeof(rule),"leaving: %s: %s, sent %d times of %d",kLvWays[way],kLvWords[i].what,sent,want);
+            check(sent==want,rule);
+        }
+        if (way>LV_BY_CLOSE) {
+            snprintf(rule,sizeof(rule),"leaving: %s: a picture asked for before is not sent",kLvWays[way]);
+            check(ol_sent("GET","http://fixture.test/w-before.gif",NULL)==0,rule);
+            snprintf(rule,sizeof(rule),"leaving: %s: and one asked for before and again is, once",kLvWays[way]);
+            check(ol_sent("GET","http://fixture.test/w-again.gif",NULL)==1,rule);
+        }
+        lv_close();
+    }
+}
+
 /* WHAT A HANDLER ASKS OF THE WINDOW: a navigation is nobody's, and what it
  * stores the next page reads. */
 static void lv_doors_case(void) {
@@ -407,6 +513,7 @@ static void leaving_cases(void) {
         lv_permission_case();
         lv_time_case();
         lv_requests_case();
+        lv_words_case();
         lv_doors_case();
         lv_widgets_case();
         lv_through_frame_case();

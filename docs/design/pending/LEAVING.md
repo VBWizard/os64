@@ -106,7 +106,15 @@ A top document goes through three states:
   (ORIGIN.md § 13a) with nobody to answer: a beacon, a `fetch` whether or
   not it said `keepalive`, an asynchronous XMLHttpRequest, and a picture,
   whether or not its element is in the page. The lane's budget holds for
-  them all.
+  them all. It is so for a page on screen and for one never shown, whatever
+  ends it, and for what is asked through the window of a frame of the page
+  or of one the handler makes.
+- **A picture's request** is made when its element's address is chosen, not
+  when a script names it, so after each event every image the page's scripts
+  hold is read (`os64_dom_images_read`) and the choices made since the page
+  began to leave go on the lane (`pictures_outlive`), its frames' among
+  them. A page never shown has chosen none of the pictures its scripts asked
+  for before; those are chosen first and go with the page (DEBTS.md).
 - **Storage** is committed at the retire, so what they stored is in it. The
   window's name is taken before the first of them.
 - **The record** has one `leaving` line: how many listeners ran, and for how

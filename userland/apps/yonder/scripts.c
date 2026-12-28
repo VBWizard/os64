@@ -6144,6 +6144,8 @@ static void activation_note(yonder_scripts_t *s, const os64_dom_event_t *event)
 
 bool yonder_scripts_images_pending(const yonder_scripts_t *s)
 { return s&&!s->dead&&os64_dom_image_event(s->dom,NULL,NULL,false); }
+void yonder_scripts_images_read(const yonder_scripts_t *s)
+{ if(s&&!s->dead)os64_dom_images_read(s->dom); }
 bool yonder_scripts_image_fire(yonder_scripts_t *s,os64_js_outcome_t *out)
 {
     const os64_html_node_t *node;bool failed;
