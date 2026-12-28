@@ -168,6 +168,8 @@ static void window_crossorigin_case(const char *word, bool cors, way_credentials
              refused ? "that it was refused" : cors ? "its error whole" : "\"Script error.\"",probe_text_of("log"));
     check(probe_text_is("log",refused ? "refused" : cors ? "Uncaught Error: thrown http://other.test/lib.js|load"
                                                         : "Script error. |load"),what);
+    check(window_record_has_quietly("request: GET http://other.test/lib.js: CORS: not this page's (1)")==refused,
+          "window: a refused one's reason is in the record, and nobody else's");
     loop_drop();
 }
 

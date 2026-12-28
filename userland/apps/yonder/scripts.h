@@ -926,10 +926,10 @@ bool yonder_scripts_address_running(const yonder_scripts_t *scripts, uint32_t to
 void yonder_scripts_address_cancel(yonder_scripts_t *scripts, uint32_t token);
 // A fetch came back: `source` is UTF-8 and borrowed, NULL when it failed;
 // `final_url` the response's address after its redirects (NULL or empty:
-// the address asked for), which the script is named and muted by from
-// then on. `bytecode`, when the cache holds the script's body, is TAKEN
-// (freed whatever becomes of the script): the compiled form read beside
-// it, and where a compile's is kept.
+// the address asked for), which the script is named by from then on, and
+// muted by when its element asked without CORS. `bytecode`, when the cache
+// holds the script's body, is TAKEN (freed whatever becomes of the script):
+// the compiled form read beside it, and where a compile's is kept.
 void yonder_scripts_fetched(yonder_scripts_t *scripts, uint32_t token, const char *source,
                             size_t length, const char *final_url, yonder_bytecode_t *bytecode);
 

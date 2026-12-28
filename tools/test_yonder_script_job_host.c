@@ -133,9 +133,11 @@ int64_t yonder_fetch_run(void *job, bool (*cancelled)(void *ctx), void *ctx, voi
     yonder_fetched_t *got = os64_calloc(1, sizeof(*got));
     *out = got;
     got->cookies_short.left = 3;
+    // A refusal's product says why, and here holds the whole answer beside
+    // it: `ok` alone says that it is nobody's to read.
+    got->ok = !s_cors_refused;
     if (s_cors_refused)
-        return 0;
-    got->ok = true;
+        snprintf(got->why, sizeof(got->why), "CORS: not this page's");
     got->status = s_status;
     got->url = os64_malloc(strlen(s_cors_final) + 1);
     strcpy(got->url, s_cors_final);
@@ -283,6 +285,11 @@ static void cors_cases(void)
            got != NULL && got->ok && strcmp(got->source, s_body) == 0 && !got->muted &&
                strcmp(got->url, "https://x.test/app.js") == 0);
     expect("cors: the cookies it left out are the job's to report", job->hooks.cookies_short.left == 3);
+    job->cors = false;
+    expect("cors: the same answer to a plain request is muted", yonder_script_muted(job, "https://x.test/app.js") &&
+           !yonder_script_muted(job, "https://page.test/app.js"));
+    job->cors = true;
+    expect("cors: and to a CORS one is not", !yonder_script_muted(job, "https://x.test/app.js"));
     expect("cors: its compiled form is read beside its entry, under its text's tag",
            s_gets == gets + 1 && got != NULL && got->bytecode != NULL && got->bytecode->length == 6 &&
                strcmp(got->bytecode->tag, tag) == 0 && strcmp(s_got_tag, tag) == 0 && s_got_credentials &&
@@ -330,6 +337,8 @@ static void cors_cases(void)
         got = out;
         expect("cors: a refusal or a failure's status is no script",
                got != NULL && got->ok == want && verdict == (want ? 1 : 0) && (want || got->source == NULL));
+        expect("cors: and a refusal says why, for the record",
+               got != NULL && strcmp(got->why, s_cors_refused ? "CORS: not this page's" : "") == 0);
         yonder_script_release(job, got);
     }
     s_status = 200;

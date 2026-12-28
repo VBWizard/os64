@@ -73,9 +73,12 @@ typedef struct {
     // A worker's own script's: its response's policies (way/csp.h), held;
     // NULL for none, and for every other script.
     way_csp_list_t *policies;
-    // Its response's Referrer-Policy, WAY_POLICY_UNSAID for none and for a
-    // body no response brought.
+    // Its response's Referrer-Policy, which is a worker's own: UNSAID for
+    // none, for a body no response brought, and for a CORS request's.
     way_policy_t policy;
+    // Why a CORS request's answer was refused or did not come, for the
+    // page's record (yonder_fetched_t.why); "" for anything else.
+    char why[256];
 } yonder_script_t;
 
 int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);
