@@ -12,7 +12,8 @@ finish; and each refusal a child's creation keeps with script on the stack
 own refusals of a cluster without the settings, an origin-less member, a
 departed parent, an element outside the parent's tree and an element that
 already holds a context; the exception thrown when the host's frame hook or
-navigation policy spends the script's time; the discard of a record whose window identity
+navigation policy spends the script's time, or when a listener or a custom
+element's reaction before this one did; the discard of a record whose window identity
 failed; a root binding's refusal that would write an outcome an
 enclosing call is using; and the keep (window_keep.inc, dom/frames.h § THE
 KEEP): the refusals of its prepare and of its commit a host can reach, the
@@ -447,6 +448,10 @@ mutants = [
      '    if (!d_work_check(holder, ctx, "Making the frame exceeded the script budget")) return -1;\n', '    (void)ctx;\n'),
     ('navigation-policy-past-the-scripts-time', AUTHORITY,
      '    if (!d_work_check(target, ctx, "Judging the navigation exceeded the script budget")) return JS_EXCEPTION;\n', ''),
+    ('late-listener-ends-with-nothing-thrown', EVENT,
+     '                if (d->host == NULL) d_error(d->ctx, "InvalidStateError", "Dispatching the event exceeded the script budget");\n', ''),
+    ('late-reaction-ends-with-nothing-thrown', CUSTOM,
+     '    d_error(ctx, "InvalidStateError", "The custom element\'s reactions exceeded the script budget");\n', '    (void)ctx;\n'),
     ('sandbox-restrictions-from-snapshot', AUTHORITY, '    request.snapshot.restrictions = source->options.sandbox;\n', ''),
     ('sandbox-keep-handlers-remembered', KEEP, '    d_window_handlers_forget(dom);\n', ''),
     ('sandbox-keep-compiled-handler-kept', EVENT,
