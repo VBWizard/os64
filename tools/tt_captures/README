@@ -421,7 +421,8 @@ tt_hand_where.html, tt_hand_where_f.html (chrome_hand_where.txt; mode req)
     script of one window (tt_hand_where.js, tt_hand_where_f.js) at a sink of
     another: the file the running script came from, without its query
     (tt_hand_where_q.js), nothing for code compiled from a string, and the
-    event at the deciding document.
+    event at the deciding document. A handler attribute's error is its
+    page's, whichever window's script is the nearest one to it.
 
 
 tt_html_*.html and chrome_html_*.txt

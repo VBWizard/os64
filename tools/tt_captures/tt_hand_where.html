@@ -66,6 +66,16 @@ var Q = "found(function (d) { d.body.setAttribute('onclick', 'q'); });";
             w.setTimeout(P.createScript("1;\nsink.body.setAttribute('onclick','x')"), 0);
         });
     });
+    // A frame's own script is the nearest one to the page's handler: its
+    // `ext` is given the button's click as the setAttribute it calls, and
+    // the handler's code the page's reportError as its sink's.
+    ['A', 'B', 'C'].forEach(function (who) {
+        where("a handler attribute's code of page, clicked by " + who + "'s ext, given page's reportError", function () {
+            var b = document.getElementById('b');
+            self.sink = {body: {setAttribute: self.reportError.bind(self)}};
+            win(who).ext({body: {setAttribute: b.click.bind(b)}});
+        });
+    });
     where("eval of A, a string refused, called by the page", function () { tried(function () { win('A').eval('1'); }); });
     where("Function of A, a string refused, called by the page", function () { tried(function () { win('A').Function('1'); }); });
     where("a timer of A, a string refused, asked by the page", function () { tried(function () { win('A').setTimeout('1', 0); }); });

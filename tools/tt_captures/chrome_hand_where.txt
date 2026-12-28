@@ -36,9 +36,9 @@ req|window|where|a promise's callback of page, at a sink of page|line|4
 req|window|where|a promise's callback of page, at a sink of page|column|26
 req|window|where|a promise's callback of page, at a sink of page|result|ok undefined undefined
 req|window|where|a promise's callback of page, at a sink of page|calls|later page heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where.html
-req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|line|104
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|line|114
 req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|column|11
-req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|line|104
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|line|114
 req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|column|11
 req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|result|ok undefined undefined
 req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|calls|page heard an error from /req/tt_hand_where.html ; later page heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where.html
@@ -232,6 +232,12 @@ req|window|where|a handler attribute's code of page, clicked by the page, at a s
 req|window|where|eval of page, called by the page, at a sink of C|result|ok undefined undefined
 req|window|where|eval of page, called by the page, at a sink of C|calls|done
 req|window|where|a string timer of page, at a sink of C|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by A's ext, given page's reportError|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by A's ext, given page's reportError|calls|page heard an error from /req/tt_hand_where.html
+req|window|where|a handler attribute's code of page, clicked by B's ext, given page's reportError|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by B's ext, given page's reportError|calls|page heard an error from /req/tt_hand_where.html
+req|window|where|a handler attribute's code of page, clicked by C's ext, given page's reportError|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by C's ext, given page's reportError|calls|page heard an error from /req/tt_hand_where.html
 req|window|where|eval of A, a string refused, called by the page|result|ok undefined undefined
 req|window|where|eval of A, a string refused, called by the page|calls|EvalError ; later A heard eval\p1 from /req/tt_hand_where.html, document /req/tt_hand_where_f.html?A
 req|window|where|Function of A, a string refused, called by the page|result|ok undefined undefined
