@@ -2,7 +2,7 @@
 // image dispatcher, with the real libpng for the pictures that are PNGs.
 //
 //   show FILE [WANT]   the picture's size and four of its pixels, in the words
-//                      of tools/ico_captures/chrome.txt
+//                      of tools/ico_captures/chrome.txt, or `error` and which
 //   hostile FILE       every prefix of the file, as it is and with a directory
 //                      that says no sizes, and the file with each byte of its
 //                      directory and first picture's header replaced: any
@@ -106,8 +106,9 @@ static void pixel(const char *name, uint32_t argb)
 static int show(const uint8_t *bytes, size_t len, uint32_t want)
 {
     os64_image_t img;
-    if (os64_image_decode_near(bytes, len, want, &img) != OS64_IMAGE_OK) {
-        printf("error\n");
+    os64_image_status_t status = os64_image_decode_near(bytes, len, want, &img);
+    if (status != OS64_IMAGE_OK) {
+        printf("error (%s)\n", os64_image_status_name(status));
         return 0;
     }
     size_t w = img.width, h = img.height;

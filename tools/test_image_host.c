@@ -68,6 +68,7 @@ os64_slurp_status_t os64_slurp(const char *path, size_t cap,
 }
 size_t  os64_strlen(const char *s) { (void)s; host_stub("os64_strlen"); return 0; }
 int64_t os64_ticks(os64_ticks_t *out) { (void)out; host_stub("os64_ticks"); return 0; }
+int64_t os64_micros(void) { host_stub("os64_micros"); return 0; }
 int64_t os64_sleep(uint64_t ms) { (void)ms; host_stub("os64_sleep"); return 0; }
 
 static int failures = 0;

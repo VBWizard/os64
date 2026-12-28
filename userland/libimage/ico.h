@@ -8,7 +8,7 @@
 
 // Whether the bytes begin as an ICO or a CUR file does.
 bool image_is_ico(const uint8_t *data, size_t len);
-// The file's best picture, or with `want` not 0 the one best shown `want`
-// pixels wide (ico.c § Which picture).
+// The file's best picture, or with `want` not 0 the one best shown with
+// `want` pixels on its longer side (ico.c § Which picture).
 os64_image_status_t image_decode_ico(const uint8_t *data, size_t len, uint32_t want, os64_image_t *out);
 #endif

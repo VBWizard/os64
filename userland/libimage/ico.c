@@ -4,23 +4,26 @@
 // one-bit mask whose set bits are the pixels that are not drawn.
 //
 // THE FILE IS NOT TRUSTED. Nothing is read before its place is checked
-// against the file's length, and nothing is allocated before the rows it is
-// for are known to be in the file. The caps:
+// against the file's length. The caps:
 //
 //   ICO_ENTRIES   256   A directory holds a size or a depth once each, a
 //                       dozen at most in practice; choosing walks it once per
 //                       picture tried.
 //   ICO_TRIES     8     How many pictures are tried when the ones preferred
-//                       do not decode, so a file of broken pictures costs
-//                       eight small refusals.
+//                       do not decode. A refused picture can cost as much as
+//                       one that decodes (a PNG wrong in its last byte), so a
+//                       file made for it costs eight decodes, one after the
+//                       other, with one picture's memory held at a time.
 //   ICO_SIDE      1024  A side of a BMP picture. An entry can say at most
 //                       256; what is inside may be larger. A one-bit raster
 //                       grows 32 times when decoded, so the file's length
 //                       alone is no bound on the pixels.
-//   ICO_PIXELS    1024 x 1024, the PNG pictures' cap in the same terms.
+//   ICO_PIXELS    1024 x 1024, a PNG picture's cap, on the pixels alone: a
+//                       long thin one may have a side over ICO_SIDE.
 //
-// So one picture's pixels are at most 4 MiB, and a BMP picture is one
-// allocation of exactly that size; a PNG's scratch is libpng's.
+// So one picture's pixels are at most 4 MiB. A BMP picture's are its one
+// allocation, made once its rows are known to be in the file; libpng makes a
+// PNG's from what its header says, before it has read the rows.
 #include "os64/os64.h"
 #include "os64/mem.h"
 #include "png/png.h"
@@ -34,7 +37,7 @@
 #define ICO_PIXELS  (1024u * 1024u)
 
 typedef struct {
-    uint32_t w, h, bits;    // as the directory says; no larger than 256
+    uint32_t w, h, bits;    // as the directory says; sides of at most 256
     size_t at, size;        // the picture's bytes, not yet checked
 } Entry;
 
@@ -52,8 +55,11 @@ static Entry entry_at(const uint8_t *d, uint32_t i)
     const uint8_t *e = d + ICO_HEADER + (size_t)i * ICO_ENTRY;
     Entry out = {.w = e[0] != 0 ? e[0] : 256, .h = e[1] != 0 ? e[1] : 256, .bits = le16(e + 6),
                  .at = le32(e + 12), .size = le32(e + 8)};
-    // Many writers leave the depth 0 and say the colours, 0 for 256 of them.
-    if (out.bits == 0) {
+    // A cursor's entry has its hot spot there and says no depth. In an icon's
+    // many writers leave it 0 and say the colours, 0 for 256 of them.
+    if (d[2] == 2) {
+        out.bits = 0;
+    } else if (out.bits == 0) {
         uint32_t colours = e[2] != 0 ? e[2] : 256;
         while ((1u << out.bits) < colours)
             out.bits++;
@@ -65,11 +71,11 @@ static Entry entry_at(const uint8_t *d, uint32_t i)
 //
 // For no size in particular: the largest area, then the most bits a pixel,
 // then the first in the file, all as the directory says. That is the one
-// Chrome 159 shows for an `img`.
+// Chrome 159 shows for an `img`, a cursor's depth being the same for all.
 //
 // For a size: that size, else the smallest that is larger, since reducing
 // keeps the shape, else the largest there is; among equals as above. A
-// picture's size here is its longer side.
+// picture's size here is its longer side, as the directory says it.
 static bool better(const Entry *a, const Entry *b, uint32_t want)
 {
     if (want != 0) {
@@ -147,8 +153,10 @@ static os64_image_status_t decode_dib(const uint8_t *d, size_t len, os64_image_t
         return OS64_IMAGE_NO_MEMORY;
     for (uint32_t y = 0; y < high; y++) {
         const uint8_t *row = raster + (size_t)y * stride;
-        const uint8_t *hidden = y < mask_rows ? mask + (size_t)y * mask_stride : NULL;
-        uint32_t *to = pixels + (size_t)(top_down ? y : high - 1 - y) * wide;
+        // The mask's rows go from the bottom up even where the colours' do not.
+        uint32_t under = top_down ? high - 1 - y : y;
+        const uint8_t *hidden = under < mask_rows ? mask + (size_t)under * mask_stride : NULL;
+        uint32_t *to = pixels + (size_t)(high - 1 - under) * wide;
         for (uint32_t x = 0; x < wide; x++) {
             // A 32-bit picture's own alpha says what is drawn, even where
             // every one of them is 0, and its mask says nothing.

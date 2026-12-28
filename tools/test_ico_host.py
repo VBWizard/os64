@@ -22,8 +22,9 @@ R, G, B = (255, 0, 0), (0, 200, 0), (0, 0, 255)
 def dib(w, h, bpp, colour, *, alpha=255, mask='none', height=None, planes=1, comp=0, used=0, header=40,
         topdown=False, nomask=False, cutmask=0, index=1, palette=None, extra=b'', corner=None):
     """One picture as an ICO holds it: header, palette, colour rows, mask rows.
-    `mask` hides none, all or the left half; `corner` is the first stored pixel's
-    colour; `extra` stands between the header and the palette."""
+    `mask` hides none, all, the left half or the first half of the rows stored;
+    `corner` is the first stored pixel's colour; `extra` stands between the header
+    and the palette, whose colours are three bytes under OS/2's header of 12."""
     stride = (w * bpp + 31) // 32 * 4
     r, g, b = colour
     table = b''
@@ -31,7 +32,7 @@ def dib(w, h, bpp, colour, *, alpha=255, mask='none', height=None, planes=1, com
         n = used or (1 << bpp)
         if palette is None:
             palette = [(0, 0, 0)] + [(r, g, b)] * (n - 1)
-        table = b''.join(struct.pack('<BBBB', q[2], q[1], q[0], 0) for q in palette[:n])
+        table = b''.join(bytes((q[2], q[1], q[0], 0))[:3 if header == 12 else 4] for q in palette[:n])
     rows = []
     for y in range(h):
         row, bits = b'', ''
@@ -50,8 +51,12 @@ def dib(w, h, bpp, colour, *, alpha=255, mask='none', height=None, planes=1, com
             row = int(bits.ljust(stride * 8, '0'), 2).to_bytes(stride, 'big')
         rows.append(row.ljust(stride, b'\0'))
     mask_stride = (w + 31) // 32 * 4
-    hidden = {'none': 0, 'all': (1 << w) - 1, 'left': ((1 << (w // 2)) - 1) << (w - w // 2)}[mask]
-    masked = b'' if nomask else (hidden << (mask_stride * 8 - w)).to_bytes(mask_stride, 'big') * h
+    hidden = {'none': 0, 'all': (1 << w) - 1, 'left': ((1 << (w // 2)) - 1) << (w - w // 2), 'first': (1 << w) - 1}[mask]
+    masked = (hidden << (mask_stride * 8 - w)).to_bytes(mask_stride, 'big') * h
+    if mask == 'first':
+        masked = masked[:h // 2 * mask_stride].ljust(h * mask_stride, b'\0')
+    if nomask:
+        masked = b''
     if cutmask:
         masked = masked[:-cutmask]
     both = height if height is not None else 2 * h
@@ -203,13 +208,36 @@ def cases():
     c['many'] = ico(*[P(16, 32, R)] * 80, P(48, 32, G))
     c['empty'] = b'\0\0\1\0'
     c['bmp-wide'] = ico((0, 0, 32, dib(300, 4, 32, R)))
+    # A cursor's directory has its hot spot where an icon's has planes and depth.
+    c['cur-spot-low'] = ico((32, 32, 31, dib(32, 32, 1, R), {'colours': 2, 'planes': 0}),
+                            (32, 32, 0, dib(32, 32, 32, G), {'planes': 0}), type=2)
+    c['cur-spot-same'] = ico((32, 32, 5, dib(32, 32, 1, R), {'colours': 2, 'planes': 5}),
+                             (32, 32, 5, dib(32, 32, 32, G), {'planes': 5}), type=2)
+    c['cur-no-colours'] = ico((32, 32, 1, dib(32, 32, 1, R)), (32, 32, 9, dib(32, 32, 32, G)), type=2)
+    c['cur-sizes'] = ico((16, 16, 40, dib(16, 16, 32, R)), (32, 32, 0, dib(32, 32, 32, G)), type=2)
+    # A mask whose rows are not alike, both ways up.
+    c['mask-first'] = one(16, 24, mask='first')
+    c['mask-first-topdown'] = one(16, 24, mask='first', topdown=True)
+    # Pixels that share a byte, and each colour of 16 bits.
+    c['bpp2-corner'] = one(16, 2, corner=B)
+    c['bpp16-green'] = one(16, 16, G)
+    # OS/2's header, with colours: it has no count of them to read.
+    c['core1'] = ico((16, 16, 1, dib(16, 16, 1, R, header=12)))
+    c['core8'] = ico((16, 16, 8, dib(16, 16, 8, R, header=12, palette=[(0, 0, 0)] + [R] * 5 + [(2, 0, 0), (0, 0, 0)] + [R] * 248)))
+    # Depths there are none of.
+    for bpp in (0, 3, 48, 64):
+        c[f'depth{bpp}'] = one(16, 32).replace(struct.pack('<HH', 1, 32) + bytes(4), struct.pack('<HH', 1, bpp) + bytes(4))
+    # A side of 0 is 256, either side.
+    c['width-0-first'] = ico((0, 32, 32, dib(256, 32, 32, G)), (64, 32, 32, dib(64, 32, 32, R)))
+    c['height-0-first'] = ico((32, 0, 32, dib(32, 256, 32, G)), (32, 64, 32, dib(32, 64, 32, R)))
     return c
 
 
 # Where the answer is not Chrome's, whose is kept and why. Chrome gives a
-# picture that does not decode as an empty one of the directory's size and
-# fires `load`; here the next best picture is shown, or it is an error. Where
-# the directory and the picture disagree about the size, the picture's is used.
+# picture that breaks off as one of the directory's size with the rows it has,
+# none for some, and fires `load`; here the next best picture is shown, or it is
+# an error. Where the directory and the picture disagree about the size, the
+# picture's is used.
 RED = 'tl 255,0,0,255 | tr 255,0,0,255 | bl 255,0,0,255 | mid 255,0,0,255'
 GREEN = RED.replace('255,0,0,', '0,200,0,')
 DIFFERS = {
@@ -226,16 +254,18 @@ DIFFERS = {
     'best-cut': ('16x16 | ' + GREEN, 'the best picture does not decode'),
     'best-png-cut': ('16x16 | ' + GREEN, 'the best picture does not decode'),
     'count-more': ('16x16 | ' + RED, 'the best picture does not decode'),
-    'bitfields': ('error', 'masks for the colours are not decoded (DEBTS)'),
-    'bitfields16': ('error', 'masks for the colours are not decoded (DEBTS)'),
-    'rle8': ('error', 'run lengths are not decoded'),
+    'bitfields': ('error (unsupported variant)', 'masks for the colours are not decoded (DEBTS)'),
+    'bitfields16': ('error (unsupported variant)', 'masks for the colours are not decoded (DEBTS)'),
+    'rle8': ('error (unsupported variant)', 'run lengths are not decoded'),
+    'core8': ('16x16 | ' + RED, "Chrome takes the mask of an OS/2 picture with a palette from the palette's own bytes"),
 }
 
 
 def own_cases():
-    """(name, file, wanted size, answer): what Chrome was not asked."""
+    """(name, file, wanted size, answer): what chrome.txt does not hold."""
     three = ico(P(16, 32, R), P(48, 32, B), P(32, 32, G))
     blue = RED.replace('255,0,0,', '0,0,255,')
+    malformed, limit = 'error (malformed image)', 'error (image resource limit)'
     out = [(f'want-{want}', three, want, answer) for want, answer in (
         (1, '16x16 | ' + RED), (16, '16x16 | ' + RED), (17, '32x32 | ' + GREEN), (32, '32x32 | ' + GREEN),
         (33, '48x48 | ' + blue), (48, '48x48 | ' + blue), (49, '48x48 | ' + blue), (4000000000, '48x48 | ' + blue))]
@@ -247,27 +277,37 @@ def own_cases():
         ('want-of-a-png', png(20, 20, G), 16, '20x20 | ' + GREEN),
         # The caps, each at its last value allowed and one past.
         ('entries-256', ico(*[(16, 16, 32, b'')] * 255, P(48, 32, G)), 0, '48x48 | ' + GREEN),
-        ('entries-257', ico(*[(16, 16, 32, b'')] * 256, P(48, 32, G)), 0, 'error'),
+        ('entries-257', ico(*[(16, 16, 32, b'')] * 256, P(48, 32, G)), 0, limit),
         ('tries-8', ico(*[(48, 48, 32, b'junk' * 20)] * 7, P(32, 32, G)), 0, '32x32 | ' + GREEN),
-        ('tries-9', ico(*[(48, 48, 32, b'junk' * 20)] * 8, P(32, 32, G)), 0, 'error'),
+        ('tries-9', ico(*[(48, 48, 32, b'junk' * 20)] * 8, P(32, 32, G)), 0, malformed),
         ('side-1024', ico((0, 0, 1, dib(1024, 1024, 1, R))), 0, '1024x1024 | ' + RED),
-        ('side-1025', ico((0, 0, 1, dib(1025, 4, 1, R))), 0, 'error'),
-        ('high-1025', ico((0, 0, 1, dib(4, 1025, 1, R))), 0, 'error'),
+        ('side-1025', ico((0, 0, 1, dib(1025, 4, 1, R))), 0, limit),
+        ('high-1025', ico((0, 0, 1, dib(4, 1025, 1, R))), 0, limit),
         ('png-1024', ico((0, 0, 32, png(1024, 1024, G))), 0, '1024x1024 | ' + GREEN),
-        ('png-1025', ico((0, 0, 32, png(1025, 1024, G))), 0, 'error'),
+        ('png-1025', ico((0, 0, 32, png(1025, 1024, G))), 0, limit),
+        ('png-long', ico((0, 0, 32, png(4096, 16, G))), 0, '4096x16 | ' + GREEN),
+        # The first refusal is the answer.
+        ('refusals', ico((48, 48, 8, dib(48, 48, 8, R, comp=1)), (32, 32, 32, b'')), 0, 'error (unsupported variant)'),
+        ('refusals-other-way', ico((48, 48, 32, b'junk' * 20), (32, 32, 8, dib(32, 32, 8, R, comp=1))), 0, malformed),
+        # A header of a length there is none of, whole in the file, whose
+        # fields at a longer one's places would be past it.
+        ('header-20', ico((16, 16, 8, struct.pack('<IiiHHII', 20, 16, 32, 1, 8, 0, 0))), 0, 'error (unsupported variant)'),
         # The most negative numbers there are.
-        ('width-least', one(16, 32).replace(struct.pack('<Iii', 40, 16, 32), struct.pack('<Iii', 40, -1 << 31, 32)), 0, 'error'),
-        ('height-least', one(16, 32).replace(struct.pack('<Iii', 40, 16, 32), struct.pack('<Iii', 40, 16, -1 << 31)), 0, 'error'),
+        ('width-least', one(16, 32).replace(struct.pack('<Iii', 40, 16, 32), struct.pack('<Iii', 40, -1 << 31, 32)), 0, malformed),
+        ('height-least', one(16, 32).replace(struct.pack('<Iii', 40, 16, 32), struct.pack('<Iii', 40, 16, -1 << 31)), 0, limit),
+        # A mask that stops short under rows stored from the top.
+        ('mask-short-topdown', ico((16, 16, 24, dib(16, 16, 24, R, mask='all', topdown=True, cutmask=32))), 0,
+         '16x16 | tl 255,0,0,255 | tr 255,0,0,255 | bl 0,0,0,0 | mid 0,0,0,0'),
         # Cut where the directory says nothing about the bytes.
         ('raster-whole', ico((16, 16, 24, dib(16, 16, 24, R, nomask=True), {'size': 0})), 0, '16x16 | ' + RED),
-        ('raster-short-by-one', ico((16, 16, 24, dib(16, 16, 24, R, nomask=True), {'size': 0}))[:-1], 0, 'error'),
-        ('palette-short-by-one', ico((16, 16, 8, dib(16, 16, 8, R)[:40 + 1023], {'size': 0})), 0, 'error'),
+        ('raster-short-by-one', ico((16, 16, 24, dib(16, 16, 24, R, nomask=True), {'size': 0}))[:-1], 0, malformed),
+        ('palette-short-by-one', ico((16, 16, 8, dib(16, 16, 8, R)[:40 + 1023], {'size': 0})), 0, malformed),
     ]
     return out
 
 
-HOSTILE = ('bpp1-left', 'bpp4', 'bpp8', 'used2of4', 'bpp16', 'bpp24-left', 'bpp32', 'core', 'v5', 'topdown', 'png',
-           'same-4-32', 'png48-bmp48', 'best-broken', 'cur')
+HOSTILE = ('bpp1-left', 'bpp2-corner', 'bpp4', 'bpp8', 'used2of4', 'bpp16', 'bpp24-left', 'bpp32', 'core', 'core1', 'v5',
+           'topdown', 'mask-first-topdown', 'png', 'same-4-32', 'png48-bmp48', 'best-broken', 'cur', 'cur-spot-low')
 SWEPT = ('bpp1', 'bpp24', 'bpp32', 'core', 'png', '16-32-48', 'best-broken')
 
 
@@ -311,6 +351,8 @@ def run(work):
         failed.append(f'the captured names and the cases are not the same: {sorted(set(chrome) ^ set(files))}')
     for name, data in files.items():
         got = ask('show', name, data)
+        if name not in DIFFERS:
+            got = got.split(' (')[0]            # Chrome does not say which error
         want = DIFFERS[name][0] if name in DIFFERS else chrome.get(name)
         if got != want:
             failed.append(f'{name}: {got}, and not {want}')

@@ -58,10 +58,11 @@ os64_image_status_t os64_image_load(const char *path, size_t cap,
 os64_image_status_t os64_image_decode(const uint8_t *data, size_t len,
                                       os64_image_t *out);
 
-// The same for a picture that will be shown about `want` pixels wide, 0 for
-// no size in particular. A file holding several sizes gives the smallest that
-// is at least that, or its largest; every other file gives the one picture it
-// has. The result is not scaled.
+// The same for a picture whose longer side will be shown about `want` pixels
+// long, 0 for no size in particular. A file holding several sizes gives the
+// smallest that is at least that, or its largest, by the sizes its directory
+// says; every other file gives the one picture it has. The result is not
+// scaled, and its size is the picture's own.
 os64_image_status_t os64_image_decode_near(const uint8_t *data, size_t len, uint32_t want,
                                            os64_image_t *out);
 

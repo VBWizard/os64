@@ -86,33 +86,44 @@ shared-library dependencies in ring 3.
 
 An ICO is one picture at several sizes: a directory, then for each entry a PNG
 or a BMP without its file header, followed by a one-bit mask of the pixels that
-are not drawn. A CUR is the same file with another number in its header, and
-decodes too. The rules are Chrome 159's, captured for 112 files made for it
-(`tools/ico_captures/chrome.txt`):
+are not drawn. A CUR has another number in its header and each picture's hot
+spot where an ICO has its depth, and decodes too. The rules are Chrome 159's,
+captured for 128 files made for it (`tools/ico_captures/chrome.txt`):
 
 - `os64_image_decode` gives the largest area, then the most bits a pixel, then
   the first in the file, all by the directory's word. A depth of 0 there is
-  worked out from the number of colours.
+  worked out from the number of colours; a CUR's pictures have none, so the
+  first of the largest is given.
 - A 32-bit picture's alpha is used as it is and its mask is not read, even when
-  every alpha is 0. At any other depth the mask alone says what is drawn, and
-  rows a short mask does not reach are drawn.
+  every alpha is 0. At any other depth the mask alone says what is drawn. Its
+  rows go from the bottom up even where the colours' go from the top, and rows
+  a short mask does not reach are drawn.
 - An entry whose bytes would pass the end of the file is broken. A size that is
   merely wrong is not used for anything else.
 
-`os64_image_decode_near` takes the width the picture will be shown at and
-gives the smallest picture at least that large, or the largest there is. Any
-other format gives the one picture it has.
+`os64_image_decode_near` takes how long the picture's longer side will be shown
+and gives the smallest picture at least that large by the directory's word, or
+the largest there is. Any other format gives the one picture it has.
 
-Where this differs from Chrome 159: when the best picture does not decode, the
-next best is given, up to eight, where Chrome gives an empty picture of the
-directory's size; the size is the decoded picture's own, where Chrome's is the
-directory's (and, for pictures of two shapes, the widest by the tallest); and
-colours packed by masks (`BI_BITFIELDS`) are refused, which DEBTS books with
-the BMP's.
+Where this differs from Chrome 159, by the captured file's name, each held by
+the test's `DIFFERS`:
 
-The caps: 256 entries, a side of 1,024 and 1,024 x 1,024 pixels for what an
-entry holds, so one decode's largest allocation is 4 MiB. A directory can say
-no side over 256. `tools/test_ico_host.py` holds all of this, cuts files at
+| file | Chrome 159 | here | why |
+|---|---|---|---|
+| `png512`, a 512 x 512 PNG under a directory that can say 256 at most | 256 x 256, empty | the picture, 512 x 512 | the picture is whole, and only its directory cannot name its size |
+| `png-lies`, `dir-size-lie-one`, `bmp-wide`, a picture larger than its directory says | the directory's size, empty | the picture at its own size | the same |
+| `dir-size-lie-big`, `offset-shared`, `height-single`, a picture smaller than its directory says | the directory's size, the picture in a corner of it | the picture at its own size | the same; nothing is padded |
+| `wide-tall`, `area`, pictures of two shapes | the widest of them by the tallest, the chosen one in a corner | the chosen one at its own size | the size is that of what is drawn |
+| `best-broken`, `best-cut`, `best-png-cut`, `count-more`, whose best picture does not decode | the directory's size, empty or drawn as far as it goes | the next best, of up to eight tried | an icon with one bad size is still an icon; one with no picture that decodes is an error, where Chrome shows the rows it could read and fires `load` |
+| `bitfields`, `bitfields16`, colours packed by masks | the picture | refused | DEBTS books it with the BMP's |
+| `rle8`, run lengths | 16 x 16, empty | refused | neither draws it; an `img` here says `error` |
+| `core8`, OS/2's header with a palette | the colours, under a mask read from the palette's bytes | the colours, under the picture's own mask | Chrome reads the mask from the wrong place |
+
+The caps: 256 entries, 1,024 x 1,024 pixels for what an entry holds and, for a
+BMP picture, a side of 1,024, so one decode's largest allocation is 4 MiB. A
+directory can say no side over 256. A file whose pictures all break off late
+costs as much as decoding eight, one at a time.
+`tools/test_ico_host.py` holds all of this, cuts files at
 every length, writes over every byte of their headers and refuses each
 allocation in turn, under ASan and UBSan.
 
