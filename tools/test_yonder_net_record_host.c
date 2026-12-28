@@ -372,6 +372,18 @@ static void case_page_left(void)
     yonder_net_tap_done(tap);
 }
 
+// Every asker has a name of its own, which is what its messages' files say.
+static void case_askers(void)
+{
+    for (int i = 0; i < YONDER_NET_ASKERS; i++) {
+        const char *name = yonder_net_asker_name((yonder_net_asker_t)i);
+        CHECK(name != NULL && strcmp(name, "?") != 0);
+        for (int j = 0; name != NULL && j < i; j++)
+            CHECK(strcmp(name, yonder_net_asker_name((yonder_net_asker_t)j)) != 0);
+    }
+    CHECK(strcmp(yonder_net_asker_name(YONDER_NET_BEACON), "beacon") == 0);
+}
+
 static void case_caps(void)
 {
     forget_files();
@@ -980,6 +992,7 @@ static void case_one_request_race(void)
 int main(void)
 {
     case_lifecycle();
+    case_askers();
     case_http2();
     case_endings();
     case_followed();

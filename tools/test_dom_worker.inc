@@ -1059,7 +1059,7 @@ static void dom_worker_fetch_cases(void)
                                          .import = import_host_import, .import_release = import_host_release};
     os64_dom_set_workers(k.binding, &provider);
     FakeNet net = {0};
-    const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, &net, net_more};
+    const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, &net, net_more, NULL};
     os64_dom_set_network(k.binding, &network);
 
     dom_script(&k, WORKER_ASSERT

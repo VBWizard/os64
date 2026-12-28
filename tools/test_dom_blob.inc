@@ -60,7 +60,7 @@ static DomFixture blob_fixture(const char *url, os64_dom_blob_store_t *store, Bl
         f.binding = os64_dom_create(f.runtime, f.document, f.state, &options, &outcome);
     }
     if (f.binding != NULL && net != NULL) {
-        const os64_dom_network_t network = {blob_net_start, blob_net_cancel, NULL, NULL, net, NULL};
+        const os64_dom_network_t network = {blob_net_start, blob_net_cancel, NULL, NULL, net, NULL, NULL};
         os64_dom_set_network(f.binding, &network);
     }
     return f;

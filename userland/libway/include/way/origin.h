@@ -282,6 +282,10 @@ typedef enum {
 
 const char *way_refusal_name(way_refusal_t why);
 
+// Whether main fetch refuses `url` for `r` as mixed content, by its
+// origin's word or its page's (prohibits_mixed): what a caller that answers
+// before the request runs asks first.
+bool way_request_mixed(const way_request_t *r, const char *url);
 // Main fetch for the URL list's last URL, `url`: the response tainting it
 // sets, or the rule that refuses it.
 way_hop_t way_main_fetch(way_request_t *r, const char *url, way_refusal_t *why);
@@ -401,9 +405,10 @@ typedef enum {
     WAY_DEST_AUDIO,         // a media element's resource
     WAY_DEST_IFRAME,        // a frame's navigation: its mode is navigate, as a page's
     WAY_DEST_WORKER,        // a dedicated worker's script: its mode is same-origin
+    WAY_DEST_BEACON,        // navigator.sendBeacon's: empty to the server, asked with a priority of its own
 } way_dest_t;
 // How many destinations there are: what a table indexed by one holds.
-#define WAY_DESTS (WAY_DEST_WORKER + 1)
+#define WAY_DESTS (WAY_DEST_BEACON + 1)
 // Whether `dest` is a navigation's: a page's or a frame's. Each is mode
 // navigate, written in the navigation's order, and asks for an upgrade
 // (Upgrade-Insecure-Requests).
@@ -490,7 +495,10 @@ void way_metadata_frame(way_metadata_t *m, const way_origin_t *initiator);
 void way_metadata_request(way_metadata_t *m, const way_origin_t *page, way_dest_t dest,
                           way_mode_t mode);
 // The preflight for the request `m` describes, as it stands: mode cors,
-// destination empty, its site the request's.
+// destination empty to the server, its site the request's. A beacon's stays
+// a beacon's, for the priority: Chrome 159 sends its preflight with the
+// request's own, Firefox 161 with the empty destination's
+// (way_identity_lines).
 way_metadata_t way_metadata_preflight(const way_metadata_t *m);
 // `to` joins the URL list: the site only moves away from same-origin.
 // Asking again for the same `to` changes nothing, so a hop that is

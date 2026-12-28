@@ -2,8 +2,8 @@
 #define YONDER_FETCH_PIPE_H
 
 // A script's request's answer AS IT ARRIVES (STREAMS.md § 5, S3). The
-// fetch job, on a pool worker, writes the head and then reads the body's
-// bytes off the wire straight into the pipe's ring; the reader takes them out
+// fetch job, on a thread that is not the reader's, writes the head and then
+// reads the body's bytes off the wire straight into the pipe's ring; the reader takes them out
 // and hands them to its binding (dom.h's os64_dom_fetch_head, _body, _end)
 // as the script asks for them. The reader is the window for a page's
 // request, and the serving thread for a dedicated worker's (worker.h). The job's product (fetch_job.h)

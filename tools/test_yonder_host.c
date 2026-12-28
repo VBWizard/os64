@@ -2754,6 +2754,7 @@ static void agent_identity_cases(void)
     static const char *const firefox_rows[WAY_DESTS] = {
         [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
         [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
+        [WAY_DEST_BEACON] = "u=6",      // Firefox 161's, off a server's log for a page of ours
     };
     for (int d = 0; d < WAY_DESTS; d++) {
         const char *got = firefox->identity.priority[d], *want = firefox_rows[d];
@@ -2776,6 +2777,9 @@ static void agent_identity_cases(void)
            chrome->identity.h2_weight[WAY_DEST_IFRAME] == 220 &&
                strcmp(chrome->identity.h2_priority[WAY_DEST_IFRAME], "u=1, i") == 0 &&
                firefox->identity.h2_weight[WAY_DEST_IFRAME] == 22, NULL);
+    expect_text("identity: Chrome's line for a beacon over HTTP/2, captured",
+                chrome->identity.h2_priority[WAY_DEST_BEACON], "u=4, i");
+    expect("identity: and the weight that goes with it", chrome->identity.h2_weight[WAY_DEST_BEACON] == 110, NULL);
     expect("identity: Safari sends no client hints", safari->identity.hints == NULL, NULL);
     expect_text("identity: Safari's language, cited", safari->identity.language, "en-US,en;q=0.9");
     const yonder_agent_preset_t *own = yonder_agent_preset(0);

@@ -4719,7 +4719,7 @@ static const char door_inert_call[] =
     "const fire=()=>inert.fired++;"
     "const args=(holder,m)=>({setTimeout:[fire,50],setInterval:[fire,50],requestAnimationFrame:[fire],"
     "requestIdleCallback:[fire],queueMicrotask:[()=>inert.queued++],matchMedia:['(min-width: 1px)'],"
-    "fetch:['f37_echo.txt'],scrollTo:[0,0],scrollBy:[0,0],scroll:[0,0],getPropertyValue:['color'],"
+    "fetch:['f37_echo.txt'],sendBeacon:['f37_echo.txt'],scrollTo:[0,0],scrollBy:[0,0],scroll:[0,0],getPropertyValue:['color'],"
     "elementFromPoint:[1,1],elementsFromPoint:[1,1],getItem:['k'],removeItem:['k'],setItem:['k','v'],key:[0],"
     "define:['x-inert-'+(++inert.defined),x.ceClass],updatePlaybackRate:[1],animate:[[{opacity:0},{opacity:1}],1000],"
     "mark:['m'],measure:['m'],measureText:['x'],fillText:['x',0,0],drawImage:[x.canvas,0,0],"

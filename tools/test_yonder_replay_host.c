@@ -1462,6 +1462,9 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     stream_window();
     workers_begin();
     pool_submit_hook=rp_submit; pool_cancel_hook=rp_cancel;
+    /* A request that outlives its page is taken and never answered, as any
+     * a script makes: the lane's wire stays held. */
+    ol_begin();
     g.scripts_on=load->scripts; g.script_ms=(uint64_t)load->script_seconds*1000;
     /* The heap and the document ceilings yonder runs a page with by
      * default: a record does not say which a page had (DEBTS.md). */
@@ -1544,6 +1547,7 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     page_clear(&g.page); page_clear(&g.coming.page);
     way_history_clear(&g.way);
     windows_leave();
+    ol_end();
     /* The link table is the window's, made at the page's first ask for a
      * window, and yonder's process ending is what lets it go; a run ends a
      * window and not its process, so it goes here, with what the window
