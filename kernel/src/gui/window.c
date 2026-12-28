@@ -72,11 +72,6 @@ static os64_decor_insets_t decoration_insets(const os64_decor_view_t *v, uint32_
 
 os64_decor_insets_t wm_decoration_insets(uint32_t flags)
 { return decoration_insets(&s_decoration, flags); }
-uint32_t wm_titlebar_color(bool active)
-{
-	if (s_decoration.header) return active?s_decoration.header->active_face:s_decoration.header->inactive_face;
-	return active?WINDOW_TITLEBAR_FOCUSED:WINDOW_TITLEBAR_UNFOCUSED;
-}
 uint32_t wm_border_color(bool active)
 {
 	if (s_decoration.header) return active?s_decoration.header->active_border:s_decoration.header->inactive_border;

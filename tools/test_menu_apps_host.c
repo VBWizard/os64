@@ -271,7 +271,21 @@ static void scribe_menu_quit_and_cleanup(void)
 static const char *menu_config;
 static unsigned spawned, complaints;
 static char spawned_path[128], spawned_arg[128];
-int64_t os64_conf_find(const char *name,char *out,size_t cap)
+#include "os64/conf.h"
+static const char *icon_config;
+int64_t __wrap_os64_conf_find_bytes(const char *name,char **out,size_t *length)
+{
+    CHECK(!strcmp(name,"appicon.conf"));
+    *out=NULL;
+    *length=0;
+    if (!icon_config) return OS64_CONF_NO_FILE;
+    *length=strlen(icon_config);
+    *out=os64_malloc(*length+1);
+    CHECK(*out!=NULL);
+    memcpy(*out,icon_config,*length+1);
+    return 0;
+}
+int64_t __wrap_os64_conf_find(const char *name,char *out,size_t cap)
 {
     (void)name;
     if (!menu_config) return -1;
@@ -302,14 +316,44 @@ static os64_menu_status_t load_config(const char *text)
     char err[OS64_MENU_ERR_MAX];
     return os64_menu_load(&gMenu,"menu.conf",err,sizeof(err));
 }
-static void grootmenu_models_and_launch(void)
+static void grootmenu_icons(void)
 {
-    current="grootmenu adapter";
-    (void)grootmenu_main;
+    current="grootmenu application icons";
+    CHECK(os64_app_icons_load(&app_icons));
+    CHECK(os64_streq(command_icon("/bin/scribe"),"app"));
+    icon_config="* = folder\nmytool = file\nmytool = view-details # override\n";
+    CHECK(os64_app_icons_load(&app_icons));
+    CHECK(app_icons.count==2);
+    CHECK(os64_streq(command_icon("/home/mytool --example"),"view-details"));
+    CHECK(os64_streq(command_icon("/bin/MyTool"),"folder"));
+    CHECK(os64_streq(command_icon("/bin/mytool2"),"folder"));
+    const char *bad[]={"a=file\nb=../bad.png","/bin/bad = file","bad* = file",
+        "x=bad key","x=bad.key","x=","bad line","x=123","x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+    for (unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);++i) {
+        icon_config=bad[i];
+        CHECK(!os64_app_icons_load(&app_icons));
+        CHECK(app_icons.count==1 && os64_streq(command_icon("/bin/a"),"app"));
+    }
+    char rules[4096]={0};
+    for (unsigned i=1;i<OS64_SWITCHER_ICONS_MAX;++i)
+        snprintf(rules+strlen(rules),sizeof(rules)-strlen(rules),"prog%u = folder\n",i);
+    icon_config=rules;
+    CHECK(os64_app_icons_load(&app_icons) && app_icons.count==OS64_SWITCHER_ICONS_MAX);
+    strcat(rules,"extra = folder\n");
+    CHECK(!os64_app_icons_load(&app_icons) && app_icons.count==1);
+    icon_config="scribe = file\nappearance = settings\ngterm = view-details\n* = app\n";
+    CHECK(os64_app_icons_load(&app_icons));
     CHECK(os64_streq(command_icon("/bin/scribe /home/notes"),"file"));
     CHECK(os64_streq(command_icon("/bin/appearance"),"settings"));
-    CHECK(os64_streq(command_icon("/bin/gterm /bin/appearance"),"app"));
+    CHECK(os64_streq(command_icon("/bin/gterm /bin/appearance"),"view-details"));
     CHECK(os64_streq(command_icon("/bin/scribe-helper"),"app"));
+}
+
+static void grootmenu_models_and_launch(void)
+{
+    (void)grootmenu_main;
+    grootmenu_icons();
+    current="grootmenu adapter";
     CHECK(load_config(NULL)==OS64_MENU_NO_FILE);
     CHECK(load_config("menu root {\n menu Missing nope\n}\n")==OS64_MENU_UNRESOLVED);
     CHECK(load_config("menu root {\n}\n")==OS64_MENU_OK);
