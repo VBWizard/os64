@@ -205,10 +205,10 @@ mutants = [
     ('to-dom-move-unseen', YONDER,
      '    g.focus_seen = g.ui.focus;\n    if (focused != g.focus_node)',
      '    if (focused != g.focus_node)', CASES),
-    # A frame going lets its document's commit go.
-    ('frame-going-keeps-the-commit', FRAMES,
-     '    if (g.commit_node != NULL && g.commit_doc == page_doc(c)) {',
-     '    if (false) {', CASES),
+    # A document going lets the commit it holds go.
+    ('frame-going-keeps-the-commit', YONDER,
+     '    if (g.commit_node == NULL || g.commit_doc != doc)\n        return;\n    os64_html_release(g.commit_doc',
+     '    if (g.commit_node != NULL || g.commit_doc != doc)\n        return;\n    os64_html_release(g.commit_doc', CASES),
 
     # F2b (FOCUS.md § 4): autofocus's candidates, kept by libdom and heard
     # only by the focus cases a window runs, so they are this harness's.

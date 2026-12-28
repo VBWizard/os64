@@ -18,9 +18,11 @@
  *     (d_readiness_moved); or moved to "complete" when the host says the
  *     document aborted (os64_dom_abort), which fires nothing. The host
  *     says where it stood when the binding was made (options.readiness);
- *   - visibilityState is "visible" and hidden false: the window shows the
- *     page, and nothing here learns of a desktop minimizing it, so
- *     visibilitychange never fires (DEBTS.md);
+ *   - visibilityState and hidden are what the host last said
+ *     (os64_dom_set_hidden), "visible" and false to begin with, and the
+ *     host dispatches visibilitychange with the change: yonder does as it
+ *     leaves a page, and says nothing of a desktop minimizing its window
+ *     (DEBTS.md);
  *   - prerendering is false and wasDiscarded false: yonder neither
  *     prerenders a page nor discards one to bring back later, so
  *     prerenderingchange never fires;
@@ -304,8 +306,8 @@ static JSValue document_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         static const char *const kStates[] = {"loading", "interactive", "complete"};
         return JS_NewString(ctx, kStates[window ? dom->readiness : d_made_readiness(dom, document)]);
     }
-    case P_VISIBILITY_STATE: return JS_NewString(ctx, window ? "visible" : "hidden");
-    case P_HIDDEN: return JS_NewBool(ctx, !window);
+    case P_VISIBILITY_STATE: return JS_NewString(ctx, window && !dom->hidden ? "visible" : "hidden");
+    case P_HIDDEN: return JS_NewBool(ctx, !window || dom->hidden);
     case P_REFERRER: return JS_NewString(ctx, window && dom->referrer != NULL ? dom->referrer : "");
     case P_ACTIVE_ELEMENT: return active_element(dom, ctx, document, window);
     case P_HAS_FOCUS: {
@@ -449,6 +451,16 @@ bool os64_dom_abort(os64_dom_t *dom)
     /* Queued as d_performance_loaded queues it: only an entry there is. */
     dom->navigation_queued = dom->navigation_entry != NULL;
     return true;
+}
+
+void os64_dom_leaving(os64_dom_t *dom)
+{
+    if (dom != NULL) dom->leaving = true;
+}
+
+void os64_dom_set_hidden(os64_dom_t *dom, bool hidden)
+{
+    if (dom != NULL) dom->hidden = hidden;
 }
 
 static JSValue readystatechange_event(os64_dom_t *dom, JSContext *ctx, void *arg)

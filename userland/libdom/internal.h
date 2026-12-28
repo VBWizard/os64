@@ -259,19 +259,18 @@ int d_proto_parent(int kind);
  * (validity.c); storage, which a storage write's task queues at the
  * page's other same-origin windows that listen for it (storage.c, so a
  * write with no listener queues nothing); and online, offline,
- * languagechange, visibilitychange and
- * prerenderingchange, whose handlers exist though nothing here ever fires
- * them (browsing.c and document.c say why). A script may listen for any
- * other type. The handler
- * properties of the ones from SCROLL on are the Modern Web arc's, there
- * only with its switch on. GlobalEventHandlers', WindowEventHandlers',
- * the body's, Document's own and the media elements' are installed
- * together by event.c on all their holders, in Chrome's order (§ THE
- * RUNS), SLOTCHANGE's only with shadow trees' switch too (observer.c fires
- * it). A handler defined by a standard that has an install of its own
- * here, on an interface of its own or in a partial one, is installed by
- * that install with the rest of its members, so it exists exactly when
- * they do; one whose standard has none is event.c's.
+ * languagechange and prerenderingchange, whose handlers exist though
+ * nothing here ever fires them (browsing.c and document.c say why). A
+ * script may listen for any other type. The handler properties of the ones
+ * from SCROLL on are the Modern Web arc's, there only with its switch on.
+ * GlobalEventHandlers', WindowEventHandlers', the body's, Document's own
+ * and the media elements' are installed together by event.c on all their
+ * holders, in Chrome's order (§ THE RUNS), SLOTCHANGE's only with shadow
+ * trees' switch too (observer.c fires it). A handler defined by a standard
+ * that has an install of its own here, on an interface of its own or in a
+ * partial one, is installed by that install with the rest of its members,
+ * so it exists exactly when they do; one whose standard has none is
+ * event.c's.
  * Fullscreen's view-step turn fires its two events (fullscreen.c).
  * Web Animations' update step fires the CSS animation events
  * (webanimation.c), and a media element's turn fires its media events
@@ -310,6 +309,7 @@ enum {
     D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART, D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
     D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_ANIMATIONEND, D_EVENT_WEBKIT_ANIMATIONITERATION,
     D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_FOCUSIN, D_EVENT_FOCUSOUT, D_EVENT_STORAGE, D_EVENT_POINTERRAWUPDATE,
+    D_EVENT_PAGESHOW, D_EVENT_PAGEHIDE, D_EVENT_UNLOAD,
     D_EVENT_COUNT
 };
 /* The UI event interfaces (event.c, 0f's P8): UI Events' UIEvent and the
@@ -954,6 +954,10 @@ struct os64_dom {
      * (d_sandbox_refused), by the word's bit for the door; cleared with the
      * word at a keep's commit, since the arrival is another document. */
     uint32_t sandbox_told;
+    /* The document's own two facts of its being left: its listeners are
+     * hearing that it is (os64_dom_leaving, dom.h, which says what no
+     * longer opens), and what visibilityState answers. */
+    bool leaving, hidden;
     /* The origin of the address the binding was made at (url.c
      * d_address_origin), worked out once at creation and never again. It is
      * the document's origin when `binding_origin` is NULL (d_document_origin):
@@ -1338,7 +1342,7 @@ struct os64_dom {
     DValue *entry_state_value;
     uint64_t entry_name;
     bool entry_state_read, scroll_manual;
-    DValue *popstate_prototype, *hashchange_prototype;
+    DValue *popstate_prototype, *hashchange_prototype, *page_transition_prototype;
     /* JS_GetClassID of a plain object and of an array: the only objects
      * a state's JSON carries. */
     JSClassID plain_class, array_class;
@@ -3796,6 +3800,8 @@ void d_workers_drain(os64_dom_t *dom);
  * window's Navigator answers each, and navigator.languages (window.c). */
 int d_worker_navigator_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
 int d_languages_install(os64_dom_t *dom, JSContext *ctx);
+/* PageTransitionEvent (event.c): the interface. */
+int d_page_transition_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* ProgressEvent (event.c): the interface, and one made for a dispatch. */
 int d_progress_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_progress_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool computable, double loaded,

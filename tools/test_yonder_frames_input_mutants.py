@@ -87,10 +87,10 @@ mutants = [
     # document no window shows loading, a measured copy asking, a file
     # shown to a network page, and the record's lines.
     ('pic-page-alone', IMAGES,
-     '    return p==&g.page || (p->parent && !p->measuring && !p->frame_going && !page_root(p)->frames_departed);',
-     '    return p==&g.page;', PICTURES),
+     '    return p->parent?!p->frame_going && !page_root(p)->frames_departed:p->leaving;',
+     '    return !p->parent && p->leaving;', PICTURES),
     ('pic-measured-copy-asks', IMAGES,
-     '(p->parent && !p->measuring && !p->frame_going', '(p->parent && !p->frame_going', PICTURES),
+     '    if(p->measuring)return false;\n', '', PICTURES),
     ('pic-any-file-shown', IMAGES,
      '    return !asking.file;', '    return false;', PICTURES),
     ('pic-moved-away-still-asked', IMAGES,
@@ -105,7 +105,7 @@ mutants = [
      '    if (yonder_frame_image_fire(f, out))',
      '    if (false && yonder_frame_image_fire(f, out))', PICTURES),
     ('pic-choice-for-no-view', IMAGES,
-     ' && !image_view_known(p))return;', ' && !image_view_known(p) && false)return;', PICTURES),
+     ' && !image_view_known(p) && !page_root(p)->leaving)return;', ' && !image_view_known(p) && false)return;', PICTURES),
     ('pic-empty-src-is-none', IMAGES,
      'authored=os64_html_attr(s->node,"src")!=NULL', 'authored=*image_attr(s->node,"src")', PICTURES),
     ('pic-src-again-untold', CANVAS_IMAGE,

@@ -108,6 +108,8 @@ static void dom_performance_cases(void)
     for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++) view_timing.at[i] = OS64_DOM_TIMING_NOT_YET;
     view_timing.at[OS64_DOM_TIMING_FETCH_START] = 0;
     view_timing.at[OS64_DOM_TIMING_RESPONSE_START] = 2000;
+    view_timing.at[OS64_DOM_TIMING_UNLOAD_START] = 2100;
+    view_timing.at[OS64_DOM_TIMING_UNLOAD_END] = 2300;
     view_timing.at[OS64_DOM_TIMING_DOM_LOADING] = 2500;
     view_timing.type = OS64_DOM_NAVIGATE_RELOADED;
     view_timing.redirects = 2;
@@ -126,11 +128,12 @@ static void dom_performance_cases(void)
         "var t=performance.timing;assert(t===performance.timing&&t instanceof PerformanceTiming);"
         "assert(t.navigationStart===1700000000123&&t.fetchStart===1700000000123&&t.requestStart===t.fetchStart);"
         "assert(t.responseStart===1700000000125&&t.domLoading===1700000000125&&t.domInteractive===0);"
-        "assert(t.secureConnectionStart===t.fetchStart&&t.unloadEventStart===0&&t.redirectEnd===0);"
+        "assert(t.secureConnectionStart===t.fetchStart&&t.unloadEventStart===1700000000125&&t.unloadEventEnd===1700000000125&&t.redirectEnd===0);"
         "assert(t.loadEventEnd===0&&t.toJSON().responseStart===t.responseStart&&Object.keys(t.toJSON()).length===21);"
         "var n=performance.navigation;assert(n.type===1&&n.redirectCount===2&&n.TYPE_RELOAD===1&&PerformanceNavigation.TYPE_BACK_FORWARD===2);"
         "var nav=performance.getEntriesByType('navigation');assert(nav.length===1);nav=nav[0];"
         "assert(nav.name==='https://example.test/page?q'&&nav.entryType==='navigation'&&nav.startTime===0);"
+        "assert(nav.unloadEventStart===2.1&&nav.unloadEventEnd===2.3);"
         "assert(nav.duration===0&&nav.responseStart===2&&nav.domInteractive===0&&nav.type==='reload'&&nav.redirectCount===2);"
         "assert(nav.initiatorType==='navigation'&&nav.nextHopProtocol==='http/1.1'&&Array.isArray(nav.serverTiming)&&Object.isFrozen(nav.serverTiming)&&nav.serverTiming.length===0);"
         "assert(nav instanceof PerformanceEntry&&nav instanceof PerformanceResourceTiming&&nav instanceof PerformanceNavigationTiming);"

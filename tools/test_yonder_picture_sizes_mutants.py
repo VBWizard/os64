@@ -93,9 +93,9 @@ mutants = [
     # The first ask.
     ('the-first-ask-is-whole', YONDER,
      '        pic->id = picture_submit(p, index, pic->cover_whole ? 0 : pic->cover_w,\n'
-     '                                 pic->cover_whole ? 0 : pic->cover_h, false, &why);',
+     '                                 pic->cover_whole ? 0 : pic->cover_h, false, 0, &why);',
      '        pic->id = picture_submit(p, index, 0,\n'
-     '                                 0, false, &why);'),
+     '                                 0, false, 0, &why);'),
     ('a-waiting-box-is-asked-small', YONDER,
      '            if (c.w <= 0 || c.h <= 0 || b->style->pixelated ||\n'
      '                (fit != FLOW_OBJECT_FILL && fit != FLOW_OBJECT_CONTAIN && fit != FLOW_OBJECT_COVER)) {\n'
@@ -146,8 +146,8 @@ mutants = [
      '        } else if (false) {\n            pic->resample_owed = false;\n            p->resample_owed--;'),
     # The feed and the arrival.
     ('a-resample-is-asked-as-new', YONDER,
-     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, &why);',
-     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, false, &why);'),
+     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, 0, &why);',
+     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, false, 0, &why);'),
     ('a-resample-arrives-as-new', YONDER,
      '    if (job->resample) {\n        // Asked for by pictures_judge',
      '    if (false && job->resample) {\n        // Asked for by pictures_judge'),

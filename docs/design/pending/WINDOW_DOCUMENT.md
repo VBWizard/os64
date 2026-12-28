@@ -872,7 +872,7 @@ Event handler IDL attributes (`on<type>`), grouped where they share a status and
 | `onerror` 160 M15 | absent | b P2a | ErrorEvent at window for an uncaught exception: the script host already knows (the FAILED script line) |
 | `onrejectionhandled`, `onunhandledrejection` 110 M14 | absent | b P2a | PromiseRejectionEvent from the engine's rejection tracker (JS_SetHostPromiseRejectionTracker) |
 | `onmessage` 15, `onmessageerror` | absent | b P2b | same-window postMessage: a MessageEvent task to window carrying a structured clone; cross-window is (d) |
-| `onbeforeunload` 8 C59.11, `onpagehide` 39 C71.39, `onpageshow` 40 C69.15, `onunload` C2.60 | absent | b P3a | page-lifecycle events at yonder's arrival and departure (page_departs), PageTransitionEvent and BeforeUnloadEvent |
+| `onbeforeunload` 8 C59.11, `onpagehide` 39 C71.39, `onpageshow` 40 C69.15, `onunload` C2.60 | all four; every event but `beforeunload` is raised for a top document | b P3a | LEAVING.md: page-lifecycle events at yonder's arrival and departure (page_departs), PageTransitionEvent; BeforeUnloadEvent is its LV.3 |
 | `onstorage` | absent | b P3a | the storage event: another yonder window committing the same origin (slice 1a deferred it) |
 | `onauxclick`, `oncontextmenu`, `ondblclick`, `onmouseenter`, `onmouseleave`, `onscrollend` C27.02 W, `onwheel` 7 | absent | b P5 | events yonder's input path does not fire today (dblclick, contextmenu, auxclick, wheel, mouseenter/leave, scrollend), each with its handler |
 | `onformdata`, `oninvalid`, `onselect` | absent | b P5 | form events: constraint validation, FormData (slice 2), text selection in a control |

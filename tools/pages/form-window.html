@@ -4,7 +4,7 @@
 <!--
   A form's POST aimed at a window, `_blank` or a name (WINDOW_OPEN.md § WO.5,
   as built, A form's POST), judged by eye. tools/pages_serve.py's ?echo=1 is
-  the answer: a pink page that says how it was asked and shows what it was
+  the answer: a grey page that says how it was asked and shows what it was
   sent. Its "Back to the start" goes to the green page the forms name.
 -->
 <style>
@@ -25,18 +25,18 @@ should be asked before step 3.</p>
 <ol>
 <li>Type a word here and press Post:
 <form method="post" action="frames-named-green.html?echo=1" target="answer"><input name="word" autocomplete="off" size="12">
-<button>Post</button></form>. A <b>second window</b> opens, pink. It says
+<button>Post</button></form>. A <b>second window</b> opens, grey. It says
 <i>Asked by POST</i> and shows <i>word=</i> and your word.</li>
 <li>Leave that window open and drag it aside. Type another word in the same
 field above and press Post again. The <b>same</b> window comes to the front
 and shows the new word. No third window opens.</li>
-<li>In the pink window, press the browser's <b>Reload</b>. It asks whether to
-send the form again. Answer <b>Yes</b>: it is pink again, with the same
+<li>In the grey window, press the browser's <b>Reload</b>. It asks whether to
+send the form again. Answer <b>Yes</b>: it is grey again, with the same
 word. Close it.</li>
 <li>Press <form method="post" action="frames-named-green.html?echo=1" target="_blank"><input type="hidden" name="from" value="step four">
-<button>Post to a new window</button></form>. A window opens, pink, and shows
+<button>Post to a new window</button></form>. A window opens, grey, and shows
 <i>from=step+four</i>. Close it.</li>
-<li>In the box below, press <b>Post from the box</b>. A window opens, pink,
+<li>In the box below, press <b>Post from the box</b>. A window opens, grey,
 and shows <i>from=the+box</i>, and the box stays as it is. Close the
 window.
 <iframe srcdoc="&lt;body style='font:17px sans-serif;background:#cfdde8'&gt;&lt;form method=post action='frames-named-green.html?echo=1' target=boxed&gt;&lt;input type=hidden name=from value='the box'&gt;&lt;button&gt;Post from the box&lt;/button&gt;&lt;/form&gt;"></iframe></li>
@@ -44,12 +44,12 @@ window.
 scripts on.) Press
 <form id="large" method="post" action="frames-named-green.html?echo=1" target="_blank"><input type="hidden" name="much" id="much">
 <button onclick="document.getElementById('much').value = 'x'.repeat(40000)">Post a lot</button></form>.
-<b>No window opens.</b> The pink page fills this window, full of the letter
+<b>No window opens.</b> The grey page fills this window, full of the letter
 x, and the row at the bottom begins <i>That form is too large to send to
 another window; its answer opened here.</i> Press the browser's <b>Back</b>:
 this page returns.</li>
 </ol>
-<p>It is <b>wrong</b> if a window opens empty or green, if a pink page says
+<p>It is <b>wrong</b> if a window opens empty or green, if a grey page says
 <i>Asked by GET</i> or shows nothing, or if this page goes away before step
 6.</p>
 </main>

@@ -101,6 +101,9 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"getComputedStyle", "CSSStyleDeclaration", NULL}, d_computed_install, NULL},
     {(const char *const[]){"onpopstate", "onhashchange", "PopStateEvent", "HashChangeEvent", NULL},
      d_history_install, NULL},
+    /* The page shown and left (HTML § 7.4.6), and its event's interface. */
+    {(const char *const[]){"onpageshow", "onpagehide", "onunload", "PageTransitionEvent", NULL},
+     d_page_transition_install, NULL},
     /* 0f's P7: location, history and navigator as their interfaces', after
      * the history row, whose members History.prototype takes. */
     {(const char *const[]){"Location", "History", "Navigator", "PluginArray", "MimeTypeArray", "Plugin",
@@ -320,8 +323,8 @@ static const DModernRow kModern[] = {
         "oncontentvisibilityautostatechange", "oncontextlost", "oncontextmenu", "oncontextrestored", "oncuechange",
         "ondblclick", "ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop",
         "onformdata", "onscrollend", "onsecuritypolicyviolation", "onselectstart", "onselectionchange",
-        "ontoggle", "onwheel", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
-        "onpageshow", "onunload", "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
+        "ontoggle", "onwheel", "onafterprint", "onbeforeprint", "onbeforeunload",
+        "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
         "onpageswap", "ondevicemotion", "ondeviceorientation", NULL}, NULL, NULL},
     /* The members other browsers have (members.c, MEMBERS.md): members of
      * the interfaces row's prototypes, of the SVG interfaces', of the UI

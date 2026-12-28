@@ -5,6 +5,7 @@
 #include "dom/dom.h"
 #include "fetch_job.h"
 #include "net_record.h"
+#include "outlive.h"
 #include "scale.h"
 #include "os64/fmt.h"
 #include "os64/mem.h"
@@ -386,7 +387,8 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
     }
     if(j->recoverable || j->canvas_request || j->display_cors) {
         yonder_fetch_job_t request={.agent=j->agent,.identity=j->hooks.identity,.url=j->url,
-            .jar=j->hooks.jar,.cache=j->hooks.cache,.max_body=OS64_IMAGE_CAP_DEFAULT,.tap=j->tap,
+            .jar=j->hooks.jar,.cache=j->hooks.cache,.tap=j->tap,
+            .max_body=j->outlives?YONDER_OUTLIVE_ANSWER_MAX:OS64_IMAGE_CAP_DEFAULT,
             .default_accept=j->svg_enabled?PICTURE_ACCEPT:OS64_IMAGE_ACCEPT ", */*;q=0.5"};
         unsigned mode=j->canvas_request?j->canvas_request:j->display_cors?j->display_cors:1;
         request.request.mode=mode==1?WAY_MODE_NO_CORS:WAY_MODE_CORS;
@@ -408,7 +410,8 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
             p->body_bytes = got->body_len;
         }
         p->status=OS64_IMAGE_IO_ERROR;
-        if(got&&got->ok&&got->status>=200&&got->status<300&&got->has_body) {
+        if(j->outlives) os64_strcopy(p->why,sizeof(p->why),"asked for as its page was left");
+        else if(got&&got->ok&&got->status>=200&&got->status<300&&got->has_body) {
             char type[WAY_MIME_SERIALIZED_MAX]={0};
             size_t at=0;way_header_t header;
             while(way_header_next(got->headers,got->headers_len,&at,&header))

@@ -1246,6 +1246,7 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
         static way_session_t r_session = {.name="fixture", .agent="fixture", .accept="text/html"};
         static const char kOk[] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nok";
         uint32_t counts[4];
+        bool crossed[4];
         for (int c = 0; c < 4; c++) {
             fresh();
             if (c == 0) {
@@ -1269,6 +1270,7 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
             os64_fetch_status_t rwhy;
             bool ropened = way_open(&r_leg, "http://r.test/one", NULL, &ro, &rwhy);
             counts[c] = ropened ? ro.head.redirects : 99;
+            crossed[c] = ropened && ro.head.crossed;
             if (ropened)
                 os64_fetch_close(ro.fetch);
         }
@@ -1276,6 +1278,8 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
                counts[0] == 2, NULL);
         expect("redirectCount: a chain that left the origin, even to come back, counts 0", counts[1] == 0, NULL);
         expect("redirectCount: no redirect counts 0", counts[2] == 0, NULL);
+        expect("crossed: only the chain that left the origin did", !crossed[0] && crossed[1] && !crossed[2] && !crossed[3],
+               NULL);
         expect("redirectCount: a last redirect that was not followed leaves the count of those that were",
                counts[3] == 1, NULL);
     }
@@ -2462,6 +2466,63 @@ static void policy_heads(void)
 #undef TT
 }
 
+// THE HEAD'S PERMISSIONS (way_head_t.permissions): the head the page is made
+// from alone says whether its document hears `unload`.
+static void permission_heads(void)
+{
+    static const char kGiven[] = "Permissions-Policy: unload=(self)\r\n";
+    static const char kTaken[] = "Permissions-Policy: unload=()\r\n";
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    // `first` answers pp.test: a redirect (`to` true) with `lines`, or a
+    // page. `last` is the lines of the page the redirect leads to. A
+    // redirect with no Location is itself the page.
+    static const struct {
+        const char *name, *first, *last;
+        int kind;                   // 0 a page, 1 a redirect followed, 2 one shown
+        bool given;
+    } kRows[] = {
+        {"none", "", NULL, 0, false},
+        {"the page's own", kGiven, NULL, 0, true},
+        {"a redirect's are not the page's", kGiven, "", 1, false},
+        {"nor do they take the page's", kTaken, kGiven, 1, true},
+        {"a redirect shown is the page", kGiven, NULL, 2, true},
+    };
+    way_origin_t self;
+    way_origin_of("http://pp.test/", 0, &self);
+    for (size_t i = 0; i < 2 * sizeof(kRows) / sizeof(kRows[0]); i++) {
+        bool frame = i % 2 != 0;
+        const char *lines = kRows[i / 2].first, *last = kRows[i / 2].last;
+        char first[512], second[512], name[128];
+        if (kRows[i / 2].kind == 0)
+            snprintf(first, sizeof(first), PAGE_REPLY("%s"), lines);
+        else
+            snprintf(first, sizeof(first),
+                     "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n%s%sContent-Length: 2\r\n\r\nhi", lines,
+                     kRows[i / 2].kind == 1 ? "Location: http://pp.test/next\r\n" : "");
+        fresh();
+        script("pp.test", first);
+        if (last != NULL) {
+            snprintf(second, sizeof(second), PAGE_REPLY("%s"), last);
+            script("pp.test", second);
+        }
+        way_leg_t leg = frame ? frame_leg(&session, "http://a.test/p") : way_leg(&session);
+        way_opening_t o;
+        os64_fetch_status_t why;
+        // The second load of a leg starts with nothing heard: the words of
+        // the load before are put there by hand.
+        leg.permissions.unload.said = leg.permissions.unload.all = true;
+        leg.permissions_hop = leg.permissions;
+        bool opened = way_open(&leg, "http://pp.test/", NULL, &o, &why);
+        snprintf(name, sizeof(name), "permissions: %s, %s", kRows[i / 2].name, frame ? "a frame" : "a page");
+        expect(name, opened && way_permissions_unload(&o.head.permissions, &self, &self) == kRows[i / 2].given,
+               leg.status);
+        if (opened) {
+            way_csp_release(o.head.csp);
+            os64_fetch_close(o.fetch);
+        }
+    }
+}
+
 static void sandbox_heads(void)
 {
     const uint32_t sa = WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS | WAY_SANDBOX_AUTOMATIC);
@@ -2838,6 +2899,7 @@ int main(void)
     no_content_heads();
     sandbox_heads();
     policy_heads();
+    permission_heads();
     referrers_on_the_wire();
     fetch_pool_drain();
     way_cache_close(s_cache);

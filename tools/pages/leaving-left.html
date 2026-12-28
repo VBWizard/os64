@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The page before has gone</title>
+<style>
+body{margin:0;background:#dfe8dc;color:#24303a;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+</style>
+<main>
+<h1>The page before has gone</h1>
+<p>It was told so, and sent its last reports. Wait here: in about three
+seconds this page takes you back to see what it heard and what arrived.</p>
+</main>
+<script>
+var t = performance.getEntriesByType('navigation')[0];
+localStorage.setItem('leaving-timed', t.unloadEventStart > 0 && t.unloadEventEnd >= t.unloadEventStart ? 'yes' : 'no');
+setTimeout(function () { location.replace('leaving.html'); }, 3000);
+</script>
