@@ -222,18 +222,21 @@ links_t *links_make(const links_env_t *env);
 
 // The window's `popups` setting (WINDOW_OPEN.md § 4).
 typedef enum {
-    LINKS_POPUPS_OFF,    // every open refused (yonder follows a link or GET form aimed at _blank in place)
+    LINKS_POPUPS_OFF,    // every open refused (yonder follows a link or GET form aimed at a new window in place)
     LINKS_POPUPS_ALLOW,  // opened, but a top document not yet used is asked about
     LINKS_POPUPS_ASK,    // each window asked about, but for the person's own press
 } links_popups_t;
 
 typedef struct {
-    const void *context;    // the frame context that asked, NULL for the window
-    const void *cluster;    // what retires a frame-filed link
+    const void *context;    // what the link is filed under and never read through: NULL for the window,
+                            // a frame's context, or what stands for a frame that has none
+    const void *cluster;   // what retires a frame-filed link
     links_popups_t popups;
     const char *address;    // absolute, "" for about:blank
     const char *name;       // `name_length` bytes, none for _blank
     size_t name_length;
+    bool own_only;          // the name finds a window this context opened and no other: its sandbox may
+                            // navigate no other, or a script is to hold the link
     int32_t width, height;  // -1: not asked
     bool popup, noopener, noreferrer;
     uint8_t cookies;        // below OWL_COOKIE_MODES
@@ -265,13 +268,19 @@ typedef enum {
 } links_open_answer_t;
 
 // Admission (WINDOW_OPEN.md § 4), in this order: a javascript: address is
-// refused; a name an open child holds is FOUND; `off` refuses; past the
+// refused; a name an open child holds is FOUND, and refused where its link
+// cannot be sent the address; `off` refuses; past the
 // limit, or a name too long, refuses; a person's own press starts; a top
 // document the person said No to is refused without transient activation;
 // then an ask under `ask`, or under `allow` from an untouched top
 // document, is ASKED, or refused while another question is up; anything
 // else starts.
 links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_token_t *token);
+// Whether links_open would find a window by the ask's name: one still open,
+// opened linked by that name for a document of the asker's origin, and,
+// where that origin is opaque or the ask is `own_only`, by the same
+// context. Reads those four of the ask, and changes nothing.
+bool links_named(const links_t *t, const links_open_ask_t *ask);
 
 typedef enum {
     LINKS_SAY_NO,        // the person's No: nothing starts
@@ -543,7 +552,9 @@ bool links_last(const links_t *t, uint32_t slot, links_info_t *out);
 
 typedef struct {
     uint64_t opened, found, unlinked;
-    uint64_t refused_popups, refused_limit, refused_name, refused_javascript, refused_memory;
+    // `refused_full`: a window found by its name whose link could take no
+    // more (its room full, or no memory), so the address was not sent.
+    uint64_t refused_popups, refused_limit, refused_name, refused_javascript, refused_memory, refused_full;
     // Questions: asked, answered, gone unanswered (closed, their context
     // ended, the window left, the bar taken), and asks refused while one
     // was up or by a top document the person said No to.

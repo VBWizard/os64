@@ -783,17 +783,29 @@ static links_open_answer_t open_unlinked(links_t *t, const links_open_ask_t *ask
     return started ? LINKS_UNLINKED : LINKS_REFUSED;
 }
 
+// The window opened by the ask's name for a document of the asker's origin,
+// whichever context of this window asked for it unless the ask is kept to
+// its own. Two opaque origins both read "null" and are not one, so there
+// the context is what they share.
 static LinkSlot *find_named(const links_t *t, const links_open_ask_t *ask)
 {
+    if (ask->name_length == 0 || ask->name_length > OWL_NAME_MAX) return NULL;
+    const char *origin = or_null(ask->document_origin);
+    const bool own_only = ask->own_only || os64_streq(origin, "null");
     for (uint32_t i = 1; i < LINKS_SLOTS; i++) {
         LinkSlot *s = t->slots[i];
-        if (!s || !live(s) || s->unlinked || s->context != ask->context || s->name_length != ask->name_length)
-            continue;
-        if (ask->name_length && os64_memcmp(s->name, ask->name, ask->name_length) != 0) continue;
-        if (!os64_streq(s->asked_origin, or_null(ask->document_origin))) continue;
+        if (!s || !live(s) || s->unlinked || s->name_length != ask->name_length) continue;
+        if (own_only && s->context != ask->context) continue;
+        if (os64_memcmp(s->name, ask->name, ask->name_length) != 0) continue;
+        if (!os64_streq(s->asked_origin, origin)) continue;
         return s;
     }
     return NULL;
+}
+
+bool links_named(const links_t *t, const links_open_ask_t *ask)
+{
+    return t && find_named(t, ask) != NULL;
 }
 
 links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_token_t *token)
@@ -805,17 +817,17 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
         t->counts.refused_javascript++;
         return LINKS_REFUSED;
     }
-    if (ask->name_length > 0 && ask->name_length <= OWL_NAME_MAX) {
-        LinkSlot *found = find_named(t, ask);
-        if (found) {
-            if (ask->address[0] &&
-                links_navigate(t, token_of(found), ask->address, false, ask->noreferrer ? "" : ask->from,
-                               ask->document_origin, ask->activation) != LINKS_OK)
-                return LINKS_REFUSED;
-            t->counts.found++;
-            *token = token_of(found);
-            return LINKS_FOUND;
+    LinkSlot *found = find_named(t, ask);
+    if (found) {
+        if (ask->address[0] &&
+            links_navigate(t, token_of(found), ask->address, false, ask->noreferrer ? "" : ask->from,
+                           ask->document_origin, ask->activation) != LINKS_OK) {
+            t->counts.refused_full++;
+            return LINKS_REFUSED;
         }
+        t->counts.found++;
+        *token = token_of(found);
+        return LINKS_FOUND;
     }
     if (ask->popups == LINKS_POPUPS_OFF) {
         t->counts.refused_popups++;

@@ -2914,10 +2914,10 @@ static void fi_sandbox_forms(bool modern) {
                 Page *a=frames_of(&g.page,"a");
                 unsigned long refused=frames_record_times(refused_line);
                 /* _blank under `popups = off` is sent in place and counted
-                 * (s_blank_in_place), so reaching the blank door shows. */
+                 * (s_aimed_in_place), so that it was aimed at a window shows. */
                 links_popups_t popups=s_popups;
                 if (kind==3) s_popups=LINKS_POPUPS_OFF;
-                uint64_t in_place=s_blank_in_place;
+                uint64_t in_place=s_aimed_in_place;
                 fi_ui_click(110,60);
                 if (kind==1 || kind==4) fi_key('\r'); else fi_ui_click(110,85);
                 fi_settle();
@@ -2931,8 +2931,8 @@ static void fi_sandbox_forms(bool modern) {
                  * (frame_click_default). */
                 bool hears=scripted && (modern || kind!=2);
                 bool ok=forms ? now_refused==refused && heard==hears && sent==1 &&
-                                s_blank_in_place==in_place+(kind==3 ? 1u : 0u)
-                              : now_refused==refused+1 && !heard && sent==0 && s_blank_in_place==in_place;
+                                s_aimed_in_place==in_place+(kind==3 ? 1u : 0u)
+                              : now_refused==refused+1 && !heard && sent==0 && s_aimed_in_place==in_place;
                 snprintf(what,sizeof(what),"%s in a sandboxed frame%s %s: %s",kinds[kind],
                          scripted ? " that runs scripts" : " that runs none", forms ? "with allow-forms" : "without",
                          forms ? "sends the form, once" : "submits nothing, fires no submit, one line on the record");
@@ -2940,7 +2940,7 @@ static void fi_sandbox_forms(bool modern) {
                 if (a==NULL || !ok)
                     fprintf(stderr,"%s: to %s heard [%s] refused %lu->%lu sent %d in place %lu->%lu\n",name,
                             nfake_requests>0 ? fake_requests[nfake_requests-1].url : "",
-                            a!=NULL ? frames_text_in(a,"log") : "(no frame)",refused,now_refused,sent,(unsigned long)in_place,(unsigned long)s_blank_in_place);
+                            a!=NULL ? frames_text_in(a,"log") : "(no frame)",refused,now_refused,sent,(unsigned long)in_place,(unsigned long)s_aimed_in_place);
                 if (g.stream.active) stream_drop();
                 if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
                 frames_load_drop();

@@ -352,13 +352,16 @@ typedef struct {
      * owner thread; the host records it and must not enter JS. NULL: no
      * one is told, and the binding carries on as the sentence says. */
     void (*broken)(void *opaque, const char *sentence);
-    /* A limit of the page's cut short what a script wrote into a document
-     * of its own, `sentence` (static text) saying so: its parse was
-     * refused, the write that met the refusal threw, and what the parse
-     * had built stays (implementation.c, THE WRITER). The binding of the
-     * document's arena tells it, on the owner thread, inside a script's
-     * task; the host records it and must not enter JS. NULL: the throw is
-     * all anyone is told. */
+    /* What a script asked was not done, `sentence` (static text) saying so.
+     * A limit of the page's cut short what it wrote into a document of its
+     * own: the parse was refused, the write that met the refusal threw,
+     * and what the parse had built stays (implementation.c, THE WRITER);
+     * the binding of the document's arena tells it. Or window.open gave
+     * code to a window of another origin, where it does not run and throws
+     * nothing (window_open.inc); the asking document's binding tells it.
+     * On the owner thread, inside a script's
+     * task; the host records it and must not enter JS. NULL: no one is
+     * told but by the throw. */
     void (*refused)(void *opaque, const char *sentence);
     /* The document's sandbox refused something it asked, `sentence`
      * (static text) naming the door: a form's submission, a modal dialog,

@@ -114,9 +114,6 @@ static const FwRow kFwRows[]={
      .went="page GET /to from /k.html"},
     {.name="a link's own target='' takes the base's",
      .act="document.head.innerHTML='<base target=_top>';l.target='';l.click()",.went="page GET /to from /k.html"},
-    {.name="a target nobody has is recorded and goes nowhere (DEBTS.md)",.act="l.target='w';l.click()",.went="",
-     .says="link in a frame aimed at a name"},
-    {.name="a form's likewise",.act="f.target='w';f.submit()",.went="",.says="form in a frame aimed at a name"},
     {.name="a link never in the document",.act="var n=document.createElement('a');n.href='/n';n.click()",
      .went="GET /n from /k.html"},
     {.name="an SVG link's click follows nothing here (DEBTS.md)",
@@ -401,12 +398,16 @@ static void fw_pressed(bool modern) {
         fw_drop();
     }
     /* A link its binding followed is not the window's to follow again: one
-     * that goes nowhere is counted, where a second load takes the first
+     * that opens a window is counted, where a second load takes the first
      * one's place and shows nothing. */
     Page *a=fw_open(FW_ORIGIN "/k.html","",FW_KID "<script>l.setAttribute('target','nobody')</script>","",modern);
     fi_ui_click(110,60);
+    links_counts_t c;
+    memset(&c,0,sizeof(c));
+    if (s_links!=NULL) links_counts(s_links,&c);
+    if (s_links!=NULL) windows_table_free();
     fi_settle();
-    fw_check(a!=NULL && fw_went()[0]=='\0' && frames_record_has("aimed at a name no frame has (1)"),
+    fw_check(a!=NULL && fw_went()[0]=='\0' && c.opened==1 && c.found==0 && c.asked==0,
              modern ? "followed (modern): a link pressed is followed once"
                     : "followed (classic): a link pressed is followed once");
     fw_drop();
@@ -482,6 +483,15 @@ static void fw_answers(void) {
     fw_check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"blob"),
              "followed: a blob: address followed and revoked in one task shows its document");
     fw_drop();
+
+    /* And one aimed at a window, which could not load it. */
+    a=fw_open(FW_ORIGIN "/k.html","",FW_KID,"",true);
+    check(fw_tell("frames[0]","l.href=URL.createObjectURL(new Blob(['<p id=x>blob</p>'],{type:'text/html'}));"
+                  "l.target='_blank';l.click()"),"followed: a blob: address's link to a window");
+    fi_settle();
+    fw_check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"blob"),
+             "followed: a blob: address aimed at a window shows its document in the frame");
+    fw_drop();
 }
 
 /* A place in a document whose one script is its body's onhashchange: the
@@ -524,7 +534,7 @@ static void fw_blank(void) {
     char name[160];
     for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
         s_popups=rows[i].off ? LINKS_POPUPS_OFF : LINKS_POPUPS_ASK;
-        uint64_t in_place=s_blank_in_place;
+        uint64_t in_place=s_aimed_in_place;
         (void)fw_open(FW_ORIGIN "/k.html","",FW_KID,"",true);
         bool told=fw_tell("frames[0]",rows[i].act);
         links_counts_t c;
@@ -535,7 +545,7 @@ static void fw_blank(void) {
         fi_settle();
         snprintf(name,sizeof(name),"followed: %s",rows[i].name);
         fw_check(told && asked==rows[i].asks && os64_streq(fw_went(),rows[i].went) &&
-                 s_blank_in_place==in_place+(rows[i].off ? 1u : 0u),name);
+                 s_aimed_in_place==in_place+(rows[i].off ? 1u : 0u),name);
         fw_drop();
         if (s_links!=NULL) windows_table_free();
     }

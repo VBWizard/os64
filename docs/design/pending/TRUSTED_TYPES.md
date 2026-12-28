@@ -938,7 +938,7 @@ page and the frame each with and without the policy); here:
 |---|---|
 | a link or an area of the page, followed (`yonder_scripts_address`) | the page's document |
 | a frame's `src`, set by the page, or its `location`, set by anyone (`yonder_scripts_address_string`) | the frame's document |
-| a link or a form inside a frame, or the page's own aimed at a frame by its name (`frame_followed`) | the document it is aimed at |
+| a link or a form inside a frame, or the page's own aimed at a frame by its name (`frame_followed`), whether or not a script has touched that frame | the document it is aimed at |
 | the page's own `location` | nothing runs (DEBTS.md); Chrome runs it in the page |
 
 - The document that would run it decides, the frame's own for a frame, with

@@ -146,8 +146,8 @@ bool yonder_settings_saved_frames(void);
 // THE WINDOWS' SWITCH (WINDOW_OPEN.md § 4): `popups = allow | ask | off`,
 // without case. `ask` puts each window a page asks for to the person, but
 // for one their own press opens; `allow` asks only for a page they have
-// not used yet; `off` opens none, and a link or a GET form aimed at
-// _blank replaces the page. Absent it is ask; a value that is none of the
+// not used yet; `off` opens none, and a link or a GET form aimed at a new
+// window replaces the document it is in. Absent it is ask; a value that is none of the
 // three, or a file that cannot be read, is read as ask, and `*refused`
 // (may be NULL) is the status line's sentence for it; otherwise it is NULL.
 yonder_popups_t yonder_settings_saved_popups(const char **refused);

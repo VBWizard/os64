@@ -18,10 +18,13 @@ static void check(int ok, const char *what)
     }
 }
 
-static void door(const char *target, const char *rel, admit_door_t want, int noreferrer, const char *what)
+enum { LINKED = 1, NOREFERRER = 2 };
+
+static void door(const char *target, const char *rel, admit_door_t want, int flags, const char *what)
 {
     admit_t a = admit_door(target, rel);
-    check(a.door == want && a.noreferrer == (noreferrer != 0) && a.name == (want == ADMIT_NAMED ? target : NULL), what);
+    check(a.door == want && a.linked == ((flags & LINKED) != 0) && a.noreferrer == ((flags & NOREFERRER) != 0) &&
+          a.name == (want == ADMIT_NAMED ? target : NULL), what);
 }
 
 // What an element is aimed at is libpage's to say (os64_page_target), and
@@ -33,28 +36,33 @@ static void doors(void)
     door("", NULL, ADMIT_IN_PLACE, 0, "door: empty target");
     door("_self", NULL, ADMIT_IN_PLACE, 0, "door: _self");
     door("_parent", NULL, ADMIT_PARENT, 0, "door: _parent");
-    door("_Parent", "noreferrer", ADMIT_PARENT, 1, "door: _Parent, case ignored");
+    door("_Parent", "noreferrer", ADMIT_PARENT, NOREFERRER, "door: _Parent, case ignored");
     door("_top", NULL, ADMIT_TOP, 0, "door: _top");
-    door("_TOP", NULL, ADMIT_TOP, 0, "door: _TOP, case ignored");
+    door("_TOP", "opener", ADMIT_TOP, 0, "door: _TOP, case ignored, and linked is a new window's");
     // _blank, case ignored, unlinked by default.
-    door("_blank", NULL, ADMIT_BLANK_UNLINKED, 0, "door: _blank");
-    door("_BlAnK", NULL, ADMIT_BLANK_UNLINKED, 0, "door: _BlAnK");
-    door("_blanks", NULL, ADMIT_NAMED, 0, "door: _blanks is a name");
-    door("_blan", NULL, ADMIT_NAMED, 0, "door: _blan is a name");
-    door("_selfish", NULL, ADMIT_NAMED, 0, "door: _selfish is a name");
-    door("main", NULL, ADMIT_NAMED, 0, "door: a name");
-    door(" ", NULL, ADMIT_NAMED, 0, "door: a space is a name");
-    // rel.
-    door("_blank", "opener", ADMIT_BLANK_LINKED, 0, "door: rel=opener links");
-    door("_blank", "  help OPENER\tnext ", ADMIT_BLANK_LINKED, 0, "door: opener among tokens");
-    door("_blank", "openers", ADMIT_BLANK_UNLINKED, 0, "door: openers is not opener");
-    door("_blank", "noopener", ADMIT_BLANK_UNLINKED, 0, "door: noopener");
-    door("_blank", "opener noopener", ADMIT_BLANK_UNLINKED, 0, "door: noopener wins over opener");
-    door("_blank", "noreferrer opener", ADMIT_BLANK_UNLINKED, 1, "door: noreferrer wins over opener");
-    door("_blank", "noreferrer", ADMIT_BLANK_UNLINKED, 1, "door: noreferrer sends none");
-    door("_blank", "NoReferrer", ADMIT_BLANK_UNLINKED, 1, "door: NoReferrer, case ignored");
-    door(NULL, "noreferrer", ADMIT_IN_PLACE, 1, "door: noreferrer in place");
-    door("main", "opener", ADMIT_NAMED, 0, "door: opener does not make a name blank");
+    door("_blank", NULL, ADMIT_BLANK, 0, "door: _blank");
+    door("_BlAnK", NULL, ADMIT_BLANK, 0, "door: _BlAnK");
+    // Any other name, linked by default.
+    door("_blanks", NULL, ADMIT_NAMED, LINKED, "door: _blanks is a name");
+    door("_blan", NULL, ADMIT_NAMED, LINKED, "door: _blan is a name");
+    door("_selfish", NULL, ADMIT_NAMED, LINKED, "door: _selfish is a name");
+    door("main", NULL, ADMIT_NAMED, LINKED, "door: a name");
+    door(" ", NULL, ADMIT_NAMED, LINKED, "door: a space is a name");
+    // rel at _blank.
+    door("_blank", "opener", ADMIT_BLANK, LINKED, "door: rel=opener links");
+    door("_blank", "  help OPENER\tnext ", ADMIT_BLANK, LINKED, "door: opener among tokens");
+    door("_blank", "openers", ADMIT_BLANK, 0, "door: openers is not opener");
+    door("_blank", "noopener", ADMIT_BLANK, 0, "door: noopener");
+    door("_blank", "opener noopener", ADMIT_BLANK, 0, "door: noopener wins over opener");
+    door("_blank", "noreferrer opener", ADMIT_BLANK, NOREFERRER, "door: noreferrer wins over opener");
+    door("_blank", "noreferrer", ADMIT_BLANK, NOREFERRER, "door: noreferrer sends none");
+    door("_blank", "NoReferrer", ADMIT_BLANK, NOREFERRER, "door: NoReferrer, case ignored");
+    door(NULL, "noreferrer", ADMIT_IN_PLACE, NOREFERRER, "door: noreferrer in place");
+    // rel at a name.
+    door("main", "opener", ADMIT_NAMED, LINKED, "door: opener does not make a name blank");
+    door("main", "noopener", ADMIT_NAMED, 0, "door: noopener unlinks a name");
+    door("main", "opener noopener", ADMIT_NAMED, 0, "door: and wins over opener there");
+    door("main", "noreferrer", ADMIT_NAMED, NOREFERRER, "door: noreferrer unlinks a name");
 }
 
 static void words_are(const char *origin, const char *address, const char *want, const char *what)

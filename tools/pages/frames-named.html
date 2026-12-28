@@ -2,8 +2,9 @@
 <meta charset="utf-8">
 <title>Links and forms, and where they go</title>
 <!--
-  A frame's own links and forms, and the page's aimed at a frame by its name
-  (IFRAME.md § As built, F.10.3), judged by eye. The frames are frames-named-kid.html; the second is sandboxed so
+  A frame's own links and forms, and the page's aimed at a frame or a window
+  by its name (IFRAME.md § As built, F.10.3; WINDOW_OPEN.md § WO.5, as built,
+  A name), judged by eye. The frames are frames-named-kid.html; the second is sandboxed so
   that it may not move this page. Served, because a form's answer needs a
   server (tools/pages_serve.py's ?echo=1 shows the body it was sent).
 -->
@@ -56,15 +57,29 @@ needs scripts on.)</li>
 <iframe id="c" class="small" name="results" src="frames-named-kid.html"></iframe>
 <div id="made"></div>
 
-<h2>3. A box moves the whole page</h2>
+<h2>3. A link or a form meant for a window by its name</h2>
 <ol start="8">
+<li>Press this link: <a href="frames-named-green.html" target="side">Open the side
+window</a>. A <b>second window</b> opens, green, and this page stays. No
+question is asked.</li>
+<li>Leave that window open, and drag it aside or behind this one. Type a
+word here and press Look there:
+<form action="frames-named-yellow.html" target="side" style="display:inline"><input name="word" autocomplete="off" size="12">
+<button>Look there</button></form>. The <b>same</b> window comes to the
+front, turns yellow and shows your word. No third window opens.</li>
+<li>Close the side window. Press <b>Open the side window</b> once more: a
+new one opens, green. Close it.</li>
+</ol>
+
+<h2>4. A box moves the whole page</h2>
+<ol start="11">
 <li>Last: in the <b>first</b> box, press <b>Move the whole page</b>. This
 whole page should go, and a green page should fill the window. Then press the
 browser's <b>Back</b>: this page should return.</li>
 </ol>
 <p>It is <b>wrong</b> if a press does nothing in any step but step 4, if
-a box other than the one a step names changes, or if this page disappears
-before step 8.</p>
+a box or a window other than the one a step names changes, or if this page
+disappears before step 11.</p>
 </main>
 <script>
 if (location.protocol === 'file:') document.getElementById('file').style.display = 'block';

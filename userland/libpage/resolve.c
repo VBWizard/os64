@@ -609,8 +609,11 @@ os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const 
     os64_page_link_ask_t *ask = NULL;
     os64_page_link_ask_t read = {0};
     bool resolved = p_document_url(page, fallback) && p_base(page);
+    // A frame or an iframe is a link to its document, as the model's row of
+    // one is (collect_node).
+    const bool framed = p_is(link, OS64_HTML_TAG_FRAME) || p_is(link, OS64_HTML_TAG_IFRAME);
     if (resolved)
-        p_resolve(page, p_attr(link, "href"), &read.href);
+        p_resolve(page, p_attr(link, framed ? "src" : "href"), &read.href);
     // Resolved, the reference is compared with the document's own address,
     // canonical as a model's document_url is.
     if (resolved && p_document_url(page, address)) {
