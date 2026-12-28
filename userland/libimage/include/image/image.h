@@ -7,6 +7,7 @@
 // animated WebP is unsupported. An ICO (or CUR) holds one picture at several
 // sizes and gives its largest, or the one nearest a size asked for. Drawing
 // and surfaces belong to libdraw.
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -43,7 +44,9 @@ typedef struct os64_image {
 // Default bound on encoded file bytes for os64_image_load.
 #define OS64_IMAGE_CAP_DEFAULT (20u * 1024u * 1024u)
 
-// Bound either axis before calculating raster sizes.
+// The longest side of a picture whose format is decoded here. libpng, libjpeg
+// and libwebp have bounds of their own, and a page's PNG may be longer
+// (png.h, OS64_PNG_TOLD_DIM_MAX): the pixel caps bound its raster.
 #define OS64_IMAGE_DIM_MAX 16384u
 
 // Load and decode a file. `cap` 0 means OS64_IMAGE_CAP_DEFAULT.
@@ -65,6 +68,28 @@ os64_image_status_t os64_image_decode(const uint8_t *data, size_t len,
 // scaled, and its size is the picture's own.
 os64_image_status_t os64_image_decode_near(const uint8_t *data, size_t len, uint32_t want,
                                            os64_image_t *out);
+
+// What a decoder says of a page's picture, for the page's record. A format
+// whose decoder has nothing to say leaves it all zero.
+typedef struct {
+    // A word or two: why there is no picture, or, with one, what ended its
+    // pixels before the last row. NULL for a whole picture. Static text.
+    const char *why;
+    // The picture's own header, when it was read: `colour` is NULL when not.
+    const char *colour;         // "RGB", "palette"
+    uint32_t width, height;
+    uint8_t bit_depth;
+    bool interlaced;
+    uint32_t rows_shown, rows;  // an interlaced picture's through every pass
+} os64_image_told_t;
+
+// os64_image_decode_near for a web page's picture, which is shown for what
+// came of it where the other browsers show it (png.h, os64_png_decode_told):
+// OK is then a picture some of whose rows may be clear, and told->why says
+// so. A program's own pictures, and a file a person opens, go through the
+// doors above, which refuse a picture that is not whole. told may be NULL.
+os64_image_status_t os64_image_decode_told(const uint8_t *data, size_t len, uint32_t want,
+                                           os64_image_t *out, os64_image_told_t *told);
 
 // Release an image's pixels and zero it. NULL is a no-op; calling it twice
 // is safe (the zeroing is what makes that true).

@@ -185,6 +185,51 @@ static void data_worker_cases(void)
     printf("data: picture worker: %zu allocation and %zu cancellation positions pass\n",allocations,polls);
 }
 
+/* A PNG 4 by 8 of our encoder's, whose rows are stored and not packed, cut
+ * at a row of it as a data: address (os64_malloc'd): after `rows` whole
+ * rows and a part of the next, or with -1 before its pixels begin. Past
+ * the last row it is the whole file. */
+static char *data_png_url(int rows)
+{
+    uint32_t px[32]; uint8_t file[2048]; size_t n=0;
+    for(uint32_t i=0;i<32;i++) px[i]=0xff000000u|i*0x050301u;
+    check(os64_png_encode(px,4,8,16,sizeof(px),false,file,sizeof(file),&n)==OS64_PNG_OK,"data: the PNG is made");
+    size_t idat=0;
+    while(idat+4<n && memcmp(file+idat,"IDAT",4)!=0) idat++;
+    /* The stream's two bytes, a stored block's five, then rows of 1+16. */
+    if(rows<8) n=rows<0 ? idat-4 : idat+4+2+5+17*(size_t)rows+9;
+    char *b=data_b64((const char *)file,n), *url=os64_malloc(strlen(b)+32);
+    snprintf(url,strlen(b)+32,"data:image/png;base64,%s",b);
+    os64_free(b);
+    return url;
+}
+
+/* What the decoder says of a PNG, through the worker (picture.c, say_told). */
+static void data_png_worker_cases(void)
+{
+    static const struct { int rows; int64_t verdict; const char *why, *not_whole; } said[]={
+        {8,1,"",""},
+        {3,1,"","truncated after 3 of 8 rows, 4 x 8, 8-bit RGBA"},
+        {0,1,"","truncated after 0 of 8 rows, 4 x 8, 8-bit RGBA"},
+        /* (The status's name is this host's own stub.) */
+        {-1,0,"would not decode (fixture status: truncated, 4 x 8, 8-bit RGBA)",""},
+    };
+    size_t baseline=live;
+    for(size_t i=0;i<sizeof(said)/sizeof(said[0]);i++) {
+        char *url=data_png_url(said[i].rows); int64_t v;
+        yonder_picture_job_t *job=data_job(url,false);
+        yonder_picture_t *p=data_run(job,&v);
+        check(v==said[i].verdict && p && os64_streq(p->why,said[i].why) && os64_streq(p->not_whole,said[i].not_whole),
+              "data: a PNG's fault, rows and header are the product's words");
+        bool kept=true;
+        for(uint32_t at=0;p && p->image.pixels && at<32;at++)
+            kept=kept && p->image.pixels[at]==(at/4<(uint32_t)said[i].rows ? 0xff000000u|at*0x050301u : 0);
+        check(kept && (p->image.pixels!=NULL)==(v==1),"data: the rows that came are shown, and those after them are clear");
+        yonder_picture_release(job,p); os64_free(url);
+    }
+    check(live==baseline,"data: the cut pictures leave nothing behind");
+}
+
 /* The page side, against the fixture pool's one slot. */
 static void data_pool_open(void)
 {
@@ -293,6 +338,34 @@ static void data_page_cases(void)
     check(data_has(text,"FAILED picture-fetch: data:image/png;base64,@@@@: its data: address is malformed"),
           "data: a malformed data: picture is on the record by its address");
     data_pool_close(); yonder_diag_free(g.page.diag); g.page.diag=NULL; probe_drop();
+
+    /* A PNG cut in its pixels is shown and loads, the record saying what is
+     * missing; cut before them it is refused with the reason. A script reads
+     * back the rows that are drawn. */
+    for(int rows=-1;rows<=8;rows+=rows<0 ? 4 : 5) {
+        char *cut=data_png_url(rows);
+        char *cut_page=os64_malloc(strlen(cut)+32);
+        snprintf(cut_page,strlen(cut)+32,"<img src='%s'>",cut);
+        probe_page(cut_page,false);
+        g.page.diag=diag_new_claimed("http://d.test/",5);
+        data_pool_open();
+        pictures_start(&g.page);
+        check(data_run_held()==(rows>=0) && g.page.pics[0].state==(rows>=0 ? PIC_SHOWN : PIC_FAILED) && g.page.waiting==0,
+              "data: a PNG cut in its pixels is shown, and one cut before them is not");
+        yonder_diag_render(g.page.diag,text,sizeof(text));
+        check(data_has(text,"shown, not whole (truncated after 3 of 8 rows, 4 x 8, 8-bit RGBA)")==(rows==3) &&
+              data_has(text,"not whole")==(rows==3) &&
+              data_has(text,"would not decode (fixture status: truncated, 4 x 8, 8-bit RGBA): ")==(rows<0),
+              "data: the record says why a picture is not whole or not shown, and nothing of a whole one");
+        if(rows>=0) {
+            Picture *shown=&g.page.pics[0];
+            check(image_promote(&g.page,shown) && shown->full && shown->image.pixels &&
+                  memcmp(shown->full->image.pixels,shown->image.pixels,32*4)==0,
+                  "data: a script reads back what is drawn of a cut picture");
+        }
+        data_pool_close(); yonder_diag_free(g.page.diag); g.page.diag=NULL; probe_drop();
+        os64_free(cut_page); os64_free(cut);
+    }
 
     /* Long failures keep their reason: the record names the address short. */
     char *bad=os64_malloc(strlen(longer)+8);
@@ -413,5 +486,6 @@ static void data_picture_cases(void)
           "CSS span lookup finds the display entry beside Canvas entries");
     os64_free(url);probe_drop();
     data_worker_cases();
+    data_png_worker_cases();
     data_page_cases();
 }

@@ -963,12 +963,17 @@ void os64_fetch_forget_idle(void) {}
 /* libfetch's counters, as a case sets them. */
 static os64_fetch_counts_t fake_counts;
 void os64_fetch_counts(os64_fetch_counts_t *out) { *out = fake_counts; }
-os64_image_status_t os64_image_decode(const uint8_t *bytes,size_t len,os64_image_t *out) {
+os64_image_status_t os64_image_decode_told(const uint8_t *bytes,size_t len,uint32_t want,
+                                           os64_image_t *out,os64_image_told_t *told) {
+    os64_image_told_t unread; if(!told)told=&unread;
+    (void)want; memset(told,0,sizeof(*told));
     ++picture_raster_decodes; memset(out,0,sizeof(*out));
     if(len>=6 && !memcmp(bytes,"GIF8",4))return image_decode_gif(bytes,len,out);
     if(len>=8&&bytes[0]==137&&!memcmp(bytes+1,"PNG",3)) {
-        os64_png_image_t png;
-        os64_png_status_t status=os64_png_decode(bytes,len,0,&png);
+        os64_png_image_t png; os64_png_told_t t;
+        os64_png_status_t status=os64_png_decode_told(bytes,len,0,&png,&t);
+        told->why=t.why;told->colour=t.header?"RGBA":NULL;told->width=t.width;told->height=t.height;
+        told->bit_depth=t.bit_depth;told->interlaced=t.interlaced;told->rows_shown=t.rows_shown;told->rows=t.rows;
         if(status!=OS64_PNG_OK)return OS64_IMAGE_MALFORMED;
         out->width=png.width;out->height=png.height;out->pixels=png.pixels;return OS64_IMAGE_OK;
     }
@@ -989,6 +994,11 @@ os64_image_status_t os64_image_decode(const uint8_t *bytes,size_t len,os64_image
         }
     }
     return OS64_IMAGE_UNKNOWN_FORMAT;
+}
+/* A program's own door, which libimage's sequences link and yonder does not
+ * come through: a page's picture asks what the decoder says of it. */
+os64_image_status_t os64_image_decode(const uint8_t *bytes,size_t len,os64_image_t *out) {
+    (void)bytes;(void)len;(void)out; abort();
 }
 os64_image_status_t os64_image_sequence_decode(const uint8_t *bytes,size_t len,
                                                os64_image_sequence_t **out) {

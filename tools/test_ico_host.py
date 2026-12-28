@@ -259,6 +259,8 @@ DIFFERS = {
     'rle8': ('error (unsupported variant)', 'run lengths are not decoded'),
     'core8': ('16x16 | ' + RED, "Chrome takes the mask of an OS/2 picture with a palette from the palette's own bytes"),
 }
+# Of those, the ones a page's door (os64_image_decode_told) shows as Chrome does.
+PAGE_AS_CHROME = ('best-png-cut',)
 
 
 def own_cases():
@@ -358,7 +360,23 @@ def run(work):
             failed.append(f'{name}: {got}, and not {want}')
         if name in DIFFERS and got == chrome.get(name):
             failed.append(f'{name}: as Chrome has it, and listed as a difference')
+        # A page's door differs in the PNGs whose pixels break off.
+        page = chrome[name] if name in PAGE_AS_CHROME else want
+        got = ask('page', name, data)
+        if name not in DIFFERS:
+            got = got.split(' (')[0]
+        if got != page:
+            failed.append(f'{name}, on a page: {got}, and not {page}')
     print(f'{len(files)} files beside Chrome 159, {len(DIFFERS)} of them different by name')
+    broken = png(48, 48, R)
+    crc, chunk = broken[:29] + b'\0\0\0\0' + broken[33:], broken[:33] + b'\0\0\0\0ABCD' + struct.pack('>I', zlib.crc32(b'ABCD')) + broken[33:]
+    for name, data, want in (
+            ('page-next', ico((48, 48, 32, crc), P(16, 32, G)), '16x16 | ' + GREEN),
+            ('page-first-word', ico((48, 48, 32, crc), (16, 16, 32, chunk)), 'error (malformed image: crc)'),
+            ('page-other-word', ico((48, 48, 32, chunk), (16, 16, 32, crc)), 'error (unsupported variant: unknown chunk)')):
+        got = ask('page', name, data)
+        if got != want:
+            failed.append(f'{name}: {got}, and not {want}')
     own = own_cases()
     for name, data, size, want in own:
         got = ask('show', name, data, str(size))
