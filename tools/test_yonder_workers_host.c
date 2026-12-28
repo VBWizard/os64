@@ -1551,6 +1551,7 @@ static void case_ports(yonder_workers_t *w)
 static void case_leave(void)
 {
     yonder_workers_t *w = yonder_workers_new(&kEnv);
+    int echoed = __atomic_load_n(&s_echoed, __ATOMIC_ACQUIRE);
     for (int i = 0; i < 6; i++) {
         os64_dom_link_t t = start(w, kOwner, "http://test/leave.js");
         give_script(w, t, i % 2 ? "spin" : "echo");
@@ -1561,6 +1562,15 @@ static void case_leave(void)
     for (int i = 0; i < 5; i++)
         (void)yonder_workers_turn(w);
     check(wait_spinning(w, 3), "the spinners run before the leave");
+    // A worker makes checks of its own on its thread, and one told to go
+    // before it has started makes none of them, so the leave waits for the
+    // echoes too: the suite's count is then the same on every run.
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (__atomic_load_n(&s_echoed, __ATOMIC_ACQUIRE) < echoed + 3 && now_us() < deadline) {
+        (void)yonder_workers_turn(w);
+        usleep(200);
+    }
+    check(__atomic_load_n(&s_echoed, __ATOMIC_ACQUIRE) == echoed + 3, "the echoes are answered before the leave");
     uint64_t cancels = s_cancels;
     yonder_workers_leave_begin(w);
     check(s_cancels == cancels + 1, "the leave cancels the fetch still out");
