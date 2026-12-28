@@ -146,10 +146,10 @@ static void frame_line(way_frame_load_t *f, const char *canonical, const char *n
 }
 
 // Each head's Content-Disposition, for way_leg_t.offer, its opener policy
-// lines, its sandbox and policies, its Referrer-Policy and a frame's framing
-// lines: a redirect's are heard too, and the hop that follows it empties them
-// (hop_ask, and way_referer_hop its own), so what is left when the last head
-// is in is the final head's.
+// lines, its sandbox and policies, its permissions policy, its
+// Referrer-Policy and a frame's framing lines: a redirect's are heard too,
+// and the hop that follows it empties them (hop_ask, and way_referer_hop its
+// own), so what is left when the last head is in is the final head's.
 static void leg_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
 {
     way_leg_t *s = ctx;
@@ -157,6 +157,7 @@ static void leg_header(void *ctx, const char *name, size_t name_len, const char 
     way_coop_hear(&s->coop, name, name_len, value, value_len);
     s->sandbox = way_csp_sandbox_hear(s->sandbox, name, name_len, value, value_len);
     s->csp = way_csp_hear(s->csp, name, name_len, value, value_len);
+    way_permissions_hear(&s->permissions, name, name_len, value, value_len);
     if (s->frame != NULL) {
         if (name_is(name, name_len, "content-security-policy"))
             frame_line(s->frame, "Content-Security-Policy", name, name_len, value, value_len);
@@ -511,11 +512,13 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
     // at all it is no redirect to Fetch but the final response, which a
     // frame is judged by and shows (way_open), so what was heard of its
     // head stays: its framing lines and its disposition. The load ends
-    // stopped, and way_open takes a stopped load's opener policy and
-    // sandbox from the pair set aside, so this head's are copied there.
+    // stopped, and way_open takes a stopped load's opener policy, sandbox
+    // and permissions from the pairs set aside, so this head's are copied
+    // there.
     if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE) {
         s->coop_hop = s->coop;
         s->sandbox_hop = s->sandbox;
+        s->permissions_hop = s->permissions;
         policies_aside(s);
         return OS64_FETCH_HOP_STOP;
     }
@@ -526,12 +529,15 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
         s->offer.disposition[0] = '\0';
         s->offer.attachment = false;
     }
-    // The redirect's opener policy lines and sandbox are kept aside, not
-    // emptied: a page's load that stops here shows this head (way_open).
+    // The redirect's opener policy lines, sandbox and permissions are kept
+    // aside, not emptied: a page's load that stops here shows this head
+    // (way_open).
     s->coop_hop = s->coop;
     os64_memset(&s->coop, 0, sizeof(s->coop));
     s->sandbox_hop = s->sandbox;
     s->sandbox = 0;
+    s->permissions_hop = s->permissions;
+    os64_memset(&s->permissions, 0, sizeof(s->permissions));
     policies_aside(s);
     if (s->frame != NULL)
         s->frame->lines_len = s->frame->omitted_len = 0;
@@ -616,6 +622,8 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     os64_memset(&s->coop, 0, sizeof(s->coop));
     os64_memset(&s->coop_hop, 0, sizeof(s->coop_hop));
     s->sandbox = s->sandbox_hop = 0;
+    os64_memset(&s->permissions, 0, sizeof(s->permissions));
+    os64_memset(&s->permissions_hop, 0, sizeof(s->permissions_hop));
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
     s->offer.file = s->offer.attachment = false;
     s->offer.length = -1;
@@ -808,6 +816,7 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     bool stopped = ended == OS64_FETCH_REDIRECT_STOPPED || ended == OS64_FETCH_TOO_MANY_HOPS;
     out->head.opener_policy = way_coop_of_heard(stopped ? &s->coop_hop : &s->coop, head->url_text);
     out->head.sandbox = stopped ? s->sandbox_hop : s->sandbox;
+    out->head.permissions = stopped ? s->permissions_hop : s->permissions;
     way_csp_list_t **csp = stopped ? &s->csp_hop : &s->csp;
     out->head.csp = *csp;
     *csp = NULL;

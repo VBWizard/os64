@@ -33,6 +33,7 @@
 #include "way/frame_policy.h"
 #include "way/opener_policy.h"
 #include "way/origin.h"
+#include "way/permissions_policy.h"
 
 #pragma GCC visibility push(default)
 
@@ -305,6 +306,9 @@ typedef struct {
     // and of the last head a hop was asked about, kept aside as the coop
     // pair is.
     uint32_t sandbox, sandbox_hop;
+    // way_open's own, for way_head_t.permissions, a pair as the sandbox's
+    // is.
+    way_permissions_t permissions, permissions_hop;
     // way_open's own, for way_head_t.csp: the policies of the same lines
     // that Trusted Types reads (way/csp.h), kept as the sandbox pair is.
     // Each is a hold way_open has let go of, or handed to the head, by the
@@ -459,6 +463,11 @@ typedef struct {
     // it (way_csp_release), or moves it to the document made from the head.
     // A copy of the head is no second hold.
     way_csp_list_t *csp;
+    // What the same response's Permissions-Policy says of `unload`
+    // (way/permissions_policy.h), from the head the page is made from as
+    // `sandbox` is. way_open's alone: a head made any other way holds none,
+    // which gives it to nobody.
+    way_permissions_t permissions;
     // The word of the same head's Referrer-Policy, WAY_POLICY_UNSAID for
     // none: the document's own policy until a meta says another. And the
     // document's `document.referrer`, "" for none (way_referer_told). Both
