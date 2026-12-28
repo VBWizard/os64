@@ -11,9 +11,10 @@
 //                       picture tried.
 //   ICO_TRIES     8     How many pictures are tried when the ones preferred
 //                       do not decode. A refused picture can cost as much as
-//                       one that decodes (a PNG wrong in its last byte), so a
-//                       file made for it costs eight decodes, one after the
-//                       other, with one picture's memory held at a time.
+//                       one that decodes (a PNG wrong in its last byte, by a
+//                       program's door), so a file made for it costs eight
+//                       decodes, one after the other, with one picture's
+//                       memory held at a time.
 //   ICO_SIDE      1024  A side of a BMP picture. An entry can say at most
 //                       256; what is inside may be larger. A one-bit raster
 //                       grows 32 times when decoded, so the file's length

@@ -172,6 +172,13 @@ def cases():
         cut = zlib.compress(raw[:rows[n - 1] if n else 0])
         shown(f'stream_ends_after_{n}', p.file([cut]), p, n, 'too few rows')
     shown('stream_ends_in_a_row', p.file([zlib.compress(raw[:rows[6] + 20])]), p, 7, 'too few rows')
+    # A stream that has ended has nothing more to give, whatever its Adler-32;
+    # one with no Adler-32 has not ended, and is a broken one (below).
+    eight = zlib.compress(raw[:rows[7]])
+    shown('stream_ends_early_adler_wrong', p.file([eight[:-1] + bytes([eight[-1] ^ 1])]), p, 8, 'too few rows')
+    shown('stream_ends_early_adler_missing', p.file([eight[:-4]]), p, 0, 'zlib truncated')
+    shown('stream_ends_early_adler_cut', p.file([eight[:-2]]), p, 0, 'zlib truncated')
+    shown('stream_ends_early_and_the_file', p.file([eight[:-4]], end=b''), p, 8, 'truncated')
     whole = p.file()
     first = whole.index(b'IDAT') + 4
     for cut in (4, first - len(whole) + len(z) // 2, first - len(whole) + 40):
@@ -208,6 +215,8 @@ def cases():
     front = good.compress(big.raw[:half]) + good.flush(zlib.Z_FULL_FLUSH)
     shown('block_type_3_in_a_long_one', big.file([front + b'\x07' + bytes(40)]), big,
           big.rows_in(half - BROKEN_TAIL), 'deflate')
+    ended = zlib.compress(big.raw[:half])
+    shown('a_long_one_ends_adler_wrong', big.file([ended[:-1] + bytes([ended[-1] ^ 1])]), big, 150, 'too few rows')
 
     # Interlaced: what came stands for the blocks around it.
     for size in ((16, 16), (19, 13), (3, 2)):
@@ -231,7 +240,14 @@ def cases():
     shown('palette_shorter', q.file(before=chunk(b'PLTE', bytes(colours[0] + colours[1])) + chunk(b'tRNS', b'\x40\x90')), q,
           palette=colours[:2], alphas=b'\x40\x90')
     shown('alphas_longer', q.file(before=plte + chunk(b'tRNS', bytes(range(100, 109)))), q, palette=colours, alphas=bytes(range(100, 109)))
+    half_clear = bytes([128]) * 256
+    shown('alphas_256', q.file(before=plte + chunk(b'tRNS', half_clear)), q, palette=colours, alphas=half_clear)
     shown('alphas_too_long', q.file(before=plte + chunk(b'tRNS', bytes(257))), q, palette=colours)
+    shown('alphas_none', q.file(before=plte + chunk(b'tRNS')), q, palette=colours)
+    # One that cannot be used does not stand in the way of the next.
+    for name, odd in {'too_long': bytes(257), 'none': b''}.items():
+        shown(f'alphas_{name}_then_good', q.file(before=plte + chunk(b'tRNS', odd) + chunk(b'tRNS', b'\x50')), q,
+              palette=colours, alphas=b'\x50')
     shown('alphas_first', q.file(before=chunk(b'tRNS', b'\0') + plte), q, palette=colours)
     shown('alphas_twice', q.file(before=plte + chunk(b'tRNS', b'\x50') + chunk(b'tRNS', b'\x60')), q, palette=colours, alphas=b'\x50')
     shown('alphas_crc', q.file(before=plte + chunk(b'tRNS', b'\x50', 1)), q, plain='ok', palette=colours)
@@ -241,8 +257,14 @@ def cases():
     shown('clear_colour_high_bytes', p.file(before=chunk(b'tRNS', clear)), p, clear=colour)
     shown('clear_colour_longer', p.file(before=chunk(b'tRNS', clear + b'xx')), p, clear=colour)
     shown('clear_colour_short', p.file(before=chunk(b'tRNS', clear[:5])), p)
+    shown('clear_colour_short_then_good', p.file(before=chunk(b'tRNS', clear[:5]) + chunk(b'tRNS', clear)), p, clear=colour)
     g = Picture(16, 16, 2, 0)
     shown('clear_gray', g.file(before=chunk(b'tRNS', b'\x01\x02')), g, clear=(2,))
+    # One byte is no number: read as one, it takes a byte of the CRC for its
+    # low half, so here there is a file for each gray that byte can be.
+    for v in range(4):
+        n = next(n for n in range(256) if zlib.crc32(b'tRNS' + bytes([n])) >> 24 == v)
+        shown(f'clear_gray_of_a_byte_{v}', g.file(before=chunk(b'tRNS', bytes([n]))), g)
     shown('clear_gray_no_such', g.file(before=chunk(b'tRNS', b'\x00\x07')), g)
     shown('gray_with_a_palette', g.file(before=plte), g)
     deep = Picture(8, 8, 16, 2)
@@ -265,7 +287,7 @@ def cases():
                          'rgb_of_4_bits': (16, 16, 4, 2), 'interlace_2': (16, 16, 8, 2, 2),
                          'compression_1': (16, 16, 8, 2, 0, 1), 'filters_1': (16, 16, 8, 2, 0, 0, 1)}.items():
         refused(name, p.file(head=ihdr(*fields)), 'header')
-    refused('no_idat', SIGNATURE + p.head + END, 'unknown chunk')
+    refused('no_idat', SIGNATURE + p.head + END, 'chunk order')
     refused('cut_in_the_first_idats_head', whole[:first - 1], 'truncated')
     refused('cut_before_it', p.file(before=chunk(b'tEXt', bytes(50)))[:60], 'truncated')
     refused('critical_unknown', p.file(before=chunk(b'ABCD')), 'unknown chunk')
@@ -274,7 +296,13 @@ def cases():
     refused('palette_of_771', q.file(before=chunk(b'PLTE', bytes(771))), 'palette')
     refused('palette_twice', q.file(before=plte + plte), 'chunk order')
     refused('palette_crc', q.file(before=chunk(b'PLTE', bytes(12), 1)), 'crc')
-    refused('side_over', p.file(head=ihdr((1 << 20) + 1, 1)), 'size')
+    # The same for a picture that does not draw from its palette.
+    for name, other in {'gray': g, 'rgb': p}.items():
+        refused(f'palette_empty_{name}', other.file(before=chunk(b'PLTE')), 'palette')
+        refused(f'palette_of_771_{name}', other.file(before=chunk(b'PLTE', bytes(771))), 'palette')
+        refused(f'palette_twice_{name}', other.file(before=plte + plte), 'chunk order')
+    refused('side_over', p.file(head=ihdr(1000001, 1)), 'size')
+    refused('side_over_down', p.file(head=ihdr(1, 1000001)), 'size')
     refused('side_of_2_to_the_32', p.file(head=ihdr(0xffffffff, 0xffffffff)), 'size')
     refused('pixels_over', p.file(head=ihdr(4097, 4096)), 'size')
 
@@ -285,6 +313,11 @@ def cases():
     shown('control', p.file(before=plays + control()), p, plain='ok')
     shown('control_twice', p.file(before=control() + control(1)), p, plain='ok')
     shown('control_crc', p.file(before=control(w=9, wrong=1) + control()), p, plain='ok')
+    shown('control_dispose_2', p.file(before=plays + control(dispose=2)), p, plain='ok')
+    shown('control_blend_1', p.file(before=plays + control(blend=1)), p, plain='ok')
+    refused('control_alone_wide', p.file(before=control(w=17)), 'animation', plain='ok')
+    refused('control_before_the_rest', p.file(before=control(w=17) + plays), 'animation', plain='ok')
+    refused('control_alone_data', p.file(before=chunk(b'fdAT', bytes(9))), 'animation', plain='ok')
     for name, bad in {'narrow': control(w=8), 'wide': control(w=17), 'tall': control(h=17), 'short': control(h=1),
                       'at_x': control(x=1), 'at_y': control(y=1), 'sequence': control(1), 'dispose': control(dispose=3),
                       'blend': control(blend=2), 'longer': control(more=b'x'), 'second': control() + control(1, w=8),
@@ -292,7 +325,7 @@ def cases():
         refused('control_' + name, p.file(before=plays + bad), 'animation', plain='ok')
 
     # Sides the plain door refuses.
-    for w, h in ((16385, 1), (1, 16385), (100000, 1), (1, 100000)):
+    for w, h in ((16385, 1), (1, 16385), (1000000, 1), (1, 1000000)):
         s = Picture(w, h, 8, 0)
         shown(f'side_{w}x{h}', s.file(), s)
 

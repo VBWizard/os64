@@ -53,10 +53,10 @@ typedef struct {
     uint32_t rows_shown, rows;
 } os64_png_told_t;
 
-// The longest side of a told picture. The pixel cap bounds the picture; this
-// bounds the two rows held beside it, and leaves layout and paint room in
-// 32-bit units.
-#define OS64_PNG_TOLD_DIM_MAX (1024u * 1024u)
+// The longest side of a told picture, which is the one Chrome shows. The
+// pixel cap bounds the picture; this bounds the two rows held beside it, and
+// leaves layout and paint room in 32-bit units.
+#define OS64_PNG_TOLD_DIM_MAX 1000000u
 
 // Decode a web page's picture by the other browsers' rule: up to the first
 // IDAT the file must hold, and from there on a fault ends the pixels and not
@@ -65,9 +65,9 @@ typedef struct {
 // last row are not looked at. told may be NULL.
 //
 // This is for a page's pictures and nothing else: a page is told that such a
-// picture loaded, and a person sees the part that came. A program's own icon
-// or a file a person opens is better refused than shown in part unremarked,
-// which is os64_png_decode's answer.
+// picture loaded, and a person sees the part that came. A program's own icon,
+// or a file a person gives another program, is better refused than shown in
+// part unremarked, which is os64_png_decode's answer.
 os64_png_status_t os64_png_decode_told(const uint8_t *data, size_t length,
                                        uint64_t pixel_cap,
                                        os64_png_image_t *out,

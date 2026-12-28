@@ -2,7 +2,7 @@
  * the address with fetch_job's data: processor, and the page's catalog,
  * feed, arrival and painter take one from markup or a sheet. The network,
  * the disk and the raster codecs are the fixture's (picture_http_bytes,
- * os64_slurp, os64_image_decode's "RASTER"), so a count of their calls
+ * os64_slurp, os64_image_decode_told's "RASTER"), so a count of their calls
  * proves none was asked. */
 
 static char *data_b64(const char *bytes, size_t n)
@@ -358,9 +358,17 @@ static void data_page_cases(void)
               data_has(text,"would not decode (fixture status: truncated, 4 x 8, 8-bit RGBA): ")==(rows<0),
               "data: the record says why a picture is not whole or not shown, and nothing of a whole one");
         if(rows>=0) {
+            /* As a page has a picture it keeps at the size it is drawn: the
+             * shown pixels its own, and none kept for a script, which then
+             * has them decoded from the address. */
             Picture *shown=&g.page.pics[0];
-            check(image_promote(&g.page,shown) && shown->full && shown->image.pixels &&
-                  memcmp(shown->full->image.pixels,shown->image.pixels,32*4)==0,
+            uint32_t *drawn=os64_malloc(32*4);
+            if(shown->full)memcpy(drawn,shown->full->image.pixels,32*4);
+            yonder_picture_backing_free(shown->full);shown->full=NULL;
+            shown->image.pixels=drawn;
+            int decodes=picture_raster_decodes;
+            check(image_promote(&g.page,shown) && picture_raster_decodes==decodes+1 && shown->full &&
+                  shown->full->image.pixels!=drawn && memcmp(shown->full->image.pixels,drawn,32*4)==0,
                   "data: a script reads back what is drawn of a cut picture");
         }
         data_pool_close(); yonder_diag_free(g.page.diag); g.page.diag=NULL; probe_drop();

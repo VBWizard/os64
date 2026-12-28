@@ -7,8 +7,9 @@
 //   sweep FILE...  every cut of the file and every byte of it changed: any
 //                  answer is allowed, but not a read past the bytes (each run
 //                  is given a block of exactly its length), a leak, pixels
-//                  beside a refusal, a refusal without a word, or a picture
-//                  the plain door shows and this one shows otherwise
+//                  beside a refusal, a refusal without a word, a picture that
+//                  shows what the memory held before, or one the plain door
+//                  shows and this one shows otherwise
 //   refuse FILE    every allocation refused in turn: NO_MEMORY and no leak
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,7 @@
 #include "png/png.h"
 
 static size_t s_live, s_calls, s_fail_at;
+static int s_held = 0x5a;       // what every byte of new memory holds
 
 void *os64_malloc(size_t n)
 {
@@ -23,6 +25,8 @@ void *os64_malloc(size_t n)
         return NULL;
     void *p = malloc(n);
     s_live += p != NULL;
+    if (p != NULL)
+        memset(p, s_held, n);
     return p;
 }
 void os64_free(void *p)
@@ -97,9 +101,14 @@ static void once(const char *name, const uint8_t *bytes, size_t length, size_t a
         if (was == OS64_PNG_OK && strcmp(t.why, "animation") != 0)
             fail(name, "refused a picture the plain door shows", at);
     } else {
-        volatile uint32_t sum = 0;
-        for (size_t i = 0; i < pixels; i++)
-            sum += image.pixels[i];
+        // Decoded again into memory that held something else: a pixel nobody
+        // wrote is one that differs.
+        os64_png_image_t again;
+        s_held ^= 0xff;
+        if (os64_png_decode_told(exact, length, 1u << 18, &again, NULL) != OS64_PNG_OK ||
+            memcmp(image.pixels, again.pixels, pixels * 4) != 0)
+            fail(name, "a pixel that nobody wrote", at);
+        os64_png_free(&again);
         if (t.rows_shown > t.rows || (t.why == NULL) != (t.rows_shown == t.rows))
             fail(name, "the word and the rows disagree", at);
         if (was == OS64_PNG_OK && (t.why != NULL || image.width != plain.width || image.height != plain.height ||

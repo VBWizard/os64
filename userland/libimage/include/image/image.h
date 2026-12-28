@@ -86,8 +86,9 @@ typedef struct {
 // os64_image_decode_near for a web page's picture, which is shown for what
 // came of it where the other browsers show it (png.h, os64_png_decode_told):
 // OK is then a picture some of whose rows may be clear, and told->why says
-// so. A program's own pictures, and a file a person opens, go through the
-// doors above, which refuse a picture that is not whole. told may be NULL.
+// so. A program's own pictures, and a file a person gives a program that is
+// not a browser, go through the doors above, which refuse a picture that is
+// not whole. told may be NULL.
 os64_image_status_t os64_image_decode_told(const uint8_t *data, size_t len, uint32_t want,
                                            os64_image_t *out, os64_image_told_t *told);
 

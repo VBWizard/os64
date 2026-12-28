@@ -1654,14 +1654,15 @@ each was a page dying on something that browsers have had since the 2000s.
   picture https://b.test/y.png: shown, not whole (truncated after 7 of 16 rows, 16 x 16, 8-bit RGB interlaced)
   ```
 
-  Refused: `signature`, `header`, `crc`, `chunk order`, `palette`, `unknown
-  chunk`, `truncated`, `size`, `memory`, `animation` (an animation's frame
-  that is not the picture's own). Not whole: `truncated` (the file ends),
-  `deflate` (the compressed stream is broken), `zlib truncated` (its chunks
-  end before it does), `crc`, `filter` (a row's first byte is none of the
-  five filters), `too few rows` (the stream ends early). An interlaced
-  picture's rows are counted through every pass. The line goes when
-  another about the same picture (the memory kept) takes its place.
+  Refused: `header`, `crc`, `chunk order` (also a picture with no pixels at
+  all), `palette`, `unknown chunk`, `truncated`, `size`, `memory`,
+  `animation` (an animation's frame that is not the picture's own).
+  Not whole: `truncated` (the file ends), `deflate` (the compressed stream
+  is broken), `zlib truncated` (its chunks end before it does), `crc`,
+  `filter` (a row's first byte is none of the five filters), `too few rows`
+  (the stream ends early). An interlaced picture's rows are counted through
+  every pass. The line goes when another about the same picture (the memory
+  kept) takes its place.
 
   One never handed to a worker is `FAILED picture` too (`no worker to
   fetch it`, `no memory to ask for it`, `the workers would not take it`),

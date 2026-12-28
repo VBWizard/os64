@@ -236,8 +236,9 @@ def cases():
 # Where the answer is not Chrome's, whose is kept and why. Chrome gives a
 # picture that breaks off as one of the directory's size with the rows it has,
 # none for some, and fires `load`; here the next best picture is shown, or it is
-# an error. Where the directory and the picture disagree about the size, the
-# picture's is used.
+# an error (on a page a PNG that breaks off is shown as Chrome has it:
+# PAGE_AS_CHROME). Where the directory and the picture disagree about the size,
+# the picture's is used.
 RED = 'tl 255,0,0,255 | tr 255,0,0,255 | bl 255,0,0,255 | mid 255,0,0,255'
 GREEN = RED.replace('255,0,0,', '0,200,0,')
 DIFFERS = {

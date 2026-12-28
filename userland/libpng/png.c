@@ -8,9 +8,10 @@
 // first IDAT the file must hold, and from there on a fault ends the pixels
 // and not the picture.
 //
-// Both take a wrong CRC the same way before the pixels: fatal in a critical
-// chunk, and in an ancillary one the chunk is discarded without trusting its
-// contents. Both feed IDAT directly to libgzip's zlib door: compressed data
+// Before the pixels a wrong CRC is fatal in a critical chunk, and an
+// ancillary chunk with one is discarded without trusting its contents (its
+// type is still read, so a page's fdAT is out of place whatever its CRC).
+// Both doors feed IDAT directly to libgzip's zlib door: compressed data
 // is never copied into a second whole-file buffer, and decoded data is held
 // one scanline at a time (png_raster_t).
 
@@ -789,6 +790,8 @@ static os64_png_status_t parse_told(const uint8_t *data, size_t length,
                 return told_refused(told, OS64_PNG_MALFORMED, "palette");
             plte = chunk;
             plte_length = chunk_length;
+        } else if (type == PNG_IEND) {
+            return told_refused(told, OS64_PNG_MALFORMED, "chunk order");
         } else if (!ancillary) {
             return told_refused(told, OS64_PNG_UNSUPPORTED, "unknown chunk");
         } else if (type == PNG_fdAT) {
@@ -801,7 +804,8 @@ static os64_png_status_t parse_told(const uint8_t *data, size_t length,
         } else if (type == PNG_tRNS && trns == NULL &&
                    ((info->color_type == 0 && chunk_length >= 2u) ||
                     (info->color_type == 2 && chunk_length >= 6u) ||
-                    (info->color_type == 3 && plte != NULL && chunk_length <= 256u))) {
+                    (info->color_type == 3 && plte != NULL &&
+                     chunk_length != 0 && chunk_length <= 256u))) {
             trns = chunk;
             trns_length = chunk_length;
         }
@@ -873,7 +877,9 @@ static const char *draw_told(const uint8_t *data, size_t length, size_t at,
         } while (zst == OS64_ZLIB_NEED_OUTPUT && raster->rows < most);
         if (raster->rows >= most)
             break;
-        if (zst == OS64_ZLIB_DONE) {
+        // A stream that came to its end has given all it holds, and its
+        // checksum says nothing of the rows that are missing.
+        if (zst == OS64_ZLIB_DONE || zst == OS64_ZLIB_CHECKSUM) {
             *keep = raster->rows;
             return "too few rows";
         }
