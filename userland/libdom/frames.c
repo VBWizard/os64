@@ -100,7 +100,7 @@ static JSValue frame_member(JSContext *ctx, JSValueConst this_value, int argc, J
     if (magic == F_SVG_DOCUMENT) return JS_NULL;
     DBrowsingContext *child = frame_context(dom, node);
     if (!child) {
-        if (d_frame_ask(d_owner(dom, node), node) < 0) return JS_EXCEPTION;
+        if (d_frame_ask(d_owner(dom, node), ctx, node) < 0) return JS_EXCEPTION;
         child = frame_context(dom, node);
     }
     if (magic == F_CONTENT_WINDOW) return child ? d_window_proxy(ctx, child) : JS_NULL;

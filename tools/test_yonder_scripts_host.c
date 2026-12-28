@@ -11025,6 +11025,40 @@ static void diag_css_unasked_case(void) {
     probe_drop();
 }
 
+/* A page with no sheet is styled all the same: a `style` attribute's
+ * picture is asked for, once, and its vh follows the view's height. While a
+ * sheet is waited for, which may take the attribute's word back, nothing is
+ * asked for; when the sheet fails, with no layout to follow it, it is. */
+static void no_sheet_cases(void) {
+    static const char html[]="<!doctype html><div id=b style='height:50vh;background:url(b.png)'></div>";
+    probe_page(html,false);
+    pictures_start(&g.page);
+    css_pictures(&g.page);
+    css_pictures(&g.page);
+    check(g.page.nsheets==0 && g.page.npics==1 && strstr(g.page.pics[0].url,"b.png")!=NULL,
+          "no sheet: a style attribute's picture is asked for, once");
+    const flow_box_t *b=flow_box_for(g.page.tree,probe_id("b"));
+    check(b!=NULL && b->rect.h==300,"no sheet: half the view's height is laid out");
+    g.view.bounds.h=400;
+    (void)relayout(false);
+    b=flow_box_for(g.page.tree,probe_id("b"));
+    check(b!=NULL && b->rect.h==200,"no sheet: the view's new height is laid out");
+    probe_drop();
+    probe_page(html,false);
+    pictures_start(&g.page);
+    Sheet *late=sheet_new(&g.page,NULL,NULL,-1,-1);
+    if (late==NULL) { check(false,"no sheet: the table takes an entry"); probe_drop(); return; }
+    late->waiting=late->holds=true;
+    g.page.sheets_waiting=1;
+    css_pictures(&g.page);
+    check(g.page.npics==0,"no sheet: nothing is asked for while one is waited for");
+    yonder_sheet_job_t failed={.page=g.page.serial,.index=late->at};
+    sheet_arrived(&failed,NULL);
+    check(g.page.sheets_waiting==0 && g.page.npics==1,
+          "no sheet: the one waited for failed, and the picture is asked for");
+    probe_drop();
+}
+
 /* A page laid out again and again cascades its sheets each time (GARB.md
  * § The cost). A cascade that comes up short — here @media nested past the
  * cascade's bound — is the page's failure, ONE line however many of its
@@ -15326,6 +15360,7 @@ static void diag_cases(void) {
     diag_picture_workerless_case();
     diag_picture_unasked_case();
     diag_css_unasked_case();
+    no_sheet_cases();
     diag_style_case();
     diag_lost_distinct_case();
     diag_forget_key_case();
