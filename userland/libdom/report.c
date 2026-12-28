@@ -368,10 +368,10 @@ static uint32_t current_script(const os64_dom_t *dom)
  * answers nothing for a native frame and passes over eval's), else
  * current_script. The walk stops a few native frames past the last script.
  *
- * A name is a number in the table of the binding that gave it, so it is
- * looked up in the one whose code is running, `*its`, which is another
- * window's than `dom` where one window's script calls another's member. A
- * closed binding has no table left: its code is `dom`'s page's. */
+ * The number is in the table of the binding that gave the name, `*its`,
+ * which is another window's than `dom` where one window's script calls
+ * another's member; with no name to say, `*its` is the one whose code is
+ * running. A closed binding has no table left: its code is `dom`'s page's. */
 static uint32_t running_script_of(os64_dom_t *dom, JSContext *ctx, os64_dom_t **its)
 {
     JSContext *realm = JS_GetIncumbentContext(JS_GetRuntime(ctx));
@@ -391,9 +391,13 @@ static uint32_t running_script_of(os64_dom_t *dom, JSContext *ctx, os64_dom_t **
         const char *name = JS_AtomToCString(ctx, atom);
         JS_FreeAtom(ctx, atom);
         if (name == NULL) { discard(ctx); break; }
-        uint32_t script = script_named(*its, name);
+        uint32_t script;
+        os64_dom_t *owner = (os64_dom_t *)script_owner(*its, name, &script);
         JS_FreeCString(ctx, name);
-        if (script != D_NO_SCRIPT) return script;
+        if (owner != NULL) {
+            *its = owner;
+            return script;
+        }
     }
     return current_script(*its);
 }
