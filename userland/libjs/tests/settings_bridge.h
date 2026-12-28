@@ -146,11 +146,11 @@ static JSValue bridge_depth(JSContext *ctx, void *opaque)
     unsigned level = ++settings_bridge->depth;
     os64_js_outcome_t out;
     JSValue value = JS_NewInt32(ctx, 123);
-    os64_js_status_t result = os64_js_realm_with_settings(settings_bridge->realm[level % 3],
-        settings_bridge->realm[2], OS64_JS_ABI_ID, bridge_depth, &out, &value, &out);
-    check(result == (level < JS_SETTINGS_SCOPE_LIMIT ? OS64_JS_OK : OS64_JS_ADMISSION_REFUSED),
-          "checked scope preserves engine nesting bound");
-    check(JS_VALUE_GET_INT(value) == 123, "scope overflow preserves value output");
+    if (level < SETTINGS_DEPTH)
+        check(os64_js_realm_with_settings(settings_bridge->realm[level % 3], settings_bridge->realm[2],
+                                          OS64_JS_ABI_ID, bridge_depth, &out, &value, &out) == OS64_JS_OK,
+              "checked scope nests as deep as the engine's do");
+    check(JS_VALUE_GET_INT(value) == 123, "the innermost scope's value comes out of each");
     check(os64_js_settings_realm(settings_bridge->runtime, OS64_JS_ABI_ID,
           OS64_JS_SETTINGS_ENTRY, &out) == settings_bridge->realm[(level - 1) % 3],
           "checked nested entries restore selected realm");
@@ -351,7 +351,7 @@ static void settings_bridge_cases(void)
               "fast queries answer inside a checked scope");
         JS_FreeValue(a, value); value = JS_UNDEFINED;
         check(os64_js_realm_with_settings(fixture.realm[0], NULL, OS64_JS_ABI_ID, bridge_depth, NULL, &value, &out) == OS64_JS_OK,
-              "checked nested limit unwinds without poisoning task");
+              "checked nested scopes unwind without poisoning task");
         check(os64_js_realm_with_settings(fixture.realm[0], NULL, OS64_JS_ABI_ID, bridge_eval, "throw 42", &value, &out) == OS64_JS_EXCEPTION && JS_IsException(value),
               "checked abrupt body returns exception value without reporting or consuming it");
         exception = JS_GetException(a);

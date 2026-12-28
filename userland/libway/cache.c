@@ -456,12 +456,12 @@ static size_t entry_head(const way_entry_t *e, const way_blocks_t *b, size_t len
     const way_keep_t *k = &e->keep;
     int n = os64_snprintf(out, cap,
                           ENTRY_MAGIC "\npartition %s\ncredentials %d\nurl %s\nfrom %s\nstatus %d\n"
-                          "type %s\ncharset %s\n"
+                          "type %s\ncharset %s\nno-policy %d\n"
                           "stored %ld\ndate %ld\nexpires %ld\nmodified %ld\nage %ld\n"
                           "max-age %ld\nno-cache %d\nmust-revalidate %d\netag %s\n"
                           "last-modified %s\nheaders %lu\nomitted %lu\nvary %lu\nlength %lu\n\n",
                           e->partition, e->credentials ? 1 : 0, e->url, e->final, (int)e->status,
-                          e->content_type, e->charset,
+                          e->content_type, e->charset, e->no_policy ? 1 : 0,
                           (long)k->stored, (long)k->date, (long)k->expires,
                           (long)k->last_modified, (long)k->age, (long)k->max_age,
                           k->no_cache ? 1 : 0, k->must_revalidate ? 1 : 0, k->etag,
@@ -542,6 +542,8 @@ static bool entry_parse(char *head, way_entry_t *e, Lengths *len)
             os64_strcopy(e->content_type, sizeof(e->content_type), v);
         } else if (os64_streq(line, "charset")) {
             os64_strcopy(e->charset, sizeof(e->charset), v);
+        } else if (os64_streq(line, "no-policy")) {
+            e->no_policy = x != 0;
         } else if (os64_streq(line, "stored") && is_num) {
             k->stored = x;
             have |= 8;

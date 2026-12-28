@@ -366,7 +366,8 @@ it like any other value: a page that asks in a loop holds only what it keeps.
 
 Template contents are a separate fragment:
 ordinary children/textContent follow actual children, while innerHTML uses
-that contents fragment. outerHTML is read-only in this slice.
+that contents fragment. outerHTML writes the element's own markup and, set,
+puts what it parses in the element's place (MEMBERS.md § The HTML family, as built).
 
 Strings cross the native boundary as UTF-8. NUL and lone UTF-16 surrogates
 become U+FFFD, while valid surrogate pairs retain their character; web
@@ -875,7 +876,8 @@ RUN, for a classic script with no `src`, runs it inside the verb, before
 the verb returns, in the realm of the document it was connected to, and
 tells the host how it ended through `options.script_ran`
 (docs/design/pending/SCRIPT_INSIDE.md). A script with no `src` and no text
-is neither marked nor told;
+is neither marked nor told, nor is one whose text the document's Trusted
+Types policies refuse;
 moving a started script tells nobody, and one connected to a document of
 its own (§ Documents of their own) is marked and tells nobody. A host that
 sets no callback gets no notices and no marks.
@@ -1768,11 +1770,31 @@ the sink's kind its own text, read from its slot (so a replaced
 `toString` is never called), and any other value converted as the sink
 always did; setAttribute and setAttributeNS read through
 `d_trusted_attribute_text`, which gives a trusted value of any kind its
-text, as their `(TrustedType or DOMString)` value does in Chrome.
-Nothing is enforced (DEBTS.md, "Trusted Types: the API is present and
-nothing is enforced"). The engine's eval and Function and its kin ask
+text, as their `(TrustedType or DOMString)` value does in Chrome. Each
+converts first and reads the deciding document after, since the conversion
+is the page's code; a member that converts another argument after the value
+takes `d_trusted_input` for the one and `d_trusted_check` once all have
+converted (TRUSTED_TYPES.md § 5.6).
+The engine's eval and Function and its kin ask
 `d_trusted_types_install`'s callback for an object's text (libjs patch
 0071).
+
+`trusted_check.c` is the enforcement (TRUSTED_TYPES.md § 5). A binding has
+a list of policies (`way_csp_list_t`, libway): its host's
+`os64_dom_options_t.policies`, a hold of the binding's own, and what the
+`<meta>` elements that come under its head add. Where one requires
+trusted types, `d_trusted_asks`, a sink given anything else asks the
+document's default policy, then the list as it stands after that call, and
+each policy that requires them raises a `securitypolicyviolation` event as a
+task of its own. A script's text is known by a bit of its node and, once
+its children have changed, an entry of its binding's table; where neither
+says a policy gave it, it is judged at prepare, and `os64_dom_script_text`
+gives the host what runs. `os64_dom_source_judged` is asked by the host
+before a `javascript:` address's code runs, and before a script its parser
+handed over does when `os64_dom_script_asks` says so. That script is not
+started until it is answered, and the policy being the page's code, true
+means it is still one to run there: the host reads what kind it is by then.
+`os64_dom_head_policies` is a document's list where it has no binding.
 
 - **Held to Chrome's capture.** The DOM host's `tt` part replays the probe
   of `tools/tt_captures/` in a window, a worker, a frame and a sandboxed

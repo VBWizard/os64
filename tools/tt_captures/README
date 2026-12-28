@@ -245,3 +245,220 @@ as frame A and starts tt_hand_w.js as its worker. Its rows, by section:
               Event throws TypeError.
   sink        The window's script.text, innerHTML and setTimeout take frame
               A's values, and A's innerHTML takes the window's.
+
+
+The enforcement pages
+---------------------
+
+Pages served by tt_serve.py and captured with tt_cap.sh (PAGE=), for
+what the probe's one default policy cannot show. tt_hand_steps.js runs
+their steps one after another, two tasks apart, and writes a row for what
+each step answered or threw (result), the default policy's calls (calls),
+the violation events it raised with when each was heard (events), and what
+its scripts ran (ran). A key with nothing to say is left out. "later" on a
+call means after the step returned.
+
+tt_hand_enforce.html (chrome_hand_enforce.txt; modes none, req, req_ro)
+    Every step runs with no default policy and then, its name ending
+    "(default)", with one that answers its input. Sections: method, attr,
+    value, sample, realm, compile, slot, jsurl, load, event, inherit,
+    write; answer gives the default policy each kind of answer (throw,
+    null, undefined, a number, "", an object, an object whose toString
+    throws, a changed string) at each kind of sink. The worker's steps
+    (tt_hand_enforce_w.js) are under tt_hand_whost.html, a frame with no
+    policy, so making the worker is not itself refused. Two enforcing
+    policies, or one of each disposition (modes req_twice,
+    req_and_req_ro), change one thing: each violation is raised once a
+    policy.
+
+tt_hand_enforce_opt.html (chrome_hand_enforce_opt.txt; the same modes)
+    createParserOptions at the markup sinks. A document has one default
+    policy, so each kind of it has a frame of its own, and the section is
+    the kind: nodefault; html_only and options_only, with that callback
+    alone; both; and both with createParserOptions answering {}, null,
+    undefined, a number, a TrustedHTMLParserOptions, {runScripts: true},
+    or throwing.
+
+tt_hand_policies.html (chrome_hand_policies.txt; mode none)
+    The policies' grammar: one frame a case (tt_hand_policies_f.html, its
+    policies in its query), each asked to make the same names and to use
+    innerHTML and eval (the last three send enforced lines after
+    report-only ones, for the order of the events); then <meta> policies, by where they are and what is
+    changed after; then report-uri and report-to with the reports the
+    server was sent (their rows come first, in the order they arrived).
+
+tt_hand_inherit.html (chrome_hand_inherit.txt; mode none)
+    Whose policies a local document or worker takes: blob: made in one
+    frame and loaded in the other, about:blank navigated by each, srcdoc,
+    document.open, and a page that gains a <meta> policy half-way.
+
+tt_hand_during.html (chrome_hand_during.txt; mode req)
+    What a default policy may do while a sink waits for its answer, a case
+    a frame (during), three of them in a worker its own policy closes
+    (tt_hand_during_w.js); and whose factory, default policy and names a
+    window has after its frame's first navigation and after its second
+    (kept).
+
+tt_hand_jsstring.html (chrome_hand_jsstring.txt; none, req)
+    The document a frame's javascript: address makes of its string, the
+    frame served with no policy, a requirement, and a requirement with a
+    list: it is under the policy of the document it replaced, not the
+    page's, in a new window with a factory that has no policy and no name.
+
+tt_hand_jsurl.html, tt_hand_jsurl_f.html (chrome_hand_jsurl.txt; none, req)
+    A javascript: address given ten ways (a link of the page or the frame,
+    aimed at itself or the other; either's location; the frame's src), the
+    frame served with and without the policy, and the two default policies
+    answering apart. The document it runs in judges it, always: that one's
+    default policy is asked, and that one hears the violation. A frame with
+    no policy whose page has one is asked too (tt_hand_reuse.html).
+
+tt_hand_reuse.html, tt_hand_reuse_f.html (chrome_hand_reuse.txt; none, req)
+    A frame with no policy in a page that has one. Its first document keeps
+    the window about:blank had, and with it the asking: innerHTML,
+    script.text, a script's prepare, a string timer and a javascript:
+    address ask the default policy and use a string it answers; null
+    leaves the input and nobody hears a violation; a throw is the sink's. eval and Function do not
+    ask. Its second document, in a window of its own, asks nothing.
+    ?which=first or second gives one document's rows alone (as ?which= does
+    for a section of tt_hand_policies.html and tt_hand_births.html): yonder
+    makes one page fewer windows than the whole page wants.
+
+tt_hand_births.html (chrome_hand_births.txt; mode none)
+    Which of its page's policies a frame has when the page adds one by a
+    <meta>: the ones there were when its iframe was inserted, for its
+    about:blank, and when its address was asked for, for a data:, blob: or
+    srcdoc document, whichever way the iframe came and whether or not
+    anything touched it. Then which first documents keep the window that
+    asks: one an address asked for at the insertion, and no other.
+
+tt_hand_queued.html (chrome_hand_queued.txt; mode none)
+    The same for a frame that had navigated already, given an address, a
+    srcdoc or a javascript: address's string, or reloaded, or following its
+    own link or sending its own form (followed), or navigated by the link
+    of a frame inside it (aimed), or by the page's link, form or
+    window.open that names it (named), with a policy added in the same task,
+    before the ask and after it: to the page, to the frame's own document
+    (own, string, followed, aimed, named, reload), or to that inner frame's
+    (aimed). A document made of its asker's has the policies of the ask, a
+    javascript: address's string those its frame has when the script has
+    run. ?which= gives one section's rows.
+
+tt_hand_said.html (chrome_hand_said.txt; mode none)
+    What a violation's event says of its document's address, status and
+    referrer and of a text with surrogate pairs in it (said); the words of
+    a policy's name refused, a list's or a second one (names); what write and
+    writeln read of a trusted value whose toString the page replaced (kept);
+    every kind of sink in a frame that has left the page, which asks
+    nothing and refuses nothing (gone); a <meta> policy before the document's first
+    script, or in a document with none (first); and a range its markup's
+    conversion moves into another document, which then decides (range).
+    ?which= gives one section's rows.
+
+tt_hand_converted.html, tt_hand_converted_w.js (chrome_hand_converted.txt;
+mode none)
+    A sink given an object whose toString adds the document's first policy,
+    or adding it while another argument converts, without a default policy
+    and with one: every sink asks, about the converted string, once every
+    argument has converted. Then an element moved while the value converts,
+    into a document that asks and out of one (moved): the one it is in by
+    then decides. ?which= gives one section's rows.
+
+tt_hand_documents.html (chrome_hand_documents.txt; mode req)
+    What a default policy is asked by each markup member, by the kind of
+    document its element is in: outside an HTML document never for options,
+    but by setHTMLUnsafe. Then a script its own check moves: it is prepared
+    in the document it is in by then, without a second question, runs there
+    if a window runs scripts there, and is not started where none does. In a
+    document with no window its text is asked about all the same.
+
+tt_hand_nodes.html (chrome_hand_nodes.txt; modes none, req)
+    append, prepend, replaceChildren, before, after and replaceWith on a
+    script, given a string and a TrustedScript, with a default policy that
+    accepts and one that refuses: none is a sink, and the text each leaves is
+    asked about when the script is prepared, a TrustedScript's too. And that
+    textContent and innerText on a div, textContent on an SVG script and
+    outerText on a script check nothing.
+
+tt_hand_slots.html (chrome_hand_slots.txt; modes none, req)
+    Whose member is the sink: a script's own textContent and innerText are,
+    and the ones it inherits, taken from Node and HTMLElement and called on
+    it, check nothing and leave a text its prepare asks about. Then a script
+    with no text, asked about when it had one that was taken away; and one
+    changed while its parser was still reading it, asked about whatever the
+    change was, the parser's own text put back included. Chrome 159's tab
+    crashes at Node's setter called on a script with null, undefined or
+    nothing, so those steps are left out.
+
+tt_hand_several.html (chrome_hand_several.txt; modes none, req)
+    One change that adds or takes several nodes of a script's text, each way
+    there is to make one (several): the whole new text is asked about, and
+    nothing is asked where the text ends as it was. Which attributes of a
+    <meta> make it a policy or a refresh (meta), and which of a script make
+    it a file's or decide its type (load): those in no namespace, and no
+    other. An element's own Attr set on it again is asked about and the
+    answer dropped.
+
+tt_hand_moves.html (chrome_hand_moves.txt; mode req)
+    What tt_hand_during.html leaves out of what a default policy may do to
+    the thing it is asked about: the element put in another document, in one
+    with no window, taken out, or its frame removed, at each sink (sinks,
+    attributes); a script changed at its prepare, in a window's document and
+    in one with no window (scripts); a write's parser and a javascript:
+    address's frame (addresses). ?which= gives one section's rows.
+    tt_hand_ran.js logs that it ran, late, so that its row comes in one
+    order.
+
+tt_hand_parsed.html, tt_hand_parsed_f.html (chrome_hand_parsed.txt; mode req)
+    A script changed between two pieces of its own arrival (tt_serve.py's
+    PAUSE), and what the default policy asked about it may do to it. The
+    rows are held by tools/test_yonder_scripts_host.c's loop_script_changed,
+    which hands a page over in pieces, and not by the replay.
+    tt_hand_ran_now.js logs that it ran at once.
+
+tt_hand_where.html, tt_hand_where_f.html (chrome_hand_where.txt; mode req)
+    Where a violation and a reported error say they come from, with the
+    script of one window (tt_hand_where.js, tt_hand_where_f.js) at a sink of
+    another: the file the running script came from, without its query
+    (tt_hand_where_q.js), nothing for code compiled from a string, and the
+    event at the deciding document. A handler attribute's error is its
+    page's, whichever window's script is the nearest one to it.
+
+
+tt_html_*.html and chrome_html_*.txt
+------------------------------------
+
+Pages with no policy in them, for what the sinks do to a document (served by
+tt_serve.py in mode none, PAGE=tt_html_outer.html and so on).
+tt_hand_steps.js runs each page's steps one after another, a task apart, and
+writes a row for what the step answered (result), what it logged (calls) and
+the marks its scripts left (ran); a mark logged or left after the step
+returned is the later part of its row. tt_hand_mark.js is a script with a
+`src` that leaves one, and tt_hand_first.js one that leaves its element's
+id. tools/test_yonder_tt_html.inc runs the pages whole in yonder's page loop
+and holds every row to these files.
+
+  outer       outerHTML's setter: where the new nodes go, the context the
+              markup parses in, which value it converts and when, what the
+              page sees afterwards. Firefox 161 differs in one thing beside
+              its messages: it does not join the text beside the
+              replacement to the text it put in.
+  runscripts  `runScripts` across setHTMLUnsafe and the five partials: each
+              member by each value, what runs and when, where the scripts
+              go that cannot run yet, the order of the options' getters,
+              and options made by a policy. Firefox 161 has no runScripts
+              and no createParserOptions. The nested section is which
+              scripts in a template's contents each parse leaves able to
+              run once they are moved out; Firefox starts DOMParser's and
+              parseHTMLUnsafe's too, and Chrome does not.
+              Its `unclosed` rows are markup that ends inside a script:
+              Firefox 161 runs no clone of one, where Chrome runs a clone of
+              one a document's parse left (parseHTMLUnsafe, DOMParser, a
+              written document).
+  prepare     A connected script that has not started, and each thing that
+              prepares it. Firefox 161 also prepares one for a change of a
+              child's data and for a removal, prepares it at an empty
+              `src`, and does not run a script insertAdjacentHTML filled.
+  first       The page's first scripts, async, deferred and nomodule,
+              given another `src` and text before they run. Firefox 161
+              answers the same.

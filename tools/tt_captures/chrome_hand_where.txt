@@ -1,0 +1,260 @@
+req|window|where|page's inl, called by the page, at a sink of page|line|16
+req|window|where|page's inl, called by the page, at a sink of page|column|26
+req|window|where|page's inl, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|page's inl, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where.html
+req|window|where|page's inl, its own timer's, at a sink of page|line|16
+req|window|where|page's inl, its own timer's, at a sink of page|column|26
+req|window|where|page's inl, its own timer's, at a sink of page|line|16
+req|window|where|page's inl, its own timer's, at a sink of page|column|26
+req|window|where|page's inl, its own timer's, at a sink of page|result|ok undefined undefined
+req|window|where|page's inl, its own timer's, at a sink of page|calls|later page heard an error from /req/tt_hand_where.html ; later page heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where.html
+req|window|where|page's ext, called by the page, at a sink of page|line|4
+req|window|where|page's ext, called by the page, at a sink of page|column|26
+req|window|where|page's ext, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|page's ext, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where.html
+req|window|where|page's ext, its own timer's, at a sink of page|line|4
+req|window|where|page's ext, its own timer's, at a sink of page|column|26
+req|window|where|page's ext, its own timer's, at a sink of page|line|4
+req|window|where|page's ext, its own timer's, at a sink of page|column|26
+req|window|where|page's ext, its own timer's, at a sink of page|result|ok undefined undefined
+req|window|where|page's ext, its own timer's, at a sink of page|calls|later page heard an error from /req/tt_hand_where.js ; later page heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where.html
+req|window|where|page's ext, called by its inl, at a sink of page|line|4
+req|window|where|page's ext, called by its inl, at a sink of page|column|26
+req|window|where|page's ext, called by its inl, at a sink of page|result|ok undefined undefined
+req|window|where|page's ext, called by its inl, at a sink of page|calls|TypeError ; later page heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where.html
+req|window|where|page's listener on a node of page, at a sink of page|line|6
+req|window|where|page's listener on a node of page, at a sink of page|column|35
+req|window|where|page's listener on a node of page, at a sink of page|line|6
+req|window|where|page's listener on a node of page, at a sink of page|column|35
+req|window|where|page's listener on a node of page, at a sink of page|result|ok undefined undefined
+req|window|where|page's listener on a node of page, at a sink of page|calls|page heard an error from /req/tt_hand_where.js ; later page heard Element onclick\pz from /req/tt_hand_where.js, document /req/tt_hand_where.html
+req|window|where|page's ext, called by the page, given page's reportError|line|7
+req|window|where|page's ext, called by the page, given page's reportError|column|24
+req|window|where|page's ext, called by the page, given page's reportError|result|ok undefined undefined
+req|window|where|page's ext, called by the page, given page's reportError|calls|page heard an error from /req/tt_hand_where.js
+req|window|where|a promise's callback of page, at a sink of page|line|4
+req|window|where|a promise's callback of page, at a sink of page|column|26
+req|window|where|a promise's callback of page, at a sink of page|result|ok undefined undefined
+req|window|where|a promise's callback of page, at a sink of page|calls|later page heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where.html
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|line|114
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|column|11
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|line|114
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|column|11
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of page|calls|page heard an error from /req/tt_hand_where.html ; later page heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where.html
+req|window|where|eval of page, called by the page, at a sink of page|line|2
+req|window|where|eval of page, called by the page, at a sink of page|column|11
+req|window|where|eval of page, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|eval of page, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\px from nowhere, document /req/tt_hand_where.html
+req|window|where|a string timer of page, at a sink of page|line|2
+req|window|where|a string timer of page, at a sink of page|column|11
+req|window|where|a string timer of page, at a sink of page|line|2
+req|window|where|a string timer of page, at a sink of page|column|11
+req|window|where|a string timer of page, at a sink of page|result|ok undefined undefined
+req|window|where|a string timer of page, at a sink of page|calls|later page heard an error from /req/tt_hand_where.html ; later page heard Element onclick\px from nowhere, document /req/tt_hand_where.html
+req|window|where|page's inl, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|page's inl, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where_f.html?A
+req|window|where|page's inl, its own timer's, at a sink of A|result|ok undefined undefined
+req|window|where|page's inl, its own timer's, at a sink of A|calls|later page heard an error from /req/tt_hand_where.html ; later A heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where_f.html?A
+req|window|where|page's ext, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|page's ext, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where_f.html?A
+req|window|where|page's ext, its own timer's, at a sink of A|result|ok undefined undefined
+req|window|where|page's ext, its own timer's, at a sink of A|calls|later page heard an error from /req/tt_hand_where.js ; later A heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where_f.html?A
+req|window|where|page's ext, called by its inl, at a sink of A|result|ok undefined undefined
+req|window|where|page's ext, called by its inl, at a sink of A|calls|TypeError ; later A heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where_f.html?A
+req|window|where|page's listener on a node of A, at a sink of A|result|ok undefined undefined
+req|window|where|page's listener on a node of A, at a sink of A|calls|page heard an error from /req/tt_hand_where.js ; later A heard Element onclick\pz from /req/tt_hand_where.js, document /req/tt_hand_where_f.html?A
+req|window|where|page's ext, called by the page, given A's reportError|result|ok undefined undefined
+req|window|where|page's ext, called by the page, given A's reportError|calls|A heard an error from /req/tt_hand_where.js
+req|window|where|a promise's callback of page, at a sink of A|result|ok undefined undefined
+req|window|where|a promise's callback of page, at a sink of A|calls|later A heard Element onclick\py from /req/tt_hand_where.js, document /req/tt_hand_where_f.html?A
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of A|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of A|calls|page heard an error from /req/tt_hand_where.html ; later A heard Element onclick\px from /req/tt_hand_where.html, document /req/tt_hand_where_f.html?A
+req|window|where|eval of page, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|eval of page, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\px from nowhere, document /req/tt_hand_where_f.html?A
+req|window|where|a string timer of page, at a sink of A|result|ok undefined undefined
+req|window|where|a string timer of page, at a sink of A|calls|later page heard an error from /req/tt_hand_where.html ; later A heard Element onclick\px from nowhere, document /req/tt_hand_where_f.html?A
+req|window|where|A's inl, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|A's inl, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where.html
+req|window|where|A's inl, its own timer's, at a sink of page|result|ok undefined undefined
+req|window|where|A's inl, its own timer's, at a sink of page|calls|later A heard an error from /req/tt_hand_where_f.html?A ; later page heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where.html
+req|window|where|A's ext, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|A's ext, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|A's ext, its own timer's, at a sink of page|result|ok undefined undefined
+req|window|where|A's ext, its own timer's, at a sink of page|calls|later A heard an error from /req/tt_hand_where_f.js ; later page heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|A's ext, called by its inl, at a sink of page|result|ok undefined undefined
+req|window|where|A's ext, called by its inl, at a sink of page|calls|TypeError ; later page heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|A's listener on a node of page, at a sink of page|result|ok undefined undefined
+req|window|where|A's listener on a node of page, at a sink of page|calls|A heard an error from /req/tt_hand_where_f.js ; later page heard Element onclick\pz from /req/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|A's ext, called by the page, given page's reportError|result|ok undefined undefined
+req|window|where|A's ext, called by the page, given page's reportError|calls|page heard an error from /req/tt_hand_where_f.js
+req|window|where|a promise's callback of A, at a sink of page|result|ok undefined undefined
+req|window|where|a promise's callback of A, at a sink of page|calls|later page heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of page|result|ok undefined undefined
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of page|calls|A heard an error from /req/tt_hand_where_f.html?A ; later page heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where.html
+req|window|where|eval of A, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|eval of A, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\px from nowhere, document /req/tt_hand_where.html
+req|window|where|a string timer of A, at a sink of page|result|ok undefined undefined
+req|window|where|a string timer of A, at a sink of page|calls|later A heard an error from /req/tt_hand_where_f.html?A ; later page heard Element onclick\px from nowhere, document /req/tt_hand_where.html
+req|window|where|A's inl, called by the page, at a sink of A|line|9
+req|window|where|A's inl, called by the page, at a sink of A|column|26
+req|window|where|A's inl, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|A's inl, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
+req|window|where|A's inl, its own timer's, at a sink of A|line|9
+req|window|where|A's inl, its own timer's, at a sink of A|column|26
+req|window|where|A's inl, its own timer's, at a sink of A|line|9
+req|window|where|A's inl, its own timer's, at a sink of A|column|26
+req|window|where|A's inl, its own timer's, at a sink of A|result|ok undefined undefined
+req|window|where|A's inl, its own timer's, at a sink of A|calls|later A heard an error from /req/tt_hand_where_f.html?A ; later A heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
+req|window|where|A's ext, called by the page, at a sink of A|line|7
+req|window|where|A's ext, called by the page, at a sink of A|column|26
+req|window|where|A's ext, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|A's ext, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|A's ext, its own timer's, at a sink of A|line|7
+req|window|where|A's ext, its own timer's, at a sink of A|column|26
+req|window|where|A's ext, its own timer's, at a sink of A|line|7
+req|window|where|A's ext, its own timer's, at a sink of A|column|26
+req|window|where|A's ext, its own timer's, at a sink of A|result|ok undefined undefined
+req|window|where|A's ext, its own timer's, at a sink of A|calls|later A heard an error from /req/tt_hand_where_f.js ; later A heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|A's ext, called by its inl, at a sink of A|line|7
+req|window|where|A's ext, called by its inl, at a sink of A|column|26
+req|window|where|A's ext, called by its inl, at a sink of A|result|ok undefined undefined
+req|window|where|A's ext, called by its inl, at a sink of A|calls|TypeError ; later A heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|A's listener on a node of A, at a sink of A|line|9
+req|window|where|A's listener on a node of A, at a sink of A|column|35
+req|window|where|A's listener on a node of A, at a sink of A|line|9
+req|window|where|A's listener on a node of A, at a sink of A|column|35
+req|window|where|A's listener on a node of A, at a sink of A|result|ok undefined undefined
+req|window|where|A's listener on a node of A, at a sink of A|calls|A heard an error from /req/tt_hand_where_f.js ; later A heard Element onclick\pz from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|A's ext, called by the page, given A's reportError|line|10
+req|window|where|A's ext, called by the page, given A's reportError|column|24
+req|window|where|A's ext, called by the page, given A's reportError|result|ok undefined undefined
+req|window|where|A's ext, called by the page, given A's reportError|calls|A heard an error from /req/tt_hand_where_f.js
+req|window|where|a promise's callback of A, at a sink of A|line|7
+req|window|where|a promise's callback of A, at a sink of A|column|26
+req|window|where|a promise's callback of A, at a sink of A|result|ok undefined undefined
+req|window|where|a promise's callback of A, at a sink of A|calls|later A heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|line|11
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|column|11
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|line|11
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|column|11
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|result|ok undefined undefined
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of A|calls|A heard an error from /req/tt_hand_where_f.html?A ; later A heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
+req|window|where|eval of A, called by the page, at a sink of A|line|2
+req|window|where|eval of A, called by the page, at a sink of A|column|11
+req|window|where|eval of A, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|eval of A, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\px from nowhere, document /req/tt_hand_where_f.html?A
+req|window|where|a string timer of A, at a sink of A|line|2
+req|window|where|a string timer of A, at a sink of A|column|11
+req|window|where|a string timer of A, at a sink of A|line|2
+req|window|where|a string timer of A, at a sink of A|column|11
+req|window|where|a string timer of A, at a sink of A|result|ok undefined undefined
+req|window|where|a string timer of A, at a sink of A|calls|later A heard an error from /req/tt_hand_where_f.html?A ; later A heard Element onclick\px from nowhere, document /req/tt_hand_where_f.html?A
+req|window|where|A's inl, called by the page, at a sink of B|result|ok undefined undefined
+req|window|where|A's inl, called by the page, at a sink of B|calls|TypeError ; later B heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where_f.html?B
+req|window|where|A's inl, its own timer's, at a sink of B|result|ok undefined undefined
+req|window|where|A's inl, its own timer's, at a sink of B|calls|later A heard an error from /req/tt_hand_where_f.html?A ; later B heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where_f.html?B
+req|window|where|A's ext, called by the page, at a sink of B|result|ok undefined undefined
+req|window|where|A's ext, called by the page, at a sink of B|calls|TypeError ; later B heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?B
+req|window|where|A's ext, its own timer's, at a sink of B|result|ok undefined undefined
+req|window|where|A's ext, its own timer's, at a sink of B|calls|later A heard an error from /req/tt_hand_where_f.js ; later B heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?B
+req|window|where|A's ext, called by its inl, at a sink of B|result|ok undefined undefined
+req|window|where|A's ext, called by its inl, at a sink of B|calls|TypeError ; later B heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?B
+req|window|where|A's listener on a node of B, at a sink of B|result|ok undefined undefined
+req|window|where|A's listener on a node of B, at a sink of B|calls|A heard an error from /req/tt_hand_where_f.js ; later B heard Element onclick\pz from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?B
+req|window|where|A's ext, called by the page, given B's reportError|result|ok undefined undefined
+req|window|where|A's ext, called by the page, given B's reportError|calls|B heard an error from /req/tt_hand_where_f.js
+req|window|where|a promise's callback of A, at a sink of B|result|ok undefined undefined
+req|window|where|a promise's callback of A, at a sink of B|calls|later B heard Element onclick\py from /req/tt_hand_where_f.js, document /req/tt_hand_where_f.html?B
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of B|result|ok undefined undefined
+req|window|where|a handler attribute's code of A, clicked by the page, at a sink of B|calls|A heard an error from /req/tt_hand_where_f.html?A ; later B heard Element onclick\px from /req/tt_hand_where_f.html, document /req/tt_hand_where_f.html?B
+req|window|where|eval of A, called by the page, at a sink of B|result|ok undefined undefined
+req|window|where|eval of A, called by the page, at a sink of B|calls|TypeError ; later B heard Element onclick\px from nowhere, document /req/tt_hand_where_f.html?B
+req|window|where|a string timer of A, at a sink of B|result|ok undefined undefined
+req|window|where|a string timer of A, at a sink of B|calls|later A heard an error from /req/tt_hand_where_f.html?A ; later B heard Element onclick\px from nowhere, document /req/tt_hand_where_f.html?B
+req|window|where|C's inl, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|C's inl, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where.html
+req|window|where|C's inl, its own timer's, at a sink of page|result|ok undefined undefined
+req|window|where|C's inl, its own timer's, at a sink of page|calls|later C heard an error from /none/tt_hand_where_f.html?C ; later page heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where.html
+req|window|where|C's ext, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|C's ext, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\py from /none/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|C's ext, its own timer's, at a sink of page|result|ok undefined undefined
+req|window|where|C's ext, its own timer's, at a sink of page|calls|later C heard an error from /none/tt_hand_where_f.js ; later page heard Element onclick\py from /none/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|C's ext, called by its inl, at a sink of page|result|ok undefined undefined
+req|window|where|C's ext, called by its inl, at a sink of page|calls|TypeError ; later page heard Element onclick\py from /none/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|C's listener on a node of page, at a sink of page|result|ok undefined undefined
+req|window|where|C's listener on a node of page, at a sink of page|calls|C heard an error from /none/tt_hand_where_f.js ; later page heard Element onclick\pz from /none/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|C's ext, called by the page, given page's reportError|result|ok undefined undefined
+req|window|where|C's ext, called by the page, given page's reportError|calls|page heard an error from /none/tt_hand_where_f.js
+req|window|where|a promise's callback of C, at a sink of page|result|ok undefined undefined
+req|window|where|a promise's callback of C, at a sink of page|calls|later page heard Element onclick\py from /none/tt_hand_where_f.js, document /req/tt_hand_where.html
+req|window|where|a handler attribute's code of C, clicked by the page, at a sink of page|result|ok undefined undefined
+req|window|where|a handler attribute's code of C, clicked by the page, at a sink of page|calls|C heard an error from /none/tt_hand_where_f.html?C ; later page heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where.html
+req|window|where|eval of C, called by the page, at a sink of page|result|ok undefined undefined
+req|window|where|eval of C, called by the page, at a sink of page|calls|TypeError ; later page heard Element onclick\px from nowhere, document /req/tt_hand_where.html
+req|window|where|a string timer of C, at a sink of page|result|ok undefined undefined
+req|window|where|a string timer of C, at a sink of page|calls|later C heard an error from /none/tt_hand_where_f.html?C ; later page heard Element onclick\px from nowhere, document /req/tt_hand_where.html
+req|window|where|C's inl, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|C's inl, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
+req|window|where|C's inl, its own timer's, at a sink of A|result|ok undefined undefined
+req|window|where|C's inl, its own timer's, at a sink of A|calls|later C heard an error from /none/tt_hand_where_f.html?C ; later A heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
+req|window|where|C's ext, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|C's ext, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\py from /none/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|C's ext, its own timer's, at a sink of A|result|ok undefined undefined
+req|window|where|C's ext, its own timer's, at a sink of A|calls|later C heard an error from /none/tt_hand_where_f.js ; later A heard Element onclick\py from /none/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|C's ext, called by its inl, at a sink of A|result|ok undefined undefined
+req|window|where|C's ext, called by its inl, at a sink of A|calls|TypeError ; later A heard Element onclick\py from /none/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|C's listener on a node of A, at a sink of A|result|ok undefined undefined
+req|window|where|C's listener on a node of A, at a sink of A|calls|C heard an error from /none/tt_hand_where_f.js ; later A heard Element onclick\pz from /none/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|C's ext, called by the page, given A's reportError|result|ok undefined undefined
+req|window|where|C's ext, called by the page, given A's reportError|calls|A heard an error from /none/tt_hand_where_f.js
+req|window|where|a promise's callback of C, at a sink of A|result|ok undefined undefined
+req|window|where|a promise's callback of C, at a sink of A|calls|later A heard Element onclick\py from /none/tt_hand_where_f.js, document /req/tt_hand_where_f.html?A
+req|window|where|a handler attribute's code of C, clicked by the page, at a sink of A|result|ok undefined undefined
+req|window|where|a handler attribute's code of C, clicked by the page, at a sink of A|calls|C heard an error from /none/tt_hand_where_f.html?C ; later A heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
+req|window|where|eval of C, called by the page, at a sink of A|result|ok undefined undefined
+req|window|where|eval of C, called by the page, at a sink of A|calls|TypeError ; later A heard Element onclick\px from nowhere, document /req/tt_hand_where_f.html?A
+req|window|where|a string timer of C, at a sink of A|result|ok undefined undefined
+req|window|where|a string timer of C, at a sink of A|calls|later C heard an error from /none/tt_hand_where_f.html?C ; later A heard Element onclick\px from nowhere, document /req/tt_hand_where_f.html?A
+req|window|where|page's inl, called by the page, at a sink of C|result|ok undefined undefined
+req|window|where|page's inl, called by the page, at a sink of C|calls|done
+req|window|where|page's inl, its own timer's, at a sink of C|result|ok undefined undefined
+req|window|where|page's ext, called by the page, at a sink of C|result|ok undefined undefined
+req|window|where|page's ext, called by the page, at a sink of C|calls|done
+req|window|where|page's ext, its own timer's, at a sink of C|result|ok undefined undefined
+req|window|where|page's ext, called by its inl, at a sink of C|result|ok undefined undefined
+req|window|where|page's ext, called by its inl, at a sink of C|calls|done
+req|window|where|page's listener on a node of C, at a sink of C|result|ok undefined undefined
+req|window|where|page's ext, called by the page, given C's reportError|result|ok undefined undefined
+req|window|where|page's ext, called by the page, given C's reportError|calls|C heard an error from /req/tt_hand_where.js
+req|window|where|a promise's callback of page, at a sink of C|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by the page, at a sink of C|result|ok undefined undefined
+req|window|where|eval of page, called by the page, at a sink of C|result|ok undefined undefined
+req|window|where|eval of page, called by the page, at a sink of C|calls|done
+req|window|where|a string timer of page, at a sink of C|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by A's ext, given page's reportError|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by A's ext, given page's reportError|calls|page heard an error from /req/tt_hand_where.html
+req|window|where|a handler attribute's code of page, clicked by B's ext, given page's reportError|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by B's ext, given page's reportError|calls|page heard an error from /req/tt_hand_where.html
+req|window|where|a handler attribute's code of page, clicked by C's ext, given page's reportError|result|ok undefined undefined
+req|window|where|a handler attribute's code of page, clicked by C's ext, given page's reportError|calls|page heard an error from /req/tt_hand_where.html
+req|window|where|eval of A, a string refused, called by the page|result|ok undefined undefined
+req|window|where|eval of A, a string refused, called by the page|calls|EvalError ; later A heard eval\p1 from /req/tt_hand_where.html, document /req/tt_hand_where_f.html?A
+req|window|where|Function of A, a string refused, called by the page|result|ok undefined undefined
+req|window|where|Function of A, a string refused, called by the page|calls|EvalError ; later A heard Function\p(\n) {\n1\n}) from /req/tt_hand_where.html, document /req/tt_hand_where_f.html?A
+req|window|where|a timer of A, a string refused, asked by the page|result|ok undefined undefined
+req|window|where|a timer of A, a string refused, asked by the page|calls|TypeError ; later A heard Window setTimeout\p1 from /req/tt_hand_where.html, document /req/tt_hand_where_f.html?A
+req|window|where|a policy's name refused in a frame, asked by the page|result|ok undefined undefined
+req|window|where|a policy's name refused in a frame, asked by the page|calls|later TypeError ; later it heard no from /req/tt_hand_where.html, document /list/tt_hand_empty.html
+req|window|where|a script with a query|result|ok undefined undefined
+req|window|where|a script with a query|calls|later TypeError ; later page heard Element onclick\pq from /req/tt_hand_where_q.js, document /req/tt_hand_where.html
+req|window|where|a script with a fragment|result|ok undefined undefined
+req|window|where|a script with a fragment|calls|later TypeError ; later page heard Element onclick\pq from /req/tt_hand_where_q.js, document /req/tt_hand_where.html
+req|window|where|a script with both|result|ok undefined undefined
+req|window|where|a script with both|calls|later TypeError ; later page heard Element onclick\pq from /req/tt_hand_where_q.js, document /req/tt_hand_where.html
+req|window|where|a script of another origin|result|ok undefined undefined
+req|window|where|a script of another origin|calls|later TypeError ; later page heard Element onclick\pq from the other origin/req/tt_hand_where_q.js, document /req/tt_hand_where.html
+req|window|where|a script at a blob: address|result|ok undefined undefined
+req|window|where|a script at a blob: address|calls|later TypeError ; later page heard Element onclick\pq from blob, document /req/tt_hand_where.html
+req|window|where|a script at a data: address|result|ok undefined undefined
+req|window|where|a script at a data: address|calls|later TypeError ; later page heard Element onclick\pq from data, document /req/tt_hand_where.html

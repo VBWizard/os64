@@ -1,0 +1,286 @@
+req|window|sinks|outerHTML: put in the page|result|ok undefined undefined
+req|window|sinks|outerHTML: put in the page|calls|later html(<p>x</p>) ; later answer: string 0 here P at the page, out of it
+req|window|sinks|outerHTML: put in a document with no window|result|ok undefined undefined
+req|window|sinks|outerHTML: put in a document with no window|calls|later html(<p>x</p>) ; later answer: string 0 here  at no window, out of it
+req|window|sinks|outerHTML: taken out|result|ok undefined undefined
+req|window|sinks|outerHTML: taken out|calls|later html(<p>x</p>) ; later answer: string 0 here  at the frame, out of it
+req|window|sinks|outerHTML: its frame removed|result|ok undefined undefined
+req|window|sinks|outerHTML: its frame removed|calls|later html(<p>x</p>) ; later answer: string 1 here  at the frame, out of it
+req|window|sinks|outerHTML: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|outerHTML: put in the page, null answered|calls|later html(<p>x</p>) ; later answer: throws TypeError ; later heard Element outerHTML
+req|window|sinks|insertAdjacentHTML beforebegin: put in the page|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML beforebegin: put in the page|calls|later html(<p>x</p>) ; later answer: string [object HTMLParagraphElement] [object HTMLParagraphElement] at the page
+req|window|sinks|insertAdjacentHTML beforebegin: put in a document with no window|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML beforebegin: put in a document with no window|calls|later html(<p>x</p>) ; later answer: string [object HTMLParagraphElement] [object HTMLParagraphElement] at no window
+req|window|sinks|insertAdjacentHTML beforebegin: taken out|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML beforebegin: taken out|calls|later html(<p>x</p>) ; later answer: throws NoModificationAllowedError
+req|window|sinks|insertAdjacentHTML beforebegin: its frame removed|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML beforebegin: its frame removed|calls|later html(<p>x</p>) ; later answer: string [object HTMLParagraphElement] [object HTMLParagraphElement] at the frame
+req|window|sinks|insertAdjacentHTML beforebegin: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML beforebegin: put in the page, null answered|calls|later html(<p>x</p>) ; later answer: throws TypeError ; later heard Element insertAdjacentHTML
+req|window|sinks|insertAdjacentHTML afterbegin: put in the page|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML afterbegin: put in the page|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the page
+req|window|sinks|insertAdjacentHTML afterbegin: put in a document with no window|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML afterbegin: put in a document with no window|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at no window
+req|window|sinks|insertAdjacentHTML afterbegin: taken out|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML afterbegin: taken out|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the frame, out of it
+req|window|sinks|insertAdjacentHTML afterbegin: its frame removed|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML afterbegin: its frame removed|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the frame
+req|window|sinks|insertAdjacentHTML afterbegin: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|insertAdjacentHTML afterbegin: put in the page, null answered|calls|later html(<p>x</p>) ; later answer: throws TypeError ; later heard Element insertAdjacentHTML
+req|window|sinks|setHTMLUnsafe: put in the page|result|ok undefined undefined
+req|window|sinks|setHTMLUnsafe: put in the page|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the page
+req|window|sinks|setHTMLUnsafe: put in a document with no window|result|ok undefined undefined
+req|window|sinks|setHTMLUnsafe: put in a document with no window|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at no window
+req|window|sinks|setHTMLUnsafe: taken out|result|ok undefined undefined
+req|window|sinks|setHTMLUnsafe: taken out|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the frame, out of it
+req|window|sinks|setHTMLUnsafe: its frame removed|result|ok undefined undefined
+req|window|sinks|setHTMLUnsafe: its frame removed|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the frame
+req|window|sinks|setHTMLUnsafe: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|setHTMLUnsafe: put in the page, null answered|calls|later html(<p>x</p>) ; later answer: throws TypeError ; later heard Element setHTMLUnsafe
+req|window|sinks|a shadow root's innerHTML: put in the page|result|ok undefined undefined
+req|window|sinks|a shadow root's innerHTML: put in the page|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the page
+req|window|sinks|a shadow root's innerHTML: put in a document with no window|result|ok undefined undefined
+req|window|sinks|a shadow root's innerHTML: put in a document with no window|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at no window
+req|window|sinks|a shadow root's innerHTML: taken out|result|ok undefined undefined
+req|window|sinks|a shadow root's innerHTML: taken out|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the frame, out of it
+req|window|sinks|a shadow root's innerHTML: its frame removed|result|ok undefined undefined
+req|window|sinks|a shadow root's innerHTML: its frame removed|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the frame
+req|window|sinks|a shadow root's innerHTML: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|a shadow root's innerHTML: put in the page, null answered|calls|later html(<p>x</p>) ; later answer: throws TypeError ; later heard ShadowRoot innerHTML
+req|window|sinks|a template's innerHTML: put in the page|result|ok undefined undefined
+req|window|sinks|a template's innerHTML: put in the page|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the page
+req|window|sinks|a template's innerHTML: put in a document with no window|result|ok undefined undefined
+req|window|sinks|a template's innerHTML: put in a document with no window|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at no window
+req|window|sinks|a template's innerHTML: taken out|result|ok undefined undefined
+req|window|sinks|a template's innerHTML: taken out|calls|later html(<p>x</p>) ; later answer: string <p>x</p> at the frame, out of it
+req|window|sinks|a template's innerHTML: its frame removed|result|ok undefined undefined
+req|window|sinks|a template's innerHTML: its frame removed|calls|later html(<p>x</p>) ; later answer: string  at the frame
+req|window|sinks|a template's innerHTML: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|a template's innerHTML: put in the page, null answered|calls|later html(<p>x</p>) ; later answer: throws TypeError ; later heard Element innerHTML
+req|window|sinks|a connected script's text: put in the page|result|ok undefined undefined
+req|window|sinks|a connected script's text: put in the page|calls|later script(go()) ; later ran in the page ; later answer: string 4 at the page
+req|window|sinks|a connected script's text: put in a document with no window|result|ok undefined undefined
+req|window|sinks|a connected script's text: put in a document with no window|calls|later script(go()) ; later answer: string 4 at no window
+req|window|sinks|a connected script's text: taken out|result|ok undefined undefined
+req|window|sinks|a connected script's text: taken out|calls|later script(go()) ; later answer: string 4 at the frame, out of it
+req|window|sinks|a connected script's text: its frame removed|result|ok undefined undefined
+req|window|sinks|a connected script's text: its frame removed|calls|later script(go()) ; later answer: string 4 at the frame
+req|window|sinks|a connected script's text: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|a connected script's text: put in the page, null answered|calls|later script(go()) ; later answer: throws TypeError ; later heard HTMLScriptElement text
+req|window|sinks|a connected script's textContent: put in the page|result|ok undefined undefined
+req|window|sinks|a connected script's textContent: put in the page|calls|later script(go()) ; later ran in the page ; later answer: string 4 at the page
+req|window|sinks|a connected script's textContent: put in a document with no window|result|ok undefined undefined
+req|window|sinks|a connected script's textContent: put in a document with no window|calls|later script(go()) ; later answer: string 4 at no window
+req|window|sinks|a connected script's textContent: taken out|result|ok undefined undefined
+req|window|sinks|a connected script's textContent: taken out|calls|later script(go()) ; later answer: string 4 at the frame, out of it
+req|window|sinks|a connected script's textContent: its frame removed|result|ok undefined undefined
+req|window|sinks|a connected script's textContent: its frame removed|calls|later script(go()) ; later answer: string 4 at the frame
+req|window|sinks|a connected script's textContent: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|a connected script's textContent: put in the page, null answered|calls|later script(go()) ; later answer: throws TypeError ; later heard HTMLScriptElement textContent
+req|window|sinks|a connected script's innerText: put in the page|result|ok undefined undefined
+req|window|sinks|a connected script's innerText: put in the page|calls|later script(go()) ; later ran in the page ; later answer: string 4 at the page
+req|window|sinks|a connected script's innerText: put in a document with no window|result|ok undefined undefined
+req|window|sinks|a connected script's innerText: put in a document with no window|calls|later script(go()) ; later answer: string 4 at no window
+req|window|sinks|a connected script's innerText: taken out|result|ok undefined undefined
+req|window|sinks|a connected script's innerText: taken out|calls|later script(go()) ; later answer: string 4 at the frame, out of it
+req|window|sinks|a connected script's innerText: its frame removed|result|ok undefined undefined
+req|window|sinks|a connected script's innerText: its frame removed|calls|later script(go()) ; later answer: string 4 at the frame
+req|window|sinks|a connected script's innerText: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|a connected script's innerText: put in the page, null answered|calls|later script(go()) ; later answer: throws TypeError ; later heard HTMLScriptElement innerText
+req|window|sinks|a connected script's src: put in the page|result|ok undefined undefined
+req|window|sinks|a connected script's src: put in the page|calls|later url(tt_hand_ran.js) ; later answer: string tt_hand_ran.js at the page ; later the file ran in the page
+req|window|sinks|a connected script's src: put in a document with no window|result|ok undefined undefined
+req|window|sinks|a connected script's src: put in a document with no window|calls|later url(tt_hand_ran.js) ; later answer: string tt_hand_ran.js at no window
+req|window|sinks|a connected script's src: taken out|result|ok undefined undefined
+req|window|sinks|a connected script's src: taken out|calls|later url(tt_hand_ran.js) ; later answer: string tt_hand_ran.js at the frame, out of it
+req|window|sinks|a connected script's src: its frame removed|result|ok undefined undefined
+req|window|sinks|a connected script's src: its frame removed|calls|later url(tt_hand_ran.js) ; later answer: string tt_hand_ran.js at the frame
+req|window|sinks|a connected script's src: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|a connected script's src: put in the page, null answered|calls|later url(tt_hand_ran.js) ; later answer: throws TypeError ; later heard HTMLScriptElement src
+req|window|sinks|a connected script's src by setAttribute: put in the page|result|ok undefined undefined
+req|window|sinks|a connected script's src by setAttribute: put in the page|calls|later url(tt_hand_ran.js) ; later answer: string tt_hand_ran.js at the page ; later the file ran in the page
+req|window|sinks|a connected script's src by setAttribute: put in a document with no window|result|ok undefined undefined
+req|window|sinks|a connected script's src by setAttribute: put in a document with no window|calls|later url(tt_hand_ran.js) ; later answer: string tt_hand_ran.js at no window
+req|window|sinks|a connected script's src by setAttribute: taken out|result|ok undefined undefined
+req|window|sinks|a connected script's src by setAttribute: taken out|calls|later url(tt_hand_ran.js) ; later answer: string tt_hand_ran.js at the frame, out of it
+req|window|sinks|a connected script's src by setAttribute: its frame removed|result|ok undefined undefined
+req|window|sinks|a connected script's src by setAttribute: its frame removed|calls|later url(tt_hand_ran.js) ; later answer: string tt_hand_ran.js at the frame
+req|window|sinks|a connected script's src by setAttribute: put in the page, null answered|result|ok undefined undefined
+req|window|sinks|a connected script's src by setAttribute: put in the page, null answered|calls|later url(tt_hand_ran.js) ; later answer: throws TypeError ; later heard HTMLScriptElement src
+req|window|attributes|setAttribute of a handler: put in the page|result|ok undefined undefined
+req|window|attributes|setAttribute of a handler: put in the page|calls|later script(go()) ; later ran in the page, no currentScript ; later answer: string true at the page
+req|window|attributes|setAttribute of a handler: put in a document with no window|result|ok undefined undefined
+req|window|attributes|setAttribute of a handler: put in a document with no window|calls|later script(go()) ; later answer: string true at no window
+req|window|attributes|setAttribute of a handler: taken out|result|ok undefined undefined
+req|window|attributes|setAttribute of a handler: taken out|calls|later script(go()) ; later answer: string true at the frame, out of it
+req|window|attributes|setAttribute of a handler: its frame removed|result|ok undefined undefined
+req|window|attributes|setAttribute of a handler: its frame removed|calls|later script(go()) ; later answer: string true at the frame
+req|window|attributes|setAttribute of a handler: put in the page, null answered|result|ok undefined undefined
+req|window|attributes|setAttribute of a handler: put in the page, null answered|calls|later script(go()) ; later answer: throws TypeError ; later heard Element onclick
+req|window|attributes|setAttributeNS of a handler: put in the page|result|ok undefined undefined
+req|window|attributes|setAttributeNS of a handler: put in the page|calls|later script(go()) ; later answer: string true at the page
+req|window|attributes|setAttributeNS of a handler: put in a document with no window|result|ok undefined undefined
+req|window|attributes|setAttributeNS of a handler: put in a document with no window|calls|later script(go()) ; later answer: string true at no window
+req|window|attributes|setAttributeNS of a handler: taken out|result|ok undefined undefined
+req|window|attributes|setAttributeNS of a handler: taken out|calls|later script(go()) ; later answer: string true at the frame, out of it
+req|window|attributes|setAttributeNS of a handler: its frame removed|result|ok undefined undefined
+req|window|attributes|setAttributeNS of a handler: its frame removed|calls|later script(go()) ; later answer: string true at the frame
+req|window|attributes|setAttributeNS of a handler: put in the page, null answered|result|ok undefined undefined
+req|window|attributes|setAttributeNS of a handler: put in the page, null answered|calls|later script(go()) ; later answer: throws TypeError ; later heard Element onclick
+req|window|attributes|setAttributeNode of a handler: put in the page|result|ok undefined undefined
+req|window|attributes|setAttributeNode of a handler: put in the page|calls|later script(go()) ; later answer: string true the page at the page
+req|window|attributes|setAttributeNode of a handler: put in a document with no window|result|ok undefined undefined
+req|window|attributes|setAttributeNode of a handler: put in a document with no window|calls|later script(go()) ; later answer: string true no window at no window
+req|window|attributes|setAttributeNode of a handler: taken out|result|ok undefined undefined
+req|window|attributes|setAttributeNode of a handler: taken out|calls|later script(go()) ; later answer: string true the frame at the frame, out of it
+req|window|attributes|setAttributeNode of a handler: its frame removed|result|ok undefined undefined
+req|window|attributes|setAttributeNode of a handler: its frame removed|calls|later script(go()) ; later answer: string true the frame at the frame
+req|window|attributes|setAttributeNode of a handler: put in the page, null answered|result|ok undefined undefined
+req|window|attributes|setAttributeNode of a handler: put in the page, null answered|calls|later script(go()) ; later answer: throws TypeError ; later heard Element onclick
+req|window|attributes|an attached Attr's value: put in the page|result|ok undefined undefined
+req|window|attributes|an attached Attr's value: put in the page|calls|later script(go()) ; later ran in the page, no currentScript ; later answer: string true at the page
+req|window|attributes|an attached Attr's value: put in a document with no window|result|ok undefined undefined
+req|window|attributes|an attached Attr's value: put in a document with no window|calls|later script(go()) ; later answer: string true at no window
+req|window|attributes|an attached Attr's value: taken out|result|ok undefined undefined
+req|window|attributes|an attached Attr's value: taken out|calls|later script(go()) ; later answer: string true at the frame, out of it
+req|window|attributes|an attached Attr's value: its frame removed|result|ok undefined undefined
+req|window|attributes|an attached Attr's value: its frame removed|calls|later script(go()) ; later answer: string true at the frame
+req|window|attributes|an attached Attr's value: put in the page, null answered|result|ok undefined undefined
+req|window|attributes|an attached Attr's value: put in the page, null answered|calls|later script(go()) ; later answer: throws TypeError ; later heard Element onclick
+req|window|attributes|an iframe's srcdoc: put in the page|result|ok undefined undefined
+req|window|attributes|an iframe's srcdoc: put in the page|calls|later html(<script>top.TTS.log('srcdoc ran')</script>) ; later answer: string true at the page ; later srcdoc ran
+req|window|attributes|an iframe's srcdoc: put in a document with no window|result|ok undefined undefined
+req|window|attributes|an iframe's srcdoc: put in a document with no window|calls|later html(<script>top.TTS.log('srcdoc ran')</script>) ; later answer: string true at no window
+req|window|attributes|an iframe's srcdoc: taken out|result|ok undefined undefined
+req|window|attributes|an iframe's srcdoc: taken out|calls|later html(<script>top.TTS.log('srcdoc ran')</script>) ; later answer: string true at the frame, out of it
+req|window|attributes|an iframe's srcdoc: its frame removed|result|ok undefined undefined
+req|window|attributes|an iframe's srcdoc: its frame removed|calls|later html(<script>top.TTS.log('srcdoc ran')</script>) ; later answer: string true at the frame
+req|window|attributes|an iframe's srcdoc: put in the page, null answered|result|ok undefined undefined
+req|window|attributes|an iframe's srcdoc: put in the page, null answered|calls|later html(<script>top.TTS.log('srcdoc ran')</script>) ; later answer: throws TypeError ; later heard HTMLIFrameElement srcdoc
+req|window|attributes|an embed's src: put in the page|result|ok undefined undefined
+req|window|attributes|an embed's src: put in the page|calls|later url(tt_hand_empty.html?embed) ; later answer: string tt_hand_empty.html?embed at the page
+req|window|attributes|an embed's src: put in a document with no window|result|ok undefined undefined
+req|window|attributes|an embed's src: put in a document with no window|calls|later url(tt_hand_empty.html?embed) ; later answer: string tt_hand_empty.html?embed at no window
+req|window|attributes|an embed's src: taken out|result|ok undefined undefined
+req|window|attributes|an embed's src: taken out|calls|later url(tt_hand_empty.html?embed) ; later answer: string tt_hand_empty.html?embed at the frame, out of it
+req|window|attributes|an embed's src: its frame removed|result|ok undefined undefined
+req|window|attributes|an embed's src: its frame removed|calls|later url(tt_hand_empty.html?embed) ; later answer: string tt_hand_empty.html?embed at the frame
+req|window|attributes|an embed's src: put in the page, null answered|result|ok undefined undefined
+req|window|attributes|an embed's src: put in the page, null answered|calls|later url(tt_hand_empty.html?embed) ; later answer: throws TypeError ; later heard HTMLEmbedElement src
+req|window|attributes|an object's data: put in the page|result|ok undefined undefined
+req|window|attributes|an object's data: put in the page|calls|later url(tt_hand_empty.html?object) ; later answer: string tt_hand_empty.html?object at the page
+req|window|attributes|an object's data: put in a document with no window|result|ok undefined undefined
+req|window|attributes|an object's data: put in a document with no window|calls|later url(tt_hand_empty.html?object) ; later answer: string tt_hand_empty.html?object at no window
+req|window|attributes|an object's data: taken out|result|ok undefined undefined
+req|window|attributes|an object's data: taken out|calls|later url(tt_hand_empty.html?object) ; later answer: string tt_hand_empty.html?object at the frame, out of it
+req|window|attributes|an object's data: its frame removed|result|ok undefined undefined
+req|window|attributes|an object's data: its frame removed|calls|later url(tt_hand_empty.html?object) ; later answer: string tt_hand_empty.html?object at the frame
+req|window|attributes|an object's data: put in the page, null answered|result|ok undefined undefined
+req|window|attributes|an object's data: put in the page, null answered|calls|later url(tt_hand_empty.html?object) ; later answer: throws TypeError ; later heard HTMLObjectElement data
+req|window|attributes|createContextualFragment, the range in it: put in the page|result|ok undefined undefined
+req|window|attributes|createContextualFragment, the range in it: put in the page|calls|later html(<p>x</p>) ; later answer: string 1 of the frame, its range in BODY at the page
+req|window|attributes|createContextualFragment, the range in it: put in a document with no window|result|ok undefined undefined
+req|window|attributes|createContextualFragment, the range in it: put in a document with no window|calls|later html(<p>x</p>) ; later answer: string 1 of the frame, its range in BODY at no window
+req|window|attributes|createContextualFragment, the range in it: taken out|result|ok undefined undefined
+req|window|attributes|createContextualFragment, the range in it: taken out|calls|later html(<p>x</p>) ; later answer: string 1 of the frame, its range in BODY at the frame, out of it
+req|window|attributes|createContextualFragment, the range in it: its frame removed|result|ok undefined undefined
+req|window|attributes|createContextualFragment, the range in it: its frame removed|calls|later html(<p>x</p>) ; later answer: string 1 of the frame, its range in DIV at the frame
+req|window|attributes|createContextualFragment, the range in it: put in the page, null answered|result|ok undefined undefined
+req|window|attributes|createContextualFragment, the range in it: put in the page, null answered|calls|later html(<p>x</p>) ; later answer: throws TypeError ; later heard Range createContextualFragment
+req|window|attributes|createContextualFragment: its range moved to a node of the page|result|ok undefined undefined
+req|window|attributes|createContextualFragment: its range moved to a node of the page|calls|later html(<p>x</p>) ; later answer: string 1 of the page
+req|window|attributes|createContextualFragment: its range moved to a node a context changes|result|ok undefined undefined
+req|window|attributes|createContextualFragment: its range moved to a node a context changes|calls|later html(<tr><td>x</td></tr>) ; later answer: string TBODY
+req|window|attributes|parseFromString: its frame removed|result|ok undefined undefined
+req|window|attributes|parseFromString: its frame removed|calls|later html(<p>x</p>) ; later answer: string <p>x</p> tt_hand_empty.html
+req|window|attributes|parseHTMLUnsafe: its frame removed|result|ok undefined undefined
+req|window|attributes|parseHTMLUnsafe: its frame removed|calls|later html(<p>x</p>) ; later answer: string <p>x</p>
+req|window|attributes|setInterval: its frame removed|result|ok undefined undefined
+req|window|attributes|setInterval: its frame removed|calls|later script(go()) ; later answer: string number
+req|window|attributes|new Worker: its frame removed|result|ok undefined undefined
+req|window|attributes|new Worker: its frame removed|calls|later url(tt_hand_mark.js) ; later answer: string [object Worker] [object Worker]
+req|window|scripts|a script at prepare: its type taken away from running|result|ok undefined undefined
+req|window|scripts|a script at prepare: its type taken away from running|calls|later script(go()) ; later changed ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame
+req|window|scripts|a script at prepare: its type taken away from running, null answered|result|ok undefined undefined
+req|window|scripts|a script at prepare: its type taken away from running, null answered|calls|later script(go()) ; later changed ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame ; later heard HTMLScriptElement text
+req|window|scripts|a script at prepare: given a src|result|ok undefined undefined
+req|window|scripts|a script at prepare: given a src|calls|later script(go()) ; later script(go()) ; later changed ; later connected ; later answer: string the frame ; later the file ran in the frame ; later the file ran in the frame
+req|window|scripts|a script at prepare: given a src, null answered|result|ok undefined undefined
+req|window|scripts|a script at prepare: given a src, null answered|calls|later script(go()) ; later script(go()) ; later changed ; later connected ; later answer: string the frame ; later heard HTMLScriptElement text ; later heard HTMLScriptElement text ; later the file ran in the frame ; later the file ran in the frame
+req|window|scripts|a script at prepare: its text removed|result|ok undefined undefined
+req|window|scripts|a script at prepare: its text removed|calls|later script(go()) ; later changed ; later ran in the frame ; later connected ; later answer: string the frame
+req|window|scripts|a script at prepare: its text removed, null answered|result|ok undefined undefined
+req|window|scripts|a script at prepare: its text removed, null answered|calls|later script(go()) ; later changed ; later connected ; later answer: string the frame ; later heard HTMLScriptElement text
+req|window|scripts|a script at prepare: moved in its document|result|ok undefined undefined
+req|window|scripts|a script at prepare: moved in its document|calls|later script(go()) ; later script(go()) ; later ran in the frame ; later changed ; later ran in the frame ; later connected ; later answer: string the frame
+req|window|scripts|a script at prepare: moved in its document, null answered|result|ok undefined undefined
+req|window|scripts|a script at prepare: moved in its document, null answered|calls|later script(go()) ; later script(go()) ; later changed ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame ; later heard HTMLScriptElement text ; later heard HTMLScriptElement text
+req|window|scripts|a script at prepare: put in a document with no window|result|ok undefined undefined
+req|window|scripts|a script at prepare: put in a document with no window|calls|later script(go()) ; later script(go()) ; later changed ; later connected ; later answer: string the frame
+req|window|scripts|a script at prepare: put in a document with no window, null answered|result|ok undefined undefined
+req|window|scripts|a script at prepare: put in a document with no window, null answered|calls|later script(go()) ; later script(go()) ; later changed ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame ; later heard HTMLScriptElement text ; later heard HTMLScriptElement text
+req|window|scripts|a script at prepare: put in a document with no window and back|result|ok undefined undefined
+req|window|scripts|a script at prepare: put in a document with no window and back|calls|later script(go()) ; later script(go()) ; later changed ; later ran in the frame ; later connected ; later answer: string the frame
+req|window|scripts|a script at prepare: put in a document with no window and back, null answered|result|ok undefined undefined
+req|window|scripts|a script at prepare: put in a document with no window and back, null answered|calls|later script(go()) ; later script(go()) ; later script(go()) ; later changed ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame ; later heard HTMLScriptElement text ; later heard HTMLScriptElement text ; later heard HTMLScriptElement text
+req|window|scripts|a script at prepare: document.open()|result|ok undefined undefined
+req|window|scripts|a script at prepare: document.open()|calls|later script(go()) ; later changed ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame
+req|window|scripts|a script at prepare: document.open(), null answered|result|ok undefined undefined
+req|window|scripts|a script at prepare: document.open(), null answered|calls|later script(go()) ; later changed ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame
+req|window|scripts|a script at prepare: its type made one that runs|result|ok undefined undefined
+req|window|scripts|a script at prepare: its type made one that runs|calls|later script(go()) ; later changed ; later ran in the frame ; later connected ; later answer: string the frame
+req|window|scripts|a script with a src at prepare: its src removed|result|ok undefined undefined
+req|window|scripts|a script with a src at prepare: its src removed|calls|later script(go()) ; later changed ; later ran in the frame ; later connected ; later answer: string the frame
+req|window|scripts|a script at prepare with no window: left|result|ok undefined undefined
+req|window|scripts|a script at prepare with no window: left|calls|later script(go()) ; later connected ; later answer: string the frame
+req|window|scripts|a script at prepare with no window: its type taken away from running|result|ok undefined undefined
+req|window|scripts|a script at prepare with no window: its type taken away from running|calls|later script(go()) ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame
+req|window|scripts|a script at prepare with no window: its type made one that runs|result|ok undefined undefined
+req|window|scripts|a script at prepare with no window: its type made one that runs|calls|later script(go()) ; later connected ; later answer: string the frame
+req|window|scripts|a script at prepare with no window: its text removed|result|ok undefined undefined
+req|window|scripts|a script at prepare with no window: its text removed|calls|later script(go()) ; later connected ; later answer: string the frame
+req|window|scripts|a script at prepare with no window: taken out|result|ok undefined undefined
+req|window|scripts|a script at prepare with no window: taken out|calls|later script(go()) ; later connected ; later script(go()) ; later ran in the frame ; later answer: string the frame
+req|window|scripts|a script at prepare with no window: put in the frame|result|ok undefined undefined
+req|window|scripts|a script at prepare with no window: put in the frame|calls|later script(go()) ; later script(go()) ; later ran in the frame ; later ran in the frame ; later connected ; later answer: string the frame
+req|window|scripts|two scripts connected: the first check takes the second out|result|ok undefined undefined
+req|window|scripts|two scripts connected: the first check takes the second out|calls|later script(go()) ; later ran in the frame ; later answer: string the frame the frame, out of it
+req|window|scripts|two scripts connected: the first check moves the second to the page|result|ok undefined undefined
+req|window|scripts|two scripts connected: the first check moves the second to the page|calls|later script(go()) ; later ran in the frame ; later answer: string the frame the page ; later the page heard HTMLScriptElement text ; later the page heard HTMLScriptElement text
+req|window|addresses|document.write: its document written by another|result|ok undefined undefined
+req|window|addresses|document.write: its document written by another|calls|later html(<p>out</p>) ; later html(<b>in</b>) ; later answer: string <html><head></head><body><p>out</p></body></html>
+req|window|addresses|document.write: its parser closed|result|ok undefined undefined
+req|window|addresses|document.write: its parser closed|calls|later html(<p>out</p>) ; later answer: string <html><head></head><body><p>out</p></body></html>
+req|window|addresses|a javascript: address: left|result|ok undefined undefined
+req|window|addresses|a javascript: address: left|calls|later answer: string  ; later Location href ; later ran in the inner frame ; later later at ?inner made
+req|window|addresses|a javascript: address: left, null answered|result|ok undefined undefined
+req|window|addresses|a javascript: address: left, null answered|calls|later answer: string  ; later Location href ; later later at ?inner \n
+req|window|addresses|a javascript: address: its frame removed|result|ok undefined undefined
+req|window|addresses|a javascript: address: its frame removed|calls|later answer: string  ; later Location href ; later later at nothing
+req|window|addresses|a javascript: address: its frame removed, null answered|result|ok undefined undefined
+req|window|addresses|a javascript: address: its frame removed, null answered|calls|later answer: string  ; later Location href ; later later at nothing
+req|window|addresses|a javascript: address: its frame moved|result|ok undefined undefined
+req|window|addresses|a javascript: address: its frame moved|calls|later answer: string  ; later Location href ; later later at  
+req|window|addresses|a javascript: address: its frame moved, null answered|result|ok undefined undefined
+req|window|addresses|a javascript: address: its frame moved, null answered|calls|later answer: string  ; later Location href ; later later at  
+req|window|addresses|a javascript: address: its frame given another src|result|ok undefined undefined
+req|window|addresses|a javascript: address: its frame given another src|calls|later answer: string  ; later Location href ; later ran in the inner frame ; later later at ?other \n
+req|window|addresses|a javascript: address: its frame given another src, null answered|result|ok undefined undefined
+req|window|addresses|a javascript: address: its frame given another src, null answered|calls|later answer: string  ; later Location href ; later later at ?other \n
+req|window|addresses|a javascript: address: its own location set|result|ok undefined undefined
+req|window|addresses|a javascript: address: its own location set|calls|later answer: string  ; later Location href ; later ran in the inner frame ; later later at ?own \n
+req|window|addresses|a javascript: address: its own location set, null answered|result|ok undefined undefined
+req|window|addresses|a javascript: address: its own location set, null answered|calls|later answer: string  ; later Location href ; later later at ?own \n
+req|window|addresses|a javascript: address: its document opened|result|ok undefined undefined
+req|window|addresses|a javascript: address: its document opened|calls|later answer: string  ; later Location href ; later later at  null
+req|window|addresses|a javascript: address: its document opened, null answered|result|ok undefined undefined
+req|window|addresses|a javascript: address: its document opened, null answered|calls|later answer: string  ; later Location href ; later later at  null
+req|window|addresses|a javascript: address: its fragment set|result|ok undefined undefined
+req|window|addresses|a javascript: address: its fragment set|calls|later answer: string  ; later Location href ; later ran in the inner frame ; later later at ?inner made
+req|window|addresses|a javascript: address: its fragment set, null answered|result|ok undefined undefined
+req|window|addresses|a javascript: address: its fragment set, null answered|calls|later answer: string  ; later Location href ; later later at ?inner \n
+req|window|addresses|a javascript: address: the outer frame removed|result|ok undefined undefined
+req|window|addresses|a javascript: address: the outer frame removed|calls|later answer: string  ; later Location href
+req|window|addresses|a javascript: address: the outer frame removed, null answered|result|ok undefined undefined
+req|window|addresses|a javascript: address: the outer frame removed, null answered|calls|later answer: string  ; later Location href

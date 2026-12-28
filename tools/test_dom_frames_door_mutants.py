@@ -418,9 +418,11 @@ mutants = [
     ('sandbox-own-binding-origin', CORE,
      '    if ((selected.sandbox & WAY_SANDBOX_ORIGIN) && (!origin || !origin->opaque)) {\n', '    if (false) {\n'),
     ('sandbox-told-every-time', CORE, '    if (dom->sandbox_told & flag) return;\n', ''),
-    ('sandbox-verb-script-offered', WINDOW,
-     '        if (d_in_window_tree(owner, script) && d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {\n',
-     '        if (false) {\n'),
+    # A verb's script is refused at two places (script_prepare's is for one its
+    # policy moved), so what is broken is the marking, not the refusal.
+    ('sandbox-verb-script-unmarked', WINDOW,
+     '            if (runs && d_script_mark(owner, script) == 1)\n',
+     '            if (runs && !owner->closed)\n'),
     ('sandbox-parser-script-runs', WINDOW,
      '    if (marked != 1 || !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS)) return marked;\n', '    return marked;\n'),
     ('sandbox-import-map-parsed', IMPORTMAP,

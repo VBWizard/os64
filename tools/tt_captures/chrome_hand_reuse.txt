@@ -1,0 +1,112 @@
+none|hand|reuse|the first document, innerHTML, the default answering same||is given
+none|hand|reuse|the first document, script.text, the default answering same||ran given
+none|hand|reuse|the first document, a script's text node, the default answering same||ran given
+none|hand|reuse|the first document, eval, the default answering same||ran given
+none|hand|reuse|the first document, Function, the default answering same||ran given
+none|hand|reuse|the first document, a string timer, the default answering same||ran given
+none|hand|reuse|the first document, a javascript: address, the default answering same||ran given
+none|hand|reuse|the first document, innerHTML, the default answering changed||is given
+none|hand|reuse|the first document, script.text, the default answering changed||ran given
+none|hand|reuse|the first document, a script's text node, the default answering changed||ran given
+none|hand|reuse|the first document, eval, the default answering changed||ran given
+none|hand|reuse|the first document, Function, the default answering changed||ran given
+none|hand|reuse|the first document, a string timer, the default answering changed||ran given
+none|hand|reuse|the first document, a javascript: address, the default answering changed||ran given
+none|hand|reuse|the first document, innerHTML, the default answering null||is given
+none|hand|reuse|the first document, script.text, the default answering null||ran given
+none|hand|reuse|the first document, a script's text node, the default answering null||ran given
+none|hand|reuse|the first document, eval, the default answering null||ran given
+none|hand|reuse|the first document, Function, the default answering null||ran given
+none|hand|reuse|the first document, a string timer, the default answering null||ran given
+none|hand|reuse|the first document, a javascript: address, the default answering null||ran given
+none|hand|reuse|the first document, innerHTML, the default answering a throw||is given
+none|hand|reuse|the first document, script.text, the default answering a throw||ran given
+none|hand|reuse|the first document, a script's text node, the default answering a throw||ran given
+none|hand|reuse|the first document, eval, the default answering a throw||ran given
+none|hand|reuse|the first document, Function, the default answering a throw||ran given
+none|hand|reuse|the first document, a string timer, the default answering a throw||ran given
+none|hand|reuse|the first document, a javascript: address, the default answering a throw||ran given
+none|hand|reuse|the second document, innerHTML, the default answering same||is given
+none|hand|reuse|the second document, script.text, the default answering same||ran given
+none|hand|reuse|the second document, a script's text node, the default answering same||ran given
+none|hand|reuse|the second document, eval, the default answering same||ran given
+none|hand|reuse|the second document, Function, the default answering same||ran given
+none|hand|reuse|the second document, a string timer, the default answering same||ran given
+none|hand|reuse|the second document, a javascript: address, the default answering same||ran given
+none|hand|reuse|the second document, innerHTML, the default answering changed||is given
+none|hand|reuse|the second document, script.text, the default answering changed||ran given
+none|hand|reuse|the second document, a script's text node, the default answering changed||ran given
+none|hand|reuse|the second document, eval, the default answering changed||ran given
+none|hand|reuse|the second document, Function, the default answering changed||ran given
+none|hand|reuse|the second document, a string timer, the default answering changed||ran given
+none|hand|reuse|the second document, a javascript: address, the default answering changed||ran given
+none|hand|reuse|the second document, innerHTML, the default answering null||is given
+none|hand|reuse|the second document, script.text, the default answering null||ran given
+none|hand|reuse|the second document, a script's text node, the default answering null||ran given
+none|hand|reuse|the second document, eval, the default answering null||ran given
+none|hand|reuse|the second document, Function, the default answering null||ran given
+none|hand|reuse|the second document, a string timer, the default answering null||ran given
+none|hand|reuse|the second document, a javascript: address, the default answering null||ran given
+none|hand|reuse|the second document, innerHTML, the default answering a throw||is given
+none|hand|reuse|the second document, script.text, the default answering a throw||ran given
+none|hand|reuse|the second document, a script's text node, the default answering a throw||ran given
+none|hand|reuse|the second document, eval, the default answering a throw||ran given
+none|hand|reuse|the second document, Function, the default answering a throw||ran given
+none|hand|reuse|the second document, a string timer, the default answering a throw||ran given
+none|hand|reuse|the second document, a javascript: address, the default answering a throw||ran given
+req|hand|reuse|the first document, innerHTML, the default answering same||asked "given" for Element innerHTML; is given
+req|hand|reuse|the first document, script.text, the default answering same||asked "parent.ran('given')" for HTMLScriptElement text; ran given
+req|hand|reuse|the first document, a script's text node, the default answering same||asked "parent.ran('given')" for HTMLScriptElement text; ran given
+req|hand|reuse|the first document, eval, the default answering same||ran given
+req|hand|reuse|the first document, Function, the default answering same||ran given
+req|hand|reuse|the first document, a string timer, the default answering same||asked "parent.ran('given')" for Window setTimeout; ran given
+req|hand|reuse|the first document, a javascript: address, the default answering same||asked "void parent.ran('given')" for Location href; ran given
+req|hand|reuse|the first document, innerHTML, the default answering changed||asked "given" for Element innerHTML; is changed
+req|hand|reuse|the first document, script.text, the default answering changed||asked "parent.ran('given')" for HTMLScriptElement text; ran changed
+req|hand|reuse|the first document, a script's text node, the default answering changed||asked "parent.ran('given')" for HTMLScriptElement text; ran changed
+req|hand|reuse|the first document, eval, the default answering changed||ran given
+req|hand|reuse|the first document, Function, the default answering changed||ran given
+req|hand|reuse|the first document, a string timer, the default answering changed||asked "parent.ran('given')" for Window setTimeout; ran changed
+req|hand|reuse|the first document, a javascript: address, the default answering changed||asked "void parent.ran('given')" for Location href; ran changed
+req|hand|reuse|the first document, innerHTML, the default answering null||asked "given" for Element innerHTML; is given
+req|hand|reuse|the first document, script.text, the default answering null||asked "parent.ran('given')" for HTMLScriptElement text; ran given
+req|hand|reuse|the first document, a script's text node, the default answering null||asked "parent.ran('given')" for HTMLScriptElement text; ran given
+req|hand|reuse|the first document, eval, the default answering null||ran given
+req|hand|reuse|the first document, Function, the default answering null||ran given
+req|hand|reuse|the first document, a string timer, the default answering null||asked "parent.ran('given')" for Window setTimeout; ran given
+req|hand|reuse|the first document, a javascript: address, the default answering null||asked "void parent.ran('given')" for Location href; ran given
+req|hand|reuse|the first document, innerHTML, the default answering a throw||throws RangeError; asked "given" for Element innerHTML
+req|hand|reuse|the first document, script.text, the default answering a throw||throws RangeError; asked "parent.ran('given')" for HTMLScriptElement text
+req|hand|reuse|the first document, a script's text node, the default answering a throw||asked "parent.ran('given')" for HTMLScriptElement text
+req|hand|reuse|the first document, eval, the default answering a throw||ran given
+req|hand|reuse|the first document, Function, the default answering a throw||ran given
+req|hand|reuse|the first document, a string timer, the default answering a throw||throws RangeError; asked "parent.ran('given')" for Window setTimeout
+req|hand|reuse|the first document, a javascript: address, the default answering a throw||asked "void parent.ran('given')" for Location href
+req|hand|reuse|the second document, innerHTML, the default answering same||is given
+req|hand|reuse|the second document, script.text, the default answering same||ran given
+req|hand|reuse|the second document, a script's text node, the default answering same||ran given
+req|hand|reuse|the second document, eval, the default answering same||ran given
+req|hand|reuse|the second document, Function, the default answering same||ran given
+req|hand|reuse|the second document, a string timer, the default answering same||ran given
+req|hand|reuse|the second document, a javascript: address, the default answering same||ran given
+req|hand|reuse|the second document, innerHTML, the default answering changed||is given
+req|hand|reuse|the second document, script.text, the default answering changed||ran given
+req|hand|reuse|the second document, a script's text node, the default answering changed||ran given
+req|hand|reuse|the second document, eval, the default answering changed||ran given
+req|hand|reuse|the second document, Function, the default answering changed||ran given
+req|hand|reuse|the second document, a string timer, the default answering changed||ran given
+req|hand|reuse|the second document, a javascript: address, the default answering changed||ran given
+req|hand|reuse|the second document, innerHTML, the default answering null||is given
+req|hand|reuse|the second document, script.text, the default answering null||ran given
+req|hand|reuse|the second document, a script's text node, the default answering null||ran given
+req|hand|reuse|the second document, eval, the default answering null||ran given
+req|hand|reuse|the second document, Function, the default answering null||ran given
+req|hand|reuse|the second document, a string timer, the default answering null||ran given
+req|hand|reuse|the second document, a javascript: address, the default answering null||ran given
+req|hand|reuse|the second document, innerHTML, the default answering a throw||is given
+req|hand|reuse|the second document, script.text, the default answering a throw||ran given
+req|hand|reuse|the second document, a script's text node, the default answering a throw||ran given
+req|hand|reuse|the second document, eval, the default answering a throw||ran given
+req|hand|reuse|the second document, Function, the default answering a throw||ran given
+req|hand|reuse|the second document, a string timer, the default answering a throw||ran given
+req|hand|reuse|the second document, a javascript: address, the default answering a throw||ran given

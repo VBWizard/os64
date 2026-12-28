@@ -37,8 +37,6 @@ static const char kTtDifferences[] =
     "function ttTags(sink){var out=[];capture.split('\\n').forEach(function(l){var p=l.split('|');"
     "if(p[0]==='none'&&p[1]===__ttrealm&&p[2]==='sink'&&p[3]===sink)out.push(p[4].split(' ').pop());});return out;}"
     "var differences=["
-    /* DEBTS.md, "outerHTML has no setter". */
-    "['^(window|frame|sandboxed)$','^sink\\\\|Element\\\\.outerHTML\\\\|','outerHTML has no setter (DEBTS.md)'],"
     /* TRUSTED_TYPES.md § 3.1, row 10. */
     "['^(window|frame|sandboxed)$','^sink\\\\|execCommand insertHTML\\\\|','libdom has no execCommand (TRUSTED_TYPES.md row 10)'],"
     /* A frame's document is the host's to make (IFRAME.md); the fixture
@@ -353,14 +351,6 @@ static const char kTtPageCompare[] =
     /* DEBTS.md, "A DataCloneError's message is not Chrome's". */
     "['clone','^(structuredClone|postMessage) throws DataCloneError: ','the clone refuses in its own words',"
     "function(c,h){return /^[A-Za-z]+ throws DataCloneError: /.test(h)&&c.split(':')[0]===h.split(':')[0];}],"
-    /* DEBTS.md, "`setHTMLUnsafe` and its family take no Sanitizer" (its
-     * runScripts half). */
-    "['arguments','[{]runScripts[}]','the options dictionary has no runScripts',"
-    "function(c,h){return c.replace('{runScripts}','{}')===h;}],"
-    "['arguments','^the runScripts handed on, ','the options dictionary has no runScripts',"
-    "function(c,h){return c.replace(/boolean (true|false)$/,'undefined undefined')===h;}],"
-    "['options',' a Proxy of trusted options = ','runScripts is not read',"
-    "function(c,h){return c.replace('proxy runScripts,','')===h;}],"
     /* TRUSTED_TYPES.md § 3.2, who takes parser options. */
     "['options','^methods of ','no stream methods',"
     "function(c,h){return c.replace(/stream[A-Za-z]+,?/g,'').replace(/,$/,'')===h;}],"
@@ -487,22 +477,6 @@ static void tt_page_case(const char *name, const char *capture, size_t capture_l
     free(page);
 }
 
-/* What the parse of a page is given by document.write, kept as text. */
-typedef struct {
-    char text[256];
-    size_t length;
-} TtWritten;
-
-static int64_t tt_write(void *opaque, const char *text, size_t length)
-{
-    TtWritten *w = opaque;
-    if (length >= sizeof(w->text) - w->length) return OS64_HTML_NO_MEMORY;
-    memcpy(w->text + w->length, text, length);
-    w->length += length;
-    w->text[w->length] = 0;
-    return OS64_HTML_OK;
-}
-
 /* tt_hand_written.html, whose script writes into its own parse: what it
  * writes is the text of Chrome's body. */
 static void tt_written_case(const char *capture)
@@ -544,21 +518,25 @@ static void tt_written_case(const char *capture)
  * commit": nothing is kept half-made, and a refused createPolicy takes no
  * name). Each step is
  * [setup, the step, after a refusal, after a success, whether the step
- * allocates in the binding]: the step runs as `step()` in a task with the
- * cut armed; the check that follows runs without it, and retries what was
+ * allocates in the binding, the window's policies or NULL, whether the
+ * step reports what it catches]: the step runs as `step()` in a task with
+ * the cut armed; the check that follows runs without it, and retries what was
  * refused. An engine refusal the engine cannot answer with an exception
  * fails the runtime, which then runs nothing more (libjs CONTRACT.md,
  * FAILED_RUNTIME),
  * so it has no retry; it must still leave nothing pending and nothing
- * leaked. The engine's small allocations reach the count only in the
+ * leaked. A step that reports is let off the first there, since on a failed
+ * runtime the report's own event throws and nothing is left to hear it. The engine's small allocations reach the count only in the
  * sanitized profile (dom_host_engine_counts_every_allocation). */
 static const struct {
     const char *name, *setup, *step, *refused, *succeeded;
     bool binding;
+    const char *policies;
+    bool reports;
 } kTtSweep[] = {
     {"the first read of trustedTypes", "", "return self.trustedTypes",
      "var t=trustedTypes;assert(t===trustedTypes&&t instanceof TrustedTypePolicyFactory,'the next read')",
-     "assert(trustedTypes instanceof TrustedTypePolicyFactory,'the factory')", true},
+     "assert(trustedTypes instanceof TrustedTypePolicyFactory,'the factory')", true, NULL, false},
     /* The options object is made in setup, not in the step, only because
      * of DEBTS.md "A closure made while memory is refused": whoever lands
      * that cure moves it back into the step. */
@@ -566,14 +544,45 @@ static const struct {
      "function mk(){return F.createPolicy('default',O)}", "return mk()",
      "assert(F.defaultPolicy===null,'nothing taken');var p=mk();"
      "assert(F.defaultPolicy===p&&String(p.createHTML('a'))==='a!','the name free after')",
-     "assert(F.defaultPolicy!==null&&F.defaultPolicy.name==='default','made')", false},
+     "assert(F.defaultPolicy!==null&&F.defaultPolicy.name==='default','made')", false, NULL, false},
     {"a policy's createHTML", "var P=trustedTypes.createPolicy('p',{createHTML:function(s){return s}})",
      "return P.createHTML('<b>x</b>')",
      "assert(String(P.createHTML('<b>y</b>'))==='<b>y</b>','the next value')",
-     "assert(trustedTypes.isHTML(P.createHTML('z')),'a value')", false},
+     "assert(trustedTypes.isHTML(P.createHTML('z')),'a value')", false, NULL, false},
     {"the first read of emptyHTML", "var F=trustedTypes", "return F.emptyHTML",
      "var e=F.emptyHTML;assert(e===F.emptyHTML&&String(e)===''&&F.isHTML(e),'the next read')",
-     "assert(F.emptyHTML===F.emptyHTML,'the same value')", false},
+     "assert(F.emptyHTML===F.emptyHTML,'the same value')", false, NULL, false},
+    /* Enforced: a sink refused memory leaves what it would have changed as
+     * it was, and never lets the string by. */
+    {"innerHTML a default policy answers", "trustedTypes.createPolicy('default',{createHTML:function(s){return s+'!'}});"
+     "var E=document.createElement('div')", "E.innerHTML='<b>x</b>'",
+     "assert(E.innerHTML==='','half written: '+E.innerHTML);E.innerHTML='y';assert(E.innerHTML==='y!','the next set')",
+     "assert(E.innerHTML==='<b>x</b>!','what the policy answered')", true, TT_REQUIRE, false},
+    {"innerHTML refused, and its event", "var H=0,E=document.createElement('div');"
+     "document.addEventListener('securitypolicyviolation',function(){H++})",
+     "try{E.innerHTML='x'}catch(e){if(!(e instanceof TypeError))throw e}",
+     "assert(E.innerHTML===''&&H<=1,'nothing written, one event at most')",
+     "assert(E.innerHTML===''&&H<=1,'nothing written, one event at most')", true, TT_REQUIRE, false},
+    {"setAttribute of a handler", "trustedTypes.createPolicy('default',{createScript:function(s){return s+'!'}});"
+     "var E=document.createElement('div')", "E.setAttribute('onclick','x')",
+     "var v=E.getAttribute('onclick');assert(v===null||v==='x!','half set: '+v)",
+     "assert(E.getAttribute('onclick')==='x!','what the policy answered')", true, TT_REQUIRE, false},
+    {"a script's text at prepare", "trustedTypes.createPolicy('default',{createScript:function(s){return s+'!'}});"
+     "var E=document.createElement('script');E.append('x')", "document.body.appendChild(E)",
+     "assert(E.textContent==='x','its text is its own')", "assert(E.isConnected&&E.textContent==='x','connected')",
+     true, TT_REQUIRE, false},
+    /* The exemption a handler's compile takes ends with it. */
+    {"a handler's compile", "var P=trustedTypes.createPolicy('p',{createScript:function(s){return s}}),"
+     "E=document.createElement('div');E.setAttribute('onclick',P.createScript('return 7'))", "return E.onclick",
+     "var no=false;try{Function('1')}catch(e){no=e instanceof EvalError}assert(no,'still exempt')",
+     "var no=false;try{Function('1')}catch(e){no=e instanceof EvalError}assert(no&&E.onclick()===7,'still exempt')",
+     true, TT_REQUIRE, true},
+    /* A policy there was no memory to keep closes the list: a name is
+     * refused, never let by. */
+    {"a <meta> policy heard", "var M=document.createElement('meta');M.httpEquiv='Content-Security-Policy';"
+     "M.content='trusted-types one'", "document.head.appendChild(M)",
+     "var no=false;try{trustedTypes.createPolicy('two',{})}catch(e){no=true}assert(no||!M.isConnected,'let by')",
+     "var no=false;try{trustedTypes.createPolicy('two',{})}catch(e){no=true}assert(no,'let by')", true, NULL, false},
 };
 
 static void tt_sweep_cases(void)
@@ -582,9 +591,12 @@ static void tt_sweep_cases(void)
     char source[640], label[200];
     for (size_t row = 0; row < sizeof(kTtSweep) / sizeof(kTtSweep[0]); row++) {
         for (int side = 0; side < 2; side++) {
-            size_t refused = 0, failed = 0, cut = 1;
+            size_t refused = 0, failed = 0, cuts = 0, cut = 1;
             for (; cut < 4096; cut++) {
-                DomFixture f = fixture_new(NULL);
+                os64_dom_options_t options = os64_dom_default_options();
+                options.policies = tt_policies(kTtSweep[row].policies != NULL ? kTtSweep[row].policies : "");
+                DomFixture f = fixture_new(&options);
+                way_csp_release(options.policies);
                 if (!fixture_ready(&f)) return;
                 os64_js_outcome_t out;
                 os64_js_realm_t *realm = os64_js_primary_realm(f.runtime, OS64_JS_ABI_ID, &out);
@@ -608,13 +620,16 @@ static void tt_sweep_cases(void)
                 check(opened && os64_js_task_end(f.runtime, OS64_JS_ABI_ID, &out) != OS64_JS_BUSY, label);
                 JS_FreeValue(ctx, step);
                 JS_FreeValue(ctx, global);
+                snprintf(label, sizeof(label), "tt sweep: %s leaves no handler's exemption", kTtSweep[row].name);
+                check(!f.binding->trusted_handler, label);
                 snprintf(label, sizeof(label), "tt sweep: %s leaves no exception pending", kTtSweep[row].name);
-                if (JS_HasException(ctx)) {
+                if (JS_HasException(ctx) && (healthy || !kTtSweep[row].reports)) {
                     fprintf(stderr, "tt sweep: %s, %s allocation %zu refused, the call answering %d:\n",
                             kTtSweep[row].name, kSide[side], cut, (int)called);
                     tt_report_exception(ctx, "tt sweep: left pending");
                     check(false, label);
                 }
+                if (met) cuts++;
                 if (!ran) refused++;
                 if (!healthy) failed++;
                 snprintf(source, sizeof(source), "%s%s", GPU_ASSERT,
@@ -627,12 +642,12 @@ static void tt_sweep_cases(void)
                 fixture_free(&f);
                 if (!met) break;
             }
-            printf("tt sweep: %s: %zu of its %s allocations refused, %zu failing the runtime\n", kTtSweep[row].name,
-                   refused, kSide[side], failed);
+            printf("tt sweep: %s: %zu of its %s allocations refused, %zu thrown, %zu failing the runtime\n",
+                   kTtSweep[row].name, cuts, kSide[side], refused, failed);
             snprintf(label, sizeof(label), "tt sweep: %s, %s: %s", kTtSweep[row].name, kSide[side],
                      side == 0 && !kTtSweep[row].binding ? "the step allocates nothing there" : "a refusal was met");
-            if (side == 0) check(kTtSweep[row].binding ? refused > 0 : refused == 0, label);
-            else if (dom_host_engine_counts_every_allocation) check(refused > 0, label);
+            if (side == 0) check(kTtSweep[row].binding == (cuts > 0), label);
+            else if (dom_host_engine_counts_every_allocation) check(cuts > 0, label);
         }
     }
 }
@@ -680,5 +695,6 @@ static void dom_tt_cases(void)
         chrome_agent = agent;
     }
     free(capture);
+    tt_enforce_cases();
     tt_sweep_cases();
 }

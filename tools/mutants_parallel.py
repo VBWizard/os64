@@ -144,7 +144,7 @@ parser.add_argument('harnesses', nargs='+', help='HARNESS.py[:WORKERS], from too
 parser.add_argument('--src', type=pathlib.Path, help='the tree to copy (default: this one)')
 parser.add_argument('--out', type=pathlib.Path, help='where the copies and logs go (default: a new temp directory)')
 parser.add_argument('--with', dest='extra', action='append', default=[],
-                    help='another top-level directory to copy')
+                    help='another top-level directory, or a top-level file, to copy')
 parser.add_argument('--jobs', type=int, default=2, help='compiles at once in each worker (HOST_BUILD_JOBS)')
 parser.add_argument('--only', help='exact mutant names, comma-separated: run these alone')
 parser.add_argument('--file-mib', type=int, default=FILE_MIB,
@@ -162,7 +162,8 @@ src = args.src or pathlib.Path(subprocess.check_output(['git', 'rev-parse', '--s
 # Absolute, because every worker runs from inside its own copy.
 out = (args.out or pathlib.Path(tempfile.mkdtemp(prefix='mutants.'))).resolve()
 out.mkdir(parents=True, exist_ok=True)
-dirs = TREE_DIRS + tuple(args.extra)
+files = tuple(e for e in args.extra if (src / e).is_file())
+dirs = TREE_DIRS + tuple(e for e in args.extra if e not in files)
 for d in dirs:
     if not (src / d).is_dir():
         sys.exit(f'mutants_parallel: {src / d} is not a directory')
@@ -422,6 +423,8 @@ def work(job):
     (root / MARK).write_text(RUN)
     for d in dirs:
         shutil.copytree(src / d, root / d, symlinks=True)
+    for f in files:
+        shutil.copy2(src / f, root / f)
     subprocess.run(['git', 'init', '-q', '.'], cwd=root, check=True)
     tmp = root / 'tmp'
     tmp.mkdir()

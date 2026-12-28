@@ -1,0 +1,41 @@
+# How deep settings scopes nest (0026): as deep as the stack allows. The bound
+# of 64 refused a scope where other engines throw at the stack's end: a page
+# whose Trusted Types policy, NodeFilter or forEach callback calls back into
+# the same member. A scope is opened by a native body that then calls into
+# the engine, whose stack check meets every such call, so a recursion ends
+# there, with the exception any other gets.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -2966,8 +2966,6 @@
+ static JSValue js_neutral_job_body(JSContext *ctx, JSJobEntry *e)
+ {
+     JSRuntime *rt = ctx->rt;
+-    if (rt->settings_depth == JS_SETTINGS_SCOPE_LIMIT)
+-        return JS_ThrowInternalError(ctx, "Job settings nesting limit");
+     JSContext *entry = rt->settings_entry, *backup = rt->settings_backup;
+     JSContext *current = rt->settings_current;
+     JSSettingsFrame *script = rt->settings_script_frame;
+@@ -3823,8 +3821,6 @@
+     rt = entry->rt;
+     if (rt->recovery_barrier)
+         return FALSE;
+-    if (rt->settings_depth == JS_SETTINGS_SCOPE_LIMIT)
+-        return FALSE;
+     previous_current = rt->settings_current;
+     rt->settings_current = entry;
+     previous_entry = rt->settings_entry;
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -565,8 +565,10 @@
+    with output and pending exception unchanged. A true result transfers body's
+    return value through out, including JS_EXCEPTION, after restoring scopes.
+    These scopes do not open tasks, drain jobs, validate browser lifecycle or
+-   change budgets. Bindings must supply captured callback context explicitly. */
+-#define JS_SETTINGS_SCOPE_LIMIT 64
++   change budgets. Bindings must supply captured callback context explicitly.
++   Scopes nest as deep as the stack allows: they have no bound of their own,
++   and the engine's stack check, at every call a body makes, ends a recursion
++   with the exception it gives any other. */
+ typedef JSValue JSSettingsBody(JSContext *entry, void *opaque);
+ JS_BOOL JS_RunWithSettings(JSContext *entry, JSContext *incumbent,
+                           JSSettingsBody *body, void *opaque, JSValue *out);
