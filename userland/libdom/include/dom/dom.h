@@ -1331,10 +1331,11 @@ typedef struct {
      * axis it never read is taken by the step with no event. Once the step
      * has run, it compares with its own last run and a read records
      * nothing, so a read never swallows a `resize`. Such a view is not
-     * read by os64_dom_set_view, only by a script's read or a step, so its
-     * `read` may lay out to answer. A frame's host sets it, since a
-     * frame's first answers may come before its box is known, and its
-     * view is its box in its parent's current layout. */
+     * read by os64_dom_set_view, only by a script's read, a step or
+     * os64_dom_view_owed, so its `read` may lay out to answer. A
+     * frame's host sets it, since a frame's first answers may come before
+     * its box is known, and its view is its box in its parent's current
+     * layout. */
     bool told_by_reads;
     /* Where the window is on the display: its frame's corner, in the
      * device pixels outerWidth is in, which screenX and screenY (and
@@ -1360,9 +1361,11 @@ typedef struct {
                    os64_dom_geometry_stats_t *cost);
     /* A view step is owed whatever the view does: a scrollIntoView promise
      * was kept, whatever its target (one outside the window's tree asks
-     * `reveal` nothing). Called while the script that made it runs; the
-     * host offers os64_dom_view_step for this binding after it, and does
-     * not enter JS here. NULL: the host asks os64_dom_view_owed. */
+     * `reveal` nothing), or a fullscreen event or promise was queued.
+     * Called while the script that made it runs, or from the host's own
+     * call that did (dom/fullscreen.h); the host offers os64_dom_view_step
+     * for this binding after it, and does not enter JS here. NULL: the
+     * host asks os64_dom_view_owed. */
     void (*step_owed)(void *opaque);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
@@ -1383,11 +1386,15 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view);
  * false when nothing was owed, the binding has no view, or modern is off.
  * Owner thread, between tasks: the host calls it until it answers false. */
 bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
-/* Whether a view step is owed whatever the view does: a scrollIntoView
- * promise waits on it. A host that steps only when its view moved offers
- * a step while this is true, so an otherwise idle page still settles.
- * Owner thread. */
-bool os64_dom_view_owed(const os64_dom_t *dom);
+/* Whether a view step has something to tell now: a view that moved since
+ * the last step where something hears it, a media list to judge again, a
+ * scrollIntoView promise, or a fullscreen event or promise. A host that
+ * steps at a cadence, one event a step, offers the next step while this is
+ * true, so what the last one left is told on an otherwise idle page. Reads
+ * the view unless nothing on the page would hear it. Owner thread; it runs
+ * no script and moves nothing the page is told by, so a host may ask while
+ * a script runs, for an answer that script may still change. */
+bool os64_dom_view_owed(os64_dom_t *dom);
 
 /* GETCOMPUTEDSTYLE (CSSOM § getComputedStyle): the provider writes an
  * element's resolved style, one text per property of libgarb's table

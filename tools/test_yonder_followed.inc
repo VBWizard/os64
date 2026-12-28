@@ -528,6 +528,124 @@ static void fw_handler(bool modern) {
     }
 }
 
+/* A link pressed in a frame is followed in the frames' turn, which comes
+ * after the pages' in a pass, so that pass rings for the one that runs what
+ * the link left, with nothing else on the page to do it: passes run while
+ * they ring, and the last does not. */
+static bool fw_pass(void) {
+    bool stream=stream_turn();
+    bool more=frames_load_turn();
+    bool coming=coming_turn();
+    bool ready=script_turn();
+    frames_turn();
+    bool rang=frames_load_bell(more);
+    return script_followup(ready,false) || rang || stream || coming;
+}
+/* The turns of a page still arriving come before the frames' loads' and the
+ * frames' turn, so what those leave it (a frame that failed as its load
+ * started, a file: address with no file; a javascript: address given its
+ * frame) is for the next pass, whatever the shown page's turn finds. */
+static void fw_arriving(void) {
+    static const struct { const char *frame, *says, *name; bool failed; } rows[]={
+        {"src=missing.html onload=\"document.getElementById('out').textContent='loaded'\"","loaded",
+         "followed: a frame that fails on a page still arriving: its iframe's load runs before the page's script comes",true},
+        {"src=\"javascript:void(parent.document.getElementById('out').textContent='ran')\"","ran",
+         "followed: a javascript: address in a frame of a page still arriving runs before the page's script comes",false}};
+    char page[512];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+        snprintf(page,sizeof(page),"<p id=out>-</p><iframe id=a %s></iframe>"
+                 "<script src=http://fixture.test/hold.js></script><p>",rows[i].frame);
+        fake_put("/home/page.html",page,strlen(page));
+        stream_window();
+        g.scripts_on=true; g.script_ms=5000; now_ms=100;
+        start_trip("file:///home/page.html",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+        int n=0;
+        while (n<200 && fw_pass()) n++;
+        Page *a=g.stream.active ? frames_of(&g.stream.page,"a") : NULL;
+        bool good=n<200 && a!=NULL && a->frame_failed==rows[i].failed && g.stream.stopped &&
+                  os64_streq(frames_text_in(&g.stream.page,"out"),rows[i].says);
+        check(good,rows[i].name);
+        if (!good) fprintf(stderr,"followed: %d passes, arriving %d, stopped %d, frame %s, said %s\n",n,g.stream.active,
+                           g.stream.stopped,a==NULL ? "none" : a->frame_failed ? "failed" : "not failed",
+                           g.stream.active ? frames_text_in(&g.stream.page,"out") : "?");
+        loop_drop();
+        pool_open=false; g.pool=NULL;
+        /* No later case's page of this name is this file. */
+        fake_files[fake_file("/home/page.html")].used=false;
+    }
+}
+/* Work queued inside the shown page's own turn, which then answers that it
+ * ran nothing: a frame owed more loads than a turn has steps, none of them
+ * heard. The turn's end drops a task's mark and not this one, so the loop
+ * goes round until all are taken, and then sleeps. */
+static void fw_in_turn(void) {
+    Page *a=fw_open(FW_ORIGIN "/k.html","","<p>k","",true);
+    int before=0, n=0;
+    while (before<50 && fw_pass()) before++;
+    bool still=a!=NULL && before<50 && !fw_pass() && a->frame_events_owed==0;
+    for (int i=0;still && i<12;i++) frame_owe(a,FRAME_OWES_ELEMENT_LOAD);
+    /* The bell for the owing itself: what is left is what a turn leaves. */
+    s_work_left=false;
+    bool nothing=!script_turn() && s_work_left && a!=NULL && a->frame_element_loads==7;
+    while (n<50 && script_followup(false,false)) { n++; (void)script_turn(); }
+    bool good=still && nothing && n==2 && a->frame_element_loads==0 && a->frame_events_owed==0;
+    fw_check(good,"followed: work a turn that ran no script leaves is rung for until it is done");
+    if (!good) fprintf(stderr,"followed: still %d, nothing %d, %d passes, %d loads owed\n",still,nothing,n,
+                       a!=NULL ? a->frame_element_loads : -1);
+    fw_drop();
+}
+/* A full screen request a frame's script makes is refused (yonder gives no
+ * frame a full screen host) at the frame's view step, which has a cadence:
+ * the asking marks the step owed, the ticker is told of it, and the pass it
+ * wakes runs the event, with nothing moved in the frame's view. */
+static void fw_refused_full_screen(void) {
+    Page *a=fw_open(FW_ORIGIN "/k.html","","<p id=x>-</p><script>onmessage=e=>(0,eval)(e.data);"
+        "document.onfullscreenerror=()=>{document.getElementById('x').textContent='refused'}</script>","",true);
+    int before=0, n=0;
+    now_ms+=2*YONDER_SCRIPTS_VIEW_CADENCE_MS;   /* the views' first steps, done and paid */
+    while (before<50 && fw_pass()) before++;
+    pictures_schedule();
+    bool still=a!=NULL && before<50 && !a->frame_view_owed && ticker_due>now_ms+YONDER_SCRIPTS_VIEW_CADENCE_MS;
+    bool told=still && frames_js("frames[0].postMessage(\"document.body.requestFullscreen().catch(()=>0)\",'*')");
+    while (n<50 && fw_pass()) n++;
+    pictures_schedule();
+    bool timed=ticker_due<=now_ms+YONDER_SCRIPTS_VIEW_CADENCE_MS;
+    if (timed && ticker_due>now_ms) now_ms=ticker_due;
+    while (n<50 && fw_pass()) n++;
+    bool good=told && n<50 && timed && os64_streq(frames_text_in(a,"x"),"refused") && !a->frame_view_owed;
+    fw_check(good,"followed: a frame's refused full screen is heard at the view step its asking has the loop wake for");
+    if (!good) fprintf(stderr,"followed: still %d (%d passes), told %d, %d passes, timed %d, said %s\n",still,before,
+                       told,n,timed,a!=NULL ? frames_text_in(a,"x") : "?");
+    fw_drop();
+}
+static void fw_rings(void) {
+    static const struct { const char *link, *says, *name; } rows[]={
+        {"href='#here'","#here","a place in the frame: its hashchange"},
+        {"href='/page#out' target=_top","page #out","a place in the page: the page's hashchange"},
+        {"href='about:blank'","loaded","an empty document: its iframe's load"}};
+    char kid[512], name[200];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        snprintf(kid,sizeof(kid),"<style>html,body{margin:0}a{display:block;width:100px;height:25px}</style>"
+                 "<body onhashchange='parent.say(location.hash)'><a %s>l</a><iframe name=b></iframe>",rows[i].link);
+        Page *a=fw_open(FW_ORIGIN "/k.html","",kid,"<script>function say(t){"
+            "document.getElementById('out').textContent=t}onhashchange=()=>say('page '+location.hash)</script>",true);
+        int before=0, n=0;
+        while (before<50 && fw_pass()) before++;
+        bool still=a!=NULL && frames_js("document.getElementById('a').onload=()=>say('loaded')");
+        while (before<50 && fw_pass()) before++;
+        still=still && before<50 && !fw_pass() && probe_text_of("out")[0]=='\0';
+        fi_ui_click(110,60);
+        while (n<50 && fw_pass()) n++;
+        script_rebuild();
+        snprintf(name,sizeof(name),"followed: a pressed link rings the loop for what it leaves, and no more: %s",rows[i].name);
+        bool good=still && n>0 && n<50 && probe_text_is("out",rows[i].says);
+        fw_check(good,name);
+        if (!good) fprintf(stderr,"followed: still %d (%d passes), %d passes, said %s\n",still,before,n,probe_text_of("out"));
+        fw_drop();
+    }
+}
+
 /* _blank, by whether windows may open: under `popups = off` it goes in the
  * frame itself. */
 static void fw_blank(void) {
@@ -808,6 +926,10 @@ static void frames_followed_cases(void) {
             fw_handler(modern);
             fw_opaque(modern);
         }
+        fw_rings();
+        fw_in_turn();
+        fw_refused_full_screen();
+        fw_arriving();
         fw_answers();
         fw_posts_origin();
         fw_blank();
