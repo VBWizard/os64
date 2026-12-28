@@ -1,0 +1,15 @@
+<!DOCTYPE html><body><script>
+var out = [];
+function t(n, f) { try { var v = f(); out.push(n + ' = ' + (v && typeof v === 'object' ? Object.prototype.toString.call(v) + ' keys=' + Reflect.ownKeys(v).join(',') + ' proto=' + (Object.getPrototypeOf(v) && Object.getPrototypeOf(v).constructor.name) : String(v))); } catch (e) { out.push(n + ' throws ' + e.name + ': ' + e.message); } }
+var seen = [];
+var p = trustedTypes.createPolicy('pp', {createParserOptions: function () { seen.push(arguments.length + ':' + Array.prototype.map.call(arguments, String).join(',')); return {a: 1}; }});
+t('createParserOptions()', function () { return p.createParserOptions(); });
+t('createParserOptions({x:1})', function () { return p.createParserOptions({x: 1}); });
+t('seen', function () { return seen.join(' ; '); });
+var q = trustedTypes.createPolicy('qq', {createParserOptions: function () { return 5; }});
+t('returns 5', function () { return q.createParserOptions(); });
+t('TrustedHTMLParserOptions.prototype keys', function () { return Reflect.ownKeys(TrustedHTMLParserOptions.prototype).map(String).join(','); });
+t('setHTMLUnsafe(html, opts)', function () { var d = document.createElement('div'); d.setHTMLUnsafe('<b>x</b>', p.createParserOptions()); return d.innerHTML; });
+t('worker-ish: typeof TrustedHTMLParserOptions', function () { return typeof TrustedHTMLParserOptions; });
+document.body.textContent = out.join('\n');
+</script></body>

@@ -36,8 +36,11 @@ LIBDOM_SRCS += libdom/frames.c
 # HTML § 6.11: DataTransfer, a store a script makes.
 LIBDOM_SRCS += libdom/data_transfer.c
 # The families (LIBDOM.md § The families): interfaces made on a page's
-# first touch of one of their names, from gpu_tables.inc.
+# first touch of one of their names, from family_tables.inc.
 LIBDOM_SRCS += libdom/families.c
+# Trusted Types (TRUSTED_TYPES.md): its family's members, the
+# trustedTypes getter and the type table, tt_types.inc.
+LIBDOM_SRCS += libdom/trusted_types.c
 # The media row (AUDIO_YONDER.md): HTMLMediaElement, HTMLAudioElement, Audio,
 # and HTMLVideoElement playing sound alone (§ Y.4).
 LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c libdom/audio_context.c

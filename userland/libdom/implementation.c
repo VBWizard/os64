@@ -335,7 +335,10 @@ JSValue d_made_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *do
     int made = 0;
     JSValue result = JS_UNDEFINED;
     for (; made < argc; made++) {
-        pieces[made] = JS_ToString(ctx, argv[made]);
+        /* Each argument a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 9). */
+        JSValue given = d_trusted_text(ctx, argv[made], D_TRUSTED_HTML, line ? "Document writeln" : "Document write");
+        pieces[made] = JS_ToString(ctx, given);
+        JS_FreeValue(ctx, given);
         if (JS_IsException(pieces[made])) {
             result = JS_EXCEPTION;
             break;
@@ -941,7 +944,9 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
     if (JS_GetOpaque(self, os64_js_class_id(&parser_slot)) == NULL) return JS_ThrowTypeError(ctx, "Expected a DOMParser");
     if (argc < 2) return JS_ThrowTypeError(ctx, "parseFromString needs a string and a type");
     DString text = {0}, type = {0};
-    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;
+    /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 7). */
+    if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "DOMParser parseFromString", &text))
+        return JS_EXCEPTION;
     if (!d_string(dom, ctx, argv[1], &type)) { d_string_free(dom, &text); return JS_EXCEPTION; }
     static const char *const kTypes[] = {"text/html", "text/xml", "application/xml", "application/xhtml+xml",
                                          "image/svg+xml"};
@@ -987,8 +992,10 @@ static JSValue parse_html_unsafe(JSContext *ctx, JSValueConst self, int argc, JS
     if (dom == NULL) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "parseHTMLUnsafe needs a string");
     DString text = {0};
-    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;
-    if (d_html_options(ctx, argc, argv) < 0) {
+    /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 6). */
+    if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "Document parseHTMLUnsafe", &text))
+        return JS_EXCEPTION;
+    if (d_html_options(ctx, "parseHTMLUnsafe", "Document", argc, argv) < 0) {
         d_string_free(dom, &text);
         return JS_EXCEPTION;
     }

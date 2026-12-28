@@ -167,8 +167,10 @@ typedef struct {
      * § 12.2.4): its key, oldValue, newValue, url and storageArea as
      * detail[0] to [4] (the first three a string or null, url a string,
      * storageArea a Storage or null); a WebGLContextEvent's: its
-     * statusMessage as detail[0], a string. Traced with the event. */
-    bool error_event, rejection_event, message_event, storage_event, webgl_context_event;
+     * statusMessage as detail[0], a string; a SecurityPolicyViolationEvent's:
+     * an object with no prototype holding its D_SPVE_* fields at those
+     * indices, as detail[0]. Traced with the event. */
+    bool error_event, rejection_event, message_event, storage_event, webgl_context_event, spve_event;
     uint32_t lineno, colno;
     JSValue detail[D_EVENT_DETAILS];
     /* A CustomEvent's (DOM § 2.4): its detail, null until set. Traced with
@@ -4199,6 +4201,158 @@ JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target,
     JS_FreeValue(ctx, event->detail[0]);
     event->detail[0] = message;
     return object;
+}
+
+/* SECURITYPOLICYVIOLATIONEVENT (CSP Level 3 § 5.1): a family's interface
+ * (families.c), made with the Trusted Types family, which makes its
+ * prototype and calls these for its constructor and its members. Nothing
+ * fires one while nothing is enforced (DEBTS.md, "Trusted Types: the API
+ * is present and nothing is enforced"); a page may make one. Chrome 159 gives a constructed one
+ * bubbles true, cancelable false and composed true whatever its init says
+ * (TRUSTED_TYPES.md § 1.3, D6), and requires none of its init's members:
+ * each absent one is "" or 0, and disposition "enforce". */
+
+/* SecurityPolicyViolationEventInit's members in the order WebIDL reads
+ * them, its members' names sorted, with each one's field and type. */
+static const struct {
+    const char *name;
+    uint8_t field;
+    enum { SPVE_DOM, SPVE_USV, SPVE_COUNT, SPVE_DISPOSITION } type;
+} kSpveInit[] = {
+    {"blockedURI", D_SPVE_BLOCKED_URI, SPVE_USV},
+    {"columnNumber", D_SPVE_COLUMN_NUMBER, SPVE_COUNT},
+    {"disposition", D_SPVE_DISPOSITION, SPVE_DISPOSITION},
+    {"documentURI", D_SPVE_DOCUMENT_URI, SPVE_USV},
+    {"effectiveDirective", D_SPVE_EFFECTIVE_DIRECTIVE, SPVE_DOM},
+    {"lineNumber", D_SPVE_LINE_NUMBER, SPVE_COUNT},
+    {"originalPolicy", D_SPVE_ORIGINAL_POLICY, SPVE_DOM},
+    {"referrer", D_SPVE_REFERRER, SPVE_USV},
+    {"sample", D_SPVE_SAMPLE, SPVE_DOM},
+    {"sourceFile", D_SPVE_SOURCE_FILE, SPVE_USV},
+    {"statusCode", D_SPVE_STATUS_CODE, SPVE_COUNT},
+    {"violatedDirective", D_SPVE_VIOLATED_DIRECTIVE, SPVE_DOM},
+};
+_Static_assert(sizeof(kSpveInit) / sizeof(kSpveInit[0]) == D_SPVE_FIELDS, "every field is an init member");
+
+/* One member of the init, converted: a new reference, or JS_EXCEPTION. An
+ * absent member is its default. statusCode is an unsigned short, and the
+ * two positions are signed longs as Chrome has them (CSP3 writes unsigned
+ * long; the capture's `spve` rows). Each wraps. */
+static JSValue spve_init_member(os64_dom_t *dom, JSContext *ctx, JSValueConst init, int i)
+{
+    JSValue value = JS_IsObject(init) ? d_dictionary_get(ctx, init, kSpveInit[i].name) : JS_UNDEFINED;
+    if (JS_IsException(value)) return value;
+    if (JS_IsUndefined(value)) {
+        if (kSpveInit[i].type == SPVE_COUNT) return JS_NewInt32(ctx, 0);
+        return JS_NewString(ctx, kSpveInit[i].type == SPVE_DISPOSITION ? "enforce" : "");
+    }
+    JSValue answer;
+    if (kSpveInit[i].type == SPVE_COUNT) {
+        int32_t n = 0;
+        answer = JS_ToInt32(ctx, &n, value) < 0 ? JS_EXCEPTION
+            : JS_NewInt32(ctx, kSpveInit[i].field == D_SPVE_STATUS_CODE ? (uint16_t)n : n);
+    } else if (kSpveInit[i].type == SPVE_USV) {
+        DString text;
+        bool converted = d_string_text(dom, ctx, value, &text, true);
+        answer = converted ? JS_NewStringLen(ctx, text.data, text.length) : JS_EXCEPTION;
+        if (converted) d_string_free(dom, &text);
+    } else {
+        answer = JS_ToString(ctx, value);
+    }
+    JS_FreeValue(ctx, value);
+    if (kSpveInit[i].type == SPVE_DISPOSITION && JS_IsString(answer)) {
+        /* The whole string is the enum value: a NUL and more after a word
+         * is no value. */
+        size_t length = 0;
+        const char *word = JS_ToCStringLen(ctx, &length, answer);
+        bool known = word != NULL && length == os64_strlen(word) &&
+                     (os64_streq(word, "enforce") || os64_streq(word, "report"));
+        if (word == NULL) {
+            JS_FreeValue(ctx, answer);
+            return JS_EXCEPTION;
+        }
+        if (!known) {
+            /* Chrome's words, the value whole in them, a NUL included
+             * (tools/tt_captures, the strings page): a format would stop at
+             * the NUL, so the message is made by length and set on the
+             * error thrown. */
+            static const char kBefore[] = "Failed to construct 'SecurityPolicyViolationEvent': Failed to read the "
+                "'disposition' property from 'SecurityPolicyViolationEventInit': The provided value '";
+            static const char kAfter[] = "' is not a valid enum value of type SecurityPolicyViolationEventDisposition.";
+            size_t size = sizeof(kBefore) - 1 + length + sizeof(kAfter) - 1;
+            char *text = js_malloc(ctx, size);
+            JSValue message = JS_EXCEPTION;
+            if (text != NULL) {
+                os64_memcpy(text, kBefore, sizeof(kBefore) - 1);
+                os64_memcpy(text + sizeof(kBefore) - 1, word, length);
+                os64_memcpy(text + sizeof(kBefore) - 1 + length, kAfter, sizeof(kAfter) - 1);
+                message = JS_NewStringLen(ctx, text, size);
+                js_free(ctx, text);
+            }
+            JS_FreeCString(ctx, word);
+            JS_FreeValue(ctx, answer);
+            if (JS_IsException(message)) return JS_EXCEPTION;
+            JS_ThrowTypeError(ctx, "SecurityPolicyViolationEventDisposition");
+            JSValue error = JS_GetException(ctx);
+            if (JS_DefinePropertyValueStr(ctx, error, "message", message, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+                JS_FreeValue(ctx, error);
+                return JS_EXCEPTION;
+            }
+            return JS_Throw(ctx, error);
+        }
+        JS_FreeCString(ctx, word);
+    }
+    return answer;
+}
+
+/* new SecurityPolicyViolationEvent(type, init): EventInit's members, then
+ * its own in kSpveInit's order, into a field record the event holds. */
+JSValue d_spve_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    os64_dom_t *dom = d_binding(ctx);
+    if (dom == NULL) return JS_EXCEPTION;
+    /* The type is required, refused in Chrome's words under its dialect
+     * (the capture's `new` row). */
+    if (argc < 1)
+        return JS_ThrowTypeError(ctx, JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8
+            ? "Failed to construct 'SecurityPolicyViolationEvent': 1 argument required, but only 0 present."
+            : "SecurityPolicyViolationEvent needs a type");
+    JSValue own = d_family_prototype(dom, ctx, "SecurityPolicyViolationEvent");
+    if (JS_IsException(own)) return own;
+    JSValue object = constructed_event(dom, ctx, new_target, argc, argv, own);
+    JS_FreeValue(ctx, own);
+    if (JS_IsException(object)) return object;
+    JSValue fields = JS_NewObjectProto(ctx, JS_NULL);
+    JSValueConst init = argc > 1 ? argv[1] : JS_UNDEFINED;
+    bool failed = JS_IsException(fields);
+    for (int i = 0; !failed && i < D_SPVE_FIELDS; i++) {
+        JSValue value = spve_init_member(dom, ctx, init, i);
+        failed = JS_IsException(value) ||
+                 JS_DefinePropertyValueUint32(ctx, fields, kSpveInit[i].field, value, JS_PROP_C_W_E) < 0;
+    }
+    if (failed) {
+        JS_FreeValue(ctx, fields);
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    DEvent *event = JS_GetOpaque(object, dom->event_class);
+    event->spve_event = true;
+    event->bubbles = true;
+    event->cancelable = false;
+    event->composed = true;
+    JS_FreeValue(ctx, event->detail[0]);
+    event->detail[0] = fields;
+    return object;
+}
+
+JSValue d_spve_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    (void)argc; (void)argv;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    DEvent *event = JS_GetOpaque(self, dom->event_class);
+    if (event == NULL || !event->spve_event) return d_throw_receiver(ctx, "Illegal invocation");
+    return JS_GetPropertyUint32(ctx, event->detail[0], (uint32_t)magic);
 }
 
 /* UI EVENTS (UI Events § 3 to 5 and its legacy § 8; HTML § 4.10.21.3's

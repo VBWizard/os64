@@ -783,8 +783,8 @@ static char *wpt_serve(const char *url, size_t *len) {
  * does not serve reaches no server: both are network errors. */
 static const char *wpt_type_of(const char *path) {
     static const struct { const char *ext, *type; } kTypes[]={
-        {".html","text/html"},{".htm","text/html"},{".js","text/javascript"},{".json","application/json"},
-        {".css","text/css"},{".txt","text/plain"},{".xml","application/xml"},{".svg","image/svg+xml"},
+        {".html","text/html"},{".htm","text/html"},{".js","text/javascript"},{".mjs","text/javascript"},
+        {".json","application/json"},{".css","text/css"},{".txt","text/plain"},{".xml","application/xml"},{".svg","image/svg+xml"},
         {".png","image/png"},{".gif","image/gif"},{".jpg","image/jpeg"},{".wav","audio/wav"},
     };
     for(size_t i=0;i<sizeof(kTypes)/sizeof(kTypes[0]);i++) if(wpt_ends(path,kTypes[i].ext)) return kTypes[i].type;

@@ -541,7 +541,9 @@ static JSValue window_write(os64_dom_t *window, os64_dom_t *caller, JSContext *c
 }
 
 /* document.write and writeln on `window`'s document, called in `dom`'s
- * realm, which joins the arguments. */
+ * realm, which joins the arguments. Each argument is a Trusted Types sink
+ * of its own (TRUSTED_TYPES.md § 3.1, row 9): a TrustedHTML is its kept
+ * text. */
 static JSValue document_write(os64_dom_t *dom, os64_dom_t *window, JSContext *ctx, int argc, JSValueConst *argv,
                               bool line)
 {
@@ -551,7 +553,8 @@ static JSValue document_write(os64_dom_t *dom, os64_dom_t *window, JSContext *ct
     int done = 0;
     bool ok = true;
     for (; done < argc && ok; done++) {
-        ok = d_string(dom, ctx, argv[done], &parts[done]);
+        ok = d_trusted_string(dom, ctx, argv[done], D_TRUSTED_HTML,
+                              line ? "Document writeln" : "Document write", &parts[done]);
         if (ok && parts[done].length > SIZE_MAX - 1 - length) {
             d_string_free(dom, &parts[done]);
             d_error(ctx, "QuotaExceededError", "document.write quota exceeded");
@@ -886,7 +889,10 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (door.is == D_OWNER_THROWN) return JS_EXCEPTION;
         if (door.is == D_OWNER_INERT) {
             for (int i = 0; magic <= W_WRITELN && i < argc; i++) {
-                JSValue text = JS_ToString(ctx, argv[i]);
+                JSValue given = d_trusted_text(ctx, argv[i], D_TRUSTED_HTML,
+                                               magic == W_WRITELN ? "Document writeln" : "Document write");
+                JSValue text = JS_ToString(ctx, given);
+                JS_FreeValue(ctx, given);
                 if (JS_IsException(text)) return text;
                 JS_FreeValue(ctx, text);
             }

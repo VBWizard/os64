@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><!--META--><title>tt capture</title></head>
+<body>
+<p>Trusted Types capture. The page, a same-origin frame, a sandboxed frame, a srcdoc frame and a dedicated worker each run tt_probe.js under this path's policy.</p>
+<script src="tt_probe.js"></script>
+<script>
+(function () {
+    var mode = location.pathname.split('/')[1];
+    var want = {window: 1, frame: 1, sandboxed: 1, srcdoc: 1, worker: 1}, got = {}, all = [];
+    var sent = false;
+    function send() {
+        if (sent) return; sent = true;
+        Object.keys(want).forEach(function (k) { if (!got[k]) all.push(k + '|meta|missing||no report'); });
+        var body = all.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n';
+        fetch('/report?c=' + mode, {method: 'POST', body: body});
+    }
+    function take(name, rows) {
+        if (got[name]) return; got[name] = 1;
+        rows.forEach(function (r) { all.push(r.replace(/^[a-z]+\|/, name + '|')); });
+        if (Object.keys(want).every(function (k) { return got[k]; })) send();
+    }
+    addEventListener('message', function (e) {
+        if (e.data && e.data.tt) take(e.data.tt, e.data.rows);
+    });
+    setTimeout(send, 60000);
+    TT.run('window', function (rows) { take('window', rows); });
+})();
+</script>
+<iframe src="tt_frame.html?r=frame"></iframe>
+<iframe sandbox="allow-scripts" src="tt_frame.html?r=sandboxed"></iframe>
+<iframe srcdoc="<script>self.__ttmode=parent.location.pathname.split('/')[1];</script><script src=tt_probe.js></script><script>TT.run('srcdoc',function(rows){parent.postMessage({tt:'srcdoc',rows:rows},'*');});</script>"></iframe>
+<iframe src="/none/tt_whost.html"></iframe>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1]; document.body.appendChild(hold);</script>
+</body></html>

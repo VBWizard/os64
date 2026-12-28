@@ -407,6 +407,19 @@ class PrepareTests(unittest.TestCase):
                       '                js_autoinit_get_id(pr) == JS_AUTOINIT_ID_HOST) {\n'
                       '                if (!(prs->flags & JS_PROP_ENUMERABLE))\n                    continue;\n'
                       '            } else {\n', source)
+        # 0071: eval asks the host what an object stands for only when the
+        # argument is an object and a callback is set; every other argument
+        # takes upstream's two lines.
+        self.assertIn('        if (!JS_IsObject(val) || !ctx->rt->host_code_for_eval)\n'
+                      '            return JS_DupValue(ctx, val);\n', source)
+        self.assertIn('        if (!JS_IsString(code)) {\n            JS_FreeValue(ctx, code);\n'
+                      '            return JS_DupValue(ctx, val);\n        }\n', source)
+        # 0071: each Function-constructor argument goes through the one
+        # helper, which asks the host only for an object with a callback set
+        # and otherwise takes upstream's ToString.
+        self.assertEqual(source.count('if (js_function_concat_arg(ctx, b, argv['), 2)
+        self.assertIn('    if (JS_IsObject(v) && ctx->rt->host_code_for_eval) {\n', source)
+        self.assertIn('        JS_FreeValue(ctx, code);\n    }\n    return string_buffer_concat_value(b, v);\n}\n', source)
         # Both toLocaleStrings hand each element the locales and the options.
         self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
         self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
@@ -421,7 +434,9 @@ class PrepareTests(unittest.TestCase):
                      'return JS_GetPropertyInternal(ctx, this_obj, prop, this_obj, JS_GET_PROPERTY_UNHEARD);',
                      'JSValue JS_GetPropertyStrUnheard(JSContext *ctx, JSValueConst this_obj,',
                      'struct JSAutoInitHost {\n    JSAutoInitHostFunc *init;\n};',
-                     'int JS_DefineAutoInitHostProperty(JSContext *ctx, JSValueConst obj,'):
+                     'int JS_DefineAutoInitHostProperty(JSContext *ctx, JSValueConst obj,',
+                     'typedef JSValue JSHostCodeForEval(JSContext *ctx, JSValueConst obj, void *opaque);',
+                     'void JS_SetHostCodeForEval(JSRuntime *rt, JSHostCodeForEval *cb, void *opaque);'):
             self.assertIn(name, header)
         # 0065: both native calls return through the strict answer, and its
         # include takes a blank line's place.
