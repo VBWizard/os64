@@ -401,7 +401,7 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * `document`'s `quirks`, and answer the arena's document, whose ownership
  * does not change. Until one of them, the arena may not be freed
  * (os64_html_document_free and os64_html_group_free end the program).
- * `feed`, `write`, `resume` and `end` are not its verbs: each answers
+ * `feed`, `write`, `pass`, `resume` and `end` are not its verbs: each answers
  * OS64_HTML_BAD_ARGUMENT (its refusal, once it is refused) and changes
  * nothing. */
 os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
@@ -477,7 +477,7 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  * again, in place, so the Document node stays the same node. It has the
  * page parser's behaviour (`options`' scripting and declarative policy,
  * borrowed as the page parser's is; it stops at a script and takes `write`,
- * `resume` and `end` as `os64_html_parser_new`'s does) and a document of
+ * `pass`, `resume` and `end` as `os64_html_parser_new`'s does) and a document of
  * its own's input: UTF-8 text appended at the end (`append`), no encoding
  * to sniff, a `<meta charset>` inert, starting in the initial insertion
  * mode, so the mode is no-quirks until its first token and then what that
@@ -543,8 +543,8 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  * parses nothing more: the call that would parse text, given or waiting,
  * or the end of the input answers OS64_HTML_NOT_SUPPORTED instead (a
  * `finish` records it in the status). A script it stopped at may adopt
- * such an element while text waits behind the stop, so `resume`, `end`
- * and `finish` ask as `append` and `write` do. An `append` or a
+ * such an element while text waits behind the stop, so `pass`,
+ * `resume`, `end` and `finish` ask as `append` and `write` do. An `append` or a
  * `write` so refused takes none of its text; whatever waits (appended
  * behind the stop, or written) is dropped unparsed; what was parsed
  * before stays where it is, the adopted element in the other arena's

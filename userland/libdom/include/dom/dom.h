@@ -2597,12 +2597,12 @@ int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
  * binding, so a host that has made none yet asks it too. */
 bool os64_dom_script_parsed(const os64_html_node_t *node);
 /* The same step for a script a write read to its end, asked while the
- * writer still runs. True when it has something to run: it is left as it
- * is, for the host to ask about when its turn comes. False when it has
- * nothing: it has been through os64_dom_script_parsed, as HTML prepares it
- * inside the write, and the host passes it by there
- * (os64_html_parser_pass), so that what the writer gives it next makes it
- * run as any script a script fills. */
+ * writer still runs, so before any reaction that write left owed. True
+ * when it has something to run and is connected: it is left as it is, for
+ * the host to ask about when its turn comes. False otherwise: it has been
+ * through os64_dom_script_parsed, as HTML prepares it inside the write, and
+ * the host passes it by there (os64_html_parser_pass), so that filled or
+ * connected next it runs as any script a script fills or connects. */
 bool os64_dom_script_written(const os64_html_node_t *node);
 /* The text to run `script` with, asked inside options.script_connected:
  * NULL for its own child text, or the text the document's default policy

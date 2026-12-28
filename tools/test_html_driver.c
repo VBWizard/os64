@@ -1544,6 +1544,18 @@ static void write_pass_checks(void)
         order = order && n != NULL && n->name != NULL && strcmp(n->name, kOrder[i]) == 0;
     check(order && n == NULL, "pass: everything in the order it was written, the page's own after it");
     os64_html_document_free(d);
+
+    /* A write cut at the byte limit past such a script: what fits is parsed,
+     * the writer is still running, and the end is met when it is done. */
+    p = stopped_at(&on, "<body><script id=a>a</script><i>z</i>");
+    writer = os64_html_parser_script(p);
+    p->opt.max_bytes = os64_html_parser_document(p)->input_bytes + 20;
+    check(write_text(p, "<script></script><b>and more</b>") == OS64_HTML_SCRIPT &&
+              os64_html_parser_script(p) != writer && os64_html_parser_pass(p) == OS64_HTML_SCRIPT &&
+              os64_html_parser_script(p) == writer && writer->next != NULL && writer->next->next != NULL &&
+              strcmp(writer->next->next->name, "b") == 0, "pass: a write that was cut goes on as far as it goes");
+    check(os64_html_parser_resume(p) == OS64_HTML_TOO_LARGE, "pass: and the end is met after the writer");
+    os64_html_document_free(os64_html_parser_finish(p));
 }
 static void write_checks(void)
 {

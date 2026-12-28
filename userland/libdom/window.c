@@ -2701,7 +2701,9 @@ bool os64_dom_script_parsed(const os64_html_node_t *node)
 
 bool os64_dom_script_written(const os64_html_node_t *node)
 {
-    return script_runs(node) || os64_dom_script_parsed(node);
+    if (script_runs(node) && d_connected(node)) return true;
+    (void)os64_dom_script_parsed(node);
+    return false;
 }
 
 /* A script its parser has not handed over: it is still being read, its
