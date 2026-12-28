@@ -292,6 +292,11 @@ mutants = [
     # Another realm's turn can run what the agent owes; the script is then
     # decided with no task run, and may be one the parse waits for.
     ('ce-frame-decided-not-ready', YONDER_C, '        if (ran || !frame_stop_due(c))\n', '        if (ran)\n', [WINDOW]),
+    # A turn that decided the script and ran no task rings for what the
+    # parse left due.
+    ('ce-frame-moved-on-unheard', YONDER_C, '            frame_goes_on(c);\n            s_frames_look |= !ran;\n',
+     '            frame_goes_on(c);\n', [WINDOW]),
+    ('ce-frame-abort-undecided', YONDER_C, '        if (l->undecided)\n            (void)frame_stop(', '        if (false)\n            (void)frame_stop(', [WINDOW]),
     ('ce-census-message', YONDER_C,
      '        else if (yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {',
      '        else if (false && yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {', [WINDOW]),

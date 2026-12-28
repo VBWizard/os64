@@ -19356,8 +19356,10 @@ static const char *s_frames_slow_url;
 /* The frames' turns, their loads and the root's turn, until a round runs
  * nothing; a frame's view step owed but not yet due is waited for as the
  * loop waits, the clock moved on to it. */
+static bool frames_offered_first;   /* each pass's task offered the frames before the page */
 static void frames_scripts_settle(void) {
     for (int round=0;round<400;round++) {
+        if (frames_offered_first) g.page.turn_last=0;
         frames_turn();
         for (int i=0;i<nframe_jobs;) {
             if (s_frames_slow_url!=NULL && os64_streq(frame_jobs[i].job->url,s_frames_slow_url)) i++;

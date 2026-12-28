@@ -193,13 +193,17 @@ static void script_ask_lifetime_cases(void) {
     "<div>%s</div><script>say('next')</script><p id=z>x</p>"
 
 /* The document the script is parsed into, and whose observer hears of it:
- * the page on screen's, a frame's fetched or written in `srcdoc`, and a
- * fetched frame's watched by its parent. */
-typedef enum { HEARD_ROOT, HEARD_FRAME, HEARD_SRCDOC, HEARD_WATCHED, HEARD_PLACES } heard_place_t;
-static const char *const kHeardPlaces[HEARD_PLACES]={"","in a frame, ","in a srcdoc frame, ","in a frame its parent watches, "};
+ * the page on screen's, a frame's fetched or written in `srcdoc`, a
+ * fetched frame's watched by its parent, and a fetched one offered each
+ * pass before the page: what is owed is the agent's, so it is the page's
+ * turn that runs it in the others, and the frame's own there. */
+typedef enum { HEARD_ROOT, HEARD_FRAME, HEARD_SRCDOC, HEARD_WATCHED, HEARD_FIRST, HEARD_PLACES } heard_place_t;
+static const char *const kHeardPlaces[HEARD_PLACES]={"","in a frame, ","in a srcdoc frame, ","in a frame its parent watches, ",
+                                                    "in a frame offered first, "};
 static void script_heard_open(heard_place_t place, const char *act, const char *markup) {
     static char html[4096];     // fake_answer keeps the pointer
     snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,act,place==HEARD_WATCHED?"parent":"self",markup);
+    frames_offered_first=place==HEARD_FIRST;
     if(place==HEARD_ROOT) { load_open(html); return; }
     if(place!=HEARD_SRCDOC) {
         fake_answer("GET","http://fixture.test/f.html",200,"Content-Type: text/html\r\n",html);
@@ -458,6 +462,7 @@ static void script_heard_row(heard_place_t place, const char *act, const char *c
     fake_answer("GET","http://fixture.test/ran.js",200,MODULE_JS,"say('ran')");
     fake_answer("GET","http://fixture.test/new.js",200,MODULE_JS,"say('new')");
     fake_answer("GET","http://fixture.test/dep.js",200,MODULE_JS,"export var d='dep'");
+    fake_answer("GET","http://fixture.test/none",204,"","");
     script_heard_open(place,code,markup);
     bool settled=script_heard_settle();
     snprintf(name,sizeof(name),"script heard: %s%s, %s: %s",kHeardPlaces[place],kind,act,want);
@@ -493,11 +498,70 @@ static void script_heard_frame_cases(void) {
             check(right,name);
             load_drop();
         }
+        /* The callback ends the parse, and a timer connects the script again:
+         * reopened, the document let go of a script nothing had prepared; sent
+         * to an address that makes no document, it had been prepared (an inline
+         * one runs in Chrome before the navigation starts: DEBTS.md). A
+         * srcdoc document that reopens itself has lost the base a script's
+         * relative `src` needs (Chrome keeps it: DEBTS.md). */
+        static const char *const reopened[]={"mo< back ran","mo< back","mo< back","mo< back ran load","mo< back ran load",
+                                             "mo< back ran load","mo< back ran","mo< back ran load"};
+        static const char *const sent[]={"mo< back<","mo< back<","mo< back<","mo< back<","mo< ran< load< back<",
+                                         "mo< back<","mo< back<","mo< back<"};
+        for(size_t k=0;k<HEARD_KINDS;k++) {
+            script_heard_row((heard_place_t)place,"the document reopened by the callback, the script put back by a timer",
+                "document.open();document.write('<p id=z>x</p>');document.close();"
+                "document.addEventListener('load',function(e){if(e.target.id=='x')say('load')},true);"
+                "setTimeout(function(){say('back');document.body.appendChild(n)},30)",
+                kHeardKinds[k].name,kHeardKinds[k].markup,
+                place==HEARD_SRCDOC && strstr(kHeardKinds[k].markup,"src=")!=NULL ? "mo< back" : reopened[k]);
+            script_heard_row((heard_place_t)place,"the frame sent for no document by the callback, the script put back by a timer",
+                "location.href='/none';setTimeout(function(){say('back');document.body.appendChild(n)},30)",
+                kHeardKinds[k].name,kHeardKinds[k].markup,sent[k]);
+        }
         script_heard_row((heard_place_t)place,"an import map connected",kMap,"a module's static import",
                          "<script id=x type=module>import {d} from 'bare';say('mod '+d)</script>","mo< map< next< mod dep");
         script_heard_row((heard_place_t)place,"an import map connected",kMap,"a module's dynamic import",
                          "<script id=x type=module>import('bare').then(function(n){say('mod '+n.d)},function(e){say(e.name)})</script>",
                          "mo< map< next< mod dep");
+    }
+}
+
+/* The frame's turn that finds nothing owed (the page's turn ran it) decides
+ * the script and moves the parse on with no task run, so nothing but the
+ * frame asks for the pass that runs what comes next. The passes here are
+ * the loop's while a bell is rung and no more. */
+static void script_heard_bell_cases(void) {
+    static const struct { const char *name, *rest, *want; } rows[]={
+        {"a script ready behind it","<script type='application/json'>{}</script><script>say('go')</script>","up go load"},
+        {"the document's end behind it","<script type='application/json'>{}</script>","up load"},
+        {"a deferred script and the end behind it","<script type=module>say('mod')</script>","up mod load"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        static char html[2048]; char name[200];
+        fake_fetch_reset();
+        snprintf(html,sizeof(html),"<!DOCTYPE html><body><script>var got=[];function say(w){"
+            "got.push(w);parent.document.getElementById('out').textContent=got.join(' ')}"
+            "onload=function(){say('load')};customElements.define('x-a',class extends HTMLElement{constructor(){super();say('up')}})"
+            "</script><x-a></x-a>%s",rows[i].rest);
+        fake_answer("GET","http://fixture.test/f.html",200,"Content-Type: text/html\r\n",html);
+        load_open("<!DOCTYPE html><body><p id=out>-</p><script>;</script><iframe id=f src=/f.html></iframe>");
+        bool settled=script_ask_settle();
+        frames_turn();
+        (void)frames_load_turn();
+        settled=frame_land("http://fixture.test/f.html") && settled;
+        int passes=0;
+        for(bool rung=true;rung && passes<200;passes++) {
+            bool stepped=frames_load_turn(), ran=script_turn();
+            frames_turn();
+            rung=frames_load_bell(stepped);
+            rung=script_followup(ran,false) || rung;
+        }
+        snprintf(name,sizeof(name),"script heard: the loop comes back for %s: %s",rows[i].name,rows[i].want);
+        bool right=settled && passes<200 && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s' in %d passes\n",name,probe_text_of("out"),passes);
+        check(right,name);
+        load_drop();
     }
 }
 
@@ -507,12 +571,13 @@ static void script_heard_cases(void) {
     script_heard_map_cases();
     script_heard_write_cases();
     script_changed_unread_cases();
-    if(s_frames_switch) script_heard_frame_cases();
+    if(s_frames_switch) { script_heard_bell_cases(); script_heard_frame_cases(); }
     for(int place=HEARD_ROOT;place<(s_frames_switch?HEARD_PLACES:HEARD_FRAME);place++)
         for(size_t a=0;a<sizeof(kHeardActs)/sizeof(*kHeardActs);a++)
             for(size_t k=0;k<HEARD_KINDS;k++)
                 script_heard_row((heard_place_t)place,kHeardActs[a].name,kHeardActs[a].code,kHeardKinds[k].name,
                                  kHeardKinds[k].markup,kHeardActs[a].want[k]);
+    frames_offered_first=false;
 }
 
 static void script_ask_cases(void) {

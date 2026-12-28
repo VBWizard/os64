@@ -5943,7 +5943,8 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // next QUEUED. The parse stops at a classic script the frame runs
 // (frame_stop), the frame joining its root's cluster at its first
 // (frame_join), and goes on in the frame's turn once the script has run
-// (frame_resume); a stopped load is fed nothing meanwhile. No `load`
+// (frame_resume); at any script it stops first for the callbacks owed
+// there (frame_parsed). A stopped load is fed nothing meanwhile. No `load`
 // fires.
 //
 // A load ends at every state (frame_load_end): replaced by a new
@@ -6041,11 +6042,11 @@ typedef struct FrameLoad {
     size_t sniff_len;
     yonder_verdict_t verdict;
     // THE PARSE AT A SCRIPT (frame_parsed): `stopped`, the parser waits at
-    // a script the frame runs, which its turn runs (realms_frame) before
-    // the parse goes on, nothing fed meanwhile; `undecided`, stopped before
-    // anything has read what the script is, for its checkpoint, which the
-    // frame's turn runs and then decides the script (frame_resume);
-    // `ending`, the stop was the
+    // a script, nothing fed meanwhile, until the frame's turn takes it on
+    // (realms_frame): a script the frame runs has run by then. `undecided`,
+    // stopped before anything has read what the script is, with callbacks
+    // owed that may change it; the frame's turn decides it once they have
+    // run (frame_resume). `ending`, the stop was the
     // end's own, so the parse is over once it goes on; `scriptless`, the
     // frame's first script found no member to run in (frame_join), so the
     // rest of its document is parsed without running any (frame_stop). A
@@ -6921,7 +6922,9 @@ static bool frame_abort_state(Page *c, const yonder_scripts_t *member, bool move
 // 4. Its scripts abort (yonder_scripts_abort): what waits for the parse,
 //    the script it is stopped at and every `defer` script and deferred
 //    module, is released and never runs; its async and inserted scripts,
-//    timers and messages run on.
+//    timers and messages run on. A script not decided yet
+//    (FrameLoad.undecided) is decided before step 1, so it is one of these
+//    and connecting it again starts nothing (chrome_mf4.txt).
 // 5. It reads "complete" (frame_abort_state), with domComplete marked and
 //    nothing else (kp: domInteractive and the load's marks stay 0), and
 //    owes the one readystatechange that move fires
@@ -6940,6 +6943,7 @@ static bool frame_abort_state(Page *c, const yonder_scripts_t *member, bool move
 // s_frames_abort_inside, the host's tripwire, which should read 0.
 static uint32_t s_frames_abort_inside;
 static void frame_parse_end_work(Page *c);
+static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script);
 static void frame_abort(Page *c)
 {
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
@@ -6948,6 +6952,8 @@ static void frame_abort(Page *c)
     FrameLoad *l = c->load;
     bool cut = l != NULL && l->parser != NULL && l->state != FRAME_LOAD_WRITTEN && !c->parse_over;
     if (cut) {
+        if (l->undecided)
+            (void)frame_stop(c, os64_html_parser_script(l->parser));
         page_doc_set(c, os64_html_parser_abandon(l->parser));
         l->parser = NULL;
         frame_parse_end_work(c);
@@ -8152,7 +8158,8 @@ static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
 // a script the frame does not run is resumed at once; one it runs leaves
 // the load stopped (FrameLoad.stopped) for the frame's turn. So does one
 // at whose end tag reactions or mutation records are owed, whatever the
-// script is: they run first, as the frame's task, and may change it
+// script is: they run first, as a task of the frame's or of the realm
+// whose turn comes before it, and may change it
 // (FrameLoad.undecided; stream_checkpoint, for a frame). Whoever watches
 // the document, a parent's observer say, touched it, so the frame has a
 // member then; one with none owes nothing. The answer is
@@ -8512,14 +8519,16 @@ static void frame_load_done(Page *c)
 
 // THE FRAME'S TURN AT A STOPPED PARSE (stream_turn's, for a frame): a
 // script its stop connected and libdom did not run inside the verb (an
-// import map, a refused script) runs first, one a turn, then what is owed
-// at the end tag of a script not decided yet (FrameLoad.undecided), after
-// which the script is decided as those callbacks left it, then the script the
-// parse waits for, as a task each, and then the parse goes on, as the
-// parser carrying on and not as a task (frame_goes_on); a script the next
-// stop waits for waits for a later turn. A task can end or replace the
+// import map, a refused script) runs first, one a turn, then what is still
+// owed at the end tag of a script not decided yet (FrameLoad.undecided),
+// after which the script is decided as those callbacks left it, then the
+// script the parse waits for, as a task each, and then the parse goes on,
+// as the parser carrying on and not as a task (frame_goes_on); a script the
+// next stop waits for waits for a later turn. A task can end or replace the
 // load, or free the frame's host; the parse goes on only for the same
-// load, still stopped. True when a task ran.
+// load, still stopped. True when a task ran. A turn that ran none and moved
+// the parse on asks for another pass (s_frames_look), since what the parse
+// left due is this frame's, whose turn is over, and no task's end rings.
 static void frame_goes_on(Page *c);
 static bool frame_stop_due(const Page *c);
 static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
@@ -8543,6 +8552,7 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
         l->undecided = false;
         if (frame_stop(c, os64_html_parser_script(l->parser)) == YONDER_STOP_RESUME) {
             frame_goes_on(c);
+            s_frames_look |= !ran;
             return ran;
         }
         if (ran || !frame_stop_due(c))
@@ -8558,6 +8568,7 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
             return ran;
     }
     frame_goes_on(c);
+    s_frames_look |= !ran;
     return ran;
 }
 

@@ -44,10 +44,10 @@ and tests.*
 6. **The parser does not construct synchronously, but its elements are
    upgraded before any script can see them.** An element the document
    parser makes after its definition exists goes on the backup element
-   queue. yonder drains that queue (`os64_dom_reactions_run`) after every
-   parser feed and, at a script's end tag, before the script is prepared
-   (HTML's checkpoint there, which delivers mutation records too), so the
-   classic pattern of `define` in `<head>` and use in `<body>` works. What
+   queue. yonder drains that queue (`os64_dom_reactions_run`) at a script's
+   end tag, before the script is prepared (HTML's checkpoint there, which
+   delivers mutation records too), and in the page's own document after
+   every parser feed as well, so the classic pattern of `define` in `<head>` and use in `<body>` works. What
    remains is a divergence with a DEBTS row: such an element is UPGRADED (its
    constructor runs with its attributes present and the element
    connected, and `attributeChangedCallback` fires once per attribute)
@@ -333,12 +333,13 @@ compare over the list. GitHub defines about a hundred.
   - Inside an open task, that request is a microtask (`JS_EnqueueJob`,
     as `queueMicrotask` does).
   - Outside one, which is the parser's case, yonder calls
-    `os64_dom_reactions_run(dom, outcome)` after every parser feed and
-    before a script the parse stopped at is prepared: at once in the page's
-    own document (`stream_checkpoint`), and in a frame's as the first thing
-    of the frame's turn, its parse stopped and the script undecided
-    meanwhile (`FrameLoad.undecided`, `frame_resume`). That call runs the
-    queue as a task named "custom element reactions".
+    `os64_dom_reactions_run(dom, outcome)` before a script the parse stopped
+    at is prepared, and in the page's own document after every parser feed.
+    The page's runs at once (`stream_checkpoint`); a frame's parse stops with
+    the script undecided (`FrameLoad.undecided`) until the frame's turn, or
+    the timer's place of a realm whose turn comes first, has run it
+    (`frame_resume`). That call runs the queue as a task named "custom
+    element reactions".
   - A due-now entry that `os64_dom_timer_next` answers is the backstop,
     for an insertion that came from no task and no feed.
 - **Invoking.** Elements are taken in queue order, and each element's
