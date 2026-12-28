@@ -146,8 +146,8 @@ mutants = [
      '        } else if (false) {\n            pic->resample_owed = false;\n            p->resample_owed--;'),
     # The feed and the arrival.
     ('a-resample-is-asked-as-new', YONDER,
-     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, &why);',
-     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, false, &why);'),
+     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, 0, &why);',
+     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, false, 0, &why);'),
     ('a-resample-arrives-as-new', YONDER,
      '    if (job->resample) {\n        // Asked for by pictures_judge',
      '    if (false && job->resample) {\n        // Asked for by pictures_judge'),

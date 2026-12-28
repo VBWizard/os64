@@ -1442,12 +1442,15 @@ typedef struct Page {
     // policies required, so the window asks its default policy still
     // (frame_window_asked).
     // `response_status` is its response's, 0 for a document no response
-    // made. All fixed at its commit, as the sandbox word is.
+    // made. `unload_refused`, a root's: its response's Permissions-Policy
+    // does not give it `unload`, under an agent that asks
+    // (stream_take_permissions). All fixed at its commit, as the sandbox
+    // word is.
     struct FrameLoad *load;
     uint32_t sandbox;
     way_csp_list_t *policies;
     way_policy_t referrer_policy;
-    bool policies_asked;
+    bool policies_asked, unload_refused;
     uint16_t response_status;
     // What the `<meta>` elements of a document no script has touched make
     // of that policy: walked once for each size the tree has had
@@ -1693,6 +1696,12 @@ typedef struct Page {
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
+    // THE PAGE LEFT (page_told_left), a root's. `leaving`: its last events
+    // are being raised, and `left`: they have been, so no second departure
+    // raises them. When its `unload` ran, on yonder_now_us' clock, for the
+    // page it was left for (unload_told); 0 for one that heard none.
+    bool leaving, left;
+    uint64_t unload_at, unload_end;
     bool scripting;
     // Whether the page has the Modern Web arc's surface: its script host's
     // globals and the properties its cascade reads (garb_env_t.modern_off),
@@ -14464,9 +14473,135 @@ static void refresh_if_declared(void)
         os64_ui_textfield_set(&g.ui, &g.field, later);
 }
 
+// ── Leaving a page ──────────────────────────────────────────────────────
+//
+// A page is told that it is being left (HTML § 7.4.6.4) before anything of
+// it is retired: `pagehide` at its window, `visibilitychange` at its
+// document, already hidden, and `unload` at its window, each a task of the
+// page's. That is where a page sends its last words, so a request made
+// there outlives it (outlive.h), a picture's included. It may keep the
+// person waiting LEAVING_MS and no more, all its listeners together: what
+// would run past that is stopped or not run at all. `unload` is raised only
+// where the page may hear it (Page.unload_refused).
+//
+// Three departures, one door: the page on screen as another's parse begins
+// (page_departs), one still arriving that is given up (stream_drop,
+// coming_drop), and every page as the window closes, with one deadline
+// between them. A closing window hides its document first, as Chrome 159
+// does (the frames-f3 kit's workerscope/leave/c1.txt). A frame of the page
+// hears none of the three (DEBTS.md).
+#define LEAVING_MS 2000
+
+static void pictures_outlive(Page *p, int32_t asked);
+
+// Now, plus the time a leaving may take, on os64_micros' clock.
+static int64_t leaving_deadline(void)
+{
+    return os64_micros() + (int64_t)LEAVING_MS * 1000;
+}
+
+// One event of the page's life, a task of its own when something on the page
+// listens for it, and nothing at all when nothing does: how many listeners
+// ran, 1 for a task that retired the runtime and its count with it.
+static uint64_t page_event_task(yonder_scripts_t *host, const os64_html_node_t *at, const os64_dom_event_t *event)
+{
+    const uint64_t calls = yonder_scripts_listener_calls(host), tasks = yonder_scripts_tasks(host);
+    os64_js_outcome_t out;
+    int64_t began = task_begin(host);
+    yonder_scripts_dispatch(host, at, event, NULL, &out);
+    if (yonder_scripts_tasks(host) == tasks)
+        return 0;
+    task_said(host, true, event->type, &out, began);
+    return yonder_scripts_alive(host) ? yonder_scripts_listener_calls(host) - calls : 1;
+}
+
+// `p` is being left: it hears so, once, and is not yet departed. Outside
+// any task of the page's, its host live.
+static void page_told_left(Page *p, bool closing, int64_t until)
+{
+    p->unload_at = p->unload_end = 0;
+    if (p->left)
+        return;
+    p->left = true;
+    yonder_scripts_t *host = page_scripts(p);
+    const os64_html_document_t *doc = frames_doc(p);
+    const uint64_t own_ms = yonder_scripts_execution_ms(host);
+    if (doc == NULL || !yonder_scripts_leave(host))
+        return;
+    // The name the next document is given is the one held now (§ The
+    // window's name): what these listeners make of it goes with the page.
+    size_t length;
+    const char *name = yonder_scripts_window_name(host, &length);
+    if (name != NULL)
+        window_name_keep(name, length);
+    p->leaving = true;
+    const int32_t asked = p->npics;
+    uint64_t ran = 0;
+    const int64_t began = os64_micros();
+    static const char *const kLeft[2][3] = {{"pagehide", "visibilitychange", "unload"},
+                                            {"visibilitychange", "pagehide", "unload"}};
+    bool late = false;
+    for (int i = 0; i < 3 && yonder_scripts_alive(host); i++) {
+        os64_dom_event_t event = {.type = kLeft[closing][i]};
+        const os64_html_node_t *at = NULL;
+        bool unloads = os64_streq(event.type, "unload");
+        if (unloads) {
+            if (yonder_scripts_unload_refused(host))
+                continue;
+        } else if (os64_streq(event.type, "pagehide")) {
+            event.kind = OS64_DOM_EVENT_PAGE;
+            event.bubbles = event.cancelable = true;
+        } else {
+            yonder_scripts_hide(host);
+            at = doc->document;
+            event.bubbles = true;
+        }
+        int64_t left_ms = (until - os64_micros()) / 1000;
+        if (left_ms <= 0) {
+            late = true;
+            break;
+        }
+        yonder_scripts_leave_limit(host, (uint64_t)left_ms < own_ms ? (uint64_t)left_ms : own_ms);
+        event.at_us = yonder_now_us();
+        const uint64_t heard = page_event_task(host, at, &event);
+        ran += heard;
+        if (heard != 0 && unloads) {
+            p->unload_at = event.at_us;
+            p->unload_end = yonder_now_us();
+        }
+    }
+    pictures_outlive(p, asked);
+    p->leaving = false;
+    if (late)
+        yonder_diag_failed(frames_diag(p), "leaving", "its listeners took all the time a page being left is given");
+    if (ran != 0) {
+        char said[96];
+        os64_snprintf(said, sizeof(said), "%lu of its listeners ran, in %ld ms", (unsigned long)ran,
+                      (long)((os64_micros() - began) / 1000));
+        yonder_diag_fact(frames_diag(p), "leaving", said);
+    }
+}
+
+// The page arriving is told when the `unload` of the page on screen, just
+// departed, ran (Navigation Timing's unloadEventStart and End): one of the
+// same origin alone, and none that a redirect took through another.
+static void unload_told(void)
+{
+    if (g.page.unload_end == 0 || g.stream.head.crossed)
+        return;
+    way_origin_t left, arriving;
+    page_origin(&g.page, &left);
+    page_origin(&g.stream.page, &arriving);
+    if (left.opaque || arriving.opaque || !way_origin_same(&left, &arriving))
+        return;
+    timing_mark_at(&g.stream.timing, OS64_DOM_TIMING_UNLOAD_START, g.page.unload_at);
+    timing_mark_at(&g.stream.timing, OS64_DOM_TIMING_UNLOAD_END, g.page.unload_end);
+}
+
 // THE PAGE ON SCREEN DEPARTS: a navigation away from it has become a page,
 // whose parse begins now (stream_parser), or the window is closing. This is
-// where a browser unloads the document, and so does yonder: its scripts'
+// where a browser unloads the document, and so does yonder: it hears that
+// it is being left (page_told_left), then its scripts'
 // runtime is retired (yonder_scripts_depart), its frames' first, so no
 // task of theirs runs again, and what they changed in storage is
 // committed now, so the next page's
@@ -14481,6 +14616,7 @@ static void page_departs(void)
     // The compositor keeps a pressed window's grab across navigation.
     // Consume that physical tail even after the old document is gone.
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
+    page_told_left(&g.page, false, leaving_deadline());
     census_depart(&g.page);
     // Its frames' hosts first: the root's retire ends them (scripts.c,
     // children_end).
@@ -14554,6 +14690,14 @@ static void page_load_fire(Page *p, bool shown)
         yonder_scripts_dispatch(host, NULL, &loaded, NULL, &out);
         page_mark(host, OS64_DOM_TIMING_LOAD_END);
         task_said(host, true, "load", &out, began);
+        // The document is shown to its scripts: `pageshow`, after the load's
+        // tasks and microtasks, never from a cache of left pages, since
+        // yonder keeps none (HTML § 7.4.6.1).
+        if (yonder_scripts_alive(host)) {
+            os64_dom_event_t show = {.type = "pageshow", .kind = OS64_DOM_EVENT_PAGE, .bubbles = true,
+                                     .cancelable = true};
+            (void)page_event_task(host, NULL, &show);
+        }
         if (!shown || script_rebuild())
             asks_perform(host, doc, shown);
         // What the page's scripts said while it arrived is said again: the
@@ -14847,6 +14991,26 @@ static void stream_take_word(uint32_t response)
                            "an opaque origin needs frames = on; the page is read with scripts off");
 }
 
+// THE ARRIVING PAGE'S PERMISSIONS POLICY, what `heard` of its response's
+// lines (way/permissions_policy.h) says of `unload`, NULL for a page no
+// response brought: under an agent that asks, a page hears the event only
+// where they give it to the page's own origin. A header that is no
+// structured field gives nothing, and is said in Chrome 159's words. Taken
+// after its sandbox word, which decides that origin.
+static void stream_take_permissions(const way_permissions_t *heard)
+{
+    static const way_permissions_t kSilent;
+    if (heard == NULL)
+        heard = &kSilent;
+    way_origin_t own;
+    page_origin(&g.stream.page, &own);
+    g.stream.page.unload_refused = way_identity_unload_asks(g.way.identity) && !way_permissions_unload(heard, &own, &own);
+    if (heard->refused)
+        yonder_diag_failed(g.stream.diag, "permissions",
+                           "Error with Permissions-Policy header: Parse of permissions policy failed because of "
+                           "errors reported by structured header parser.");
+}
+
 // Whether the arriving page's parser runs its scripts: the page's scripts
 // setting, unless its sandbox refuses scripts, or refuses an origin with
 // frames off (stream_take_word).
@@ -14997,6 +15161,7 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     // nothing, and is sandboxed by nothing.
     coop_commit(&g.stream.head, false);
     stream_take_word(0);
+    stream_take_permissions(NULL);
     g.stream.page.referrer_policy = WAY_POLICY_UNSAID;
     // A file's head is whole here, and nothing is parsed yet.
     diag_cookies(g.stream.diag, g.stream.head.url, g.stream.head.encrypted);
@@ -15195,6 +15360,7 @@ static void stream_drop(void)
 {
     if (g.asker == ASK_WORKER)
         bar_forget();
+    page_told_left(&g.stream.page, false, leaving_deadline());
     os64_html_document_t *doc = g.stream.parser != NULL ? os64_html_parser_abandon(g.stream.parser) : NULL;
     // Its frames go first, as page_clear's do (the stream's page is never
     // given to page_clear); a page with frames departs before they go,
@@ -15996,15 +16162,18 @@ static os64_dom_blob_t *picture_blob(Page *p, const char *url)
 
 // Hands picture `index` to the pool: its job, asked to cover `cover_w` x
 // `cover_h` device pixels (0 x 0: whole), a resample of one already had when
-// `resample`. Its id, or 0 with `*why` saying why it was not taken; the job
-// goes through its own release on every refusal.
-static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, uint32_t cover_h,
-                                     bool resample, const char **why)
+// `resample`. Or to the outliving lane, for the document `outlives` (0 for
+// the pool), when the page asks for it as it is left. Its id, or 0 with
+// `*why` saying why it was not taken; the job goes through its own release
+// on every refusal.
+static uint64_t picture_submit(Page *p, int32_t index, uint32_t cover_w, uint32_t cover_h,
+                               bool resample, uint64_t outlives, const char **why)
 {
     const Picture *pic = &p->pics[index];
-    yonder_picture_job_t *job = g.pool != NULL ? os64_calloc(1, sizeof(*job)) : NULL;
+    bool carried = outlives != 0 ? s_outlive != NULL : g.pool != NULL;
+    yonder_picture_job_t *job = carried ? os64_calloc(1, sizeof(*job)) : NULL;
     if (job == NULL) {
-        *why = g.pool == NULL ? "no worker to fetch it" : "no memory to ask for it";
+        *why = !carried ? "no worker to fetch it" : "no memory to ask for it";
         p->picture_submit_refusals++;
         return 0;
     }
@@ -16021,6 +16190,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     job->cover_w = cover_w;
     job->cover_h = cover_h;
     job->resample = resample;
+    job->outlives = outlives;
     job->recoverable = p->modern;
     if(resample && p->modern) {
         job->source=yonder_picture_backing_hold(pic->encoded?pic->encoded:
@@ -16056,13 +16226,42 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     job->tap = net_tap(frames_diag(p), YONDER_NET_PICTURE, "a picture's bytes are not kept");
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_picture_run, yonder_picture_release, job, PICTURE_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    uint64_t id = outlives != 0 ? yonder_outlive_submit(s_outlive, job, 0, outlives)
+                                : os64_work_submit(g.pool, &work);
     if (id == 0) {
         yonder_picture_release(job, NULL);
         *why = "the workers would not take it";
         p->picture_submit_refusals++;
     }
     return id;
+}
+
+// What the page's scripts asked pictures for as it was left (page_told_left),
+// the entries from `asked` on: each is fetched in the outliving lane, its
+// answer nobody's, so the page shows none of them. The way pages with no
+// other tool have always sent word of their leaving. Only an address the
+// network serves sends anything; what was asked for before stays the
+// page's own.
+static void pictures_outlive(Page *p, int32_t asked)
+{
+    yonder_scripts_t *host = page_scripts(p);
+    if (!yonder_scripts_alive(host))
+        return;
+    // The poll that finds an element's image request the binding has not
+    // handed over.
+    (void)yonder_scripts_images_pending(host);
+    image_sources_flush(p);
+    for (int32_t i = asked; i < p->npics; i++) {
+        Picture *pic = &p->pics[i];
+        if (pic->state != PIC_QUEUED)
+            continue;
+        pic->state = PIC_FAILED;
+        p->waiting--;
+        const char *why = NULL;
+        if (pic->url_len > 4 && os64_memcmp(pic->url, "http", 4) == 0 &&
+            picture_submit(p, i, 0, 0, false, yonder_scripts_document_serial(host), &why) == 0)
+            yonder_diag_failed(frames_diag(p), "leaving", why);
+    }
 }
 
 // Hands the pool the page's next pictures, in table order, while fewer than
@@ -16072,10 +16271,14 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
 // then, as a worker's last arrival writes it (reaped). Then, with the first
 // asks all handed over, the resamples owed (pictures_judge), in table
 // order, in the same PICTURES_AT_ONCE. One the pool will not take is a
-// fact; that size is not retried until the need changes.
+// fact; that size is not retried until the need changes. While the page is
+// being left it hands over nothing: what the page asks for then is
+// pictures_outlive's.
 static void pictures_feed(Page *p)
 {
     image_sources_flush(p);
+    if (p->leaving)
+        return;
     bool refused = false;
     while (p->in_flight < PICTURES_AT_ONCE && p->next_pic < p->npics) {
         int32_t index = p->next_pic++;
@@ -16086,7 +16289,7 @@ static void pictures_feed(Page *p)
         p->waiting--;
         const char *why = NULL;
         pic->id = picture_submit(p, index, pic->cover_whole ? 0 : pic->cover_w,
-                                 pic->cover_whole ? 0 : pic->cover_h, false, &why);
+                                 pic->cover_whole ? 0 : pic->cover_h, false, 0, &why);
         if (pic->id == 0) {
             picture_failed(p, pic->url, NULL, why);
             refused = true;
@@ -16103,7 +16306,7 @@ static void pictures_feed(Page *p)
         pic->resample_owed = false;
         p->resample_owed--;
         const char *why = NULL;
-        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, &why);
+        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, 0, &why);
         if (pic->resample_id == 0) {
             pic->refused_w=pic->want_w;pic->refused_h=pic->want_h;
             picture_fact(p, pic, "could not be asked for again at the size it is drawn");
@@ -16778,6 +16981,7 @@ static void coming_drop(void)
 {
     if (!g.coming.active)
         return;
+    page_told_left(&g.coming.page, false, leaving_deadline());
     sheets_leave(&g.coming.page);
     page_clear(&g.coming.page);
     os64_memset(&g.coming, 0, sizeof(g.coming));
@@ -28384,7 +28588,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .retiring = windows_retiring, .workers = kWorkers,
         .keyboard_at = script_keyboard_at, .window_word = script_window_word, .sandbox = p->sandbox,
         .sandbox_origin = p->sandbox_origin, .policies = p->policies, .referrer_policy = p->referrer_policy,
-        .response_status = p->response_status, .address_string = s_frames_switch ? frame_js_answer : NULL};
+        .unload_refused = p->unload_refused, .response_status = p->response_status,
+        .address_string = s_frames_switch ? frame_js_answer : NULL};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -28681,9 +28886,11 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
 // it, from the outcome that retired it: `failure`, `cap` bytes.
 static void retired_sentence(yonder_scripts_t *host, const os64_js_outcome_t *out, char *failure, size_t cap)
 {
-    if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
-        os64_snprintf(failure, cap, "execution stopped after %lu s (this page runs without script)",
-                      (unsigned long)(yonder_scripts_execution_ms(host) / 1000));
+    unsigned long ms = (unsigned long)yonder_scripts_execution_ms(host);
+    if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION && ms % 1000 != 0)
+        os64_snprintf(failure, cap, "execution stopped after %lu ms (this page runs without script)", ms);
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
+        os64_snprintf(failure, cap, "execution stopped after %lu s (this page runs without script)", ms / 1000);
     else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_MEMORY)
         os64_snprintf(failure, cap, "the script heap's %lu MiB ran out (this page runs without script)",
                       (unsigned long)(yonder_scripts_memory_bytes(host) >> 20));
@@ -28722,18 +28929,16 @@ static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_
 // (fetch_job.h) on the pool, or, for a synchronous XMLHttpRequest, the same
 // job run here on the window thread. Its answer is the page's task when it
 // is reaped. The page departing cancels what is out (page_departs), except
-// a request that outlives it: navigator.sendBeacon's, and a fetch() that
-// asked for `keepalive`, whose jobs are the outliving lane's and not the
-// pool's (outlive.h).
+// a request that outlives it: navigator.sendBeacon's, a fetch() that asked
+// for `keepalive`, and each made as the page is left (page_told_left), whose
+// jobs are the outliving lane's and not the pool's (outlive.h).
 
 // The lane; NULL refuses each request that would outlive its page.
 static yonder_outlive_t *s_outlive;
-// How much of a beacon's answer is read: nobody is given it, and a small
-// one read whole leaves its connection fit for another request.
-#define BEACON_ANSWER_MAX ((uint64_t)16 * 1024)
 // How long yonder stays, its window gone, for requests that outlive their
-// page. No other browser gives a number: Chrome 159 lets them end while it
-// runs, and as it quits waits for no answer (DIVERGENCES.md).
+// page, less the time its pages' last events took. No other browser gives a
+// number: Chrome 159 lets them end while it runs, and as it quits waits for
+// no answer (DIVERGENCES.md).
 #define OUTLIVING_LEAVE_MS 2000
 
 // A lane's thread: a job of its is ready to reap.
@@ -28741,7 +28946,24 @@ static void outliving_bell(void)
 {
     (void)os64_gui_event_ring(g.win, BELL_OUTLIVING);
 }
-static const yonder_outlive_ops_t kOutliving = {yonder_fetch_run, yonder_fetch_release, outliving_bell};
+// A lane's job is a script's request or a picture's.
+static bool outliving_picture(const void *job)
+{
+    return *(const uint32_t *)job == YONDER_JOB_PICTURE;
+}
+static int64_t outliving_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out)
+{
+    return outliving_picture(job) ? yonder_picture_run(job, cancelled, ctx, out)
+                                  : yonder_fetch_run(job, cancelled, ctx, out);
+}
+static void outliving_release(void *job, void *product)
+{
+    if (outliving_picture(job))
+        yonder_picture_release(job, product);
+    else
+        yonder_fetch_release(job, product);
+}
+static const yonder_outlive_ops_t kOutliving = {outliving_run, outliving_release, outliving_bell};
 
 // The browser's CORS preflight cache (way/origin.h), every page's; NULL
 // sends a preflight every time one is needed.
@@ -28804,7 +29026,7 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     job->script = q->initiator == OS64_DOM_BY_MODULE;
     job->beacon = q->initiator == OS64_DOM_BY_BEACON;
     if (job->beacon)
-        job->max_body = BEACON_ANSWER_MAX;
+        job->max_body = YONDER_OUTLIVE_ANSWER_MAX;
     job->request.names_origin = job->script && way_identity_script_origin(job->identity);
     job->request.post_names_origin = way_identity_post_origin(job->identity);
     // The entry the binding took where it parsed the URL (BLOB_URLS.md
@@ -35146,6 +35368,11 @@ static void reaped(os64_work_id_t id, void *job, void *product)
 {
     // Work came back: an `--exit-when-loaded` run's quiet starts again.
     s_exit_quiet_from = yonder_now_ms();
+    if (*(const uint32_t *)job == YONDER_JOB_PICTURE && ((const yonder_picture_job_t *)job)->outlives != 0) {
+        // Asked for as its page was left: its answer is nobody's.
+        yonder_picture_release(job, product);
+        return;
+    }
     if (*(const uint32_t *)job == YONDER_JOB_PICTURE) {
         // Its page is fed its next pictures; the page on screen when its
         // page is gone. The page on screen's record waits for its own web
@@ -35340,6 +35567,7 @@ static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, c
 static bool stream_parser(const void *first, size_t n)
 {
     page_departs();
+    unload_told();
     coop_departs();
     g.stream.parser = body_parser(&g.stream.head, stream_runs_scripts(), first, n, &g.stream.text_utf8);
     if (g.stream.parser == NULL)
@@ -35522,6 +35750,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     fresh.policies = found->policies;
     found->policies = NULL;
     fresh.referrer_policy = found->referrer_policy;
+    fresh.unload_refused = found->unload_refused;
     fresh.response_status = found->response_status;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
@@ -35983,6 +36212,7 @@ static bool stream_turn(void)
         stream_join();
         g.stream.page.encrypted = g.stream.head.encrypted;
         stream_take_word(g.stream.head.sandbox);
+        stream_take_permissions(&g.stream.head.permissions);
         // The head's policies are the page's from here, but for the
         // referrer policy of a picture's, whose document is this browser's
         // own page (frame_commit_facts).
@@ -40954,14 +41184,11 @@ static links_start_t s_start;
 // retire gives it back (windows_retiring), whatever the retire's cause, so
 // a navigation that never makes a page, and a page with no scripts, leave
 // it where it is. A copy that cannot be had is "", and the navigation goes
-// on. The retire runs at page_departs, and yonder fires no beforeunload,
-// pagehide, visibilitychange or unload there (DEBTS.md, handlers for
-// events yonder never raises), so no script runs between the last set and
-// the copy. Chrome takes the name after beforeunload's listeners (a name
-// they set is carried) and before pagehide's and visibilitychange's (a
-// name they set is not); its unload listeners did not run (t_beforeunload,
-// t_pagehide, t_visibility, t_unload). Raising those events puts
-// beforeunload before the retire and the other three after it.
+// on. A page that hears itself being left (page_told_left) gives the name
+// back just before it does, so what its last listeners make of it goes
+// with the page, as in Chrome 159 (t_pagehide, t_visibility). Chrome takes
+// the name after beforeunload's listeners (t_beforeunload), an event
+// yonder does not raise (DEBTS.md).
 // With frames off the name is the binding's own (libdom's frameless store)
 // and is carried the same way. It is the one name found then: the page's
 // own `window.open(url, name)` and a link of its own aimed at it navigate
@@ -41778,8 +42005,10 @@ static void windows_retiring(void *opaque, const yonder_scripts_t *root)
     // goes away. The departure write follows teardown and its last reports.
     if (s_ledger != YONDER_LEDGER_OFF && s_diag.dir[0] != '\0')
         diag_ledger(yonder_scripts_diag(root), root);
+    // A page that heard itself being left gave its name before it did
+    // (page_told_left).
     size_t length;
-    const char *name = yonder_scripts_window_name(root, &length);
+    const char *name = yonder_scripts_leaving(root) ? NULL : yonder_scripts_window_name(root, &length);
     if (name != NULL)
         window_name_keep(name, length);
     if (s_links != NULL)
@@ -43756,7 +43985,7 @@ static bool loop_refused(int64_t rc)
 }
 
 // Leaving's steps, timed for `--leave-times`: micros() as each ends.
-enum { LEAVE_BEGUN, LEAVE_WORKERS, LEAVE_WEB_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA,
+enum { LEAVE_BEGUN, LEAVE_TOLD, LEAVE_WORKERS, LEAVE_WEB_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA,
        LEAVE_OUTLIVING, LEAVE_DONE, LEAVE_STEPS };
 static int64_t s_leave_at[LEAVE_STEPS];
 
@@ -43769,15 +43998,16 @@ static void leave_times_said(bool window_early)
 {
     if (!s_leave_times)
         return;
-    static const char *const kStep[LEAVE_STEPS] = {"", "the workers", "the web workers", "the pages",
+    static const char *const kStep[LEAVE_STEPS] = {"", "the pages' last events", "the workers",
+                                                   "the web workers", "the pages",
                                                    "the planes' hides", "the window", "the media",
                                                    "the outliving requests", "the rest"};
     char said[320];
     size_t at = (size_t)os64_snprintf(said, sizeof(said), "yonder: leaving took %ld ms (the window gone %s):",
                                       (long)((s_leave_at[LEAVE_DONE] - s_leave_at[LEAVE_BEGUN]) / 1000),
                                       window_early ? "early" : "last");
-    for (int i = LEAVE_WORKERS; i < LEAVE_STEPS && at < sizeof(said); i++)
-        at += (size_t)os64_snprintf(said + at, sizeof(said) - at, "%s %s %ld ms", i == LEAVE_WORKERS ? "" : ",",
+    for (int i = LEAVE_TOLD; i < LEAVE_STEPS && at < sizeof(said); i++)
+        at += (size_t)os64_snprintf(said + at, sizeof(said) - at, "%s %s %ld ms", i == LEAVE_TOLD ? "" : ",",
                                     kStep[i], (long)((s_leave_at[i] - s_leave_at[i - 1]) / 1000));
     os64_debug_log(said);
     say("%s\n", said);
@@ -44885,6 +45115,14 @@ int main(int argc, char **argv)
 
     left_said(woke);
     leave_mark(LEAVE_BEGUN);
+    // Every page hears the window go while all it could use still stands.
+    const int64_t told_by = leaving_deadline();
+    page_told_left(&g.page, true, told_by);
+    if (g.stream.active)
+        page_told_left(&g.stream.page, true, told_by);
+    if (g.coming.active)
+        page_told_left(&g.coming.page, true, told_by);
+    leave_mark(LEAVE_TOLD);
     if (os64_window_placement_save_state(&g.ui.placement, g.win) != 0)
         os64_debug_log("yonder: could not save maximized window state");
     // The Settings dialog, the popup controller (an open list or menu goes
@@ -44968,10 +45206,13 @@ int main(int argc, char **argv)
     // waiting: a yonder opened in the meantime reads that file.
     yonder_cookies_flush(s_cookies);
     // The requests that outlive their pages have a little longer, counted
-    // from the window's going, while nothing of yonder's shows, hears or
-    // sounds: a window that would not go gets them none. They use the jar,
-    // the preflight cache, the cache and the agent, all let go below.
-    yonder_outlive_finish(s_outlive, window_gone ? s_leave_at[LEAVE_WINDOW] + (int64_t)OUTLIVING_LEAVE_MS * 1000 : 0);
+    // from the window's going, less what the pages' last events took, while
+    // nothing of yonder's shows, hears or sounds: a window that would not
+    // go gets them none. They use the jar, the preflight cache, the cache
+    // and the agent, all let go below.
+    yonder_outlive_finish(s_outlive, window_gone ? s_leave_at[LEAVE_WINDOW] + (int64_t)OUTLIVING_LEAVE_MS * 1000 -
+                                                       (s_leave_at[LEAVE_TOLD] - s_leave_at[LEAVE_BEGUN])
+                                                 : 0);
     s_outlive = NULL;
     leave_mark(LEAVE_OUTLIVING);
     // After the departure write (page_clear), which reads its counts.

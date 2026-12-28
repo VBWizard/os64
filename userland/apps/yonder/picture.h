@@ -76,6 +76,10 @@ typedef struct {
     // for again at a new size, which replaces its pixels on arrival instead
     // of arriving as new.
     uint32_t cover_w, cover_h;
+    // The document that asked as it was being left, for a request the
+    // outliving lane carries (outlive.h), and 0 for any other. Nobody is
+    // given its picture, so little of the answer is read and none decoded.
+    uint64_t outlives;
     bool resample;
     bool recoverable;              // preserve non-data raster bytes through admission/layout
     yonder_picture_backing_t *source; // owned immutable input for a resample

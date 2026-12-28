@@ -304,6 +304,11 @@ typedef struct {
     way_policy_t referrer_policy;
     bool policies_asked;
     uint16_t response_status;
+    // A root's document may not hear `unload`: its response's
+    // Permissions-Policy does not allow it, under an agent that asks
+    // (way_permissions_unload). Each listener it adds is then said in the
+    // record, and the host that dispatches the event leaves it out.
+    bool unload_refused;
     // A root's own opaque origin when `sandbox` refuses it one: the host
     // token its page minted with the word (dom/frames.h,
     // os64_dom_host_opaque_origin), which its requests carry before its
@@ -1413,6 +1418,28 @@ bool yonder_scripts_sheet_text(const yonder_scripts_t *scripts, const os64_html_
 // host's teardown), the last of the page's commits.
 uint64_t yonder_scripts_storage_due(const yonder_scripts_t *scripts);
 void yonder_scripts_storage_settle(yonder_scripts_t *scripts);
+// THE PAGE IS BEING LEFT, before it departs (yonder.c § Leaving a page): its
+// binding closes what HTML's unload counter closes and its requests outlive
+// it (os64_dom_leaving), and what it may hear from then on is what the
+// caller dispatches. True when it has a binding to hear anything; a page
+// that never ran a script gets one here only for a handler attribute the
+// leaving's events run. False, and nothing done, for a dead host, none, and
+// a page that would hear nothing. A root's.
+bool yonder_scripts_leave(yonder_scripts_t *scripts);
+// Whether yonder_scripts_leave answered true for this host.
+bool yonder_scripts_leaving(const yonder_scripts_t *scripts);
+// document.hidden from now on (os64_dom_set_hidden), for a page being left.
+void yonder_scripts_hide(yonder_scripts_t *scripts);
+// The budget of each task from here to the departure, in place of the
+// page's own (yonder_scripts_execution_ms answers it): what is left of the
+// time a page's leaving may take. `ms` is 1 or more.
+void yonder_scripts_leave_limit(yonder_scripts_t *scripts, uint64_t ms);
+// Whether the page's Permissions-Policy keeps `unload` from it (the
+// options' unload_refused).
+bool yonder_scripts_unload_refused(const yonder_scripts_t *scripts);
+// How many listeners the host's dispatches have called on this page
+// (os64_dom_listener_calls); 0 with no binding.
+uint64_t yonder_scripts_listener_calls(const yonder_scripts_t *scripts);
 // THE PAGE DEPARTS (HTML's unload, yonder.c's page_departs): its runtime
 // is retired at once, as a runtime that failed is. Its queued scripts,
 // timers and handlers never run, the fetches for its scripts are let go,

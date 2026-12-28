@@ -158,6 +158,10 @@ struct yonder_scripts {
     uint64_t view_asked_ms;
     bool cleanup_yield;             // alternate cleanup with ordinary ready work
     bool dead;                      // a sticky outcome retired the runtime
+    // The page is being left (yonder_scripts_leave), and the budget its
+    // tasks have from then on (yonder_scripts_leave_limit); 0 before.
+    bool leaving;
+    uint64_t leave_ms;
     // A person's focus move is making the runtime (focus_move): the move
     // itself tells the new binding where the focus goes, so ensure_runtime
     // hands it nothing first.
@@ -1251,6 +1255,16 @@ static void sandbox_refused(void *opaque, const char *sentence)
     yonder_diag_failed(s->options.diag, "sandbox", sentence);
 }
 
+// A listener for `unload` in a document its Permissions-Policy keeps the
+// event from (libdom's options.unload_refused), in the words Chrome 159
+// prints on its console.
+static void unload_refused(void *opaque)
+{
+    yonder_scripts_t *s = opaque;
+    yonder_diag_failed(s->options.diag, "permissions",
+                       "Permissions policy violation: unload is not allowed in this document.");
+}
+
 // A failure the task left beyond the one its outcome carries (libdom's
 // options.failed: a rejection, or an error the binding reported): a FAILED
 // line under the key the outcome's gets (yonder.c's task_said), the
@@ -1649,6 +1663,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->broken = broken;
     options->refused = refused;
     options->sandbox_refused = sandbox_refused;
+    options->unload_refused = s->options.unload_refused ? unload_refused : NULL;
     options->sandbox = s->options.sandbox;
     options->policies = s->options.policies;
     options->referrer_policy = s->options.referrer_policy;
@@ -2552,6 +2567,9 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->options.referrer_policy = document != NULL ? document->referrer_policy : WAY_POLICY_UNSAID;
     m->options.policies_asked = document != NULL && document->policies_asked;
     m->options.response_status = document != NULL ? document->response_status : 0;
+    // The root's response's word, which is not its frames'. No event of a
+    // leaving is dispatched in a frame (DEBTS.md).
+    m->options.unload_refused = false;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = document == NULL  ? OS64_DOM_LOADING
                  : document->loaded  ? OS64_DOM_COMPLETE
@@ -5246,7 +5264,10 @@ void yonder_scripts_set_execution_ms(yonder_scripts_t *s, uint64_t ms)
 
 uint64_t yonder_scripts_execution_ms(const yonder_scripts_t *s)
 {
-    return s != NULL ? top(s)->options.execution_ms : 0;
+    if (s == NULL)
+        return 0;
+    s = top(s);
+    return s->leave_ms != 0 ? s->leave_ms : s->options.execution_ms;
 }
 
 size_t yonder_scripts_memory_bytes(const yonder_scripts_t *s)
@@ -5774,6 +5795,59 @@ void yonder_scripts_storage_settle(yonder_scripts_t *s)
     if (s->dom != NULL)
         os64_dom_storage_settle(s->dom);
     storage_listed_settle(s);
+}
+
+bool yonder_scripts_leave(yonder_scripts_t *s)
+{
+    // The events of a leaving are the Modern Web arc's surface.
+    if (s == NULL || s->dead || s->frame != NULL || !s->options.modern)
+        return false;
+    if (s->dom == NULL) {
+        os64_dom_handler_mask_t hears = os64_dom_handler_bit("pagehide");
+        if (!s->options.unload_refused)
+            hears |= os64_dom_handler_bit("unload");
+        os64_js_outcome_t out;
+        if ((handler_types(s) & hears) == 0)
+            return false;
+        if (!ensure_runtime(s, &out)) {
+            retire(s);
+            return false;
+        }
+    }
+    s->leaving = true;
+    os64_dom_leaving(s->dom);
+    return true;
+}
+
+bool yonder_scripts_leaving(const yonder_scripts_t *s)
+{
+    return s != NULL && s->leaving;
+}
+
+void yonder_scripts_hide(yonder_scripts_t *s)
+{
+    if (s != NULL && !s->dead && s->dom != NULL)
+        os64_dom_set_hidden(s->dom, true);
+}
+
+void yonder_scripts_leave_limit(yonder_scripts_t *s, uint64_t ms)
+{
+    if (s == NULL || s->dead || ms == 0 || member_refused(s))
+        return;
+    s->leave_ms = ms;
+    os64_js_outcome_t out;
+    if (runtime_of(s) != NULL)
+        (void)os64_js_set_execution_ms(runtime_of(s), ms, &out);
+}
+
+bool yonder_scripts_unload_refused(const yonder_scripts_t *s)
+{
+    return s != NULL && s->options.unload_refused;
+}
+
+uint64_t yonder_scripts_listener_calls(const yonder_scripts_t *s)
+{
+    return s != NULL ? os64_dom_listener_calls(s->dom) : 0;
 }
 
 void yonder_scripts_depart(yonder_scripts_t *s)
