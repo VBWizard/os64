@@ -65,16 +65,22 @@ static void die(const char *file, const char *what, size_t at)
 }
 
 // One decode of `len` bytes in a block of exactly that length, so a read past
-// them is the sanitizer's to report, and the books after it.
-static os64_image_status_t decode(const char *file, const uint8_t *bytes, size_t len, size_t at)
+// them is the sanitizer's to report, and the books after it. `page` takes a
+// web page's door in place of the plain one.
+static os64_image_status_t decode_by(bool page, const char *file, const uint8_t *bytes, size_t len, size_t at)
 {
     uint8_t *exact = malloc(len != 0 ? len : 1);
     if (exact == NULL)
         abort();
     memcpy(exact, bytes, len);
     os64_image_t img;
+    os64_image_told_t told;
     s_calls = s_largest = 0;
-    os64_image_status_t status = os64_image_decode(exact, len, &img);
+    os64_image_status_t status = page ? os64_image_decode_told(exact, len, 0, &img, &told)
+                                      : os64_image_decode(exact, len, &img);
+    if (page && (status == OS64_IMAGE_OK ? told.why != NULL && told.rows_shown >= told.rows
+                                         : told.rows_shown != 0))
+        die(file, "the rows told do not fit the answer", at);
     if (status == OS64_IMAGE_OK) {
         volatile uint32_t sum = 0;          // every pixel is there to read
         for (size_t i = 0; i < (size_t)img.width * img.height; i++)
@@ -91,6 +97,16 @@ static os64_image_status_t decode(const char *file, const uint8_t *bytes, size_t
     return status;
 }
 
+// Both doors. What the plain one shows, a page is shown.
+static os64_image_status_t decode(const char *file, const uint8_t *bytes, size_t len, size_t at)
+{
+    os64_image_status_t page = decode_by(true, file, bytes, len, at);
+    os64_image_status_t status = decode_by(false, file, bytes, len, at);
+    if (status == OS64_IMAGE_OK && page != OS64_IMAGE_OK)
+        die(file, "a page is refused what the plain door shows", at);
+    return status;
+}
+
 // A canvas keeps colours multiplied by their alpha, which is how the captured
 // values were read: the same rounding here.
 static void pixel(const char *name, uint32_t argb)
@@ -103,12 +119,14 @@ static void pixel(const char *name, uint32_t argb)
     printf(" | %s %u,%u,%u,%u", name, c[0], c[1], c[2], a);
 }
 
-static int show(const uint8_t *bytes, size_t len, uint32_t want)
+static int show(bool page, const uint8_t *bytes, size_t len, uint32_t want)
 {
     os64_image_t img;
-    os64_image_status_t status = os64_image_decode_near(bytes, len, want, &img);
+    os64_image_told_t told = {0};
+    os64_image_status_t status = page ? os64_image_decode_told(bytes, len, want, &img, &told)
+                                      : os64_image_decode_near(bytes, len, want, &img);
     if (status != OS64_IMAGE_OK) {
-        printf("error (%s)\n", os64_image_status_name(status));
+        printf("error (%s%s%s)\n", os64_image_status_name(status), told.why ? ": " : "", told.why ? told.why : "");
         return 0;
     }
     size_t w = img.width, h = img.height;
@@ -183,8 +201,8 @@ int main(int argc, char **argv)
     if (!feof(f))
         return 2;
     fclose(f);
-    if (strcmp(argv[1], "show") == 0)
-        return show(bytes, len, argc > 3 ? (uint32_t)atoi(argv[3]) : 0);
+    if (strcmp(argv[1], "show") == 0 || strcmp(argv[1], "page") == 0)
+        return show(argv[1][0] == 'p', bytes, len, argc > 3 ? (uint32_t)atoi(argv[3]) : 0);
     if (strcmp(argv[1], "hostile") == 0)
         return hostile(argv[2], bytes, len);
     if (strcmp(argv[1], "sweep") == 0)
