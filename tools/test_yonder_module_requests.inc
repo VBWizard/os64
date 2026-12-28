@@ -192,8 +192,8 @@ static void mr_import_case(void) {
     mr_check(urls[4],"script https://fixture.test - who=1","a string timer's names none, and resolves on the document");
     mr_check(urls[5],"script https://fixture.test " MR_PAGE " who=1","a handler attribute's names the document");
     mr_check(urls[6],"script https://fixture.test - who=1","another site's script, asked without CORS, is not named");
-    check(fmod_sent("https://b.test/far/rel.js")==0 && strstr(probe_text_of("out"),"TypeError: ")!=NULL &&
-          strstr(probe_text_of("out"),"resolved")==NULL,
+    check(fmod_sent("https://b.test/far/rel.js")==0 && fmod_sent("https://fixture.test/rel.js")==0 &&
+          strstr(probe_text_of("out"),"TypeError: ")!=NULL && strstr(probe_text_of("out"),"resolved")==NULL,
           "module requests: and its relative import() is refused, a TypeError, with no request");
     mr_drop();
 }
