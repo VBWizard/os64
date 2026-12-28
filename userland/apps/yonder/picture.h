@@ -107,8 +107,7 @@ typedef struct {
     // Observations of this worker, not retained allocation charges. Body
     // bytes are the fetched entity length, not compressed wire traffic.
     size_t body_bytes;
-    // The answer's HTTP status, whatever it was; 0 for no answer, and for a
-    // picture no server was asked for.
+    // The answer's HTTP status, whatever it was; 0 for no answer.
     int32_t http_status;
     bool fetched, decoded, reduced, decode_timed;
     way_served_t served;

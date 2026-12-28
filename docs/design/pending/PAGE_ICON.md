@@ -13,7 +13,7 @@ desktop is not this document's.
 
 "Same" means yonder does what the Chrome column says.
 
-### When, and with what lines
+### The request: when, and with what lines
 
 | case | Chrome 159 | yonder |
 |---|---|---|
