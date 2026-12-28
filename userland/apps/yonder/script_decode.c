@@ -137,5 +137,5 @@ bool yonder_script_muted(const yonder_script_job_t *job, const char *url)
 {
     way_origin_t from;
     way_origin_of(url, 0, &from);
-    return !way_origin_same(&from, &job->hooks.metadata.origin);
+    return !job->cors && !way_origin_same(&from, &job->hooks.metadata.origin);
 }

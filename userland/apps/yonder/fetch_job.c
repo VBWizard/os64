@@ -1073,11 +1073,13 @@ static void cache_store(const yonder_fetch_job_t *job, Cached *c, const way_requ
     os64_free(e);
 }
 
-// A module's compiled form (BYTECODE_CACHE.md § 9), for an answer whose
-// body the entry holds: where a compile of it is kept, and the blob kept
-// for this very body, read beside the entry. Without memory for the
-// record, or an address too long for it, the module is compiled as source.
-static void module_bytecode(const yonder_fetch_job_t *job, const Cached *c, yonder_fetched_t *got)
+// A script's compiled form (BYTECODE_CACHE.md § 9), for an answer whose
+// body the entry holds: where a compile of it is kept, and for a module the
+// blob kept for this very body, read beside the entry. A classic script's
+// tag is of its text, which its own job decodes, so that job names the tag
+// and reads the blob. Without memory for the record, or an address too long
+// for it, the script is compiled as source.
+static void script_bytecode(const yonder_fetch_job_t *job, const Cached *c, yonder_fetched_t *got)
 {
     yonder_bytecode_t *bc = os64_calloc(1, sizeof(*bc));
     if (bc == NULL)
@@ -1088,10 +1090,12 @@ static void module_bytecode(const yonder_fetch_job_t *job, const Cached *c, yond
         os64_free(bc);
         return;
     }
+    got->bytecode = bc;
+    if (job->classic)
+        return;
     yonder_module_bytecode_tag(got->has_body ? got->body : NULL, got->has_body ? got->body_len : 0, bc->tag,
                                sizeof(bc->tag));
     (void)way_cache_companion_get(job->cache, &c->key, bc->tag, &bc->blob, &bc->length, SCRIPT_BYTECODE_MAX);
-    got->bytecode = bc;
 }
 
 // A non-error response to an unsafe hop invalidates its target (RFC 9111
@@ -1423,8 +1427,9 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
     }
     got->hops = r->urls > 0 ? r->urls - 1 : 0;
     branches_clear(&branches, job, r, !got->ok);
-    if (job->module && got->ok && cached != NULL && cached->held && !(cancelled != NULL && cancelled(ctx)))
-        module_bytecode(job, cached, got);
+    if ((job->module || job->classic) && got->ok && cached != NULL && cached->held &&
+        !(cancelled != NULL && cancelled(ctx)))
+        script_bytecode(job, cached, got);
     cached_free(cached);
     os64_free(current);
     os64_free(h.block);

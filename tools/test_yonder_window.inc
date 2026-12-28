@@ -146,6 +146,33 @@ static void window_redirect_case(const char *final, bool muted) {
     loop_drop();
 }
 
+/* A classic script's crossorigin is its request's, and what the page is told
+ * of its errors follows the request made, not the attribute as it is when
+ * the script runs. One its server refuses does not run: its `error` is
+ * fired. `word` NULL: no attribute. */
+static void window_crossorigin_case(const char *word, bool cors, way_credentials_t credentials, bool refused) {
+    char page[1024], what[320];
+    snprintf(page,sizeof(page),"<p id=log>-</p><script>var log=[];"
+        "function say(t){log.push(t);document.getElementById('log').textContent=log.join('|')}"
+        "onerror=function(m,f){say(m+' '+f)}</script>"
+        "<script async id=s %s%s%s onload=\"say('load')\" onerror=\"say('refused')\" src=http://other.test/lib.js></script>"
+        "<script>document.getElementById('s').removeAttribute('crossorigin')</script>",
+        word!=NULL ? "crossorigin='" : "",word!=NULL ? word : "",word!=NULL ? "'" : "");
+    loop_page(page);
+    snprintf(what,sizeof(what),"window: a classic script with crossorigin '%s' is asked as it says",word!=NULL ? word : "(none)");
+    check(loop_settle() && nscript_jobs==1 && script_jobs[0].job->cors==cors &&
+          script_jobs[0].job->credentials==credentials && !script_jobs[0].job->prohibits_mixed,what);
+    check(script_land("/lib.js",refused ? NULL : "throw new Error('thrown')"),"window: its answer comes back");
+    for (int i=0;i<8 && loop_settle() && script_turn();i++) continue;
+    snprintf(what,sizeof(what),"window: with crossorigin '%s', the page hears %s (heard \"%s\")",word!=NULL ? word : "(none)",
+             refused ? "that it was refused" : cors ? "its error whole" : "\"Script error.\"",probe_text_of("log"));
+    check(probe_text_is("log",refused ? "refused" : cors ? "Uncaught Error: thrown http://other.test/lib.js|load"
+                                                        : "Script error. |load"),what);
+    check(window_record_has_quietly("request: GET http://other.test/lib.js: CORS: not this page's (1)")==refused,
+          "window: a refused one's reason is in the record, and nobody else's");
+    loop_drop();
+}
+
 /* Where a script failed, on its FAILED line (scripts.c's
  * yonder_scripts_failure): in a function of another script, that script's
  * address, the function's name and the line; in its own, the line alone. */
@@ -387,6 +414,11 @@ static void window_cases(void) {
     window_idle_case();
     window_redirect_case("http://other.test/lib.js",true);
     window_redirect_case("http://fixture.test/moved/lib.js",false);
+    window_crossorigin_case(NULL,false,WAY_CREDENTIALS_SAME_ORIGIN,false);
+    window_crossorigin_case("",true,WAY_CREDENTIALS_SAME_ORIGIN,false);
+    window_crossorigin_case("nonsense",true,WAY_CREDENTIALS_SAME_ORIGIN,false);
+    window_crossorigin_case("USE-credentials",true,WAY_CREDENTIALS_INCLUDE,false);
+    window_crossorigin_case("anonymous",true,WAY_CREDENTIALS_SAME_ORIGIN,true);
     window_frame_case();
     window_rejection_case();
     window_rejection_flood_case();

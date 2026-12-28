@@ -2504,18 +2504,21 @@ bool os64_dom_take_report(os64_dom_t *dom, os64_js_outcome_t *outcome);
  * how HTML's muted errors are decided: a script from another origin than
  * the page's tells the page "Script error." for anything it throws or
  * reports, and its rejections fire no event, not even rejectionhandled
- * when a handler reaches one later. The record keeps them whole. False
+ * when a handler reaches one later. The record keeps them whole. One whose
+ * options say it was fetched with CORS (os64_dom_script_name_as) tells the
+ * page everything, its server having let the page read it. False
  * for a missing argument, a drained binding, or `cap` too small. */
 bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_t cap);
 /* What a host puts between a document's address and a number to name an
  * inline module, which the engine finds by name and so needs one of its
  * own. An error made in a file so named is said to be in the document's. */
 #define OS64_DOM_INLINE_MARK "#inline-"
-/* HTML's script fetch options, what a script says of how the modules it
- * imports are asked for: their credentials mode and referrer policy.
- * `cors` says its element has a crossorigin attribute, HTML's CORS
- * request, whose script's address is its imports' to resolve against and
- * to name; without it another site's script has neither. `policy` is
+/* HTML's script fetch options, what a script says of how it and the modules
+ * it imports are asked for: their credentials mode and referrer policy.
+ * `cors` says its element has a crossorigin attribute, so a classic script
+ * is HTML's CORS request: its errors are the page's to read, and its
+ * address its imports' to resolve against and to name; without it another
+ * site's script has none of the three. `policy` is
  * WAY_POLICY_UNSAID for a script that says none: its imports go under the
  * document's. */
 typedef struct {

@@ -7,11 +7,11 @@
  * test_yonder_scripts_host.c after the frames' module cases, whose helpers
  * it uses. */
 
-/* The window's agent as Chrome's preset is: a script element's CORS request
- * names its origin to its own host, and a no-cors POST names it whatever the
+/* The window's agent as Chrome's preset is: an element's CORS request names
+ * its origin to its own host, and a no-cors POST names it whatever the
  * referrer policy. */
 static const way_identity_t s_naming_identity={.hints="sec-ch-ua: \"Window\";v=\"1\"\r\n",.language="en",
-    .script_origin=true,.post_origin=true};
+    .element_origin=true,.post_origin=true};
 
 /* A cookie of each host, one another site's request may carry. */
 static way_jar_t *mr_jar(void) {
@@ -861,7 +861,44 @@ static void mr_frames_case(void) {
     s_mr_jar=NULL;
 }
 
+/* A sheet's and a picture's CORS request to the page's own host name its
+ * origin as a script's does, by the agent; a plain one names none. */
+static void mr_element_case(bool naming, bool cors) {
+    fake_fetch_reset();
+    fake_answer(NULL,"https://fixture.test/s.css",200,"Content-Type: text/css\r\n","p{color:red}");
+    fake_answer(NULL,"https://fixture.test/p.png",200,"Content-Type: image/png\r\n","SIZED 80x40");
+    char page[256], origin[2][256], what[160];
+    snprintf(page,sizeof(page),"<link rel=stylesheet %s href=/s.css><img %s src=/p.png>",
+             cors ? "crossorigin" : "",cors ? "crossorigin" : "");
+    loop_asked=loop_final=MR_PAGE; loop_encrypted=true;
+    loop_page(page);
+    loop_asked=loop_final=NULL; loop_encrypted=false;
+    g.way.identity=naming ? &s_naming_identity : &s_window_identity;
+    /* The picture takes the pool's one slot from the page's trip, which
+     * loop_drop lets go from there. */
+    void *trip=pool_work.job;
+    check(loop_settle() && style_worker_land("/s.css",false),"module requests: a page's sheet is asked for");
+    (void)loop_settle();
+    check(sizes_run() && pool_work.job==NULL,"module requests: and its picture");
+    pool_work.job=trip;
+    static const char *const kUrls[2]={"https://fixture.test/s.css","https://fixture.test/p.png"};
+    for (int k=0;k<2;k++) {
+        int at=-1;
+        for (int i=0;i<nfake_requests;i++)
+            if (os64_streq(fake_requests[i].url,kUrls[k])) at=i;
+        fake_field(at,"Origin",origin[k],sizeof(origin[k]));
+        snprintf(what,sizeof(what),"module requests: a %s %s to its own host names %s origin%s",cors ? "CORS" : "plain",
+                 k==0 ? "sheet" : "picture",naming && cors ? "its" : "no",naming ? ", Chrome's agent" : "");
+        check(at>=0 && os64_streq(origin[k],naming && cors ? "https://fixture.test" : ""),what);
+    }
+    loop_drop();
+    fake_fetch_reset();
+}
+
 static void module_request_cases(void) {
+    mr_element_case(true,true);
+    mr_element_case(true,false);
+    mr_element_case(false,true);
     mr_graph_case(true);
     mr_graph_case(false);
     mr_import_case();
