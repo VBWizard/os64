@@ -920,12 +920,36 @@ the selection even if menu colours coincide. Minimized windows have a short
 line at the right of the caption. Classic softens their unselected titles
 and Gallery darkens their previews by about 35%.
 
-The kernel starts in Classic with a built-in palette and the boot font.
-It draws icons when enabled and supplied by a publisher. A desktop can
-supply a prepared font and a menu palette through `/sys/switcher` without
-changing window decorations. At screen heights of 1200 pixels or more,
-lines up to 18 pixels tall are doubled, including the boot font.
-The compositor needs no settings process to handle a keystroke.
+Control Center launches `/bin/taskswitcher` through the `settings` menu in
+`menu.conf`. Its preview uses samples so that other windows' pixels stay
+inside the compositor. **Apply** changes the current session. **Save as
+default** also writes `switcher.conf` through the configuration ladder.
+The defaults are `style = classic` and `icons = on`. The other choices are
+`gallery` and `off`.
+
+The desktop, Task Switcher preview and root menu share `appicon.conf`.
+Each line maps an executable basename to a key in the theme selected by
+`icons.conf`. For example, `gterm = view-details` applies even when the
+title is `husk`. Use `* = app` for the fallback. Names are case sensitive
+and the last definition wins. The table holds up to 128 named programs
+and one fallback. Missing configuration uses the generic icon. An invalid
+mapping or oversized file discards the map and reports the fallback.
+
+To customize, copy `/etc/appicon.conf` to `/home/appicon.conf` and edit
+the copy. The first file in the configuration search path supplies the
+whole mapping. Reopen the menu or editor to reload it. The desktop rereads
+the mapping at startup and on appearance changes. Apply an appearance
+change to update the switcher without restarting the desktop.
+
+If a personal `menu.conf` takes precedence over `/etc/menu.conf`, add
+`item "Task Switcher" /bin/taskswitcher` inside its `menu settings`
+block and reopen Control Center. The editor also runs directly.
+
+The desktop publishes the Interface font and menu palette at startup and on
+appearance events. The switcher uses the menu background, text, selection,
+selected text and separator. On screens at least 1200 pixels tall it doubles
+glyphs with a prepared line height of 18 pixels or less. Without prepared
+assets it retains a contrasting built-in palette and the boot font.
 
 ### Keyboard behaviour
 
@@ -961,8 +985,8 @@ panel and the current damage rectangle. It damages the panel on selection
 changes and dismissal. The compositor handles the keyboard and owns the
 overlay without opening a window or starting an application.
 
-`/sys/switcher` has two independent generation checks. A writer can
-update the preference record or stage the icon table and a
+`/sys/switcher` has two independent generation checks. The settings tool
+updates the preference record. The desktop stages the icon table and a
 prepared decoration bundle through the BEGIN/DATA/COMMIT protocol, separate
 from the installed window frame. The table in version 2 has a count followed by 24×24 icons and executable
 basenames. Slot zero is the unnamed fallback. A zero count carries the font
