@@ -8648,6 +8648,26 @@ yonder_scripts_t *__wrap_yonder_scripts_new(os64_html_document_t *doc, os64_page
     selected.browser_jobs = fixture_browser_jobs;
     return __real_yonder_scripts_new(doc, state, &selected);
 }
+/* The queued tasks' numbers by the harness's turns (s_task_turn, not 0),
+ * where the program's one count would follow which thread the host ran
+ * first. In a turn the window's come first, then each thread's in the
+ * order the threads were made, and each thread's rise. The harness moves
+ * the turn on only while no other thread can take a number. */
+static uint64_t s_task_turn;
+uint64_t __real_os64_dom_task_number(void);
+uint64_t __wrap_os64_dom_task_number(void)
+{
+    static __thread uint64_t turn, count;
+    uint64_t now = __atomic_load_n(&s_task_turn, __ATOMIC_ACQUIRE);
+    if (now == 0) return __real_os64_dom_task_number();
+    if (now != turn) { turn = now; count = 0; }
+    count++;
+    if (now >> 24 != 0 || s_link_thread_order >> 16 != 0 || count >> 24 != 0) {
+        fprintf(stderr, "FAIL: a queued task's number by turns ran out\n");
+        abort();
+    }
+    return now << 40 | s_link_thread_order << 24 | count;
+}
 /* The abort's tripwire made to fire (frames_abort_cases): while a case
  * sets this, every live member reads as running a script, so frame_abort
  * finds one on the stack. */

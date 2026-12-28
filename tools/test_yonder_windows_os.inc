@@ -61,6 +61,9 @@ static int64_t link_close(int32_t handle) {
  * times run on, and what the window measures is left alone. */
 static __thread bool s_link_thread;
 static __thread uint64_t s_link_thread_us;
+/* Which of them this is, by the order they were made, from 1; 0 on the
+ * window's thread. */
+static __thread uint64_t s_link_thread_order;
 
 /* Bells. `s_link_slow_wake_ms`, set before any thread is made, has a
  * thread that waited for a ring and took it wait that long before it goes
@@ -121,19 +124,20 @@ void os64_bell_close(os64_bell_t *bell) {
 /* Threads: a join leaves the handle open, and a close gives it back. */
 #define LINK_THREADS 64
 #define LINK_THREAD_BASE 100000
-typedef struct { bool used; pthread_t thread; int64_t (*fn)(void *); void *arg; } LinkThread;
+typedef struct { bool used; pthread_t thread; int64_t (*fn)(void *); void *arg; uint64_t order; } LinkThread;
 static LinkThread s_link_threads[LINK_THREADS];
 static pthread_mutex_t s_link_threads_lock = PTHREAD_MUTEX_INITIALIZER;
-static void *link_thread_main(void *arg) { LinkThread *t = arg; s_link_thread = true; t->fn(t->arg); return NULL; }
+static void *link_thread_main(void *arg) { LinkThread *t = arg; s_link_thread = true; s_link_thread_order = t->order; t->fn(t->arg); return NULL; }
 /* A thread made with `stack` bytes of stack, 0 for the default. */
 static int64_t link_thread_start(int64_t (*fn)(void *), void *arg, uint64_t stack) {
+    static uint64_t made;
     pthread_mutex_lock(&s_link_threads_lock);
     int found = -1;
     for (int i = 0; i < LINK_THREADS && found < 0; i++)
         if (!s_link_threads[i].used) found = i;
     if (found >= 0) {
         LinkThread *t = &s_link_threads[found];
-        t->used = true; t->fn = fn; t->arg = arg;
+        t->used = true; t->fn = fn; t->arg = arg; t->order = ++made;
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         if (stack != 0) pthread_attr_setstacksize(&attr, (size_t)stack);
