@@ -84,16 +84,9 @@
 // what makes this trivial: the screen IS the canvas capacity, so a
 // maximize can never fail and never allocates (window.h's canvas_cap_w).
 #define GUI_WINDOW_MAXIMIZED       (1u << 3)
-// MINIMIZED (2026-08-23): off the glass — not composited, not hit-tested,
-// occluding nothing — but alive: it keeps its place in the z-list, its
-// event queue, its canvas, and its focus recency. Ctrl+Alt+N hides; there
-// is no taskbar and no launcher yet, so Alt+Tab is the way back: a
-// minimized window stays in the recency walk and is drawn DIM in the
-// switcher strip, and it comes back only if the hold ENDS on it — walking
-// past does nothing (see the switcher chapter in GRAPHICS.md for the rule
-// that had to die, and why). (Focus leaves a minimized window at once, to the next most recent —
-// typing into something you cannot see is the one thing this must never
-// allow.)
+// A minimized window leaves the visible scene and gives up focus. It
+// retains its content, z-order, events and recency. The switcher marks
+// minimized entries and restores a chosen window on Alt release.
 #define GUI_WINDOW_MINIMIZED       (1u << 4)
 // THE DESKTOP (2026-08-25): this window lives in the BOTTOM band of the
 // z-list and nothing can get beneath it. It is what makes a ring-3 desktop
@@ -182,8 +175,7 @@ _Static_assert((GUI_WINDOW_NO_DECORATIONS ^ GUI_WINDOW_START_UNFOCUSED ^ GUI_WIN
 // escalates to task-wide SIGTERM. Owned popups repeat the close request.
 #define GUI_CLOSE_ESCALATE_TICKS   (5 * TICKS_PER_SECOND)
 
-// Compiled fallback palette. Consumers of the active palette use
-// wm_titlebar_color/wm_border_color under the GUI lock.
+// Compiled fallback palette for plain window chrome.
 #define WINDOW_TITLEBAR_FOCUSED   0xff2a62b8
 #define WINDOW_TITLEBAR_UNFOCUSED 0xff6a6f78
 #define WINDOW_BORDER_FOCUSED     0xffd8dce4
@@ -255,7 +247,8 @@ typedef struct window
     uint16_t  client_handle;  // assigned before birth focus notifications
     bool      retiring;      // task sweep excludes doomed focus successors
 
-    char primary_app[128];   // executable name for duplicate-launch activation, empty on secondary windows
+    bool primary;          // eligible for duplicate-launch activation and storage alerts
+    char executable[128];  // basename for switcher matching, including secondary windows
     bool skip_switcher;      // opt out of keyboard cycling while remaining focusable
     bool attention;          // raised alert without taking keyboard focus
     char      title[GUI_WINDOW_TITLE_MAX];
@@ -434,20 +427,9 @@ window_t *wm_focused(void);
 // kusb) can ask.
 uint64_t wm_focus_owner(void);
 
-// Snapshot every window's id (the safe handle — see wm_window_by_id) in
-// MOST-RECENTLY-FOCUSED order, the focused window first. Returns how many
-// were written, at most `max`. Alt+Tab walks this snapshot rather than any
-// live list — originally because every raise it performed rewrote the live
-// state under it, and now (since the switcher strip, 2026-08-23) for the
-// stronger reason that a hold must not change the scene AT ALL: the picture
-// the user is choosing from has to be the one that was there when they
-// started, or the cell under the highlight moves as they walk.
-//
-// There is no companion "stamp the focused window" call: the hold's commit
-// goes through wm_raise/wm_set_minimized, which focus and stamp on their own.
-// (wm_touch_focus lived here until the switcher; its whole purpose was to put
-// back a recency stamp that raise-as-feedback kept taking, and nothing raises
-// during a hold any more.)
+// Snapshot up to max eligible ids, most recently focused first. Excludes
+// the desktop, popups and windows opting out of the switcher. Alt+Tab
+// walks the snapshot without disturbing focus or recency until commit.
 size_t wm_recency_ids(uint32_t *ids, size_t max);
 #define ALTTAB_RING_MAX 16   // the most a snapshot holds; the cycle covers the top sixteen
 
@@ -522,7 +504,6 @@ uint32_t wm_decoration_disabled(const window_t *);
 void wm_decoration_state(window_t *, uint32_t hover, uint32_t pressed);
 void wm_decoration_action(window_t *, uint32_t action, uint64_t tick);
 bool wm_set_decoration(const os64_decor_view_t *view, void **retired);
-uint32_t wm_titlebar_color(bool active);
 uint32_t wm_border_color(bool active);
 static inline int32_t wm_chrome_top(uint32_t flags)
 { return wm_decoration_insets(flags).top; }
