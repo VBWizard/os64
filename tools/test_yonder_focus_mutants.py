@@ -259,8 +259,8 @@ mutants = [
      '    dom->focus_removed = false;\n    os64_dom_autofocus_close(dom);\n',
      '    dom->focus_removed = false;\n', CASES_F2B),
     ('af-binding-no-gather', CORE,
-     '        d_mutation_start(dom);\n        d_focus_gather(dom);\n',
-     '        d_mutation_start(dom);\n', CASES_F2B),
+     '        d_metas_first(dom);\n        d_focus_gather(dom);\n',
+     '        d_metas_first(dom);\n', CASES_F2B),
     # The window's flush (autofocus_steps) and its processed flag.
     ('af-steps-flag-ignored', YONDER,
      '    if (g.page.autofocus_processed || focus_page() != &g.page || g.page.targeted ||\n',

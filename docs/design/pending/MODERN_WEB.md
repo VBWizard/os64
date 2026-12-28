@@ -3540,7 +3540,7 @@ request, though not for its own `fetch()`.
 element or `import()` that reaches it, as HTML's map keeps no failed fetch.
 Three `import()`s of one address made together are still one request, whose
 failure they share: the engine tells the loader which call it is serving
-(libjs patch 0071). A script waiting on the module hears `error`, unless
+(libjs patch 0074). A script waiting on the module hears `error`, unless
 something asked for the module again before its graph was next looked at. An
 ask walks its graph once and asks once for whatever in it failed. A module
 the engine loaded for an `import()` in part, having stopped at an import

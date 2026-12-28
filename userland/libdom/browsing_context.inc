@@ -487,12 +487,17 @@ static void frame_act_stamp(os64_dom_t *dom, const os64_html_node_t *node, uint6
 
 static void frame_blob_note(os64_dom_t *dom, const os64_html_node_t *element);
 static void frame_blob_follow(os64_dom_t *dom, const os64_html_change_t *change);
+static void frame_policies_follow(os64_dom_t *dom, const os64_html_change_t *change);
+static void frame_policies_asked(os64_dom_t *dom, const os64_html_node_t *element);
+static size_t frame_policies_row(const os64_dom_t *dom, const os64_html_node_t *element);
+static void frame_policies_drop_at(os64_dom_t *dom, size_t i);
 
 void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change)
 {
     /* Before the hook's test: rows made while it was set still go with
      * their elements once it is not. */
     if (dom->frame_blobs.count) frame_blob_follow(dom, change);
+    if (dom->frame_policies.count) frame_policies_follow(dom, change);
     if (!dom->cluster || !dom->cluster->frame_wanted) return;
     uint64_t now = 0;
     if (change->kind == OS64_HTML_CHANGE_ATTR) {
@@ -502,6 +507,7 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change)
             if (srcdoc || !os64_html_attr_ns(change->target, NULL, "srcdoc"))
                 frame_act_stamp(dom, change->target, &now);
             frame_blob_note(dom, change->target);
+            frame_policies_asked(dom, change->target);
         }
         return;
     }
@@ -518,6 +524,9 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change)
             if (frame_iframe(node) && frame_connected(dom, node)) {
                 frame_act_stamp(dom, node, &now);
                 frame_blob_note(dom, node);
+                /* One change can take an iframe out and put it in again. */
+                size_t row = frame_policies_row(dom, node);
+                if (row < dom->frame_policies.count) frame_policies_drop_at(dom, row);
             }
 }
 
@@ -660,6 +669,96 @@ os64_dom_blob_t *os64_dom_frame_blob_take(os64_dom_t *holder, const os64_html_no
     if (d_blob_names(blob, url)) return blob;
     os64_dom_blob_release(blob);
     return NULL;
+}
+
+/* ── A frame's policies (dom/frames.h § A FRAME'S POLICIES) ──────────────
+ * The policies in force when an iframe was inserted, or its address asked
+ * for, are the document's own until the document's change, so nothing is
+ * kept until then: the change gives every connected iframe a row with the
+ * list as it was. One the host met long ago gets a row too, which its next
+ * ask puts right (frame_policies_asked) and its removal drops, so an iframe
+ * put in again is born under the policies of that insertion. The elements
+ * are borrowed, on the grounds of the blob rows above, and the rows go
+ * where theirs do. */
+static size_t frame_policies_row(const os64_dom_t *dom, const os64_html_node_t *element)
+{
+    size_t i = 0;
+    while (i < dom->frame_policies.count && dom->frame_policies.at[i].element != element) i++;
+    return i;
+}
+
+static void frame_policies_drop_at(os64_dom_t *dom, size_t i)
+{
+    way_csp_release(dom->frame_policies.at[i].born);
+    way_csp_release(dom->frame_policies.at[i].asked);
+    dom->frame_policies.at[i] = dom->frame_policies.at[--dom->frame_policies.count];
+}
+
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was)
+{
+    if (!dom->cluster || !dom->cluster->frame_wanted || os64_html_iframe_count(dom->document) == 0) return;
+    const os64_html_node_t *root = dom->document->document;
+    for (const os64_html_node_t *node = root; node; node = frame_subtree_next(root, node)) {
+        if (!frame_iframe(node) || frame_policies_row(dom, node) < dom->frame_policies.count) continue;
+        if (dom->frame_policies.count == dom->frame_policies.capacity) {
+            size_t capacity = dom->frame_policies.capacity ? dom->frame_policies.capacity * 2 : 8;
+            DFramePolicies *grown = d_alloc_kind(dom, capacity * sizeof(*grown), OS64_DOM_MEM_COLLECTION);
+            if (!grown) return;
+            if (dom->frame_policies.count)
+                os64_memcpy(grown, dom->frame_policies.at, dom->frame_policies.count * sizeof(*grown));
+            d_free(dom, dom->frame_policies.at);
+            dom->frame_policies.at = grown;
+            dom->frame_policies.capacity = capacity;
+        }
+        dom->frame_policies.at[dom->frame_policies.count++] =
+            (DFramePolicies){node, way_csp_hold(was), way_csp_hold(was), false};
+    }
+}
+
+/* `element`'s address is asked for now, under the policies of now. */
+static void frame_policies_asked(os64_dom_t *dom, const os64_html_node_t *element)
+{
+    size_t i = frame_policies_row(dom, element);
+    if (i == dom->frame_policies.count) return;
+    way_csp_release(dom->frame_policies.at[i].asked);
+    dom->frame_policies.at[i].asked = way_csp_hold(dom->policies);
+}
+
+static void frame_policies_follow(os64_dom_t *dom, const os64_html_change_t *change)
+{
+    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0) return;
+    for (size_t i = 0; i < dom->frame_policies.count;)
+        if (frame_connected(dom, dom->frame_policies.at[i].element)) i++;
+        else frame_policies_drop_at(dom, i);
+}
+
+void d_frame_policies_release(os64_dom_t *dom)
+{
+    while (dom->frame_policies.count) frame_policies_drop_at(dom, dom->frame_policies.count - 1);
+    d_free(dom, dom->frame_policies.at);
+    dom->frame_policies.at = NULL;
+    dom->frame_policies.capacity = 0;
+}
+
+bool os64_dom_frame_policies_take(os64_dom_t *holder, const os64_html_node_t *element, bool born,
+                                  way_csp_list_t **policies)
+{
+    *policies = NULL;
+    if (!holder || !element || holder->closed) return false;
+    size_t i = frame_policies_row(holder, element);
+    if (i == holder->frame_policies.count) return false;
+    DFramePolicies *row = &holder->frame_policies.at[i];
+    if (born) {
+        if (row->born_taken) return false;
+        *policies = row->born;
+        row->born = NULL;
+        row->born_taken = true;
+        return true;
+    }
+    *policies = row->asked;
+    row->asked = NULL;
+    frame_policies_drop_at(holder, i);
+    return true;
 }
 
 static void frame_watch_start(os64_dom_t *holder)

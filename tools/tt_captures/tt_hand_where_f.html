@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a frame of the where capture</title></head><body>
+<script src="tt_hand_where_f.js"></script>
+<button id="b"></button>
+<script>
+document.getElementById('b').setAttribute('onclick', trustedTypes.createPolicy('attribute', {createScript: function (s) { return s; }}).createScript("1;\nsink.body.setAttribute('onclick','x')"));
+
+
+function inl(d) { d.body.setAttribute('onclick', 'x'); }
+</script>
+</body></html>

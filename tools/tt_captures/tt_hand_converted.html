@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a sink whose argument's conversion changes the page capture</title></head>
+<body>
+<iframe id="free" src="/none/tt_hand_empty.html"></iframe>
+<iframe id="asks" src="/req/tt_hand_empty.html"></iframe>
+<script src="tt_hand_steps.js"></script>
+<script>
+// What a sink does when converting one of its arguments, which runs the
+// page's own toString, gives the document its first policy, or moves the
+// element into a document that has another answer (mode none). Each case of
+// the first four sections has a frame of its own with no policy; its `conv`
+// makes an object whose toString adds a `<meta>` that requires, and `add`
+// adds it from anywhere else a conversion reaches. An error is logged
+// without Blink's words before it, which the moved section's rows have.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1];
+    // ?which=markup, write, text, attribute, code or moved: those cases
+    // alone, for a browser that gives one page fewer windows than all of
+    // them make.
+    var which = new URLSearchParams(location.search).get('which');
+    function step(section, name, f) { if (!which || which === section) S.step(section, name, f); }
+    var HEAD = "var S=parent.TTS;" +
+        "document.addEventListener('securitypolicyviolation',function(e){S.log('heard '+e.sample);});" +
+        "function add(){S.log('converted');var m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"require-trusted-types-for 'script'\";document.head.appendChild(m);}" +
+        "function conv(s){return {toString:function(){add();return s;}};}" +
+        "function put(t){return document.body.appendChild(document.createElement(t));}" +
+        "function get(f){try{return S.str(f());}catch(e){return 'throws '+e.name+': '+e.message.replace(/^Failed to [^:]*: /,'');}}" +
+        "function script(){return document.createElement('script');}";
+    var POLICY = "trustedTypes.createPolicy('default',{createHTML:function(s,t,k){S.log('html('+s+', '+k+')');return s+'!';}," +
+        "createScript:function(s,t,k){S.log('script('+s+', '+k+')');return s+';S.log(\"changed\")';}," +
+        "createScriptURL:function(s,t,k){S.log('url('+s+', '+k+')');return s+'?changed';}});";
+    function one(section, name, code, policy) {
+        step(section, name, function () {
+            var f = document.createElement('iframe');
+            f.src = 'tt_hand_empty.html';
+            f.onload = function () {
+                f.onload = null;
+                f.contentWindow.eval(HEAD + policy + 'S.log("answer: "+get(function(){' + code + '}))');
+            };
+            document.body.appendChild(f);
+        });
+    }
+    function both(section, name, code) {
+        one(section, name, code, '');
+        one(section, name + ', a default policy', code, POLICY);
+    }
+    var D = 'var d=put("div");';
+    both('markup', 'innerHTML', D + 'd.innerHTML=conv("x");return d.innerHTML;');
+    both('markup', 'outerHTML', D + 'd.outerHTML=conv("<p>x</p>");return document.body.innerHTML;');
+    both('markup', 'insertAdjacentHTML', D + 'd.insertAdjacentHTML("beforeend",conv("x"));return d.innerHTML;');
+    both('markup', 'insertAdjacentHTML, its position', D + 'd.insertAdjacentHTML(conv("beforeend"),"x");return d.innerHTML;');
+    both('markup', 'a shadow root\'s innerHTML', D + 'var r=d.attachShadow({mode:"open"});r.innerHTML=conv("x");return r.innerHTML;');
+    both('markup', 'setHTMLUnsafe', D + 'd.setHTMLUnsafe(conv("x"));return d.innerHTML;');
+    both('markup', 'setHTMLUnsafe, its options', D + 'd.setHTMLUnsafe("x",{get runScripts(){add();return false;}});return d.innerHTML;');
+    both('markup', 'parseHTMLUnsafe', 'return Document.parseHTMLUnsafe(conv("x")).body.innerHTML;');
+    both('markup', 'parseFromString', 'return new DOMParser().parseFromString(conv("x"),"text/html").body.innerHTML;');
+    both('markup', 'parseFromString, its type', 'return new DOMParser().parseFromString("x",conv("text/html")).body.innerHTML;');
+    both('markup', 'createContextualFragment', D + 'var r=document.createRange();r.selectNodeContents(d);return r.createContextualFragment(conv("x")).textContent;');
+    both('markup', 'createContextualFragment, its range moved', D + 'var r=document.createRange();r.selectNodeContents(d);d.remove();d=null;var c=conv("x");return r.createContextualFragment({toString:function(){r.selectNodeContents(document.body);return String(c);}}).textContent;');
+    both('markup', 'a made document\'s innerHTML', 'var m=document.implementation.createHTMLDocument("");m.body.innerHTML=conv("x");return m.body.innerHTML;');
+    both('write', 'write', 'document.write(conv("x"));return document.body.textContent;');
+    both('write', 'write, the second of two', 'document.write("w",conv("x"));return document.body.textContent;');
+    both('write', 'write, the first of two', 'document.write(conv("w"),"x");return document.body.textContent;');
+    both('write', 'writeln', 'document.writeln(conv("x"));return document.body.textContent;');
+    both('write', 'a made document\'s write', 'var m=document.implementation.createHTMLDocument("");m.write(conv("x"));return m.body.textContent;');
+    both('write', 'srcdoc', 'var f=document.createElement("iframe");f.srcdoc=conv("x");return f.srcdoc;');
+    both('text', 'a script\'s text', 'var s=script();s.text=conv("1");return s.text;');
+    both('text', 'a script\'s textContent', 'var s=script();s.textContent=conv("1");return s.text;');
+    both('text', 'a script\'s innerText', 'var s=script();s.innerText=conv("1");return s.text;');
+    both('text', 'a script\'s src', 'var s=script();s.src=conv("tt_noop.js");return s.getAttribute("src");');
+    both('text', 'append on a connected script', 'var s=put("script");s.append(conv("S.log(\\"ran\\")"));return s.text;');
+    both('text', 'a div\'s textContent', D + 'd.textContent=conv("x");return d.textContent;');
+    both('text', 'object.data', 'var o=document.createElement("object");o.data=conv("x");return o.getAttribute("data");');
+    both('text', 'embed.src', 'var o=document.createElement("embed");o.src=conv("x");return o.getAttribute("src");');
+    both('attribute', 'setAttribute', D + 'd.setAttribute("onclick",conv("1"));return d.getAttribute("onclick");');
+    both('attribute', 'setAttribute, its name', D + 'd.setAttribute(conv("onclick"),"1");return d.getAttribute("onclick");');
+    both('attribute', 'setAttributeNS', D + 'd.setAttributeNS(null,"onclick",conv("1"));return d.getAttribute("onclick");');
+    both('attribute', 'setAttributeNS, its name', D + 'd.setAttributeNS(null,conv("onclick"),"1");return d.getAttribute("onclick");');
+    both('attribute', 'setAttribute of a script\'s src', 'var s=script();s.setAttribute("src",conv("tt_noop.js"));return s.getAttribute("src");');
+    both('attribute', 'setAttribute of no sink', D + 'd.setAttribute("title",conv("x"));return d.title;');
+    ['value', 'nodeValue', 'textContent'].forEach(function (m) {
+        both('attribute', 'an Attr\'s ' + m, D + 'd.setAttribute("onclick","0");var a=d.getAttributeNode("onclick");a.' + m + '=conv("1");return a.value;');
+    });
+    both('code', 'setTimeout', 'return typeof setTimeout(conv("S.log(\\"ran\\")"),0);');
+    both('code', 'setTimeout, its delay', 'return typeof setTimeout("S.log(\\"ran\\")",{valueOf:function(){add();return 0;}});');
+    both('code', 'setInterval', 'var i=setInterval(conv("S.log(\\"ran\\");clearInterval(self.i)"),20);self.i=i;return typeof i;');
+    both('code', 'Function', 'return Function(conv("return 5"))();');
+    both('code', 'Function, its parameter', 'return Function(conv("a"),"return a")(5);');
+    both('code', 'eval of the object', 'return typeof eval(conv("1"));');
+    both('code', 'new Worker', 'return S.str(new Worker(conv("tt_noop.js")));');
+    both('code', 'new Worker, its name', 'return S.str(new Worker("tt_noop.js",{get name(){add();return "n";}}));');
+    // The element moved while the value converts: from the document that asks
+    // nothing into the one that asks, and back.
+    function moved(name, tag, code) {
+        [['into the document that asks', 'free', 'asks'], ['out of the document that asks', 'asks', 'free']].forEach(function (way) {
+            step('moved', name + ', ' + way[0], function () {
+                var from = document.getElementById(way[1]).contentDocument, to = document.getElementById(way[2]).contentDocument;
+                [from, to].forEach(function (d) {
+                    d.onsecuritypolicyviolation = null;
+                    if (!d.heard) d.addEventListener('securitypolicyviolation', function (e) { S.log((d === document.getElementById('asks').contentDocument ? 'asks' : 'free') + ' heard ' + e.sample); });
+                    d.heard = true;
+                });
+                var e = from.createElement(tag);
+                return code(e, function (s) { return {toString: function () { to.adoptNode(e); return s; }}; });
+            });
+        });
+    }
+    moved('innerHTML', 'div', function (e, conv) { e.innerHTML = conv('x'); return e.innerHTML; });
+    moved('insertAdjacentHTML', 'div', function (e, conv) { e.insertAdjacentHTML('beforeend', conv('x')); return e.innerHTML; });
+    moved('setHTMLUnsafe', 'div', function (e, conv) { e.setHTMLUnsafe(conv('x')); return e.innerHTML; });
+    moved('srcdoc', 'iframe', function (e, conv) { e.srcdoc = conv('x'); return e.srcdoc; });
+    moved('a script\'s text', 'script', function (e, conv) { e.text = conv('1'); return e.text; });
+    moved('a script\'s innerText', 'script', function (e, conv) { e.innerText = conv('1'); return e.text; });
+    moved('a script\'s src', 'script', function (e, conv) { e.src = conv('x'); return e.getAttribute('src'); });
+    moved('object.data', 'object', function (e, conv) { e.data = conv('x'); return e.getAttribute('data'); });
+    moved('setAttribute', 'div', function (e, conv) { e.setAttribute('onclick', conv('1')); return e.getAttribute('onclick'); });
+    moved('setAttributeNS', 'div', function (e, conv) { e.setAttributeNS(null, 'onclick', conv('1')); return e.getAttribute('onclick'); });
+    moved('setAttribute, its name', 'div', function (e, conv) { e.setAttribute(conv('onclick'), '1'); return e.getAttribute('onclick'); });
+    moved('an Attr\'s value', 'div', function (e, conv) {
+        var from = e.ownerDocument;
+        document.adoptNode(e).setAttribute('onclick', '0');
+        from.adoptNode(e);
+        e.getAttributeNode('onclick').value = conv('1');
+        return e.getAttribute('onclick');
+    });
+    moved('createContextualFragment', 'div', function (e, conv) {
+        var r = e.ownerDocument.createRange();
+        r.selectNodeContents(e);
+        var home = e.ownerDocument;
+        return r.createContextualFragment(conv('x')).textContent + ', a range of ' + (r.startContainer === e ? 'the element' : r.startContainer === home ? 'its first document' : 'another');
+    });
+    // A worker's importScripts converts every address before it asks about
+    // one.
+    step('code', 'importScripts, two objects', function () {
+        var k = new Worker('/list_req/tt_hand_converted_w.js');
+        k.onmessage = function (e) { S.log(e.data); };
+        k.onerror = function (e) { S.log('error ' + e.message); };
+    });
+    // Not at load, which the held image below keeps back.
+    setTimeout(function () { S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); }); }, 500);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

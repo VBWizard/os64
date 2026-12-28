@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a frame of the parsed capture</title></head><body>
+<script>
+var act = location.search.slice(1).split('&')[0], how = /null/.test(location.search), S = parent.TTS, UP = parent.document, once = 0, held;
+var NEW = document.implementation.createHTMLDocument('');
+document.where = 'the frame'; NEW.where = 'no window';
+document.addEventListener('securitypolicyviolation', function (e) { S.log('heard ' + e.sample.split('|')[0]); });
+var ACTS = {
+    left: function () {}, removed: function (d) { d.remove(); }, moved: function (d) { document.head.appendChild(d); },
+    fresh: function (d) { NEW.body.appendChild(d); }, freshback: function (d) { NEW.body.appendChild(d); document.body.appendChild(d); },
+    page: function (d) { UP.body.appendChild(d); }, pageback: function (d) { UP.body.appendChild(d); document.body.appendChild(d); },
+    type: function (d) { d.type = 'unknown'; }, src: function (d) { d.src = 'tt_hand_ran_now.js'; },
+    text: function (d) { d.firstChild.data = "top.TTS.log('other')"; }, emptied: function (d) { d.replaceChildren(); },
+    open: function () { document.open(); }, frame: function () { frameElement.remove(); },
+    again: function (d) { document.body.appendChild(d); }
+};
+trustedTypes.createPolicy('default', {createScriptURL: function (s) { return s; }, createScript: function (s) {
+    S.log('asked'); var first = !once++; if (first) ACTS[act](held);
+    return how && first ? null : s;
+}});
+setTimeout(function () { held = changed; held.append('/*added*/'); S.log('changed'); }, 0);
+</script>
+<script id="changed">top.TTS.log('ran in ' + document.where + (document.currentScript ? '' : ', no currentScript'));<!--PAUSE-->top.TTS.log('to its end');</script>
+<script>S.log('the next');</script>
+<script>if (held.ownerDocument === document) { S.log('connected again'); held.type = ''; document.body.appendChild(held); } else S.log('in ' + held.ownerDocument.where);</script>
+</body></html>

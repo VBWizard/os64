@@ -1,0 +1,184 @@
+none|hand|realm|B's getter called on A makes A's factory||boolean true
+none|hand|realm|the interfaces made so are functions of A||boolean true
+none|hand|realm|value made in A, its prototype is A's TrustedScript.prototype||true
+none|hand|realm|B.trustedTypes.isScript(A value)||boolean true
+none|hand|realm|A.trustedTypes.isScript(B value)||boolean true
+none|hand|realm|B.trustedTypes.isHTML(A html)||boolean true
+none|hand|realm|A value instanceof B.TrustedScript||boolean false
+none|hand|eval|B direct eval(B value)||string "B"
+none|hand|eval|B direct eval(A value)||string "B"
+none|hand|eval|B indirect eval(A value)||string "B"
+none|hand|eval|B indirect eval(B value)||string "B"
+none|hand|eval|A.eval(B value), called from B||string "A"
+none|hand|eval|A.eval(A value), called from B||string "A"
+none|hand|eval|B Function(A value)()||undefined
+none|hand|eval|A.Function(B value)()||undefined
+none|hand|sink|B script.text = A value, read back||string "where"
+none|hand|sink|B div.innerHTML = A html, read back||string "<i>a</i>"
+none|hand|sink|A div.innerHTML = B-made html, read back||string "<i>b</i>"
+none|hand|sink|B setTimeout(A value) accepted||string "accepted"
+none|hand|descriptor|own of window||accessor get="get trustedTypes" set=n e=y c=y
+none|hand|descriptor|own of Window.prototype||absent
+none|hand|listing|Object.keys(window) has it||true
+none|hand|listing|for-in window has it||true
+none|hand|listing|same object on every read||true
+none|hand|descriptor|getter called on another window||boolean true
+none|hand|spve|new SecurityPolicyViolationEvent("x")||object [object SecurityPolicyViolationEvent] "[object SecurityPolicyViolationEvent]"
+none|hand|spve|new SecurityPolicyViolationEvent("x", {})||object [object SecurityPolicyViolationEvent] "[object SecurityPolicyViolationEvent]"
+none|hand|spve|with the required members||string "securitypolicyviolation,v,e,o,enforce,7,s,b,,,,0,0,true,false"
+none|hand|spve|statusCode, lineNumber and columnNumber 65535||string "65535,65535,65535"
+none|hand|spve|statusCode, lineNumber and columnNumber 65537||string "1,65537,65537"
+none|hand|spve|statusCode, lineNumber and columnNumber -1||string "65535,-1,-1"
+none|hand|spve|statusCode, lineNumber and columnNumber 200.9||string "200,200,200"
+none|hand|spve|statusCode, lineNumber and columnNumber 2147483648||string "0,-2147483648,-2147483648"
+none|hand|spve|statusCode, lineNumber and columnNumber 4294967297||string "1,1,1"
+none|hand|spve|its sample getter called on a plain Event||throws TypeError: Illegal invocation
+none|hand|spve|missing disposition||string "enforce"
+none|hand|spve|missing statusCode||number 0
+none|hand|spve|disposition "nonsense"||throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': Failed to read the 'disposition' property from 'SecurityPolicyViolationEventInit': The provided value 'nonsense' is not a valid enum value of type SecurityPolicyViolationEventDisposition.
+none|hand|spve|bubbles, cancelable, composed with no init||string "true,false,true"
+none|hand|spve|bubbles, cancelable, composed given false||string "true,false,true"
+none|hand|spve|bubbles, cancelable, composed given true||string "true,false,true"
+none|hand|spve|members with no init||string "\"\",\"\",\"\",\"enforce\",0,\"\",\"\""
+none|hand|tostring|eval(value) with toString replaced||string "slot"
+none|hand|tostring|Function(value)() with toString replaced||string "slot2"
+none|hand|tostring|Function(params value, body value) with toString replaced||string "function anonymous(a\n) {\nreturn a\n}"
+none|hand|tostring|Function(value) body with toString replaced||string "function anonymous(\n) {\n\"slot\"\n}"
+none|hand|tostring|script.text = value with toString replaced||string "\"slot\""
+none|hand|tostring|innerHTML = value with toString replaced||string "<i>slot</i>"
+none|hand|tostring|String(value) with toString replaced||string "\"replaced\""
+none|hand|options|Element.setHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i> / read: (none)"
+none|hand|options|Element.setHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+none|hand|options|ShadowRoot.setHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i> / read: (none)"
+none|hand|options|ShadowRoot.setHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+none|hand|options|Document.parseHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i> / read: (none)"
+none|hand|options|Document.parseHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+none|hand|options|Element.appendHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i> / read: (none)"
+none|hand|options|Element.appendHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+none|hand|options|Text.beforeHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i>t / read: (none)"
+none|hand|options|Text.beforeHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+none|hand|spve|control: new Event bubbles,cancelable,composed given false||string "false,false,false"
+none|hand|spve|control: new Event bubbles,cancelable,composed given true||string "true,true,true"
+none|hand|spve|violation event given only bubbles true: bubbles,cancelable,composed||string "true,false,true"
+none|hand|spve|violation event given only bubbles false: bubbles,cancelable,composed||string "true,false,true"
+none|hand|spve|violation event given only cancelable true: bubbles,cancelable,composed||string "true,false,true"
+none|hand|spve|violation event given only cancelable false: bubbles,cancelable,composed||string "true,false,true"
+none|hand|spve|violation event given only composed true: bubbles,cancelable,composed||string "true,false,true"
+none|hand|spve|violation event given only composed false: bubbles,cancelable,composed||string "true,false,true"
+none|hand|order|Function(plain p1, trusted p2, plain p3, trusted body): source||string "function anonymous(a,b,c\\n) {\\nreturn a + b + c\\n} / calls: plain 1, plain 3"
+none|hand|order|Function(trusted p1, plain body): source||string "function anonymous(x\\n) {\\nreturn x\\n} / calls: plain body"
+none|hand|order|Function(A-realm trusted body): source||string "function anonymous(\\n) {\\nreturn 1\\n} / calls: (none)"
+none|hand|order|GeneratorFunction(plain p1, trusted p2, plain p3, trusted body): source||string "function* anonymous(a,b,c\\n) {\\nreturn a + b + c\\n} / calls: plain 1, plain 3"
+none|hand|order|GeneratorFunction(trusted p1, plain body): source||string "function* anonymous(x\\n) {\\nreturn x\\n} / calls: plain body"
+none|hand|order|GeneratorFunction(A-realm trusted body): source||string "function* anonymous(\\n) {\\nreturn 1\\n} / calls: (none)"
+none|hand|order|AsyncFunction(plain p1, trusted p2, plain p3, trusted body): source||string "async function anonymous(a,b,c\\n) {\\nreturn a + b + c\\n} / calls: plain 1, plain 3"
+none|hand|order|AsyncFunction(trusted p1, plain body): source||string "async function anonymous(x\\n) {\\nreturn x\\n} / calls: plain body"
+none|hand|order|AsyncFunction(A-realm trusted body): source||string "async function anonymous(\\n) {\\nreturn 1\\n} / calls: (none)"
+none|hand|order|AsyncGeneratorFunction(plain p1, trusted p2, plain p3, trusted body): source||string "async function* anonymous(a,b,c\\n) {\\nreturn a + b + c\\n} / calls: plain 1, plain 3"
+none|hand|order|AsyncGeneratorFunction(trusted p1, plain body): source||string "async function* anonymous(x\\n) {\\nreturn x\\n} / calls: plain body"
+none|hand|order|AsyncGeneratorFunction(A-realm trusted body): source||string "async function* anonymous(\\n) {\\nreturn 1\\n} / calls: (none)"
+none|hand|order|Function(plain p1 that throws, trusted body)||string "threw RangeError / calls: thrower"
+none|hand|tostring|setTimeout(value) with toString replaced until it fired: the text it ran||"slot"
+none|worker|descriptor|own of self||absent
+none|worker|descriptor|own of WorkerGlobalScope.prototype||accessor get="get trustedTypes" set=n e=y c=y
+none|worker|descriptor|own of DedicatedWorkerGlobalScope.prototype||absent
+none|worker|listing|Object.keys(self) has it||false
+none|worker|listing|for-in self has it||true
+none|worker|listing|same object on every read||true
+none|worker|descriptor|getter called on undefined||true
+none|worker|descriptor|getter called on null||true
+none|worker|descriptor|getter called on {}||throws TypeError: Illegal invocation
+none|worker|descriptor|getter called on WorkerGlobalScope.prototype||throws TypeError: Illegal invocation
+none|worker|tostring|importScripts(value), its text no URL, with toString replaced||throws SyntaxError
+req|hand|realm|B's getter called on A makes A's factory||boolean true
+req|hand|realm|the interfaces made so are functions of A||boolean true
+req|hand|realm|value made in A, its prototype is A's TrustedScript.prototype||true
+req|hand|realm|B.trustedTypes.isScript(A value)||boolean true
+req|hand|realm|A.trustedTypes.isScript(B value)||boolean true
+req|hand|realm|B.trustedTypes.isHTML(A html)||boolean true
+req|hand|realm|A value instanceof B.TrustedScript||boolean false
+req|hand|eval|B direct eval(B value)||string "B"
+req|hand|eval|B direct eval(A value)||string "B"
+req|hand|eval|B indirect eval(A value)||string "B"
+req|hand|eval|B indirect eval(B value)||string "B"
+req|hand|eval|A.eval(B value), called from B||string "A"
+req|hand|eval|A.eval(A value), called from B||string "A"
+req|hand|eval|B Function(A value)()||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|eval|A.Function(B value)()||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements. (not this realm's Error)
+req|hand|sink|B script.text = A value, read back||string "where"
+req|hand|sink|B div.innerHTML = A html, read back||string "<i>a</i>"
+req|hand|sink|A div.innerHTML = B-made html, read back||string "<i>b</i>"
+req|hand|sink|B setTimeout(A value) accepted||string "accepted"
+req|hand|descriptor|own of window||accessor get="get trustedTypes" set=n e=y c=y
+req|hand|descriptor|own of Window.prototype||absent
+req|hand|listing|Object.keys(window) has it||true
+req|hand|listing|for-in window has it||true
+req|hand|listing|same object on every read||true
+req|hand|descriptor|getter called on another window||boolean true
+req|hand|spve|new SecurityPolicyViolationEvent("x")||object [object SecurityPolicyViolationEvent] "[object SecurityPolicyViolationEvent]"
+req|hand|spve|new SecurityPolicyViolationEvent("x", {})||object [object SecurityPolicyViolationEvent] "[object SecurityPolicyViolationEvent]"
+req|hand|spve|with the required members||string "securitypolicyviolation,v,e,o,enforce,7,s,b,,,,0,0,true,false"
+req|hand|spve|statusCode, lineNumber and columnNumber 65535||string "65535,65535,65535"
+req|hand|spve|statusCode, lineNumber and columnNumber 65537||string "1,65537,65537"
+req|hand|spve|statusCode, lineNumber and columnNumber -1||string "65535,-1,-1"
+req|hand|spve|statusCode, lineNumber and columnNumber 200.9||string "200,200,200"
+req|hand|spve|statusCode, lineNumber and columnNumber 2147483648||string "0,-2147483648,-2147483648"
+req|hand|spve|statusCode, lineNumber and columnNumber 4294967297||string "1,1,1"
+req|hand|spve|its sample getter called on a plain Event||throws TypeError: Illegal invocation
+req|hand|spve|missing disposition||string "enforce"
+req|hand|spve|missing statusCode||number 0
+req|hand|spve|disposition "nonsense"||throws TypeError: Failed to construct 'SecurityPolicyViolationEvent': Failed to read the 'disposition' property from 'SecurityPolicyViolationEventInit': The provided value 'nonsense' is not a valid enum value of type SecurityPolicyViolationEventDisposition.
+req|hand|spve|bubbles, cancelable, composed with no init||string "true,false,true"
+req|hand|spve|bubbles, cancelable, composed given false||string "true,false,true"
+req|hand|spve|bubbles, cancelable, composed given true||string "true,false,true"
+req|hand|spve|members with no init||string "\"\",\"\",\"\",\"enforce\",0,\"\",\"\""
+req|hand|tostring|eval(value) with toString replaced||string "slot"
+req|hand|tostring|Function(value)() with toString replaced||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|tostring|Function(params value, body value) with toString replaced||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|tostring|Function(value) body with toString replaced||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|tostring|script.text = value with toString replaced||string "\"slot\""
+req|hand|tostring|innerHTML = value with toString replaced||string "<i>slot</i>"
+req|hand|tostring|String(value) with toString replaced||string "\"replaced\""
+req|hand|options|Element.setHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i> / read: (none)"
+req|hand|options|Element.setHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+req|hand|options|ShadowRoot.setHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i> / read: (none)"
+req|hand|options|ShadowRoot.setHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+req|hand|options|Document.parseHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i> / read: (none)"
+req|hand|options|Document.parseHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+req|hand|options|Element.appendHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i> / read: (none)"
+req|hand|options|Element.appendHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+req|hand|options|Text.beforeHTMLUnsafe(A trusted options, sanitizer getter throws)||string "<i>o</i>t / read: (none)"
+req|hand|options|Text.beforeHTMLUnsafe(A plain dictionary, sanitizer getter throws)||string "threw RangeError / read: sanitizer"
+req|hand|spve|control: new Event bubbles,cancelable,composed given false||string "false,false,false"
+req|hand|spve|control: new Event bubbles,cancelable,composed given true||string "true,true,true"
+req|hand|spve|violation event given only bubbles true: bubbles,cancelable,composed||string "true,false,true"
+req|hand|spve|violation event given only bubbles false: bubbles,cancelable,composed||string "true,false,true"
+req|hand|spve|violation event given only cancelable true: bubbles,cancelable,composed||string "true,false,true"
+req|hand|spve|violation event given only cancelable false: bubbles,cancelable,composed||string "true,false,true"
+req|hand|spve|violation event given only composed true: bubbles,cancelable,composed||string "true,false,true"
+req|hand|spve|violation event given only composed false: bubbles,cancelable,composed||string "true,false,true"
+req|hand|order|Function(plain p1, trusted p2, plain p3, trusted body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|Function(trusted p1, plain body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|Function(A-realm trusted body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|GeneratorFunction(plain p1, trusted p2, plain p3, trusted body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|GeneratorFunction(trusted p1, plain body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|GeneratorFunction(A-realm trusted body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|AsyncFunction(plain p1, trusted p2, plain p3, trusted body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|AsyncFunction(trusted p1, plain body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|AsyncFunction(A-realm trusted body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|AsyncGeneratorFunction(plain p1, trusted p2, plain p3, trusted body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|AsyncGeneratorFunction(trusted p1, plain body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|AsyncGeneratorFunction(A-realm trusted body): source||throws EvalError: Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.
+req|hand|order|Function(plain p1 that throws, trusted body)||string "threw RangeError / calls: thrower"
+req|hand|tostring|setTimeout(value) with toString replaced until it fired: the text it ran||"slot"
+req|worker|descriptor|own of self||absent
+req|worker|descriptor|own of WorkerGlobalScope.prototype||accessor get="get trustedTypes" set=n e=y c=y
+req|worker|descriptor|own of DedicatedWorkerGlobalScope.prototype||absent
+req|worker|listing|Object.keys(self) has it||false
+req|worker|listing|for-in self has it||true
+req|worker|listing|same object on every read||true
+req|worker|descriptor|getter called on undefined||true
+req|worker|descriptor|getter called on null||true
+req|worker|descriptor|getter called on {}||throws TypeError: Illegal invocation
+req|worker|descriptor|getter called on WorkerGlobalScope.prototype||throws TypeError: Illegal invocation
+req|worker|tostring|importScripts(value), its text no URL, with toString replaced||throws SyntaxError

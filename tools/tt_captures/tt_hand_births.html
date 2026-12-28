@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a frame's birth and its document's policy capture</title></head><body>
+<p>The births capture (README). Run in mode none: each case is a srcdoc document that adds a policy of its own.</p>
+<script>
+// When a frame takes its document's policies, and whether the window of its
+// first document still asks the default policy. Each case is a srcdoc
+// document with a frame in it, inserted before or after the document adds a
+// `<meta>` policy; the frame is touched only where its case says so.
+(function () {
+    var REQ = "require-trusted-types-for 'script'";
+    var M = '<meta http-equiv="Content-Security-Policy" content="' + REQ + '">';
+    var F = location.origin + '/none/tt_hand_reuse_f.html';
+    // `load(f)` looks at the frame's document once it has loaded, `now(f)` at
+    // the one it has.
+    var A = "var out=[],log=[],REQ=\"" + REQ + "\",F='" + F + "';" +
+        "function asked(s){log.push('asked');return s.replace('given','changed')}" +
+        "function heard(e){log.push('heard')}" +
+        "var P=trustedTypes.createPolicy('page',{createHTML:function(s){return s}});" +
+        "function add(){var m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=REQ;document.head.appendChild(m)}" +
+        "function put(src,sandbox){var f=document.createElement('iframe');if(sandbox)f.setAttribute('sandbox',sandbox);if(src!==undefined)f.src=src;return document.body.appendChild(f)}" +
+        "function now(f){var r;log=[];try{var d=f.contentDocument.createElement('div');d.innerHTML='given';r=d.innerHTML}catch(e){r='refused'}out.push(r+(log.length?' ('+log.join(' ')+')':''))}" +
+        "function load(f,then){f.onload=function(){f.onload=null;now(f);if(then)then(f)}}" +
+        "addEventListener('message',function(e){if(typeof e.data==='string')out.push(e.data)});" +
+        "function end(){setTimeout(function(){parent.postMessage({rows:out},'*')},500)}";
+    var IN = "<script>var r;try{document.createElement('div').innerHTML='q';r='allowed'}catch(e){r='refused'}parent.postMessage('inside '+r,'*')<\\/script>";
+    function doc(head, body) { return '<!DOCTYPE html><html><head><script>' + A + '<\/script>' + head + '</head><body>' + body + '<script>end()<\/script></body></html>'; }
+    function s(x) { return '<script>' + x + '<\/script>'; }
+    var BLOB = "URL.createObjectURL(new Blob([\"" + IN + "\"],{type:'text/html'}))";
+    var DATA = "'data:text/html,'+encodeURIComponent(\"" + IN + "\")";
+    var B = [
+        ['appended, then the meta, then touched', doc('', s("var f=put();add();now(f)"))],
+        ['the meta, then appended, then touched', doc('', s("add();now(put())"))],
+        ['by innerHTML, then the meta, then touched', doc('', s("var d=document.body.appendChild(document.createElement('div'));d.innerHTML='<iframe></iframe>';add();now(d.firstChild)"))],
+        ['in a div appended, then the meta, then touched', doc('', s("var d=document.createElement('div'),f=d.appendChild(document.createElement('iframe'));document.body.appendChild(d);add();now(f)"))],
+        ['the parser\'s, then the meta, then touched', doc('', '<iframe></iframe>' + s("add();now(document.querySelector('iframe'))"))],
+        ['the parser\'s with an address, then the meta, then touched', doc('', '<iframe src="' + F + '"></iframe>' + s("add();now(document.querySelector('iframe'))"))],
+        ['with src about:blank, then the meta, then touched', doc('', s("var f=put('about:blank');add();now(f)"))],
+        ['with an address, then the meta, then touched', doc('', s("var f=put(F);add();now(f)"))],
+        ['its src set, then the meta, then touched', doc('', s("var f=put();f.src=F;add();now(f)"))],
+        ['appended, the meta, src set, then touched', doc('', s("var f=put();add();f.src=F;now(f)"))],
+        ['appended, the meta, src set to about:blank, touched at its load', doc('', s("var f=put();add();load(f);f.src='about:blank'"))],
+        ['appended, the meta, appended again, then touched', doc('', s("var f=put();add();document.body.appendChild(f);now(f)"))],
+        ['a frame in the frame, then the meta in the page, then touched', doc('', s("var f=put(),g=f.contentDocument.body.appendChild(f.contentDocument.createElement('iframe'));add();now(g)"))],
+        ['appended, the meta, then a frame in the frame', doc('', s("var f=put();add();var g=f.contentDocument.body.appendChild(f.contentDocument.createElement('iframe'));now(g)"))],
+        ['a data: address, then the meta', doc('', s("put(" + DATA + ");add()"))],
+        ['the meta, then a data: address', doc('', s("add();put(" + DATA + ")"))],
+        ['src set to a data: address, then the meta', doc('', s("var f=put();f.src=" + DATA + ";add()"))],
+        ['a blob: address, then the meta', doc('', s("put(" + BLOB + ");add()"))],
+        ['a blob: address made, the meta, then the frame', doc('', s("var u=" + BLOB + ";add();put(u)"))],
+        ['the meta, then a srcdoc', doc('', s("add();var f=document.createElement('iframe');f.srcdoc=P.createHTML(\"" + IN + "\");document.body.appendChild(f)"))],
+        ['appended, the meta, src set to a data: address', doc('', s("var f=put();add();f.src=" + DATA))],
+        ['appended, the meta, a srcdoc set', doc('', s("var f=put();add();f.srcdoc=P.createHTML(\"" + IN + "\")"))],
+        ['a srcdoc, then the meta', doc('', s("var f=document.createElement('iframe');f.srcdoc=\"" + IN + "\";document.body.appendChild(f);add()"))],
+        ['srcdoc set, then the meta', doc('', s("var f=put();f.srcdoc=\"" + IN + "\";add()"))],
+        ['a javascript: address, then the meta', doc('', s("put(\"javascript:void parent.out.push('ran')\");add()"))],
+        ['the meta, then a javascript: address', doc('', s("add();put(\"javascript:void parent.out.push('ran')\")"))],
+        ['appended, the meta, then src set to a javascript: address', doc('', s("var f=put();add();f.src=\"javascript:void parent.out.push('ran')\""))]
+    ];
+    var K = [
+        ['the meta, then the frame', doc('', s("add();load(put(F))"))],
+        ['the meta, then the frame, touched, then its load', doc('', s("add();var f=put(F);f.contentWindow;now(f);load(f)"))],
+        ['the frame, then the meta', doc('', s("var f=put(F);load(f);add()"))],
+        ['the frame, then the meta, touched, then its load', doc('', s("var f=put(F);load(f);add();now(f)"))],
+        ['the meta, then the frame, and its next document', doc('', s("add();load(put(F),function(f){load(f);f.contentWindow.location.href=F+'?2'})"))],
+        ['the meta, then the frame, its src set again at once', doc('', s("add();var f=put(F);load(f);f.src=F+'?2'"))],
+        ['the meta, the frame with no address, src set at once', doc('', s("add();var f=put();f.src=F;load(f)"))],
+        ['the meta, the frame with no address, src set a task later', doc('', s("add();var f=put();setTimeout(function(){load(f);f.src=F},60)"))],
+        ['the meta, the frame of about:blank, src set at once', doc('', s("add();var f=put('about:blank');f.src=F;load(f)"))],
+        ['the meta, the frame of about:blank, src set a task later', doc('', s("add();var f=put('about:blank');setTimeout(function(){load(f);f.src=F},60)"))],
+        ['the meta, the frame by innerHTML', doc('', s("add();var d=document.body.appendChild(document.createElement('div'));d.innerHTML=P.createHTML('<iframe src=\"'+F+'\"></iframe>');load(d.firstChild)"))],
+        ['the parser\'s meta, then the parser\'s frame', doc(M, '<iframe src="' + F + '"></iframe>' + s("load(document.querySelector('iframe'))"))],
+        ['the parser\'s frame, then the meta', doc('', '<iframe src="' + F + '"></iframe>' + s("add();load(document.querySelector('iframe'))"))],
+        ['the meta, then a frame sandboxed with its origin', doc('', s("add();load(put(F,'allow-scripts allow-same-origin'))"))],
+        ['the meta, then a frame with a srcdoc set to an address', doc('', s("add();var f=document.createElement('iframe');f.srcdoc=P.createHTML('x');document.body.appendChild(f);f.removeAttribute('srcdoc');f.src=F;load(f)"))]
+    ];
+    var rows = [], cases = B.map(function (c) { return ['births'].concat(c); }).concat(K.map(function (c) { return ['window'].concat(c); }));
+    // ?which=births or window: those cases alone, for a browser that gives
+    // one page fewer windows than all of them make.
+    var which = new URLSearchParams(location.search).get('which');
+    if (which) cases = cases.filter(function (c) { return c[0] === which; });
+    var i = 0;
+    function next() {
+        if (i >= cases.length) {
+            fetch('/report?c=none', {method: 'POST', body: rows.join('\n') + '\nDONE\n'});
+            return;
+        }
+        var c = cases[i++], f = document.createElement('iframe'), over = false;
+        function finish(list) {
+            if (over) return;
+            over = true;
+            removeEventListener('message', got);
+            clearTimeout(late);
+            rows.push(['none', 'hand', c[0], c[1], '', list.join('; ')].join('|'));
+            f.remove();
+            next();
+        }
+        function got(e) { if (e.source === f.contentWindow && e.data && e.data.rows) finish(e.data.rows); }
+        addEventListener('message', got);
+        var late = setTimeout(function () { finish(['no answer']); }, 5000);
+        f.srcdoc = c[2];
+        document.body.appendChild(f);
+    }
+    next();
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

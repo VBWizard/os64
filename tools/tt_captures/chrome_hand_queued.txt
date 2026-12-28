@@ -1,0 +1,96 @@
+none|hand|src|src about:blank, then the meta||given; page refused
+none|hand|src|the meta, then src about:blank||refused; page refused
+none|hand|src|the src attribute about:blank, then the meta||given; page refused
+none|hand|src|the meta, then the src attribute about:blank||refused; page refused
+none|hand|src|an empty src, then the meta||given; page refused
+none|hand|src|the meta, then an empty src||refused; page refused
+none|hand|src|a src that does not parse, then the meta||given; page refused
+none|hand|src|the meta, then a src that does not parse||refused; page refused
+none|hand|src|a srcdoc, then the meta||given; inside allowed; page refused
+none|hand|src|the meta, then a srcdoc||refused; inside refused; page refused
+none|hand|src|the srcdoc removed, then the meta||given; page refused
+none|hand|src|the meta, then the srcdoc removed||refused; page refused
+none|hand|src|a data: src, then the meta||out of reach; inside allowed; page refused
+none|hand|src|the meta, then a data: src||out of reach; inside refused; page refused
+none|hand|src|a blob: src, then the meta||given; inside allowed; page refused
+none|hand|src|the meta, then a blob: src||refused; inside refused; page refused
+none|hand|src|a page's src, then the meta||given; page refused
+none|hand|src|the meta, then a page's src||given; page refused
+none|hand|location|its location about:blank, then the meta||given; page refused
+none|hand|location|the meta, then its location about:blank||refused; page refused
+none|hand|location|its location replaced by about:blank, then the meta||given; page refused
+none|hand|location|the meta, then its location replaced by about:blank||refused; page refused
+none|hand|location|its location a data: address, then the meta||out of reach; inside allowed; page refused
+none|hand|location|the meta, then its location a data: address||out of reach; inside refused; page refused
+none|hand|location|its location a blob: address, then the meta||given; inside allowed; page refused
+none|hand|location|the meta, then its location a blob: address||refused; inside refused; page refused
+none|hand|own|its own location about:blank, then the meta||given; page given
+none|hand|own|the meta, then its own location about:blank||refused; page given
+none|hand|own|its own location a data: address, then the meta||out of reach; inside allowed; page given
+none|hand|own|the meta, then its own location a data: address||out of reach; inside refused; page given
+none|hand|own|its own location about:blank, the page, then the meta||given; page refused
+none|hand|own|the meta, then its own location about:blank, the page||given; page refused
+none|hand|own|src about:blank, the frame, then the meta||given; page given
+none|hand|own|the meta, then src about:blank, the frame||given; page given
+none|hand|string|src a string's address, the page, then the meta||given; page refused
+none|hand|string|the meta, then src a string's address, the page||given; page refused
+none|hand|string|its location a string's address, the page, then the meta||given; page refused
+none|hand|string|the meta, then its location a string's address, the page||given; page refused
+none|hand|string|src a string's address, the frame, then the meta||refused; page given
+none|hand|string|the meta, then src a string's address, the frame||refused; page given
+none|hand|string|its location a string's address, the frame, then the meta||refused; page given
+none|hand|string|the meta, then its location a string's address, the frame||refused; page given
+none|hand|followed|its own link to about:blank, then the meta||given; page given
+none|hand|followed|the meta, then its own link to about:blank||refused; page given
+none|hand|followed|its own link to about:blank, the page, then the meta||given; page refused
+none|hand|followed|the meta, then its own link to about:blank, the page||given; page refused
+none|hand|followed|its own link to a data: address, then the meta||out of reach; inside allowed; page given
+none|hand|followed|the meta, then its own link to a data: address||out of reach; inside refused; page given
+none|hand|followed|its own link to a blob: address, then the meta||given; inside allowed; page given
+none|hand|followed|the meta, then its own link to a blob: address||refused; inside refused; page given
+none|hand|followed|its own link to about:srcdoc, then the meta||given; page given
+none|hand|followed|the meta, then its own link to about:srcdoc||given; page given
+none|hand|followed|its own link to a string's address, then the meta||refused; page given
+none|hand|followed|the meta, then its own link to a string's address||refused; page given
+none|hand|followed|its own form to about:blank, then the meta||given; page given
+none|hand|followed|the meta, then its own form to about:blank||refused; page given
+none|hand|followed|its own form to about:blank, the page, then the meta||given; page refused
+none|hand|followed|the meta, then its own form to about:blank, the page||given; page refused
+none|hand|followed|its own form to a data: address, then the meta||out of reach; inside allowed; page given
+none|hand|followed|the meta, then its own form to a data: address||out of reach; inside refused; page given
+none|hand|aimed|an inner frame's link to about:blank, aimed at its parent, the inner frame, then the meta||given; page given
+none|hand|aimed|the meta, then an inner frame's link to about:blank, aimed at its parent, the inner frame||refused; page given
+none|hand|aimed|an inner frame's link to about:blank, aimed at its parent, the frame, then the meta||given; page given
+none|hand|aimed|the meta, then an inner frame's link to about:blank, aimed at its parent, the frame||given; page given
+none|hand|named|a link by name to about:blank, then the meta||given; page refused
+none|hand|named|the meta, then a link by name to about:blank||refused; page refused
+none|hand|named|a link by name to about:blank, the frame, then the meta||given; page given
+none|hand|named|the meta, then a link by name to about:blank, the frame||given; page given
+none|hand|named|a link by name to a data: address, then the meta||out of reach; inside allowed; page refused
+none|hand|named|the meta, then a link by name to a data: address||out of reach; inside refused; page refused
+none|hand|named|a link by name to a blob: address, then the meta||given; inside allowed; page refused
+none|hand|named|the meta, then a link by name to a blob: address||refused; inside refused; page refused
+none|hand|named|a link by name to about:srcdoc, then the meta||given; inside allowed; inside allowed; page refused
+none|hand|named|the meta, then a link by name to about:srcdoc||refused; inside allowed; inside refused; page refused
+none|hand|named|a link by name to a string's address, then the meta||given; page refused
+none|hand|named|the meta, then a link by name to a string's address||given; page refused
+none|hand|named|a link by name to a string's address, the frame, then the meta||refused; page given
+none|hand|named|the meta, then a link by name to a string's address, the frame||refused; page given
+none|hand|named|a form by name to a data: address, then the meta||out of reach; inside allowed; page refused
+none|hand|named|the meta, then a form by name to a data: address||out of reach; inside refused; page refused
+none|hand|named|window.open by name to about:blank, then the meta||given; page refused
+none|hand|named|the meta, then window.open by name to about:blank||refused; page refused
+none|hand|named|window.open by name to about:blank, the frame, then the meta||given; page given
+none|hand|named|the meta, then window.open by name to about:blank, the frame||given; page given
+none|hand|reload|a srcdoc document reloaded, then the meta||given; inside allowed; inside allowed; page refused
+none|hand|reload|the meta, then a srcdoc document reloaded||refused; inside allowed; inside refused; page refused
+none|hand|reload|a blob: document reloaded, then the meta||given; inside allowed; inside allowed; page refused
+none|hand|reload|the meta, then a blob: document reloaded||given; inside allowed; inside allowed; page refused
+none|hand|reload|a srcdoc document reloaded, the frame, then the meta||given; inside allowed; inside allowed; page given
+none|hand|reload|the meta, then a srcdoc document reloaded, the frame||given; inside allowed; inside allowed; page given
+none|hand|reload|a blob: document reloaded, the frame, then the meta||given; inside allowed; inside allowed; page given
+none|hand|reload|the meta, then a blob: document reloaded, the frame||refused; inside allowed; inside refused; page given
+none|hand|reload|an about:blank its src gave, reloaded, then the meta||given; page refused
+none|hand|reload|the meta, then an about:blank its src gave, reloaded||given; page refused
+none|hand|reload|an about:blank its src gave, reloaded, the frame, then the meta||given; page given
+none|hand|reload|the meta, then an about:blank its src gave, reloaded, the frame||refused; page given

@@ -1012,6 +1012,9 @@ static bool cache_confirmed(const yonder_fetch_job_t *job, way_request_t *r, con
                                                 OS64_FETCH_EXTRA_MAX)) != SIZE_MAX;
             b.vary = vary;
         }
+        // The 304 may have said a policy the kept reply had not, and nothing
+        // here read its headers for one (way/cache.h).
+        c->e.no_policy = false;
         c->held = keep && way_cache_put(job->cache, &c->e, &b, c->body, c->len);
         if (!c->held)
             way_cache_drop(job->cache, &c->key);

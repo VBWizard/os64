@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt whose member it is, an emptied script, and a script changed while it is read capture</title></head><body>
+<div id="old"><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script><script type="unknown">self.__ran+='old,'</script></div>
+<iframe id="frame" src="tt_hand_empty.html"></iframe>
+<script src="tt_hand_steps.js"></script>
+<script>
+// Three questions about a script's text. Which setter is the sink: a script's
+// own textContent and innerText, or the ones it inherits. Whether a script
+// with no text is asked about when it is connected, and runs what is
+// answered. And what a script counts as that something other than its parser
+// changed while its parser was still reading it.
+(function () {
+    var mode = location.pathname.split('/')[1], S = TTS;
+    S.hear(document);
+    var P = trustedTypes.createPolicy('hand', {createScript: function (s) { return s; }});
+    trustedTypes.createPolicy('default', S.options());
+    var mark = 0;
+    function text() { return "self.__ran+='n" + (++mark) + ",'"; }
+    function made(name) { return document.createElement(name || 'script'); }
+    function member(on, name) { return Object.getOwnPropertyDescriptor(on.prototype, name); }
+    var own = Object.getOwnPropertyNames(HTMLScriptElement.prototype).filter(function (n) { return /text/i.test(n); }).join(' ');
+    S.step('member', "a script's own members of text", function () { return own; });
+    [['HTMLScriptElement', 'textContent'], ['HTMLScriptElement', 'innerText'], ['Node', 'textContent'], ['HTMLElement', 'innerText']].forEach(function (m) {
+        var name = m.join('.'), d = member(self[m[0]], m[1]);
+        if (!d) { S.step('member', name, function () { return 'absent'; }); return; }
+        S.step('member', name + ': its shape', function () {
+            return [d.get.name, d.get.length, d.set.name, d.set.length, d.enumerable, d.configurable].join(' ');
+        });
+        ['a div', 'an SVG script', 'a text node', 'an object'].forEach(function (on) {
+            var target = {'a div': made('div'), 'an SVG script': document.createElementNS('http://www.w3.org/2000/svg', 'script'),
+                          'a text node': document.createTextNode('t'), 'an object': {}}[on];
+            S.step('member', name + ' read on ' + on, function () { return d.get.call(target); });
+            S.step('member', name + ' set on ' + on, function () { d.set.call(target, 'x'); return target.textContent; });
+        });
+        // Chrome 159's tab crashes at Node's setter called on a script with null,
+        // undefined or nothing.
+        var crashes = m[0] === 'Node';
+        if (!crashes) S.step('member', name + ' set with no argument', function () { d.set.call(made()); });
+        ['same', 'null', 'change'].forEach(function (how) {
+            var tail = ', the default policy answering ' + how;
+            ['string', 'TrustedScript', 'null', 'undefined', 'an object'].forEach(function (given) {
+                if (crashes && (given === 'null' || given === 'undefined')) return;
+                function value() {
+                    var t = text();
+                    return given === 'string' ? t : given === 'null' ? null : given === 'undefined' ? undefined
+                        : given === 'an object' ? {toString: function () { S.log('toString'); return t; }} : P.createScript(t);
+                }
+                S.step('member', name + ' = ' + given + tail + ', then connected', function () {
+                    S.D.how = how; var s = made(), r; d.set.call(s, value()); r = d.get.call(s);
+                    document.body.appendChild(s); return r;
+                });
+                S.step('member', name + ' = ' + given + tail + ', connected before', function () {
+                    S.D.how = how; var s = document.body.appendChild(made()); d.set.call(s, value()); return s.textContent;
+                });
+            });
+            S.step('member', name + ' = the text a trusted one had' + tail, function () {
+                S.D.how = how; var s = made(), t = text(); s.text = P.createScript(t); d.set.call(s, t);
+                document.body.appendChild(s); return s.textContent;
+            });
+        });
+    });
+    var old = [].slice.call(document.getElementById('old').children);
+    ['same', 'empty', 'change', 'null'].forEach(function (how) {
+        var tail = ', the default policy answering ' + how;
+        S.step('empty', 'a script its parser gave text, taken out, connected' + tail, function () {
+            S.D.how = how; var s = old.pop(); s.remove(); s.removeAttribute('type'); s.firstChild.remove();
+            document.body.appendChild(s); S.log('connected'); return s.textContent;
+        });
+        S.step('empty', 'the same, given its text again by a policy' + tail, function () {
+            S.D.how = how; var s = old.pop(), t = s.textContent; s.remove(); s.removeAttribute('type'); s.firstChild.remove();
+            document.body.appendChild(s); S.log('connected'); s.text = P.createScript(t); return s.textContent;
+        });
+        S.step('empty', 'the same, with its type still one that does not run' + tail, function () {
+            S.D.how = how; var s = old.pop(); s.remove(); s.firstChild.remove();
+            document.body.appendChild(s); return s.textContent;
+        });
+        S.step('empty', 'a made script connected' + tail, function () {
+            S.D.how = how; document.body.appendChild(made()); S.log('connected');
+        });
+        S.step('empty', 'a made script given a trusted text, taken out, connected' + tail, function () {
+            S.D.how = how; var s = made(); s.text = P.createScript(text()); s.firstChild.remove(); document.body.appendChild(s);
+        });
+        S.step('empty', 'a made script given a trusted text, its data emptied, connected' + tail, function () {
+            S.D.how = how; var s = made(); s.text = P.createScript(text()); s.firstChild.data = ''; document.body.appendChild(s);
+        });
+        S.step('empty', 'a made script given a text node, taken out, connected' + tail, function () {
+            S.D.how = how; var s = made(); s.append(text()); s.firstChild.remove(); document.body.appendChild(s);
+        });
+        S.step('empty', 'a made script given a trusted text, then a trusted empty one, connected' + tail, function () {
+            S.D.how = how; var s = made(); s.text = P.createScript(text()); s.text = P.createScript(''); document.body.appendChild(s);
+        });
+        S.step('empty', 'a connected made script given a trusted text by textContent, taken out by a move' + tail, function () {
+            S.D.how = how; var s = made(); s.type = 'unknown'; s.text = P.createScript(text()); document.body.appendChild(s);
+            s.type = ''; S.log('typed'); s.firstChild.remove(); S.log('emptied'); document.body.appendChild(s); S.log('moved');
+        });
+    });
+    // The frame's own document, written in two parts with the change between.
+    var frame = document.getElementById('frame');
+    var CHANGES = {
+        'nothing': function () {},
+        'a text appended': function (s, d) { s.appendChild(d.createTextNode('/*added*/')); },
+        'a comment appended': function (s, d) { s.appendChild(d.createComment('added')); },
+        'its data set': function (s) { s.firstChild.data = "top.TTS.log('set')/*"; },
+        'its data set to what it was': function (s) { var t = s.firstChild.data; s.firstChild.data = ''; s.firstChild.data = t; },
+        'its text given by a policy': function (s) { s.text = P.createScript("top.TTS.log('given');"); },
+        'its text given by a policy, then a text appended': function (s, d) { s.text = P.createScript("top.TTS.log('given');"); s.appendChild(d.createTextNode('/*added*/')); },
+        'its text removed': function (s) { s.firstChild.remove(); },
+        'it was taken out and put back': function (s) { var p = s.parentNode; s.remove(); p.appendChild(s); },
+        'it was taken out': function (s) { s.remove(); }
+    };
+    ['same', 'null', 'change'].forEach(function (how) {
+        Object.keys(CHANGES).forEach(function (what) {
+            S.step('during', what + ' while it is read, the default policy answering ' + how, function () {
+                S.D.how = 'same'; var d = frame.contentDocument, f = frame.contentWindow;
+                f.asked = function (s, type, sink) {
+                    S.log('frame ' + sink + ' (' + s + ')');
+                    return how === 'same' ? s : how === 'null' ? null : s + ";top.TTS.log('changed')";
+                };
+                if (!f.set) { f.set = true; f.trustedTypes.createPolicy('default', {createHTML: function (s) { return s; }, createScript: function (s, t, k) { return f.asked(s, t, k); }}); }
+                d.open();
+                d.write("<!DOCTYPE html><body><script>top.TTS.log('first');");
+                var s = d.querySelector('script');
+                CHANGES[what](s, d);
+                S.log('changed so far');
+                d.write("top.TTS.log('second');<\/script><script>top.TTS.log('another')<\/script>");
+                d.close();
+                return s.textContent;
+            });
+        });
+    });
+    setTimeout(function () { S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); }); }, 500);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

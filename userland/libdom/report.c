@@ -322,11 +322,26 @@ static uint32_t current_script(const os64_dom_t *dom)
 }
 
 /* The running script, as the engine's stack names it: the nearest frame of
- * a script the binding named (QuickJS's JS_GetScriptOrModuleName, which
+ * a script a binding named (QuickJS's JS_GetScriptOrModuleName, which
  * answers nothing for a native frame and passes over eval's), else
- * current_script. The walk stops a few native frames past the last script. */
-static uint32_t running_script(const os64_dom_t *dom, JSContext *ctx)
+ * current_script. The walk stops a few native frames past the last script.
+ *
+ * A name is a number in the table of the binding that gave it, so it is
+ * looked up in the one whose code is running, `*its`, which is another
+ * window's than `dom` where one window's script calls another's member. A
+ * closed binding has no table left: its code is `dom`'s page's. */
+static uint32_t running_script_of(os64_dom_t *dom, JSContext *ctx, os64_dom_t **its)
 {
+    JSContext *realm = JS_GetIncumbentContext(JS_GetRuntime(ctx));
+    os64_dom_t *own = realm != NULL ? d_binding_any(realm) : NULL;
+    *its = own != NULL && !own->closed ? own : dom;
+    if (own != NULL && own->closed) return D_SCRIPT_PAGE;
+    /* A handler attribute's code has no script of its own, and the nearest
+     * one may be another window's: the code is its window's page's then. */
+    JSValue record = JS_GetActiveScriptOrModule(JS_GetRuntime(ctx));
+    JSContext *nearest = JS_GetScriptOrModuleContext(record);
+    JS_FreeValue(ctx, record);
+    if (realm != NULL && nearest != NULL && nearest != realm) return D_SCRIPT_PAGE;
     for (int level = 0, misses = 0; level < 32 && misses < 8; level++) {
         JSAtom atom = JS_GetScriptOrModuleName(ctx, level);
         if (atom == JS_ATOM_NULL) { misses++; continue; }
@@ -334,11 +349,31 @@ static uint32_t running_script(const os64_dom_t *dom, JSContext *ctx)
         const char *name = JS_AtomToCString(ctx, atom);
         JS_FreeAtom(ctx, atom);
         if (name == NULL) { discard(ctx); break; }
-        uint32_t script = script_named(dom, name);
+        uint32_t script = script_named(*its, name);
         JS_FreeCString(ctx, name);
         if (script != D_NO_SCRIPT) return script;
     }
-    return current_script(dom);
+    return current_script(*its);
+}
+
+/* running_script_of in `dom`'s own numbers. Another window's script is
+ * known here by its address and whether its errors are muted, recorded once
+ * however often it is met; one at this page's address, or with no room for
+ * its record, is the page's. */
+static uint32_t running_script(os64_dom_t *dom, JSContext *ctx)
+{
+    os64_dom_t *its;
+    uint32_t script = running_script_of(dom, ctx, &its);
+    if (its == dom) return script;
+    if (script_muted(its, script)) return D_SCRIPT_FOREIGN;
+    const char *address = script_address(its, script);
+    if (os64_streq(address, script_address(dom, D_SCRIPT_PAGE))) return D_SCRIPT_PAGE;
+    for (uint32_t i = D_SCRIPT_FOREIGN + 1; i < dom->script_name_count; i++)
+        if (!dom->script_names[i].muted && dom->script_names[i].address != NULL &&
+            os64_streq(dom->script_names[i].address, address))
+            return i;
+    script = script_record(dom, address, false, NULL);
+    return script != D_NO_SCRIPT ? script : D_SCRIPT_PAGE;
 }
 
 uint32_t d_callback_script(os64_dom_t *dom, JSContext *ctx, JSValueConst function)
@@ -368,7 +403,20 @@ bool d_synchronous_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
     }
     JSContext *associated = JS_GetObjectRealm(ctx, value);
     record->entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
-    if (!record->entry || os64_js_query_callback_capture(&dom->query, value, &record->captured) != OS64_JS_OK) {
+    os64_js_status_t status = record->entry == NULL ? OS64_JS_BAD_ARGUMENT
+        : os64_js_query_callback_capture(&dom->query, value, &record->captured);
+    /* Code of a window that has gone still runs, and what it hands over is
+     * taken with the ordinary answer: the record names that window's realm
+     * as its incumbent, which libjs's capture will not, and so is refused
+     * where it would be called (d_capture_retired). The value is held as
+     * libjs's capture holds one, once, and d_synchronous_clear lets it go. */
+    os64_js_realm_t *incumbent = status == OS64_JS_REALM_RETIRED
+        ? os64_js_query_origin_realm(&dom->query, OS64_JS_SETTINGS_INCUMBENT) : NULL;
+    if (incumbent != NULL) {
+        record->captured = (os64_js_callback_t){JS_DupValue(ctx, value), dom->runtime, incumbent};
+        return true;
+    }
+    if (status != OS64_JS_OK) {
         d_error(ctx, "InvalidStateError", "Synchronous callback settings are unavailable");
         return false;
     }
@@ -626,8 +674,8 @@ void d_script_leave(os64_dom_t *dom, const DScripts *before, bool top)
 void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_options_t *options)
 {
     *options = (os64_dom_script_options_t){0};
-    const os64_html_attr_t *cors = os64_html_attr(element, "crossorigin");
-    const os64_html_attr_t *policy = os64_html_attr(element, "referrerpolicy");
+    const os64_html_attr_t *cors = os64_html_attr_ns(element, NULL, "crossorigin");
+    const os64_html_attr_t *policy = os64_html_attr_ns(element, NULL, "referrerpolicy");
     options->cors = cors != NULL;
     if (cors != NULL && os64_streq_nocase(cors->value, "use-credentials"))
         options->credentials = WAY_CREDENTIALS_INCLUDE;
@@ -927,12 +975,12 @@ bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap)
  * failed in a file the engine or the binding names in angle brackets (JSON
  * text, eval'd source) is no script's: each is passed over. It says where,
  * never whose: that is the script's name's (running_script), which no text
- * decides. *file is the frame's, a reference the caller frees, or
- * JS_ATOM_NULL with no place. */
-static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, uint32_t *col, JSAtom *file_name)
+ * decides. *file is the name that script was compiled under, a reference
+ * the caller frees, or JS_ATOM_NULL with no place. */
+static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, uint32_t *col, JSAtom *file)
 {
     *line = *col = 0;
-    *file_name = JS_ATOM_NULL;
+    *file = JS_ATOM_NULL;
     int count = JS_GetErrorFrames(ctx, error, 0, NULL, 0);
     for (int i = 0; i < count; i++) {
         JSErrorFrame frame;
@@ -941,14 +989,14 @@ static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, u
             frame.line <= 0)
             continue;
         if (frame.kind == JS_ERROR_FRAME_COMPILE) {
-            const char *file = JS_AtomToCString(ctx, frame.file);
-            if (file == NULL) { discard(ctx); continue; }
-            size_t length = os64_strlen(file);
-            bool bracketed = length >= 2 && file[0] == '<' && file[length - 1] == '>';
-            JS_FreeCString(ctx, file);
+            const char *name = JS_AtomToCString(ctx, frame.file);
+            if (name == NULL) { discard(ctx); continue; }
+            size_t length = os64_strlen(name);
+            bool bracketed = length >= 2 && name[0] == '<' && name[length - 1] == '>';
+            JS_FreeCString(ctx, name);
             if (bracketed) continue;
         }
-        *file_name = JS_DupAtom(ctx, frame.file);
+        *file = JS_DupAtom(ctx, frame.file);
         *line = (uint32_t)frame.line;
         *col = frame.column > 0 ? (uint32_t)frame.column : 0;
         return;
@@ -965,6 +1013,25 @@ static void here_location(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint3
     if (JS_IsException(here)) { discard(ctx); return; }
     error_location(ctx, here, line, col, file);
     JS_FreeValue(ctx, here);
+}
+
+const char *d_running_place(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint32_t *col)
+{
+    *line = *col = 0;
+    JSAtom file = JS_ATOM_NULL;
+    here_location(dom, ctx, line, col, &file);
+    os64_dom_t *its;
+    uint32_t script = running_script_of(dom, ctx, &its);
+    const char *name = file != JS_ATOM_NULL ? JS_AtomToCString(ctx, file) : NULL;
+    if (name == NULL && file != JS_ATOM_NULL) discard(ctx);
+    JS_FreeAtom(ctx, file);
+    const char *address = "";
+    /* Code a page compiled with eval or Function is no script's, and a
+     * handler attribute's is its page's. */
+    if (name != NULL && *line != 0 && name[0] != '<' && name[0] != '\0')
+        address = script_address(its, script_named(its, name) != D_NO_SCRIPT ? script : D_SCRIPT_PAGE);
+    if (name != NULL) JS_FreeCString(ctx, name);
+    return address;
 }
 
 /* The error event for `error`, `script`'s: HTML's muted errors make one of

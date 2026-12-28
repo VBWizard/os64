@@ -80,6 +80,19 @@ mutants = [
     ('defaulted-line-unwritten', RUNNER,
      '        if(rp_any_taken(o)) {',
      '        if(false && rp_any_taken(o)) {', PROOF),
+    # § 3: a page's workers are waited for.
+    ('workers-not-waited-for', RUNNER,
+     '        if(at!=YONDER_WORKERS_RUNNING) return true;',
+     '        return true;', PROOF),
+    # § 3: a turn that leaves the page's scripts a task is followed by
+    # another before the clock moves or the page is called quiet.
+    ('task-owed-not-turned', RUNNER,
+     '        if(more || (g.scripts_on && g.page.scripts!=NULL && scripts_owed(g.page.scripts))) {',
+     '        if(more) {', PROOF),
+    # § 3: a replay's clock starts where the keeping process's did.
+    ('layout-rate-read-on-the-pages-clock', RUNNER,
+     '    if(s_counter_per_ms==0) (void)counter_per_ms();\n',
+     '', PROOF),
     # § 3 and § 4: versions.
     ('unknown-version-read', RUNNER,
      '            else if(l.n[0]!=1 && l.n[0]!=YONDER_DIAG_INDEX_VERSION) {',

@@ -31,6 +31,7 @@
 #include "scripts.h"
 #include "ticker.h"
 #include "tls/tls.h"
+#include "way/csp.h"
 #include "worker.h"
 
 static int s_checks, s_failed;
@@ -57,6 +58,8 @@ void *os64_calloc(size_t n, size_t size) { return calloc(n, size); }
 void os64_free(void *p) { free(p); }
 void *os64_memset(void *d, int c, size_t n) { return memset(d, c, n); }
 void *os64_memcpy(void *d, const void *s, size_t n) { return n ? memcpy(d, s, n) : d; }
+void *os64_memmove(void *d, const void *s, size_t n) { return n ? memmove(d, s, n) : d; }
+int os64_memcmp(const void *a, const void *b, size_t n) { return n ? memcmp(a, b, n) : 0; }
 size_t os64_strlen(const char *s) { return strlen(s); }
 bool os64_streq(const char *a, const char *b) { return strcmp(a, b) == 0; }
 size_t os64_strcopy(char *dst, size_t cap, const char *src)
@@ -811,7 +814,7 @@ static os64_dom_link_t start(yonder_workers_t *w, os64_dom_t *owner, const char 
 
 static void give_script(yonder_workers_t *w, os64_dom_link_t token, const char *word)
 {
-    yonder_workers_script(w, token, true, strdup(word), strlen(word), "http://test/w.js");
+    yonder_workers_script(w, token, true, strdup(word), strlen(word), "http://test/w.js", NULL);
 }
 
 // The owner's link, as libdom's provider asks it: a POST (with the
@@ -1061,10 +1064,27 @@ static void case_spin_terminate(yonder_workers_t *w)
 static void case_refusals(yonder_workers_t *w)
 {
     os64_dom_link_t t = start(w, kOwner, "http://test/missing.js");
-    yonder_workers_script(w, t, false, NULL, 0, NULL);
+    yonder_workers_script(w, t, false, NULL, 0, NULL, NULL);
     expect_end(w, t, true, "a script that could not be fetched ends the worker FAILED");
     check(said("FAILED worker http://test/missing.js: its script could not be fetched"),
           "its FAILED line says why");
+
+    // A policy line too long to keep (TRUSTED_TYPES.md 5.2): an enforced one
+    // is not known, so the worker does not start; a report-only one asks
+    // for nothing the script would notice.
+    static const char kEnforced[] = "Content-Security-Policy", kReport[] = "Content-Security-Policy-Report-Only";
+    t = start(w, kOwner, "http://test/longpolicy.js");
+    yonder_workers_script(w, t, true, strdup("quiet"), 5, "http://test/longpolicy.js",
+                          way_csp_hear(NULL, kEnforced, sizeof(kEnforced) - 1, NULL, 0));
+    expect_end(w, t, true, "a script whose response's policy could not be kept ends the worker FAILED");
+    check(said("FAILED worker http://test/longpolicy.js: its response's Content-Security-Policy could not be kept whole"),
+          "its FAILED line names the policy");
+    t = start(w, kOwner, "http://test/longreport.js");
+    yonder_workers_script(w, t, true, strdup("spin"), 4, "http://test/longreport.js",
+                          way_csp_hear(NULL, kReport, sizeof(kReport) - 1, NULL, 0));
+    check(wait_spinning(w, 1), "a report-only one that could not be kept stops nothing");
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "and its worker ends when it is told to");
 
     s_fetch_refuse = 1;
     check(start(w, kOwner, "http://test/nofetch.js") == OS64_DOM_NO_LINK, "a fetch that cannot begin is no link");

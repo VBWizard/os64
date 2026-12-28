@@ -736,6 +736,52 @@ static void mr_frame_file_case(void) {
     frames_load_drop();
 }
 
+/* Where a policy requires trusted types (TRUSTED_TYPES.md § 3.1), a module
+ * script's `src` is a script-address sink and an import()'s specifier is
+ * none: the request goes to the address the default policy answers, said as
+ * the element says it, an address refused is no request, and nobody is
+ * asked of an import()'s address, a module's imports or a parsed `src`. */
+static void mr_trusted_case(void) {
+    fake_fetch_reset();
+    mr_answer("https://fixture.test/m/a.js",MR_JS,"import './in.js';note('a')");
+    mr_answer("https://fixture.test/m/in.js",MR_JS,"note('in')");
+    mr_answer("https://fixture.test/m/b.js",MR_JS,"note('b')");
+    mr_answer("https://b.test/own.js",MR_JS_CRED,"note('own')");
+    mr_answer("https://fixture.test/m/call.js",MR_JS,"note('call')");
+    mr_answer("https://fixture.test/m/tag.js",MR_JS,"note('tag')");
+    mr_page("<script>var asked=[],m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';"
+            "m.content=\"require-trusted-types-for 'script'\";document.head.append(m);"
+            "trustedTypes.createPolicy('default',{createScriptURL:function(s,t,k){asked.push(k+' '+s);"
+            "return s==='no'?null:'/m/'+s+'.js'}});"
+            "var own=trustedTypes.createPolicy('own',{createScriptURL:function(s){return s}});"
+            "function put(f){var s=document.createElement('script');s.type='module';try{f(s)}catch(e){note(e.name)}"
+            "document.body.append(s)}"
+            "put(function(s){s.src='a'});put(function(s){s.setAttribute('src','b')});put(function(s){s.src='no'});"
+            "put(function(s){s.crossOrigin='use-credentials';s.src=own.createScriptURL('https://b.test/own.js')});"
+            "import('/m/call.js')</script>"
+            "<script type=module src=/m/tag.js></script>"
+            "<script>onload=function(){note(asked.join())}</script>",true);
+    mr_settle();
+    static const char kRan[]="TypeError|call|in|a|own|b|tag|HTMLScriptElement src a,HTMLScriptElement src b,"
+                             "HTMLScriptElement src no";
+    char name[512];
+    bool rebuilt=script_rebuild();
+    snprintf(name,sizeof(name),"module requests: a policy is asked of a src a script gives a module, "
+             "and of nothing else (\"%s\")",probe_text_of("out"));
+    check(rebuilt && probe_text_is("out",kRan),name);
+    mr_check("https://fixture.test/m/a.js","script https://fixture.test " MR_PAGE " who=1",
+             "the address a policy answered is asked for as its script says");
+    mr_check("https://fixture.test/m/b.js","script https://fixture.test " MR_PAGE " who=1","and one set as an attribute");
+    mr_check("https://b.test/own.js","script https://fixture.test https://fixture.test/ who=1",
+             "and a trusted one, with the credentials its element names");
+    mr_check("https://fixture.test/m/in.js","script https://fixture.test https://fixture.test/m/a.js who=1",
+             "what it imports is asked of nobody");
+    mr_check("https://fixture.test/m/call.js","script https://fixture.test " MR_PAGE " who=1",
+             "and neither is an import()");
+    mr_check("https://fixture.test/dir/no","0 requests","an address refused is no request");
+    mr_drop();
+}
+
 /* An error in an inline module is in the page's file; HTML names it by the
  * document's address, never by the name yonder gives it for the engine. */
 static void mr_inline_file_case(void) {
@@ -804,6 +850,7 @@ static void module_request_cases(void) {
     mr_partial_case();
     mr_cut_case();
     mr_inline_file_case();
+    mr_trusted_case();
     if (s_frames_switch) {
         mr_frames_case();
         mr_frame_file_case();

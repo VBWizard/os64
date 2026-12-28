@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Scripts filled later</title>
+<style>
+body { font-family: sans-serif; margin: 24px; max-width: 760px; color: #222; background: #fff }
+button { font-size: 16px; padding: 6px 14px }
+.row { margin: 6px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
+.good { background: #d8f0d8 } .bad { background: #f6d0d0 }
+.box { padding: 10px; border: 2px solid #446 }
+#total { font-weight: bold; font-size: 18px; margin: 14px 0 }
+</style></head><body>
+<h1>Scripts filled later, and an element replaced</h1>
+<p>Press <b>Start</b> once. Each line below is grey until then, and turns green when this
+browser does what Chrome does. The old box under the lines is replaced by a blue one. Nothing
+else needs doing; after a second or two the bottom line gives the count.</p>
+<p><button id="start">Start</button></p>
+<div id="rows"></div>
+<div class="box" id="before">I am the old box. Start replaces me.</div>
+<p id="total">Not started.</p>
+<script id="emptytext"></script><script id="emptysrc"></script><div id="fragment"></div>
+<script>
+(function () {
+    var heard = {}, names = [];
+    function byId(id) { return document.getElementById(id); }
+    window.later = function (what) { heard[what] = (heard[what] || 0) + 1; };
+    var rows = {
+        'text in an empty script': 'Text put into an empty script runs it once, at once',
+        'from a file, once': 'An address given to an empty script fetches it and runs it once',
+        'not from a fragment': 'A script that came with innerHTML never runs, filled or not',
+        'outer': 'outerHTML puts the new box where the old one stood',
+        'edges': 'outerHTML joins the words at its edges into one text',
+        'markup with runScripts': 'setHTMLUnsafe runs its scripts when it is asked to',
+        'markup without': 'setHTMLUnsafe runs none when it is not asked'
+    };
+    Object.keys(rows).forEach(function (k) {
+        var d = document.createElement('div');
+        d.className = 'row'; d.textContent = rows[k]; d.id = 'row ' + k;
+        byId('rows').appendChild(d); names.push(k);
+    });
+    function say(k, good) {
+        var d = byId('row ' + k);
+        d.className = 'row ' + (good ? 'good' : 'bad');
+        d.textContent = (good ? 'pass: ' : 'FAIL: ') + rows[k];
+    }
+    byId('start').onclick = function () {
+        this.disabled = true;
+        for (var i = 0; i < 2; i++) byId('emptytext').append("later('text in an empty script');");
+        say('text in an empty script', heard['text in an empty script'] === 1);
+        for (i = 0; i < 2; i++) byId('emptysrc').src = 'scripts-later-mark.js';
+        byId('fragment').innerHTML = '<script id="inner"><\/script>';
+        byId('inner').append("later('inner')");
+        say('not from a fragment', !heard.inner);
+        byId('before').outerHTML = '<div class="box" id="after" style="background:#cde">I am the new box.</div>';
+        say('outer', !byId('before') && byId('after') && byId('after').textContent === 'I am the new box.');
+        var p = document.createElement('p');
+        p.innerHTML = 'one <b>two</b> three';
+        p.children[0].outerHTML = 'TWO';
+        say('edges', p.childNodes.length === 1 && p.textContent === 'one TWO three');
+        var d = byId('fragment');
+        if (d.setHTMLUnsafe) {
+            d.setHTMLUnsafe("<script>later('asked')<\/script>", {runScripts: true});
+            d.setHTMLUnsafe("<script>later('not asked')<\/script>");
+        }
+        say('markup with runScripts', heard.asked === 1);
+        say('markup without', !!d.setHTMLUnsafe && !heard['not asked']);
+        setTimeout(function () {
+            say('from a file, once', heard['from a file, once'] === 1);
+            var good = document.querySelectorAll('.good').length;
+            byId('total').textContent = good + ' of ' + names.length + ' pass';
+            document.title = 'Scripts filled later: ' + good + '/' + names.length;
+        }, 1500);
+    };
+})();
+</script>
+</body></html>

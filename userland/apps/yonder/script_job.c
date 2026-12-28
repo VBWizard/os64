@@ -70,6 +70,7 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
     // judged by its type, as HTML's worker-imported script is.
     bool usable = body.status >= 200 && body.status < 300 &&
                   (!j->import || os64_dom_javascript_mime(body.content_type, os64_strlen(body.content_type)));
+    s->policies = body.policies;
     if (!usable || cancelled(ctx)) {
         os64_free(body.bytes);
         return 0;
@@ -101,6 +102,7 @@ void yonder_script_release(void *job, void *product)
     yonder_script_t *s = product;
     if (s != NULL) {
         os64_free(s->source);
+        way_csp_release(s->policies);
         yonder_bytecode_free(s->bytecode);
         os64_free(s);
     }

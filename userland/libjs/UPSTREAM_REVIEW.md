@@ -674,7 +674,42 @@ engine update:
 If an update adds an id of upstream's own, changes the encoding, or gives
 the recheck another job, the patch is rebased by hand.
 
-Patch 0071 keeps, for a host's module loader, which import() call it is
+Patch 0071 adds `JS_SetHostCodeForEval`, a runtime callback, and two
+runtime fields beside the interrupt handler's. eval asks it when its
+argument is an object, where upstream returns a non-string unevaluated
+(0071 writes the question into `JS_EvalObject`; 0072 moves it to
+`js_eval_value`, eval's own way there); `js_function_constructor` asks it for each object
+argument, through one helper, `js_function_concat_arg`, in place of the
+two `string_buffer_concat_value` calls that convert the parameters and the
+body. With no callback both are upstream's: the eval branch is upstream's
+two lines, and the helper falls through to `string_buffer_concat_value`.
+To be re-read at every engine update: upstream adding a HostGetCodeForEval
+of its own (the dynamic code brand checks proposal) replaces this patch;
+and a change to how `js_function_constructor` assembles
+its source moves the helper's two calls. Covered by
+`tools/test_js_runtime_host.c`'s eval code cases, both ways and in both
+places, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0072 adds `JS_SetHostCanCompile`, a runtime callback, two runtime
+fields after 0071's, and `js_eval_value`, which the two direct eval opcodes
+and `js_global_eval` call in place of `JS_EvalObject`. It holds 0071's
+question and this one, then calls `JS_EvalObject`, whose text is upstream's.
+`js_function_constructor` asks after `string_buffer_end` and before its own
+`JS_EvalObject`. To be re-read at every engine update: a new caller of
+`JS_EvalObject` compiles a string with nobody asked, unless it goes through
+`js_eval_value` or asks for itself; and upstream adding a
+HostEnsureCanCompileStrings of its own replaces this patch. Covered by
+`tools/test_js_runtime_host.c`'s can compile cases, and pinned by
+`tools/test_js_prepare.py`, which holds `JS_EvalObject` to upstream's text.
+
+Patch 0073 takes out the count 0026 and 0037 put on nested settings scopes.
+What bounds them is upstream's stack check in `JS_CallInternal` and
+`js_call_c_function`. To be re-read at every engine update: a way into script
+that skips that check would leave a recursion through scopes unbounded.
+Covered by `userland/libjs/tests/settings_scopes.h`'s callback that calls
+itself, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0074 keeps, for a host's module loader, which import() call it is
 being asked for: `JSRuntime.import_calls`, `import_call` and
 `import_name`, read through `JS_GetImportCall`. It rests on three things
 of upstream's, to be re-read at every engine update:
