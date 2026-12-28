@@ -907,7 +907,7 @@ static bool script_land_from(const char *tail, const char *source, const char *f
         if(source) {
             got->ok=true; got->length=strlen(source);
             got->source=os64_malloc(got->length+1); memcpy(got->source,source,got->length+1);
-        }
+        } else if(job->cors) os64_strcopy(got->why,sizeof(got->why),"CORS: not this page's");
         os64_strcopy(got->url,sizeof(got->url),final!=NULL ? final : url);
         if(source && script_land_kept) {
             /* The cache holds the body: its compiled form, when the case

@@ -856,8 +856,9 @@ left (DEBTS.md), so a beacon a page sends from those is not sent.
   `way_fetch_whole` is never used for any of them: it replaces the caller's hooks with ordinary cookie
   handling, follows redirects by its own rule and keeps no response headers
   (libway/load.c), so a request through it would skip every rule above.
-  Classic `<script src>` keeps its own job (`no-cors`, `include`, as HTML
-  says), unchanged by this slice.
+  Classic `<script src>` keeps its own job: `no-cors`, `include`, as HTML
+  says, unless its element has a `crossorigin` attribute, whose request that
+  job makes with `yonder_fetch_run` (§ 11).
 
 ## 15. Two binding rules carried from Slice 1a's cold read
 

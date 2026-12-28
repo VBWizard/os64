@@ -15887,8 +15887,9 @@ static bool picture_sized(const Page *p, const os64_html_node_t *node)
 // Who asks for a page's picture, sheet, script or font, and what for: the
 // agent's preset lines, read with the agent, and the request's metadata
 // from a document of origin `page` (request_origin's, so a sandboxed
-// page asks as an opaque one). This display-resource path uses no-cors;
-// Modern image requests use fetch_job's hop and CORS checks separately.
+// page asks as an opaque one). What libway's own fetch sends for one is
+// no-cors; a job that makes a CORS request does it through fetch_job, whose
+// checks go by its own request, and takes the origin alone from here.
 static void hooks_ask_from(way_hooks_t *hooks, const way_origin_t *page, way_dest_t dest)
 {
     hooks->identity = g.way.identity;
@@ -28472,6 +28473,13 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
     bool came = got != NULL && got->ok;
     if (host != NULL)
         diag_cookies_short(yonder_scripts_diag(host), &job->hooks.cookies_short);
+    // A CORS request refused is said as a fetch()'s is (request_record): the
+    // script's own failure line says only that it did not come.
+    if (host != NULL && yonder_scripts_diag(host) != NULL && got != NULL && got->why[0] != '\0') {
+        char line[OS64_FETCH_URL_MAX + 320];
+        os64_snprintf(line, sizeof(line), "GET %s: %s", job->url, got->why);
+        yonder_diag_failed(yonder_scripts_diag(host), "request", line);
+    }
     if (host != NULL)
         diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                   came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);

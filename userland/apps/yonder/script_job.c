@@ -57,6 +57,8 @@ static int64_t cors_run(yonder_script_job_t *j, yonder_script_t *s, bool (*cance
     if (got == NULL)
         return 0;
     j->hooks.cookies_short = got->cookies_short;
+    if (!got->ok)
+        os64_strcopy(s->why, sizeof(s->why), got->why);
     char essence[WAY_MIME_ESSENCE_MAX], charset[HTTP_CHARSET_MAX];
     if (got->ok && got->status >= 200 && got->status < 300 && !cancelled(ctx) &&
         way_mime_of_headers(got->headers, got->headers_len, essence, sizeof(essence), charset, sizeof(charset))) {
