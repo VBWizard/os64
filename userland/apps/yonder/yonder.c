@@ -4644,9 +4644,10 @@ static struct {
         // form sent, a script's navigation): what its Referer is made from.
         char referrer[OS64_FETCH_URL_MAX];
         way_policy_t policy;
-        // A Reload's: the reloaded page's own document.referrer, which
-        // the page that replaces it keeps, as a browser's does, whatever
-        // the Reload's request names ("" for none).
+        // The browser's Reload's: the reloaded page's own
+        // document.referrer, which the page that replaces it keeps, though
+        // the request names nothing. "" for none, and for a page's own
+        // location.reload(), which is told what its request named.
         char kept_referrer[OS64_DOM_URL_MAX];
         // THE STREAM'S PAGE (DOM_D7.md § D7d): the parse so far as a page
         // with a sheet table, filled as the parse reveals sheets
@@ -6566,6 +6567,8 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     c->policies = csp;
     c->referrer_policy = head == NULL ? policies.referrer
         : head->body == WAY_BODY_IMAGE ? WAY_POLICY_UNSAID : head->referrer_policy;
+    // The next tree can stand where the last one stood, with as many nodes.
+    os64_memset(&c->referrer_said, 0, sizeof(c->referrer_said));
     c->response_status = head != NULL && head->status > 0 ? (uint16_t)head->status : 0;
     c->frame_inherits = origin == NULL;
     c->frame_srcdoc = load != NULL && load->srcdoc;
