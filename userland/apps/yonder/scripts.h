@@ -736,9 +736,10 @@ void yonder_frame_free(yonder_frame_t *frame);
 // when the ask was made on yonder's clock (`asked_us`, where its
 // navigation's time origin is), and the blob: entry libdom took at the ask
 // for a blob: address (`blob`, frames.h's request.blob), a hold of this
-// copy's own that its taker releases (NULL for none), and the asking
+// copy's own that its taker releases (NULL for none), the asking
 // document's policies then (`policies`, held as the blob is), which a
-// document made of the asker's takes. It names no window
+// document made of the asker's takes, and the source's sandbox word
+// (`sandbox`, the request's `restrictions`). It names no window
 // of the source's: a request outlives its source (frames.h § NAVIGATION),
 // which may have been removed, replaced or navigated since.
 typedef struct {
@@ -751,6 +752,7 @@ typedef struct {
     uint64_t asked_us;
     os64_dom_blob_t *blob;
     struct way_csp_list *policies;
+    uint32_t sandbox;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
 // last cleared, which the frames' turn does before it takes them: a field

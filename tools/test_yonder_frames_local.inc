@@ -4,7 +4,8 @@
  * entry's; the entry is taken where the src is set or the iframe
  * connected (libdom's row) or at the navigation's ask, so a page that
  * revokes in the same script is still served; another origin's entry and a
- * body that is no page navigate nothing and abort nothing; an entry gone
+ * body that is no page (a file: test_yonder_frame_files.inc) navigate
+ * nothing and abort nothing; an entry gone
  * fails the frame, and so does a src longer than an address may be here.
  * Values are Chrome 159's (the frames-f3 kit's chrome_f316.txt, rows D and
  * B, and chrome_f316b.txt, rows C and W). With frames off no frame is
@@ -80,6 +81,7 @@ static void frames_local_cases(void) {
     const char *html_type="Content-Type: text/html\r\n";
     char html[24576], code[2048], url[256];
     fake_cookie_answer=local_web_cookies;
+    int dirs=csp_downloads_folder();
 
     /* D1p: a data: frame in the page's markup. Twice, the heap counted
      * after the first. Read from memory with no trip, of an opaque origin,
@@ -140,8 +142,8 @@ static void frames_local_cases(void) {
     frames_load_drop();
 
     /* D11: its types. text/plain a text document, image/gif an image
-     * document; octet-stream navigates nothing and aborts nothing (no
-     * download from a frame); a data: address this browser does not read
+     * document; octet-stream navigates nothing and aborts nothing (and a
+     * data: file is not saved); a data: address this browser does not read
      * fails the frame. */
     frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=t " LOCAL_COUNT("t") " src='data:text/plain,plain words'></iframe>"
                      "<iframe id=g " LOCAL_COUNT("g") " src='data:image/gif;base64," LOCAL_GIF "'></iframe>"
@@ -164,8 +166,8 @@ static void frames_local_cases(void) {
     frames_scripts_settle();
     Page *octet=frames_of(&g.page,"o");
     check(octet!=NULL && octet->load==NULL && !octet->frame_failed && os64_streq(frames_text_in(octet,"x"),"kept") &&
-          frames_record_has("FAILED frame: not navigated: data:application/octet-stream,zz is "
-                            "application/octet-stream, not a page, and a frame saves nothing"),
+          frames_record_has("FAILED frame: a file, not saved (no address yonder saves from): "
+                            "data:application/octet-stream,zz"),
           "frames local: a body that is no page navigates nothing, aborts nothing, and the record says so");
     check(local_is(local_loads(),"b1 g1 o1 t1","D11octet loads"),"frames local: and its iframe hears no load");
     frames_load_drop();
@@ -276,6 +278,7 @@ static void frames_local_cases(void) {
     check(local_is(load_log(),"b2 o1 p2 q3","born loads"),
           "frames local: a born blank's iframe hears its birth's load, then its blob: document's or failure's, "
           "and nothing for a body that is no page");
+    ff_forget();
     load_drop();
 
     /* A blob: address by the page's location, revoked in the same script:
@@ -438,8 +441,9 @@ static void frames_local_cases(void) {
     check(local_has_tag(frames_of(&g.page,"g")->way.doc,"img"),"frames local: image/gif is an image document");
     Page *o=frames_of(&g.page,"o");
     check(o!=NULL && os64_streq(o->way.url,"about:blank") && o->load==NULL &&
-          frames_record_has(" is application/octet-stream, not a page, and a frame saves nothing"),
-          "frames local: an octet-stream blob navigates nothing");
+          frames_record_has(": application/octet-stream, not a page: offered to save") && s_ask.blob!=NULL,
+          "frames local: an octet-stream blob navigates nothing, and is offered to save");
+    ff_forget();
     check(os64_streq(frames_text_in(frames_of(&g.page,"big"),"y"),"big"),"frames local: an 8 MB blob loads");
     frames_load_drop();
 
@@ -635,5 +639,6 @@ static void frames_local_cases(void) {
     check(os64_streq(frames_text_in(frames_of(frames_of(&g.page,"h"),"w1"),"y"),"w1"),
           "frames local: the iframe w1 (chrome_f316b.txt W1), written into a reopened frame document, loads");
     frames_load_drop();
+    nfake_dirs=dirs;
     fake_cookie_answer=NULL;
 }

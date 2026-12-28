@@ -294,10 +294,11 @@ typedef struct {
     // The cookies this load's hops left out for want of room (jar.h), for
     // the face's record of the page.
     way_cookies_short_t cookies_short;
-    // A REPLY THAT IS NO PAGE, kept for a face that offers to save it:
-    // way_open fills it when it refuses a GET's reply as not a page, and
-    // empties it (`url` "") at every other outcome. A frame's load never
-    // offers one.
+    // A REPLY THAT IS NO PAGE, a page's load or a frame's, kept for a face
+    // that offers to save it: way_open fills it when it refuses a GET's
+    // reply as not a page. A POST's, which a GET of the address cannot
+    // fetch again, has its `type` and no `url`. At every other outcome both
+    // are "".
     way_offer_t offer;
     // A REPLY WITH NO CONTENT: the status of a final head that is 204 or
     // 205, which answers a navigation with no document at all (HTML makes
@@ -450,7 +451,9 @@ typedef struct {
 // (way_leg_t.frame) false is also a refusal, `leg->frame->verdict` saying
 // which (mixed at a hop, or the final head's framing), or a redirect that
 // was stopped or past the limit (`why` says which, and the sentence why);
-// no body is read for either, and the sentence offers no save. A redirect
+// no body is read for either, and the sentence offers no save. A final
+// reply that is not a page is answered as a page's load is, its framing not
+// judged: nothing of it is shown in the frame. A redirect
 // status with no Location is no redirect but the frame's final response,
 // judged and opened as one. A frame's load with a chain outside 1 to
 // WAY_FRAME_DEPTH_MAX or metadata that is not way_metadata_frame's fails

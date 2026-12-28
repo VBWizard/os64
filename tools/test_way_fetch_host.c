@@ -1719,9 +1719,9 @@ static void cookies_left_out(void)
 // A FRAME'S LOAD (way_leg_t.frame): mixed content stopped at the first
 // request and at a redirect before it is dialled, the final head's framing
 // judged before its body is handed over (a redirect's own lines not
-// counted), lines too long or too many read as unread, no save offered,
-// and the frame's own Accept and Fetch Metadata. A page's leg reads none of
-// it.
+// counted), lines too long or too many read as unread, a file offered to
+// save as a page's is, whatever its framing lines say, and the frame's own
+// Accept and Fetch Metadata. A page's leg reads no framing.
 static way_frame_load_t s_frame;
 
 static way_leg_t frame_leg(way_session_t *session, const char *parent)
@@ -1864,13 +1864,40 @@ static void frames_judged(void)
            s_frame.verdict == WAY_FRAME_UNREADABLE && s_frame.lines_len <= sizeof(s_frame.lines) &&
            s_frame.omitted_len == strlen("Content-Security-Policy\r\n"), leg.status);
 
-    // Not a page: no save offered.
+    // Not a page: a save is offered, and framing is a document's rule, not a
+    // file's.
+#define FILE_REPLY(lines) "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n" lines "Content-Length: 2\r\n\r\nPK"
+    static const struct { const char *name, *reply; } files[] = {
+        {"frame: a reply that is no page offers its save", FILE_REPLY("")},
+        {"frame: and does so past X-Frame-Options", FILE_REPLY("X-Frame-Options: DENY\r\n")},
+        {"frame: and past frame-ancestors", FILE_REPLY("Content-Security-Policy: frame-ancestors 'none'\r\n")},
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        fresh();
+        script("b.test", files[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        expect(files[i].name, !frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_ALLOWED &&
+               strcmp(leg.offer.url, "http://b.test/f") == 0 && strcmp(leg.offer.type, "application/zip") == 0 &&
+               strstr(leg.status, "that is application/zip, not a page") != NULL, leg.status);
+    }
+    // After a redirect the offer is the address that answered.
     fresh();
-    script("b.test", "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 2\r\n\r\nPK");
+    script("a.test", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", FILE_REPLY(""));
     leg = frame_leg(&session, "http://a.test/p");
-    expect("frame: a reply that is no page offers no save", !frame_open(&leg, "http://b.test/f") &&
-           leg.offer.url[0] == '\0' && strstr(leg.status, "not a page") != NULL &&
-           strstr(leg.status, "os64get") == NULL, leg.status);
+    expect("frame: a file after a redirect is offered at the address that answered", !frame_open(&leg, "http://a.test/go") &&
+           strcmp(leg.offer.url, "http://b.test/f") == 0, leg.status);
+    // A POST's file has no address to save from: its type alone says so.
+    os64_page_request_t sent = {.method = OS64_PAGE_METHOD_POST, .body = "a=1", .body_len = 3,
+                                .content_type = "application/x-www-form-urlencoded"};
+    way_opening_t post_opening;
+    os64_fetch_status_t post_why;
+    fresh();
+    script("b.test", FILE_REPLY(""));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: a POST's file is offered at no address, its type said",
+           !way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why) && leg.offer.url[0] == '\0' &&
+           strcmp(leg.offer.type, "application/zip") == 0, leg.status);
 
     // The frame's own Accept, and its Fetch Metadata to a trustworthy host.
     static const way_identity_t framed = {

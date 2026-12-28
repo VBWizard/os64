@@ -1623,12 +1623,11 @@ whose document ran no script has a window made for it when its `<body
 onhashchange>` would hear a place's link (`frame_door`; the event is one
 of `modern`'s, the move is not). A page not yet shown performs what is
 aimed at a frame of it, and what a frame aims at it, and not a link or a
-form of its own that goes in place (DEBTS.md). A frame saves nothing: a
-link or a form aimed at one and answered with a file is a load of the
-frame's that fails, where one the page follows in place offers the file to
-save (DEBTS.md, "A frame downloads nothing"). Not built, each a DEBTS.md
-row: a name of a window this one did not open, a POST into a window, the
-reload of a POST's document as a POST, a stand-in clicked in a frame.
+form of its own that goes in place (DEBTS.md). A link or a form aimed at a
+frame and answered with a file offers the file to save (§ A file aimed at a
+frame). Not built, each a DEBTS.md row: a name of a window this one did not
+open, a POST into a window, the reload of a POST's document as a POST, a
+stand-in clicked in a frame.
 
 Cases: `tools/test_yonder_followed.inc` (the table, both inputs' presses, a
 frame in a frame, windows, scripts off, a page still loading, the policy
@@ -1640,6 +1639,50 @@ the page and from a frame), the DOM host's link-ask part (the
 reading) and frames-door part (`follow`, `os64_dom_navigation_leaves`), and
 `tools/test_libpage_host.c`. Page for the eye, served:
 `tools/pages/frames-named.html`.
+
+**A file aimed at a frame.** A frame's navigation can come to a body
+yonder shows as no document: a zip, a PDF, an `application/octet-stream`
+blob. It is a FILE, and it goes through the door a page's own file goes
+through (`download_ask`, § Downloads in yonder.c): the Save question, one
+at a time, its refusals, and a fetch of its own after the person's Yes. The
+request that fetches it is the frame's navigation over again: an iframe's
+Fetch Metadata, its initiator and Referer, and activation when a person's
+press asked. Chrome 159 saves it whoever asked and pressed or not, a
+frame's own `src` as its page loads included, so yonder asks in all of
+them, and in a frame of another site, one not displayed or 0 by 0, and
+after a redirect. A PDF is where the two part: Chrome shows it in the frame
+and asks nothing (`named/chrome_door_disp.txt`), and yonder, which has no
+viewer, asks to save it as any file (DEBTS.md).
+
+| what came | what happens |
+|---|---|
+| a file by GET, http or https | asked about, by its server's name or its address's |
+| a file by POST | not saved, since a GET of the address cannot fetch it: the status line and the record say so |
+| a `blob:` file | asked about, the question holding the bytes the frame took |
+| a `data:` file | the page's refusal of any `data:` address (DEBTS.md) |
+| any file, where the frame's sandbox (its `sandbox` attribute or one round it) or the asking document's (its response's too) has no `allow-downloads` | not saved; the record says why |
+| a file whose own response says `sandbox` | as any other: it sandboxes a document, and this makes none |
+| any file, with a question already up | not saved; the question is brought forward and the record says so |
+| 204 or 205 | no file, whatever else the head says |
+
+THE FRAME KEEPS ITS DOCUMENT, still running, as at a 204 (`frame_keeps`):
+its iframe hears no `load`, and its page's `load` no longer waits for it. A
+`blob:` or `data:` file is known at the ask, so there it aborts nothing
+either. THE HEAD DECIDES: once the file's head has come the question is up,
+and it stays when the frame is removed or the page is left; before that the
+load ends with the frame and nothing is asked. A FILE IS JUDGED BEFORE THE
+FRAMING RULE (libway's `way_open`): `X-Frame-Options` and `frame-ancestors`
+speak for a document that would be shown in the frame, and a file is not,
+so it is offered where a document is refused. A SANDBOX IS THE FRAME'S AND
+THE ASKER'S: a frame's document its response sandboxes may not send itself
+to a file, by script, link or a frame of its own, while the page round it,
+unsandboxed, may send that frame to one (`named/chrome_door_own.txt`). The
+record's line is `frame file <address>:` with the type, or `FAILED frame: a
+file, not saved (why)`, or `FAILED sandbox:`. There is no bound on files
+nobody pressed for, in a page or a frame (DEBTS.md). Cases:
+`tools/test_yonder_frame_files.inc` (`YONDER_FRAMES_ONLY=files`) and
+`tools/test_way_fetch_host.c`; the captures are the frames-f3 kit's
+`named/chrome_door_*.txt`.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
@@ -1941,7 +1984,8 @@ frame-only steps once the head arrives:
   it is without), and the frames-off closing of a page whose scripts
   setting is on in one `FAILED sandbox` line beside it. Kept differences, each a DEBTS.md row: a worker's script
   response is not read, the rest of CSP is not enforced, and
-  `allow-downloads` is read by nothing. Cases:
+  `allow-downloads` is read for a frame's navigation alone (§ A file aimed
+  at a frame), never for a page's own. Cases:
   `tools/test_way_sandbox_host.sh` (the header's parse and the maker),
   `tools/test_way_fetch_host.sh` (the leg, the redirect, the cache, the
   304), `YONDER_FRAMES_ONLY=csp tools/test_yonder_scripts_host.sh`
@@ -3179,8 +3223,8 @@ URL cannot be opened as a page").
   revoked) fails the frame. The type (an empty one is `text/plain`) is
   judged by libway's `way_body_of_type`, the rule a fetched head's body
   is judged by: HTML a document, text a text document, a picture an image
-  document; a type that is no page navigates nothing (a frame saves
-  nothing: DEBTS.md, a frame's download). A blob is read in place, with
+  document; a type that is no page navigates nothing and is a file
+  (§ A file aimed at a frame). A blob is read in place, with
   no copy; the load holds it (`FrameLoad.blob`) until `frame_load_end`.
 - **Where a blob: entry is taken.** HTML parses an iframe's `src`, and
   takes its entry, inside the script's call, while the host meets the
@@ -3234,7 +3278,7 @@ URL cannot be opened as a page").
   (`OS64_URL_REF_MAX`) fails the frame, whatever its scheme, with a line
   naming the bound (DEBTS.md, the address cap).
 
-Kept differences (the design's § 10): no download from a frame;
+Kept differences (the design's § 10): a `data:` file is not saved;
 `text/xml` and `application/json` shown as text; the inline styles
 Chrome puts on its text and image documents; a frame's Back. Cases:
 `YONDER_FRAMES_ONLY=local tools/test_yonder_scripts_host.sh`

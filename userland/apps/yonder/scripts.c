@@ -2375,6 +2375,7 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     out->origin = r->snapshot.source_origin;
     out->asked_us = r->asked_us;
     out->encrypted = r->snapshot.source_encrypted;
+    out->sandbox = (uint32_t)r->snapshot.restrictions;
     // The request's are lent for this call only.
     out->blob = os64_dom_blob_hold(r->blob);
     out->policies = way_csp_hold(r->policies);

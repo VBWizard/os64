@@ -46,10 +46,10 @@ mutants = [
      "    s->no_content = 0;\n    way_frame_load_t *frame = s->frame;",
      "    way_frame_load_t *frame = s->frame;", WAY),
     ('way-judged-before-the-framing', LOAD,
-     "    if (frame != NULL && head != NULL) {\n        way_origin_t from;",
+     "    if (frame != NULL && head != NULL && !file) {\n        way_origin_t from;",
      "    if (head != NULL && (head->status == 204 || head->status == 205)) {\n"
      "        s->no_content = head->status;\n        os64_fetch_close(f);\n        return false;\n    }\n"
-     "    if (frame != NULL && head != NULL) {\n        way_origin_t from;", WAY),
+     "    if (frame != NULL && head != NULL && !file) {\n        way_origin_t from;", WAY),
     # yonder: the mark reaches the window.
     ('trip-drops-the-mark', TRIP,
      "        verdict.no_content = leg.no_content;", "        verdict.no_content = 0;", NC),

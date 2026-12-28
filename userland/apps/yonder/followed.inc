@@ -36,8 +36,8 @@
 typedef struct Followed {
     os64_page_request_t request;        // what is sent; the root's request or a frame's load takes its body
     // The asker as it stood at the ask: its address (the Referer), base,
-    // origin and encryption. The snapshot's other fields are the policy's
-    // and are not written.
+    // origin, encryption and sandbox word (`restrictions`). The snapshot's
+    // other fields are the policy's and are not written.
     os64_dom_frame_nav_snapshot_t from;
     bool by_person, replace;
     way_ask_t way;
@@ -79,7 +79,7 @@ static void followed_perform(Page *p)
     PageAsk ask = {.from = f->from.source_url, .origin = &f->from.source_origin, .by_person = f->by_person,
                    .replace = f->replace, .base = f->from.source_base[0] != '\0' ? f->from.source_base : NULL,
                    .encrypted = f->from.source_encrypted, .at_us = f->at_us, .blob = f->blob, .policies = f->policies,
-                   .request = &f->request, .way = f->way};
+                   .request = &f->request, .way = f->way, .sandbox = (uint32_t)f->from.restrictions};
     page_navigate(p, f->url, &ask);
     followed_free(f);
 }
@@ -386,6 +386,7 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
         followed_free(f);
         return;
     }
+    f->from.restrictions = c->sandbox;
     os64_strcopy(f->url, os64_strlen(address) + 1, address);
     // A document no script has run in keeps no activation but its Page's.
     yonder_scripts_t *host = page_host(c);
