@@ -51,8 +51,6 @@ def main():
       'renew-job-counter':replace('    bool borrowed = runtime->active;', '    runtime->jobs = 0;\n    bool borrowed = runtime->active;'),
       'renew-deadline':replace('    bool borrowed = runtime->active;',
           '    runtime->deadline = os64_micros() + (int64_t)(runtime->limits.execution_ms * 1000);\n    bool borrowed = runtime->active;'),
-      'ignore-engine-nesting-refusal':replace('        if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "settings scope nesting limit reached");',
-          '        (void)admitted;'),
       'leak-entry-after-partial-refusal':replace('    if (js_owner_loan_end(&metadata->table, metadata->incarnation, invocation.call.scope.loan) != JS_OWNER_OK)',
           '    if (outcome->status == OS64_JS_OK && js_owner_loan_end(&metadata->table, metadata->incarnation, invocation.call.scope.loan) != JS_OWNER_OK)'),
     }

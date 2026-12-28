@@ -1,0 +1,54 @@
+<!DOCTYPE html><body><script>
+var out = [], read = [];
+function t(n, f) { read = []; var line; try { line = n + ' = ' + String(f()); } catch (e) { line = n + ' throws ' + e.name + ': ' + e.message; } out.push(line + (read.length ? ' ; read ' + read.join(',') : '')); }
+var p = trustedTypes.createPolicy('options', {createHTML: function (s) { return s; }, createParserOptions: function () { return {}; }});
+function thrower(o, name) { Object.defineProperty(o, name, {configurable: true, get: function () { read.push(name); throw new RangeError(name + ' read'); }}); return o; }
+function div(f) { var d = document.createElement('div'); d.appendChild(document.createElement('i')); f(d); return d.innerHTML; }
+// Every method whose second argument is (SetHTMLUnsafeOptions or
+// TrustedHTMLParserOptions), and what each leaves.
+var M = [
+    ['Element.setHTMLUnsafe', function (h, o) { return div(function (d) { d.setHTMLUnsafe(h, o); }); }],
+    ['ShadowRoot.setHTMLUnsafe', function (h, o) { var r = document.createElement('div').attachShadow({mode: 'open'}); r.setHTMLUnsafe(h, o); return r.innerHTML; }],
+    ['Document.parseHTMLUnsafe', function (h, o) { return Document.parseHTMLUnsafe(h, o).body.innerHTML; }],
+    ['Element.appendHTMLUnsafe', function (h, o) { return div(function (d) { d.appendHTMLUnsafe(h, o); }); }],
+    ['Element.prependHTMLUnsafe', function (h, o) { return div(function (d) { d.prependHTMLUnsafe(h, o); }); }],
+    ['Element.beforeHTMLUnsafe', function (h, o) { return div(function (d) { d.firstChild.beforeHTMLUnsafe(h, o); }); }],
+    ['Element.afterHTMLUnsafe', function (h, o) { return div(function (d) { d.firstChild.afterHTMLUnsafe(h, o); }); }],
+    ['Element.replaceWithHTMLUnsafe', function (h, o) { return div(function (d) { d.firstChild.replaceWithHTMLUnsafe(h, o); }); }],
+    ['ShadowRoot.appendHTMLUnsafe', function (h, o) { var r = document.createElement('div').attachShadow({mode: 'open'}); r.appendHTMLUnsafe(h, o); return r.innerHTML; }],
+    ['ShadowRoot.prependHTMLUnsafe', function (h, o) { var r = document.createElement('div').attachShadow({mode: 'open'}); r.prependHTMLUnsafe(h, o); return r.innerHTML; }],
+    ['Text.beforeHTMLUnsafe', function (h, o) { return div(function (d) { d.appendChild(document.createTextNode('t')).beforeHTMLUnsafe(h, o); }); }],
+    ['Text.afterHTMLUnsafe', function (h, o) { return div(function (d) { d.appendChild(document.createTextNode('t')).afterHTMLUnsafe(h, o); }); }],
+    ['Text.replaceWithHTMLUnsafe', function (h, o) { return div(function (d) { d.appendChild(document.createTextNode('t')).replaceWithHTMLUnsafe(h, o); }); }]
+];
+[Element, CharacterData, ShadowRoot, Document, DocumentFragment, Range].forEach(function (I) {
+    out.push('methods of ' + I.name + ' = ' + Object.getOwnPropertyNames(I.prototype).concat(Object.getOwnPropertyNames(I)).filter(function (n) { return /HTMLUnsafe$/.test(n); }).sort().join(','));
+});
+M.forEach(function (m) {
+    var name = m[0], f = m[1];
+    t(name + ' plain empty dictionary', function () { return f('<b>x</b>', {}); });
+    t(name + ' plain dictionary, own sanitizer getter throws', function () { return f('<b>x</b>', thrower({}, 'sanitizer')); });
+    t(name + ' plain dictionary, its prototype\'s sanitizer getter throws', function () { return f('<b>x</b>', Object.create(thrower({}, 'sanitizer'))); });
+    t(name + ' trusted options', function () { return f('<b>x</b>', p.createParserOptions()); });
+    t(name + ' trusted options, own sanitizer getter throws', function () { return f('<b>x</b>', thrower(p.createParserOptions(), 'sanitizer')); });
+    t(name + ' trusted options, prototype\'s sanitizer getter throws', function () {
+        thrower(TrustedHTMLParserOptions.prototype, 'sanitizer');
+        try { return f('<b>x</b>', p.createParserOptions()); } finally { delete TrustedHTMLParserOptions.prototype.sanitizer; }
+    });
+    t(name + ' trusted options with no prototype', function () { return f('<b>x</b>', Object.setPrototypeOf(thrower(p.createParserOptions(), 'sanitizer'), null)); });
+    t(name + ' an object made from the prototype, getter throws', function () { return f('<b>x</b>', thrower(Object.create(TrustedHTMLParserOptions.prototype), 'sanitizer')); });
+    t(name + ' a Proxy of trusted options', function () { return f('<b>x</b>', new Proxy(p.createParserOptions(), {get: function (o, k) { read.push('proxy ' + String(k)); return o[k]; }})); });
+    t(name + ' a TrustedHTML as options, getter throws', function () { return f('<b>x</b>', thrower(p.createHTML(''), 'sanitizer')); });
+    t(name + ' null options', function () { return f('<b>x</b>', null); });
+    t(name + ' 5 as options', function () { return f('<b>x</b>', 5); });
+});
+t('createParserOptions of trusted options, own getter throws', function () { return Object.prototype.toString.call(p.createParserOptions(thrower(p.createParserOptions(), 'sanitizer'))); });
+t('createParserOptions answering trusted options, own getter throws', function () {
+    var q = trustedTypes.createPolicy('answers', {createParserOptions: function () { return thrower(p.createParserOptions(), 'sanitizer'); }});
+    return Object.prototype.toString.call(q.createParserOptions());
+});
+// The markup itself, with TrustedHTML's toString replaced.
+TrustedHTML.prototype.toString = function () { read.push('toString'); return '<u>replaced</u>'; };
+M.forEach(function (m) { t(m[0] + ' of a TrustedHTML, toString replaced', function () { return m[1](p.createHTML('<b>kept</b>'), {}); }); });
+document.body.textContent = out.join('\n');
+</script></body>

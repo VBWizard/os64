@@ -1,0 +1,60 @@
+<!DOCTYPE html><body><script>
+var out = [], seen = [];
+function show(v) { return v === undefined ? 'undefined' : v === null ? 'null' : typeof v === 'object' ? Object.prototype.toString.call(v) + '{' + Reflect.ownKeys(v).map(String).join(',') + '}' : typeof v + ' ' + String(v); }
+function t(n, f) { seen = []; var line; try { line = n + ' = ' + show(f()); } catch (e) { line = n + ' throws ' + e.name + ': ' + e.message; } out.push(line); if (seen.length) out.push(n + ' saw ' + seen.join(' ; ')); }
+var answer = 'text';
+// Strict, so `this` is what the call gave it.
+function callback(name) {
+    return function () {
+        'use strict';
+        seen.push(name + ' this ' + show(this) + ' args ' + arguments.length + ': ' + Array.prototype.map.call(arguments, show).join(', '));
+        return typeof answer === 'function' ? answer() : answer;
+    };
+}
+var options = {createHTML: callback('createHTML'), createScript: callback('createScript'),
+               createScriptURL: callback('createScriptURL'), createParserOptions: callback('createParserOptions')};
+var p = trustedTypes.createPolicy('arguments', options), kept = {mine: 1};
+function rec(name) { return {toString: function () { seen.push(name + ' converted'); return name; }}; }
+['createHTML', 'createScript', 'createScriptURL'].forEach(function (m) {
+    t(m + '()', function () { return p[m](); });
+    t(m + '(one)', function () { return String(p[m]('one')); });
+    t(m + '(one, two)', function () { return String(p[m]('one', 2)); });
+    t(m + '(one, two, three)', function () { return String(p[m]('one', kept, null)); });
+    t(m + '(one, undefined)', function () { return String(p[m]('one', undefined)); });
+    t(m + '(five)', function () { return String(p[m]('one', Symbol.iterator, [1, 2], function f() {}, 5)); });
+    t(m + '(objects)', function () { return String(p[m](rec('first'), rec('second'))); });
+    t(m + '.length', function () { return p[m].length; });
+});
+answer = undefined;
+t('createParserOptions()', function () { return p.createParserOptions(); });
+t('createParserOptions(undefined)', function () { return p.createParserOptions(undefined); });
+t('createParserOptions({})', function () { return p.createParserOptions({}); });
+t('createParserOptions({mine}, two)', function () { return p.createParserOptions(kept, 2); });
+t('createParserOptions({}, two, three)', function () { return p.createParserOptions({}, kept, null); });
+t('createParserOptions({}, undefined)', function () { return p.createParserOptions({}, undefined); });
+t('createParserOptions(null, five)', function () { return p.createParserOptions(null, Symbol.iterator, [1, 2], function f() {}, 5); });
+t('createParserOptions(undefined, two)', function () { return p.createParserOptions(undefined, 2); });
+t('createParserOptions(5, two)', function () { return p.createParserOptions(5, 2); });
+t('createParserOptions({}, object)', function () { return p.createParserOptions({}, rec('second')); });
+t('createParserOptions.length', function () { return p.createParserOptions.length; });
+// What the callback answers beyond what is asked of it.
+function getters(names) { var o = {}; names.forEach(function (n) { Object.defineProperty(o, n, {enumerable: true, get: function () { seen.push('read ' + n); return undefined; }}); }); return o; }
+answer = function () { return getters(['zebra', 'sanitizer', 'apple']); };
+t('createParserOptions, its answer has other members', function () { return p.createParserOptions({}); });
+t('createParserOptions, its input has other members', function () { answer = undefined; return p.createParserOptions(getters(['zebra', 'sanitizer', 'apple'])); });
+answer = null; t('createParserOptions answering null', function () { return p.createParserOptions(); });
+answer = 'text'; t('createParserOptions answering a string', function () { return p.createParserOptions(); });
+answer = function () { return function () {}; }; t('createParserOptions answering a function', function () { return p.createParserOptions(); });
+answer = function () { throw new RangeError('mine'); }; t('createParserOptions throwing', function () { return p.createParserOptions(); });
+answer = function () { return [1, 2]; }; t('createHTML answering an array', function () { return String(p.createHTML('one')); });
+answer = function () { return p; }; t('createHTML answering an object', function () { return String(p.createHTML('one')); });
+answer = function () { return Symbol('s'); }; t('createHTML answering a symbol', function () { return String(p.createHTML('one')); });
+// The value of the new dictionary's runScripts.
+[['none given', []], ['runScripts true', [{runScripts: true}]], ['runScripts 0', [{runScripts: 0}]], ['runScripts "x"', [{runScripts: 'x'}]]].forEach(function (g) {
+    var seen;
+    try { trustedTypes.createPolicy('run', {createParserOptions: function (o) { seen = typeof o.runScripts + ' ' + o.runScripts; return o; }}).createParserOptions(...g[1]); }
+    catch (e) { seen = 'throws ' + e.name; }
+    out.push('the runScripts handed on, ' + g[0] + ' = ' + seen);
+});
+document.body.textContent = out.join('\n');
+</script></body>

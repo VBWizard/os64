@@ -1,0 +1,81 @@
+<!DOCTYPE html><body><script>
+// A member taken from one window's interface and called on the other
+// window's object, the page's and a frame's, first with the frame there and
+// then with it removed. Each row says what came back or was thrown, and
+// whose: the window whose prototype it has.
+var out = [], f = document.createElement('iframe');
+document.body.appendChild(f);
+var w = f.contentWindow;
+function kit(o, name) {
+    var k = {name: name, protos: [], tt: o.trustedTypes};
+    ['TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'TrustedTypePolicy', 'TrustedTypePolicyFactory', 'TrustedHTMLParserOptions',
+     'TypeError', 'RangeError', 'DOMException', 'Object'].forEach(function (n) { k[n] = o[n]; k.protos.push(o[n].prototype); });
+    k.make = o.TrustedTypePolicyFactory.prototype.createPolicy;
+    var c = {createHTML: function (s) { return s + '!'; }, createScript: function (s) { return s; }, createScriptURL: function (s) { return s; }, createParserOptions: function () { return {}; }};
+    k.policy = k.tt.createPolicy('own', c);
+    k.bare = k.tt.createPolicy('bare', {});
+    k.html = k.policy.createHTML('<i>v</i>');
+    return k;
+}
+var P = kit(window, 'page'), F = kit(w, 'frame');
+function whose(v) {
+    var p = Object.getPrototypeOf(v);
+    return P.protos.indexOf(p) >= 0 ? 'page' : F.protos.indexOf(p) >= 0 ? 'frame' : 'neither';
+}
+function show(v) {
+    if (v === null || typeof v !== 'object') return String(v);
+    return Object.prototype.toString.call(v) + ' of the ' + whose(v);
+}
+function t(n, g) { var line; try { line = n + ' = ' + show(g()); } catch (e) { line = n + ' throws ' + e.name + ' of the ' + whose(e) + ': ' + e.message; } out.push(line); }
+function method(k, i, n) { return k[i].prototype[n]; }
+function getter(k, i, n) { return Object.getOwnPropertyDescriptor(k[i].prototype, n).get; }
+function all(state, M, R) {
+    var at = state + ', the ' + M.name + '\'s member on the ' + R.name + '\'s object: ', tt = R.tt, made;
+    t(at + 'createPolicy', function () { return made = M.make.call(tt, state, {createHTML: function (s) { return s; }}); });
+    t(at + 'the createHTML of the policy made so', function () { return made.createHTML('q'); });
+    t(at + 'createPolicy, nothing given', function () { return M.make.call(tt); });
+    t(at + 'createPolicy, options 5', function () { return M.make.call(tt, 'x', 5); });
+    t(at + 'createPolicy, createHTML 5', function () { return M.make.call(tt, 'x', {createHTML: 5}); });
+    var before = [P.tt.defaultPolicy, F.tt.defaultPolicy];
+    t(at + 'createPolicy default', function () { return made = M.make.call(tt, 'default', {}); });
+    t(at + 'whose defaultPolicy that set', function () {
+        return (P.tt.defaultPolicy !== before[0] ? 'the page\'s ' : '') + (F.tt.defaultPolicy !== before[1] ? 'the frame\'s ' : '') + (tt.defaultPolicy === made);
+    });
+    t(at + 'createPolicy default again', function () { return M.make.call(tt, 'default', {}); });
+    t(at + 'defaultPolicy', function () { return getter(M, 'TrustedTypePolicyFactory', 'defaultPolicy').call(tt); });
+    ['emptyHTML', 'emptyScript'].forEach(function (n) {
+        t(at + n, function () { return getter(M, 'TrustedTypePolicyFactory', n).call(tt); });
+        t(at + n + ' is the object its own getter answers', function () { return getter(M, 'TrustedTypePolicyFactory', n).call(tt) === tt[n]; });
+    });
+    [['isHTML', 'createHTML'], ['isScript', 'createScript'], ['isScriptURL', 'createScriptURL']].forEach(function (n) {
+        t(at + n[0] + ', a value of the page\'s, one of the frame\'s and a string', function () {
+            var is = method(M, 'TrustedTypePolicyFactory', n[0]);
+            return [is.call(tt, P.policy[n[1]]('v')), is.call(tt, F.policy[n[1]]('v')), is.call(tt, 'v')].join();
+        });
+    });
+    t(at + 'isHTML, nothing given', function () { return method(M, 'TrustedTypePolicyFactory', 'isHTML').call(tt); });
+    t(at + 'getAttributeType', function () { return method(M, 'TrustedTypePolicyFactory', 'getAttributeType').call(tt, 'script', 'src'); });
+    t(at + 'getAttributeType, one given', function () { return method(M, 'TrustedTypePolicyFactory', 'getAttributeType').call(tt, 'script'); });
+    t(at + 'getPropertyType', function () { return method(M, 'TrustedTypePolicyFactory', 'getPropertyType').call(tt, 'script', 'text'); });
+    t(at + 'getTypeMapping', function () { return method(M, 'TrustedTypePolicyFactory', 'getTypeMapping').call(tt); });
+    t(at + 'getTypeMapping, its script\'s', function () { return method(M, 'TrustedTypePolicyFactory', 'getTypeMapping').call(tt).script; });
+    t(at + 'policy name', function () { return getter(M, 'TrustedTypePolicy', 'name').call(R.policy); });
+    ['createHTML', 'createScript', 'createScriptURL', 'createParserOptions'].forEach(function (n) {
+        t(at + 'policy ' + n, function () { return method(M, 'TrustedTypePolicy', n).call(R.policy, n === 'createParserOptions' ? {} : 'q'); });
+        t(at + 'policy ' + n + ' it has no callback for', function () { return method(M, 'TrustedTypePolicy', n).call(R.bare, n === 'createParserOptions' ? {} : 'q'); });
+    });
+    t(at + 'policy createHTML, nothing given', function () { return method(M, 'TrustedTypePolicy', 'createHTML').call(R.policy); });
+    t(at + 'policy createParserOptions, given 5', function () { return method(M, 'TrustedTypePolicy', 'createParserOptions').call(R.policy, 5); });
+    t(at + 'a value\'s toString', function () { return method(M, 'TrustedHTML', 'toString').call(R.html); });
+    t(at + 'a value\'s toJSON', function () { return method(M, 'TrustedHTML', 'toJSON').call(R.html); });
+    t(at + 'createPolicy on a plain object', function () { return M.make.call({}, 'x', {}); });
+    t(at + 'a policy\'s createHTML on the factory', function () { return method(M, 'TrustedTypePolicy', 'createHTML').call(tt, 'q'); });
+}
+all('live', P, F);
+all('live', F, P);
+f.remove();
+all('gone', P, F);
+all('gone', F, P);
+all('gone', F, F);
+document.body.textContent = out.join('\n');
+</script></body>

@@ -65,8 +65,10 @@ TMPDIR="$work" python3 -I tools/test_yonder_tally.py
 TMPDIR="$work" python3 -I tools/test_yonder_corpus_diff.py
 mkdir "$work/self"
 # Under a limit of its own, as a whole process group, so a page whose child
-# is never killed fails the proof rather than holding it for ever.
-timeout 600 "$work/yonder-replay" --self-test "$work/self"
+# is never killed fails the proof rather than holding it for ever. A run
+# takes five to ten minutes by how busy the host is, and the limit is well
+# past that: reached, it is a hang.
+timeout 1800 "$work/yonder-replay" --self-test "$work/self"
 # The runner prints what a page wrote re-spelled: a record whose quoted fact
 # holds a terminal's title sequence reaches the screen as \xHH, never raw.
 "$work/yonder-replay" "$work/self/escapes" "$work/escapes-shown" > "$work/escapes.log" 2>&1 || true

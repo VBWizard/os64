@@ -1938,10 +1938,12 @@ Document-getElementById.html	Ensure that the id attribute only affects elements 
 Document-getElementById.html	Inserting an id by inserting its parent node
 Document-getElementById.html	Modern browsers optimize this method with using internal id cache. This test checks that their optimization should effect only append to `Document`, not append to `Node`.
 Document-getElementById.html	add id attribute via innerHTML
+Document-getElementById.html	add id attribute via outerHTML
 Document-getElementById.html	changing attribute's value via `Attr` gotten from `Element.attribute`.
 Document-getElementById.html	in tree order, within the context object's tree
 Document-getElementById.html	on static page
 Document-getElementById.html	remove id attribute via innerHTML
+Document-getElementById.html	remove id attribute via outerHTML
 Document-getElementById.html	update `id` attribute via element.id
 Document-getElementById.html	update `id` attribute via setAttribute/removeAttribute
 Document-getElementById.html	where insertion order and tree order don't match
@@ -3661,6 +3663,7 @@ MutationObserver-document.html	parser insertion mutations
 MutationObserver-document.html	parser script insertion mutation
 MutationObserver-document.html	removal of parent during parsing
 MutationObserver-document.html	setup test
+MutationObserver-inner-outer.html	outerHTML mutation
 MutationObserver-overlapping-registrations.html	An observer matching through multiple registrations receives one record with the requested old value
 MutationObserver-overlapping-registrations.html	Distinct observers matching the same mutation receive records using their own options
 MutationObserver-overlapping-registrations.html	Observers registered on separate targets do not share registrations
@@ -8515,8 +8518,12 @@ insertion-removing-steps/Node-appendChild-script-and-style.html	An earlier-inser
 insertion-removing-steps/Node-appendChild-script-and-style.html	Earlier-inserted <script> (via a DocumentFragment) synchronously observes a later-inserted <link rel=stylesheet>'s CSSStyleSheet creation
 insertion-removing-steps/Node-appendChild-script-and-style.html	Earlier-inserted <script> (via a append()) synchronously observes a later-inserted <link rel=stylesheet>'s CSSStyleSheet creation
 insertion-removing-steps/Node-appendChild-script-and-style.html	Earlier-inserted <script> (via a div) synchronously observes a later-inserted <link rel=stylesheet>'s CSSStyleSheet creation
+insertion-removing-steps/Node-appendChild-script-in-script.html	An outer script whose preparation/execution gets triggered by the insertion of a 'nested'/'inner' script, executes *before* the inner script executes
 insertion-removing-steps/Node-appendChild-script-with-mutation-observer-takeRecords.html	An inserted script should be able to observe its own mutation record with takeRecords
 insertion-removing-steps/Node-appendChild-text-and-script-in-style.html	All style rules appended to a <style> element are inserted and script-observable to scripts inserted in the `<style>` element, by the time scripts execute after DOM insertions.
+insertion-removing-steps/Node-appendChild-text-in-script.html	Node.appendChild: inserting two text nodes in an empty script
+insertion-removing-steps/Node-appendChild-three-scripts-from-fragment.html	Node.appendChild: inserting three scripts from a document fragment
+insertion-removing-steps/Node-appendChild-three-scripts.html	Node.appendChild: inserting three scripts from a div
 insertion-removing-steps/insertion-removing-steps-script.window.html	Script execution happens after all batched DOM insertions complete through post-connection steps
 insertion-removing-steps/later-script-removed-by-earlier-script.html	A later-inserted script removed by an earlier-inserted script in the same append() call should not run
 insertion-removing-steps/later-script-removed-by-earlier-script.html	A later-inserted script removed by an earlier-inserted script in the same document fragment should not run

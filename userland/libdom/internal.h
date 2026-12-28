@@ -9,6 +9,7 @@
 #include "inert.h"
 #include "os64/js_engine.h"
 #include "os64/js_callbacks.h"
+#include "way/csp.h"
 #include "way/frame_policy.h"
 #include "way/origin.h"
 #include "way/sandbox.h"
@@ -80,6 +81,17 @@ typedef struct {
     os64_dom_blob_t *blob;
 } DFrameBlob;
 #define D_FRAME_BLOBS_MAX WAY_FRAME_TREE_MAX
+
+/* An iframe whose document's policies have changed since they mattered to
+ * it (os64_dom_t.frame_policies), the element borrowed as a blob row's is:
+ * the policies as they were when it was inserted, for its born document,
+ * and as they were when its address was last asked for, each until the
+ * host takes it. */
+typedef struct {
+    const os64_html_node_t *element;
+    way_csp_list_t *born, *asked;
+    bool born_taken;
+} DFramePolicies;
 int64_t d_non_negative(const char *);
 JSValue d_computed_property(os64_dom_t *,JSContext *,const os64_html_node_t *,int32_t,const char *);
 JSValue d_computed_color(os64_dom_t *, JSContext *, const os64_html_node_t *);
@@ -596,11 +608,18 @@ struct DTimer {
  * the sheets' listener is reading. FORCE_ASYNC: a script's FORCE ASYNC
  * (HTML § 4.12.1), set on a script libdom makes for a script and cleared
  * when its async attribute is set or removed through libdom's door (a
- * removal that finds no attribute changes nothing); a parser's script
- * never has it (HTML sets it when one is prepared: DEBTS, "A parsed
- * script reads `async` false"). */
+ * removal that finds no attribute changes nothing), and set on a parser's
+ * script with no `async` when its parser is done with it
+ * (os64_dom_script_parsed). SCRIPT_TEXT: a script's child text is not known
+ * to be what a sink or a parser gave it (trusted_check.c, A SCRIPT'S
+ * TEXT). OS64_HTML_BINDING_CUT is libhtml's, on a script
+ * its parse ended inside of: such a script is prepared by nothing
+ * (window.c, script_held), and a clone of it is an ordinary script. One a
+ * fragment parse cut is STARTED too, so its clones are (d_members_made,
+ * d_script_mark_tree). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
-       D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
+       D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32, D_BINDING_SCRIPT_TEXT = 64 };
+_Static_assert(OS64_HTML_BINDING_CUT > D_BINDING_SCRIPT_TEXT * 2 - 1, "libhtml's binding bit is none of libdom's");
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
 #define D_RULE_INTERFACES 8
 /* A document of its own's WRITER (implementation.c, THE WRITER): the
@@ -869,7 +888,7 @@ enum { D_KIND_WINDOW, D_KIND_WORKER };
  * any of their names. `host` is first, because each name's autoinit holds
  * a pointer to it and the init casts it back; `made` holds the family's
  * interface objects and prototypes once made, NULL until then. */
-typedef enum { D_FAMILY_WEBGL, D_FAMILY_COUNT } DFamilyId;
+typedef enum { D_FAMILY_WEBGL, D_FAMILY_TRUSTED_TYPES, D_FAMILY_COUNT } DFamilyId;
 typedef struct {
     JSAutoInitHost host;
     struct os64_dom *dom;
@@ -891,6 +910,23 @@ struct os64_dom {
     os64_html_document_t *document;
     os64_page_state_t *state;
     os64_dom_options_t options;
+    /* The document's policies now (os64_dom_policies): a hold, moved to a
+     * new list by each policy a `<meta>` adds, NULL for none. */
+    way_csp_list_t *policies;
+    /* The window's: some document it showed had a policy that required, so
+     * its sinks ask its default policy (TRUSTED_TYPES.md § 5.3, the kept
+     * window). And which of its documents a violation is of. */
+    bool trusted_asks;
+    bool trusted_handler;   /* a handler attribute's body is being parsed: exempt */
+    uint32_t trusted_epoch;
+    /* The scripts whose slot is a text of its own, and the set a script's
+     * own member is making (trusted_check.c, A SCRIPT'S TEXT). */
+    struct DKeptScript *kept_scripts;
+    uint32_t kept_script_count;
+    const struct DScriptGiven *script_given;
+    /* The text a default policy gave for the script being prepared
+     * (os64_dom_script_text). */
+    const struct DScriptPrepared *script_prepared;
     size_t bytes, retained;
     /* `bytes` by kind; the kinds sum to it. */
     os64_dom_mem_t memory[OS64_DOM_MEM_KINDS];
@@ -1094,7 +1130,7 @@ struct os64_dom {
     bool attr_ordinary;
     /* `values`: every record the binding keeps, the list any walk over all
      * wrappers takes; drain releases their values and free frees them. */
-    DValue *values, *anchor, *index_guard, *window, *location, *history, *function_ctor;
+    DValue *values, *anchor, *index_guard, *window, *location, *history, *function_ctor, *eval_error_ctor;
     struct DLocationExotic *location_exotic;
     struct DWindowProxy *window_proxy_state;
     /* Borrowed cluster root; also identifies a prepared replacement candidate. */
@@ -1312,6 +1348,9 @@ struct os64_dom {
     DFamily families[D_FAMILY_COUNT];
     DValue *family_event_interface;
     JSAtom family_tag;
+    /* trustedTypes' factory (trusted_types.c), made by the getter's first
+     * call in this realm; NULL until then. */
+    DValue *trusted_factory;
     /* performance (performance.c): its object (a plain event target), the
      * marks and measures it buffers (an engine object with no prototype,
      * never handed to a page, in the order made, and how many it holds),
@@ -1715,6 +1754,13 @@ struct os64_dom {
         DFrameBlob *at;
         size_t count, capacity;
     } frame_blobs;
+    /* THE FRAMES' POLICIES (browsing_context.inc § A frame's policies): a
+     * row an iframe that was connected when this document's policies last
+     * changed; NULL before the first. */
+    struct {
+        DFramePolicies *at;
+        size_t count, capacity;
+    } frame_policies;
 };
 #define D_NO_SCRIPT UINT32_MAX
 /* Native walks not wholly described by the engine's task state. */
@@ -1900,6 +1946,10 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
 /* Lets go of every row of the binding's held frame blob entries
  * (os64_dom_t.frame_blobs) and the block that held them. */
 void d_frame_blobs_release(os64_dom_t *dom);
+/* `dom`'s document's policies are no longer `was`, borrowed: each connected
+ * iframe with no row gets one that remembers it. */
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was);
+void d_frame_policies_release(os64_dom_t *dom);
 /* A frame's `src` or `srcdoc` set and not yet followed is unmarked: libhtml's
  * navigate mark cleared, and the blob entry its holder kept for that `src`
  * let go, since the host will not follow it. */
@@ -2111,9 +2161,19 @@ static inline JSValue d_dictionary_get_atom(JSContext *ctx, JSValueConst dict, J
 {
     return JS_GetPropertyUnheard(ctx, dict, name);
 }
-/* argv[1] as SetHTMLUnsafeOptions, the HTML family's and
- * Document.parseHTMLUnsafe's (content.c): 0, or -1 thrown. */
-int d_html_options(JSContext *ctx, int argc, JSValueConst *argv);
+/* How markup is to be parsed: whether its scripts run, and where that was
+ * said. NONE is a member that takes no options; one that takes them says on
+ * the way in whether it reads `runScripts` (READ) or not (UNREAD), and TRUSTED
+ * is a policy's own object. */
+typedef enum { D_OPTIONS_NONE, D_OPTIONS_READ, D_OPTIONS_UNREAD, D_OPTIONS_TRUSTED } DOptionsFrom;
+typedef struct { bool run; DOptionsFrom from; } DHtmlOptions;
+/* argv[1] as (SetHTMLUnsafeOptions or TrustedHTMLParserOptions), for
+ * member `op` of `interface` (content.c), into `*options`: 0, or -1
+ * thrown. */
+int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv,
+                   DHtmlOptions *options);
+/* The dictionary alone, `options` an object, undefined or null. */
+int d_html_options_value(JSContext *ctx, JSValueConst options, bool *run);
 JSValue d_html_error(JSContext *ctx, int64_t status);
 JSValue d_page_error(JSContext *ctx, int64_t status);
 DValue *d_retain(os64_dom_t *dom, JSContext *ctx, JSValue value);
@@ -2642,7 +2702,22 @@ void d_outcome_fold(os64_js_outcome_t *into, const os64_js_outcome_t *from);
 os64_js_status_t d_task_finish(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
-int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root);
+/* Whether a script `dom`'s parser handed over is still one to run there
+ * now that its text has been judged, `text` (or NULL for its own) being
+ * what would run: of a script type, connected, in `dom`'s document, and
+ * with a `src` or a text. */
+bool d_script_to_run(const os64_dom_t *dom, const os64_html_node_t *script, const char *text, size_t length);
+/* The scripts a parse made under `root` marked started, those in its shadow
+ * roots and, with `templates`, in its templates' contents too: a fragment's
+ * parse takes both (innerHTML's scripts never run), and DOMParser's leaves
+ * the contents, as Chrome does (tools/tt_captures, the runscripts page),
+ * and a script its markup ended inside of, which its parser holds and a
+ * clone of which runs. */
+int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root, bool templates);
+/* The node after `at` among everything a parse or a clone made under
+ * `root`: tree order, a shadow root's or a template's contents before the
+ * owner's children. */
+const os64_html_node_t *d_made_walk_next(const os64_html_node_t *root, const os64_html_node_t *at);
 int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os64_html_node_t *to);
 /* The node after `at` among everything a deep clone of `root` copies: tree
  * order, entering a clonable shadow root or a template's contents before
@@ -2652,14 +2727,25 @@ const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os
  * stopped for good (a sticky failure); the scripts after it are neither
  * marked nor run. 0 otherwise. */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
-size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
+/* HTML prepares a script again while it waits: connected, not started, and
+ * not its parser's (script_held: an open one is prepared at its end, one
+ * the input ended inside of never).
+ * What prepares it is a child put into it or a `src` given it, never a
+ * removal or a change of a child's data, which is Chrome's rule
+ * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is
+ * that, for a door that put the child in without d_tree_change, or set the
+ * `src`: nothing for a node that is no such script, -1 as
+ * d_script_connected. */
+bool d_script_waiting(const os64_html_node_t *node);
+int d_script_filled(os64_dom_t *dom, const os64_html_node_t *node);
+size_t d_connect_collect(const os64_dom_t *dom, const os64_html_node_t *node, bool scripts, bool iframes,
                          const os64_html_node_t **out, size_t cap);
 /* THE BIRTH LOAD (birth_load.inc; html.h § THE BIRTH LOAD has the debt). An
  * HTML iframe that is owed its load and connected in the active document
  * of a context of a cluster with frames (os64_dom_frames_wanted) hears it
  * at its insertion: a verb's, after the move (d_tree_change, through
- * d_connected_run; innerHTML's and setHTMLUnsafe's, which replace the
- * children without it, through d_births_under); a written parse's, inside
+ * d_connected_run; innerHTML's, which replaces the children without it,
+ * through d_births_under); a written parse's, inside
  * write() and close() (d_births_nested); the document's own parser's, at
  * the host's next stop (os64_dom_births). The debt is taken first,
  * whatever happens next, and a door that stops early takes the rest it
@@ -2777,16 +2863,21 @@ JSValue d_content_get(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
                       int property);
 JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
                       int property, JSValueConst value);
-/* innerText (`outer` false) and outerText, read or set (content.c). */
-JSValue d_rendered_text_member(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, bool outer, bool set,
-                               JSValueConst value);
+/* innerText, a script's own innerText and outerText, read or set
+ * (content.c). */
+typedef enum { D_RENDERED_INNER, D_RENDERED_OUTER, D_RENDERED_SCRIPT } DRenderedMember;
+JSValue d_rendered_text_member(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DRenderedMember member,
+                               bool set, JSValueConst value);
 
 enum {
     D_PARENT, D_FIRST, D_LAST, D_PREV, D_NEXT, D_OWNER, D_CHILD_NODES, D_CHILDREN,
     D_FIRST_ELEMENT, D_LAST_ELEMENT, D_PREV_ELEMENT, D_NEXT_ELEMENT,
     D_CHILD_ELEMENT_COUNT, D_PARENT_ELEMENT, D_TYPE, D_NAME, D_TAG, D_DOCUMENT_ELEMENT, D_HEAD, D_BODY,
     D_TEXT_CONTENT, D_NODE_VALUE, D_DATA, D_INNER_HTML, D_OUTER_HTML,
-    D_ID, D_CLASS, D_VALUE, D_CHECKED, D_SELECTED_INDEX, D_CONTROL_TYPE
+    D_ID, D_CLASS, D_VALUE, D_CHECKED, D_SELECTED_INDEX, D_CONTROL_TYPE,
+    /* d_content_set's alone: D_TEXT_CONTENT by a script's own member, whose
+     * text the script then counts as given (TRUSTED_TYPES.md § 5.10). */
+    D_SCRIPT_CONTENT
 };
 enum {
     D_APPEND, D_INSERT, D_REMOVE, D_REPLACE, D_CLONE, D_GET_ID, D_GET_TAG,
@@ -2962,6 +3053,9 @@ static inline bool d_value_failed(JSContext *ctx, bool entry, JSValueConst value
  * anchor is the anchor class's prototype there); NULL, with the error
  * d_context throws, when it is closed or unavailable. */
 os64_dom_t *d_binding(JSContext *ctx);
+/* The same, whatever has become of its window, and nothing thrown: the
+ * binding whose realm `ctx` is, or NULL. */
+os64_dom_t *d_binding_any(JSContext *ctx);
 /* d_binding with nothing thrown: NULL alone answers a closed or unavailable
  * one, for a caller that falls back to a binding of its own. */
 os64_dom_t *d_realm_binding(JSContext *ctx);
@@ -3275,6 +3369,10 @@ uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char 
  * kept, the innermost import's, as it passes out through the scripts that
  * imported it. */
 void d_script_import_escaped(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
+/* Where the running script is: its line and column, and the address its
+ * script is reported under, "" with no script's frame on the stack. Good
+ * until the binding's scripts next change. */
+const char *d_running_place(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint32_t *col);
 /* The script a callback handed to the binding belongs to, asked as it is
  * handed over: the name it was compiled under when that is one of the
  * binding's (read through Function.prototype's own fileName getter), else
@@ -3296,13 +3394,15 @@ typedef struct {
 /* Whether a captured callback can never run: its own realm (`entry`) or
  * the incumbent that registered it has retired. Chrome runs a callback
  * only while both live (Blink's IsCallbackFunctionRunnable, asked at
- * invoke), and takes a registration of one that cannot run with its
- * ordinary answer. So a registration that finds this gives that answer
+ * invoke), but for a stream's callbacks, which it always runs (DEBTS.md),
+ * and takes a registration of one that cannot run with its ordinary
+ * answer. So a registration that finds this gives that answer
  * and keeps nothing when nothing it answers later depends on the record (a
  * timer, a frame, an idle callback, a microtask, a listener), and keeps the
  * record when something does (a handler attribute reads it back, an
  * observer observes, a media session's handler stands in the action's
- * place); a kept record is refused where it would be invoked (libjs
+ * place, a call that needs its answer now refuses: d_synchronous_capture);
+ * a kept record is refused where it would be invoked (libjs
  * realm_call, "callback realm is no longer executable"; an observer's
  * d_captured_eligible), the refusal that also meets a callback stored
  * while both lived whose realm retires later. A page sees the same either
@@ -3314,7 +3414,7 @@ void d_synchronous_clear(JSRuntime *, DSynchronousCallback *);
 /* d_capture_retired as the throw of a call that needs the callback's
  * answer now (a NodeFilter, a forEach): Chrome's plain Error, "The
  * provided callback is no longer runnable.", which d_synchronous_invoke
- * throws too for a callback whose realm retired after its capture. */
+ * throws too, whether a realm retired before the capture or after it. */
 bool d_synchronous_live(JSContext *, const DSynchronousCallback *);
 /* The binding is any of the runtime's: its pass is what the call needs. */
 JSValue d_synchronous_invoke(os64_dom_t *, JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
@@ -3805,6 +3905,9 @@ bool d_data_transfer_is(JSValueConst value);
  * is no made family's); drain's part. */
 int d_families_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_family_prototype(os64_dom_t *dom, JSContext *ctx, const char *name);
+/* Makes `id` in `dom`'s realm, `ctx` being that realm's context, unless it
+ * is made: 0, or -1 with an exception pending. */
+int d_family_make(os64_dom_t *dom, JSContext *ctx, DFamilyId id);
 void d_families_drain(os64_dom_t *dom);
 /* Families made, by every binding of the process. Not synchronized: a
  * count for the DOM host, as d_request_steps is. */
@@ -3814,6 +3917,178 @@ extern uint64_t d_families_made;
 JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
 JSValue d_webgl_context_event_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                      JSValue *data);
+/* SecurityPolicyViolationEvent's constructor and its members (event.c),
+ * for the Trusted Types family: a member's magic is its D_SPVE_* field. */
+enum {
+    D_SPVE_DOCUMENT_URI, D_SPVE_REFERRER, D_SPVE_BLOCKED_URI, D_SPVE_VIOLATED_DIRECTIVE, D_SPVE_EFFECTIVE_DIRECTIVE,
+    D_SPVE_ORIGINAL_POLICY, D_SPVE_DISPOSITION, D_SPVE_SOURCE_FILE, D_SPVE_STATUS_CODE, D_SPVE_LINE_NUMBER,
+    D_SPVE_COLUMN_NUMBER, D_SPVE_SAMPLE, D_SPVE_FIELDS
+};
+JSValue d_spve_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+/* A violation's event, trusted, its D_SPVE_* fields `fields`, each taken
+ * (one that is JS_EXCEPTION fails it). */
+JSValue d_spve_event_new(os64_dom_t *dom, JSContext *ctx, JSValue fields[D_SPVE_FIELDS]);
+JSValue d_spve_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
+/* TRUSTED TYPES (trusted_types.c, TRUSTED_TYPES.md). A trusted value's
+ * kind; a member's magic, its D_TRUSTED_M_* with, for a value's members,
+ * its kind shifted by D_TRUSTED_KIND_SHIFT. */
+typedef enum { D_TRUSTED_HTML, D_TRUSTED_SCRIPT, D_TRUSTED_SCRIPT_URL } DTrustedKind;
+#define D_TRUSTED_KIND_SHIFT 8
+enum {
+    D_TRUSTED_M_TO_JSON, D_TRUSTED_M_TO_STRING, D_TRUSTED_M_NAME, D_TRUSTED_M_CREATE_HTML, D_TRUSTED_M_CREATE_SCRIPT,
+    D_TRUSTED_M_CREATE_SCRIPT_URL, D_TRUSTED_M_CREATE_PARSER_OPTIONS, D_TRUSTED_M_EMPTY_HTML,
+    D_TRUSTED_M_EMPTY_SCRIPT, D_TRUSTED_M_DEFAULT_POLICY, D_TRUSTED_M_CREATE_POLICY, D_TRUSTED_M_GET_ATTRIBUTE_TYPE,
+    D_TRUSTED_M_GET_PROPERTY_TYPE, D_TRUSTED_M_GET_TYPE_MAPPING, D_TRUSTED_M_IS_HTML, D_TRUSTED_M_IS_SCRIPT,
+    D_TRUSTED_M_IS_SCRIPT_URL
+};
+JSValue d_trusted_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
+/* The Modern Web's row: the `trustedTypes` getter and the engine's eval
+ * hook. */
+int d_trusted_types_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A SINK: Chrome's name for it, which the default policy is called with and
+ * a violation's sample leads with; the member a refusal's TypeError names,
+ * and how it was used; and the values it takes as "" (WebIDL's
+ * LegacyNullToEmptyString, and a nullable string's undefined). */
+typedef enum { D_SINK_SET, D_SINK_CALL, D_SINK_CONSTRUCT } DSinkVerb;
+typedef enum { D_EMPTY_NONE, D_EMPTY_NULL, D_EMPTY_NULLISH } DSinkEmpty;
+typedef struct {
+    const char *name, *interface, *member;
+    DSinkVerb verb;
+    DSinkEmpty empty;
+} DTrustedSink;
+#define D_SINK_OF(interface, member, verb, empty) \
+    (&(const DTrustedSink){interface " " member, interface, member, verb, empty})
+/* Whether a sink of the document `judge` shows asks anything: a policy of
+ * its list requires, or its window once had one that did
+ * (os64_dom_t's trusted_asks). A binding with no Trusted Types interface,
+ * one Modern Web is off for, asks nothing. */
+static inline bool d_trusted_asks(const os64_dom_t *judge)
+{
+    return judge->trusted_asks && judge->eval_error_ctor != NULL;
+}
+/* `list`, a hold, is the list of the document `dom` shows from here: what
+ * was there is the caller's. */
+static inline void d_policies_take(os64_dom_t *dom, way_csp_list_t *list)
+{
+    dom->policies = list;
+    dom->trusted_asks = dom->trusted_asks || way_csp_requires(list);
+}
+/* A sink's value (TRUSTED_TYPES.md §§ 3.1, 5.5), a new reference. A trusted
+ * value of `kind` gives its kept text, never through its toString. Anything
+ * else is converted here, null and undefined by the sink's own words, and
+ * then judged: what is answered is the string to use, or JS_EXCEPTION. The
+ * document that decides (§ 5.6) is `node`'s, or `dom`'s window's with no
+ * node, read after the conversion, which runs the page's code. `sink` NULL
+ * is a member whose type takes a trusted value and which is no sink: nothing
+ * is converted or asked, and `node` is not read. */
+JSValue d_trusted_text(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, JSValueConst value,
+                       DTrustedKind kind, const DTrustedSink *sink);
+/* The same, then converted by d_string, the string `dom`'s: false with an
+ * exception pending. */
+bool d_trusted_string(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, JSValueConst value,
+                      DTrustedKind kind, const DTrustedSink *sink, DString *out);
+/* The conversion alone, for a member that converts another argument before
+ * the check (d_trusted_check): the string, a new reference, or JS_EXCEPTION,
+ * and whether it was a trusted value of `kind`, which is not judged. `sink`
+ * NULL has no word for null or undefined. */
+JSValue d_trusted_input(JSContext *ctx, JSValueConst value, DTrustedKind kind, const DTrustedSink *sink, bool *trusted);
+/* The check alone (trusted_check.c), for a string already converted, which
+ * it takes: the string to use, or JS_EXCEPTION. JS_EXCEPTION passes. */
+JSValue d_trusted_check(os64_dom_t *judge, JSContext *ctx, JSValue text, DTrustedKind kind, const DTrustedSink *sink);
+/* The markup of an HTML fragment sink, argv[0], and its parser options
+ * (TRUSTED_TYPES.md § 5.7): converted in WebIDL's order, the options judged,
+ * then the markup, by the document d_trusted_text says. `*options` goes in
+ * as the member has them and comes out as the parse is to have them. False
+ * with an exception pending. */
+bool d_trusted_markup(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, const DTrustedSink *sink,
+                      int argc, JSValueConst *argv, DHtmlOptions *options, DString *out);
+/* The same for `value`, given to a member that parses it as `node`'s
+ * markup and reads no options: in a document that is no HTML document the
+ * default policy is asked about the markup and never for options, as in
+ * Chrome (`chrome_hand_documents.txt`), and `*options` is left alone. */
+bool d_trusted_fragment(os64_dom_t *dom, const os64_html_node_t *node, JSContext *ctx, const DTrustedSink *sink,
+                        JSValueConst value, DHtmlOptions *options, DString *out);
+/* Its two checks (trusted_check.c), where the document asks: `text` is taken. */
+JSValue d_trusted_markup_check(os64_dom_t *judge, JSContext *ctx, JSValue text, bool trusted,
+                               const DTrustedSink *sink, DHtmlOptions *options);
+/* document.write's arguments as one string judged, or JS_UNDEFINED when they
+ * are to be written as they are; JS_EXCEPTION. */
+JSValue d_trusted_written(os64_dom_t *judge, JSContext *ctx, int argc, JSValueConst *argv, bool line);
+/* What the default policy of `dom`'s window said of `text` for a sink
+ * called `sink` (trusted_types.c): ANSWERED with the string in `*answer`,
+ * THREW with the exception pending. */
+typedef enum {
+    D_DEFAULT_ANSWERED, D_DEFAULT_THREW, D_DEFAULT_NULL, D_DEFAULT_NO_CALLBACK, D_DEFAULT_NO_POLICY
+} DTrustedDefault;
+DTrustedDefault d_trusted_default(os64_dom_t *dom, JSContext *ctx, DTrustedKind kind, JSValueConst text,
+                                  const char *sink, JSValue *answer);
+/* The same of an HTML sink's parser options, given `run` as runScripts:
+ * ANSWERED with what it answered in `*answer`, not yet read. */
+DTrustedDefault d_trusted_default_options(os64_dom_t *dom, JSContext *ctx, bool run, const char *sink,
+                                          JSValue *answer);
+/* The check's steps 4 and 5 for a document that asks: TAKEN with the string
+ * to use in `*answer`, REFUSED with its events queued and nothing thrown,
+ * FAILED with an exception pending (the policy's, or the engine's). */
+typedef enum { D_TRUSTED_TAKEN, D_TRUSTED_REFUSED, D_TRUSTED_FAILED } DTrustedVerdict;
+DTrustedVerdict d_trusted_judge(os64_dom_t *judge, JSContext *ctx, JSValueConst text, DTrustedKind kind,
+                                const char *sink, JSValue *answer, DTrustedDefault *how);
+/* What `dom`'s policies say of a Trusted Types policy called `name`, taken
+ * already or not; each that refuses it has raised its event. */
+typedef enum { D_NAME_ADMITTED, D_NAME_TAKEN, D_NAME_REFUSED } DTrustedName;
+DTrustedName d_trusted_name(os64_dom_t *dom, JSContext *ctx, const char *name, size_t length, bool taken);
+const char *d_trusted_kind_name(DTrustedKind kind);
+/* A change to the document, heard by its one listener (mutation.c): the
+ * policies its metas add, and the scripts whose text changed. */
+void d_trusted_changed(os64_dom_t *dom, const os64_html_change_t *change);
+/* The policies of the metas the document had before its binding listened. */
+void d_metas_first(os64_dom_t *dom);
+/* The scripts of a tree a script made or cloned: d_members_made's mark, and
+ * no text any sink gave them. */
+void d_script_made(os64_dom_t *dom, const os64_html_node_t *made);
+/* A script's own `text`, `textContent` or `innerText` being set to `text`,
+ * borrowed until the end; nothing for a node that is no script. */
+typedef struct DScriptGiven {
+    const struct DScriptGiven *before;
+    const os64_html_node_t *script;
+    const char *text;
+    size_t length;
+} DScriptGiven;
+void d_script_give(os64_dom_t *dom, DScriptGiven *given, const os64_html_node_t *node, const DString *text);
+void d_script_given_end(os64_dom_t *dom, const DScriptGiven *given);
+/* Whether `script`, about to be prepared in `dom`'s document, may run: 1,
+ * and `*text` NULL for its child text or an os64_malloc'd one a default
+ * policy answered; 0, refused and heard; -1 with an exception nothing may
+ * catch pending. */
+int d_script_judged(os64_dom_t *dom, const os64_html_node_t *script, char **text, size_t *length);
+typedef struct DScriptPrepared {
+    const struct DScriptPrepared *before;
+    const os64_html_node_t *script;
+    const char *text;
+    size_t length;
+} DScriptPrepared;
+void d_script_text_started(os64_dom_t *dom, const os64_html_node_t *script);
+void d_script_text_drain(os64_dom_t *dom);
+/* The engine's question before a string is compiled (libjs patch 0072), for
+ * every binding of a runtime. */
+int d_trusted_compile(JSContext *ctx, JSValueConst source, int kind, JS_BOOL trusted, void *opaque);
+/* Whether `value` is a trusted value of `kind`. */
+bool d_trusted_is(JSValueConst value, DTrustedKind kind);
+/* Whether `value` is a TrustedHTMLParserOptions of any realm, and in `*run`
+ * (NULL: not wanted) the `runScripts` it holds. No property of it is read:
+ * its dictionary was, when a policy made it (trusted_types.c,
+ * createParserOptions). */
+bool d_trusted_parser_options(JSValueConst value, bool *run);
+/* A TypeError from member `op` of `interface`: under the V8 dialect with
+ * Blink's prefix, otherwise the reason alone. */
+JSValue d_failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason);
+/* An attribute's value from setAttribute or setAttributeNS (or an Attr's
+ * string, for the verbs that set one): a trusted value of any kind gives
+ * its kept text, anything else is converted. Where the element's document,
+ * read after that, asks, the type table says whether the attribute is a sink
+ * and of what, and the answer is d_trusted_text's. `by` names the member;
+ * its own `name` is not read, since the attribute says the sink's. */
+JSValue d_trusted_attribute_text(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
+                                 const char *attr_ns, const char *name, JSValueConst value, const DTrustedSink *by);
 uint32_t d_data_transfer_file_count(JSValueConst owner);
 JSValue d_data_transfer_file(JSContext *ctx, JSValueConst owner, uint32_t index);
 /* The index'th item of `owner`'s store as the store holds it, for the DOM
@@ -4008,10 +4283,12 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * prototypes. The hooks its slots need: d_members_attr_changed, from
  * libdom's one door for attributes (attr.c) after an attribute in no
  * namespace, `name`, is set or removed, which returns a nonce, an async
- * attribute or an aria element
- * reflection to following its attribute; d_members_made, for an element
+ * attribute or an aria element reflection to following its attribute, and
+ * prepares a waiting script given a `src` (d_script_filled: the host is
+ * told, and no script runs inside); d_members_made, for an element
  * or subtree libdom makes at a script's asking, since HTML gives every
- * script so made FORCE ASYNC, where the parser makes its own without;
+ * script so made FORCE ASYNC, where the parser makes its own without, and
+ * a script a fragment's markup ended inside of ALREADY STARTED;
  * d_members_cloned, after a clone, which carries each nonce slot a script
  * set from `from`'s tree to `to`'s (the two have one shape, what
  * d_clone_walk_next visits). */

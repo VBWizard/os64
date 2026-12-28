@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt javascript: addresses capture</title></head><body>
+<script>
+// Which document's policy judges a javascript: address, for each way one is
+// given: the page and its frame each have a default policy that says it was
+// asked and answers what the step names, and each tells what it heard
+// refused. The page is served in its own mode and the frame in the mode of
+// the step.
+(function () {
+    var mode = location.pathname.split('/')[1], rows = [], log = [], answers = {};
+    self.where = 'page';
+    self.asked = function (who, s, type, sink) {
+        log.push(who + "'s default asked " + JSON.stringify(s) + ' for ' + sink);
+        return answers[who] === 'same' ? s : null;
+    };
+    self.heard = function (who, e) { log.push(who + ' heard ' + e.effectiveDirective + ' ' + JSON.stringify(e.sample)); };
+    self.ran = function (at) { log.push('ran in the ' + at); };
+    trustedTypes.createPolicy('default', {createScript: function (s, type, sink) { return asked('page', s, type, sink); }});
+    document.addEventListener('securitypolicyviolation', function (e) { heard('page', e); });
+    var code = "javascript:void%20(parent===self?self:parent).ran(where)";
+    function link(doc, target) {
+        var a = doc.createElement('a');
+        a.href = code; a.textContent = 'x';
+        if (target) a.target = target;
+        doc.body.appendChild(a);
+        a.click();
+    }
+    var doors = {
+        "a link of the page": function () { link(document, ''); },
+        "a link of the page aimed at the frame": function (f) { link(document, f.name); },
+        "the page's own location": function () { location.href = code; },
+        "the frame's src, set by the page": function (f) { f.src = code; },
+        "the frame's src attribute, set by the page": function (f) { f.setAttribute('src', code); },
+        "the frame's location, set by the page": function (f) { f.contentWindow.location.href = code; },
+        "the frame's location.assign, called by the page": function (f) { f.contentWindow.location.assign(code); },
+        "the frame's location, set by the frame": function (f) { f.contentWindow.setTimeout(function () { f.contentWindow.location.href = code; }, 0); },
+        "a link of the frame": function (f) { link(f.contentDocument, ''); },
+        "a link of the frame aimed at the page": function (f) { link(f.contentDocument, '_parent'); }
+    };
+    var steps = [], n = 0;
+    Object.keys(doors).forEach(function (door) {
+        ['none', 'req'].forEach(function (frame) {
+            [['same', 'same'], ['null', 'same'], ['same', 'null']].forEach(function (a) { steps.push([door, frame, a[0], a[1]]); });
+        });
+    });
+    function next() {
+        var s = steps.shift();
+        if (!s) {
+            fetch('/report?c=' + mode, {method: 'POST', body: rows.join('\n') + '\nDONE\n'});
+            return;
+        }
+        var f = document.createElement('iframe');
+        f.name = 'f' + (++n);
+        f.src = '/' + s[1] + '/tt_hand_jsurl_f.html';
+        f.onload = function () {
+            f.onload = null;
+            log = [];
+            answers = {page: s[2], frame: s[3]};
+            var thrown = '';
+            try { doors[s[0]](f); } catch (e) { thrown = 'throws ' + e.name + '; '; }
+            setTimeout(function () {
+                rows.push([mode, 'hand', 'jsurl', s[0] + ', the frame ' + s[1] + ', the page\'s default answering ' + s[2] + ', the frame\'s ' + s[3],
+                           '', thrown + (log.join('; ') || 'nothing')].join('|'));
+                f.remove();
+                next();
+            }, 120);
+        };
+        document.body.appendChild(f);
+    }
+    next();
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

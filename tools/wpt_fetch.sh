@@ -133,6 +133,7 @@ WPT_DIRS=(
     shadow-dom/declarative
     html/resources
     workers
+    trusted-types
     svg/types/scripted
     html/browsers/windows
     html/semantics/links/following-hyperlinks

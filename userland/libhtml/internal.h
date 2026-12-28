@@ -105,6 +105,9 @@ struct HDoc {
      * says it is, so it stops relying on the stack for what a link needs to
      * be true (tree.c, attach). */
     bool disturbed;
+    /* A parser is telling a change of its own (os64_html_change_t's
+     * `parsed`): set around each telling. */
+    bool parser_tells;
     /* Number of occupied snapshot slots in this arena. */
     uint8_t pinned;
     /* DOM.md, the mutation core. `version` moves whenever a verb changes
@@ -429,7 +432,7 @@ struct os64_html_parser {
     /* `made`: os64_html_parser_for_document's, and always `second`. Its
      * input is script-written text appended at the end, it never stops, and
      * `created_binding` is ORed onto each HTML `script` element it makes
-     * (the host's bits). */
+     * outside a template's contents (the host's bits). */
     bool made;
     /* `reopen`: os64_html_parser_for_reopen's, and always `second`. It
      * builds the arena's CURRENT document again, in place (its root is

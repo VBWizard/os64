@@ -86,7 +86,8 @@ int d_document_type(os64_dom_t *dom, const os64_html_node_t *node)
  *
  * A written script never runs: the parser marks each one started as it
  * makes it (D_BINDING_STARTED), so it runs neither now nor when it is
- * moved into the page, as in other browsers. Where Firefox and the
+ * moved into the page, as in other browsers. One in a template's contents
+ * is not marked, and runs once a script has moved it there. Where Firefox and the
  * standard differ, Firefox's order is followed: close() fires
  * readystatechange ("interactive"), DOMContentLoaded and readystatechange
  * ("complete") at the document before it returns, and no load; and an
@@ -335,7 +336,11 @@ JSValue d_made_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *do
     int made = 0;
     JSValue result = JS_UNDEFINED;
     for (; made < argc; made++) {
-        pieces[made] = JS_ToString(ctx, argv[made]);
+        /* A TrustedHTML is its kept text; the check is the caller's
+         * (d_trusted_written). */
+        JSValue given = d_trusted_text(dom, NULL, ctx, argv[made], D_TRUSTED_HTML, NULL);
+        pieces[made] = JS_ToString(ctx, given);
+        JS_FreeValue(ctx, given);
         if (JS_IsException(pieces[made])) {
             result = JS_EXCEPTION;
             break;
@@ -620,7 +625,7 @@ static JSValue create_document(os64_dom_t *dom, JSContext *ctx, int argc, JSValu
     if (JS_IsUndefined(result) && name.length != 0)
         element = made(ctx, os64_html_create_element_ns(dom->document, has_ns ? ns.data : NULL, prefix, local,
                                                         &status), &status);
-    if (element != NULL) d_members_made(element);
+    if (element != NULL) d_script_made(dom, element);
     if (JS_IsUndefined(result) && (name.length == 0 || element != NULL))
         document = document_made(dom, ctx);
     d_string_free(dom, &name);
@@ -857,7 +862,7 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst self, int argc, JS
         int64_t status = OS64_HTML_OK;
         os64_html_node_t *element = os64_html_create_element_ns(dom->document, has_ns ? ns.data : NULL, prefix, local,
                                                                 &status);
-        if (element != NULL) d_members_made(element);
+        if (element != NULL) d_script_made(dom, element);
         result = element != NULL ? d_wrap_in(dom, ctx, element, document) : d_html_error(ctx, status);
     }
     d_string_free(dom, &ns);
@@ -941,14 +946,27 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
     if (JS_GetOpaque(self, os64_js_class_id(&parser_slot)) == NULL) return JS_ThrowTypeError(ctx, "Expected a DOMParser");
     if (argc < 2) return JS_ThrowTypeError(ctx, "parseFromString needs a string and a type");
     DString text = {0}, type = {0};
-    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;
-    if (!d_string(dom, ctx, argv[1], &type)) { d_string_free(dom, &text); return JS_EXCEPTION; }
+    /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 7), judged once
+     * both arguments have converted and the type is one of the five. */
+    bool trusted;
+    JSValue string = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);
+    if (JS_IsException(string)) return string;
+    if (!d_string(dom, ctx, argv[1], &type)) {
+        JS_FreeValue(ctx, string);
+        return JS_EXCEPTION;
+    }
     static const char *const kTypes[] = {"text/html", "text/xml", "application/xml", "application/xhtml+xml",
                                          "image/svg+xml"};
     int kind = -1;
     for (int i = 0; i < 5 && kind < 0; i++)
         if (os64_streq(type.data != NULL ? type.data : "", kTypes[i])) kind = i;
     d_string_free(dom, &type);
+    if (kind >= 0 && !trusted)
+        string = d_trusted_check(dom, ctx, string, D_TRUSTED_HTML,
+                                 D_SINK_OF("DOMParser", "parseFromString", D_SINK_CALL, D_EMPTY_NONE));
+    bool converted = !JS_IsException(string) && d_string(dom, ctx, string, &text);
+    JS_FreeValue(ctx, string);
+    if (!converted) return JS_EXCEPTION;
     JSValue result;
     if (kind < 0) result = JS_ThrowTypeError(ctx, "Not a DOMParserSupportedType");
     else if (kind > 0) result = d_error(ctx, "NotSupportedError", "DOMParser parses HTML only");
@@ -960,7 +978,7 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
             (context = made(ctx, os64_html_create_element(doc, OS64_HTML_NS_HTML, "html", &status), &status)) != NULL &&
             (html = made(ctx, os64_html_parse_fragment_root(doc, context, text.data != NULL ? text.data : "",
                                                             text.length, false, &status), &status)) != NULL;
-        if (built && d_script_mark_tree(dom, html) < 0) { status = OS64_HTML_NO_MEMORY; built = false; }
+        if (built && d_script_mark_tree(dom, html, false) < 0) { status = OS64_HTML_NO_MEMORY; built = false; }
         if (built) status = os64_html_insert(doc, document, html, NULL);
         if (built && status == OS64_HTML_OK) result = document_new(dom, ctx, document, D_DOCUMENT_HTML);
         else result = document == NULL || JS_HasException(ctx) ? JS_EXCEPTION : d_html_error(ctx, status);
@@ -973,7 +991,8 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
  * document of `html`, parsed by the document parser libhtml makes for a
  * document of its own (os64_html_parser_for_document_declarative), not
  * DOMParser's fragment, so a doctype decides its mode. Scripting is off: a
- * script in it is born started and never runs, and noscript is markup.
+ * script in it outside a template's contents is born started and never
+ * runs, and noscript is markup.
  * With shadow trees on it allows declarative shadow roots, under a policy
  * that refuses no host (the document has no custom element registry), and
  * keeps allowing them for a later open() (THE WRITER). The options are
@@ -987,11 +1006,12 @@ static JSValue parse_html_unsafe(JSContext *ctx, JSValueConst self, int argc, JS
     if (dom == NULL) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "parseHTMLUnsafe needs a string");
     DString text = {0};
-    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;
-    if (d_html_options(ctx, argc, argv) < 0) {
-        d_string_free(dom, &text);
+    /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 6). The document
+     * has no window, so no script in it runs whatever the options say. */
+    DHtmlOptions options = {.from = D_OPTIONS_UNREAD};
+    if (!d_trusted_markup(dom, NULL, ctx, D_SINK_OF("Document", "parseHTMLUnsafe", D_SINK_CALL, D_EMPTY_NONE), argc,
+                          argv, &options, &text))
         return JS_EXCEPTION;
-    }
     int64_t status = OS64_HTML_OK;
     os64_html_node_t *document = document_made(dom, ctx);
     os64_html_parser_t *parser = document == NULL ? NULL

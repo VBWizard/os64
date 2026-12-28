@@ -498,8 +498,10 @@ int64_t os64_sleep(uint64_t ms) {
  * reads through scripts.c): a fixed sequence from a fixed seed, so a page
  * that makes ids from it replays the same every run (REPLAY.md § 3), and
  * fake_entropy_fail refuses every ask, as a /dev/random that cannot be
- * read does. */
-static uint64_t fake_entropy_state=0x9E3779B97F4A7C15ull;
+ * read does. The sequence is each thread's own: one shared would give a
+ * page and its workers bytes by who asked first. */
+#define FAKE_ENTROPY_SEED 0x9E3779B97F4A7C15ull
+static __thread uint64_t fake_entropy_state=FAKE_ENTROPY_SEED;
 static bool fake_entropy_fail;
 bool os64_tls_entropy(void *out, size_t length) {
     if(fake_entropy_fail) return false;
@@ -1422,7 +1424,7 @@ static void probe_page(const char *html, bool scripts) {
         /* A finished document's inline scripts are queued as CONNECTED
          * scripts, in tree order: the shown page's ready list, one a turn. */
         g.page.scripts=scripts_host(g.page.way.doc,g.page.state,
-            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox,g.page.sandbox_origin);
+            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,&g.page);
         for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
                 yonder_scripts_connected(g.page.scripts,n);
@@ -3512,8 +3514,8 @@ static void bounded_resources(void) {
     probe_page("<script>var held=document.body;</script><script>document.body.id='later';</script>",true);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     cut_arm(&engine_cut, attempts+1);
-    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true,0,
-                       (way_origin_t){.opaque=true})==NULL,
+    check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true,
+                       &g.page)==NULL,
         "a script host the heap refuses publishes nothing");
     cut_disarm(&engine_cut);
     probe_drop();
@@ -4315,7 +4317,7 @@ static void javascript_page(const char *html, bool scripts) {
     if(!scripts) return;
     yonder_scripts_free(g.page.scripts);
     g.page.scripts=scripts_host(g.page.way.doc,os64_page_shared_state(g.page.way.model),
-        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,g.page.sandbox,g.page.sandbox_origin);
+        g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern,&g.page);
     for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
         if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
             yonder_scripts_connected(g.page.scripts,n);
@@ -7876,7 +7878,80 @@ static void loop_view_cases(void) {
     loop_view_cold_cases();
     loop_view_off();
 }
+/* A script changed between two pieces of its own arrival, where a policy
+ * requires trusted types (TRUSTED_TYPES.md § 5.10): the parser's text is no
+ * longer the whole answer, so the default policy is asked when its turn
+ * comes, and what it answers runs. One refused is not a started script:
+ * connected again, it is asked about again. A module is passed by. What the
+ * policy does to the script while it is asked is judged as Chrome judges it
+ * (tools/tt_captures/chrome_hand_parsed.txt), but for a script given a `src`
+ * there, which Chrome's parser waits for and ours does not (DEBTS.md). */
+static void loop_script_changed(void) {
+#define ASKED "HTMLScriptElement text,"
+#define RAN "first,second,C"
+    static const struct { const char *name, *type, *how, *act, *want; } kCases[]={
+        {"answered","","1","",ASKED RAN ",end,again"},
+        {"refused","","null","",ASKED "end,again," ASKED RAN},
+        {"a module"," type=module","1","","end,again"},
+        {"removed by the policy","","1","d.remove()",ASKED "end,again," ASKED RAN},
+        {"removed by the policy, refused","","null","d.remove()",ASKED "end,again," ASKED RAN},
+        {"moved by the policy","","1","document.head.append(d)",ASKED ASKED RAN "," RAN ",end,again"},
+        {"moved by the policy, refused","","null","document.head.append(d)",ASKED ASKED RAN ",end,again"},
+        {"put in a document with no window","","1","other.body.append(d)",ASKED ASKED "end,again"},
+        {"put in a document with no window, refused","","null","other.body.append(d)",ASKED ASKED "end,again"},
+        {"put there and back","","1","other.body.append(d);document.body.append(d)",ASKED ASKED RAN ",end,again"},
+        {"put there and back, refused","","null","other.body.append(d);document.body.append(d)",ASKED ASKED "end,again"},
+        {"its type taken away","","1","d.type='unknown'",ASKED "end,again," ASKED RAN},
+        {"its type taken away, refused","","null","d.type='unknown'",ASKED "end,again," ASKED RAN},
+        {"made a module","","1","d.type='module'",ASKED "end,again"},
+        {"another text","","1","d.firstChild.data='log.push(0);'",ASKED RAN ",end,again"},
+        {"another text, refused","","null","d.firstChild.data='log.push(0);'",ASKED "end,again," ASKED "0,second,C"},
+        {"its text taken out","","1","d.replaceChildren()",ASKED RAN ",end,again"},
+        {"its text taken out, refused","","null","d.replaceChildren()",ASKED "end,again"},
+        {"document.open()","","1","document.open()",ASKED RAN ",end,again"},
+        {"document.open(), refused","","null","document.open()",ASKED "end,again," ASKED RAN},
+        {"given a src","","1","d.src='x.js'",ASKED ASKED "file,file,end,again"},
+        {"given a src, refused","","null","d.src='x.js'",ASKED ASKED "file,file,end,again"}};
+    char rest[1600], name[160];
+    for(size_t i=0;i<sizeof(kCases)/sizeof(kCases[0]);i++) {
+        snprintf(rest,sizeof(rest),"<meta http-equiv=Content-Security-Policy content=\"require-trusted-types-for 'script'\">"
+            "<body><p id=out></p><script>var log=[],how=%s,n=0,held,other=document.implementation.createHTMLDocument('');"
+            "function said(){out.firstChild.data=log.join()}function act(d){%s}"
+            "out.append('-');trustedTypes.createPolicy('default',{createScriptURL:function(s){return s},"
+            "createScript:function(s,t,k){log.push(k);if(!n++){act(held);if(how===null)return null}"
+            "return s+\";log.push('C')\"}});"
+            "setTimeout(function(){held=changed;held.append('/*added*/')},0)</script>"
+            "<script id=changed%s>log.push('first');",kCases[i].how,kCases[i].act,kCases[i].type);
+        stream_window();
+        g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
+        start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+        char *html=pad_page(rest);
+        way_head_t h=stream_head("text/html","",false);
+        yonder_mail_post_head(g.stream.mail,&h);
+        stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+        free(html);
+        bool rested=loop_settle();
+        now_ms+=20;
+        rested=loop_settle() && rested && g.stream.active;
+        const char *end="log.push('second')</script>";
+        stream_post_body((const uint8_t *)end,strlen(end),YONDER_STREAM_CHUNK);
+        rested=loop_settle() && rested;
+        while(nscript_jobs!=0 && script_land("/x.js","log.push('file')")) rested=loop_settle() && rested;
+        const char *tail="<script>log.push('end')</script><script>log.push('again');"
+            "if(held.type!=='module'){held.type='';document.body.append(held)}said()</script>";
+        stream_post_body((const uint8_t *)tail,strlen(tail),YONDER_STREAM_CHUNK);
+        stream_post_verdict(true,OS64_FETCH_OK,"");
+        rested=loop_settle() && rested;
+        snprintf(name,sizeof(name),"loop: a script changed while it arrives, %s",kCases[i].name);
+        check(rested && probe_text_is("out",kCases[i].want),name);
+        loop_drop();
+    }
+#undef ASKED
+#undef RAN
+}
+
 static void loop_cases(void) {
+    loop_script_changed();
     loop_view_cases();
     loop_throw_after_queue();
     loop_string_timer_throws();
@@ -15354,6 +15429,9 @@ static void clipped_control_cases(void) {
 
 #include "test_yonder_requests.inc"
 #include "test_yonder_modules.inc"
+#ifndef YONDER_HOST_FAKES_ONLY
+#include "test_yonder_tt_html.inc"
+#endif
 #include "test_yonder_window.inc"
 #include "test_yonder_browser_jobs.inc"
 #include "test_yonder_document.inc"
@@ -24544,6 +24622,15 @@ int main(void)
         printf("Yonder inside (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
+    if (getenv("YONDER_TT_HTML_ONLY")) {
+        /* The pages of tools/tt_captures no policy is in, alone
+         * (test_yonder_tt_html.inc). */
+        tt_html_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"tt html: text released");
+        printf("Yonder tt html (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("YONDER_WORKERS_ONLY")) {
         /* A page's dedicated workers alone (test_yonder_workers_page.inc,
          * test_yonder_workers_secure.inc). */
@@ -24818,6 +24905,7 @@ int main(void)
     fairness_cases();
     web_audio_page_cases();
     document_all_page_cases();
+    tt_html_cases();
     document_all_frame_cases();
     mse_switch_cases();
     media_failure_cases();

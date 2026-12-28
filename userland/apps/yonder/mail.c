@@ -74,6 +74,8 @@ void yonder_mail_drop(yonder_mail_t *m)
         return;
     os64_close(m->pipe[0]);
     os64_close(m->pipe[1]);
+    if (m->head_new)
+        way_csp_release(m->head.csp);   // posted, and nobody took it
     os64_free(m);
 }
 

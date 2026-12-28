@@ -1294,6 +1294,7 @@ static bool telling(const HDoc *d)
 static void tell(HDoc *d, os64_html_change_t *c, bool log)
 {
     c->version = d->version;
+    c->parsed = d->parser_tells;
     h_slots_note(d, c);
     if (log) log_change(d, c);
     if (d->changed) d->changed(d->changed_opaque, c);

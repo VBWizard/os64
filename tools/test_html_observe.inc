@@ -523,6 +523,15 @@ static void feed_past_window(os64_html_parser_t *p)
     feed(p, pad);
 }
 
+// How many of the CHILDREN and TEXT records from `from` on say a parser made them.
+static size_t told_parsed(size_t from)
+{
+    size_t n = 0;
+    for (size_t i = from; i < ntold; i++)
+        n += told[i].c.kind != OS64_HTML_CHANGE_ATTR && told[i].c.parsed;
+    return n;
+}
+
 static void t_observe_parser(void)
 {
     // The tree as the parser built it, undisturbed: its formatting
@@ -545,7 +554,29 @@ static void t_observe_parser(void)
           "the parser, undisturbed: its appends are text records, and its moves are told");
     check(told_dropped == 0, "the listener kept every record");
     check(attrs_as_told(doc->document), "the parser, undisturbed: every element's attributes are what it was told");
+    size_t told_attrs = 0;
+    for (size_t i = 0; i < ntold; i++)
+        told_attrs += told[i].c.kind == OS64_HTML_CHANGE_ATTR;
+    check(told_parsed(0) == ntold - told_attrs, "the parser, undisturbed: each of its records says a parser made it");
     os64_html_document_free(doc);
+
+    // A verb between two pieces of a script's text: the parser's changes and
+    // the verb's are told apart, before it and after it.
+    p = parser_listened();
+    feed_past_window(p);
+    feed(p, "<body><script id=s>one");
+    doc = os64_html_parser_document(p);
+    HNode *reading = doc->body ? (HNode *)doc->body->last_child : NULL;
+    check(reading && ntold > 0 && told_parsed(0) == ntold, "a script half read: every record so far is a parser's");
+    size_t before = ntold;
+    int64_t made = OS64_HTML_OK;
+    HNode *by_verb = (HNode *)os64_html_create_text(doc, "verb", 4, &made);
+    check(reading && by_verb && os64_html_insert(doc, reading, by_verb, NULL) == OS64_HTML_OK && ntold == before + 1 &&
+              told_parsed(before) == 0, "a verb's append into it is not a parser's");
+    before = ntold;
+    feed(p, "two</script>");
+    check(ntold > before && told_parsed(before) == ntold - before, "and what the parser adds after it is");
+    os64_html_document_free(os64_html_parser_finish(p));
 
     // The html element's own tag: its attributes are the element's when its
     // insertion is told, and no record follows to add them.

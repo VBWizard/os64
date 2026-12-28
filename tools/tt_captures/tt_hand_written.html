@@ -1,0 +1,9 @@
+<!DOCTYPE html><body><script>
+// document.write and writeln in the parse, their text in the body.
+if (document.currentScript) document.currentScript.remove();
+var p = trustedTypes.createPolicy('wp', {createHTML: function (s) { return s; }, createScript: function (s) { return s; }});
+var html = p.createHTML('kept'), script = p.createScript('kept');
+TrustedHTML.prototype.toString = TrustedScript.prototype.toString = function () { return 'replaced'; };
+document.write('write = ', html, ' ', html, ' ', script, ' s\n');
+document.writeln('writeln = ', html, ' ', html, ' ', script, ' s');
+</script></body>
