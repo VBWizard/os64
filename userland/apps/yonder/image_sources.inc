@@ -202,7 +202,7 @@ static bool image_type_supported(const char *type)
 {
     if(!*type)return true;
     static const char *const types[]={"image/png","image/jpeg","image/pjpeg","image/gif","image/bmp",
-        "image/x-ms-bmp","image/x-portable-pixmap","image/webp","image/svg+xml"};
+        "image/x-ms-bmp","image/x-icon","image/vnd.microsoft.icon","image/x-portable-pixmap","image/webp","image/svg+xml"};
     while(*type==' '||*type=='\t')type++;
     size_t n=0;while(type[n] && type[n]!=';' && type[n]!=' ' && type[n]!='\t')n++;
     for(size_t i=0;i<sizeof(types)/sizeof(*types);i++)

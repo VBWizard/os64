@@ -22,7 +22,8 @@ def run(args, work):
              '-fPIC', *['-I'+str(ROOT/p) for p in includes]]
     objects = []
     for name, source in [('bench', 'tools/bench_gif_host.c'),
-                         ('image', 'userland/libimage/image.c')]:
+                         ('image', 'userland/libimage/image.c'),
+                         ('ico', 'userland/libimage/ico.c')]:
         obj = work/(name+'.o')
         subprocess.run([*flags, '-O2', '-c', str(ROOT/source), '-o', str(obj)], check=True)
         objects.append(str(obj))

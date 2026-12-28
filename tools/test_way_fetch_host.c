@@ -112,9 +112,11 @@ typedef struct {
     size_t served;
     char request[32768];        // a request with an 8 KB Cookie line fits
     size_t reqlen;
+    int dial;                   // which of the case's dials made it, from 1
 } conn_t;
 static conn_t s_conns[8];
 static char s_last_request[8][32768];  // per host index: what it was last asked
+static char s_dial_request[8][4096];   // per dial of a case, the first eight: how its request begins
 static int s_conn_peer[8];
 
 int64_t os64_dial(const char *dialstring)
@@ -139,6 +141,7 @@ int64_t os64_dial(const char *dialstring)
                 s_conns[h].open = true;
                 s_conns[h].reply = p->replies[p->next++];
                 s_conns[h].len = strlen(s_conns[h].reply);
+                s_conns[h].dial = s_dials;
                 s_conn_peer[h] = i;
                 return 100 + h;
             }
@@ -175,6 +178,8 @@ int64_t os64_write_for(int32_t h, const void *buf, size_t n, uint64_t ms)
     // What the host was last asked, as it is asked: a connection libfetch
     // keeps is not closed when its fetch is.
     memcpy(s_last_request[s_conn_peer[h - 100]], c->request, sizeof(c->request));
+    if (c->dial >= 1 && c->dial <= 8)
+        snprintf(s_dial_request[c->dial - 1], sizeof(s_dial_request[0]), "%s", c->request);
     return (int64_t)n;
 }
 
@@ -326,6 +331,7 @@ static void fresh(void)
     s_npeers = 0;
     s_dials = 0;
     memset(s_last_request, 0, sizeof(s_last_request));
+    memset(s_dial_request, 0, sizeof(s_dial_request));
     s_clock = D;
 }
 
@@ -1666,6 +1672,131 @@ static void how_it_asks(void)
                !has(s_last_request[0], "Connection"), s_last_request[0]);
 }
 
+static way_leg_t frame_leg(way_session_t *session, const char *parent);
+
+// What a case's hops asked, one after another: "METHOD host Origin", "-"
+// for none, " fresh" for the preset's Cache-Control.
+static const char *hops_asked(void)
+{
+    static char out[1024];
+    size_t n = 0;
+    out[0] = '\0';
+    for (int i = 0; i < s_dials && i < 8; i++) {
+        const char *r = s_dial_request[i], *host = strstr(r, "\r\nHost: "), *origin = strstr(r, "\r\nOrigin: ");
+        host = host != NULL ? host + 8 : "?";
+        n += (size_t)snprintf(out + n, sizeof(out) - n, "%s%.*s %.*s ", n ? ", " : "", (int)strcspn(r, " "), r,
+                              (int)strcspn(host, "\r"), host);
+        n += (size_t)snprintf(out + n, sizeof(out) - n, "%.*s%s", origin != NULL ? (int)strcspn(origin + 10, "\r") : 1,
+                              origin != NULL ? origin + 10 : "-",
+                              strstr(r, "\r\nCache-Control: max-age=0\r\n") != NULL ? " fresh" : "");
+    }
+    return out;
+}
+
+#define SENDS_ON(code, where) "HTTP/1.1 " code " On\r\nLocation: " where "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+#define LANDS "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: 2\r\n\r\nhi"
+
+// THE Origin A FORM'S POST CARRIES, hop by hop (ORIGIN.md § 11): the
+// document's while the load stays on the origin asked for, `null` from the
+// first hop off it, and none on a GET, the one a 301, 302 or 303 makes of
+// the POST too. The rows are Chrome 159's (the kit's origin_c1). The
+// preset's Cache-Control goes on every hop of what began as a POST.
+static void a_posts_origin(void)
+{
+#define NEAR "http://near.test"
+#define FAR  "http://far.test"
+    static const way_identity_t chromish = {.language = "en", .fresh_cache_control = "max-age=0"};
+    static const struct { const char *name, *url; struct { const char *host, *reply; } hops[4]; const char *want; } rows[] = {
+        {"to its own host", NEAR "/s", {{"near.test", LANDS}}, "POST near.test " NEAR " fresh"},
+        {"to another site", FAR "/s", {{"far.test", LANDS}}, "POST far.test " NEAR " fresh"},
+        {"to a sibling", "http://www.near.test/s", {{"www.near.test", LANDS}}, "POST www.near.test " NEAR " fresh"},
+#define MADE_A_GET(code) \
+        {code " to its own host", NEAR "/s", {{"near.test", SENDS_ON(code, "/t")}, {"near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, GET near.test - fresh"}, \
+        {code " to another site", NEAR "/s", {{"near.test", SENDS_ON(code, FAR "/t")}, {"far.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, GET far.test - fresh"}, \
+        {code " from another site and back", FAR "/s", {{"far.test", SENDS_ON(code, NEAR "/t")}, {"near.test", LANDS}}, \
+         "POST far.test " NEAR " fresh, GET near.test - fresh"}
+        MADE_A_GET("301"), MADE_A_GET("302"), MADE_A_GET("303"),
+#define STAYS_A_POST(code) \
+        {code " to its own host", NEAR "/s", {{"near.test", SENDS_ON(code, "/t")}, {"near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST near.test " NEAR " fresh"}, \
+        {code " to another site", NEAR "/s", {{"near.test", SENDS_ON(code, FAR "/t")}, {"far.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST far.test null fresh"}, \
+        {code " to a sibling", NEAR "/s", \
+         {{"near.test", SENDS_ON(code, "http://www.near.test/t")}, {"www.near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST www.near.test null fresh"}, \
+        {code " from a sibling to its own host", "http://www.near.test/s", \
+         {{"www.near.test", SENDS_ON(code, NEAR "/t")}, {"near.test", LANDS}}, \
+         "POST www.near.test " NEAR " fresh, POST near.test null fresh"}, \
+        {code " at another site, staying there", FAR "/s", {{"far.test", SENDS_ON(code, "/t")}, {"far.test", LANDS}}, \
+         "POST far.test " NEAR " fresh, POST far.test " NEAR " fresh"}, \
+        {code " from another site and back", FAR "/s", {{"far.test", SENDS_ON(code, NEAR "/t")}, {"near.test", LANDS}}, \
+         "POST far.test " NEAR " fresh, POST near.test null fresh"}, \
+        {code " away and back to where it was asked", NEAR "/s", \
+         {{"near.test", SENDS_ON(code, FAR "/t")}, {"far.test", SENDS_ON(code, NEAR "/u")}, {"near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST far.test null fresh, POST near.test null fresh"}, \
+        {code " away, then a 303 back", NEAR "/s", \
+         {{"near.test", SENDS_ON(code, FAR "/t")}, {"far.test", SENDS_ON("303", NEAR "/u")}, {"near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST far.test null fresh, GET near.test - fresh"}
+        STAYS_A_POST("307"), STAYS_A_POST("308"),
+    };
+    static way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    way_origin_t near, sandboxed;
+    way_origin_of(NEAR "/form", 0, &near);
+    way_origin_of("data:text/html,", 7, &sandboxed);
+    os64_page_request_t form = {.method = OS64_PAGE_METHOD_POST, .body = "a=1", .body_len = 3,
+                                .content_type = "application/x-www-form-urlencoded"};
+    way_page_t page = {0};
+    os64_fetch_status_t why;
+    char name[160];
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        for (int frame = 0; frame < 2; frame++) {
+            fresh();
+            for (size_t h = 0; h < 4 && rows[i].hops[h].host != NULL; h++)
+                script(rows[i].hops[h].host, rows[i].hops[h].reply);
+            way_leg_t leg = frame ? frame_leg(&session, NEAR "/form") : way_leg(&session);
+            leg.identity = &chromish;
+            if (!frame)
+                way_metadata_navigation(&leg.metadata, WAY_BY_PAGE, &near);
+            bool loaded = way_load(&leg, rows[i].url, &form, &page, &why);
+            way_page_clear(&page);
+            snprintf(name, sizeof(name), "origin: a %s's POST, %s", frame ? "frame" : "page", rows[i].name);
+            const char *asked = loaded ? hops_asked() : leg.status;
+            expect(name, strcmp(asked, rows[i].want) == 0, asked);
+        }
+    // Who asked, on one hop.
+    static const struct { const char *name; int by; bool get, plain; const char *want; } askers[] = {
+        {"a person's press", 0, false, false, "POST near.test " NEAR " fresh"},
+        {"an opaque document", 1, false, false, "POST near.test null fresh"},
+        {"nobody's document", 2, false, false, "POST near.test - fresh"},
+        {"a GET form", 0, true, false, "GET near.test -"},
+        {"a preset with no line of its own", 0, false, true, "POST near.test " NEAR},
+    };
+    for (size_t i = 0; i < sizeof(askers) / sizeof(askers[0]); i++) {
+        fresh();
+        script("near.test", LANDS);
+        way_leg_t leg = way_leg(&session);
+        leg.identity = askers[i].plain ? NULL : &chromish;
+        if (askers[i].by != 2)
+            way_metadata_navigation(&leg.metadata, WAY_BY_PERSON, askers[i].by ? &sandboxed : &near);
+        // What an earlier load of the leg left does not reach this one.
+        leg.metadata.posted = askers[i].get;
+        os64_page_request_t get = {.method = OS64_PAGE_METHOD_GET};
+        bool loaded = way_load(&leg, NEAR "/s", askers[i].get ? &get : &form, &page, &why);
+        way_page_clear(&page);
+        snprintf(name, sizeof(name), "origin: %s", askers[i].name);
+        const char *asked = loaded ? hops_asked() : leg.status;
+        expect(name, strcmp(asked, askers[i].want) == 0, asked);
+    }
+#undef NEAR
+#undef FAR
+#undef MADE_A_GET
+#undef STAYS_A_POST
+#undef SENDS_ON
+#undef LANDS
+}
+
 // THE COOKIES A LOAD LEFT OUT, noted where a face reads them: a page's
 // leg (way_open) and a fetch's hooks (way_fetch_whole). A jar of a site's
 // 3 KB sends it whole and notes nothing; one of 10 KB sends the newest
@@ -2548,6 +2679,7 @@ int main(void)
     field_too_long();
     who_is_asking();
     how_it_asks();
+    a_posts_origin();
     cookies_left_out();
     frames_judged();
     frames_redirects_and_guards();

@@ -45,19 +45,23 @@
 // browser's as captured, every line it names where it named it (a line it
 // did not send in the captures, a page's own or a Cookie, goes after them
 // in libfetch's order); Safari's is not captured, and yonder's is
-// libfetch's own.
+// libfetch's own. A form's POST has a navigation's row, its own three lines
+// (Content-Length, Content-Type, Origin) where the browser puts them (the
+// kit's frames-f3/named origin_c1 and origin_f1, Chrome 159 and Firefox).
 //
-// A FRAME'S NAVIGATION (WAY_DEST_IFRAME) was captured from no browser. It
-// is a navigation, so it asks with the navigation's Accept and is written
-// in the navigation's order; its priority is one step below the
-// navigation's, since a frame is less urgent than the page it sits in.
+// A FRAME'S NAVIGATION (WAY_DEST_IFRAME) is written in the navigation's
+// order, as both browsers write a form's POST into one (the same captures).
+// Its Accept and its priority are captured from no browser: it is a
+// navigation, so it asks with the navigation's Accept, and its priority is
+// one step below the navigation's, since a frame is less urgent than the
+// page it sits in.
 static const char *const kYonderNavigationAccept = "text/html,application/xhtml+xml,text/*;q=0.9,*/*;q=0.8";
 static const char *const kBrowserNavigationAccept =
     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 static const char *const kChromeNavigate =
-    "Connection, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
-    "Upgrade-Insecure-Requests, User-Agent, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-User, "
-    "Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
+    "Connection, Content-Length, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
+    "Upgrade-Insecure-Requests, Content-Type, User-Agent, Origin, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, "
+    "Sec-Fetch-User, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
 // A page's own requests, no-cors and cors alike (capture-02..06, -08),
 // and a worker's, which carry no hints and keep the rest in these places
 // (WORKERS.md § Fetch).
@@ -73,8 +77,9 @@ static const char *const kChromePreflight =
     "Connection, Accept, Access-Control-Request-Method, Access-Control-Request-Headers, Origin, "
     "User-Agent, Sec-Fetch-Mode, Sec-Fetch-Site, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
 static const char *const kFirefoxNavigate =
-    "User-Agent, Accept, Accept-Language, Accept-Encoding, Connection, Referer, Upgrade-Insecure-Requests, "
-    "Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Sec-Fetch-User, Priority, Pragma, Cache-Control";
+    "User-Agent, Accept, Accept-Language, Accept-Encoding, Content-Type, Content-Length, Origin, Connection, "
+    "Referer, Upgrade-Insecure-Requests, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Sec-Fetch-User, "
+    "Priority, Pragma, Cache-Control";
 static const char *const kFirefoxNoCors =
     "User-Agent, Accept, Accept-Language, Accept-Encoding, Connection, Referer, Sec-Fetch-Dest, "
     "Sec-Fetch-Mode, Sec-Fetch-Site, Priority, Pragma, Cache-Control";
@@ -139,7 +144,7 @@ static const yonder_agent_preset_t kPresets[] = {
      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
      "Chrome/" YONDER_NUMBER(YONDER_CHROME_MAJOR) ".0.0.0 Safari/537.36",
      {.hints = s_chrome_hints,
-      .language = "en-US,en;q=0.9", .reload_cache_control = "max-age=0", .keep_alive = true,
+      .language = "en-US,en;q=0.9", .fresh_cache_control = "max-age=0", .keep_alive = true,
       .script_origin = true,    // Chrome 159, captured: every module of a page, whoever asks for it
       // capture-01 (a navigation), -02 (style), -03 (script), -04 (image),
       // -05 (fetch); a worker's script, workers/capture3.

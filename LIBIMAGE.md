@@ -23,7 +23,7 @@ The split is by **codec**, not mechanically by filename extension:
 - `libpng.so` owns PNG parsing and decoding.
 - `libjpeg.so` owns JPEG parsing and decoding. `.jpg` and `.jpeg` are names for
   the same codec, not two libraries.
-- BMP, PPM and GIF are small leaf decoders and can live directly in `libimage.so`.
+- BMP, PPM, GIF and ICO are small leaf decoders and can live directly in `libimage.so`.
   A shared object apiece would add machinery without buying an independent
   implementation boundary.
 - `libimage.so` owns magic-byte detection, dispatch, common status mapping,
@@ -37,7 +37,7 @@ gview / desktop / future image consumers
                   |
              libimage.so
              |    |    |
-      BMP/PPM/GIF |    +--> libjpeg.so --------+
+  BMP/PPM/GIF/ICO |    +--> libjpeg.so --------+
              |    |                             |
              |    +--> libpng.so                |
              |              |                   |
@@ -71,16 +71,61 @@ reason before that machinery exists.
 `userland/libimage/image.c` owns BMP/PPM decoding, complete-file loading, magic
 selection and status mapping. `userland/libimage/gif.c` owns GIF raster
 decoding and incremental image sequences, documented in [GIF.md](GIF.md) and
-[GIF_ANIMATION.md](GIF_ANIMATION.md). The public headers are `image/image.h`
-and `image/sequence.h`.
+[GIF_ANIMATION.md](GIF_ANIMATION.md), and `userland/libimage/ico.c` ICO files
+(§ ICO below). The public headers are `image/image.h` and `image/sequence.h`.
 `gview` and `desktop` link libimage; no image symbols remain in libos64.
 
 `libpng.so` supplies sequential and Adam7 PNG through libgzip's raw inflater.
 `libjpeg.so` supplies the bounded libjpeg-turbo decoder and photo orientation
-recorded in [JPEG.md](JPEG.md). The five formats share the image result below.
+recorded in [JPEG.md](JPEG.md). Every format shares the image result below.
 `giftest` checks GIF decoding, animation sequences and file loading; `pngtest` checks the PNG codec;
 `jpegtest` checks JPEG and the common image entry points through their
 shared-library dependencies in ring 3.
+
+## ICO
+
+An ICO is one picture at several sizes: a directory, then for each entry a PNG
+or a BMP without its file header, followed by a one-bit mask of the pixels that
+are not drawn. A CUR has another number in its header and each picture's hot
+spot where an ICO has its depth, and decodes too. The rules are Chrome 159's,
+captured for 128 files made for it (`tools/ico_captures/chrome.txt`):
+
+- `os64_image_decode` gives the largest area, then the most bits a pixel, then
+  the first in the file, all by the directory's word. A depth of 0 there is
+  worked out from the number of colours; a CUR's pictures have none, so the
+  first of the largest is given.
+- A 32-bit picture's alpha is used as it is and its mask is not read, even when
+  every alpha is 0. At any other depth the mask alone says what is drawn. Its
+  rows go from the bottom up even where the colours' go from the top, and rows
+  a short mask does not reach are drawn.
+- An entry whose bytes would pass the end of the file is broken. A size that is
+  merely wrong is not used for anything else.
+
+`os64_image_decode_near` takes how long the picture's longer side will be shown
+and gives the smallest picture at least that large by the directory's word, or
+the largest there is. Any other format gives the one picture it has.
+
+Where this differs from Chrome 159, by the captured file's name, each held by
+the test's `DIFFERS`:
+
+| file | Chrome 159 | here | why |
+|---|---|---|---|
+| `png512`, a 512 x 512 PNG under a directory that can say 256 at most | 256 x 256, empty | the picture, 512 x 512 | the picture is whole, and only its directory cannot name its size |
+| `png-lies`, `dir-size-lie-one`, `bmp-wide`, a picture larger than its directory says | the directory's size, empty | the picture at its own size | the same |
+| `dir-size-lie-big`, `offset-shared`, `height-single`, a picture smaller than its directory says | the directory's size, the picture in a corner of it | the picture at its own size | the same; nothing is padded |
+| `wide-tall`, `area`, pictures of two shapes | the widest of them by the tallest, the chosen one in a corner | the chosen one at its own size | the size is that of what is drawn |
+| `best-broken`, `best-cut`, `best-png-cut`, `count-more`, whose best picture does not decode | the directory's size, empty or drawn as far as it goes | the next best, of up to eight tried | an icon with one bad size is still an icon; one with no picture that decodes is an error, where Chrome shows the rows it could read and fires `load` |
+| `bitfields`, `bitfields16`, colours packed by masks | the picture | refused | DEBTS books it with the BMP's |
+| `rle8`, run lengths | 16 x 16, empty | refused | neither draws it; an `img` here says `error` |
+| `core8`, OS/2's header with a palette | the colours, under a mask read from the palette's bytes | the colours, under the picture's own mask | Chrome reads the mask from the wrong place |
+
+The caps: 256 entries, 1,024 x 1,024 pixels for what an entry holds and, for a
+BMP picture, a side of 1,024, so one decode's largest allocation is 4 MiB. A
+directory can say no side over 256. A file whose pictures all break off late
+costs as much as decoding eight, one at a time.
+`tools/test_ico_host.py` holds all of this, cuts files at
+every length, writes over every byte of their headers and refuses each
+allocation in turn, under ASan and UBSan.
 
 ## The common result
 
@@ -94,7 +139,7 @@ The format-neutral output remains the representation the GUI already speaks:
   free call.
 
 PNG preserves real alpha; GIF supplies transparent or opaque palette pixels
-on a transparent canvas. JPEG has no alpha and supplies `0xff`. BMP continues
+on a transparent canvas; ICO supplies its picture's alpha or its mask. JPEG has no alpha and supplies `0xff`. BMP continues
 to supply `0xff` until support for a variant with an actual alpha mask arrives.
 The decoder produces pixels, not a surface: pitch, clipping, blending,
 placement, damage, and publication remain libdraw concerns.
