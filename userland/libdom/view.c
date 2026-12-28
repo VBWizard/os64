@@ -1421,6 +1421,14 @@ static d_owner_t reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
     return owner;
 }
 
+void d_view_step_owe(os64_dom_t *dom)
+{
+    if (dom->view.step_owed != NULL && d_provider_enter(dom)) {
+        dom->view.step_owed(dom->view.opaque);
+        d_provider_leave(dom);
+    }
+}
+
 // The promise's resolving functions kept for the next view step, which the
 // host is told it owes (step_owed). The caller keeps its own references.
 // 0, or -1 with the exception pending.
@@ -1444,10 +1452,7 @@ static int reveal_keep(os64_dom_t *dom, JSContext *ctx, const JSValue resolving[
                                      JS_PROP_C_W_E) < 0)
         return -1;
     dom->reveals_owed++;
-    if (dom->view.step_owed != NULL && d_provider_enter(dom)) {
-        dom->view.step_owed(dom->view.opaque);
-        d_provider_leave(dom);
-    }
+    d_view_step_owe(dom);
     return 0;
 }
 

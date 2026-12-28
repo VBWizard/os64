@@ -1687,9 +1687,10 @@ typedef struct Page {
     uint64_t frames_version;
     // A FRAME'S VIEW STEP (frame_view_owe): set when something its scripts
     // hear through its view may have moved (its laid size, zoom or
-    // settings, its scroll) or a scrollIntoView promise waits on it,
-    // cleared once its binding's view step has no event left; at its
-    // root, `frames_view_owed` counts the frames set.
+    // settings, its scroll), or a scrollIntoView promise or a full screen
+    // refusal waits on it (view_step_owed), cleared once its binding's view
+    // step has no event left; at its root, `frames_view_owed` counts the
+    // frames set.
     bool frame_view_owed;
     int32_t frames_view_owed;
     // The fragment of the address it committed or its fragment navigation
@@ -5201,10 +5202,10 @@ static uint64_t s_frames_walks;
 static bool s_frames_owed;
 static uint64_t s_frames_gather_walks;
 
-// The pass's two marks for work a page's turn may not have seen (main's
-// loop says the rule): with nothing else to wake it the loop would sleep on
-// it, so the pass's close rings for another, once, and that pass's turns
-// judge what is there (script_followup, which spends both).
+// The pass's marks for work a page's turn may not have seen (main's loop
+// says the rule): with nothing else to wake it the loop would sleep on it,
+// so the pass's close rings for another, once, and that pass's turns judge
+// what is there (script_followup, which spends both).
 // `s_task_ran`: a task ran, and what it left is not known. Dropped where
 // the shown page's turn ends (script_turn): that turn's answer has the
 // close ask the page itself.
@@ -5267,12 +5268,12 @@ static uint64_t s_frames_view_reads, s_frames_view_steps;
 
 // Something frame `c`'s scripts hear through its view may have moved: its
 // laid size, zoom or settings (frame_lay_out), or its scroll
-// (frame_scroll_set); or a scrollIntoView promise waits on its view step
-// (view_step_owed). Marked here and counted at its root, so its view
-// step runs in a turn of its once due (frame_view_due, frame_view_turn),
-// and a tree with nothing marked asks no frame's view. A frame whose host
-// cannot take a turn (none, or ended with its root's retire) is never
-// marked, so no mark waits for a turn that will not come.
+// (frame_scroll_set); or a scrollIntoView promise or a full screen refusal
+// waits on its view step (view_step_owed). Marked here and counted at its
+// root, so its view step runs in a turn of its once due (frame_view_due,
+// frame_view_turn), and a tree with nothing marked asks no frame's view. A
+// frame whose host cannot take a turn (none, or ended with its root's
+// retire) is never marked, so no mark waits for a turn that will not come.
 static void frame_view_owe(Page *c)
 {
     if (c->frame_view_owed || !yonder_scripts_alive(yonder_frame_member(c->frame_host)))
@@ -12029,8 +12030,9 @@ static const char *const kPaintStage[PS_COUNT] = {
 // DEADLINE_RETRY_MS later when the loop meets it itself (pictures_schedule),
 // so a source counted often here is rings that may do no work. "frames" is
 // frame work whose time is still to come (frame_plan_step), an intersection
-// observer's delay and a pointer cancel owed. The retry is a tick of the
-// system clock: the loop that owes the moment comes round within it, and
+// observer's delay, a pointer cancel owed, and the shown page's view step
+// once it is due (os64_dom_view_owed). The retry is a tick of the system
+// clock: the loop that owes the moment comes round within it, and
 // no oftener than the clock that wakes the ticker.
 #define DEADLINE_RETRY_MS 10
 typedef enum {
@@ -12148,9 +12150,11 @@ static struct {
     // one arrive as one (the window's doorbell is a mask) — and the
     // deadlines handed the ticker already past.
     uint64_t bells, past[PAST_COUNT];
-    // The main loop's passes, and those rung for work a step left a page
-    // (s_task_ran, s_work_left) with nothing else ringing: close to every
-    // pass is a loop that never sleeps.
+    // The main loop's passes, and the closes that rang for work a step left
+    // a page (s_task_ran, s_work_left). A close that rang for another cause
+    // first is not counted (script_followup is not asked), and one that is
+    // may have had a bell of another kind beside it: close to every pass is
+    // a loop that never sleeps.
     uint64_t passes, passes_left;
     // The biggest part marked, by area, as much of it as the view holds,
     // in page coordinates, and what marked it (mark_part; a part as big as
@@ -32439,8 +32443,9 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
 
 // A view step owed to the binding of the document `opaque` (the view
 // provider's step_owed; dom.h): a scrollIntoView promise waits on it,
-// whatever its target. A frame's is marked for its turn (frame_view_owe);
-// the root's the loop asks for itself (os64_dom_view_owed).
+// whatever its target, or a full screen event or promise. A frame's is
+// marked for its turn (frame_view_owe); the root's the loop asks for itself
+// (os64_dom_view_owed).
 static void view_step_owed(void *opaque)
 {
     Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
@@ -33448,7 +33453,9 @@ static bool focus_asks_now(PassClock *clock)
 // focus's steps (focus_steps); then one rendering step and the asks left.
 // Each task and callback has its own microtask checkpoint.
 // `s_update_steps_ran` says whether the turn reached the open frame's
-// update steps.
+// update steps. `asked`, false on entry, says whether the turn asked the
+// page for its work and left it current: not when a rebuild failed, nor
+// when there is no page or no script to ask.
 //
 // A window event runs what it queued at its end; a focus() into another
 // document from a task or a flush queues the windows' blur and focus
@@ -33459,7 +33466,7 @@ static bool focus_asks_now(PassClock *clock)
 // then matches :focus and draws its ring, as in other browsers, without
 // waiting for the person's next move.
 static bool s_update_steps_ran;
-static bool script_turn_steps(void)
+static bool script_turn_steps(bool *asked)
 {
     s_update_steps_ran = false;
     if (g.ninputs > 0)
@@ -33475,6 +33482,7 @@ static bool script_turn_steps(void)
         return false;
     if (!g.scripts_on || g.page.scripts == NULL)
         return false;
+    *asked = true;
     tr_call(YONDER_TR_FORMS);
     forms_flush();
     const os64_html_document_t *doc = page_doc(&g.page);
@@ -33588,17 +33596,22 @@ static bool script_turn_steps(void)
             (void)pointer_turn();
         }
     }
+    *asked = rendered;
     return rendered;
 }
 
 // The shown page's turn (script_turn_steps). What a task before it or in it
-// left is asked for by its own answer and those steps', so that mark counts
-// from here; work queued meanwhile keeps its own (s_work_left), since the
-// answer of a turn that ran no task asks nothing.
+// left is asked for by its own answer and those steps', so a task's mark is
+// dropped here; work queued meanwhile keeps its own (s_work_left), since
+// the answer of a turn that ran no task asks nothing. A turn that could not
+// ask the page, its rebuild failed or the page without scripts, drops
+// neither, and the close rings for it as for any other step.
 static bool script_turn(void)
 {
-    bool ran = script_turn_steps();
-    s_task_ran = false;
+    bool asked = false;
+    bool ran = script_turn_steps(&asked);
+    if (asked)
+        s_task_ran = false;
     return ran;
 }
 
@@ -44806,14 +44819,16 @@ int main(int argc, char **argv)
     // the pages' turns leaves a picture to ask for, a message or an idle
     // callback; a link followed after them leaves a frame its hashchange.
     // Such a step has the pass's close ring for one more, by its own answer
-    // or by one of two marks, and work with a time has the ticker told of it
-    // (pictures_schedule), the view's step among it.
-    // `s_task_ran` is a task's: what it left is not known, so one after the
-    // pages' turns costs a pass more even when it left nothing.
-    // `s_work_left` is a door's that queued work (work_left), and stands
-    // whatever turn it was set in.
-    // The ring they cause spends both, so the loop sleeps once a pass has
-    // marked nothing, and a page with nothing to do costs no pass.
+    // or by a mark it leaves, and work with a time has the ticker told of
+    // it (pictures_schedule), the view's step among it.
+    // Two marks are for whatever has none of its own. `s_task_ran` is a
+    // task's: what it left is not known, so one after the pages' turns
+    // costs a pass more even when it left nothing. `s_work_left` is a
+    // door's that queued work (work_left), and stands whatever turn it was
+    // set in.
+    // The close that rings for them spends both, and a pass that rings for
+    // something else first leaves them to a later close, so the loop sleeps
+    // once a pass has marked nothing: a page with nothing to do costs none.
     while (g.running && !g.ui.quit) {
         // No sleep when a lookahead the last batch holds is waiting already,
         // or (the dispatcher's own rule, can_create false) while the queues

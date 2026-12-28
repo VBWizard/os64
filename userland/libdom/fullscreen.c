@@ -94,6 +94,7 @@ static void queue(os64_dom_t *dom, const os64_html_node_t *node, JSValue wrapper
     else
         f->head = t;
     f->tail = t;
+    d_view_step_owe(dom);
 }
 
 static JSValue dup_rt(os64_dom_t *dom, JSValue v)

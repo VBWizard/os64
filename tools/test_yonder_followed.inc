@@ -571,6 +571,8 @@ static void fw_arriving(void) {
                            g.stream.active ? frames_text_in(&g.stream.page,"out") : "?");
         loop_drop();
         pool_open=false; g.pool=NULL;
+        /* No later case's page of this name is this file. */
+        fake_files[fake_file("/home/page.html")].used=false;
     }
 }
 /* Work queued inside the shown page's own turn, which then answers that it
@@ -591,6 +593,30 @@ static void fw_in_turn(void) {
     fw_check(good,"followed: work a turn that ran no script leaves is rung for until it is done");
     if (!good) fprintf(stderr,"followed: still %d, nothing %d, %d passes, %d loads owed\n",still,nothing,n,
                        a!=NULL ? a->frame_element_loads : -1);
+    fw_drop();
+}
+/* A full screen request a frame's script makes is refused (yonder gives no
+ * frame a full screen host) at the frame's view step, which has a cadence:
+ * the asking marks the step owed, the ticker is told of it, and the pass it
+ * wakes runs the event, with nothing moved in the frame's view. */
+static void fw_refused_full_screen(void) {
+    Page *a=fw_open(FW_ORIGIN "/k.html","","<p id=x>-</p><script>onmessage=e=>(0,eval)(e.data);"
+        "document.onfullscreenerror=()=>{document.getElementById('x').textContent='refused'}</script>","",true);
+    int before=0, n=0;
+    now_ms+=2*YONDER_SCRIPTS_VIEW_CADENCE_MS;   /* the views' first steps, done and paid */
+    while (before<50 && fw_pass()) before++;
+    pictures_schedule();
+    bool still=a!=NULL && before<50 && !a->frame_view_owed && ticker_due>now_ms+YONDER_SCRIPTS_VIEW_CADENCE_MS;
+    bool told=still && frames_js("frames[0].postMessage(\"document.body.requestFullscreen().catch(()=>0)\",'*')");
+    while (n<50 && fw_pass()) n++;
+    pictures_schedule();
+    bool timed=ticker_due<=now_ms+YONDER_SCRIPTS_VIEW_CADENCE_MS;
+    if (timed && ticker_due>now_ms) now_ms=ticker_due;
+    while (n<50 && fw_pass()) n++;
+    bool good=told && n<50 && timed && os64_streq(frames_text_in(a,"x"),"refused") && !a->frame_view_owed;
+    fw_check(good,"followed: a frame's refused full screen is heard at the view step its asking has the loop wake for");
+    if (!good) fprintf(stderr,"followed: still %d (%d passes), told %d, %d passes, timed %d, said %s\n",still,before,
+                       told,n,timed,a!=NULL ? frames_text_in(a,"x") : "?");
     fw_drop();
 }
 static void fw_rings(void) {
@@ -902,6 +928,7 @@ static void frames_followed_cases(void) {
         }
         fw_rings();
         fw_in_turn();
+        fw_refused_full_screen();
         fw_arriving();
         fw_answers();
         fw_posts_origin();

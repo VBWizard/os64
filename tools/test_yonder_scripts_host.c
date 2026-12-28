@@ -1653,6 +1653,15 @@ static void scripted_face_budget(void) {
                 "refused retry keeps rebuild owed, queue pending and stale controls hidden");
             check(!lay_out_page(&g.page,800,600) && g.page.tree==NULL,
                 "ordinary relayout cannot bypass owed DOM rebuild after reclaim");
+            // A turn whose rebuild fails asks the page nothing, so what a
+            // task before it left is still rung for, once.
+            budget_refuse_retry=true;
+            s_task_ran=true;
+            bool turned=script_turn();
+            check(!turned && budget_retry_refusals==2 && g.page.tree==NULL && s_task_ran,
+                "a turn whose rebuild fails keeps a task's mark");
+            bool rang=script_followup(turned,false);
+            check(rang && !script_followup(false,false),"and the pass rings for it once");
             // The discarded layout started the fade the script's class
             // names; never shown, it took its timeline with it, so the
             // fade starts at the layout that recovers, five seconds on,

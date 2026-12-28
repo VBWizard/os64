@@ -4867,6 +4867,10 @@ DMemberFamily d_mouse_member;
  * view.c): zeros with no provider, or while a provider call is already
  * running. */
 os64_dom_view_t d_view_now(os64_dom_t *dom);
+/* The host told that a view step is owed whatever its view does (dom.h's
+ * step_owed): for what waits on the step without the view having moved.
+ * Nothing with no such callback, or in a binding that delivers nothing. */
+void d_view_step_owe(os64_dom_t *dom);
 /* The events an element's action fires (window.c), as HTML makes them:
  * a click at `node`, a PointerEvent whose view is the window when `node`
  * is in the window's document, untrusted (element.click()'s) unless it
