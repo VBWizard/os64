@@ -451,8 +451,9 @@ typedef struct {
      * policy is asked from the start, as a kept window's is. */
     struct way_csp_list *policies;
     bool policies_asked;
-    /* The status its response had, which a violation of a policy names; 0,
-     * the default, for a document no response made. */
+    /* The status a violation of a policy says the document came with: its
+     * response's, or whatever else the host gives a document that had none;
+     * 0, the default, for no status. */
     uint16_t response_status;
     /* For a frame's document: whether the document that holds the frame is
      * a secure context (os64_dom_secure_context). Said before the binding

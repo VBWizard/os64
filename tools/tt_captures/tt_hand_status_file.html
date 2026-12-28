@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt what status a violation says a file had capture</title>
+<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'"></head>
+<body><pre id="out"></pre>
+<script>
+// tt_hand_status.html's question of a document read from a file: this page,
+// and a frame of itself. Run headless from file:// with --dump-dom.
+addEventListener('message', function (e) { document.getElementById('out').textContent += e.data + '\n'; });
+document.addEventListener('securitypolicyviolation', function (e) {
+    top.postMessage('file|window|' + (top === self ? 'top' : 'frame') + '|a file: address|said|status ' + e.statusCode +
+                    ', entry ' + performance.getEntriesByType('navigation')[0].responseStatus, '*');
+});
+try { document.createElement('div').innerHTML = 'x'; } catch (e) {}
+if (top === self) {
+    var f = document.createElement('iframe');
+    f.src = 'tt_hand_status_file.html';
+    document.body.appendChild(f);
+}
+</script></body></html>

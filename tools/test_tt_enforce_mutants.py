@@ -58,6 +58,7 @@ WHERE = (REPLAY, 'where')
 QUEUED = (REPLAY, 'queued')
 CONVERTED = (REPLAY, 'converted')
 SAID = (REPLAY, 'said')
+STATUS = (REPLAY, 'status')
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 
 CHECK_C = 'userland/libdom/trusted_check.c'
@@ -248,6 +249,19 @@ mutants = [
     ('row-outlives-its-iframe', CONTEXT_INC, '        else frame_policies_drop_at(dom, i);', '        else i++;', (DOOR,)),
     ('row-born-twice', CONTEXT_INC, '        if (row->born_taken) return false;\n', '', (DOOR,)),
     ('javascript-document-has-none', YONDER_C, '    l->head.csp = page_policies(c);\n', '', (JSSTRING,)),
+    ('memory-document-status-none', YONDER_C, '        l->head.status = LOCAL_READ_STATUS;\n        l->head.body',
+     '        l->head.body', (STATUS,)),
+    ('javascript-document-status-its-own', YONDER_C,
+     '    if (head == NULL || c->load == NULL || !c->load->javascript)\n        c->response_status', '    c->response_status',
+     (STATUS,)),
+    ('blank-keeps-the-status', YONDER_C, '    if (head == NULL || c->load == NULL || !c->load->javascript)\n',
+     '    if (head != NULL && (c->load == NULL || !c->load->javascript))\n', (STATUS,)),
+    ('page-status-always-200', YONDER_C,
+     '        g.stream.page.response_status = g.stream.head.status > 0 ? (uint16_t)g.stream.head.status : 0;',
+     '        g.stream.page.response_status = 200;', (STATUS,)),
+    ('file-page-status-none', YONDER_C, '    g.stream.page.response_status = LOCAL_READ_STATUS;\n', '', (SCRIPTS,)),
+    ('file-frame-status-none', YONDER_C, '        l->head.status = LOCAL_READ_STATUS;\n        os64_snprintf(',
+     '        os64_snprintf(', (SCRIPTS,)),
     ('memory-document-has-none', YONDER_C, '    if (l->srcdoc || l->memory)\n        l->head.csp', '    if (l->srcdoc)\n        l->head.csp', (INHERIT,)),
     ('srcdoc-has-none', YONDER_C, '    if (l->srcdoc || l->memory)\n        l->head.csp',
      '    if (l->memory && !l->srcdoc)\n        l->head.csp', (INHERIT,)),

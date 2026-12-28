@@ -97,6 +97,10 @@
 // disk image into memory first.
 #define YONDER_FILE_MAX (32u << 20)
 
+// The status of a document read without a request, a file, data: or blob:
+// address's: the one Chrome 159 says it came with.
+#define LOCAL_READ_STATUS 200
+
 #define PAGE_INK   0x000000u
 #define PAGE_LINK  0x0000eeu
 #define PAGE_PAPER 0xffffffu
@@ -1372,8 +1376,11 @@ typedef struct Page {
     // `policies_asked`: the window it shows in, which no script has
     // touched, was its born about:blank's, whose policies required, so the
     // window asks its default policy still (frame_window_asked).
-    // `response_status` is its response's, 0 for a document no response
-    // made. All fixed at its commit, as the sandbox word is.
+    // `response_status` is what a violation says of it (TRUSTED_TYPES.md
+    // § 5.11, the status): its response's, a file, data: or blob: read
+    // counting as a 200, a javascript: address's string taking that of the
+    // document it replaced, 0 for a document of neither. All fixed at its
+    // commit, as the sandbox word is.
     struct FrameLoad *load;
     uint32_t sandbox;
     way_csp_list_t *policies;
@@ -1420,7 +1427,8 @@ typedef struct Page {
     // such an address had made of one, its cookies, of the address its
     // holder's are of (`frame_holders_cookies`). An about:blank's string
     // has none, its cookies its own address's. A reopen ends the last two
-    // too.
+    // too. Its `response_status` it takes at the commit
+    // (frame_commit_facts).
     char *frame_given_referrer;
     bool frame_holders_cookies;
     // The frame's javascript: address while it is asked (frame_js_asked):
@@ -5880,7 +5888,8 @@ typedef struct FrameLoad {
     bool srcdoc;
     // A data: or blob: document (way_frame_address's DATA or BLOB): no
     // trip, its head's kind and charset written at the ask from its type
-    // (frame_memory_take) and its address at its start, its bytes
+    // (frame_memory_take), its status with them (LOCAL_READ_STATUS), and its
+    // address at its start, its bytes
     // a data: address's own, decoded into `bytes` then, or a blob: entry's,
     // `blob` held and read in place. Of its address's origin, its base the
     // address.
@@ -6420,15 +6429,16 @@ static char *text_copy(const char *text)
 // document is in a new arena (frame_commit) or the arena the frame's window
 // keeps (frame_commit_kept): it is the document of `url`, of `origin`
 // (NULL: its parent's, an about:blank or srcdoc document's), which arrived
-// as `head` says (its encryption and its Last-Modified; NULL for an empty
-// document, neither), from a srcdoc navigation or not (Page.frame_srcdoc:
+// as `head` says (its encryption, its Last-Modified and its status; NULL
+// for an empty document, none of them), from a srcdoc navigation or not (Page.frame_srcdoc:
 // a load's commit, `head` given, of a srcdoc load), asked for by the
 // load's asker (Page.frame_asker), or, for an about:blank a script asked
 // for (`asked`, frame_blank), by `asked`'s asker, whose encryption
 // and base it takes (Page.frame_asked); a javascript: address's document
 // takes the referrer its load carries (Page.frame_given_referrer), its
 // fallback base (Page.frame_base) and whether its cookies are its
-// holder's (Page.frame_holders_cookies); the events
+// holder's (Page.frame_holders_cookies), and keeps the status of the
+// document it replaces; the events
 // the old document was owed go with it (FRAME_OWES_DOCUMENT, its
 // hashchanges, and its abort's readystatechange, heard by nobody), as do
 // its session entries, its load, its wait and its mute flag, and the new
@@ -6456,7 +6466,10 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     policies = way_csp_hold(head != NULL ? head->csp : policies);
     way_csp_release(c->policies);
     c->policies = policies;
-    c->response_status = head != NULL && head->status > 0 ? (uint16_t)head->status : 0;
+    // A javascript: address's string's document has the status of the one it
+    // replaces, whatever that was.
+    if (head == NULL || c->load == NULL || !c->load->javascript)
+        c->response_status = head != NULL && head->status > 0 ? (uint16_t)head->status : 0;
     c->frame_inherits = origin == NULL;
     c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;
     c->frame_memory = head != NULL && c->load != NULL && c->load->memory;
@@ -7640,6 +7653,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         l->bytes = memory.bytes;
         l->blob = memory.blob;
         l->bytes_len = memory.length;
+        l->head.status = LOCAL_READ_STATUS;
         l->head.body = memory.body;
         os64_strcopy(l->head.content_type, sizeof(l->head.content_type), memory.essence);
         os64_strcopy(l->head.charset, sizeof(l->head.charset), memory.charset);
@@ -7725,7 +7739,7 @@ static void frame_load_stops(Page *c, const char *why)
 // of them in a pass); a srcdoc document reads nothing, its bytes copied
 // at the ask, its head written here as a local file's is (HTML, UTF-8, at
 // the address asked); a data: or blob: document reads nothing either, its
-// bytes and its head's kind and charset made at the ask (FrameLoad.memory),
+// bytes and its head's kind, charset and status made at the ask (FrameLoad.memory),
 // its address written here, its response a file's; any other address is
 // a trip for the pool,
 // with the documents the frame sits in for libway to judge it against, and
@@ -7776,6 +7790,7 @@ static void frame_load_start(Page *c)
         }
         if (file_is_utf8(l->bytes, l->bytes_len))
             os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
+        l->head.status = LOCAL_READ_STATUS;
         os64_snprintf(l->head.url, sizeof(l->head.url), "file://%s%s", path, rest);
     }
     if (l->srcdoc || l->local || l->memory) {
@@ -14819,6 +14834,7 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     g.stream.page.document = ++g.documents_made;
     g.stream.page.entry = ++g.entries_made;
     g.stream.has_head = true;
+    g.stream.page.response_status = LOCAL_READ_STATUS;
     g.stream.head.body = WAY_BODY_HTML;
     os64_snprintf(g.stream.head.url, sizeof(g.stream.head.url), "file://%s%s", path, query);
     stream_fragment(fragment, kind);

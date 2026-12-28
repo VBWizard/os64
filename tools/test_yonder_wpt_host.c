@@ -709,6 +709,8 @@ static char *wpt_any_worker_js(const char *src, const char *path);
  * address's bytes and its response's lines after its type, both malloc'd,
  * NULL for one it does not know. */
 static char *(*wpt_serve_own)(const char *url, size_t *len, char **headers);
+/* The status of what it answered last; it says it at every answer. */
+static int32_t wpt_own_status;
 /* The rest of what a runner of its own pages sets: who hears each request a
  * page's scripts send, and the page's script heap in bytes (0: libjs's own
  * size). */
@@ -924,8 +926,8 @@ static bool wpt_fetch_resolve(const char *method, const char *url, fake_answer_t
     free(head); free(bytes); free(path);
     memset(out,0,sizeof(*out));
     out->url=url;
-    out->status=bytes!=NULL ? 200 : 404;
-    out->reason=bytes!=NULL ? "OK" : "Not Found";
+    out->status=bytes==NULL ? 404 : wpt_serve_own!=NULL ? wpt_own_status : 200;
+    out->reason=out->status==200 ? "OK" : "Not Found";
     out->headers=block;
     out->body=bytes!=NULL ? block+n+1 : "";
     out->body_len=bytes!=NULL ? len : 0;
@@ -1307,8 +1309,14 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     way_head_t h=stream_head("text/html","",false);
     os64_strcopy(h.url,sizeof(h.url),url);
     /* What a document is given from its head's lines: Last-Modified
-     * (document.lastModified), its sandbox word and its policies. */
+     * (document.lastModified), its sandbox word and its policies; and its
+     * status, where a runner of its own pages answers one. */
     h.csp=wpt_policies(lines,&h.sandbox);
+    if(wpt_serve_own!=NULL) {
+        size_t again=0;
+        free(wpt_serve(url,&again));
+        h.status=wpt_own_status;
+    }
     for(const char *at=lines;at!=NULL && *at;at+=strcspn(at,"\r\n"),at+=strspn(at,"\r\n"))
         if(strncasecmp(at,"Last-Modified:",14)==0) {
             const char *v=at+14+strspn(at+14," \t");

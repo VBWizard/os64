@@ -293,9 +293,9 @@ typedef struct {
     // no sandbox); a frame's member takes its document's
     // (yonder_frame_document_t.sandbox).
     uint32_t sandbox;
-    // The policies the document was born with and its response's status
+    // The policies the document was born with and the status it came with
     // (os64_dom_options_t.policies and response_status): a root's are its
-    // response's, a frame's member takes its document's
+    // response's, or a file's read, a frame's member takes its document's
     // (yonder_frame_document_t), `policies_asked` with them. Borrowed for
     // the call: the host holds the list for the binding it makes later.
     struct way_csp_list *policies;
@@ -530,9 +530,10 @@ typedef struct {
     // kept window's arrival carries; 0 for none.
     uint32_t sandbox;
     // The policies it was born with, borrowed (the member holds its own),
-    // and its response's status, 0 for a document no response made; and
-    // whether the window it shows in showed one before, made no binding
-    // of, whose policies required (os64_dom_options_t.policies_asked).
+    // and the status a violation says it came with (os64_dom_options_t's
+    // `response_status`); and whether the window it shows in showed one
+    // before, made no binding of, whose policies required
+    // (os64_dom_options_t.policies_asked).
     struct way_csp_list *policies;
     bool policies_asked;
     uint16_t response_status;
