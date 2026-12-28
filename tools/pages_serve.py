@@ -174,7 +174,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             came = html.escape(self.headers.get('Referer') or 'no page it would name')
             origin = html.escape(self.headers.get('Origin') or 'not sent')
             body = ('<!doctype html><meta charset="utf-8"><title>echo</title>'
-                    '<body style="margin:0;padding:10px;background:#f3d3dc;color:#2f2b25;font:17px sans-serif">'
+                    '<body style="margin:0;padding:10px;background:#d9dde1;color:#2f2b25;font:17px sans-serif">'
                     f'<p style="margin:0 0 8px">Asked by <b>{self.command}</b>. The body held: <b>{shown}</b></p>'
                     f'<p style="margin:0 0 8px">It came from <b>{came}</b>. Its Origin: <b>{origin}</b>.</p>'
                     f'<a href="{back}">Back to the start</a>\n').encode()
