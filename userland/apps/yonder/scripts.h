@@ -204,10 +204,9 @@ typedef struct {
     void (*alert)(void *opaque, const char *utf8, size_t length);
     // A `src` script's fetch: the host submits it and answers its job id, 0
     // when it could not; the source comes back through yonder_scripts_fetched.
-    // `policy` is the element's own `referrerpolicy`, WAY_POLICY_UNSAID for
-    // none.
+    // `said` is what the element's crossorigin and referrerpolicy say.
     uint64_t (*fetch)(void *opaque, uint64_t serial, uint32_t token, const char *url,
-                      const char *fallback, way_policy_t policy);
+                      const char *fallback, const os64_dom_script_options_t *said);
     void (*cancel)(void *opaque, uint64_t job);
     // A `src` script or a module compiled from its source, whose body the
     // cache holds: its blob (libjs's, taken) to be kept where `where` says
@@ -935,10 +934,10 @@ bool yonder_scripts_address_running(const yonder_scripts_t *scripts, uint32_t to
 void yonder_scripts_address_cancel(yonder_scripts_t *scripts, uint32_t token);
 // A fetch came back: `source` is UTF-8 and borrowed, NULL when it failed;
 // `final_url` the response's address after its redirects (NULL or empty:
-// the address asked for), which the script is named and muted by from
-// then on. `bytecode`, when the cache holds the script's body, is TAKEN
-// (freed whatever becomes of the script): the compiled form read beside
-// it, and where a compile's is kept.
+// the address asked for), which the script is named by from then on, and
+// muted by when its element asked without CORS. `bytecode`, when the cache
+// holds the script's body, is TAKEN (freed whatever becomes of the script):
+// the compiled form read beside it, and where a compile's is kept.
 void yonder_scripts_fetched(yonder_scripts_t *scripts, uint32_t token, const char *source,
                             size_t length, const char *final_url, yonder_bytecode_t *bytecode);
 
@@ -1363,9 +1362,9 @@ bool yonder_scripts_view_due(const yonder_scripts_t *scripts, uint64_t now);
 // schedule's wake for a frame's owed view step. YONDER_NEVER's value,
 // UINT64_MAX, for a host with none.
 uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *scripts);
-// Whether the view's events are owed whatever the view does
-// (os64_dom_view_owed: a scrollIntoView promise waits on the step), so the
-// loop offers the root's step as a deadline.
+// Whether the view's step has something to tell (os64_dom_view_owed): what
+// moved, a scrollIntoView promise or a full screen event, so the loop
+// offers the root's step as a deadline.
 bool yonder_scripts_view_owed(const yonder_scripts_t *scripts);
 // INTERSECTION OBSERVATIONS (INTERSECTION_OBSERVER.md; dom.h): how many
 // targets the page observes and whether one waits for its first
