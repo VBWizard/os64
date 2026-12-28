@@ -255,12 +255,15 @@ static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n
             verdict = os64_html_insert(&to->pub, parent, n, before);
         if (verdict == OS64_HTML_TOO_DEEP)
             h_refuse(p, verdict);
+        if (verdict == OS64_HTML_OK)
+            h_iframes_parsed(n);
         return verdict == OS64_HTML_OK;
     }
     HSeen seen;
     d_seen(d, parent, n, before, &seen);
     if (!d->disturbed) {
         h_attach(d, parent, before, n);
+        h_iframes_parsed(n);
         d_tell_placed(d, parent, n, before, NULL, &seen, true);
         return true;
     }
@@ -271,8 +274,10 @@ static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n
     h_work(p, steps);
     if (verdict == OS64_HTML_TOO_DEEP)
         h_refuse(p, verdict);
-    if (verdict == OS64_HTML_OK)
+    if (verdict == OS64_HTML_OK) {
+        h_iframes_parsed(n);
         d_tell_placed(d, parent, n, before, NULL, &seen, true);
+    }
     return verdict == OS64_HTML_OK;
 }
 /* A node the parser takes out. One a verb moved into another member's tree

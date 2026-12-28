@@ -22118,10 +22118,17 @@ static void frames_resource_cases(void) {
 static unsigned frames_micros_reads;
 static void frames_micros_count(void) { frames_micros_reads++; }
 /* The frames' layouts, pass after pass, until none is left, each followed
- * by the frames' controls' step as the loop follows it; the passes. */
+ * by the frames' lines' and controls' steps as the loop follows it; the
+ * passes. */
 static int frames_lay_all(void) {
     int passes=0;
-    while (passes<400) { passes++; bool owed=frames_lay_out(); forms_frames_turn(); if (!owed) break; }
+    while (passes<400) {
+        passes++;
+        bool owed=frames_lay_out();
+        frame_lines_turn();
+        forms_frames_turn();
+        if (!owed) break;
+    }
     return passes;
 }
 /* The budget, set through the counter's rate (counter_per_ms): a tick a
@@ -23119,7 +23126,7 @@ static void frames_load_rules_cases(void) {
               frame_cancels==cancels+4 && g.page.frames_departed,
               "frames depart: the page departing ends every load of its frames, cancelling the four trips");
         Page *h5=frames_of(&g.page,"h5");
-        frame_navigate(h5,0);
+        frame_navigate(h5,0,true);
         for (int i=0;i<4;i++) frames_turn();
         bool more=frames_load_turn();
         check(h5->load==NULL && frame_submits==submits && s_frame_loads==0 && !frames_load_bell(more),
@@ -24279,6 +24286,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_frame_files.inc"
+#include "test_yonder_frame_line.inc"
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_frames_pictures.inc"
 #include "test_yonder_svg_measure.inc"

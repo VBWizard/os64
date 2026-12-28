@@ -180,12 +180,16 @@ typedef struct {
 // (way_disposition_saves), judged of a line too long to keep here as well;
 // one libfetch could not read is as if it were not sent, and of two lines
 // the last is the one read.
+// `length` is the file's size in bytes as that head gives it, -1 when it
+// gives none, or gives the size of a body sent under a content coding,
+// which is not the file's.
 typedef struct {
     bool file;
     char url[OS64_FETCH_URL_MAX];
     char type[HTTP_TYPE_MAX];
     char disposition[WAY_DISPOSITION_MAX];
     bool attachment;
+    int64_t length;
 } way_offer_t;
 
 // The most of a frame's final head way_open keeps for way_frame_framing:

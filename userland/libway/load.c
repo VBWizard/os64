@@ -540,6 +540,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     s->sandbox = s->sandbox_hop = 0;
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
     s->offer.file = s->offer.attachment = false;
+    s->offer.length = -1;
     s->no_content = 0;
     way_frame_load_t *frame = s->frame;
     if (frame != NULL) {
@@ -700,6 +701,8 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         // called what its server called it.
         s->offer.file = true;
         os64_strcopy(s->offer.type, sizeof(s->offer.type), type);
+        if (head->has_length && head->encoding[0] == '\0' && head->length <= INT64_MAX)
+            s->offer.length = (int64_t)head->length;
         if (type[0] == '\0')
             type = "a file";
         const char *what = sent ? "sent as an attachment" : "not a page";

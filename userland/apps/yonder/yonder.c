@@ -58,6 +58,7 @@
 #include "plane_place.h"
 #include "paint.h"
 #include "player.h"
+#include "offer.h"
 #include "strip.h"
 #include "keep.h"
 #include "load_timeline.h"
@@ -251,7 +252,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_WORK (1u << 0)
 #define BELL_MAIL (1u << 1)
 #define BELL_TICK (1u << 2)       // a moving picture's next frame is due
-#define BELL_DOWNLOAD (1u << 3)   // a download's bytes arrived: its meter moves
+#define BELL_DOWNLOAD (1u << 3)   // a download's bytes arrived: its meter moves; or a Save question waits for its dialog
 #define BELL_SCRIPTS (1u << 4)    // a page has another script or timer to run
 #define BELL_STREAM (1u << 5)     // an arriving page has more to parse than one slice
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
@@ -1260,9 +1261,10 @@ typedef struct Page {
     // sample is preceded by one saying it is over nothing (pointer_out_owed).
     bool frame_pointer_stale;
     // A FRAME'S CONTROLS (forms_build): `form_controls` is how many its
-    // model listed when its last layout was counted (frame_forms_count), 0
-    // once its document leaves; `form_state` its form state's version when
-    // its widgets were last synced (script_rebuild). At a root,
+    // model listed when its last layout was counted (frame_forms_count),
+    // and one more for the line it shows (`line`), whose widget stands
+    // among them; 0 once its document leaves; `form_state` its form state's
+    // version when its widgets were last synced (script_rebuild). At a root,
     // `frames_with_controls` is how many Pages of its tree count above 0:
     // while it is 0 the forms build, place and sync are the root's alone.
     int32_t form_controls, frames_with_controls;
@@ -1427,6 +1429,9 @@ typedef struct Page {
     // waits for the frames' turn (followed.inc), the last one asked; NULL
     // for none. A page's own waits in its binding instead.
     struct Followed *followed;
+    // The line this frame's box shows for a file nobody pressed for
+    // (frame_line.inc), NULL for none; its document's, gone with it.
+    struct FrameLine *line;
     // WHAT A FRAME'S TURN OWES (§ A frame's load, the events): FRAME_OWES_*
     // bits, so a frame owed nothing costs the rotation one compare. A
     // document's own (FRAME_OWES_DOCUMENT: its DOMContentLoaded, its
@@ -4131,8 +4136,11 @@ typedef enum {
 typedef enum { ASK_NONE = 0, ASK_WORKER, ASK_REQUEST, ASK_WINDOW } Asker;
 
 // A control's widget (YONDER.md § Y4), allocated individually so its
-// address and editor state survive a rebuilt model.
-typedef enum { FW_TEXT, FW_PASSWORD, FW_CHECK, FW_BUTTON, FW_LIST, FW_DROPDOWN, FW_FILE } FormKind;
+// address and editor state survive a rebuilt model. FW_OFFER is no
+// control's: it is the line a frame shows for a file nobody pressed for
+// (frame_line.inc), in the list for its place, its clip and its turn at Tab,
+// with no node and no document.
+typedef enum { FW_TEXT, FW_PASSWORD, FW_CHECK, FW_BUTTON, FW_LIST, FW_DROPDOWN, FW_FILE, FW_OFFER } FormKind;
 
 // A text control's selection in UTF-16 code units of its value, as
 // libpage's record keeps it, and for the record how many times it has been
@@ -4146,8 +4154,8 @@ typedef struct {
 
 typedef struct {
     FormKind kind;
-    const os64_html_node_t *node;   // stable across model indices
-    const os64_html_document_t *document; // owns the widget's node hold
+    const os64_html_node_t *node;   // stable across model indices; NULL for FW_OFFER
+    const os64_html_document_t *document; // owns the widget's node hold; NULL for FW_OFFER
     // The Page of the page on screen's tree whose document the control is
     // in: the root, or a frame (forms_build). Its model, tree and document
     // are the widget's; the widget goes before that document does
@@ -4162,6 +4170,7 @@ typedef struct {
         os64_ui_widget_t button;
         os64_ui_listbox_t list;
         os64_ui_dropdown_t drop;
+        yonder_offer_t offer;
     } u;
     os64_ui_widget_t *w;
     // The widget's own class, kept while a gadget's draws nothing
@@ -5242,6 +5251,9 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // which a file it sends a frame to is judged by as well as by the frame's
 // own (frame_file); 0 for an ask whose document has none, or whose word is
 // not known here (another window's: windows_navigate).
+// `activated`, the asking document's transient activation was live at the
+// ask, which with `by_person` says whether a person's press is behind it
+// (frame_ask_pressed).
 typedef struct {
     const char *from;
     const way_origin_t *origin;
@@ -5254,9 +5266,10 @@ typedef struct {
     way_ask_t way;
     bool own;
     uint32_t sandbox;
+    bool activated;
 } PageAsk;
 
-static void frame_navigate(Page *c, uint64_t at_us);
+static void frame_navigate(Page *c, uint64_t at_us, bool by_script);
 static void page_origin(Page *p, way_origin_t *out);
 static bool frame_runs_own_scripts(const Page *c, uint32_t word);
 
@@ -5394,8 +5407,11 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     timing_start_at(&child->frame_timing, NAV_GO,
                     os64_dom_frame_act_take(yonder_scripts_binding(page_realm(p)), element));
     timing_blank(&child->frame_timing, yonder_now_us(), true);
+    // A `src` or `srcdoc` a script set since the parser put it there is the
+    // script's ask, as an iframe a script put there is.
+    bool by_script = !os64_html_iframe_parsed(element) || os64_html_iframe_navigate_marked(element);
     os64_html_iframe_navigate_clear(element);
-    frame_navigate(child, child->frame_timing.origin_us);
+    frame_navigate(child, child->frame_timing.origin_us, by_script);
     child->frame_born = true;
     child->frame_keepable = os64_html_iframe_addressed(element) && child->load != NULL;
     return child;
@@ -5536,7 +5552,7 @@ static void frames_follow(Page *p)
                     os64_html_iframe_navigate_clear(c->frame);
                     os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));
                     followed_drop(c);
-                    frame_navigate(c, os64_dom_frame_act_take(holder, c->frame));
+                    frame_navigate(c, os64_dom_frame_act_take(holder, c->frame), true);
                 }
         }
         uint64_t version = os64_html_version(doc);
@@ -5866,6 +5882,11 @@ typedef struct FrameLoad {
     // takes them), zeroed for a GET.
     bool by_person, posts;
     os64_page_request_t request;
+    // Whether a person's press is behind the ask, itself or as the live
+    // activation of the document whose script asked (frame_ask_pressed,
+    // frame_navigate): what tells
+    // a file the person wants from one the page embeds (frame_file).
+    bool pressed;
     // The sandbox word its document commits with (Page.sandbox): the
     // navigation's snapshot, taken when it was performed at the frames' turn
     // (frame_sandbox_snapshot), until its head is in, and from then the
@@ -6797,37 +6818,58 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // navigation came to a body that is no page, or to one of any type its
 // server sent as an attachment. It goes through a page's own
 // door (download_ask), its refusals and its one question at a time the
-// page's, whether a person pressed for it or not, as Chrome 159 saves it
-// either way. The frame keeps the document it shows, and the question
-// outlives the frame and the page, as a page's outlives that page.
+// page's, as Chrome 159 saves it, with one exception: a file nobody pressed
+// for, come to a frame still showing the document it was born with, is one
+// the page embeds, and no question comes up for it: the frame's own box
+// offers it (frame_line.inc). The frame keeps the document it shows, and a
+// question outlives the frame and the page, as a page's outlives that page.
 //
-// All of it is the caller's: the question copies what it keeps.
+// All of it is the caller's: the question and the line copy what they keep.
 // `why_not`, a reply this browser cannot ask for again (a POST's), in
 // libway's words, said on the status line; NULL for one that can be.
 // `word`, the frame's sandbox (frame_sandbox_snapshot) with the asking
 // document's own (PageAsk.sandbox): either without allow-downloads saves
-// nothing and says so on the record alone. A file's own response's
-// `sandbox` sandboxes no document and is not asked.
+// nothing, offers nothing, and says so on the record alone. A file's own
+// response's `sandbox` sandboxes no document and is not asked.
+// `by_person` is the request's word (PageAsk.by_person); `pressed` is
+// whether a person's press is behind the ask at all (FrameLoad.pressed).
+// `length`, the file's size, -1 for one not said.
 typedef struct {
     const char *url, *type, *disposition, *referrer, *why_not;
     const way_origin_t *initiator;
     os64_dom_blob_t *blob;
+    int64_t length;
     uint32_t word;
-    bool by_person;
+    bool by_person, pressed;
     bool attachment;    // its server sent it to be saved, whatever its type (way_offer_t)
 } FrameFile;
+static void frame_line_set(Page *c, const FrameFile *f);
+static void frame_line_drop(Page *c);
+static bool downloadable(const char *url, const os64_dom_blob_t *blob);
 static void status_rest(const char *text);
 static const char *download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
                                 const char *disposition, os64_dom_blob_t *blob);
 static void frame_keeps(Page *c);
 
+// A FAILED line of the page's record for a file not saved, and why.
+static void frame_file_unsaved(Page *c, const char *url, const char *why)
+{
+    char line[64 + WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    os64_snprintf(line, sizeof(line), "a file, not saved (%s): %s", why, url);
+    yonder_diag_failed(frames_diag(c), "frame", line);
+}
+
 static void frame_file(Page *c, const FrameFile *f)
 {
     yonder_diag_t *diag = frames_diag(c);
-    char line[128 + WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    char line[128 + OS64_FETCH_URL_MAX];
     if ((f->word & WAY_SANDBOX_DOWNLOADS) != 0) {
         os64_snprintf(line, sizeof(line), "a file (the sandbox has no allow-downloads): %s", f->url);
         yonder_diag_failed(diag, "sandbox", line);
+        return;
+    }
+    if (!f->pressed && !c->frame_navigated && !c->frame_written) {
+        frame_line_set(c, f);
         return;
     }
     const char *why = f->why_not;
@@ -6840,8 +6882,7 @@ static void frame_file(Page *c, const FrameFile *f)
         why = download_ask(f->url, f->referrer, &asked, f->disposition, f->blob);
     }
     if (why != NULL) {
-        os64_snprintf(line, sizeof(line), "a file, not saved (%s): %s", why, f->url);
-        yonder_diag_failed(diag, "frame", line);
+        frame_file_unsaved(c, f->url, why);
     } else {
         // The address is in the key, so a second file has a line of its own.
         char key[16 + 160];
@@ -7250,6 +7291,16 @@ static void frames_javascript(Page *p)
     }
 }
 
+// Whether a person's press is behind a frame's navigation asked as `ask`
+// says: the ask is the press itself, or the asking document's transient
+// activation was live. It is that document's activation and no other's: a
+// press in the page arms no other site's frame in it. An ask by the
+// iframe's own attributes is judged in frame_navigate.
+static bool frame_ask_pressed(const PageAsk *ask)
+{
+    return ask != NULL && (ask->by_person || ask->activated);
+}
+
 // `c` NAVIGATES to `address`, or with NULL by its element's attributes as
 // they stand (HTML's "process the iframe attributes"): its `srcdoc` in no
 // namespace when it has one, a srcdoc document of the attribute's bytes,
@@ -7282,8 +7333,10 @@ static void frames_javascript(Page *p)
 // (frame_sandbox_snapshot), never read again; a fetched document's head
 // adds its response's word to it (frame_load_step). A javascript: address
 // commits nothing here, and its string's document has the word of the one
-// it replaces (frame_js_commit).
-static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, uint64_t at_us)
+// it replaces (frame_js_commit). `pressed`, whether a person's press is
+// behind the ask, is what a file it comes to is judged by
+// (FrameLoad.pressed).
+static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, uint64_t at_us, bool pressed)
 {
     if (page_root(c)->frames_departed) {
         frame_load_end(c, true);
@@ -7396,8 +7449,9 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         }
         if (memory_answer == MEMORY_FILE) {
             FrameFile file = {.url = url, .type = memory.essence, .referrer = referrer, .initiator = &initiator,
-                              .blob = memory.blob, .word = word | (ask != NULL ? ask->sandbox : 0),
-                              .by_person = ask != NULL && ask->by_person};
+                              .blob = memory.blob, .length = (int64_t)memory.length,
+                              .word = word | (ask != NULL ? ask->sandbox : 0),
+                              .by_person = ask != NULL && ask->by_person, .pressed = pressed};
             frame_file(c, &file);
             os64_dom_blob_release(memory.blob);
             return;
@@ -7516,6 +7570,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     l->initiator = initiator;
     l->asker = ask != NULL && ask->from != NULL;
     l->by_person = ask != NULL && ask->by_person;
+    l->pressed = pressed;
     // Only a fetch has a body to send: a form's POST to a document read
     // here is the address alone (HTML's "get action URL").
     if (followed && verdict == WAY_FRAME_ALLOWED && ask->request->method == OS64_PAGE_METHOD_POST) {
@@ -7530,10 +7585,15 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
 }
 
 // `c` navigates by its element's `srcdoc` or `src`, its parent's ask, made
-// at `at_us` (0: now).
-static void frame_navigate(Page *c, uint64_t at_us)
+// at `at_us` (0: now). `by_script`, a script made or addressed the iframe,
+// so a press the parent's document had just now is behind it, as when a
+// button's listener makes a hidden frame for a file. An iframe that came
+// with the page (os64_html_iframe_parsed) has nobody's press behind it,
+// though the person has just clicked in a page still arriving.
+static void frame_navigate(Page *c, uint64_t at_us, bool by_script)
 {
-    frame_navigate_to(c, NULL, NULL, at_us);
+    frame_navigate_to(c, NULL, NULL, at_us,
+                      by_script && yonder_scripts_activation_transient(page_host(c->parent)));
 }
 
 // The load in hand failed with `why`, an address after it: it ends, and
@@ -8136,8 +8196,8 @@ static void frame_load_filed(Page *c)
     bool again = offer.url[0] != '\0';
     FrameFile file = {.url = again ? offer.url : asked, .type = offer.type, .disposition = offer.disposition,
                       .referrer = referrer, .why_not = again ? NULL : why_not, .initiator = &initiator,
-                      .word = l->sandbox | l->asker_sandbox, .by_person = l->by_person,
-                      .attachment = offer.attachment};
+                      .length = offer.length, .word = l->sandbox | l->asker_sandbox, .by_person = l->by_person,
+                      .pressed = l->pressed, .attachment = offer.attachment};
     frame_keeps(c);
     frame_file(c, &file);
 }
@@ -9109,7 +9169,8 @@ static void frames_resources(void)
 // whose frames' controls, may have come, gone or moved in tree order was
 // laid out; a place, since a frame's view or boxes moved under its widgets
 // (the frames owing it marked, Page.fw_place_owed). Neither is set while no
-// frame of the page on screen's tree has a control.
+// frame of the page on screen's tree has a control or had a line
+// (frame_line.inc).
 static bool s_frame_forms_build, s_frame_forms_place;
 
 static bool frame_has_controls(const Page *c);
@@ -9145,7 +9206,15 @@ static void frame_forms_moved(Page *c)
     }
 }
 
-// Frame `c` was laid out: its controls counted from its model, and its
+// How many of the widget list's rows `c` can fill: its model's controls,
+// and the line it shows.
+static int32_t page_rows(const Page *c)
+{
+    const os64_page_t *model = page_model(c);
+    return (model != NULL ? os64_page_ncontrols(model) : 0) + (c->line != NULL);
+}
+
+// Frame `c` was laid out: its controls counted (page_rows), and its
 // widgets, and those of the frames inside it, owed a place at the boxes of
 // its new tree. The list is built again only when its controls or its
 // frames' can have come, gone or moved in tree order: its document
@@ -9157,8 +9226,7 @@ static void frame_forms_moved(Page *c)
 // for its form state places its widgets and builds none.
 static void frame_forms_count(Page *c)
 {
-    const os64_page_t *model = page_model(c);
-    int32_t n = model != NULL ? os64_page_ncontrols(model) : 0;
+    int32_t n = page_rows(c);
     uint64_t at = page_doc(c) != NULL ? os64_html_version_beyond_state(page_doc(c)) : 0;
     if (page_root(c) == &g.page && (n != c->form_controls || at != c->forms_doc_at) &&
         (n > 0 || c->form_controls > 0 || frame_has_controls(c)))
@@ -9181,7 +9249,8 @@ static void frame_forms_count(Page *c)
 // frame's cost (Motion), layout's time (Page.laid_ticks, least_ticks) or
 // pause said (motion_pause), and the input states holding the old one's
 // nodes let them go (input_scrub: its controls' widgets among them), its
-// controls leaving its root's count. frame_document_drop is all of it but
+// controls leaving its root's count and its line for a file going with it
+// (frame_line_drop). frame_document_drop is all of it but
 // the input states, for a document emptied in place inside a script's call
 // (frame_reopen_commit), which keeps them as any script's removal does:
 // letting them go ends a gesture through the binding (gesture_end), which
@@ -9194,6 +9263,7 @@ static void frame_document_leave(Page *c)
 
 static void frame_document_drop(Page *c)
 {
+    frame_line_drop(c);
     frame_forms_set(c, 0);
     sheets_leave(c);
     pictures_leave(c);
@@ -20046,8 +20116,12 @@ static void control_counted(const FormWidget *fw, os64_gui_rect_t r, bool hiding
     if ((uint64_t)in.w * (uint64_t)in.h <= (uint64_t)s_cost.mark_most.w * (uint64_t)s_cost.mark_most.h)
         return;
     s_cost.mark_most = (os64_gui_rect_t){in.x - g.view.bounds.x + g.sx, in.y - g.view.bounds.y + g.sy, in.w, in.h};
-    element_named(s_cost.mark_who, sizeof(s_cost.mark_who), hiding ? "showing or hiding the control " : "the control ",
-                  fw->node);
+    if (fw->kind == FW_OFFER)
+        os64_strcopy(s_cost.mark_who, sizeof(s_cost.mark_who),
+                     hiding ? "showing or hiding a frame's line for a file" : "a frame's line for a file");
+    else
+        element_named(s_cost.mark_who, sizeof(s_cost.mark_who),
+                      hiding ? "showing or hiding the control " : "the control ", fw->node);
 }
 
 static void control_mark(FormWidget *fw)
@@ -20066,7 +20140,7 @@ static void control_hidden(FormWidget *fw, bool hidden)
     control_counted(fw, g.root.bounds, true);
     os64_ui_set_hidden(&g.ui, fw->w, hidden);
     const os64_html_node_t *focused;
-    if (!hidden && g.ui.focus != fw->w && scripts_live() && fw->page == focus_page() &&
+    if (!hidden && fw->node != NULL && g.ui.focus != fw->w && scripts_live() && fw->page == focus_page() &&
         yonder_scripts_focused(page_host(fw->page), &focused) && focused == fw->node)
         focus_to_dom(fw->page, false);
 }
@@ -21791,9 +21865,11 @@ static void window_seen(void)
 static FormKind control_kind(const os64_page_control_t *c);
 
 // The widget's control in its Page's model (fw->page), -1 when the model no
-// longer lists one of its kind there.
+// longer lists one of its kind there, and for a frame's line, which is none.
 static int32_t widget_control(const FormWidget *fw)
 {
+    if (fw->kind == FW_OFFER)
+        return -1;
     const os64_page_t *model = page_model(fw->page);
     int32_t at = os64_page_control_for(model, fw->node);
     const os64_page_control_t *c = os64_page_control(model, at);
@@ -22100,6 +22176,8 @@ static void forms_sync_from_model(bool text)
 {
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *fw = g.fw[i];
+        if (fw->kind == FW_OFFER)
+            continue;               // it has no control, and its words are its line's
         const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
         if (c == NULL) {
             os64_ui_set_enabled(&g.ui, fw->w, false);
@@ -22183,6 +22261,8 @@ static void forms_sync_from_model(bool text)
             }
             break;
         }
+        case FW_OFFER:
+            break;
         }
     }
 }
@@ -22607,7 +22687,8 @@ static void widget_destroy(FormWidget *fw)
         w->cls->destroy(w);
     os64_ui_run_release(w->run);
     os64_ui_run_release(w->run_staged);
-    os64_html_release(fw->document, fw->node);
+    if (fw->node != NULL)
+        os64_html_release(fw->document, fw->node);
     os64_free(fw);
 }
 
@@ -22665,6 +22746,8 @@ static bool frame_has_controls(const Page *c)
 
 static bool forms_run(Page *p, FormWidget **fresh, int32_t *n, int32_t depth);
 
+#include "frame_line.inc"
+
 // One control of `p`'s model, index `at`, into the run: its widget kept
 // when it has one of its kind, else made at its box in `p`'s tree. False
 // on no memory.
@@ -22720,6 +22803,8 @@ static bool forms_one(Page *p, int32_t at, FormWidget **fresh, int32_t *n)
         fw->u.field.on_change = field_changed;
         fw->w = &fw->u.field.w;
         break;
+    case FW_OFFER:                  // no control's (frame_line_one)
+        break;
     }
     fw->w->hidden = true;
     fresh[(*n)++] = fw;
@@ -22727,8 +22812,9 @@ static bool forms_one(Page *p, int32_t at, FormWidget **fresh, int32_t *n)
     return true;
 }
 
-// `p`'s run: its controls in its model's order (tree order), each frame of
-// its with controls (frame_has_controls) spliced in, its own run first,
+// `p`'s run: the line it shows for a file, over all its view
+// (frame_line.inc), then its controls in its model's order (tree order),
+// each frame of its with controls (frame_has_controls) spliced in, its own run first,
 // before the first of `p`'s controls its element precedes, so Tab enters a
 // frame after the control before its iframe and leaves to the one after.
 // The frames are put in their elements' tree order first. A Page with no
@@ -22737,6 +22823,8 @@ static bool forms_run(Page *p, FormWidget **fresh, int32_t *n, int32_t depth)
 {
     const os64_page_t *model = page_model(p);
     int32_t boxes = model != NULL ? os64_page_ncontrols(model) : 0;
+    if (p->line != NULL && !frame_line_one(p, fresh, n))
+        return false;
     Page *frames[FORMS_SPLICE_MAX];
     int32_t nf = 0;
     bool past = false;
@@ -22787,12 +22875,11 @@ static uint64_t s_forms_lists;
 static void forms_widgets(void)
 {
     s_forms_lists++;
-    const os64_page_t *model = page_model(&g.page);
-    int32_t boxes = model != NULL ? os64_page_ncontrols(model) : 0;
+    int32_t boxes = page_rows(&g.page);
     for (const Page *c = g.page.frames_with_controls > 0 ? frames_next_in(&g.page, &g.page) : NULL; c != NULL;
          c = frames_next_in(&g.page, c))
-        if (c->tree != NULL && page_model(c) != NULL)
-            boxes += os64_page_ncontrols(page_model(c));     // every run forms_run may make
+        if (c->tree != NULL)
+            boxes += page_rows(c);          // every run forms_run may make
     FormWidget **fresh = boxes > 0 ? os64_calloc((size_t)boxes, sizeof(*fresh)) : NULL;
     if (boxes > 0 && fresh == NULL)
         goto refused;
@@ -23071,6 +23158,9 @@ static void field_placeholder(FormWidget *fw, const flow_box_t *b)
     os64_ui_textfield_placeholder(&g.ui, tf, n > 0 ? fw->placeholder : NULL, fg, alpha);
 }
 
+static void widget_place(FormWidget *fw, const os64_ui_class_t *cls, int64_t x, int64_t y, int32_t w, int32_t h,
+                         os64_gui_rect_t clip, bool reachable);
+
 // One widget at window rect (x, y, w, h) of box `b`, clipped to `clip` in
 // the window: shown when some of it is in the clip and `reachable` (its
 // control not covered in its own document), hidden otherwise. A ghost is
@@ -23119,6 +23209,15 @@ static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_
             os64_ui_clear_hover(&g.ui);
         return;
     }
+    widget_place(fw, cls, x, y, w, h, clip, reachable);
+}
+
+// A widget that draws itself, at window rect (x, y, w, h) as a `cls` (NULL:
+// not to be shown), cut to `clip`, shown when some of it is in the clip and
+// `reachable`.
+static void widget_place(FormWidget *fw, const os64_ui_class_t *cls, int64_t x, int64_t y, int32_t w, int32_t h,
+                         os64_gui_rect_t clip, bool reachable)
+{
     bool shown = x < (int64_t)clip.x + clip.w && y < (int64_t)clip.y + clip.h && x + w > clip.x &&
                  y + h > clip.y && w > 0 && h > 0 && clip.w > 0 && clip.h > 0 && reachable && cls != NULL;
     fw->w->clipped = true;
@@ -23172,10 +23271,84 @@ static const flow_box_t *control_box(FormWidget *fw)
 // field's ghost is placed at its rect whatever of that holds, and hidden
 // as ghost_focusable says. A frame with no widget of its own
 // is not climbed; its widgets are found in its run of the list
-// (forms_spans). What hid them for want of the view is kept (Page.fw_off)
+// (forms_spans). Its line for a file has no box: its place is the view
+// (frame_line_show). What hid them for want of the view is kept (Page.fw_off)
 // for a scroll of the root alone (forms_place_scrolled).
 static bool frame_control_reachable(const Page *c, const flow_box_t *b, const os64_html_node_t *node, int32_t x,
                                     int32_t y);
+static bool frame_view_reachable(const Page *c, int32_t x, int32_t y);
+
+// From `in`, where the pointer reaches frame `c`'s view, toward `out` along
+// the row (or, `down`, the column) `at`: the furthest it is found to.
+static int32_t frame_line_reach(const Page *c, bool down, int32_t at, int32_t in, int32_t out)
+{
+    if (in == out || frame_view_reachable(c, down ? at : out, down ? out : at))
+        return out;
+    while (out - in > 1 || in - out > 1) {
+        int32_t mid = in + (out - in) / 2;
+        if (frame_view_reachable(c, down ? at : mid, down ? mid : at))
+            in = mid;
+        else
+            out = mid;
+    }
+    return in;
+}
+
+// `seen` less what the page draws over it (a header that stays while the
+// page scrolls under it) and what a box round the frame cuts off: the line
+// is one widget as large as the frame, over everything the page paints, so
+// it is cut to where the pointer reaches the frame. That is asked at points,
+// from the middle out to each side and then at the corners, a corner not
+// reached cutting whichever side loses less; something small over the frame
+// and at none of them is drawn over. Empty when the middle is not reached.
+static os64_gui_rect_t frame_line_clear(const Page *c, os64_gui_rect_t seen)
+{
+    int32_t mx = seen.x + seen.w / 2, my = seen.y + seen.h / 2;
+    if (seen.w <= 0 || seen.h <= 0 || !frame_view_reachable(c, mx, my))
+        return (os64_gui_rect_t){0, 0, 0, 0};
+    int32_t x[2] = {frame_line_reach(c, false, my, mx, seen.x),
+                    frame_line_reach(c, false, my, mx, seen.x + seen.w - 1)};
+    int32_t y[2] = {frame_line_reach(c, true, mx, my, seen.y),
+                    frame_line_reach(c, true, mx, my, seen.y + seen.h - 1)};
+    for (int32_t i = 0; i < 4; i++) {
+        int32_t *side = &x[i & 1], *end = &y[i >> 1];
+        if (frame_view_reachable(c, *side, *end))
+            continue;
+        int32_t sx = frame_line_reach(c, false, *end, mx, *side), sy = frame_line_reach(c, true, *side, my, *end);
+        int64_t lost_x = (int64_t)(sx > *side ? sx - *side : *side - sx) * (y[1] - y[0] + 1);
+        int64_t lost_y = (int64_t)(sy > *end ? sy - *end : *end - sy) * (x[1] - x[0] + 1);
+        if (lost_x < lost_y)
+            *side = sx;
+        else
+            *end = sy;
+    }
+    return (os64_gui_rect_t){x[0], y[0], x[1] - x[0] + 1, y[1] - y[0] + 1};
+}
+
+// A frame's line for a file (frame_line.inc) over the frame's view, by the
+// climb `k` from its frame (NULL: none was taken), cut to `clip` and to
+// where the page leaves the frame uncovered (frame_line_clear): hidden while
+// the line's turn says the frame cannot show it, once the line has gone, and
+// when none of it is clear.
+static void frame_line_show(FormWidget *fw, const FrameClimb *k, os64_gui_rect_t v, os64_gui_rect_t clip)
+{
+    const Page *c = fw->page;
+    if (k == NULL || c->line == NULL || c->line->state != LINE_SHOWN) {
+        if (!fw->w->hidden)
+            control_hidden(fw, true);
+        return;
+    }
+    os64_gui_rect_t r = frame_line_rect(c, k);
+    int64_t x = (int64_t)v.x + r.x - g.sx, y = (int64_t)v.y + r.y - g.sy;
+    int64_t x0 = x > clip.x ? x : clip.x, y0 = y > clip.y ? y : clip.y;
+    int64_t x1 = x + r.w < (int64_t)clip.x + clip.w ? x + r.w : (int64_t)clip.x + clip.w;
+    int64_t y1 = y + r.h < (int64_t)clip.y + clip.h ? y + r.h : (int64_t)clip.y + clip.h;
+    os64_gui_rect_t clear = {0, 0, 0, 0};
+    if (x1 > x0 && y1 > y0)
+        clear = frame_line_clear(c, (os64_gui_rect_t){(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)});
+    widget_place(fw, fw->w->cls, x, y, r.w, r.h, clear, clear.w > 0);
+}
+
 static void frame_controls_place(Page *c, os64_gui_rect_t v)
 {
     c->fw_place_owed = false;
@@ -23206,6 +23379,10 @@ static void frame_controls_place(Page *c, os64_gui_rect_t v)
         FormWidget *fw = g.fw[i];
         if (fw->page != c)
             continue;
+        if (fw->kind == FW_OFFER) {
+            frame_line_show(fw, climbed ? &k : NULL, v, clip);
+            continue;
+        }
         const flow_box_t *b = control_box(fw);
         if (b == NULL)
             continue;
@@ -23379,13 +23556,13 @@ static void forms_spans(void)
 }
 
 // The element a page widget stands for (a form control's or a player's),
-// NULL for any other widget: what focus and keys at the widget are, to
-// the page; in `*page`, when asked, the Page whose document it is in (a
-// player's is the root's).
+// NULL for any other widget, a frame's line for a file among them: what
+// focus and keys at the widget are, to the page; in `*page`, when asked,
+// the Page whose document it is in (a player's is the root's).
 static const os64_html_node_t *page_widget_node_in(const os64_ui_widget_t *w, Page **page)
 {
     for (int32_t i = 0; i < g.nfw; i++)
-        if (g.fw[i]->w == w) {
+        if (g.fw[i]->w == w && g.fw[i]->node != NULL) {
             if (page != NULL)
                 *page = g.fw[i]->page;
             return g.fw[i]->node;
@@ -29262,7 +29439,7 @@ static void page_navigate(Page *p, const char *url, const PageAsk *ask)
         if (!posts && page_place(p, url))
             frame_fragment_go(p, url);
         else
-            frame_navigate_to(p, url, ask, ask != NULL ? ask->at_us : 0);
+            frame_navigate_to(p, url, ask, ask != NULL ? ask->at_us : 0, frame_ask_pressed(ask));
         return;
     }
     root_navigate(p, url, ask);
@@ -29369,7 +29546,7 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
     PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,
                    nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted, nav->asked_us, nav->blob, NULL,
-                   WAY_ASK_GO, false, nav->sandbox};
+                   WAY_ASK_GO, false, nav->sandbox, nav->activated};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
         page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
@@ -29384,12 +29561,12 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
         // address, an empty about:srcdoc), and for a document an
         // about:srcdoc address made (DEBTS.md).
         if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {
-            frame_navigate_to(p, NULL, &ask, ask.at_us);
+            frame_navigate_to(p, NULL, &ask, ask.at_us, frame_ask_pressed(&ask));
             return;
         }
         char again[OS64_FETCH_URL_MAX];
         os64_strcopy(again, sizeof(again), p->way.url);
-        frame_navigate_to(p, again, &ask, ask.at_us);
+        frame_navigate_to(p, again, &ask, ask.at_us, frame_ask_pressed(&ask));
     } else if (p == &g.page) {
         // The page's reload; a page not yet shown reloads nothing, as when
         // it asks for its own (navigation_perform).
@@ -33190,6 +33367,15 @@ static bool frame_control_reachable(const Page *c, const flow_box_t *b, const os
         if (n == node)
             return true;
     return false;
+}
+
+// Whether the pointer at window point (x, y) reaches frame `c`'s view, on
+// no box of its document or on any.
+static bool frame_view_reachable(const Page *c, int32_t x, int32_t y)
+{
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    return h.at[h.n - 1].page == c;
 }
 
 // The element of `p`'s document under window point (x, y): the root's
@@ -39515,6 +39701,10 @@ static const char *download_ask(const char *url, const char *referrer, const way
         return "no memory";
     }
     s_ask.blob = os64_dom_blob_hold(blob);
+    // The dialog opens at the pass's downloads_turn. An ask made after that
+    // (a frame's, in the frames' turn) waits for the next pass, which
+    // nothing else need start.
+    (void)os64_gui_event_ring(g.win, BELL_DOWNLOAD);
     return NULL;
 }
 
@@ -41172,9 +41362,9 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     // The asker's base and encryption do not cross the pipe: an
     // about:blank it asks a frame here for resolves no relative reference
     // and reads as in the clear (DEBTS.md). Nor does its sandbox word.
-    PageAsk ask = {from, &origin, false,
-                   replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace,
-                   NULL, false, 0, NULL, NULL, WAY_ASK_GO, false, 0};
+    bool activated = (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0;
+    PageAsk ask = {from, &origin, false, replace || page_navigation_replaces(p, activated), replace,
+                   NULL, false, 0, NULL, NULL, WAY_ASK_GO, false, 0, activated};
     page_navigate(p, address, &ask);
 }
 
@@ -43420,7 +43610,8 @@ static void ui_dispatch(const os64_gui_event_t *ev)
 // page TOUCHED (Page.touched), HTML's sticky activation as the window sees
 // it, script or none. Every entry of its document stops being passed over
 // by Back and Forward, as in Chrome: a page somebody used is one they may
-// want to come back to.
+// want to come back to. A press on a frame's line for a file is on the
+// window's own words, and touches no page.
 static void page_touch_note(const os64_gui_event_t *ev)
 {
     if (g.page.touched || g.page.tree == NULL)
@@ -43430,7 +43621,7 @@ static void page_touch_note(const os64_gui_event_t *ev)
         const os64_gui_rect_t *r = &g.view.bounds;
         int32_t x = ev->mouse.x, y = ev->mouse.y;
         touch = !g.view.hidden && x >= r->x && y >= r->y && x < r->x + r->w && y < r->y + r->h &&
-                !(g.bar.up && in_bar(x, y));
+                !(g.bar.up && in_bar(x, y)) && !frame_line_at(x, y);
     } else if (ev->type == OS64_GUI_EVENT_KEY_DOWN) {
         touch = g.ui.focus != NULL && (g.ui.focus == &g.view || page_widget_node(g.ui.focus) != NULL) &&
                 !(ev->key.modifiers & (OS64_GUI_MOD_CTRL | OS64_GUI_MOD_ALT)) && ev->key.ascii != 0x1B;
@@ -44129,6 +44320,7 @@ int main(int argc, char **argv)
         frames_resources();
         tr_call(YONDER_TR_FRAME_LAYOUTS);
         bool frames_owed = frames_lay_out();
+        frame_lines_turn();
         forms_frames_turn();
         lt_step(YONDER_LT_PAINT);
         tr_call(YONDER_TR_PAINT);

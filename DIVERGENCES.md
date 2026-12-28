@@ -349,10 +349,12 @@ page's script can see them.
 - **A file sent to a frame is asked about, never saved unasked.** Chrome
   159 saves a file a frame is sent to, a page's own `src` included, without
   a word (IFRAME.md § A file aimed at a frame). yonder asks first, with
-  the question a page's own file is asked with, so a page that embeds a
-  file puts that question up as it loads, and nothing reaches the disk
-  without a Yes. A `data:` file (DEBTS.md) and a file that answers a POST,
-  both of which Chrome saves, are not saved here, in a frame or in a page.
+  the question a page's own file is asked with, and nothing reaches the
+  disk without a Yes. A file a page only embeds, which nobody pressed for,
+  raises no question: the frame's box names it and has a Save button
+  (IFRAME.md § A file nobody pressed for). A `data:` file (DEBTS.md) and a
+  file that answers a POST, both of which Chrome saves, are not saved here,
+  in a frame or in a page.
 - **A frame's navigation aborts its document at the frames' turn, not
   inside the act that asked.** Chrome 159 aborts the document a frame
   shows as the navigation starts, as HTML's navigate does (the frames-f3

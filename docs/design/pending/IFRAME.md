@@ -1649,11 +1649,15 @@ time, its refusals, and a fetch of its own after the person's Yes. The
 request that fetches it is the frame's navigation over again: an iframe's
 Fetch Metadata, its initiator and Referer, and activation when a person's
 press asked. Chrome 159 saves it whoever asked and pressed or not, a
-frame's own `src` as its page loads included, so yonder asks in all of
-them, and in a frame of another site, one not displayed or 0 by 0, and
-after a redirect.
+frame's own `src` as its page loads included, and in a frame of another
+site, one not displayed or 0 by 0, and after a redirect. yonder asks in all
+of them but one: a file nobody pressed for that would be the frame's first
+document is offered in the frame's box and raises no question (§ A file
+nobody pressed for, below). A PDF is where the two part: Chrome shows it in
+the frame and asks nothing (`named/chrome_door_disp.txt`), and yonder has
+no viewer, so to it a PDF is a file as any other (DEBTS.md).
 
-| what came | what happens |
+| what came | what happens, where a question is raised |
 |---|---|
 | a file by GET, http or https | asked about, by its server's name or its address's |
 | a file by POST | not saved, since a GET of the address cannot fetch it: the status line and the record say so |
@@ -1685,11 +1689,79 @@ frame's document its response sandboxes may not send itself to a file, by
 script, link or a frame of its own, while the page round it, unsandboxed,
 may send that frame to one (`named/chrome_door_own.txt`). The
 record's line is `frame file <address>:` with the type, or `FAILED frame: a
-file, not saved (why)`, or `FAILED sandbox:`. There is no bound on files
-nobody pressed for, in a page or a frame (DEBTS.md). Cases:
+file, not saved (why)`, or `FAILED sandbox:`. There is no bound on the
+questions a page can raise with files nobody pressed for (DEBTS.md). Cases:
 `tools/test_yonder_frame_files.inc` (`YONDER_FRAMES_ONLY=files`) and
 `tools/test_way_fetch_host.c`; the captures are the frames-f3 kit's
 `named/chrome_door_*.txt`.
+
+**A file nobody pressed for.** A question takes the window's keys and clicks
+until it is answered, so one must not come up because a page EMBEDS a file.
+Once the file's head is known, the first of these rows that fits says what
+happens:
+
+| the ask | what happens |
+|---|---|
+| the frame's sandbox, or the asking document's, has no `allow-downloads` | nothing asked, nothing drawn, the record says why; `allow-downloads` given later brings nothing back for that file |
+| a person pressed: a link or form of theirs, or a script's ask while the ASKING document's activation was live (a Download button whose listener gives a hidden frame the address) | the question, above |
+| nobody pressed, and the frame has shown a document of its own or been written into | the question: a script's navigation, as a page's own is |
+| nobody pressed, and the frame still holds the document it was born with | THE LINE |
+
+The last row is any depth and any site, a `src` a script sets later on an
+empty frame, a second file into a frame showing a line, a reload of the
+page and Back to it. The activation is the asking document's alone: a press
+in the page arms no other site's frame in it, and one already spent or run
+out arms nothing. Nor does it arm an iframe the page's own markup brings,
+in a page still arriving when the person first clicks in it: libhtml says
+which iframes its parser put there (`os64_html_iframe_parsed`), and only one
+a script made, wrote as a fragment or gave its address is a script's ask.
+
+THE LINE is a widget over the frame's view, one of the frame's own run of
+the widget list (`frame_line.inc`, `offer.h`), so it is placed and reached
+by Tab as a control of the frame's is. A widget is painted over all the page
+draws, so the line is cut to where the pointer reaches the frame: under a
+header that stays while the page scrolls, or in a box that cuts the frame,
+the rest of it shows. That is judged at the middle, out to each side and at
+the corners; something small over the frame and at none of those is drawn
+over.
+
+It says the file's name (as the question would offer it), its kind in a
+person's words, its size when the head gave one, and its host when its site
+is not the top page's, so a line inside another site's frame cannot pass
+for the page's own; and it has a Save button. The name, the type and the
+host are a server's words: each is cut to its part of the box, a name
+keeping its extension and a host its end. A smaller box gets one line, then
+Save alone, and under that the line counts as not shown. Another site's file
+has no Save alone, and no form at all in a box where its host, or the last
+twelve bytes of a long one, could not be read.
+
+Nothing past the head is fetched for it: the load ends there, and what came
+in the head's own packets is dropped. SAVE IS A PRESS: it goes through
+`download_ask` with activation set and the frame's own load as the
+initiator, so the page's refusals stand, and the file is fetched whole after
+the person's Yes. No document hears the press or the key, and it neither
+touches the page nor activates it. The line stays after the question, to be
+pressed again.
+
+| state | on the glass | the record |
+|---|---|---|
+| shown | the line; the status row says nothing | `frame file <address>: <type>, not a page: a line in the frame offers it` (an attachment's says "sent as an attachment" for "not a page") |
+| not shown: no box, too small, or a script put something in the empty document | nothing; the status row says once "A file came for a part of this page that is not shown: <name>." | "... its frame is not shown, so nothing offers it" |
+| the box not laid out yet | nothing | "... its frame is not drawn yet, so nothing offers it yet" |
+| cannot be saved from here (a `data:` file, a POST's) | the line, "It cannot be saved from here.", no Save | `FAILED frame: a file, not saved (why)` |
+| Save pressed | the question | "... offered to save, by the line in the frame" |
+| another file, nobody pressing | that file's line in its place | a line of its own beside the first's (the record is by address, so two frames with one file's address share a line, the last to change it speaking) |
+| the frame's document replaced or written into, the frame removed, the page left | the line goes; a question it raised stays | nothing more |
+
+What a script sees is what it sees of any file a frame is sent to: no
+`load` at the iframe, the page's `load` on time, and about:blank still
+there. Chrome's answers are the same for an archive; for a PDF it fires
+`load` and commits the viewer's document, and here no document came (the
+PDF row of DEBTS.md has the cost). A file that comes for a frame nobody can
+see is said and not offered (DEBTS.md). `object` and `embed` load nothing
+here. Cases: `tools/test_yonder_frame_line.inc`, in the same group; the
+captures are `named/chrome_born.txt`; the page read by eye is
+`tools/pages/frame-embed.html`.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A

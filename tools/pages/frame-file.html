@@ -15,9 +15,11 @@ button{font:inherit}
 <h1>A file aimed at a frame</h1>
 <p>The two green frames count the seconds. Each step sends one of them to
 <code>frame-file.zip</code>, a small zip file. A frame cannot show a zip, so
-the browser asks whether to save it, and the frame goes on counting.
-(Scripts and frames must be on in <code>yonder.conf</code>, and the page
-served by <code>tools/pages_serve.py</code>.)</p>
+the browser asks whether to save it, and the frame goes on counting. A file
+put in an empty frame, with nobody pressing, asks nothing: that is
+<a href="frame-embed.html">frame-embed.html</a>. (Scripts and frames must be
+on in <code>yonder.conf</code>, and the page served by
+<code>tools/pages_serve.py</code>.)</p>
 <p><iframe name="plain" id="plain"></iframe>
 <iframe name="boxed" id="boxed" sandbox="allow-scripts"></iframe></p>
 <ol>
@@ -29,7 +31,8 @@ off for two seconds. The same question comes, though nobody pressed for the
 file itself: a script asked. Press Cancel. The left frame still counts.</li>
 <li><a href="frame-file.zip" target="boxed">Press this link.</a> It is aimed
 at the right frame, which is not allowed to download. Nothing is asked, and
-the right frame still counts.</li>
+the right frame still counts. The row at the bottom of the window will say
+<b>FAILED 1</b>: that is this refusal, and it is right.</li>
 <li>Look at the line below. It must still say each frame has loaded
 once.</li>
 </ol>

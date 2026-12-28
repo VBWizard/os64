@@ -39,7 +39,8 @@ typedef struct Followed {
     // origin, encryption and sandbox word (`restrictions`). The snapshot's
     // other fields are the policy's and are not written.
     os64_dom_frame_nav_snapshot_t from;
-    bool by_person, replace;
+    // `activated`: a person's act, or the asker's activation live (PageAsk).
+    bool by_person, activated, replace;
     way_ask_t way;
     uint64_t at_us;
     os64_dom_blob_t *blob;              // held
@@ -77,7 +78,8 @@ static void followed_perform(Page *p)
     PageAsk ask = {.from = f->from.source_url, .origin = &f->from.source_origin, .by_person = f->by_person,
                    .replace = f->replace, .base = f->from.source_base[0] != '\0' ? f->from.source_base : NULL,
                    .encrypted = f->from.source_encrypted, .at_us = f->at_us, .blob = f->blob,
-                   .request = &f->request, .way = f->way, .sandbox = (uint32_t)f->from.restrictions};
+                   .request = &f->request, .way = f->way, .sandbox = (uint32_t)f->from.restrictions,
+                   .activated = f->activated};
     page_navigate(p, f->url, &ask);
     followed_free(f);
 }
@@ -399,6 +401,7 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
         !(os64_strlen(f->from.source_url) >= 7 && os64_memcmp(f->from.source_url, "file://", 7) == 0))
         f->from.source_url[0] = '\0';
     f->by_person = by_person;
+    f->activated = activated;
     f->replace = page_navigation_replaces(target, link && activated);
     f->way = !link ? WAY_ASK_SEND : by_person ? WAY_ASK_NEVER : WAY_ASK_GO;
     f->at_us = (uint64_t)yonder_now_us();
