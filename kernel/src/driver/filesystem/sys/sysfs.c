@@ -27,7 +27,7 @@
 //
 //   /sys/                        the root: "bluetooth", "bus", "console", "cpu", "memory", "net",
 //                                "acpi", "block", "cache", "conf", "gui", "log", "mounts",
-//                                "openfiles", "random", "shlib", "clipboard", "appearance", "decorations", "mouse", "usb", "audio",
+//                                "openfiles", "random", "shlib", "clipboard", "appearance", "decorations", "switcher", "mouse", "usb", "audio",
 //                                "mediakeys"
 //   /sys/boot-kernel             the exact ELF handed to this boot by Limine
 //   /sys/acpi                    everything the firmware's ACPI tables
@@ -137,6 +137,7 @@
 //                                each write compares and publishes atomically.
 //                                Store and rulings: appearance.c, APPEARANCE.md
 //
+//   /sys/switcher                task switcher preferences and prepared assets
 //   /sys/decorations             prepared window decoration: generation plus
 //                                content fingerprint and length on read;
 //                                staged compare-and-publish commands on write.
@@ -229,6 +230,7 @@
 #include "os64/mouse.h"
 #include "decorations.h"
 #include "os64/decoration.h"
+#include "os64/switcher.h"
 #include "clipboard.h"      // /sys/clipboard — the snarf store behind the file
 #include "console_font.h"   // /sys/console/font — the VTs' face, and its door
 #include "shared_object.h"  // /sys/shlib — the loaded-shared-object registry
@@ -430,6 +432,7 @@ typedef enum
 	SYS_NODE_OPENFILESFILE, // /openfiles — the open-file registry (lsof's deep half)
 	SYS_NODE_MOUSE, // /mouse — per-device pointer preferences and live devices
 	SYS_NODE_DECORATIONS,
+	SYS_NODE_SWITCHER,
 	SYS_NODE_APPEARANCE, // /appearance — session appearance generation and payload
 	SYS_NODE_CLIPFILE,   // /clipboard — the system clipboard (2026-08-21)
 	SYS_NODE_SHLIBFILE,  // /shlib — every loaded shared object (2026-08-22)
@@ -657,6 +660,11 @@ static void sys_parse_path(const char *path, sys_path_t *out)
 		out->type = SYS_NODE_MOUSE; return;
 	}
 
+	if (strcmp(comp, "switcher") == 0) {
+		if (synth_next_component(path, &pos, comp, sizeof(comp))) return;
+		out->type = SYS_NODE_SWITCHER;
+		return;
+	}
 	if (strcmp(comp, "decorations") == 0) {
 		if (synth_next_component(path, &pos, comp, sizeof(comp))) return;
 		out->type = SYS_NODE_DECORATIONS;
@@ -2717,7 +2725,8 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 	// no contract for these command or immutable-snapshot interfaces.
 	bool is_probe = (sp.type == SYS_NODE_CPUFILE && strcmp(sp.name, "probe") == 0);
 	bool is_clip  = (sp.type == SYS_NODE_CLIPFILE);
-	bool is_decoration = (sp.type == SYS_NODE_DECORATIONS);
+	bool is_switcher = sp.type == SYS_NODE_SWITCHER;
+	bool is_decoration = is_switcher || sp.type == SYS_NODE_DECORATIONS;
 	bool is_mouse = (sp.type == SYS_NODE_MOUSE);
 	bool is_mediakeys = (sp.type == SYS_NODE_MEDIAKEYS);
 	bool is_appearance = (sp.type == SYS_NODE_APPEARANCE);
@@ -2832,10 +2841,10 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		decoration_pending_t *pending = NULL;
 		if (mode[0] == 'r') {
 			if (!synth_text_init(&text, OS64_DECOR_STATUS_MAX)) return -1;
-			int n = decorations_status(text.buf, text.cap);
+			int n = decorations_status(text.buf, text.cap, is_switcher);
 			if (n < 0) { kfree(text.buf); return -1; }
 			text.len = (size_t)n;
-		} else if (!(pending = decorations_begin())) return -1;
+		} else if (!(pending = decorations_begin(is_switcher))) return -1;
 		sys_file_handle_t *dh = synth_snapshot_publish(vfs_file, &text, path, vfs_fs,
 			sizeof(sys_file_handle_t), FILETYPE_SYSFILE);
 		if (!dh) { decorations_discard(pending); return -1; }
@@ -3298,7 +3307,7 @@ static int sys_read_dir(vfs_directory_t *vfs_dir, os64_dirent_t *entry)
 			// a listing that drops a name reads exactly like a name that
 			// does not exist.)
 			static const char *kSysRootDirs[] = { "bluetooth", "bus", "console", "cpu", "memory", "net" };
-			static const char *kSysRootFiles[] = { "acpi", "block", "boot-kernel", "cache", "conf", "gui", "log", "mounts", "openfiles", "random", "shlib", "clipboard", "appearance", "decorations", "mouse", "usb", "audio", "mediakeys" };
+			static const char *kSysRootFiles[] = { "acpi", "block", "boot-kernel", "cache", "conf", "gui", "log", "mounts", "openfiles", "random", "shlib", "clipboard", "appearance", "decorations", "switcher", "mouse", "usb", "audio", "mediakeys" };
 			const int kDirCount  = (int)(sizeof(kSysRootDirs) / sizeof(kSysRootDirs[0]));
 			const int kFileCount = (int)(sizeof(kSysRootFiles) / sizeof(kSysRootFiles[0]));
 			if (h->index < kDirCount)
@@ -3318,6 +3327,8 @@ static int sys_read_dir(vfs_directory_t *vfs_dir, os64_dirent_t *entry)
 					entry->size = clipboard_length();
 				if (strcmp(name, "appearance") == 0)
 					entry->size = appearance_length();
+				if (strcmp(name, "switcher") == 0)
+					entry->size = sizeof(os64_switcher_status_t);
 				h->index++;
 				return 1;
 			}
@@ -3577,6 +3588,10 @@ static int sys_stat(const char *path, os64_dirent_t *entry, vfs_filesystem_t *vf
 		case SYS_NODE_MOUSE:
 			strncpy(entry->name, "mouse", OS64_DIRENT_NAME_MAX);
 			entry->size = sizeof(os64_mouse_snapshot_t);
+			return 0;
+		case SYS_NODE_SWITCHER:
+			strncpy(entry->name, "switcher", OS64_DIRENT_NAME_MAX);
+			entry->size = sizeof(os64_switcher_status_t);
 			return 0;
 		case SYS_NODE_DECORATIONS:
 			strncpy(entry->name, "decorations", OS64_DIRENT_NAME_MAX);

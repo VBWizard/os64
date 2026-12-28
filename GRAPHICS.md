@@ -818,11 +818,11 @@ still reaches the app) extended from the mouse to the keyboard:
 
 | Chord | Does | Notes |
 |---|---|---|
-| **Alt+Tab** / Shift+Alt+Tab (or Up/Down) | cycle focus | MOST-RECENTLY-USED order, not z-order; quick press = toggle between the two most recent; hold Alt and keep tabbing to walk the whole ring; **passing through a window is not using it** — only the one you release Alt over becomes recent (Chris's nit, first hour on the P5). A vertical strip of titles shows the walk, and **nothing in the scene moves until you let go**. A minimized window is in the ring, drawn dim, and comes back only if you release ON it — see the switcher chapter for the rule that had to die first |
+| **Alt+Tab** / Shift+Alt+Tab (or Up/Down) | cycle focus | MOST-RECENTLY-USED order, not z-order; quick press = toggle between the two most recent; hold Alt and keep tabbing to walk the whole ring; **passing through a window is not using it** — only the one you release Alt over becomes recent (Chris's nit, first hour on the P5). Classic and Gallery highlight the destination without raising it. Minimized windows stay in the ring and come back when chosen |
 | **Ctrl+Alt+P** | pin on top (toggle) | two bands in the z-list, pinned above all; white square at the bar's right end; a client cannot ask for it at create (`gui_client.c` masks the flag — a self-pinning app is a pop-up ad) |
 | **Ctrl+Alt+T** | hide/show titlebar | content stays put, the frame's top edge moves; 1px border stays; `OS64_GUI_WINDOW_NO_DECORATIONS` honored at create too |
 | **Ctrl+Alt+M** / titlebar double-click | maximize (toggle) | restore frame remembered; a manual move or resize clears it; raises, so a focused-but-buried window still visibly answers |
-| **Ctrl+Alt+N** | minimize | off the glass, not hit-tested, occludes nothing, alive; focus goes to the most recent visible window; Alt+Tab brings it back — release the hold ON its dim row |
+| **Ctrl+Alt+N** | minimize | off the glass, not hit-tested, occludes nothing, alive; focus goes to the most recent visible window; Alt+Tab brings it back — release Alt on the marked entry |
 | **Ctrl+Alt+F** | full screen (toggle) | the window over the whole screen with no chrome, then back exactly where it was (maximized again if it was); the same verb a program asks with `os64_gui_window_set_full_screen`, and the person's way out of one that took the screen and ignores the keyboard. Declined for a window whose minimum or reservation the screen does not fit. While it or its popup has focus it is above every band, pinned windows too; another window taking focus drops it beneath, still full screen (`GUI_WINDOW_FULL_SCREEN` in `window.h` has the whole state) |
 | `/home/desktop.conf` → `/etc/desktop.conf` | background | `color = 0xRRGGBB`, optional `image = /path` — **PPM (P6), BMP, PNG or JPEG, by magic bytes through libimage**, centered, never scaled (a `screendump` can be the wallpaper). Read by **`/bin/desktop`** since 2026-08-25, which paints it into a bottom-band WINDOW; `gui/desktop.c` and its in-kernel PPM decoder are deleted. With no shell running, the compositor's test pattern is what shows — it is the floor, and it stayed in the kernel for exactly that reason |
 | `/home/gclock.conf` → `/etc/gclock.conf` | clock window state | `Position = x,y`, `Titlebar = on|off`, `Pinned = true|false`; no file = `(280,10)`, titlebar on, unpinned |
@@ -901,42 +901,29 @@ as-feedback there was no other way to show the user where they were. A
 visible list is the other way, and it is what every desktop grew for the
 same reason.
 
-**THE LIST IS VERTICAL — one window per row.** Fable's design said a
-horizontal strip of cells, on the Windows 3.1 (1992) precedent. Chris asked
-the question that undid it — *"what's in each box? The name of the app?"* —
-and the answer settles the layout: the box holds a TITLE, and every
-horizontal switcher you have ever seen holds an ICON. Icons are square,
-small, and sixteen fit across a screen; titles are wide, variable, and
-getting wider (Chris, same conversation, taking the job: *"I agree with you
-that each window should have a descriptive title"*). Sixteen windows
-sharing 1024 pixels leaves 61 per cell = **five characters** — `gterm`,
-`scrib`, `bounc` — and it degrades further the better the titles get. The
-same sixteen stacked cost 384 pixels of height, fit inside 640x480, and
-show all 32 characters.
+### Views and settings
 
-The lineage backs the arithmetic. The vertical list of window titles is the
-older and specifically Unix answer — twm's window menu (1987), then fvwm's
-`WindowList` (1993) — reached by people who also had no icons to show; even
-Microsoft's own pre-icon Task List (Alt+Esc, Windows 3.0) was a vertical
-list box, and went horizontal only once there were icons to put in it.
+**Classic** is a vertical list. **Gallery** lays out a row of window
+previews and wraps to additional rows. Both keep the selected entry visible
+when the full list would run off screen. A contrast-checked marker identifies
+the selection even if menu colours coincide. Minimized windows have a short
+line at the right of the caption. Classic softens their unselected titles
+and Gallery darkens their previews by about 35%.
 
-### What changed
+The kernel starts in Classic with a built-in palette and the boot font.
+It draws icons when enabled and supplied by a publisher. A desktop can
+supply a prepared font and a menu palette through `/sys/switcher` without
+changing window decorations. At screen heights of 1200 pixels or more,
+lines up to 18 pixels tall are doubled, including the boot font.
+The compositor needs no settings process to handle a keystroke.
 
-- **While Alt is held, NOTHING in the scene moves.** No raise, no restore,
-  no focus change, no recency stamp. The z-order the user had is the z-order
-  they keep until they let go. The old raise-per-step is gone, and with it
-  the `focusSerial` save/restore that used to undo the stamp `wm_raise`
-  takes — nothing needs undoing when nothing happens.
-- **A strip appears** on the first Tab: centered, one ROW per window in the
-  recency ring (`wm_recency_ids`, most recent first), the title in each row,
-  the current step highlighted. Minimized windows are in the ring and drawn
-  dimmed (gray text) so "bring back the one I hid" is a visible choice, not
-  a guess. 16 rows max (`ALTTAB_RING_MAX`); the strip is sized to the count.
-- **The snapshot now carries titles and dim flags**, not just ids. The draw
-  path then dereferences no window at all, and the picture cannot reflow
-  under the user's hand mid-walk. The switcher moves no window during a
-  hold, but a client can rename one (`gui_window_set_title`): its row keeps
-  the name it had when the hold began until Alt is released.
+### Keyboard behaviour
+
+- The first Tab snapshots up to 16 eligible windows in focus-recency order
+  (`wm_recency_ids`). Each entry records its id, title, encoding, icon and
+  minimized state. A rename appears on the next hold.
+- Stepping does not raise, focus or restore a window. Applications may keep
+  drawing while the overlay is visible.
 - **Tab / Shift+Tab move the highlight, and so do Up/Down.** Nothing else.
   The vertical arrows are free precisely because the keyboard driver spends
   Alt+Left/Right on the virtual-terminal cycle: horizontal arrows walk
@@ -958,50 +945,29 @@ list box, and went horizontal only once there were icons to put in it.
 
 ### Where it lives
 
-A scene layer in `composite_locked`: desktop → windows → band → **switcher**
-→ cursor. It is NOT a window (no `window_t`, no owner, no event queue, not
-in the z-list, not hit-testable) — the rubber band (`band_composite`) is the
-precedent: compositor-owned pixels drawn straight into the backbuffer for a
-rect the compositor damages itself. `switcher_composite(backbuffer, damage)`
-draws it, `switcher_layout_locked()` sizes it once per hold, and
-`switcher_damage_locked()` republishes the whole strip rect on every
-highlight move — the band damages four thin edges because it is
-window-sized and moves per mouse packet; the strip is small, moves once per
-keystroke, and repaints its highlight in the middle of itself, so the union
-is both simpler and cheaper than the bookkeeping that avoids it.
-(It sits above the band rather than below it, being the more modal of the
-two; in practice they cannot coexist, one needing a Ctrl+Alt mouse drag and
-the other Alt held.)
+`composite_locked` draws the switcher between the resize band and the
+cursor. `kernel/src/gui/switcher.c` paints into the intersection of the
+panel and the current damage rectangle. It damages the panel on selection
+changes and dismissal. The compositor handles the keyboard and owns the
+overlay without opening a window or starting an application.
 
-Row geometry: 8x16 glyphs (`surface_draw_text`), rows at `SWITCHER_ROW_H`
-(24) pitch, all rows one width — the longest title plus padding, clamped to
-the screen — and titles clipped to the character count that width admits.
-The clip is structural, not remembered: `surface_draw_text` paints an
-OPAQUE background per glyph, so a title allowed to run past its row would
-repaint the frame beside it. Strip = rows + border, centered.
+`/sys/switcher` has two independent generation checks. A writer can
+update the preference record or stage the icon table and a
+prepared decoration bundle through the BEGIN/DATA/COMMIT protocol, separate
+from the installed window frame. A hold borrows its original assets through
+dismissal. Replacement and reclamation use the GUI lock for ownership
+transfer and release retired memory outside it.
 
-The strip reads the active chrome palette through `wm_titlebar_color` and
-`wm_border_color`, so its highlighted row follows the installed decoration.
-Those accessors use the compiled fallback until a decoration is applied.
-Switcher text remains on the bitmap font.
+After draining input, the compositor allocates Gallery scratch outside the
+GUI lock. It looks up each window by id under the lock and samples the
+published content and placed planes, respecting the blank interval across
+full-screen transitions. The lock can drop between windows. Captures are
+frozen for the hold and need at most 320 × 180 × 4 bytes per entry.
+Allocation refusal or insufficient space selects Classic for that hold.
+A quick toggle completed in one input drain skips capture.
 
-**No separator lines.** Each row is a tile laid on the dark slab and one
-pixel shorter than its pitch, so the frame shows through between them: the
-gap IS the separator. It costs no colour, no extra draw and no decision
-about how dark a divider should be, and it makes the highlighted row read as
-a raised tile rather than a painted stripe — which still works when two
-adjacent rows are the same grey. No translucency; there is none yet (known
-limitation 7).
-
-### What does not change
-
-- The toggle: a quick Alt+Tab (one Tab, release) still lands on the second
-  entry — the strip flashes for a frame and that is fine.
-- Recency semantics: passing through is still not using (the strip makes
-  that literal — nothing is touched until commit).
-- The USB/PS/2 rules: Tab by ASCII, hold ends on the first key event
-  without Alt.
-- Ctrl+Alt+N to minimize; Alt+F4 to close.
+`tools/test_switcher_host.sh` checks standalone Classic, scrolling, clipping, frozen previews,
+plane overlays, equal-colour selection, allocation refusal and asset lifetime.
 
 ### The trap this slice found: ESCAPE IS NOT `ascii == 0x1B`
 

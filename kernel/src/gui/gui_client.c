@@ -7,6 +7,7 @@
 // "arg i is a user pointer the dispatcher must range-check".
 
 #include "gui/gui_client.h"
+#include "os64/app_icon.h"
 #include "storage_alerts.h"
 #include "strings/strings.h"
 #include "gui/gui_internal.h"
@@ -399,6 +400,7 @@ int64_t gui_window_create(const char *title, int32_t x, int32_t y,
 		goto undo_pivot;
 	}
 
+	if (task) win->app_icon = os64_app_icon(task->exename);
 	if (primary)
 		strncpy(win->primary_app, task->exename, sizeof(win->primary_app) - 1);
 	if (pivot) {

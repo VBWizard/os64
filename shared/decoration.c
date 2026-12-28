@@ -242,13 +242,13 @@ static int32_t adjustment(const os64_decor_view_t *v, uint32_t left, uint32_t ri
 typedef struct { uint32_t glyph; int32_t x; size_t cluster; } placed_t;
 
 static void glyph_paint(const os64_decor_view_t *v, os64_decor_surface_t *s,
-    os64_decor_rect_t clip, uint32_t glyph, int32_t x, int32_t baseline, uint32_t color)
+    os64_decor_rect_t clip, uint32_t glyph, int32_t x, int32_t baseline, uint32_t color, int scale)
 {
     const os64_decor_glyph_t *g=&v->glyphs[glyph];
-    os64_decor_rect_t r={x+g->left,baseline+g->top,(int32_t)g->width,(int32_t)g->height}, c;
+    os64_decor_rect_t r={x+scale*g->left,baseline+scale*g->top,scale*(int32_t)g->width,scale*(int32_t)g->height}, c;
     if (!intersection(r,clip,&c)) return;
     for (int32_t y=c.y;y<c.y+c.h;++y) for (int32_t xx=c.x;xx<c.x+c.w;++xx) {
-        uint32_t a=v->masks[g->offset+(size_t)(y-r.y)*g->width+(xx-r.x)];
+        uint32_t a=v->masks[g->offset+(size_t)((y-r.y)/scale)*g->width+(xx-r.x)/scale];
         uint32_t *p=&s->pixels[(size_t)y*s->pitch+xx],value=0xff000000u;
         for (uint32_t shift=0;shift<24;shift+=8)
             value|=((a*((color>>shift)&255)+(255-a)*((*p>>shift)&255)+127)/255)<<shift;
@@ -318,6 +318,69 @@ static void button_paint(const os64_decor_header_t *h, os64_decor_surface_t *s,
     }
 }
 
+static int32_t title_run(const os64_decor_view_t *v, os64_decor_surface_t *s,
+    os64_decor_rect_t text, os64_decor_rect_t clip, int32_t center, int32_t baseline,
+    unsigned align, const char *title, size_t length, bool legacy_title, uint32_t color, int scale)
+{
+    os64_decor_rect_t tc;
+    if (s && !intersection(clip,text,&tc)) return 0;
+    placed_t placed[OS64_DECOR_TITLE_MAX*2];
+    size_t count=0,at=0,cluster=0;
+    int32_t pen=0,last_start=-1;uint32_t previous=UINT32_MAX;
+    while (at<length) {
+        os64_w1_cluster_t d=os64_w1_decode((const uint8_t *)title,length,at,legacy_title);
+        for (unsigned extra=0;extra<(d.extra_marker?2u:1u);++extra) {
+            uint32_t g=ordinal(v,extra?OS64_W1_MARKER:d.scalar);
+            int32_t delta=adjustment(v,previous,g);
+            if (previous!=UINT32_MAX && pen+delta>last_start) pen+=delta;
+            placed[count++]=(placed_t){g,pen,cluster};
+            last_start=pen;pen+=v->glyphs[g].advance;previous=g;
+        }
+        at=d.end;++cluster;
+    }
+    if (!s) return pixel(pen)*scale;
+    bool shortened=pen>(int64_t)text.w*64/scale;
+    uint32_t ellipsis=ordinal(v,0x2026);
+    int32_t ellipsis_x=pen;
+    if (shortened) {
+        int32_t room=text.w*64/scale-v->glyphs[ellipsis].advance;
+        while (count) {
+            size_t start=count-1;
+            while (start && placed[start-1].cluster==placed[count-1].cluster) --start;
+            int32_t end=placed[count-1].x+v->glyphs[placed[count-1].glyph].advance;
+            if (end<=room) break;
+            count=start;
+        }
+        ellipsis_x=count?placed[count-1].x+v->glyphs[placed[count-1].glyph].advance:0;
+        pen=ellipsis_x+v->glyphs[ellipsis].advance;
+    }
+    int32_t width=pixel(pen)*scale,x=text.x;
+    if (align==1) x=maximum(text.x,minimum(center-width/2,text.x+text.w-width));
+    if (align==2) x=maximum(text.x,text.x+text.w-width);
+    for (size_t n=0;n<count;++n)
+        glyph_paint(v,s,tc,placed[n].glyph,x+scale*pixel(placed[n].x),baseline,color,scale);
+    if (shortened) glyph_paint(v,s,tc,ellipsis,x+scale*pixel(ellipsis_x),baseline,color,scale);
+    return width;
+}
+
+int32_t os64_decor_label(const os64_decor_view_t *v, os64_decor_surface_t *s,
+    os64_decor_rect_t box, const char *title, size_t length, bool legacy, uint32_t color, int scale)
+{
+    if (!v || !v->header || length>OS64_DECOR_TITLE_MAX || (!title && length) ||
+        (scale!=1 && scale!=2)) return 0;
+    os64_decor_rect_t clip={0};
+    if (s) {
+        if (!s->pixels || s->width>INT32_MAX || s->height>INT32_MAX ||
+            s->pitch<s->width || (s->height && s->pitch>SIZE_MAX/4/s->height) ||
+            box.w<=0 || box.h<=0 || box.w>INT32_MAX/64 || box.x<INT32_MIN+1024 ||
+            box.y<INT32_MIN+1024 || (int64_t)box.x+box.w>INT32_MAX-1024 ||
+            (int64_t)box.y+box.h>INT32_MAX-1024) return 0;
+        clip=(os64_decor_rect_t){0,0,(int32_t)s->width,(int32_t)s->height};
+    } else box=(os64_decor_rect_t){0};
+    int baseline=box.y+(box.h-scale*(int)v->header->line_height)/2+scale*(int)v->header->baseline;
+    return title_run(v,s,box,clip,0,baseline,0,title,length,legacy,color,scale);
+}
+
 bool os64_decor_paint(const os64_decor_view_t *v, os64_decor_surface_t *s,
     os64_decor_rect_t frame, os64_decor_rect_t damage, bool titlebar, bool active,
     bool pinned, const char *title, size_t length, bool legacy_title, const os64_decor_state_t *state)
@@ -361,43 +424,8 @@ bool os64_decor_paint(const os64_decor_view_t *v, os64_decor_surface_t *s,
         fill(s,clip,(os64_decor_rect_t){text.x+text.w-8,text.y+(text.h-8)/2,8,8},color);
         text.w-=14;
     }
-    os64_decor_rect_t tc;
-    if (!intersection(clip,text,&tc)) return true;
-    placed_t placed[OS64_DECOR_TITLE_MAX*2];
-    size_t count=0,at=0,cluster=0;
-    int32_t pen=0,last_start=-1;uint32_t previous=UINT32_MAX;
-    while (at<length) {
-        os64_w1_cluster_t d=os64_w1_decode((const uint8_t *)title,length,at,legacy_title);
-        for (unsigned extra=0;extra<(d.extra_marker?2u:1u);++extra) {
-            uint32_t g=ordinal(v,extra?OS64_W1_MARKER:d.scalar);
-            int32_t delta=adjustment(v,previous,g);
-            if (previous!=UINT32_MAX && pen+delta>last_start) pen+=delta;
-            placed[count++]=(placed_t){g,pen,cluster};
-            last_start=pen;pen+=v->glyphs[g].advance;previous=g;
-        }
-        at=d.end;++cluster;
-    }
-    bool shortened=pen>(int64_t)text.w*64;
-    uint32_t ellipsis=ordinal(v,0x2026);
-    int32_t ellipsis_x=pen;
-    if (shortened) {
-        int32_t room=text.w*64-v->glyphs[ellipsis].advance;
-        while (count) {
-            size_t start=count-1;
-            while (start && placed[start-1].cluster==placed[count-1].cluster) --start;
-            int32_t end=placed[count-1].x+v->glyphs[placed[count-1].glyph].advance;
-            if (end<=room) break;
-            count=start;
-        }
-        ellipsis_x=count?placed[count-1].x+v->glyphs[placed[count-1].glyph].advance:0;
-        pen=ellipsis_x+v->glyphs[ellipsis].advance;
-    }
-    int32_t width=pixel(pen),x=text.x;
-    if (h->align==1) x=maximum(text.x,minimum(frame.x+frame.w/2-width/2,text.x+text.w-width));
-    if (h->align==2) x=maximum(text.x,text.x+text.w-width);
-    for (size_t n=0;n<count;++n)
-        glyph_paint(v,s,tc,placed[n].glyph,x+pixel(placed[n].x),frame.y+layout.baseline,color);
-    if (shortened) glyph_paint(v,s,tc,ellipsis,x+pixel(ellipsis_x),frame.y+layout.baseline,color);
+    (void)title_run(v,s,text,clip,frame.x+frame.w/2,frame.y+layout.baseline,h->align,
+                    title,length,legacy_title,color,1);
     return true;
 }
 
