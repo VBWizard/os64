@@ -38,6 +38,7 @@ WAY = 'bash tools/test_way_origin_host.sh'
 JOBS = 'bash tools/test_yonder_fetch_job_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=outliving bash tools/test_yonder_scripts_host.sh'
 FETCHES = 'bash tools/test_dom_host.sh --fetch'
+WORKERS = 'bash tools/test_dom_host.sh --worker'
 YONDERS = 'bash tools/test_yonder_host.sh'
 
 # (name, file, old, new, harness)
@@ -77,13 +78,13 @@ mutants = [
      '    os64_lock_release(&lane->lock);\n    // A seat', LANES),
     # 2. libdom: the call, and whose request goes on
     ('departing-page-cancels-all', DOM,
-     '    if (departing && r->outlives && r->network.leave != NULL)', '    if (false)', FETCHES),
+     '    if (departing && r->outlives && r->network.leave != NULL)', '    if (departing && false)', FETCHES),
     ('departing-page-cancels-none', DOM,
      '    if (departing && r->outlives && r->network.leave != NULL)',
      '    if (departing && r->network.leave != NULL)', FETCHES),
     ('an-abort-leaves-it-out', DOM,
      '    if (departing && r->outlives && r->network.leave != NULL)',
-     '    if (r->outlives && r->network.leave != NULL)', FETCHES),
+     '    if ((departing || true) && r->outlives && r->network.leave != NULL)', FETCHES),
     ('keepalive-not-said', DOM,
      '.initiator = OS64_DOM_BY_FETCH, .outlives = q->keepalive,', '.initiator = OS64_DOM_BY_FETCH,', FETCHES),
     ('beacon-to-any-scheme', DOM,
@@ -102,7 +103,7 @@ mutants = [
      '    answer = owner.is == D_OWNER_LIVE ? JS_NewBool(ctx, taken)',
      '    answer = owner.is == D_OWNER_LIVE ? JS_NewBool(ctx, taken || true)', FETCHES),
     ('worker-has-a-beacon', DOM,
-     '    if (!d_is_worker(dom) && dom->navigator != NULL) {', '    if (dom->navigator != NULL) {', FETCHES),
+     '    if (!d_is_worker(dom) && dom->navigator != NULL) {', '    if (dom->navigator != NULL) {', WORKERS),
     # 3. the lines
     ('beacons-preflight-says-beacon', ORIGIN,
      '    way_dest_t row = m->preflight ? WAY_DEST_EMPTY : m->dest;', '    way_dest_t row = m->dest;', WAY),
