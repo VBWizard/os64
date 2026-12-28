@@ -283,7 +283,7 @@ that hands its value to a shared function.
 | # | sink | kind, Chrome's sink name | libdom entry, today's conversion | TT-1 | TT-2 check site |
 |---|---|---|---|---|---|
 | 1 | Element.innerHTML | H, `Element innerHTML` | `node.c` property, then `d_content_set` (`d_string`, then parse) | `d_trusted_text` H, in `d_content_set` for innerHTML only: it also serves textContent, nodeValue, data and script.text | the same place, by member |
-| 2 | Element.outerHTML set | H, `Element outerHTML` | absent: libdom has the getter only | nothing | its entry, the day the setter is built |
+| 2 | Element.outerHTML set | H, `Element outerHTML` | `node.c` property, then `content.c` `outer_html_set` | `d_trusted_text` H, null being "" before it is asked | the same place |
 | 3 | insertAdjacentHTML | H, `Element insertAdjacentHTML` | `mixin.c` `insert_adjacent`, `d_string` | `d_trusted_text` H | the entry |
 | 4 | ShadowRoot.innerHTML | H, `ShadowRoot innerHTML` | `shadow.c` `shadow_member`, then `d_content_set` | as row 1 | as row 1 |
 | 5 | the HTMLUnsafe methods libdom has: set, append and prepend on Element and ShadowRoot; before, after and replaceWith on Element and CharacterData | H, `Element setHTMLUnsafe`, `ShadowRoot appendHTMLUnsafe` and so on; `Node beforeHTMLUnsafe`, `Node afterHTMLUnsafe` and `Node replaceWithHTMLUnsafe`, an Element's too | `members.c` `member`, then `d_html_member` | `d_trusted_string` H, by the verb | the same place |
@@ -359,18 +359,21 @@ the rows for every element never look at the element's name.
 | method | the callback's first argument | the rest | `this` | the callback's answer |
 |---|---|---|---|---|
 | createHTML, createScript, createScriptURL | the first argument by ToString; none given is a TypeError | every other argument as it was given, in order, unconverted, an undefined one counted | undefined | null and undefined give "", anything else by ToString |
-| createParserOptions | a new dictionary, whatever was given; none given is one argument | the same | undefined | as SetHTMLUnsafeOptions: null, undefined or an object; a string or a number is a TypeError |
+| createParserOptions | a new dictionary holding `runScripts`, true or false, whatever was given; none given is one argument | the same | undefined | as SetHTMLUnsafeOptions: null, undefined or an object; a string or a number is a TypeError |
 
-Two differences are named in the replay: Chrome's new dictionary has
-`runScripts` (DEBTS.md), and its error for a Symbol answer names the
-callback and the method both.
+One difference is named in the replay: Chrome's error for a Symbol answer
+names the callback and the method both. The answer's `runScripts`, read
+once, is what the options object made of it holds, and all that a member of
+the HTMLUnsafe family reads of it (`tt_html_runscripts.html`, section
+policy): the input's, or a property put on the object later, is not.
 
 **Who takes parser options** (`tt_hand_options.html`; for another realm's
 object, `tt_hand_realms.html`). Each takes (SetHTMLUnsafeOptions or
 TrustedHTMLParserOptions). An object a policy made is known by its brand,
 whatever its prototype and whichever realm made it, and none of its
 properties is read; a Proxy of one, an object made from the prototype and
-any other object are dictionaries, whose `sanitizer` is read.
+any other object are dictionaries, whose `runScripts` and `sanitizer` are
+read, in that order (parseHTMLUnsafe reads `sanitizer` alone).
 
 | method | in libdom |
 |---|---|
@@ -378,7 +381,7 @@ any other object are dictionaries, whose `sanitizer` is read.
 | beforeHTMLUnsafe, afterHTMLUnsafe, replaceWithHTMLUnsafe: Element, CharacterData | the same |
 | Document.parseHTMLUnsafe | `parse_html_unsafe`, by `d_html_options` |
 | streamHTMLUnsafe and the stream form of each partial | absent |
-| a policy's createParserOptions, given and answered | not the union: a trusted options object is a dictionary there, its `sanitizer` read, as in Chrome |
+| a policy's createParserOptions, given and answered | not the union: a trusted options object is a dictionary there, its members read, as in Chrome |
 
 ### 3.3 Lazy from birth
 
@@ -563,7 +566,7 @@ reviewed then.
 | factory, one per realm | the `trustedTypes` getter's first call in that realm, which makes the family if no other name has | its binding (not counted), the default policy (none or one), and the two empty values once read | the realm's teardown | the binding's drain, as `crypto`'s instance is |
 | policy | createPolicy, after every option is read and every check has passed | its binding (not counted, § 3.3b), its name and its captured callbacks (marked) | garbage; the default policy is also held by its factory | its class finalizer |
 | trusted value | a policy's createX, or the factory's empty values | its kind and its text (a JS string, marked) | garbage | its class finalizer |
-| TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | nothing: of the dictionary's members yonder refuses `sanitizer` and does not read `runScripts` (DEBTS.md), so one that converts holds nothing | garbage | the garbage collector (no finalizer) |
+| TrustedHTMLParserOptions | createParserOptions, once its input and the callback's answer have converted | `runScripts`, true or false, as one of two marks: yonder refuses `sanitizer` (DEBTS.md), so one that converts holds nothing else | garbage | the garbage collector (no finalizer) |
 | the eval hook's registration | `d_trusted_types_install`, at each binding's install (`JS_SetHostCodeForEval`); every binding of a runtime sets the same callback, so a second setting changes nothing | the callback; no state of its own | the runtime | the runtime's teardown |
 | TT-2: a document's policy list | the response's commit, and each meta the parser meets | the parsed directives and the original text | the document | the document's teardown |
 

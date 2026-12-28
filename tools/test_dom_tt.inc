@@ -37,8 +37,6 @@ static const char kTtDifferences[] =
     "function ttTags(sink){var out=[];capture.split('\\n').forEach(function(l){var p=l.split('|');"
     "if(p[0]==='none'&&p[1]===__ttrealm&&p[2]==='sink'&&p[3]===sink)out.push(p[4].split(' ').pop());});return out;}"
     "var differences=["
-    /* DEBTS.md, "outerHTML has no setter". */
-    "['^(window|frame|sandboxed)$','^sink\\\\|Element\\\\.outerHTML\\\\|','outerHTML has no setter (DEBTS.md)'],"
     /* TRUSTED_TYPES.md § 3.1, row 10. */
     "['^(window|frame|sandboxed)$','^sink\\\\|execCommand insertHTML\\\\|','libdom has no execCommand (TRUSTED_TYPES.md row 10)'],"
     /* A frame's document is the host's to make (IFRAME.md); the fixture
@@ -353,14 +351,6 @@ static const char kTtPageCompare[] =
     /* DEBTS.md, "A DataCloneError's message is not Chrome's". */
     "['clone','^(structuredClone|postMessage) throws DataCloneError: ','the clone refuses in its own words',"
     "function(c,h){return /^[A-Za-z]+ throws DataCloneError: /.test(h)&&c.split(':')[0]===h.split(':')[0];}],"
-    /* DEBTS.md, "`setHTMLUnsafe` and its family take no Sanitizer" (its
-     * runScripts half). */
-    "['arguments','[{]runScripts[}]','the options dictionary has no runScripts',"
-    "function(c,h){return c.replace('{runScripts}','{}')===h;}],"
-    "['arguments','^the runScripts handed on, ','the options dictionary has no runScripts',"
-    "function(c,h){return c.replace(/boolean (true|false)$/,'undefined undefined')===h;}],"
-    "['options',' a Proxy of trusted options = ','runScripts is not read',"
-    "function(c,h){return c.replace('proxy runScripts,','')===h;}],"
     /* TRUSTED_TYPES.md § 3.2, who takes parser options. */
     "['options','^methods of ','no stream methods',"
     "function(c,h){return c.replace(/stream[A-Za-z]+,?/g,'').replace(/,$/,'')===h;}],"

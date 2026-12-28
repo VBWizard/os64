@@ -737,7 +737,8 @@ static JSValue stringify(os64_dom_t *dom, JSContext *ctx, const DRange *r)
  * is text or a comment, and a body otherwise, in place of an HTML
  * document's html (d_body_context), or for one in no namespace or another
  * one (d_fragment_context). Its scripts are not marked started (innerHTML's and
- * insertAdjacentHTML's are), so each runs when the fragment is inserted. */
+ * insertAdjacentHTML's are), so each runs when the fragment is inserted,
+ * and each is async as one a script makes is. */
 static JSValue contextual_fragment(os64_dom_t *dom, JSContext *ctx, const DRange *r, const DString *markup)
 {
     Bounds b = bounds_of(r);
@@ -764,6 +765,7 @@ static JSValue contextual_fragment(os64_dom_t *dom, JSContext *ctx, const DRange
     os64_html_node_t *fragment = os64_html_parse_fragment(dom->document, element, markup->data, markup->length,
                                                           d_scripting(dom, node), &status);
     if (fragment == NULL) return d_html_error(ctx, status);
+    d_members_made(fragment);
     /* Initialize native ownership before exposing or upgrading the fragment. */
     JSValue wrapped = d_wrap_in(dom, ctx, fragment, document);
     if (JS_IsException(wrapped)) return wrapped;

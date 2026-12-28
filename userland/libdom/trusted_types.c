@@ -30,7 +30,7 @@
  * | the factory              | its binding, its default       | the `trustedTypes` getter's first call  |
  * |                          | policy, its two empty values   | in its realm                            |
  * |                          | once read                      |                                         |
- * | TrustedHTMLParserOptions | none (see createParserOptions) | createParserOptions                     |
+ * | TrustedHTMLParserOptions | none: its `runScripts`, a mark | createParserOptions                     |
  *
  * A record's strings and callbacks are traced by its class's gc_mark and
  * freed by its finalizer. The policies, values and options a member makes
@@ -41,7 +41,9 @@
  * are, so a record never outlives it. */
 
 static JSClassID value_slot, policy_slot, factory_slot, options_slot;
-static int options_mark;
+/* What an options object's opaque points at: its `runScripts`, false or
+ * true. */
+static int options_mark, options_run_mark;
 
 typedef struct {
     DTrustedKind kind;
@@ -188,9 +190,11 @@ static JSValue value_new(os64_dom_t *dom, JSContext *ctx, DTrustedKind kind, JSV
 
 /* The brand alone: no property of the object is read, so nothing a page
  * put on it or on its prototype is heard. */
-bool d_trusted_parser_options(JSValueConst value)
+bool d_trusted_parser_options(JSValueConst value, bool *run)
 {
-    return JS_IsObject(value) && JS_GetClassID(value) == os64_js_class_id(&options_slot);
+    if (!JS_IsObject(value) || JS_GetClassID(value) != os64_js_class_id(&options_slot)) return false;
+    if (run != NULL) *run = JS_GetOpaque(value, os64_js_class_id(&options_slot)) == &options_run_mark;
+    return true;
 }
 
 /* ── What a sink and the engine read ───────────────────────────────── */
@@ -309,37 +313,42 @@ static JSValue policy_create(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *po
 
 /* createParserOptions(options, ...), Window only: SetHTMLUnsafeOptions in
  * and out, the other arguments handed on as given. Of that dictionary's
- * members yonder refuses `sanitizer` (d_html_options_value) and does not
- * read `runScripts` (DEBTS.md has both), so one that converts holds
- * nothing: the callback is handed a new empty dictionary, and its answer,
- * once that converts, is a TrustedHTMLParserOptions with no record. Given
+ * members yonder refuses `sanitizer` (d_html_options_value; DEBTS.md has
+ * it), so one that converts holds `runScripts` alone: the callback is
+ * handed a new dictionary with it, and its answer's, taken once, is all a
+ * TrustedHTMLParserOptions keeps, as one of two marks. Given
  * or answered, an options object a policy made is a plain dictionary here,
- * its `sanitizer` read like any object's. A value that is no dictionary is
+ * its members read like any object's. A value that is no dictionary is
  * refused in createParserOptions' words (the one-off pages' capture). */
-static int parser_options_value(JSContext *ctx, JSValueConst value)
+static int parser_options_value(JSContext *ctx, JSValueConst value, bool *run)
 {
     if (!JS_IsUndefined(value) && !JS_IsNull(value) && !JS_IsObject(value)) {
         d_failed_to(ctx, "createParserOptions", "TrustedTypePolicy",
                     "The provided value is not of type 'SetHTMLUnsafeOptions'.");
         return -1;
     }
-    return d_html_options_value(ctx, value);
+    return d_html_options_value(ctx, value, run);
 }
 
 static JSValue policy_parser_options(os64_dom_t *dom, JSContext *ctx, DTrustedPolicy *policy, int argc,
                                      JSValueConst *argv)
 {
-    if (parser_options_value(ctx, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) return JS_EXCEPTION;
+    bool run;
+    if (parser_options_value(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &run) < 0) return JS_EXCEPTION;
     /* Web IDL makes what it hands a callback in the callback's realm. */
     JSValue given = JS_NewObject(d_object_realm(ctx, policy->callbacks[CB_PARSER_OPTIONS].captured.value));
     if (JS_IsException(given)) return given;
+    if (JS_DefinePropertyValueStr(ctx, given, "runScripts", JS_NewBool(ctx, run), JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, given);
+        return JS_EXCEPTION;
+    }
     JSValue answer = policy_call(dom, ctx, policy, CB_PARSER_OPTIONS, given, argc, argv);
     JS_FreeValue(ctx, given);
     if (JS_IsException(answer)) return answer;
-    int converted = parser_options_value(ctx, answer);
+    int converted = parser_options_value(ctx, answer, &run);
     JS_FreeValue(ctx, answer);
     if (converted < 0) return JS_EXCEPTION;
-    return object_new(dom, ctx, "TrustedHTMLParserOptions", &options_slot, &options_mark);
+    return object_new(dom, ctx, "TrustedHTMLParserOptions", &options_slot, run ? &options_run_mark : &options_mark);
 }
 
 /* ── The factory ───────────────────────────────────────────────────── */

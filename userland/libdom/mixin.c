@@ -258,7 +258,7 @@ static JSValue adjacent_steps(os64_dom_t *dom, JSContext *ctx, const os64_html_n
         if (fragment == NULL) return d_html_error(ctx, status);
         os64_html_hold(dom->document, fragment);
         /* A script insertAdjacentHTML inserts never runs: it is born started. */
-        int placed = d_script_mark_tree(dom, fragment) < 0
+        int placed = d_script_mark_tree(dom, fragment, true) < 0
             ? (d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded"), -1)
             : d_tree_change(dom, ctx, D_INSERT, parent, fragment, before);
         os64_html_release(dom->document, fragment);
@@ -1415,6 +1415,12 @@ static JSValue text_member(JSContext *ctx, JSValueConst this_value, int argc, JS
     int64_t status = os64_page_node_split_text(d_owner(dom, self)->state, (os64_html_node_t *)self, offset, &tail);
     if (status < 0) return d_html_error(ctx, status);
     JSValue wrapped = d_wrap_in(dom, ctx, tail, d_node_document(dom, self));
+    if (JS_IsException(wrapped)) return wrapped;
+    /* The new node is a child put into its parent. */
+    if (tail->parent != NULL && d_script_filled(dom, tail->parent) < 0) {
+        JS_FreeValue(ctx, wrapped);
+        return JS_EXCEPTION;
+    }
     return wrapped;
 }
 

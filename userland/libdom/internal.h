@@ -596,11 +596,16 @@ struct DTimer {
  * the sheets' listener is reading. FORCE_ASYNC: a script's FORCE ASYNC
  * (HTML § 4.12.1), set on a script libdom makes for a script and cleared
  * when its async attribute is set or removed through libdom's door (a
- * removal that finds no attribute changes nothing); a parser's script
- * never has it (HTML sets it when one is prepared: DEBTS, "A parsed
- * script reads `async` false"). */
+ * removal that finds no attribute changes nothing), and set on a parser's
+ * script with no `async` when its parser is done with it
+ * (os64_dom_script_parsed). OS64_HTML_BINDING_CUT is libhtml's, on a script
+ * its parse ended inside of: such a script is prepared by nothing
+ * (window.c, script_held), and a clone of it is an ordinary script. One a
+ * fragment parse cut is STARTED too, so its clones are (d_members_made,
+ * d_script_mark_tree). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
        D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
+_Static_assert(OS64_HTML_BINDING_CUT > D_BINDING_FORCE_ASYNC * 2 - 1, "libhtml's binding bit is none of libdom's");
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
 #define D_RULE_INTERFACES 8
 /* A document of its own's WRITER (implementation.c, THE WRITER): the
@@ -2113,10 +2118,11 @@ static inline JSValue d_dictionary_get_atom(JSContext *ctx, JSValueConst dict, J
     return JS_GetPropertyUnheard(ctx, dict, name);
 }
 /* argv[1] as (SetHTMLUnsafeOptions or TrustedHTMLParserOptions), for
- * member `op` of `interface` (content.c): 0, or -1 thrown. */
-int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv);
+ * member `op` of `interface` (content.c): 0, or -1 thrown. `*run` is its
+ * `runScripts`; NULL for a member that does not read it. */
+int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv, bool *run);
 /* The dictionary alone, `options` an object, undefined or null. */
-int d_html_options_value(JSContext *ctx, JSValueConst options);
+int d_html_options_value(JSContext *ctx, JSValueConst options, bool *run);
 JSValue d_html_error(JSContext *ctx, int64_t status);
 JSValue d_page_error(JSContext *ctx, int64_t status);
 DValue *d_retain(os64_dom_t *dom, JSContext *ctx, JSValue value);
@@ -2645,7 +2651,17 @@ void d_outcome_fold(os64_js_outcome_t *into, const os64_js_outcome_t *from);
 os64_js_status_t d_task_finish(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
-int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root);
+/* The scripts a parse made under `root` marked started, those in its shadow
+ * roots and, with `templates`, in its templates' contents too: a fragment's
+ * parse takes both (innerHTML's scripts never run), and DOMParser's leaves
+ * the contents, as Chrome does (tools/tt_captures, the runscripts page),
+ * and a script its markup ended inside of, which its parser holds and a
+ * clone of which runs. */
+int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root, bool templates);
+/* The node after `at` among everything a parse or a clone made under
+ * `root`: tree order, a shadow root's or a template's contents before the
+ * owner's children. */
+const os64_html_node_t *d_made_walk_next(const os64_html_node_t *root, const os64_html_node_t *at);
 int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os64_html_node_t *to);
 /* The node after `at` among everything a deep clone of `root` copies: tree
  * order, entering a clonable shadow root or a template's contents before
@@ -2655,14 +2671,25 @@ const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os
  * stopped for good (a sticky failure); the scripts after it are neither
  * marked nor run. 0 otherwise. */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
+/* HTML prepares a script again while it waits: connected, not started, and
+ * not its parser's (script_held: an open one is prepared at its end, one
+ * the input ended inside of never).
+ * What prepares it is a child put into it or a `src` given it, never a
+ * removal or a change of a child's data, which is Chrome's rule
+ * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is
+ * that, for a door that put the child in without d_tree_change, or set the
+ * `src`: nothing for a node that is no such script, -1 as
+ * d_script_connected. */
+bool d_script_waiting(const os64_html_node_t *node);
+int d_script_filled(os64_dom_t *dom, const os64_html_node_t *node);
 size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
                          const os64_html_node_t **out, size_t cap);
 /* THE BIRTH LOAD (birth_load.inc; html.h § THE BIRTH LOAD has the debt). An
  * HTML iframe that is owed its load and connected in the active document
  * of a context of a cluster with frames (os64_dom_frames_wanted) hears it
  * at its insertion: a verb's, after the move (d_tree_change, through
- * d_connected_run; innerHTML's and setHTMLUnsafe's, which replace the
- * children without it, through d_births_under); a written parse's, inside
+ * d_connected_run; innerHTML's, which replaces the children without it,
+ * through d_births_under); a written parse's, inside
  * write() and close() (d_births_nested); the document's own parser's, at
  * the host's next stop (os64_dom_births). The debt is taken first,
  * whatever happens next, and a door that stops early takes the rest it
@@ -3856,10 +3883,11 @@ JSValue d_trusted_text(JSContext *ctx, JSValueConst value, DTrustedKind kind, co
 /* The same, then converted by d_string: false with an exception pending. */
 bool d_trusted_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DTrustedKind kind, const char *sink,
                       DString *out);
-/* Whether `value` is a TrustedHTMLParserOptions of any realm. Such an
- * object converts to no options: what its dictionary held was read when a
- * policy made it (trusted_types.c, createParserOptions). */
-bool d_trusted_parser_options(JSValueConst value);
+/* Whether `value` is a TrustedHTMLParserOptions of any realm, and in `*run`
+ * (NULL: not wanted) the `runScripts` it holds. No property of it is read:
+ * its dictionary was, when a policy made it (trusted_types.c,
+ * createParserOptions). */
+bool d_trusted_parser_options(JSValueConst value, bool *run);
 /* A TypeError from member `op` of `interface`: under the V8 dialect with
  * Blink's prefix, otherwise the reason alone. */
 JSValue d_failed_to(JSContext *ctx, const char *op, const char *interface, const char *reason);
@@ -4062,10 +4090,12 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * prototypes. The hooks its slots need: d_members_attr_changed, from
  * libdom's one door for attributes (attr.c) after an attribute in no
  * namespace, `name`, is set or removed, which returns a nonce, an async
- * attribute or an aria element
- * reflection to following its attribute; d_members_made, for an element
+ * attribute or an aria element reflection to following its attribute, and
+ * prepares a waiting script given a `src` (d_script_filled: the host is
+ * told, and no script runs inside); d_members_made, for an element
  * or subtree libdom makes at a script's asking, since HTML gives every
- * script so made FORCE ASYNC, where the parser makes its own without;
+ * script so made FORCE ASYNC, where the parser makes its own without, and
+ * a script a fragment's markup ended inside of ALREADY STARTED;
  * d_members_cloned, after a clone, which carries each nonce slot a script
  * set from `from`'s tree to `to`'s (the two have one shape, what
  * d_clone_walk_next visits). */

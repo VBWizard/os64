@@ -245,3 +245,42 @@ as frame A and starts tt_hand_w.js as its worker. Its rows, by section:
               Event throws TypeError.
   sink        The window's script.text, innerHTML and setTimeout take frame
               A's values, and A's innerHTML takes the window's.
+
+
+tt_html_*.html and chrome_html_*.txt
+------------------------------------
+
+Pages with no policy in them, for what the sinks do to a document (served by
+tt_serve.py in mode none, PAGE=tt_html_outer.html and so on).
+tt_hand_steps.js runs each page's steps one after another, a task apart, and
+writes a row for what the step answered (result), what it logged (calls) and
+the marks its scripts left (ran); a mark logged or left after the step
+returned is the later part of its row. tt_hand_mark.js is a script with a
+`src` that leaves one, and tt_hand_first.js one that leaves its element's
+id. tools/test_yonder_tt_html.inc runs the pages whole in yonder's page loop
+and holds every row to these files.
+
+  outer       outerHTML's setter: where the new nodes go, the context the
+              markup parses in, which value it converts and when, what the
+              page sees afterwards. Firefox 161 differs in one thing beside
+              its messages: it does not join the text beside the
+              replacement to the text it put in.
+  runscripts  `runScripts` across setHTMLUnsafe and the five partials: each
+              member by each value, what runs and when, where the scripts
+              go that cannot run yet, the order of the options' getters,
+              and options made by a policy. Firefox 161 has no runScripts
+              and no createParserOptions. The nested section is which
+              scripts in a template's contents each parse leaves able to
+              run once they are moved out; Firefox starts DOMParser's and
+              parseHTMLUnsafe's too, and Chrome does not.
+              Its `unclosed` rows are markup that ends inside a script:
+              Firefox 161 runs no clone of one, where Chrome runs a clone of
+              one a document's parse left (parseHTMLUnsafe, DOMParser, a
+              written document).
+  prepare     A connected script that has not started, and each thing that
+              prepares it. Firefox 161 also prepares one for a change of a
+              child's data and for a removal, prepares it at an empty
+              `src`, and does not run a script insertAdjacentHTML filled.
+  first       The page's first scripts, async, deferred and nomodule,
+              given another `src` and text before they run. Firefox 161
+              answers the same.
