@@ -518,15 +518,19 @@ int main(void)
     yonder_script_release(dj, dout);
     expect("data: no cache was asked", s_gets == gets);
 
-    // A file: script, a page's and one a worker imports, is read for a
-    // document that may read files and opened for no other: a page that may
-    // not is told the same of a file that is there and of one that is not.
-    for (size_t i = 0; i < 2 * FILE_ASKERS; i++) {
-        const file_asker_t *asker = &kFileAskers[i / 2];
+    // A file: script, a page's, one that says `crossorigin` and one a worker
+    // imports, is read for a document that may read files and opened for no
+    // other: a page that may not is told the same of a file that is there
+    // and of one that is not, and nobody is asked for either.
+    static const char *const kScripts[] = {"a script", "a crossorigin script", "an imported script"};
+    for (size_t i = 0; i < 3 * FILE_ASKERS; i++) {
+        const file_asker_t *asker = &kFileAskers[i / 3];
         for (int there = 0; there < 2; there++) {
             yonder_script_job_t *fj = os64_calloc(1, sizeof(*fj));
             fj->kind = YONDER_JOB_SCRIPT;
-            fj->import = i % 2 != 0;
+            fj->cors = i % 3 == 1;
+            fj->import = i % 3 == 2;
+            int asked = s_cors_runs;
             snprintf(fj->url, sizeof(fj->url), there ? "file:///pages/app.js" : "file:///pages/none.js");
             way_origin_of(asker->url, 1, &fj->hooks.metadata.origin);
             int before = s_opened;
@@ -534,12 +538,12 @@ int main(void)
             bool ran = yonder_script_run(fj, never, NULL, &fout) == 1;
             got = fout;
             char name[160];
-            snprintf(name, sizeof(name), "file: %s %s, asked for by %s", fj->import ? "an imported script" : "a script",
+            snprintf(name, sizeof(name), "file: %s %s, asked for by %s", kScripts[i % 3],
                      there ? "that is there" : "that is not", asker->who);
             bool came = asker->may && there;
             expect(name, ran == came && got != NULL && got->ok == came &&
                              (came ? strcmp(got->source, kFileScript) == 0 : got->source == NULL) &&
-                             s_opened == before + (asker->may ? 1 : 0));
+                             s_opened == before + (asker->may ? 1 : 0) && s_cors_runs == asked);
             yonder_script_release(fj, got);
         }
     }
