@@ -1675,10 +1675,32 @@ static void metadata(void)
         way_origin_t to;
         way_origin_of(names[i].to, 0, &to);
         m = navigation_from(names[i].by, names[i].page);
-        if (!way_navigation_origin(&m, names[i].left, &to, said, sizeof(said)))
+        if (!way_navigation_origin(&m, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, names[i].left, &to, said,
+                                   sizeof(said)))
             snprintf(said, sizeof(said), "-");
         snprintf(name, sizeof(name), "a navigation's origin: %s", names[i].name);
         expect_text(name, said, names[i].want);
+    }
+    // And by the policy it goes under, from https://a.test/p (the kit's
+    // co1-origin; the last row is the default's, said by nobody).
+    static const struct { way_policy_t policy; const char *name, *to; bool left; const char *want; } hides[] = {
+        {WAY_POLICY_NO_REFERRER, "no-referrer, its own host", "https://a.test/s", false, "null"},
+        {WAY_POLICY_NO_REFERRER, "no-referrer, another site", "https://b.test/s", false, "null"},
+        {WAY_POLICY_SAME_ORIGIN, "same-origin, its own host", "https://a.test/s", false, "https://a.test"},
+        {WAY_POLICY_SAME_ORIGIN, "same-origin, its host's other port", "https://a.test:8443/s", false, "null"},
+        {WAY_POLICY_UNSAFE_URL, "unsafe-url, another site", "https://b.test/s", false, "https://a.test"},
+        {WAY_POLICY_UNSAFE_URL, "unsafe-url, a load that left", "https://b.test/s", true, "null"},
+        {WAY_POLICY_UNSAID, "unsaid, https to http", "http://a.test/s", false, "null"},
+    };
+    for (size_t i = 0; i < sizeof(hides) / sizeof(hides[0]); i++) {
+        char name[96], said[WAY_ORIGIN_TEXT_MAX] = "-";
+        way_origin_t to;
+        way_origin_of(hides[i].to, 0, &to);
+        m = navigation_from(WAY_BY_PAGE, "https://a.test/p");
+        if (!way_navigation_origin(&m, hides[i].policy, hides[i].left, &to, said, sizeof(said)))
+            snprintf(said, sizeof(said), "-");
+        snprintf(name, sizeof(name), "a navigation's origin under %s", hides[i].name);
+        expect_text(name, said, hides[i].want);
     }
 
     // Too little room: nothing, not part of it.
@@ -1842,13 +1864,23 @@ static void referrers(void)
         {WAY_POLICY_UNSAFE_URL, "https://a.test/p", "http://b.test/x", "https://a.test/p"},
         {WAY_POLICY_UNSAFE_URL, "file:///p", "http://b.test/x", NULL},
         {WAY_POLICY_UNSAFE_URL, "", "http://b.test/x", NULL},
+        // What a document with no address of its own is told
+        // (document.referrer), from an https page and from an http one.
+        {WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, "https://a.test/p", "about:srcdoc", NULL},
+        {WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, "http://a.test/p", "about:srcdoc", "http://a.test/"},
+        {WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE, "https://a.test/p", "data:text/html,x", NULL},
+        {WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE, "http://a.test/p", "data:text/html,x", "http://a.test/p"},
+        {WAY_POLICY_STRICT_ORIGIN, "https://a.test/p", "about:blank", NULL},
+        {WAY_POLICY_ORIGIN, "https://a.test/p", "about:blank", "https://a.test/"},
+        {WAY_POLICY_SAME_ORIGIN, "http://a.test/p", "about:blank", NULL},
+        {WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN, "https://a.test/p", "about:blank", "https://a.test/"},
+        {WAY_POLICY_UNSAFE_URL, "https://a.test/p", "about:blank", "https://a.test/p"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        Req q;
-        req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", cases[i].to);
-        q.r.policy = cases[i].p;
+        way_origin_t to;
+        way_origin_of(cases[i].to, 0, &to);
         char out[512];
-        bool got = way_referrer_for(&q.r, cases[i].from, cases[i].to, out, sizeof(out));
+        bool got = way_referrer_for(cases[i].p, cases[i].from, &to, out, sizeof(out));
         char name[96];
         snprintf(name, sizeof(name), "referrer %zu", i);
         if (cases[i].want == NULL)
@@ -1856,16 +1888,182 @@ static void referrers(void)
         else
             expect_text(name, got ? out : "<none>", cases[i].want);
     }
+    way_origin_t home;
+    way_origin_of("https://a.test/x", 0, &home);
     char from[5000];
     int n = snprintf(from, sizeof(from), "https://a.test/");
     memset(from + n, 'p', 4200);
-    from[n + 4200] = '\0';
-    Req q;
-    req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "https://a.test/x");
-    q.r.policy = WAY_POLICY_UNSAFE_URL;
+    from[WAY_REFERER_BYTES] = '\0';
     char out[8300];
-    expect("referrer past 4096 bytes is its origin", way_referrer_for(&q.r, from, "https://a.test/x", out, sizeof(out)) &&
+    expect("referrer of 4096 bytes goes whole", way_referrer_for(WAY_POLICY_UNSAFE_URL, from, &home, out, sizeof(out)) &&
+           strcmp(out, from) == 0, NULL);
+    from[WAY_REFERER_BYTES] = 'p';
+    from[WAY_REFERER_BYTES + 1] = '\0';
+    expect("referrer past 4096 bytes is its origin", way_referrer_for(WAY_POLICY_UNSAFE_URL, from, &home, out, sizeof(out)) &&
            strcmp(out, "https://a.test/") == 0, NULL);
+    way_referer_t r;
+    way_referer_start(&r, from, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN);
+    expect_text("and a fetch's too", way_referer_hop(&r, &home), "https://a.test/");
+    /* A page past OS64_URL_REF_MAX, which no os64_url_t holds, still has an
+     * origin, and the policy is judged by it: none goes on a downgrade. */
+    char far[OS64_URL_REF_MAX + 1024];
+    n = snprintf(far, sizeof(far), "https://a.test:8443?q=");
+    memset(far + n, 'p', sizeof(far) - 1 - (size_t)n);
+    far[sizeof(far) - 1] = '\0';
+    way_origin_t clear, own;
+    way_origin_of("http://a.test/x", 0, &clear);
+    way_origin_of("https://a.test:8443/x", 0, &own);
+    expect("referrer past what a URL holds is its origin", way_referrer_for(WAY_POLICY_SAME_ORIGIN, far, &own, out, sizeof(out)) &&
+           strcmp(out, "https://a.test:8443/") == 0, out);
+    expect("and names nothing on a downgrade",
+           !way_referrer_for(WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, far, &clear, out, sizeof(out)), out);
+    /* Room for the origin and not its last byte is no room. */
+    char tight[sizeof("https://a.test/")];
+    expect("an origin that just fits", way_referrer_for(WAY_POLICY_ORIGIN, "https://a.test/p", &home, tight, sizeof(tight)) &&
+           strcmp(tight, "https://a.test/") == 0, NULL);
+    expect("one that does not", !way_referrer_for(WAY_POLICY_ORIGIN, "https://a.test/p", &home, tight, sizeof(tight) - 1), NULL);
+}
+
+// Each policy by where the request goes: the page itself's origin, another,
+// and an http address from an https page (Chrome 159's table; F the whole
+// address, O the origin, - nothing).
+static void referrer_table(void)
+{
+    static const char *const kWant[WAY_POLICY_UNSAID + 1] = {
+        [WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN] = "FOO--",
+        [WAY_POLICY_NO_REFERRER] = "-----",
+        [WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE] = "FFF--",
+        [WAY_POLICY_SAME_ORIGIN] = "F----",
+        [WAY_POLICY_ORIGIN] = "OOOOO",
+        [WAY_POLICY_STRICT_ORIGIN] = "OOO--",
+        [WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN] = "FOOOO",
+        [WAY_POLICY_UNSAFE_URL] = "FFFFF",
+        [WAY_POLICY_UNSAID] = "FOO--",
+    };
+    // A loopback host's http is http: Chrome sends nothing there either.
+    static const char *const kTo[] = {"https://a.test/x", "https://s.a.test/x", "https://b.test/x", "http://b.test/x",
+                                      "http://localhost/x"};
+    for (int p = 0; p <= WAY_POLICY_UNSAID; p++)
+        for (size_t i = 0; i < sizeof(kTo) / sizeof(kTo[0]); i++) {
+            way_origin_t to;
+            way_origin_of(kTo[i], 0, &to);
+            way_referer_t r;
+            way_referer_start(&r, "https://a.test/p?q#f", (way_policy_t)p);
+            const char *got = way_referer_hop(&r, &to);
+            char name[96], first[64];
+            snprintf(name, sizeof(name), "referrer policy \"%s\" to %s", way_policy_name((way_policy_t)p), kTo[i]);
+            expect_text(name, got, kWant[p][i] == 'F' ? "https://a.test/p?q" : kWant[p][i] == 'O' ? "https://a.test/" : "");
+            snprintf(first, sizeof(first), "%s", got);
+            expect_text("...and the same asked again", way_referer_hop(&r, &to), first);
+        }
+    // A port is part of the origin.
+    way_origin_t port;
+    way_referer_t r;
+    way_origin_of("http://a.test:8080/z", 0, &port);
+    way_referer_start(&r, "http://a.test:8080/p", WAY_POLICY_UNSAID);
+    expect_text("referrer to its own port", way_referer_hop(&r, &port), "http://a.test:8080/p");
+    way_origin_of("http://a.test/z", 0, &port);
+    way_referer_start(&r, "http://a.test:8080/p", WAY_POLICY_UNSAID);
+    expect_text("referrer to another port", way_referer_hop(&r, &port), "http://a.test:8080/");
+    // http is no downgrade from http, loopback or not.
+    way_origin_t far;
+    way_origin_of("http://b.test/x", 0, &far);
+    char out[64];
+    expect("referrer from loopback http to http", way_referrer_for(WAY_POLICY_STRICT_ORIGIN, "http://localhost/p", &far, out,
+                                                                    sizeof(out)) && strcmp(out, "http://localhost/") == 0, out);
+}
+
+// One fetch's Referer over its redirects. `heard` is each redirect's
+// Referrer-Policy line, NULL for none.
+static void referrer_hops(void)
+{
+#define HOPS 3
+    static const struct { const char *name; way_policy_t p; const char *to[HOPS], *heard[HOPS], *want[HOPS], *told; } kRows[] = {
+        {"cut at a far hop, home again under the origin", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+         {"https://b.test/", "https://a.test/z"}, {NULL}, {"https://a.test/", "https://a.test/"}, "https://a.test/"},
+        {"nothing once, nothing after", WAY_POLICY_SAME_ORIGIN,
+         {"https://b.test/", "https://a.test/z"}, {"unsafe-url"}, {"", ""}, ""},
+        {"a redirect's word is the next hop's", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+         {"https://a.test/r", "https://a.test/z"}, {"origin"}, {"https://a.test/p?q", "https://a.test/"}, "https://a.test/"},
+        {"the last word it knows", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+         {"https://a.test/r", "https://b.test/z"}, {"unsafe-url, no-referrer, nonsense"}, {"https://a.test/p?q", ""}, ""},
+        {"no word it knows changes nothing", WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE,
+         {"https://a.test/r", "https://b.test/z"}, {"nonsense"}, {"https://a.test/p?q", "https://a.test/p?q"},
+         "https://a.test/p?q"},
+        {"a word loosened goes on the wire and not into document.referrer", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+         {"https://a.test/r", "https://b.test/z"}, {"unsafe-url"}, {"https://a.test/p?q", "https://a.test/p?q"},
+         "https://a.test/"},
+        {"a word stays for the hops after it", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+         {"https://a.test/r", "https://a.test/s", "https://b.test/z"}, {"same-origin", NULL},
+         {"https://a.test/p?q", "https://a.test/p?q", ""}, ""},
+    };
+    for (size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); i++) {
+        way_referer_t r;
+        way_referer_start(&r, "https://a.test/p?q#f", kRows[i].p);
+        way_origin_t to = {0};
+        for (int h = 0; h < HOPS && kRows[i].to[h] != NULL; h++) {
+            if (h > 0 && kRows[i].heard[h - 1] != NULL)
+                way_referer_hear(&r, "Referrer-Policy", 15, kRows[i].heard[h - 1], strlen(kRows[i].heard[h - 1]));
+            way_origin_of(kRows[i].to[h], 0, &to);
+            expect_text(kRows[i].name, way_referer_hop(&r, &to), kRows[i].want[h]);
+        }
+        char out[64];
+        expect_text(kRows[i].name, way_referer_told(&r, &to, out, sizeof(out)) ? out : "", kRows[i].told);
+    }
+#undef HOPS
+    way_referer_t r;
+    way_origin_t home;
+    way_origin_of("https://a.test/", 0, &home);
+    way_referer_start(&r, "https://a.test/p", WAY_POLICY_UNSAFE_URL);
+    way_referer_hop(&r, &home);
+    expect("no line heard, no word", r.heard == WAY_POLICY_UNSAID, NULL);
+    way_referer_hear(&r, "referrer-policy", 15, "origin", 6);
+    way_referer_hear(&r, "Referrer-Policy", 15, "x", 1);
+    way_referer_hear(&r, "Referrer", 8, "unsafe-url", 10);
+    expect("the last word known of several lines", r.heard == WAY_POLICY_ORIGIN, NULL);
+    way_referer_hear(&r, "Referrer-Policy", 15, NULL, 0);
+    expect_text("a line too long to read sends nothing on", way_referer_hop(&r, &home), "");
+    way_referer_start(&r, "file:///p", WAY_POLICY_UNSAFE_URL);
+    expect_text("a page from disk names nothing", way_referer_hop(&r, &home), "");
+    way_referer_start(&r, NULL, WAY_POLICY_UNSAFE_URL);
+    expect_text("no page names nothing", way_referer_hop(&r, &home), "");
+    way_referer_start(&r, "https://a.test:443/p", WAY_POLICY_SAME_ORIGIN);
+    expect("the default port spelled is the same origin", way_referer_hop(&r, &home)[0] != '\0', NULL);
+}
+
+// The words a page writes a policy in, by who writes them.
+static void policy_words(void)
+{
+    static const struct { const char *word; way_policy_t plain, meta, picture; } kWords[] = {
+        {"no-referrer", WAY_POLICY_NO_REFERRER, WAY_POLICY_NO_REFERRER, WAY_POLICY_NO_REFERRER},
+        {"UNSAFE-url", WAY_POLICY_UNSAFE_URL, WAY_POLICY_UNSAFE_URL, WAY_POLICY_UNSAFE_URL},
+        {"Never", WAY_POLICY_UNSAID, WAY_POLICY_NO_REFERRER, WAY_POLICY_NO_REFERRER},
+        {"default", WAY_POLICY_UNSAID, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, WAY_POLICY_UNSAID},
+        {"always", WAY_POLICY_UNSAID, WAY_POLICY_UNSAFE_URL, WAY_POLICY_UNSAID},
+        {"origin-when-crossorigin", WAY_POLICY_UNSAID, WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN, WAY_POLICY_UNSAID},
+        {"", WAY_POLICY_UNSAID, WAY_POLICY_UNSAID, WAY_POLICY_UNSAID},
+        {" origin", WAY_POLICY_UNSAID, WAY_POLICY_UNSAID, WAY_POLICY_UNSAID},
+        {"origin, no-referrer", WAY_POLICY_UNSAID, WAY_POLICY_UNSAID, WAY_POLICY_UNSAID},
+        {NULL, WAY_POLICY_UNSAID, WAY_POLICY_UNSAID, WAY_POLICY_UNSAID},
+    };
+    for (size_t i = 0; i < sizeof(kWords) / sizeof(kWords[0]); i++)
+        expect("a page's word", way_policy_written(WAY_POLICY_WRITER_PLAIN, kWords[i].word) == kWords[i].plain &&
+                                    way_policy_written(WAY_POLICY_WRITER_META, kWords[i].word) == kWords[i].meta &&
+                                    way_policy_written(WAY_POLICY_WRITER_PICTURE, kWords[i].word) == kWords[i].picture,
+               kWords[i].word);
+    expect("a word over the document's", way_policy_or(WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, WAY_POLICY_NO_REFERRER) ==
+                                             WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, NULL);
+    expect("no word leaves the document's", way_policy_or(WAY_POLICY_UNSAID, WAY_POLICY_NO_REFERRER) == WAY_POLICY_NO_REFERRER,
+           NULL);
+    expect("neither known is the default", way_policy_or((way_policy_t)99, WAY_POLICY_UNSAID) ==
+                                               WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, NULL);
+    // A POST's Origin under no word is the default's: never more.
+    Req q;
+    req(&q, "https://a.test/", WAY_MODE_NO_CORS, WAY_CREDENTIALS_INCLUDE, "POST", "", "http://b.test/");
+    q.r.policy = WAY_POLICY_UNSAID;
+    char out[64];
+    expect("an unsaid policy names no origin to http", way_origin_header(&q.r, "http://b.test/", out, sizeof(out)) &&
+                                                            strcmp(out, "null") == 0, out);
 }
 
 // ── Mixed content ───────────────────────────────────────────────────────
@@ -2081,8 +2279,12 @@ static void sweep(void)
         way_refusal_t why;
         req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "PUT", "", "https://b.test/r");
         way_hop_t h = hop(&q, "https://b.test/r", &why);
-        char out[256];
-        bool ref = way_referrer_for(&q.r, "https://a.test/p", "https://b.test/r", out, sizeof(out));
+        way_referer_t asker;
+        way_referer_start(&asker, "https://a.test/p", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN);
+        way_origin_t far = {.scheme = "https", .host = "b.test", .port = 443};
+        const char *referer = way_referer_hop(&asker, &far);
+        expect("sweep: a Referer is what it would be or nothing",
+               referer[0] == '\0' || strcmp(referer, "https://a.test/") == 0, referer);
         way_preflight_t *c = way_preflight_new();
         if (c != NULL) {
             way_response_t r = resp(200, "Access-Control-Allow-Origin: https://a.test\r\nAccess-Control-Allow-Methods: PUT, PATCH\r\n");
@@ -2098,7 +2300,6 @@ static void sweep(void)
         }
         fail_at = 0;
         (void)port;
-        (void)ref;
         char name[64];
         snprintf(name, sizeof(name), "sweep %zu: origin", n);
         expect(name, origin_ok, NULL);
@@ -2154,6 +2355,9 @@ int main(void)
     orders();
     chrome_agent();
     referrers();
+    referrer_table();
+    referrer_hops();
+    policy_words();
     mixed_content();
     bounds();
     sweep();

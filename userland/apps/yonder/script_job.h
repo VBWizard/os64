@@ -66,6 +66,9 @@ typedef struct {
     // A worker's own script's: its response's policies (way/csp.h), held;
     // NULL for none, and for every other script.
     way_csp_list_t *policies;
+    // Its response's Referrer-Policy, WAY_POLICY_UNSAID for none and for a
+    // body no response brought.
+    way_policy_t policy;
 } yonder_script_t;
 
 int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);

@@ -712,13 +712,12 @@ enum { T_LENGTH, T_VALUE, T_ITEM, T_CONTAINS, T_ADD, T_REMOVE, T_TOGGLE, T_REPLA
 /* A <link>'s supported tokens and a hyperlink's (DOM § DOMTokenList's
  * validation steps): the link types yonder acts on, compared without ASCII
  * case. A stylesheet is libpage's; style and module preloads use the
- * Modern Web surface. Of a hyperlink's three (noopener, noreferrer,
- * opener), noopener alone is kept: no page yonder opens has an opener,
- * and a navigation sends its Referer whatever the link's rel says. */
+ * Modern Web surface. A hyperlink's three say what the window it opens and
+ * its request are given. */
 static bool rel_supported(const os64_dom_t *dom, const os64_html_node_t *link, const char *token, size_t length)
 {
     static const char *const kLink[] = {"stylesheet", "modulepreload", "preload"};
-    static const char *const kHyperlink[] = {"noopener"};
+    static const char *const kHyperlink[] = {"noopener", "noreferrer", "opener"};
     bool is_link = is_html(link, OS64_HTML_TAG_LINK);
     const char *const *kinds = is_link ? kLink : kHyperlink;
     size_t count = is_link ? sizeof(kLink) / sizeof(kLink[0]) : sizeof(kHyperlink) / sizeof(kHyperlink[0]);
@@ -794,16 +793,17 @@ static JSValue token_method(JSContext *ctx, JSValueConst this_value, int argc,
             break;
         case T_SUPPORTS:
             /* A classList, an htmlFor and a part have no supported tokens,
-             * which is a TypeError; a form's rel names none yonder acts on, and
-             * neither does a list a relList getter was called on any
-             * other element for. A sandbox list answers its keywords. */
+             * which is a TypeError; a list a relList getter was called on
+             * an element with no rel for supports nothing. A sandbox list
+             * answers its keywords. */
             result = entry->tokens == D_TOKENS_SANDBOX
                 ? JS_NewBool(ctx, sandbox_supported(given[0].data, given[0].length))
                 : entry->tokens != D_TOKENS_REL
                 ? JS_ThrowTypeError(ctx, "DOMTokenList has no supported tokens")
                 : JS_NewBool(ctx, (is_html(entry->target, OS64_HTML_TAG_LINK) ||
                                    is_html(entry->target, OS64_HTML_TAG_A) ||
-                                   is_html(entry->target, OS64_HTML_TAG_AREA)) &&
+                                   is_html(entry->target, OS64_HTML_TAG_AREA) ||
+                                   is_html(entry->target, OS64_HTML_TAG_FORM)) &&
                                       rel_supported(dom, entry->target, given[0].data, given[0].length));
             break;
         case T_ADD: case T_REMOVE: case T_TOGGLE: case T_REPLACE: {

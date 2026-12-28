@@ -288,21 +288,15 @@ bool way_jar_refusing(way_jar_t *jar);
 // not one.
 bool way_cookie_date(const char *text, size_t len, int64_t *epoch);
 
-// The Referer a request to `to` carries from the page at `from`, by the
-// browsers' default policy, strict-origin-when-cross-origin: the page's
-// whole address (no fragment, no user) to the same scheme, host and port;
-// its origin to anywhere else; nothing when an https page's request goes
-// to http, or when `from` is not an http or https page. False for nothing.
-bool way_referrer(const char *from, const os64_url_t *to, char *out, size_t cap);
-
 // A hop's Cookie and Referer lines, as libfetch's headers_for wants them
 // ("Name: value\r\n", NUL-terminated, within `cap`). The cookies come
 // first — a login depends on them, not on a Referer — in at most
 // WAY_COOKIE_LINE_MAX of `cap`, and the Referer goes only if it fits after
-// them. `referrer` may be NULL or "". Answers how many cookies were left
+// them. `referer` is that line's value as the hop sends it (origin.h's
+// way_referer_hop), NULL or "" for none. Answers how many cookies were left
 // off for want of room, which a face puts on the page's record: a site
 // that sees fewer cookies than it set may see a stranger.
-int32_t way_hop_headers(way_jar_t *jar, const char *referrer, const os64_url_t *to,
+int32_t way_hop_headers(way_jar_t *jar, const char *referer, const os64_url_t *to,
                         bool encrypted, int64_t now, char *out, size_t cap);
 
 // THE COOKIES A LOAD LEFT OUT, for the page's record: the most any one of

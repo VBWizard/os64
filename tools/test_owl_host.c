@@ -130,7 +130,7 @@ static uint32_t m_max(unsigned type)
     case 1: return 2 + 1 + 1 + 1 + 1 + 4 + 4 + 4 + 255;
     case 2: return 1u << 20;
     case 3: return 4 + 8191 + 4 + 512;
-    case 4: return 1 + 1 + 4 + 8191 + 4 + 8191 + 4 + 512;
+    case 4: return 1 + 1 + 1 + 4 + 8191 + 4 + 8191 + 4 + 512;
     case 5: return 4 + 512 + 4 + 512 + 4 + (16u << 20) - (64u << 10);
     case 6: case 7: case 8: return 0;
     case 9: return 1;
@@ -313,17 +313,18 @@ static void build_cases(void)
           "state: a field past its bound, or empty, is not written");
     m_free(&model); m_free(&payload);
 
-    owl_navigate_t nv = {.bits = 3, .opener_policy = 0, .address = span(address, 8191), .from = span(address, 8191),
+    owl_navigate_t nv = {.bits = 3, .referrer_policy = 7, .address = span(address, 8191), .from = span(address, 8191),
                          .initiator = span(origin, 512)};
     size = owl_put_navigate(buffer, sizeof(buffer), &nv);
-    m_u8(&payload, 3); m_u8(&payload, 0); m_text(&payload, address, 8191); m_text(&payload, address, 8191);
+    m_u8(&payload, 3); m_u8(&payload, 0); m_u8(&payload, 7);
+    m_text(&payload, address, 8191); m_text(&payload, address, 8191);
     m_text(&payload, origin, 512);
     m_record(&model, 4, &payload);
     check(size == 12 + OWL_NAVIGATE_MAX && model.length == size && memcmp(model.bytes, buffer, size) == 0,
           "navigate: at its bounds, laid out as the model does");
     owl_navigate_t nb;
     check(owl_parse_navigate(buffer + 12, (uint32_t)(size - 12), &nb) == OWL_OK && nb.bits == 3 &&
-          nb.opener_policy == 0 && span_is(nb.address, address, 8191) && span_is(nb.from, address, 8191) &&
+          nb.opener_policy == 0 && nb.referrer_policy == 7 && span_is(nb.address, address, 8191) && span_is(nb.from, address, 8191) &&
           span_is(nb.initiator, origin, 512), "navigate: read back whole");
     owl_navigate_t nfrom = {.address = span("https://b.test/", 15), .from = span("", 0),
                             .initiator = span("https://a.test", 14)};
@@ -341,6 +342,17 @@ static void build_cases(void)
     }
     nbad = nfrom; nbad.opener_policy = 5;
     check(owl_put_navigate(buffer, sizeof(buffer), &nbad) == 0, "navigate: a policy past the four is not written");
+    for (unsigned policy = 0; policy < 8; policy++) {
+        nbad = nfrom; nbad.referrer_policy = (uint8_t)policy;
+        size = owl_put_navigate(buffer, sizeof(buffer), &nbad);
+        check(size != 0 && buffer[14] == policy && owl_parse_navigate(buffer + 12, (uint32_t)(size - 12), &nb) == OWL_OK &&
+              nb.referrer_policy == policy && nb.opener_policy == 0, "navigate: each referrer policy written and read back");
+    }
+    buffer[14] = 8;
+    check(owl_parse_navigate(buffer + 12, (uint32_t)(size - 12), &nb) == OWL_BAD_VALUE,
+          "navigate: a referrer policy past the eight is refused");
+    nbad = nfrom; nbad.referrer_policy = 8;
+    check(owl_put_navigate(buffer, sizeof(buffer), &nbad) == 0, "navigate: and is not written");
     nbad = nfrom; nbad.initiator = span("", 0);
     check(owl_put_navigate(buffer, sizeof(buffer), &nbad) == 0, "navigate: an empty initiator is not written");
     nbad = nfrom; nbad.from = span(long_address, 8192);
@@ -473,6 +485,13 @@ static owl_rule_t parse(unsigned type, const Bytes *p)
     return OWL_OK;
 }
 
+// A NAVIGATE's payload up to its strings.
+static void navigate_head(Bytes *p, unsigned bits, unsigned opener_policy, unsigned referrer_policy)
+{
+    *p = (Bytes){0};
+    m_u8(p, bits); m_u8(p, opener_policy); m_u8(p, referrer_policy);
+}
+
 // A HELLO's payload with one field replaced: `field` names it, `v` is its value.
 static void hello_payload(Bytes *p, int field, uint32_t v, const char *name, size_t name_length)
 {
@@ -548,29 +567,33 @@ static void payload_rule_cases(void)
     p = (Bytes){0}; m_text(&p, address, 1); m_text(&p, origin, 1); m_u8(&p, 1); expect(3, &p, OWL_TRAILING, "state: a byte after");
 
     for (unsigned bits = 0; bits < 256; bits++) {
-        p = (Bytes){0}; m_u8(&p, bits); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+        navigate_head(&p, bits, 0, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
         expect(4, &p, bits < 4 ? OWL_OK : OWL_BAD_BITS, "navigate: the bits");
     }
     for (unsigned policy = 0; policy < 256; policy++) {
-        p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, policy); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+        navigate_head(&p, 0, policy, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
         expect(4, &p, policy <= 4 ? OWL_OK : OWL_BAD_VALUE, "navigate: the policy");
+        navigate_head(&p, 0, 0, policy); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+        expect(4, &p, policy < 8 ? OWL_OK : OWL_BAD_VALUE, "navigate: the referrer policy");
     }
-    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, "", 0); m_text(&p, "", 0); m_text(&p, origin, 1);
+    navigate_head(&p, 0, 0, 0); m_text(&p, "", 0); m_text(&p, "", 0); m_text(&p, origin, 1);
     expect(4, &p, OWL_EMPTY, "navigate: an empty address");
-    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, "", 0);
+    navigate_head(&p, 0, 0, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, "", 0);
     expect(4, &p, OWL_EMPTY, "navigate: an empty initiator");
-    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, address, 8192); m_text(&p, origin, 1);
+    navigate_head(&p, 0, 0, 0); m_text(&p, address, 1); m_text(&p, address, 8192); m_text(&p, origin, 1);
     expect(4, &p, OWL_FIELD_LONG, "navigate: a from past its bound");
-    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, address, 8192); m_text(&p, "", 0); m_text(&p, origin, 1);
+    navigate_head(&p, 0, 0, 0); m_text(&p, address, 8192); m_text(&p, "", 0); m_text(&p, origin, 1);
     expect(4, &p, OWL_FIELD_LONG, "navigate: an address past its bound");
-    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 513);
+    navigate_head(&p, 0, 0, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 513);
     expect(4, &p, OWL_FIELD_LONG, "navigate: an initiator past its bound");
-    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, "f\0", 2); m_text(&p, origin, 1);
+    navigate_head(&p, 0, 0, 0); m_text(&p, address, 1); m_text(&p, "f\0", 2); m_text(&p, origin, 1);
     expect(4, &p, OWL_NUL, "navigate: a NUL in from");
-    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1); m_u8(&p, 0);
+    navigate_head(&p, 0, 0, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1); m_u8(&p, 0);
     expect(4, &p, OWL_TRAILING, "navigate: a byte after");
     p = (Bytes){0}; m_u8(&p, 0);
     expect(4, &p, OWL_SHORT, "navigate: no policy");
+    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0);
+    expect(4, &p, OWL_SHORT, "navigate: no referrer policy");
 
     p = (Bytes){0}; m_text(&p, origin, 512); m_text(&p, origin, 512); m_text(&p, "\0\0", 2);
     expect(5, &p, OWL_OK, "message: NULs in a pack are bytes");

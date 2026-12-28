@@ -229,7 +229,8 @@ os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
  * the window's sample of it from the commit when its origin is the
  * window's or becomes it; NULL keeps the window's clock and gives no
  * milestone), its sandbox word (os64_dom_options_t's `sandbox`) and its
- * policies (its `policies`, borrowed: the prepare takes a hold) with its
+ * policies (its `policies`, borrowed: the prepare takes a hold, and its
+ * `referrer_policy`, as the options' of the same name) with its
  * `response_status`, which the window takes at the commit and never
  * before. The prepare refuses a word lacking a bit of the parent
  * document's, and a word refusing an origin with a tuple origin
@@ -243,6 +244,7 @@ typedef struct {
     const os64_dom_timing_t *timing;
     uint32_t sandbox;
     struct way_csp_list *policies;
+    way_policy_t referrer_policy;
     uint16_t response_status;
 } os64_dom_keep_arrival_t;
 
@@ -404,13 +406,14 @@ uint64_t os64_dom_frame_act_take(os64_dom_t *holder, const os64_html_node_t *ele
  * inside the script's call; the host meets the frame later, when a `<meta>`
  * may have added more. libdom remembers, by whatever door the iframe or its
  * address arrived. This hands the host those policies in `*policies`, a
- * hold it releases (NULL for none): with `born` the insertion's, else the
- * last ask's. False, `*policies` NULL, when they are the ones the document
- * has now (os64_dom_policies), which is also the answer when there was no
- * memory to remember. Each is handed out once. Owner thread, any engine
- * state, allocation-free. */
+ * hold it releases (NULL for none), and the referrer policy beside them in
+ * `*referrer`: with `born` the insertion's, else the last ask's. False,
+ * `*policies` NULL and `*referrer` WAY_POLICY_UNSAID, when they are the ones
+ * the document has now (os64_dom_policies, os64_dom_referrer_policy), which
+ * is also the answer when there was no memory to remember. Each is handed
+ * out once. Owner thread, any engine state, allocation-free. */
 bool os64_dom_frame_policies_take(os64_dom_t *holder, const os64_html_node_t *element, bool born,
-                                  struct way_csp_list **policies);
+                                  struct way_csp_list **policies, way_policy_t *referrer);
 
 /* Whether the iframe `element` has no window yet because the insertion under
  * way has not come to its turn (html.h's birth load): the hook is not asked
@@ -540,7 +543,11 @@ typedef struct {
  * host that keeps it takes a hold of its own). `policies` is the source
  * document's as it stood then (os64_dom_policies; NULL for none), held and
  * lent as `blob` is; for an about:srcdoc address, a srcdoc document's
- * reload among them, those of the document holding the iframe. */
+ * reload among them, those of the document holding the iframe.
+ * `referrer_policy` is that same document's at the ask, which a local
+ * document of the source's is born with, and `request_policy` what the
+ * request goes under: the source's own then, or no-referrer for open()'s
+ * `noreferrer`. */
 typedef struct {
     os64_dom_t *source, *entry, *target;
     os64_dom_context_t *source_context, *entry_context, *target_context;
@@ -552,6 +559,7 @@ typedef struct {
     uint64_t asked_us;
     os64_dom_blob_t *blob;
     struct way_csp_list *policies;
+    way_policy_t referrer_policy, request_policy;
 } os64_dom_frame_nav_request_t;
 /* `snapshot` fills the activation, the policy inputs and the source's record
  * for an ask; `allow` answers it at enqueue and again at dispatch, when the

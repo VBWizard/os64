@@ -1355,6 +1355,13 @@ replay's record and of a kept page's record of version 2 (one that says
 `kept:` or `kept lines:`); a kept page of version 1 may lack it, and its
 `kept: whole`, written last, stands for it.
 
+**The page's referrer policy** is a plain line each writing says again,
+`referrer policy: no-referrer (its response said)`: the policy its requests
+go under as it stands, and who said it (`its response said`, `a meta said`,
+or `nothing said`, which is the default). Read it when a server refuses
+what a page asks for: under `no-referrer` no `Referer` went. No replay
+reads it.
+
 **A script's line carries its evaluation time**: `script <address>: ran in
 1520 us`, or `failed in ...`, the time `os64_js_run` took, compiling
 included — or reading the script's kept bytecode instead, when it says

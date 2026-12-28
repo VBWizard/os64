@@ -2,10 +2,11 @@
  * iframe with a `srcdoc` navigates to a document of the attribute's bytes,
  * copied when the navigation is asked and read from memory (no request),
  * at about:srcdoc, inheriting its parent's origin and base, parsed as an
- * iframe srcdoc document (no quirks), its referrer the parent's origin
- * alone. The attribute wins over `src`: a `src` set or removed under it
- * navigates nothing, and its removal falls back to `src`. An about:srcdoc
- * address, by `src` or by `location`, is the same document with no bytes.
+ * iframe srcdoc document (no quirks), its referrer none, since its parent
+ * is https and about:srcdoc a downgrade. The attribute wins over `src`: a
+ * `src` set or removed under it navigates nothing, and its removal falls
+ * back to `src`. An about:srcdoc address, by `src` or by `location`, is
+ * the same document with no bytes.
  * Values are Chrome 159's (the F3.2 captures). Included by
  * test_yonder_scripts_host.c after the modules' and the keep's cases,
  * whose helpers it uses. */
@@ -54,8 +55,8 @@ static void frames_srcdoc_cases(void) {
               "frames srcdoc: born on about:blank, its srcdoc load queued with the attribute's bytes copied");
         (void)frames_load_turn();
         check(nframe_jobs==0,"frames srcdoc: its load starts with no trip");
-        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/dir/page|https://fixture.test/|CSS1Compat|hi ran"),
-              "frames srcdoc: at about:srcdoc, the parent's base, the parent's origin as referrer, its script run");
+        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/dir/page||CSS1Compat|hi ran"),
+              "frames srcdoc: at about:srcdoc, the parent's base, no referrer from an https parent, its script run");
         way_origin_t parent;
         page_origin(&g.page,&parent);
         char base[OS64_FETCH_URL_MAX];
@@ -72,12 +73,12 @@ static void frames_srcdoc_cases(void) {
     {
         frames_load_page("<p id=out>-</p><iframe id=a srcdoc=\"<!DOCTYPE HTML PUBLIC '-//W3C//DTD HTML 4.01 "
                          "Transitional//EN'><p id=x>q</p>\"></iframe>","https://fixture.test/page",true);
-        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/page|https://fixture.test/|CSS1Compat|q"),
+        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/page||CSS1Compat|q"),
               "frames srcdoc: a quirks doctype leaves it in no-quirks mode");
         frames_load_drop();
         frames_load_page("<p id=out>-</p><iframe id=a srcdoc=\"<base href='https://fixture.test/other/'>"
                          "<p id=x>b</p>\"></iframe>","https://fixture.test/page",true);
-        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/other/|https://fixture.test/|CSS1Compat|b"),
+        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/other/||CSS1Compat|b"),
               "frames srcdoc: its own <base href> wins over the inherited base");
         frames_load_drop();
         frames_load_page("<p id=out>-</p><iframe id=a srcdoc=\"<p id=x>-</p><script src=s.js></script>\"></iframe>",
@@ -129,7 +130,7 @@ static void frames_srcdoc_cases(void) {
         fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>src g</p>");
         frames_load_page("<p id=out>-</p><iframe id=a src=f.html srcdoc='<p id=x>doc</p>'></iframe>",
                          "https://fixture.test/page",true);
-        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/page|https://fixture.test/|CSS1Compat|doc") &&
+        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/page||CSS1Compat|doc") &&
               !frames_requested("https://fixture.test/f.html"),
               "frames srcdoc: srcdoc wins over src, and src is not requested");
         Page *a=frames_of(&g.page,"a");
@@ -143,7 +144,7 @@ static void frames_srcdoc_cases(void) {
               os64_streq(frames_text_in(&g.page,"out"),"m"),
               "frames srcdoc: a src set or removed under srcdoc navigates nothing");
         (void)frames_js("document.getElementById('a').srcdoc='<p id=x>two</p>'");
-        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/page|https://fixture.test/|CSS1Compat|two") &&
+        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/page||CSS1Compat|two") &&
               a->frame_commits==commits+1,
               "frames srcdoc: a changed srcdoc navigates");
         (void)frames_js("var f=document.getElementById('a');f.contentWindow.mark='n';f.srcdoc=f.srcdoc");
@@ -169,13 +170,13 @@ static void frames_srcdoc_cases(void) {
     /* KEPT: a srcdoc frame touched before its document arrives shows it in
      * the window it was born with (the insertion fact counts srcdoc), still
      * inheriting: its base the parent's, its cookies of the parent's
-     * address, its referrer the parent's origin. */
+     * address, its referrer none. */
     {
         Page *a=keep_page("<iframe id=a srcdoc='<p id=x>kept</p>'></iframe>","");
         yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
         check(a!=NULL && a->frame_keepable && m!=NULL,"frames srcdoc: inserted with a srcdoc and touched, keepable");
         check(keep_is(keep_read(",w.document.baseURI,w.document.referrer,w.document.getElementById('x').textContent"),
-                      "true|e1|about:srcdoc|https://fixture.test/page|https://fixture.test/|kept"),
+                      "true|e1|about:srcdoc|https://fixture.test/page||kept"),
               "frames srcdoc: its document is shown in the window it was born with, inheriting");
         way_origin_t origin, parent;
         const char *address=NULL;
@@ -201,7 +202,7 @@ static void frames_srcdoc_cases(void) {
      * srcdoc document, inheriting, no request, no quirks; a fragment kept. */
     {
         frames_load_page("<p id=out>-</p><iframe id=a src='about:srcdoc#z'></iframe>","https://fixture.test/page",true);
-        check(srcdoc_is(srcdoc_read(),"about:srcdoc#z|https://fixture.test/page|https://fixture.test/|CSS1Compat|-"),
+        check(srcdoc_is(srcdoc_read(),"about:srcdoc#z|https://fixture.test/page||CSS1Compat|-"),
               "frames srcdoc: src=about:srcdoc is an empty srcdoc document at the address asked");
         Page *a=frames_of(&g.page,"a");
         check(a!=NULL && a->frame_srcdoc && a->frame_inherits && nframe_jobs==0,
@@ -209,7 +210,7 @@ static void frames_srcdoc_cases(void) {
         frames_load_drop();
         frames_load_page("<p id=out>-</p><iframe id=a></iframe>","https://fixture.test/page",true);
         (void)frames_js("document.getElementById('a').contentWindow.location='about:srcdoc'");
-        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/page|https://fixture.test/|CSS1Compat|-"),
+        check(srcdoc_is(srcdoc_read(),"about:srcdoc|https://fixture.test/page||CSS1Compat|-"),
               "frames srcdoc: a script's location to about:srcdoc is the same empty document");
         frames_load_drop();
     }

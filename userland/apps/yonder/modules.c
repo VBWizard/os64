@@ -599,7 +599,7 @@ static char *engine_resolve(void *opaque, const char *base, const char *specifie
     m->from_referrer = NULL;
     m->from = find(m, base);
     m->imported = m->from >= 0 && !call.own;
-    m->from_options = (os64_dom_script_options_t){0};
+    m->from_options = OS64_DOM_SCRIPT_SAYS_NOTHING;
     char *url;
     if (m->from >= 0) {
         m->from_options = m->mods[m->from].options;
