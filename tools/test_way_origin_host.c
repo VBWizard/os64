@@ -1185,8 +1185,26 @@ static void origin_headers(void)
             (void)way_origin_header(&q.r, at, out, sizeof(out));
             expect_text(name, out, names ? posts[i].named : posts[i].standard);
         }
-    // An opaque page has no name to give, and the agent is asked of a
-    // no-cors request alone.
+    // From https to loopback http, the downgrade the default policy hides,
+    // and mode same-origin, which is judged as no-cors is (the kit's rq2 and
+    // ffq2).
+    for (int names = 0; names < 2; names++) {
+        req(&q, "https://a.test/", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "http://127.0.0.1/x");
+        q.r.post_names_origin = names;
+        hop(&q, "http://127.0.0.1/x", &why);
+        strcpy(out, "<none>");
+        (void)way_origin_header(&q.r, "http://127.0.0.1/x", out, sizeof(out));
+        expect_text("a no-cors POST from https to loopback http", out, names ? "https://a.test" : "null");
+        req(&q, "https://a.test/", WAY_MODE_SAME_ORIGIN, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "https://a.test/x");
+        q.r.policy = WAY_POLICY_NO_REFERRER;
+        q.r.post_names_origin = names;
+        hop(&q, "https://a.test/x", &why);
+        strcpy(out, "<none>");
+        (void)way_origin_header(&q.r, "https://a.test/x", out, sizeof(out));
+        expect_text("a same-origin POST under no-referrer", out, names ? "https://a.test" : "null");
+    }
+    // An opaque page has no name to give whatever the agent, and a cors
+    // request's is the standard's.
     req(&q, "data:text/html,", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "https://b.test/x");
     q.r.post_names_origin = true;
     hop(&q, "https://b.test/x", &why);

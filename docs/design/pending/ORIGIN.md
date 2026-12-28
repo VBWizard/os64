@@ -582,14 +582,16 @@ one by the first branch. That is the standard, not a divergence, and this
 design follows it.
 The page can never supply `Origin` itself (forbidden request header).
 
-**A script's `no-cors` POST** is the second branch's, with two departures,
-both Chrome 159's (the kit's `workerscope/refpol/rcc` and `rs307`; Firefox
-161, `ffp1` and `ff307`, does as the standard; DIVERGENCES). From the first
-hop off the origin of the address asked for its `Origin` is `null`, under
-every agent (`way_request_t.left`). And under the Chrome agent no referrer
-policy hides it, the page's or a redirect's (`post_names_origin`, the
-preset's `post_origin`): the other agents send the switch's `null`. A `cors`
-request keeps the first two branches as they stand.
+**A script's POST outside `cors` mode** (`no-cors`, or `same-origin`, and any
+other method but `GET` and `HEAD`) is the second branch's, with two departures,
+both Chrome 159's (the kit's `workerscope/refpol/rcc`, `rs307` and `rq2`;
+Firefox 161, `ffp1`, `ff307` and `ffq2`, does as the standard; DIVERGENCES).
+From the first hop off the origin of the address asked for its `Origin` is
+`null`, under every agent (`way_request_t.left`). And under the Chrome agent
+no referrer policy hides it, the page's or a redirect's, nor does leaving
+`https` for loopback `http` (`post_names_origin`, the preset's
+`post_origin`): the other agents send the switch's `null`. A `cors` request
+keeps the first two branches as they stand.
 
 **A navigation's POST** (a form's) is the second branch's: `no-cors`, method
 `POST`, never `cors`-tainted. It has the same writer, `way_origin_header`:
@@ -1000,8 +1002,8 @@ answer.
 138. cors tainting, `GET` → `Origin: <origin>`; redirect-tainted → `Origin: null`; opaque page origin → `Origin: null`.
 139. basic tainting, `GET` and `HEAD` → no `Origin`.
 140. basic tainting, `POST`, `PUT`, `DELETE` → `Origin: <origin>`.
-141. no-cors `POST` from an `https` page to an `https` URL, policy `strict-origin-when-cross-origin` → origin; to an `http` loopback URL (the only `http` mixed content lets through), each of `no-referrer-when-downgrade`, `strict-origin`, `strict-origin-when-cross-origin` → `null`.
-142. no-cors `POST`, policy `no-referrer` → `Origin: null`; by an agent that names it (`post_names_origin`) → origin.
+141. no-cors `POST` from an `https` page to an `https` URL, policy `strict-origin-when-cross-origin` → origin; to an `http` loopback URL (the only `http` mixed content lets through), each of `no-referrer-when-downgrade`, `strict-origin`, `strict-origin-when-cross-origin` → `null`, by an agent that names it (`post_names_origin`) → origin.
+142. no-cors `POST`, policy `no-referrer` → `Origin: null`; by an agent that names it → origin; mode `same-origin` alike.
 143. no-cors `POST`, policy `same-origin`, cross-origin URL → `null`, by an agent that names it → origin; same-origin URL → origin. Off the origin asked by a 307, and at each hop after → `null` by every agent.
 144. no-cors `POST`, policy `unsafe-url` or `origin` → origin.
 145. cors-mode `POST` same-origin with policy `no-referrer` → origin (the policy switch applies only when mode is not cors).

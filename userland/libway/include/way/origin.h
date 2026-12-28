@@ -247,8 +247,8 @@ typedef struct {
                                             //   Origin too: a script element's, as the
                                             //   agent sends it (way_identity_t's
                                             //   script_origin)
-    bool post_names_origin;                 // a no-cors POST names the page's origin
-                                            //   whatever `policy` says, as the agent
+    bool post_names_origin;                 // a POST outside cors mode names the page's
+                                            //   origin whatever `policy` says, as the agent
                                             //   sends it (way_identity_t's post_origin)
 
     way_tainting_t tainting;
@@ -300,8 +300,8 @@ bool way_request_origin(const way_request_t *r, char *out, size_t cap);
 
 // § 3.2: the Origin header's value for a hop to `url`. False when the hop
 // sends none (or it does not fit). The standard sends none with a GET or a
-// HEAD to the page's own host; `names_origin` is the agent that does. A
-// no-cors request's is judged by the policy (`post_names_origin` is the
+// HEAD to the page's own host; `names_origin` is the agent that does.
+// Outside cors mode it is judged by the policy (`post_names_origin` is the
 // agent whose is not), and is `null` once a redirect has left the origin
 // asked (`left`): Chrome's rule, which says less than the standard's
 // redirect-taint does (DIVERGENCES.md).
@@ -572,9 +572,9 @@ typedef struct {
     // origin to the page's own host (way_request_t's names_origin), where
     // the Fetch standard names it to another host alone.
     bool script_origin;
-    // A page's no-cors POST names the page's origin whatever the referrer
-    // policy says (way_request_t's post_names_origin), where the standard
-    // says `null` under one that hides it.
+    // A script's POST outside cors mode names the page's origin whatever
+    // the referrer policy says (way_request_t's post_names_origin), where
+    // the standard says `null` under one that hides it.
     bool post_origin;
 } way_identity_t;
 
@@ -587,8 +587,8 @@ const char *way_identity_accept(const way_identity_t *id, way_dest_t dest);
 // Whether the preset's script elements name their origin to their own host
 // (false for a NULL `id`).
 bool way_identity_script_origin(const way_identity_t *id);
-// Whether the preset's pages name their origin in a no-cors POST whatever
-// their referrer policy (false for a NULL `id`).
+// Whether the preset's scripts name their page's origin in a POST outside
+// cors mode whatever the referrer policy (false for a NULL `id`).
 bool way_identity_post_origin(const way_identity_t *id);
 // Whether the preset says `Connection: keep-alive` (false for a NULL `id`).
 bool way_identity_keep_alive(const way_identity_t *id);
