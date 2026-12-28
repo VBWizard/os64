@@ -2266,9 +2266,9 @@ static void route_event_locked(const input_event_t *ev)
 		// a fact both drivers publish on every event they send.
 		if (s_alttab_active && !(ev->key.modifiers & KEYBOARD_MOD_ALT))
 			alttab_end_locked(true);
-		// Escape abandons the hold: the strip goes away and the scene is left
+		// Escape abandons the hold: the switcher goes away and the scene is left
 		// exactly as it was found. Swallowed, since the app never saw the
-		// press that opened the strip either — half a gesture is worse than
+		// press that opened the switcher either — half a gesture is worse than
 		// none. (Only while a hold is running; Escape is the app's otherwise.)
 		//
 		// THE SCANCODE TEST IS LOAD-BEARING, not belt-and-braces: every arrow
@@ -2277,7 +2277,7 @@ static void route_event_locked(const input_event_t *ev)
 		// on the first third of the Up key immediately below. See
 		// keyboard_is_escape_key for the whole trap.
 		//
-		// The cancel happens on the key-DOWN (the strip should go the
+		// The cancel happens on the key-DOWN (the switcher should go the
 		// instant you say so), which leaves its key-UP arriving after the
 		// hold is already over — and an app handed the release half of a
 		// press it never saw is exactly the "half a gesture" this router
@@ -2553,7 +2553,7 @@ bool guicomp_thread(bool daemon)
 			// the keyboard's version of that bug: a hold ends on the first
 			// key event arriving WITHOUT Alt, and while a text VT held the
 			// iron every one of those went to the console instead. The hold
-			// would otherwise still be open on our return — with the strip
+			// would otherwise still be open on our return — with the switcher
 			// repainted by the full-screen damage below, over a scene the
 			// user has since stopped choosing from. Abandon it: leaving is
 			// not choosing, so the scene is left exactly as it was found.

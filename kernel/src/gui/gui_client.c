@@ -7,7 +7,6 @@
 // "arg i is a user pointer the dispatcher must range-check".
 
 #include "gui/gui_client.h"
-#include "os64/app_icon.h"
 #include "storage_alerts.h"
 #include "strings/strings.h"
 #include "gui/gui_internal.h"
@@ -362,7 +361,7 @@ int64_t gui_window_create(const char *title, int32_t x, int32_t y,
 	if (primary) {
 		for (unsigned i = 0; i < GUI_MAX_WINDOWS; ++i) {
 			window_t *other = s_handles[i];
-			if (other && !other->retiring && !strcmp(other->primary_app, task->exename)) {
+			if (other && !other->retiring && other->primary && !strcmp(other->executable, task->exename)) {
 				input_event_t activate = { .type = INPUT_EVENT_ACTIVATE };
 				wm_deliver_event(other, &activate);
 				failure = GUI_ERR_BUSY;
@@ -400,9 +399,9 @@ int64_t gui_window_create(const char *title, int32_t x, int32_t y,
 		goto undo_pivot;
 	}
 
-	if (task) win->app_icon = os64_app_icon(task->exename);
-	if (primary)
-		strncpy(win->primary_app, task->exename, sizeof(win->primary_app) - 1);
+	win->primary = primary;
+	if (task)
+		strncpy(win->executable, task->exename, sizeof(win->executable) - 1);
 	if (pivot) {
 		// The swap: the kmalloc back buffer retires, the task-backed pages
 		// take its place. The kernel's view is the HHDM alias — valid
@@ -608,7 +607,7 @@ int64_t gui_corner_place(int64_t handle, uint64_t options, uint64_t right, uint6
 			               right <= OS64_GUI_ATTENTION_MAX_INSET && top <= OS64_GUI_ATTENTION_MAX_INSET;
 			wm_corner_policy(w, options & OS64_GUI_CORNER_SKIP_SWITCHER,
 			                 (options & OS64_GUI_CORNER_ATTENTION) && compact &&
-			                 w->primary_app[0] && storage_alert_pending());
+			                 w->primary && storage_alert_pending());
 			err = fullscreen ? 1 : 0;
 		}
 	}

@@ -75,13 +75,27 @@ static void layout(bool want_gallery)
     panel=(rect_t){(width-w)/2,(height-h)/2,w,h};
 }
 
+// Resolve against the same immutable table used for painting. A new
+// publication can change icons for windows that are already open.
+static uint8_t icon_for(const char *name)
+{
+    if (!icons) return 0;
+    for (uint32_t i=1;i<held.icons->count;++i) {
+        const char *key=held.icons->entries[i].name;
+        size_t j=0;
+        while (key[j] && name[j]==key[j]) ++j;
+        if (key[j]==name[j]) return (uint8_t)i;
+    }
+    return 0;
+}
+
 void switcher_open_locked(const uint32_t *ids, size_t n, int32_t width, int32_t height)
 {
     if (n<2 || n>ALTTAB_RING_MAX) return;
     held=installed;
     count=(int)n;
     first=selected=0;
-    icons=(options&OS64_SWITCHER_ICONS) && held.icons && held.icons->available;
+    icons=(options&OS64_SWITCHER_ICONS) && held.icons && held.icons->count;
     int line=held.font.header ? (int)held.font.header->line_height : 16;
     scale=height>=1200 && line<=18 ? 2 : 1;
     longest=0;
@@ -92,7 +106,7 @@ void switcher_open_locked(const uint32_t *ids, size_t n, int32_t width, int32_t 
         if (!w) continue;
         e->minimized=wm_is_hidden(w);
         e->legacy=!(w->flags&GUI_WINDOW_TITLE_UTF8);
-        e->icon=w->app_icon;
+        e->icon=icon_for(w->executable);
         while (e->length<sizeof(e->title) && w->title[e->length]) {
             e->title[e->length]=w->title[e->length];
             ++e->length;
@@ -230,6 +244,9 @@ uint64_t switcher_prepare_locked(uint64_t irqflags)
         for (int i=0;i<count;++i) {
             if (i) {
                 gui_unlock(irqflags);
+                // Give a spinning publisher time to observe the release.
+                // The test-and-set lock does not guarantee a handoff.
+                for (int pause=0;pause<8;++pause) __builtin_ia32_pause();
                 irqflags=gui_lock(GUI_LOCK_COMPOSITE);
             }
             snapshot(&entries[i],scratch+i*stride,w,h);
@@ -252,8 +269,7 @@ static uint32_t ink(uint32_t fg,uint32_t bg)
 
 static void draw_icon(surface_t *view,int x,int y,unsigned icon)
 {
-    if (icon>=OS64_APP_ICON_COUNT || !(held.icons->available&(1u<<icon))) icon=OS64_APP_GENERIC;
-    const uint32_t *pixels=held.icons->pixels[icon];
+    const uint32_t *pixels=held.icons->entries[icon].pixels;
     for (int j=0;j<OS64_SWITCHER_ICON;++j) {
         if ((uint32_t)(y+j)>=view->height) continue;
         for (int i=0;i<OS64_SWITCHER_ICON;++i) {

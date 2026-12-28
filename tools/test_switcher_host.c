@@ -16,7 +16,7 @@ static rect_t damaged;
 
 uint64_t gui_lock(gui_lock_site_t site)
 {
-    assert(!locked && site==GUI_LOCK_COMPOSITE);
+    assert(!locked && (site==GUI_LOCK_COMPOSITE || site==GUI_LOCK_OTHER));
     locked=true;
     return 42;
 }
@@ -112,6 +112,138 @@ static void standalone_classic(void)
     kRenderer.psf1_font=NULL;
 }
 
+// Exercise the sysfs handler with real wire records. Replace the privileged
+// irqsave primitive for the pending descriptor's private lock on the host.
+static uint64_t take_pending(spinlock_t *lock)
+{
+    assert(!*lock && !locked);
+    *lock=1;
+    return 1;
+}
+static void drop_pending(spinlock_t *lock,uint64_t flags)
+{
+    assert(*lock && flags==1);
+    *lock=0;
+}
+#define spinlock_acquire_irqsave take_pending
+#define spinlock_release_irqrestore drop_pending
+#include "../kernel/src/decorations.c"
+#undef spinlock_acquire_irqsave
+#undef spinlock_release_irqrestore
+
+bool wm_set_decoration(const os64_decor_view_t *v,void **old)
+{
+    (void)v; (void)old;
+    assert(0 && "switcher write reached the window frame");
+    return false;
+}
+
+static os64_switcher_status_t status(void)
+{
+    char bytes[OS64_DECOR_STATUS_MAX];
+    os64_switcher_status_t s;
+    assert(decorations_status(bytes,sizeof(bytes),true)==sizeof(s));
+    memcpy(&s,bytes,sizeof(s));
+    assert(s.version==OS64_SWITCHER_VERSION);
+    return s;
+}
+
+static int publish(const void *data,size_t n,uint64_t expected)
+{
+    decoration_pending_t *p=decorations_begin(true);
+    assert(p);
+    struct { os64_decor_command_t cmd; uint8_t bytes[OS64_DECOR_DATA_MAX]; } packet={
+        .cmd={.command=OS64_DECOR_BEGIN,.total_bytes=n,.expected_generation=expected}
+    };
+    os64_decor_command_t *cmd=&packet.cmd;
+    assert(decorations_write(p,cmd,sizeof(*cmd))==sizeof(*cmd));
+    os64_switcher_status_t live=status();
+    assert(decorations_write(p,&live,sizeof(live))<0);
+    cmd->command=OS64_DECOR_DATA;
+    while (cmd->offset<n) {
+        size_t len=smaller(n-cmd->offset,sizeof(packet.bytes));
+        cmd->data_bytes=len;
+        memcpy(packet.bytes,(const char *)data+cmd->offset,len);
+        assert(decorations_write(p,&packet,sizeof(*cmd)+len)==(int)(sizeof(*cmd)+len));
+        cmd->offset+=len;
+    }
+    cmd->command=OS64_DECOR_COMMIT;
+    cmd->data_bytes=0;
+    int result=decorations_write(p,cmd,sizeof(*cmd));
+    decorations_discard(p);
+    return result;
+}
+
+static void protocol(void)
+{
+    gui_unlock(42);
+    os64_switcher_status_t s=status();
+    assert(!s.settings_generation && !s.assets_generation);
+    decoration_pending_t *p=decorations_begin(true);
+    s.flags=OS64_SWITCHER_FLAGS+1;
+    assert(decorations_write(p,&s,sizeof(s))<0);
+    s.flags=OS64_SWITCHER_ICONS;
+    assert(decorations_write(p,&s,sizeof(s))==sizeof(s));
+    s.flags=OS64_SWITCHER_GALLERY;
+    assert(decorations_write(p,&s,sizeof(s))<0);
+    decorations_discard(p);
+    s=status();
+    assert(s.settings_generation==1 && s.flags==OS64_SWITCHER_ICONS && !s.assets_generation);
+
+    // A single marker glyph with empty ink is a complete valid atlas.
+    size_t prefix=os64_switcher_icon_bytes(2);
+    size_t tile=sizeof(os64_decor_header_t)+sizeof(os64_decor_glyph_t);
+    size_t n=prefix+tile+OS64_DECOR_TILE_BYTES;
+    os64_switcher_icons_t *table=calloc(1,n);
+    assert(table);
+    table->count=2;
+    table->version=OS64_SWITCHER_VERSION;
+    strcpy(table->entries[1].name,"sample");
+    os64_decor_header_t *h=(void *)((char *)table+prefix);
+    *h=(os64_decor_header_t){.magic=OS64_DECOR_MAGIC,.version=OS64_DECOR_VERSION,
+        .bytes=n-prefix,.glyph_count=1,.glyph_offset=sizeof(*h),.pair_offset=tile,
+        .mask_offset=tile,.line_height=16,.baseline=12,.border=1,.button_size=16,
+        .tile_offset=tile,.tile_bytes=OS64_DECOR_TILE_BYTES,.scale=1};
+    os64_decor_glyph_t *g=(void *)(h+1);
+    *g=(os64_decor_glyph_t){.scalar=UINT32_MAX,.advance=512};
+    memset(g+1,255,OS64_DECOR_TILE_BYTES);
+    assert(publish(table,n,0)>0);
+    os64_switcher_icons_t *original=installed.icons;
+    assert(original && !memcmp(original,table,n));
+    table->version--;
+    assert(publish(table,n,1)<0);
+    table->version++;
+    table->count=UINT32_MAX;
+    assert(publish(table,n,1)<0);
+    table->count=OS64_SWITCHER_ICONS_MAX;
+    assert(publish(table,n,1)<0);
+    table->count=2;
+    memset(table->entries[1].name,'a',OS64_SWITCHER_NAME);
+    assert(publish(table,n,1)<0);
+    strcpy(table->entries[1].name,"bad/path");
+    assert(publish(table,n,1)<0);
+    strcpy(table->entries[1].name,"other");
+    assert(publish(table,n,0)<0);
+    assert(status().assets_generation==1 && installed.icons==original);
+    assert(!strcmp(original->entries[1].name,"sample"));
+    strcpy(windows[0].executable,"sample");
+    strcpy(windows[1].executable,"sample2");
+    gui_lock(GUI_LOCK_COMPOSITE);
+    switcher_open_locked(ids,2,640,480);
+    assert(entries[0].icon==1 && entries[1].icon==0);
+    gui_unlock(42);
+    assert(publish(table,n,1)>0);
+    assert(status().settings_generation==1 && status().assets_generation==2);
+    gui_lock(GUI_LOCK_COMPOSITE);
+    assert(held.icons==original && entries[0].icon==1);
+    close_hold();
+    switcher_open_locked(ids,2,640,480);
+    assert(!entries[0].icon);
+    close_hold();
+    free(switcher_install_locked(NULL,&(os64_decor_view_t){0}));
+    free(table);
+}
+
 int main(void)
 {
     static uint32_t src[16*25], video[16*24];
@@ -129,9 +261,6 @@ int main(void)
     windows[2].blank_until_publish=true;
     windows[3].planes[0]=(gui_plane_t){.state=GUI_PLANE_PLACED,.front=video,.cap_w=24,
         .pic_w=20,.pic_h=16,.place={.clip={0,0,20,16},.overlay={{0,0,1,1}},.noverlays=1}};
-    assert(os64_app_icon("/bin/scribe")==OS64_APP_DOCUMENT);
-    assert(os64_app_icon("scribe2")==OS64_APP_GENERIC);
-    assert(os64_app_icon("gterm")==os64_app_icon("/bin/gterm"));
     switcher_options_locked(OS64_SWITCHER_GALLERY);
     switcher_open_locked(ids,4,640,480);
     close_hold();
@@ -166,8 +295,8 @@ int main(void)
     os64_decor_glyph_t glyph={.scalar=UINT32_MAX,.advance=8*64,.width=1,.height=1};
     uint8_t mask=255;
     os64_decor_view_t font={.header=&h,.glyphs=&glyph,.masks=&mask};
-    os64_switcher_icons_t *one=calloc(1,sizeof(*one)), *two=calloc(1,sizeof(*two));
-    one->available=1;
+    os64_switcher_icons_t *one=calloc(1,os64_switcher_icon_bytes(1)), *two=calloc(1,sizeof(*two));
+    one->count=1;
     assert(!switcher_install_locked(one,&font));
     switcher_options_locked(OS64_SWITCHER_ICONS);
     switcher_open_locked(ids,4,640,480);
@@ -183,5 +312,6 @@ int main(void)
         walk(1024,768,flags);
         walk(2560,1440,flags);
     }
-    puts("PASS switcher: standalone Classic at 1x/2x, 16-window scrolling, split damage, equal colours, frozen and dimmed previews, video overlays, allocation refusal, asset retirement");
+    protocol();
+    puts("PASS switcher: staged publication and refusals, icon matching, standalone Classic at 1x/2x, 16-window scrolling, split damage, equal colours, frozen and dimmed previews, video overlays, allocation refusal, asset retirement");
 }
