@@ -1,9 +1,10 @@
 #ifndef YONDER_OUTLIVE_H
 #define YONDER_OUTLIVE_H
 
-// THE REQUESTS THAT OUTLIVE THEIR PAGE: navigator.sendBeacon's, and a
-// fetch() that asked for `keepalive`. Each goes on when its page departs,
-// and for a bounded time when yonder's window has closed.
+// THE REQUESTS THAT OUTLIVE THEIR PAGE: navigator.sendBeacon's, a fetch()
+// that asked for `keepalive`, and what a page's scripts ask for, pictures
+// included, as it is left. Each goes on when its page departs, and for a
+// bounded time when yonder's window has closed.
 //
 // They have threads of their own because the window's pool (os64/work.h)
 // cancels every job it holds when it is destroyed, which is how yonder
@@ -30,6 +31,9 @@ typedef struct yonder_outlive yonder_outlive_t;
 // a submit past it is refused.
 #define YONDER_OUTLIVE_THREADS 8
 #define YONDER_OUTLIVE_MAX 256
+// How much is read of an answer nobody is given: a small one read whole
+// leaves its connection fit for another request.
+#define YONDER_OUTLIVE_ANSWER_MAX ((uint64_t)16 * 1024)
 // Set in each id the lane gives, and in none of a pool's.
 #define YONDER_OUTLIVE_ID ((uint64_t)1 << 63)
 

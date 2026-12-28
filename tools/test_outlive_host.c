@@ -445,8 +445,26 @@ static void storm_case(void)
     CHECK(kept == taken && got > 0 && taken > 100, "%d taken, %d let go, %d reaped", taken, kept, got);
 }
 
+// A finish joins its threads, so one that did not cancel what it left would
+// wait for ever, and a program that is closing would never end. The checks
+// cannot see that from the thread that waits: a minute, many times what they
+// take, is the failure.
+static void *watch(void *arg)
+{
+    (void)arg;
+    sleep(60);
+    printf("FAIL: the lane has not come back in a minute\n");
+    fflush(stdout);
+    _exit(1);
+}
+
 int main(void)
 {
+    pthread_t watching;
+    if (pthread_create(&watching, NULL, watch, NULL) != 0 || pthread_detach(watching) != 0) {
+        printf("FAIL: no thread to watch the time\n");
+        return 1;
+    }
     lane_cases();
     budget_cases();
     cancel_cases();

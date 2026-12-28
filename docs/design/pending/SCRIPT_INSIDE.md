@@ -113,7 +113,9 @@ nothing to run (`os64_dom_script_parsed`, asked by yonder's `stream_stop`,
 `frame_stop` and `frame_written_parsed` before anything else): no host is
 made for it, nothing waits, and it is left unmarked, to be filled. The same
 call gives a parsed script with no `async` attribute an `async` that reads
-true, as other browsers do.
+true, as other browsers do. One a `document.write` read is asked about by
+`script_write` as the write answers (`os64_dom_script_written`), and with
+nothing to run, or not connected, is passed by inside the write (DOM_D9.md).
 
 A script the parser does hand over is started there, whether or not the
 page has a binding yet (`os64_dom_script_start` with none makes the mark

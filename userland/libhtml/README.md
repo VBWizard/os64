@@ -49,7 +49,8 @@ with the verbs. A page left mid-load keeps what was built with
 `os64_html_parser_write(p, utf8, len)` is its `document.write`: the text goes
 into the input just before the next character and is parsed at once, and a
 script it contains stops the parse, the next `resume` answering
-`OS64_HTML_SCRIPT` for it. The contract is in `html.h` under THE PARSE THAT
+`OS64_HTML_SCRIPT` for it, unless the host passes it by first
+(`os64_html_parser_pass`). The contract is in `html.h` under THE PARSE THAT
 STOPS.
 
 A document a script made (`os64_html_create_document`) is written by a

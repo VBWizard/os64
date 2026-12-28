@@ -179,13 +179,17 @@ d_owner_t d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_reques
     r->network = dom->network;
     r->depart = NULL;
     r->headed = r->asked = r->cut = false;
-    r->outlives = request->outlives;
+    /* A request made while the document is being left has no page to come
+     * back to, and is what the page had left to say: it goes as one that
+     * outlives it. */
+    os64_dom_request_t asked = *request;
+    asked.outlives = r->outlives = request->outlives || dom->leaving;
     for (int i = 0; i < 3; i++) r->held[i] = JS_UNDEFINED;
     if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
         d_free(dom, r);
         return owner;
     }
-    r->id = r->network.start(r->network.opaque, request, r->token);
+    r->id = r->network.start(r->network.opaque, &asked, r->token);
     if (!d_delivery_active(dom)) {
         /* The producer may have accepted work before marking retirement.
          * Give up that unlinked request under the original provider loan. */
