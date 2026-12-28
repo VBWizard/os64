@@ -543,12 +543,12 @@ static void fw_rings(void) {
     static const struct { const char *link, *says, *name; } rows[]={
         {"href='#here'","#here","a place in the frame: its hashchange"},
         {"href='/page#out' target=_top","page #out","a place in the page: the page's hashchange"},
-        {"href='javascript:void parent.say(`ran`)'","ran","a javascript: address: its run"},
+        {"href='javascript:void top.say(`ran`)' target=b","ran","a javascript: address for another frame: its run"},
         {"href='about:blank'","loaded","an empty document: its iframe's load"}};
     char kid[512], name[200];
     for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
         snprintf(kid,sizeof(kid),"<style>html,body{margin:0}a{display:block;width:100px;height:25px}</style>"
-                 "<body onhashchange='parent.say(location.hash)'><a %s>l</a>",rows[i].link);
+                 "<body onhashchange='parent.say(location.hash)'><a %s>l</a><iframe name=b></iframe>",rows[i].link);
         Page *a=fw_open(FW_ORIGIN "/k.html","",kid,"<script>function say(t){"
             "document.getElementById('out').textContent=t}onhashchange=()=>say('page '+location.hash)</script>",true);
         int before=0, n=0;
