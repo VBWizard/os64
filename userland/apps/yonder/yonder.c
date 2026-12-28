@@ -15435,16 +15435,14 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
     // location.reload() among them (Chrome 159: f319 t_rl3p); the browser's
     // Reload and a traversal name nothing (DEBTS.md). Read now: `referrer`
     // may be the asking page's own address, which the stop below can let
-    // go. The
-    // origin it starts from too, for the same reason: `initiator`, the
-    // asking document's origin as it was handed down, which an address
+    // go. The origin it starts from too, for the same reason: `initiator`,
+    // the asking document's origin as it was handed down, which an address
     // cannot always rebuild (an about:blank frame's is its parent's, or
     // its asker's when a script asked for it, and an opaque one carries its
-    // binding's identity);
-    // NULL, the origin of `referrer`, for a navigation the page on screen
-    // or the browser asks for whose origin is its address's (a page on
-    // screen its sandbox refuses an origin hands its opaque one down,
-    // page_navigation_from).
+    // binding's identity); NULL, the origin of `referrer`, for a navigation
+    // the page on screen or the browser asks for whose origin is its
+    // address's (a page on screen its sandbox refuses an origin hands its
+    // opaque one down, page_navigation_from).
     bool own_reload = kind == NAV_RELOAD && by != WAY_BY_BROWSER;
     bool names = referrer.page != NULL && (own_reload || (request != NULL && kind != NAV_RELOAD));
     char named[OS64_FETCH_URL_MAX];

@@ -233,7 +233,7 @@ mutants = [
      '    c->frame_inherits = c->frame_srcdoc = c->frame_memory = false;',
      '    c->frame_inherits = c->frame_memory = false;', WRITTEN),
     ('reopen-keeps-its-inherited-encryption', YONDER,
-     '    c->encrypted = page_encrypted(c);\n    os64_free(c->frame_base);', '    os64_free(c->frame_base);', WRITTEN),
+     '    c->encrypted = page_encrypted(c);\n    if (c->frame_referrer == NULL) {', '    if (c->frame_referrer == NULL) {', WRITTEN),
 ]
 
 caught, missed, unbuilt = [], [], []
