@@ -1123,7 +1123,8 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
 {
     if (r->tainting == WAY_TAINT_CORS)
         return way_request_origin(r, out, cap);
-    if (os64_streq(r->method, "GET") || os64_streq(r->method, "HEAD"))
+    if ((os64_streq(r->method, "GET") || os64_streq(r->method, "HEAD")) &&
+        !(r->names_origin && r->mode == WAY_MODE_CORS))
         return false;
     if (!way_request_origin(r, out, cap))
         return false;
@@ -1152,6 +1153,20 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
     return true;
 }
 
+bool way_navigation_origin(const way_metadata_t *m, bool left, const way_origin_t *to, char *out, size_t cap)
+{
+    if (m->site == WAY_SITE_NONE)
+        return false;
+    way_request_t r = {
+        .origin = m->origin, .mode = WAY_MODE_NO_CORS, .method = "POST", .tainting = WAY_TAINT_BASIC,
+        .rtaint = left ? WAY_RTAINT_CROSS_SITE : WAY_RTAINT_SAME_ORIGIN,
+    };
+    // An origin's text is an address of it, and of an address the rules
+    // read its origin alone.
+    char at[WAY_ORIGIN_TEXT_MAX];
+    return way_origin_serialize(to, at, sizeof(at)) && way_origin_header(&r, at, out, cap);
+}
+
 // Referrer Policy § 8.4 "strip url for use as a referrer": the address
 // without its fragment (os64's URL never holds userinfo), or its origin
 // alone as a URL ("https://a.test/"). Only http(s) pages are referrers
@@ -1170,6 +1185,48 @@ static bool strip_referrer(const char *referrer, bool origin_only, char *out, si
     ok = ok && os64_url_spell(u, out, cap);
     os64_free(u);
     return ok;
+}
+
+bool way_policy_named(const char *word, size_t len, way_policy_t *policy)
+{
+    static const char *const kNames[] = {
+        [WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN] = "strict-origin-when-cross-origin",
+        [WAY_POLICY_NO_REFERRER] = "no-referrer",
+        [WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE] = "no-referrer-when-downgrade",
+        [WAY_POLICY_SAME_ORIGIN] = "same-origin",
+        [WAY_POLICY_ORIGIN] = "origin",
+        [WAY_POLICY_STRICT_ORIGIN] = "strict-origin",
+        [WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN] = "origin-when-cross-origin",
+        [WAY_POLICY_UNSAFE_URL] = "unsafe-url",
+    };
+    for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++)
+        if (is_nocase(word, len, kNames[i])) {
+            *policy = (way_policy_t)i;
+            return true;
+        }
+    return false;
+}
+
+bool way_policy_of_headers(const char *block, size_t len, way_policy_t *policy)
+{
+    bool named = false;
+    way_header_t h;
+    for (size_t at = 0; way_header_next(block, len, &at, &h);) {
+        if (!is_nocase(h.name, h.name_len, "referrer-policy"))
+            continue;
+        for (size_t i = 0; i < h.value_len;) {
+            while (i < h.value_len && (h.value[i] == ',' || h.value[i] == ' ' || h.value[i] == '\t'))
+                i++;
+            size_t start = i;
+            while (i < h.value_len && h.value[i] != ',')
+                i++;
+            size_t end = i;
+            while (end > start && (h.value[end - 1] == ' ' || h.value[end - 1] == '\t'))
+                end--;
+            named |= way_policy_named(h.value + start, end - start, policy);
+        }
+    }
+    return named;
 }
 
 bool way_referrer_for(const way_request_t *r, const char *referrer, const char *url, char *out,
@@ -1306,6 +1363,11 @@ const char *way_identity_accept(const way_identity_t *id, way_dest_t dest)
     return id != NULL && dest < WAY_DESTS ? id->accept[dest] : NULL;
 }
 
+bool way_identity_script_origin(const way_identity_t *id)
+{
+    return id != NULL && id->script_origin;
+}
+
 bool way_identity_keep_alive(const way_identity_t *id)
 {
     return id != NULL && id->keep_alive;
@@ -1394,8 +1456,8 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     bool trustworthy = way_origin_trustworthy(to);
     bool hinted = trustworthy && !m->preflight && !m->from_worker && m->dest != WAY_DEST_WORKER;
     bool ok = true;
-    if (m->reload && id != NULL && id->reload_cache_control != NULL)
-        ok = lines_add(out, cap, &at, "Cache-Control: ", id->reload_cache_control) &&
+    if ((m->reload || m->posted) && id != NULL && id->fresh_cache_control != NULL)
+        ok = lines_add(out, cap, &at, "Cache-Control: ", id->fresh_cache_control) &&
              lines_add(out, cap, &at, "\r\n", NULL);
     if (ok && hinted && id != NULL && id->hints != NULL)
         ok = lines_add(out, cap, &at, id->hints, NULL);

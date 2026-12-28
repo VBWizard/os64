@@ -187,7 +187,7 @@ bool pulse_sampler_init(pulse_sampler_t *s)
 {
     *s=(pulse_sampler_t){0};
     s->system=os64_monitor_create(1,0,256);
-    s->network=os64_monitor_io_create(OS64_MONITOR_IO_NETWORK,32);
+    s->network=os64_monitor_io_create(OS64_MONITOR_IO_NETWORK,PULSE_MAX_INTERFACES);
     if(s->system && s->network) return true;
     pulse_sampler_destroy(s);return false;
 }
@@ -213,9 +213,9 @@ void pulse_sample(pulse_sampler_t *sampler,const pulse_config_t *c,pulse_sample_
         pulse_history_clear_network(&sampler->history);
         os64_strcopy(sampler->history_interface,sizeof(sampler->history_interface),c->interface);
     }
-    const os64_monitor_io_snapshot_t *net=NULL;
-    if(os64_monitor_io_sample(sampler->network,&net)==0)
-        out->net_valid=pulse_network_rate(net,c->interface,&out->download,&out->upload);
+    sampler->last_network=NULL;
+    if(os64_monitor_io_sample(sampler->network,&sampler->last_network)==0)
+        out->net_valid=pulse_network_rate(sampler->last_network,c->interface,&out->download,&out->upload);
     (void)pulse_history_update(&sampler->history,micros,out);
     if(c->show[PULSE_DISK]) {
         uint8_t *text=NULL;size_t len=0;

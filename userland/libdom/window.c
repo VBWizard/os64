@@ -2800,10 +2800,10 @@ static int run_inside(os64_dom_t *owner, const os64_html_node_t *script, const D
         }
     source[length] = '\0';
     char name[32];
-    (void)d_script_page_name(name, sizeof(name));
+    uint32_t number = d_script_inline(owner, script, name, sizeof(name));
 
-    DScripts before = d_script_enter(owner, D_SCRIPT_PAGE);
-    owner->running_script = D_SCRIPT_PAGE;
+    DScripts before = d_script_enter(owner, number);
+    owner->running_script = number;
     const os64_html_node_t *previous = owner->current_script;
     if (previous != NULL) os64_html_hold(owner->document, previous);
     os64_dom_set_current_script(owner, script);
@@ -2844,7 +2844,7 @@ static int run_inside(os64_dom_t *owner, const os64_html_node_t *script, const D
             d_error_text(owner, ctx, error, text, sizeof(text));
             status = OS64_JS_EXCEPTION;
             message = text;
-            d_report_named(owner, ctx, error, D_SCRIPT_PAGE, "inline script");
+            d_report_named(owner, ctx, error, number, "inline script");
             JS_FreeValue(ctx, error);
         }
     } else {

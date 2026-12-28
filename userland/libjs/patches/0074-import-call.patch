@@ -1,0 +1,151 @@
+# What a host's module loader cannot see of the import() call it is asked
+# for: which call is being loaded, with the name its specifier resolved to,
+# and how that call stands in the order import() was called.
+# A module three imports down that cannot be had fails the import() with
+# the address the CALL named (Chrome's words), and only the engine's own
+# entry knows it: the loader is asked for each module by that module's name.
+# Calls made together run one after another, each as a job, so by the time
+# the second's module is asked for the first may have failed; other browsers
+# would have had one request between them. The numbers let the host tell a
+# call made before a failure, which shares it, from one made after, which
+# asks again. A call's number is taken where its job is enqueued and
+# travels in the job's arguments. JS_LoadModuleInternal publishes it only
+# while its module and that module's imports are resolved, before anything
+# is evaluated; the call's own name is the first the engine resolves in
+# that time (js_host_resolve_imported_module), kept there because a loader
+# that compiles the module has its imports asked for before it returns.
+# No language behaviour changes.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -431,6 +431,12 @@
+     BOOL promise_neutral_settings;
+     JSHostImportBase *import_base;
+     void *import_base_opaque;
++    /* os64: what JS_GetImportCall answers. import_calls counts import()
++       calls as they are made; import_call is the one whose module and its
++       imports the loader is being asked for, 0 for none, and import_name
++       the name its specifier resolved to. */
++    uint64_t import_calls, import_call;
++    JSAtom import_name;
+     JSContext *job_callback_incumbent; /* borrowed from the executing queue entry */
+     JSValue job_callback_script; /* borrowed ScriptOrModule from that entry */
+ };
+@@ -33777,6 +33783,9 @@
+         js_free(ctx, cname);
+         return NULL;
+     }
++    /* os64: the first name an import() asks for is its own module's */
++    if (rt->import_call && rt->import_name == JS_ATOM_NULL)
++        rt->import_name = JS_DupAtom(ctx, module_name);
+ 
+     /* first look at the loaded modules */
+     m = js_find_loaded_module(ctx, module_name);
+@@ -34764,18 +34773,27 @@
+ static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
+                                   const char *filename,
+                                   JSValueConst *resolving_funcs,
+-                                  JSValueConst attributes)
++                                  JSValueConst attributes, uint64_t call)
+ {
++    JSRuntime *rt = ctx->rt;
+     JSValue evaluate_promise;
+     JSModuleDef *m;
+     JSValue ret, err, func_obj, evaluate_resolving_funcs[2];
+     JSValueConst func_data[3];
++    int resolved;
+ 
++    /* os64: the loader is asked for this call's modules here and nowhere
++       after: the evaluation below finds them all loaded. */
++    rt->import_call = call;
+     m = js_host_resolve_imported_module(ctx, basename, filename, attributes);
++    resolved = m ? js_resolve_module(ctx, m) : 0;
++    rt->import_call = 0;
++    JS_FreeAtom(ctx, rt->import_name);
++    rt->import_name = JS_ATOM_NULL;
+     if (!m)
+         goto fail;
+ 
+-    if (js_resolve_module(ctx, m) < 0) {
++    if (resolved < 0) {
+         js_free_modules(ctx, JS_FREE_MODULE_NOT_RESOLVED);
+         goto fail;
+     }
+@@ -34818,7 +34836,7 @@
+     if (JS_IsException(promise))
+         return JS_EXCEPTION;
+     JS_LoadModuleInternal(ctx, basename, filename,
+-                          (JSValueConst *)resolving_funcs, JS_UNDEFINED);
++                          (JSValueConst *)resolving_funcs, JS_UNDEFINED, 0);
+     JS_FreeValue(ctx, resolving_funcs[0]);
+     JS_FreeValue(ctx, resolving_funcs[1]);
+     return promise;
+@@ -34847,7 +34865,8 @@
+         goto exception;
+ 
+     JS_LoadModuleInternal(ctx, basename, filename,
+-                          resolving_funcs, attributes);
++                          resolving_funcs, attributes,
++                          (uint64_t)JS_VALUE_GET_FLOAT64(argv[6]));
+     JS_FreeCString(ctx, filename);
+     JS_FreeCString(ctx, basename);
+     return JS_UNDEFINED;
+@@ -34867,12 +34886,20 @@
+     rt->import_base_opaque = opaque;
+ }
+ 
++JS_BOOL JS_GetImportCall(JSRuntime *rt, JSImportCall *call)
++{
++    call->calls = rt->import_calls;
++    call->call = rt->import_call;
++    call->module = rt->import_name;
++    return call->call != 0;
++}
++
+ static JSValue js_dynamic_import(JSContext *ctx, JSValueConst specifier, JSValueConst options)
+ {
+     JSAtom basename;
+     JSValue promise, resolving_funcs[2], basename_val, err, ret;
+     JSValue specifier_str = JS_UNDEFINED, attributes = JS_UNDEFINED, attributes_obj = JS_UNDEFINED;
+-    JSValueConst args[6];
++    JSValueConst args[7];
+     JSValue referrer = JS_GetActiveScriptOrModule(ctx->rt);
+     JSContext *load_context = JS_GetScriptOrModuleContext(referrer);
+     if (!load_context) load_context = ctx;
+@@ -34971,6 +34998,8 @@
+     args[3] = specifier_str;
+     args[4] = attributes;
+     args[5] = referrer;
++    /* os64: this call's number, a float64 so that no count is cut */
++    args[6] = __JS_NewFloat64(ctx, (double)++ctx->rt->import_calls);
+     
+     /* cannot run JS_LoadModuleInternal synchronously because it would
+        cause an unexpected recursion in js_evaluate_module() */
+@@ -34978,7 +35007,7 @@
+        or native promise chaining can capture host settings. The referrer in
+        argv keeps source identity alive; it is not a callback activation. */
+     if (JS_EnqueueJob2(load_context, load_context, NULL, js_dynamic_import_job,
+-                       6, args, FALSE,
++                       7, args, FALSE,
+                        ctx->rt->promise_incumbent_capture ? load_context : NULL,
+                        JS_UNDEFINED, FALSE) < 0)
+         goto exception;
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1395,6 +1395,17 @@
+  * The trusted host validates current settings and must not execute author code. */
+ typedef JSValue JSHostImportBase(JSContext *current, void *opaque);
+ void JS_SetHostImportBase(JSRuntime *rt, JSHostImportBase *base, void *opaque);
++/* os64: for a module loader's normaliser and loader, the import() call
++   they are asked for. `calls` is how many import() calls have been made in
++   the runtime; `call` is the asking call's place among them, from 1, or 0
++   when the ask is not an import()'s (FALSE); `module` is the name its
++   specifier resolved to, borrowed, and JS_ATOM_NULL while that is what
++   the normaliser is asked. */
++typedef struct JSImportCall {
++    uint64_t call, calls;
++    JSAtom module;
++} JSImportCall;
++JS_BOOL JS_GetImportCall(JSRuntime *rt, JSImportCall *call);
+ /* return the import.meta object of a module */
+ JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m);
+ JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m);

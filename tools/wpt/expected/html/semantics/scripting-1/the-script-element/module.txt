@@ -125,6 +125,7 @@ duplicated-imports-1.html	Duplicated imports with the same specifier
 duplicated-imports-2.html	Duplicated imports with the different specifier
 dynamic-import/blob-url-workers.window.html	A blob URL revoked in a window agent will not resolve in a worker
 dynamic-import/blob-url-workers.window.html	A revoked blob URL will not resolve in a worker even if it's in the window's module graph
+dynamic-import/blob-url.any.html	A revoked blob URL will not resolve
 dynamic-import/blob-url.any.html	A revoked blob URL will resolve if it's already in the module graph
 dynamic-import/blob-url.any.html	Blob URLs are supported in dynamic imports
 dynamic-import/blob-url.any.html	Different blob URLs pointing to the same blob resolve to different modules
@@ -136,6 +137,18 @@ dynamic-import/code-cache-base-url.html	beta - Function
 dynamic-import/code-cache-base-url.html	beta - eval
 dynamic-import/code-cache-base-url.html	gamma - Function
 dynamic-import/code-cache-base-url.html	gamma - eval
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject when there is a 404
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject when there is a 404 of a dependency
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject when there is a 500
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject when there is a 500 of a dependency
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject when there is a cross-origin module (without CORS)
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject when there is a cross-origin module dependency (without CORS)
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject with a different error object for each import when there is a 404
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject with a different error object for each import when there is a 404 of a dependency
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject with a different error object for each import when there is a 500
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject with a different error object for each import when there is a 500 of a dependency
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject with a different error object for each import when there is a cross-origin module (without CORS)
+dynamic-import/dynamic-imports-fetch-error.sub.html	import() must reject with a different error object for each import when there is a cross-origin module dependency (without CORS)
 dynamic-import/dynamic-imports-script-error.html	import() must reject when there is a bad module specifier
 dynamic-import/dynamic-imports-script-error.html	import() must reject when there is a bad module specifier in a dependency
 dynamic-import/dynamic-imports-script-error.html	import() must reject when there is a evaluation error
@@ -194,6 +207,10 @@ error-and-slow-dependency.html	module graph with a syntax error should not evaul
 error-type-1.html	network error has higher priority than parse error
 error-type-2.html	parse error has higher priority than instantiation error
 error-type-3.html	instantiation error has higher priority than evaluation error
+evaluation-error-1.html	Test that exceptions during evaluation lead to error events on window, and that exceptions are remembered.\n
+evaluation-error-2.html	Test that ill-founded cyclic dependencies cause ReferenceError during evaluation, which leads to error events on window, and that exceptions are remembered.\n
+evaluation-error-3.html	Test that exceptions during evaluation lead to error events on window, and that exceptions are remembered.\n
+evaluation-error-4.html	Test that exceptions during evaluation lead to error events on window, and that exceptions are remembered.\n
 execorder.html	Interlaced module/non-module script execution (parsed, async-ordered)
 execorder.html	Unordered module script execution (dynamic, unordered #1)
 execorder.html	Unordered module script execution (dynamic, unordered #2)
@@ -214,6 +231,9 @@ inline-async-inserted-execorder.html	Inline async="" module scripts execute or t
 inline-async-onload.html	Inline async module script vs. onload
 inline-defer-onload.html	Inline defer module script vs. onload
 inline-no-async-onload.html	Inline module script vs. onload
+instantiation-error-1.html	Test that missing exports lead to SyntaxError events on window and load events on script
+instantiation-error-2.html	Test that missing exports lead to SyntaxError events on window and load events on script
+instantiation-error-3.html	Test that unresolvable cycles lead to SyntaxError events on window and load events on script
 instantiation-error-4.html	Test that loading a graph in which a module is already errored results in an error.
 instantiation-error-5.html	Test that loading a graph in which a module is already errored results an error.
 instantiation-error-6.html	Test that ambiguous star exports lead to an instantiation error and that the correct module is blamed.
@@ -223,6 +243,18 @@ integrity.html	The integrity attribute must be verified on the top-level of a mo
 integrity.html	The integrity attribute must have no affect on inline module scripts
 late-namespace-request.html	Test the situation where a module is instantiated without the need for a namespace object, but later on a different module requests the namespace.
 late-star-export-request.html	Test the situation where a module is instantiated without a use of its star-exports, but later on a different module requests them.
+load-error-events-inline.html	src, 200, not parser-inserted, no defer, async
+load-error-events-inline.html	src, 200, not parser-inserted, no defer, no async, no non-blocking
+load-error-events-inline.html	src, 200, parser-inserted, defer, no async
+load-error-events-inline.html	src, 200, parser-inserted, no defer, async
+load-error-events-inline.html	src, 404, not parser-inserted, no defer, async
+load-error-events-inline.html	src, 404, not parser-inserted, no defer, no async, no non-blocking
+load-error-events-inline.html	src, 404, parser-inserted, defer, no async
+load-error-events-inline.html	src, 404, parser-inserted, no defer, async
+load-error-events.html	src, 404, not parser-inserted, no defer, async
+load-error-events.html	src, 404, not parser-inserted, no defer, no async, no non-blocking
+load-error-events.html	src, 404, parser-inserted, defer, no async
+load-error-events.html	src, 404, parser-inserted, no defer, async
 module-vs-script-1.html	Test that evaluating something as classic script does not prevent it from being evaluated as module script.
 module-vs-script-2.html	Test that evaluating something as classic script does not prevent it from being evaluated as module script.
 nomodule-attribute.html	Test that 'nomodule' has the desired effect on classic scripts, but no effect on module scripts.

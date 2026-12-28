@@ -1,13 +1,5 @@
 // ipv4.c — RFC 791 for a host: validate in, route out, never forward.
 //
-// The receive path is mostly a bouncer — five ways a packet can be wrong
-// before anyone above needs to think about it, each with its own counter.
-// The transmit path is mostly a form letter — twenty bytes of header whose
-// only interesting field decision is "next hop: the destination itself, or
-// the gateway?" That question (one subnet-mask AND plus one compare) is the
-// entire routing table of a single-homed host, and it's worth seeing it
-// this small once before ever meeting a real router's version of it.
-
 #include <stdint.h>
 #include <stdbool.h>
 #include "serial_logging.h"
@@ -29,11 +21,7 @@
 ipv4_stats_t kIPv4Stats;
 
 // ── Configuration ───────────────────────────────────────────────────────────
-// The kernel_commandline.c table fills these strings from IP=/GW=/MASK=
-// tokens; empty means "use the default". Defaults are the 10.0.2.x NAT
-// convention shared by QEMU slirp AND VirtualBox NAT (guest .15, gateway
-// .2) — the entire hypervisor era of this OS is network-live out of the
-// box, and DHCP retires the whole arrangement in Phase 3.
+// IP=/GW=/MASK= describe Ethernet, including when Wi-Fi is the default.
 char kNetIPString[20]   = "";
 char kNetGWString[20]   = "";
 char kNetMaskString[20] = "";
@@ -81,9 +69,67 @@ static uint32_t ipv4_parse(const char* s, uint32_t fallback)
 
 void ipv4_config_init(void)
 {
+	if (net_uplink_explicit())
+		return;
 	kNetIPv4Address = ipv4_parse(kNetIPString,   NET_IPV4(10, 0, 2, 15));
 	kNetIPv4Gateway = ipv4_parse(kNetGWString,   NET_IPV4(10, 0, 2, 2));
 	kNetIPv4Netmask = ipv4_parse(kNetMaskString, NET_IPV4(255, 255, 255, 0));
+}
+
+// The static profile is published once, after Ethernet enumeration. It
+// survives every Wi-Fi association and lease transition.
+static net_device_t *s_wired;
+static ipv4_config_t s_wired_config;
+
+net_device_t *ipv4_static_wired(void)
+{
+	return __atomic_load_n(&s_wired, __ATOMIC_ACQUIRE);
+}
+
+void ipv4_configure_wired(net_device_t *dev)
+{
+	if (!net_uplink_explicit() || !dev || !*kNetIPString)
+		return;
+	ipv4_config_t cfg = {
+		.address = ipv4_parse(kNetIPString, 0),
+		.netmask = ipv4_parse(kNetMaskString, *kNetMaskString ? 0 : NET_IPV4(255,255,255,0)),
+		.gateway = ipv4_parse(kNetGWString, 0)
+	};
+	uint32_t hosts = ~cfg.netmask;
+	if (!cfg.address || net_ip_is_loopback(cfg.address) || (cfg.address >> 24) >= 224 ||
+	    !cfg.netmask || (hosts & (hosts + 1)) ||
+	    (hosts > 1 && (!(cfg.address & hosts) || (cfg.address & hosts) == hosts))) {
+		printf("net: invalid static Ethernet address or netmask\n");
+		return;
+	}
+	s_wired_config = cfg;
+	__atomic_store_n(&s_wired, dev, __ATOMIC_RELEASE);
+	printf("net: static Ethernet %s %u.%u.%u.%u\n", dev->name, NET_IPV4_OCTETS(cfg.address));
+}
+
+ipv4_config_t ipv4_device_config(net_device_t *dev)
+{
+	if (dev && dev == ipv4_static_wired()) return s_wired_config;
+	if (!dev || (net_uplink_explicit() && dev != net_uplink()))
+		return (ipv4_config_t){0};
+	return (ipv4_config_t){
+		.address = __atomic_load_n(&kNetIPv4Address, __ATOMIC_ACQUIRE),
+		.netmask = kNetIPv4Netmask, .gateway = kNetIPv4Gateway
+	};
+}
+
+net_device_t *ipv4_route(uint32_t destination)
+{
+	net_device_t *uplink = net_ready_uplink();
+	net_device_t *wired = ipv4_static_wired();
+	if (wired && __atomic_load_n(&wired->link_up, __ATOMIC_ACQUIRE) &&
+	    !((destination ^ s_wired_config.address) & s_wired_config.netmask)) {
+		ipv4_config_t cfg = ipv4_device_config(uplink);
+		if (!uplink || ((destination ^ cfg.address) & cfg.netmask) ||
+		    s_wired_config.netmask > cfg.netmask)
+			return wired;
+	}
+	return uplink;
 }
 
 // ── Receive ─────────────────────────────────────────────────────────────────
@@ -163,6 +209,14 @@ void ipv4_input(net_device_t* dev, const void* pkt, uint16_t length)
 		kIPv4Stats.rx_martian++;
 		return;
 	}
+	ipv4_config_t cfg = ipv4_device_config(dev);
+	// An unleased Wi-Fi station can receive a unicast DHCP Offer to yiaddr.
+	bool configuring = !on_lo && net_uplink_explicit() && dev == net_uplink() && !net_ready_uplink();
+	if (!on_lo && !configuring && !cfg.address) return;
+	if (configuring && (dev != net_uplink() || p[9] != IPV4_PROTO_UDP ||
+	    total - ihl < 8 || net_read16(p + ihl) != 67 || net_read16(p + ihl + 2) != 68))
+		return;
+
 	bool broadcast = false;
 	if (on_lo)
 	{
@@ -179,9 +233,9 @@ void ipv4_input(net_device_t* dev, const void* pkt, uint16_t length)
 		// will arrive addressed to a machine that has no address yet), or our
 		// subnet's directed broadcast. Anything else unicast is a NAT/switch
 		// mistake — counted, dropped, never forwarded (hosts don't route).
-		uint32_t subnet_bcast = (kNetIPv4Address & kNetIPv4Netmask) | ~kNetIPv4Netmask;
+		uint32_t subnet_bcast = (cfg.address & cfg.netmask) | ~cfg.netmask;
 		broadcast = (dst == 0xFFFFFFFF) || (dst == subnet_bcast);
-		if (dst != kNetIPv4Address && !broadcast)
+		if (dst != cfg.address && !broadcast && !configuring)
 		{
 			kIPv4Stats.rx_not_for_us++;
 			return;
@@ -223,7 +277,7 @@ void ipv4_input(net_device_t* dev, const void* pkt, uint16_t length)
 int32_t ipv4_send(net_device_t* dev, uint32_t dst_ip, uint8_t protocol,
                   const void* payload, uint16_t length)
 {
-	return ipv4_send_from(dev, kNetIPv4Address, dst_ip, protocol, payload, length);
+	return ipv4_send_from(dev, ipv4_device_config(dev).address, dst_ip, protocol, payload, length);
 }
 
 // ── The ARP waiting room ────────────────────────────────────────────────────
@@ -243,6 +297,7 @@ int32_t ipv4_send(net_device_t* dev, uint32_t dst_ip, uint8_t protocol,
 
 typedef struct
 {
+	net_device_t *dev;
 	uint32_t next_hop;    // 0 = free slot
 	uint32_t src_ip;
 	uint32_t dst_ip;
@@ -255,6 +310,14 @@ typedef struct
 static ipv4_pending_t s_pending[IPV4_PENDING_MAX];
 static spinlock_t s_pending_lock;
 
+void ipv4_discard_pending(net_device_t *dev)
+{
+	uint64_t flags = spinlock_acquire_irqsave(&s_pending_lock);
+	for (unsigned i = 0; i < IPV4_PENDING_MAX; ++i)
+		if (s_pending[i].dev == dev) s_pending[i].next_hop = 0;
+	spinlock_release_irqrestore(&s_pending_lock, flags);
+}
+
 // Hold `payload` until next_hop resolves. The CALLER IS STILL TOLD -2 —
 // see the essay at the call site. Best effort: false means it could not hold
 // the packet (oversized, or every slot busy with another neighbor).
@@ -263,7 +326,6 @@ static bool ipv4_park_pending(net_device_t* dev, uint32_t next_hop,
                               uint8_t protocol, const void* payload,
                               uint16_t length)
 {
-	(void)dev;
 	if (length > sizeof(((ipv4_pending_t*)0)->payload))
 		return false;   // too big to hold; the caller is told -2 either way
 
@@ -276,7 +338,7 @@ static bool ipv4_park_pending(net_device_t* dev, uint32_t next_hop,
 	int slot = -1, freeSlot = -1, oldest = -1;
 	for (int i = 0; i < IPV4_PENDING_MAX; i++)
 	{
-		if (s_pending[i].next_hop == next_hop) { slot = i; break; }
+		if (s_pending[i].dev == dev && s_pending[i].next_hop == next_hop) { slot = i; break; }
 		if (s_pending[i].next_hop == 0 && freeSlot < 0) freeSlot = i;
 		if (s_pending[i].next_hop != 0 &&
 		    kTicksSinceStart - s_pending[i].stamp > IPV4_PENDING_TTL_TICKS &&
@@ -293,6 +355,7 @@ static bool ipv4_park_pending(net_device_t* dev, uint32_t next_hop,
 		return false;
 	}
 
+	s_pending[slot].dev = dev;
 	s_pending[slot].next_hop = next_hop;
 	s_pending[slot].src_ip   = src_ip;
 	s_pending[slot].dst_ip   = dst_ip;
@@ -321,7 +384,7 @@ void ipv4_arp_resolved(net_device_t* dev, uint32_t ip)
 	uint64_t flags = spinlock_acquire_irqsave(&s_pending_lock);
 	for (int i = 0; i < IPV4_PENDING_MAX; i++)
 	{
-		if (s_pending[i].next_hop != ip)
+		if (s_pending[i].dev != dev || s_pending[i].next_hop != ip)
 			continue;
 		if (kTicksSinceStart - s_pending[i].stamp <= IPV4_PENDING_TTL_TICKS)
 		{
@@ -352,6 +415,18 @@ int32_t ipv4_send_from_ex(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
                           uint8_t protocol, const void* payload, uint16_t length,
                           ipv4_tx_t* how)
 {
+	ipv4_config_t cfg = ipv4_device_config(dev);
+	if (net_uplink_explicit() && dev != kNetLoopback) {
+		bool ready = dev && __atomic_load_n(&dev->link_up, __ATOMIC_ACQUIRE);
+		bool dhcp = dev == net_uplink() && !cfg.address && !src_ip &&
+		            dst_ip == UINT32_MAX && protocol == IPV4_PROTO_UDP && length >= 8 &&
+		            net_read16(payload) == 68 && net_read16((const uint8_t *)payload + 2) == 67;
+		if (!ready || (!dhcp && (!cfg.address || src_ip != cfg.address))) {
+			if (how) *how = IPV4_TX_INVALID;
+			return -1;
+		}
+	}
+
 	if ((uint32_t)length + IPV4_HDR_MIN > dev->mtu)
 	{
 		// Over-MTU means fragmenting, and we don't (DF world, see the
@@ -366,7 +441,7 @@ int32_t ipv4_send_from_ex(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 	// make it the gateway's problem. Broadcasts skip ARP entirely — you
 	// don't ask "who has everyone?" And lo is its own next hop: the frame
 	// is addressed to lo's MAC and nobody is asked anything.
-	uint32_t subnet_bcast = (kNetIPv4Address & kNetIPv4Netmask) | ~kNetIPv4Netmask;
+	uint32_t subnet_bcast = (cfg.address & cfg.netmask) | ~cfg.netmask;
 	bool broadcast = (dst_ip == 0xFFFFFFFF) || (dst_ip == subnet_bcast);
 	uint8_t next_hop_mac[NET_MAC_LEN];
 	if (dev == kNetLoopback)
@@ -375,9 +450,13 @@ int32_t ipv4_send_from_ex(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 		memcpy(next_hop_mac, (void*)kEthBroadcastMAC, NET_MAC_LEN);
 	else
 	{
-		bool on_link = ((dst_ip ^ kNetIPv4Address) & kNetIPv4Netmask) == 0;
-		uint32_t next_hop = on_link ? dst_ip : kNetIPv4Gateway;
-		if (!arp_lookup(next_hop, next_hop_mac))
+		bool on_link = ((dst_ip ^ cfg.address) & cfg.netmask) == 0;
+		uint32_t next_hop = on_link ? dst_ip : cfg.gateway;
+		if (net_uplink_explicit() && next_hop == 0) {
+			if (how) *how = IPV4_TX_INVALID;
+			return -1;
+		}
+		if (!arp_lookup(dev, next_hop, next_hop_mac))
 		{
 			// Cache miss. This USED to fire the query and drop the packet
 			// — the honest 1982 behavior, and the reason "why does the

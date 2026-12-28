@@ -2407,7 +2407,8 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask);
  * False when there is none. */
 bool os64_dom_take_report(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* A script the host is about to run with os64_js_run is compiled under the
- * name this writes to `out` (`os64-script:<n>`, the binding's), never its
+ * name this writes to `out` (`os64-script:<n>`, the binding's, with its
+ * place in the cluster before `n` when it is not the first), never its
  * address: `address` is the script's own, where its response came from
  * after any redirects (HTML mutes a script by its response), NULL for an
  * inline one, which is the page's. The name is how the binding knows a script's code wherever
@@ -2418,11 +2419,48 @@ bool os64_dom_take_report(os64_dom_t *dom, os64_js_outcome_t *outcome);
  * when a handler reaches one later. The record keeps them whole. False
  * for a missing argument, a drained binding, or `cap` too small. */
 bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_t cap);
+/* What a host puts between a document's address and a number to name an
+ * inline module, which the engine finds by name and so needs one of its
+ * own. An error made in a file so named is said to be in the document's. */
+#define OS64_DOM_INLINE_MARK "#inline-"
+/* HTML's script fetch options, what a script says of how the modules it
+ * imports are asked for: their credentials mode and referrer policy.
+ * `cors` says its element has a crossorigin attribute, HTML's CORS
+ * request, whose script's address is its imports' to resolve against and
+ * to name; without it another site's script has neither. Zeroed is a script
+ * that says nothing. */
+typedef struct {
+    way_credentials_t credentials;
+    way_policy_t policy;
+    bool cors;
+} os64_dom_script_options_t;
+/* What an element's crossorigin and referrerpolicy attributes say, a
+ * script's or a link's; an unknown referrerpolicy is none. */
+void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_options_t *options);
+/* os64_dom_script_name for a script with options of its own (NULL: none). */
+bool os64_dom_script_name_as(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options,
+                             char *out, size_t cap);
+/* What an import() in the classic script the engine knows by `name` is
+ * asked with, `options` filled, and what its base URL and its referrer are:
+ *   DOCUMENT: the document's base URL is both: an inline script, and code
+ *     with no script of the binding's (a handler attribute's).
+ *   ADDRESS: *address, the script's own, is both.
+ *   NONE: neither: another site's script, fetched without CORS, whose
+ *     relative imports resolve to nothing (HTML gives it about:blank).
+ *   TIMER: the document's base URL, and no referrer: a string timer's.
+ * *address is borrowed while the binding lives, NULL but for ADDRESS. */
+typedef enum {
+    OS64_DOM_IMPORT_DOCUMENT = 0,
+    OS64_DOM_IMPORT_ADDRESS,
+    OS64_DOM_IMPORT_NONE,
+    OS64_DOM_IMPORT_TIMER,
+} os64_dom_imports_t;
+os64_dom_imports_t os64_dom_script_imports(const os64_dom_t *dom, const char *name,
+                                           os64_dom_script_options_t *options, const char **address);
 /* The inverse: the address a name os64_dom_script_name gave was given for,
- * borrowed while the binding lives; NULL for an inline script's name (the
- * page's) and for any name not the binding's. A dynamic import() in a
- * classic script resolves against it (HTML's referencing script's base
- * URL). */
+ * by this binding or another of its cluster's, borrowed while that binding
+ * lives; NULL for an inline script's name (the page's) and for any name no
+ * binding of them gave. */
 const char *os64_dom_script_address(const os64_dom_t *dom, const char *name);
 /* The first frame of an engine stack text (an outcome's stack_trace, the
  * frames os64_js_error_stack writes) that names a place in a script, as
@@ -2657,7 +2695,7 @@ os64_dom_blob_usage_t os64_dom_blob_store_usage(os64_dom_blob_store_t *store);
  * mode, redirect mode and referrer policy, whether an upload listener asks
  * for a preflight, the address its Referer names ("" for none), its cache
  * mode, and which API made it. */
-typedef enum { OS64_DOM_BY_FETCH = 0, OS64_DOM_BY_XHR } os64_dom_initiator_t;
+typedef enum { OS64_DOM_BY_FETCH = 0, OS64_DOM_BY_XHR, OS64_DOM_BY_MODULE } os64_dom_initiator_t;
 typedef struct {
     const char *url;
     const char *method;
@@ -2681,7 +2719,8 @@ typedef struct {
     // address, and for a blob: URL that named nothing then.
     os64_dom_blob_t *blob;
     // fetch() or XMLHttpRequest, for the host's record of what the page
-    // asked; it changes nothing about how the request is run.
+    // asked, which run alike; or the host's own for a module script, which
+    // goes out as a script's request and names the referrer it is given.
     uint8_t initiator;
 } os64_dom_request_t;
 /* The answer, borrowed for the call: `ok` false is a network error, which

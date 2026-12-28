@@ -2890,8 +2890,9 @@ static void agent_identity_cases(void)
     snprintf(detail, sizeof(detail), "the longest is %zu bytes", longest);
     expect("identity: the longest block leaves 150 bytes of WAY_IDENTITY_MAX spare",
            longest + 1 + 150 <= WAY_IDENTITY_MAX, detail);
-    expect("identity: the Cookie and Referer lines keep their room beside it",
-           OS64_FETCH_HOP_FIELDS_MAX - WAY_IDENTITY_MAX >= WAY_COOKIE_LINE_MAX + WAY_REFERER_LINE_MAX, NULL);
+    expect("identity: the Origin, Cookie and Referer lines keep their room beside it",
+           OS64_FETCH_HOP_FIELDS_MAX - WAY_IDENTITY_MAX >=
+               WAY_ORIGIN_LINE_MAX + WAY_COOKIE_LINE_MAX + WAY_REFERER_LINE_MAX, NULL);
 }
 
 // One request as yonder writes it under preset `p`: the preset's lines for
@@ -2915,11 +2916,17 @@ static const char *wire_request(const yonder_agent_preset_t *p, const way_metada
     if (http_url_parse(url, &u) != HTTP_URL_OK)
         return "<bad url>";
     const char *preset = way_identity_accept(id, m->preflight ? WAY_DEST_EMPTY : m->dest);
+    // A form's POST is the writer's own method, its body's length and type
+    // with it; any other goes by name.
+    bool form = m->posted && strcmp(method, "POST") == 0;
     http_request_extras_t x = {
         .user_agent = p->agent,
         .accept = accept != NULL ? accept : preset,
         .extra_headers = lines,
-        .method_name = method,
+        .method = form ? HTTP_METHOD_POST : HTTP_METHOD_GET,
+        .body_len = form ? 3 : 0,
+        .content_type = form ? "application/x-www-form-urlencoded" : NULL,
+        .method_name = form ? NULL : method,
         .body_present = strcmp(method, "PUT") == 0,
         .keep_alive = way_identity_keep_alive(id),
         .order = way_identity_order(id, m),
@@ -3007,6 +3014,27 @@ static void wire_request_cases(void)
                 "Upgrade-Insecure-Requests: 1\r\n" CHROME_UA CHROME_NAV_ACCEPT
                 "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-User: ?1\r\n"
                 "Sec-Fetch-Dest: document\r\n" CHROME_TAIL);
+    // The kit's frames-f3/named origin_c1 (Chrome 159): a form its page's
+    // script sent, and the lines of the GET a 303 makes of it, in the first
+    // hop's order (Chrome's client hints move on a later hop, WIRE.md § 1).
+    way_metadata_t posted;
+    way_metadata_navigation(&posted, WAY_BY_PAGE, &from);
+    way_metadata_hop(&posted, &from);
+    posted.posted = true;
+    snprintf(extra, sizeof(extra), "%s%s", origin, ref);
+    expect_text("wire: Chrome, a form's POST",
+                wire_request(chrome, &posted, "POST", "https://localhost:8765/s", NULL, extra),
+                "POST /s HTTP/1.1\r\nHost: localhost:8765\r\nConnection: keep-alive\r\nContent-Length: 3\r\n"
+                "Cache-Control: max-age=0\r\n" CHROME_HINTS_NAV
+                "Upgrade-Insecure-Requests: 1\r\nContent-Type: application/x-www-form-urlencoded\r\n" CHROME_UA
+                "Origin: http://localhost:8765\r\n" CHROME_NAV_ACCEPT
+                "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n" CHROME_TAIL);
+    expect_text("wire: Chrome, the GET a redirect makes of it",
+                wire_request(chrome, &posted, "GET", "https://localhost:8765/s", NULL, ref),
+                "GET /s HTTP/1.1\r\nHost: localhost:8765\r\nConnection: keep-alive\r\n"
+                "Cache-Control: max-age=0\r\n" CHROME_HINTS_NAV
+                "Upgrade-Insecure-Requests: 1\r\n" CHROME_UA CHROME_NAV_ACCEPT
+                "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n" CHROME_TAIL);
     // capture-02, -03, -04: the sheet, the script, the picture.
     expect_text("wire: Chrome, a sheet",
                 wire_request(chrome, &style, "GET", "https://localhost:8765/style.css", NULL, ref),
@@ -3111,6 +3139,16 @@ static void wire_request_cases(void)
                 "Connection: keep-alive\r\nReferer: http://localhost:8765/\r\nUpgrade-Insecure-Requests: 1\r\n"
                 "Sec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: same-origin\r\n"
                 "Sec-Fetch-User: ?1\r\nPriority: u=0, i\r\n\r\n");
+    // The kit's frames-f3/named origin_f1: a form its page's script sent,
+    // captured over http, whose Fetch Metadata stands where -17's does.
+    snprintf(extra, sizeof(extra), "%s%s", origin, ref);
+    expect_text("wire: Firefox, a form's POST",
+                wire_request(firefox, &posted, "POST", "https://localhost:8765/s", NULL, extra),
+                "POST /s HTTP/1.1\r\nHost: localhost:8765\r\n" FIREFOX_UA FIREFOX_NAV_ACCEPT FIREFOX_LANG_ENC
+                "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n"
+                "Origin: http://localhost:8765\r\nConnection: keep-alive\r\nReferer: http://localhost:8765/\r\n"
+                "Upgrade-Insecure-Requests: 1\r\nSec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\n"
+                "Sec-Fetch-Site: same-origin\r\nPriority: u=0, i\r\n\r\n");
     // run1-overwritten/capture-10, -11, -12: the sheet, the script, the
     // picture (the clean run; -02 to -04 are the same with the cache's
     // Pragma and Cache-Control, which yonder does not send).

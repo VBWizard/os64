@@ -234,6 +234,10 @@ typedef struct {
                                             //   https, or `origin` is an opaque
                                             //   one made for an https document,
                                             //   which the caller knows
+    bool names_origin;                      // a cors GET to the page's own host carries
+                                            //   Origin too: a script element's, as the
+                                            //   agent sends it (way_identity_t's
+                                            //   script_origin)
 
     way_tainting_t tainting;
     way_rtaint_t rtaint;
@@ -281,13 +285,23 @@ bool way_credentials_included(const way_request_t *r);
 bool way_request_origin(const way_request_t *r, char *out, size_t cap);
 
 // § 3.2: the Origin header's value for a hop to `url`. False when the hop
-// sends none (or it does not fit).
+// sends none (or it does not fit). The standard sends none with a GET or a
+// HEAD to the page's own host; `names_origin` is the agent that does.
 bool way_origin_header(const way_request_t *r, const char *url, char *out, size_t cap);
 
 // Referrer Policy § 8.3: the Referer a hop to `url` carries from the page at
 // `referrer` under the request's policy. False for none.
 bool way_referrer_for(const way_request_t *r, const char *referrer, const char *url, char *out,
                       size_t cap);
+
+// Referrer Policy § 8.1, "parse a referrer policy from a Referrer-Policy
+// header", over a response's header block: the last policy its lines name,
+// words it does not know passed over, into `*policy`. False, and `*policy`
+// left alone, when they name none.
+bool way_policy_of_headers(const char *block, size_t len, way_policy_t *policy);
+// The policy a word names (Referrer Policy § 3), in any case; false for any
+// other word, the empty one among them.
+bool way_policy_named(const char *word, size_t len, way_policy_t *policy);
 
 // ── Who is asking, and for what ─────────────────────────────────────────
 //
@@ -377,7 +391,10 @@ typedef struct {
     // the destination, which a page's own fetch and a worker's share; its
     // maker sets it after way_metadata_request.
     bool from_worker;
-    bool reload;            // the browser's Reload: the preset's reload line goes
+    // The browser's Reload, and a navigation that began as a form's POST,
+    // whatever method a redirect has left it (way_open says which): on
+    // either the preset's fresh_cache_control goes.
+    bool reload, posted;
 } way_metadata_t;
 
 // A navigation, started by `by` from the page whose origin is `from`
@@ -402,6 +419,14 @@ way_metadata_t way_metadata_preflight(const way_metadata_t *m);
 // Asking again for the same `to` changes nothing, so a hop that is
 // composed twice is described once.
 void way_metadata_hop(way_metadata_t *m, const way_origin_t *to);
+// The `Origin` a navigation's POST carries to `to`: way_origin_header's
+// answer for the document `m` says asked, under the default referrer
+// policy. `left`: a redirect has gone off the origin of the address asked
+// for, whatever way this hop goes, and from there on it is `null`. That is
+// Chrome's rule for a navigation; Fetch's redirect-taint, a script's
+// request's, still names the page on the first hop away (ORIGIN.md § 11).
+// False when no document asked (site NONE): there is no origin to name.
+bool way_navigation_origin(const way_metadata_t *m, bool left, const way_origin_t *to, char *out, size_t cap);
 
 // The kinds of request a browser writes its lines in a different order for
 // (WIRE.md § 2, as built): Chrome orders a navigation's one way and every
@@ -437,10 +462,11 @@ typedef struct {
     // Chrome sends none over HTTP/1.1. It says how urgent the request is,
     // not what the browser can do, so a preset may say it truthfully.
     const char *priority[WAY_DESTS];
-    // Cache-Control's value on the browser's Reload, NULL for none: Chrome
-    // asks every cache on the way to revalidate (max-age=0), Firefox adds
+    // Cache-Control's value on the browser's Reload and on every hop of a
+    // navigation that began as a form's POST, NULL for none: Chrome asks
+    // every cache on the way to revalidate (max-age=0), Firefox adds
     // nothing.
-    const char *reload_cache_control;
+    const char *fresh_cache_control;
     // Accept for a request of each destination, NULL for the caller's own
     // list: the browser's, LESS every type yonder cannot decode, since a
     // type in an Accept invites a body in it. A page's own Accept on a
@@ -465,6 +491,10 @@ typedef struct {
     const char *h2_priority[WAY_DESTS];
     // The client never spoke HTTP/2: every request offers HTTP/1.1 alone.
     bool http1;
+    // A script element's CORS request, and what it imports, name the page's
+    // origin to the page's own host (way_request_t's names_origin), where
+    // the Fetch standard names it to another host alone.
+    bool script_origin;
 } way_identity_t;
 
 // The preset's order for a request `m` describes, NULL for none (`id` may
@@ -473,6 +503,9 @@ const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m
 // The preset's Accept for a request of `dest`, NULL for none (`id` may be
 // NULL).
 const char *way_identity_accept(const way_identity_t *id, way_dest_t dest);
+// Whether the preset's script elements name their origin to their own host
+// (false for a NULL `id`).
+bool way_identity_script_origin(const way_identity_t *id);
 // Whether the preset says `Connection: keep-alive` (false for a NULL `id`).
 bool way_identity_keep_alive(const way_identity_t *id);
 // The preset's HTTP/2 half for a request of `dest`: its greeting (NULL for
@@ -485,13 +518,16 @@ void way_identity_h2(const way_identity_t *id, way_dest_t dest, const struct os6
 // The most a hop's identity lines may take: Chrome's longest (its Reload
 // of a clicked link) is about 320 bytes, and the rest is room for a brand
 // list that grows. libfetch's per-hop cap
-// (OS64_FETCH_HOP_FIELDS_MAX) holds this much on top of a hop's Cookie
-// and Referer lines (way/jar.h's WAY_COOKIE_LINE_MAX and
-// WAY_REFERER_LINE_MAX).
+// (OS64_FETCH_HOP_FIELDS_MAX) holds this much on top of a hop's Origin,
+// Cookie and Referer lines (WAY_ORIGIN_LINE_MAX, and way/jar.h's
+// WAY_COOKIE_LINE_MAX and WAY_REFERER_LINE_MAX).
 #define WAY_IDENTITY_MAX 512
+// An `Origin` line whole, its name and CRLF and all.
+#define WAY_ORIGIN_LINE_MAX (WAY_ORIGIN_TEXT_MAX + 10)
 
-// A hop to `to`'s lines, in this order: on a Reload (`m->reload`) the
-// preset's Cache-Control, on every hop; the client hints,
+// A hop to `to`'s lines, in this order: on a Reload (`m->reload`) or a
+// navigation that began as a POST (`m->posted`) the preset's
+// Cache-Control, on every hop; the client hints,
 // Upgrade-Insecure-Requests (a navigation's, on every hop), Sec-Fetch-Site,
 // -Mode, -User and -Dest (a trustworthy `to` only), Accept-Language, and
 // the preset's Priority for the request's destination, on every hop. A
