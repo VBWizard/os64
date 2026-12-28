@@ -105,6 +105,12 @@ captured for 128 files made for it (`tools/ico_captures/chrome.txt`):
 and gives the smallest picture at least that large by the directory's word, or
 the largest there is. Any other format gives the one picture it has.
 
+`os64_image_decode_told` chooses the same way for a WEB PAGE'S picture, and
+takes a PNG that is damaged past the start of its pixels as the picture it is,
+its missing rows clear, saying what ended it. The two doors above refuse such a
+picture. [PNG_FORMS.md](docs/design/pending/PNG_FORMS.md) is the rule and who
+asks by which door.
+
 Where this differs from Chrome 159, by the captured file's name, each held by
 the test's `DIFFERS`:
 
@@ -114,14 +120,14 @@ the test's `DIFFERS`:
 | `png-lies`, `dir-size-lie-one`, `bmp-wide`, a picture larger than its directory says | the directory's size, empty | the picture at its own size | the same |
 | `dir-size-lie-big`, `offset-shared`, `height-single`, a picture smaller than its directory says | the directory's size, the picture in a corner of it | the picture at its own size | the same; nothing is padded |
 | `wide-tall`, `area`, pictures of two shapes | the widest of them by the tallest, the chosen one in a corner | the chosen one at its own size | the size is that of what is drawn |
-| `best-broken`, `best-cut`, `best-png-cut`, `count-more`, whose best picture does not decode | the directory's size, empty or drawn as far as it goes | the next best, of up to eight tried | an icon with one bad size is still an icon; one with no picture that decodes is an error, where Chrome shows the rows it could read and fires `load` |
+| `best-broken`, `best-cut`, `best-png-cut`, `count-more`, whose best picture does not decode | the directory's size, empty or drawn as far as it goes | the next best, of up to eight tried | an icon with one bad size is still an icon; one with no picture that decodes is an error, where Chrome shows the rows it could read and fires `load`. Through a page's door `best-png-cut` is as Chrome has it |
 | `bitfields`, `bitfields16`, colours packed by masks | the picture | refused | DEBTS books it with the BMP's |
 | `rle8`, run lengths | 16 x 16, empty | refused | neither draws it; an `img` here says `error` |
 | `core8`, OS/2's header with a palette | the colours, under a mask read from the palette's bytes | the colours, under the picture's own mask | Chrome reads the mask from the wrong place |
 
 The caps: 256 entries, 1,024 x 1,024 pixels for what an entry holds and, for a
 BMP picture, a side of 1,024, so one decode's largest allocation is 4 MiB. A
-directory can say no side over 256. A file whose pictures all break off late
+directory can say no side over 256. A file whose pictures are all refused late
 costs as much as decoding eight, one at a time.
 `tools/test_ico_host.py` holds all of this, cuts files at
 every length, writes over every byte of their headers and refuses each
@@ -183,8 +189,14 @@ they enlarge the contract.
 Like DEFLATE and the existing BMP/PPM decoders, PNG parsing is hostile-input
 work. Every size is checked before multiplication or allocation, decompressed
 output is bounded from IHDR before inflate begins, and no chunk length is
-trusted beyond the bytes actually present. CRC and Adler checks are part of a
-successful decode, not optional diagnostics after pixels have been published.
+trusted beyond the bytes actually present.
+
+There are two doors. Through `os64_png_decode`, a program's, CRC and Adler
+checks are part of a successful decode, not optional diagnostics after pixels
+have been published. Through `os64_png_decode_told`, a web page's, the file is
+held to the format up to its first IDAT, and a fault after that ends the pixels
+and not the picture: OK can come with rows missing, and the caller is told
+which fault it was (PNG_FORMS.md).
 
 The codec API uses os64-owned names (`os64_png_*`) even though the shared
 object has the conventional `libpng.so` name. That prevents an accidental

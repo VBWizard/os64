@@ -17466,7 +17466,7 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
-    char why[128 + sizeof(product->seen) + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
+    char why[sizeof(product->why) + sizeof(product->seen) + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
     yonder_diag_t *diag = frames_diag(p);
     picture_frame(p, frame, sizeof(frame));
     const char *seen = product != NULL ? product->seen : "", *then = seen[0] != '\0' ? ": " : "";
@@ -17495,7 +17495,8 @@ static void pictures_judge(Page *p);
 // address, a frame's naming its frame.
 static void picture_fact(Page *p, const Picture *pic, const char *what)
 {
-    char key[OS64_FETCH_URL_MAX + 16], name[128], said[96 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
+    char key[OS64_FETCH_URL_MAX + 16], name[128], frame[PICTURE_FRAME_SAID];
+    char said[32 + YONDER_PICTURE_TOLD + PICTURE_FRAME_SAID];
     os64_snprintf(key, sizeof(key), "picture %s", picture_name(pic->url, PICTURE_NAME_ROOM, name, sizeof(name)));
     os64_snprintf(said, sizeof(said), "%s%s", what, picture_frame(p, frame, sizeof(frame)));
     yonder_diag_fact(frames_diag(p), key, said);
@@ -17633,6 +17634,13 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
         pic->state = PIC_FAILED;
         picture_failed(p, pic->url, product, NULL);
         return;
+    }
+    // The page is told that it loaded, and nothing else would say that some
+    // of it is missing.
+    if (product->not_whole[0] != '\0') {
+        char said[24 + sizeof(product->not_whole)];
+        os64_snprintf(said, sizeof(said), "shown, not whole (%s)", product->not_whole);
+        picture_fact(p, pic, said);
     }
     if (p == &g.page)
         layout_revision(&s_layout_resources.pictures);
@@ -36604,12 +36612,14 @@ static bool image_promote(Page *p,Picture *pic)
     s_image_decoding=true;
     int64_t began=os64_micros();
     os64_image_status_t status=OS64_IMAGE_MALFORMED;
+    // Through the door the shown picture came by (picture.c, decode), so a
+    // script reads back what is drawn.
     if(pic->moving)status=os64_image_sequence_default(pic->moving,&full->image);
-    else if(pic->encoded)status=os64_image_decode(pic->encoded->bytes,pic->encoded->length,&full->image);
+    else if(pic->encoded)status=os64_image_decode_told(pic->encoded->bytes,pic->encoded->length,0,&full->image,NULL);
     else {
         uint8_t *body=NULL;size_t len=0;char type[WAY_MIME_SERIALIZED_MAX];
         if(yonder_fetch_data_url(pic->url,OS64_IMAGE_CAP_DEFAULT,&body,&len,type,sizeof(type)))
-            status=os64_image_decode(body,len,&full->image);
+            status=os64_image_decode_told(body,len,0,&full->image,NULL);
         os64_free(body);
     }
     int64_t ended=os64_micros();
