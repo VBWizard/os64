@@ -1525,7 +1525,7 @@ static void windows_post_record_cases(void) {
         {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,0,true,"null","","the address alone"},
         {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,WAY_POLICY_NO_REFERRER,true,"null","",
          "the address of a page whose policy hides it"},
-        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,WAY_POLICY_UNSAFE_URL,true,"null","https://a.test/f",
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,WAY_POLICY_UNSAFE_URL,true,"https://a.test","https://a.test/f",
          "the address of a page whose policy shows it whole"},
         {"","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,0,true,"null","","the bit alone"},
         {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,0,true,"null","","both"},
