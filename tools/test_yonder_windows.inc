@@ -1514,7 +1514,8 @@ static void windows_navigate_act_cases(void) {
         s_start.hello.bits=0;
         const yonder_trip_t *t=fnav_trip();
         snprintf(name,sizeof(name),"windows: %s is %s",rows[i].name,rows[i].act ? "a person's act" : "nobody's");
-        check(t!=NULL && t->has_request==posts && t->metadata.activation==rows[i].act,name);
+        check(t!=NULL && (t->has_request && t->request.method==OS64_PAGE_METHOD_POST)==posts &&
+              t->metadata.activation==rows[i].act,name);
         fnav_trip_drop();
         load_drop();
     }
@@ -1540,14 +1541,20 @@ static void windows_post_short_cases(void) {
         check(live==before,"windows post: and leaves nothing");
     }
     check(refused>=4 && !reached,"windows post: each piece of the request is refused once");
-    windows_load("<p id=out>-</p>");
-    cut_arm(&engine_cut,attempts+1);
-    windows_navigate(NULL,LINKS_NO_TOKEN,NULL,&n);
-    cut_disarm(&engine_cut);
-    check(fnav_trip()==NULL && g.asker==ASK_NONE &&
-          strstr(g.status_rest,os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY))!=NULL,
-          "windows post: a form with no memory for it goes nowhere, and the status line says why");
-    load_drop();
+    /* Through the door: the allocations before the request's own are the
+     * asker's origin's, which the form can go without. */
+    bool said=false;
+    for (size_t cut=1;!said && cut<=8;cut++) {
+        windows_load("<p id=out>-</p>");
+        cut_arm(&engine_cut,attempts+cut);
+        windows_navigate(NULL,LINKS_NO_TOKEN,NULL,&n);
+        cut_disarm(&engine_cut);
+        said=fnav_trip()==NULL && g.asker==ASK_NONE &&
+             strstr(g.status_rest,os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY))!=NULL;
+        fnav_trip_drop();
+        load_drop();
+    }
+    check(said,"windows post: a form with no memory for it goes nowhere, and the status line says why");
 }
 static void windows_post_case(void) {
     windows_post_record_cases();
