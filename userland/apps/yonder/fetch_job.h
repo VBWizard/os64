@@ -84,9 +84,12 @@ typedef struct {
     // The page's mode, which the run makes what the request's own lines
     // say (a precondition, or Cache-Control no-store/no-cache).
     way_cache_mode_t cache_mode;
-    // A module script's fetch: its compiled form is read beside the entry
-    // that holds its body (BYTECODE_CACHE.md § 9).
+    // A module script's fetch for a graph: its compiled form is read beside
+    // the entry that holds its body (BYTECODE_CACHE.md § 9).
     bool module;
+    // Any module's, a dynamic import()'s among them: yonder_fetch_run's
+    // request is for a script, not a page's fetch().
+    bool script;
     // When the window handed it to the pool, on os64_micros' clock; 0
     // when it was not (a synchronous request runs where it is made).
     int64_t submitted_us;
@@ -154,6 +157,8 @@ typedef struct {
  * opaque body's bytes and MIME headers for decoding. Its product must not enter script-response
  * delivery. type still carries the origin-clean verdict (opaque taints). */
 int64_t yonder_fetch_image_run(void *job,bool (*cancelled)(void *),void *ctx,void **out);
+// A page's fetch() or XMLHttpRequest, filtered for script-response delivery,
+// or a module's source (the job's `script`), delivered to its map alone.
 int64_t yonder_fetch_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);
 // Native stylesheet consumer: retains bytes, MIME headers and final URL for
 // parsing while preserving the response type and enforcing hop/CORS checks.
