@@ -1461,6 +1461,7 @@ static void metadata(void)
         {WAY_DEST_EMPTY, "empty"}, {WAY_DEST_DOCUMENT, "document"}, {WAY_DEST_SCRIPT, "script"},
         {WAY_DEST_STYLE, "style"}, {WAY_DEST_IMAGE, "image"}, {WAY_DEST_FONT, "font"},
         {WAY_DEST_AUDIO, "audio"}, {WAY_DEST_IFRAME, "iframe"}, {WAY_DEST_WORKER, "worker"},
+        {WAY_DEST_BEACON, "empty"},
     };
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
         m = request_from("https://a.test/p", dests[i].dest, WAY_MODE_NO_CORS);
@@ -1594,9 +1595,10 @@ static void metadata(void)
     static const way_identity_t prioritised = {
         .language = "en",
         .priority = {[WAY_DEST_EMPTY] = "u=4", [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_SCRIPT] = "u=2",
-                     [WAY_DEST_STYLE] = "u=3", [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_IFRAME] = "u=1, i"}};
+                     [WAY_DEST_STYLE] = "u=3", [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_IFRAME] = "u=1, i",
+                     [WAY_DEST_BEACON] = "u=6"}};
     static const char *const rows[] = {"u=4",      "u=0, i",   "u=2",    "u=3",     "u=5, i",
-                                       "<absent>", "<absent>", "u=1, i", "<absent>"};
+                                       "<absent>", "<absent>", "u=1, i", "<absent>", "u=6"};
     _Static_assert(sizeof(rows) / sizeof(rows[0]) == WAY_DESTS, "a row's answer for each destination");
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
         m = dests[i].dest == WAY_DEST_DOCUMENT ? navigation_from(WAY_BY_PERSON, "https://a.test/p")
@@ -1613,6 +1615,15 @@ static void metadata(void)
     pre = way_metadata_preflight(&m);
     expect_text("priority: a preflight's is the empty destination's",
                 line_value(hop_lines(&pre, &prioritised, "https://b.test/s.js", false), "Priority"), "u=4");
+    m = request_from("https://a.test/p", WAY_DEST_BEACON, WAY_MODE_CORS);
+    pre = way_metadata_preflight(&m);
+    expect_text("priority: a beacon's preflight's too",
+                line_value(hop_lines(&pre, &prioritised, "https://b.test/s", false), "Priority"), "u=4");
+    expect_text("dest: a beacon's preflight's is empty",
+                line_value(hop_lines(&pre, &prioritised, "https://b.test/s", false), "Sec-Fetch-Dest"), "empty");
+    expect("order: a beacon's preflight is a preflight", way_order_of(&pre) == WAY_ORDER_PREFLIGHT, NULL);
+    // Over HTTP/2 it is asked for by the request's own row (Chrome's).
+    expect("priority: the preflight of a beacon is still a beacon's to HTTP/2", pre.dest == WAY_DEST_BEACON, NULL);
     m = request_from("https://a.test/p", WAY_DEST_EMPTY, WAY_MODE_CORS);
     expect_text("priority: a page's own is not doubled, and the language still goes",
                 hop_lines(&m, &prioritised, "http://a.test/api", WAY_GIVEN_PRIORITY), "Accept-Language: en\r\n");

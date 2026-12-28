@@ -157,15 +157,19 @@ static const yonder_agent_preset_t kPresets[] = {
                 [WAY_ORDER_WORKER] = kChromeWorker},
       .h2 = &kChromeH2,
       .h2_weight = {[WAY_DEST_DOCUMENT] = 256, [WAY_DEST_STYLE] = 256, [WAY_DEST_SCRIPT] = 220,
-                    [WAY_DEST_IMAGE] = 183, [WAY_DEST_EMPTY] = 220, [WAY_DEST_IFRAME] = 220},
+                    [WAY_DEST_IMAGE] = 183, [WAY_DEST_EMPTY] = 220, [WAY_DEST_IFRAME] = 220,
+                    [WAY_DEST_BEACON] = 110},
+      // A beacon's line is Chrome 159's, captured; its weight is the one
+      // Chrome's own steps give u=4 (256, 220, 183 for u=0, 1, 2).
       .h2_priority = {[WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=0", [WAY_DEST_SCRIPT] = "u=1",
                       [WAY_DEST_IMAGE] = "u=2, i", [WAY_DEST_EMPTY] = "u=1, i",
-                      [WAY_DEST_IFRAME] = "u=1, i"}}},
+                      [WAY_DEST_IFRAME] = "u=1, i", [WAY_DEST_BEACON] = "u=4, i"}}},
     {"Firefox on Windows",
      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0",
      {.language = "en-US,en;q=0.9", .keep_alive = true,
       .priority = {[WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
-                   [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i"},
+                   [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
+                   [WAY_DEST_BEACON] = "u=6"},      // Firefox 161, captured
       // run1-overwritten/capture-09 (a navigation), -02 (style), -03
       // (script), -04 (image), -05 (fetch).
       .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,

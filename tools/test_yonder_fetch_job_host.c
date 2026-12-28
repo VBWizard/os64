@@ -163,6 +163,7 @@ typedef struct {
     way_cache_mode_t cache_mode;        // how the request uses http_cache
     bool module;                        // a module script's fetch
     bool script;                        // any module's: the request is for a script
+    bool beacon;                        // navigator.sendBeacon's
     bool worker;                        // a worker's script asks (the job's token)
     bool style;                         // native stylesheet response, never script delivery
     yonder_net_tap_t *tap;              // the record's tap, the job's to let go; NULL for none
@@ -214,6 +215,7 @@ static yonder_fetch_job_t *job_of(const Ask *a)
     j->cache_mode = a->cache_mode;
     j->module = a->module;
     j->script = a->script;
+    j->beacon = a->beacon;
     j->worker = a->worker ? 5 : 0;
     return j;
 }
@@ -938,7 +940,7 @@ static void sweep_once(void)
 // ── Who is asking ───────────────────────────────────────────────────────
 
 static const way_identity_t kWho = {.hints = "sec-ch-ua: \"Fixture\";v=\"1\"\r\n", .language = "en-US,en;q=0.9",
-                                    .priority = {[WAY_DEST_EMPTY] = "u=4"}};
+                                    .priority = {[WAY_DEST_EMPTY] = "u=4", [WAY_DEST_BEACON] = "u=6"}};
 
 static void who_is_asking(void)
 {
@@ -964,6 +966,27 @@ static void who_is_asking(void)
     expect_text("who: a module's dest", field(0, "Sec-Fetch-Dest"), "script");
     expect_text("who: a module's mode", field(0, "Sec-Fetch-Mode"), "cors");
     expect_text("who: and no empty destination's priority", field(0, "Priority"), "");
+    yonder_fetched_free(g);
+
+    // A beacon's destination is said as empty, and its priority is a row of
+    // its own; its preflight's is the empty destination's, as Firefox 161's.
+    // An answer longer than it reads is no failure.
+    fresh();
+    fake_answer("OPTIONS", "https://b.test/b", 204,
+                "Access-Control-Allow-Origin: https://a.test\r\nAccess-Control-Allow-Headers: content-type\r\n", NULL);
+    fake_answer("POST", "https://b.test/b", 200, "Access-Control-Allow-Origin: https://a.test\r\n", "a long answer");
+    g = run(&(Ask){"https://a.test/page", "https://b.test/b", "POST", "Content-Type: application/json\r\n", "{}",
+                   .identity = &kWho, .beacon = true, .max_body = 4});
+    expect("who: a beacon answered at length", g != NULL && g->ok && g->status == 200 && nfake_requests == 2,
+           g ? g->why : NULL);
+    expect_text("who: a beacon's preflight's dest", field(0, "Sec-Fetch-Dest"), "empty");
+    expect_text("who: a beacon's preflight's priority", field(0, "Priority"), "u=4");
+    expect_text("who: a beacon's dest", field(1, "Sec-Fetch-Dest"), "empty");
+    expect_text("who: a beacon's priority", field(1, "Priority"), "u=6");
+    yonder_fetched_free(g);
+    g = run(&(Ask){"https://a.test/page", "https://b.test/b", "POST", "Content-Type: application/json\r\n", "{}",
+                   .identity = &kWho, .max_body = 4});
+    expect("who: a fetch answered at length fails", g != NULL && !g->ok, NULL);
     yonder_fetched_free(g);
 
     // The modes a page may name.

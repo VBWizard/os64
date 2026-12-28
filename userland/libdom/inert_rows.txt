@@ -91,6 +91,7 @@ MessageChannel ctor MessageChannel port1.postMessage() = undefined
 MediaSource ctor MediaSource addSourceBuffer() = throws InvalidStateError frame
 Navigator nav userAgent = ""
 Navigator nav appVersion = ""
+Navigator nav sendBeacon() = false
 Window win devicePixelRatio = 0
 Screen screen width = 0
 Screen screen height = 0

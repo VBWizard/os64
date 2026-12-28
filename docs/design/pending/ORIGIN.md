@@ -766,14 +766,54 @@ potentially trustworthy; Fetch § 4.1 calls it on every hop)
   `integrity` makes the fetch a network error, FAIL CLOSED, never ignored,
   because a page that asks for integrity is relying on it; libdom carries no
   digest (DEBTS.md).
-- **`keepalive`**: the member is honoured as data (the 64 KiB rule throws as
-  the standard says), but a keepalive fetch is cancelled with its page like
-  any other (it does not outlive the page). Fewer requests, never more.
+- **A worker's `keepalive` fetch** ends with its worker like any other of its
+  fetches; a document's outlives it (§ 13a). Fewer requests, never more.
 - **Streaming request bodies** (`ReadableStream` body, `duplex`): a
   `TypeError`, scoped out by the brief's body list.
 - **Range with gzip**: libfetch always offers `gzip, identity`; the standard
   sends `Accept-Encoding: identity` when the request has `Range` (§ 4.6). The
   job asks libfetch for identity when the author headers carry `Range`.
+
+## 13a. Requests that outlive their page, as built
+
+(Beacon § 4; Fetch § keepalive. The captures are of pages of our own, in
+Chrome 159 and Firefox 161: the frames-f3 kit's `workerscope/beacon`.)
+
+`navigator.sendBeacon`'s request, and a `fetch()` that asked for `keepalive`.
+
+- **The beacon is a request like a script's others**, through the same job
+  and the same rules: a POST, credentials `include`, `no-cors`, or `cors`
+  when its body's type is not safelisted (a JSON `Blob`), which another
+  origin is asked about first. Its `Origin` is the no-cors POST's (§ 11). Its
+  destination is said as empty and kept apart (`WAY_DEST_BEACON`), because
+  its priority is its own. Its answer is nobody's: it is read to 16 KiB, so
+  that its connection may serve again, and dropped.
+- **False, and nothing sent**: a body that does not fit the budget, a page's
+  mixed content (decided at the call: `way_request_mixed`), a lane that is
+  full. An address that is not http or https, and a stream for a body, throw.
+- **The lane** (yonder's `outlive.c`): threads of their own, started when a
+  request needs one, because the window's pool cancels what it holds as it
+  is destroyed.
+
+| moment | a beacon | a `keepalive` fetch | any other fetch |
+|---|---|---|---|
+| asked | on the lane; its body counted | the same; one past the budget fails | on the pool |
+| answered | its bytes given back, a line on the record | its bytes given back, the promise answered | the promise answered |
+| its page or its frame goes | goes on | goes on, its answer nobody's | cancelled |
+| the page aborts it | cannot | cancelled, its bytes given back | cancelled |
+| the window closes | goes on, 2 s at most | the same | cancelled |
+
+- **The budget** is 64 KiB of bodies out at a time, each document's own: a
+  frame has one beside its page's, and the next document starts afresh with
+  the left one's still out, as in Chrome 159.
+- **After the window has closed** the program stays for these alone, until
+  none is out or 2 s from the close (DIVERGENCES.md: the number is ours). It
+  has no window then, takes no input, and has given up its sound and its
+  media keys; it holds the lane's threads and sockets, the cookie jar and
+  the caches they write.
+
+yonder raises no `pagehide`, `visibilitychange` or `unload` as a page is
+left (DEBTS.md), so a beacon a page sends from those is not sent.
 
 ## 14. Where the code lives, and one code path for every caller
 

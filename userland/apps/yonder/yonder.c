@@ -80,6 +80,7 @@
 #include "script_job.h"
 #include "fetch_job.h"
 #include "fetch_pipe.h"
+#include "outlive.h"
 #include "modules.h"
 #include "geometry.h"
 #include "events.h"
@@ -264,6 +265,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
 #define BELL_LINKS (1u << 12)     // a link to another window has news: windows_turn takes it (links.h)
 #define BELL_WORKERS (1u << 13)   // a dedicated worker has news: workers_turn and the task order take it (worker.h)
+#define BELL_OUTLIVING (1u << 14) // a request that outlives its page has ended (outlive.h)
 
 // Whether this window was started by a script's window.open in another
 // (`--opened`, WINDOW_OPEN.md § 6): its slots 0 to 2 are its link's ends.
@@ -14406,6 +14408,7 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
 static void streamed_cancel(uint64_t id);
 static void script_more(void *opaque, uint64_t id);
 static void streamed_orphaned(void);
+static yonder_outlive_t *s_outlive;
 static bool scripts_live(void);
 static Page *focus_page(void);
 static void focus_to_dom(Page *p, bool take);
@@ -27697,8 +27700,19 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
 static void script_cancel(void *opaque, uint64_t job)
 {
     (void)opaque;
-    if (g.pool != NULL)
+    if (job & YONDER_OUTLIVE_ID)
+        yonder_outlive_cancel(s_outlive, job);
+    else if (g.pool != NULL)
         os64_work_cancel(g.pool, job);
+    streamed_cancel(job);
+}
+
+// The page ended with a request out that outlives it: the lane's job goes
+// on, and the page's hold on its answer is let go, so a body nobody reads
+// any more ends the job once its head has come.
+static void script_leave(void *opaque, uint64_t job)
+{
+    (void)opaque;
     streamed_cancel(job);
 }
 
@@ -28339,7 +28353,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
                 fed_type_supported, fed_can_retype, fed_retype},
         .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .memory = s_memory, .zoom = script_zoom,
-        .request = script_request, .run = script_run, .release = script_release, .more = script_more,
+        .request = script_request, .run = script_run, .release = script_release, .more = script_more, .leave = script_leave,
         .referrer = referrer, .last_modified = modified, .focus = script_focus, .commit = script_commit,
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
         .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
@@ -28687,7 +28701,27 @@ static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_
 // fetch() and XMLHttpRequest hand their request to the window: a fetch job
 // (fetch_job.h) on the pool, or, for a synchronous XMLHttpRequest, the same
 // job run here on the window thread. Its answer is the page's task when it
-// is reaped. The page departing cancels what is out (page_departs).
+// is reaped. The page departing cancels what is out (page_departs), except
+// a request that outlives it: navigator.sendBeacon's, and a fetch() that
+// asked for `keepalive`, whose jobs are the outliving lane's and not the
+// pool's (outlive.h).
+
+// The lane; NULL refuses each request that would outlive its page.
+static yonder_outlive_t *s_outlive;
+// How much of a beacon's answer is read: nobody is given it, and a small
+// one read whole leaves its connection fit for another request.
+#define BEACON_ANSWER_MAX ((uint64_t)16 * 1024)
+// How long yonder stays, its window gone, for requests that outlive their
+// page. No other browser gives a number: Chrome 159 lets them end while it
+// runs, and as it quits waits for no answer (DIVERGENCES.md).
+#define OUTLIVING_LEAVE_MS 2000
+
+// A lane's thread: a job of its is ready to reap.
+static void outliving_bell(void)
+{
+    (void)os64_gui_event_ring(g.win, BELL_OUTLIVING);
+}
+static const yonder_outlive_ops_t kOutliving = {yonder_fetch_run, yonder_fetch_release, outliving_bell};
 
 // The browser's CORS preflight cache (way/origin.h), every page's; NULL
 // sends a preflight every time one is needed.
@@ -28748,6 +28782,9 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     job->cache_mode = q->cache <= WAY_CACHE_ONLY_IF_CACHED ? (way_cache_mode_t)q->cache : WAY_CACHE_DEFAULT;
     job->module = (token & YONDER_MODULE_TOKEN) != 0;
     job->script = q->initiator == OS64_DOM_BY_MODULE;
+    job->beacon = q->initiator == OS64_DOM_BY_BEACON;
+    if (job->beacon)
+        job->max_body = BEACON_ANSWER_MAX;
     job->request.names_origin = job->script && way_identity_script_origin(job->identity);
     job->request.post_names_origin = way_identity_post_origin(job->identity);
     // The entry the binding took where it parsed the URL (BLOB_URLS.md
@@ -28759,7 +28796,9 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     char words[160];
     yonder_diag_t *diag = yonder_scripts_diag(host);
     job->tap = job->module ? net_tap(diag, YONDER_NET_MODULE, net_body_in_d(diag, "a module", words, sizeof(words)))
-               : net_tap(diag, q->initiator == OS64_DOM_BY_XHR ? YONDER_NET_XHR : YONDER_NET_FETCH, NULL);
+               : net_tap(diag, job->beacon                          ? YONDER_NET_BEACON
+                               : q->initiator == OS64_DOM_BY_XHR ? YONDER_NET_XHR
+                                                                 : YONDER_NET_FETCH, NULL);
     return job;
 }
 
@@ -28911,14 +28950,15 @@ static void streamed_cancel(uint64_t id)
         streamed_free(e);
 }
 
-// The workers stopped: no job will write to or be reaped for a pipe whose
-// job was still out. One reaped already has all it will get, and is still
-// handed over.
+// The pool's workers stopped: no job of theirs will write to or be reaped
+// for a pipe whose job was still out. One reaped already has all it will
+// get, and is still handed over; a job on the lane (outlive.h) has threads
+// of its own, which go on.
 static void streamed_orphaned(void)
 {
     for (Streamed *e = s_streamed, *next; e != NULL; e = next) {
         next = e->next;
-        if (!e->reaped)
+        if (!e->reaped && (e->id & YONDER_OUTLIVE_ID) == 0)
             streamed_free(e);
     }
 }
@@ -29069,11 +29109,18 @@ static bool bodies_turn(void)
 static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, const os64_dom_request_t *q)
 {
     (void)opaque;
-    yonder_fetch_job_t *job = g.pool != NULL ? request_job(serial, token, q) : NULL;
+    yonder_fetch_job_t *job = (q->outlives ? s_outlive != NULL : g.pool != NULL) ? request_job(serial, token, q) : NULL;
     if (job == NULL)
         return 0;
+    // A beacon the page's mixed-content rule blocks is refused at the call,
+    // which answers false (Chrome 159 and Firefox 161); a fetch's run says
+    // so, as its answer.
+    if (job->beacon && way_request_mixed(&job->request, job->url)) {
+        yonder_fetch_release(job, NULL);
+        return 0;
+    }
     // No memory for a pipe answers whole.
-    Streamed *e = !job->module ? os64_calloc(1, sizeof(*e)) : NULL;
+    Streamed *e = !job->module && !job->beacon ? os64_calloc(1, sizeof(*e)) : NULL;
     yonder_fetch_pipe_t *pipe = e != NULL ? yonder_fetch_pipe_new(s_bells ? body_bell : NULL, NULL) : NULL;
     if (pipe == NULL) {
         os64_free(e);
@@ -29092,7 +29139,12 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
     os64_work_t work = {yonder_fetch_run, yonder_fetch_release, job,
                         job->module ? YONDER_FETCH_MODULE_RESERVE : YONDER_FETCH_RESERVE};
     uint64_t submitted = job->submitted_us = os64_micros();
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    // The lane counts the body against its document's budget, the document
+    // there now: a window kept for its next document starts it afresh.
+    if (q->outlives)
+        job->outlives = yonder_scripts_document_serial(scripts_for_window(serial));
+    uint64_t id = q->outlives ? yonder_outlive_submit(s_outlive, job, job->body_len, job->outlives)
+                              : os64_work_submit(g.pool, &work);
     if (id == 0) {
         yonder_fetch_release(job, NULL);
         yonder_fetch_pipe_release(pipe);
@@ -29112,7 +29164,7 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
 // how many redirects it took (each was a dial), and what it cost — the
 // body's bytes and the fetch's time — and a failure said as one. A
 // synchronous one says so: it stopped the page while it ran. A worker's
-// is its owner's line, marked (worker).
+// is its owner's line, marked (worker), and a beacon's is marked (beacon).
 static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job, const yonder_fetched_t *got,
                            bool sync)
 {
@@ -29121,10 +29173,11 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         return;
     if (got != NULL)
         diag_cookies_short(diag, &got->cookies_short);
+    const char *asker = job->worker != 0 ? " (worker)" : job->beacon ? " (beacon)" : "";
     if (got == NULL || !got->ok) {
         char line[OS64_FETCH_URL_MAX + 320];
         os64_snprintf(line, sizeof(line), "%s %s%s: %s%s", job->request.method, job->url,
-                      job->worker != 0 ? " (worker)" : "", got != NULL ? got->why : "out of memory",
+                      asker, got != NULL ? got->why : "out of memory",
                       sync ? " (synchronous)" : "");
         yonder_diag_failed(diag, "request", line);
         return;
@@ -29142,8 +29195,7 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         at += (size_t)os64_snprintf(took + at, sizeof(took) - at, ", queued %ld ms", (long)(got->queued_us / 1000));
     if (heard >= 1000 && at < sizeof(took))
         os64_snprintf(took + at, sizeof(took) - at, ", heard %ld ms later", (long)(heard / 1000));
-    os64_snprintf(key, sizeof(key), "request %s %s%s", job->request.method, job->url,
-                  job->worker != 0 ? " (worker)" : "");
+    os64_snprintf(key, sizeof(key), "request %s %s%s", job->request.method, job->url, asker);
     // An answer the cache gave says so (SCRIPT_CACHE.md § 9): kept, served
     // without asking; confirmed, served after a 304.
     const char *from = got->served == WAY_SERVED_KEPT        ? ", kept"
@@ -29187,12 +29239,17 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
         if (at->pipe == job->pipe && !at->cancelled)
             e = at;
     yonder_scripts_t *host = scripts_for_request(job->page, job->module);
+    // One that outlived its document: its answer is not the next one's.
+    if (host != NULL && job->outlives != 0 && yonder_scripts_document_serial(host) != job->outlives)
+        host = NULL;
     if (host == NULL) {
         if (e != NULL)
             streamed_free(e);
         return;
     }
     request_record(host, job, got, false);
+    if (job->beacon)                    // its answer is nobody's
+        return;
     if (e != NULL && yonder_fetch_pipe_headed(e->pipe) != NULL) {
         e->reaped = true;
         s_bodies_asked = true;
@@ -36164,6 +36221,12 @@ static void on_doorbell(os64_ui_t *ui, const os64_gui_event_t *ev)
         if (g.coming.active && yonder_now_ms() >= g.coming.due)
             coming_show();
         pictures_tick();
+    }
+    if (mask & BELL_OUTLIVING) {
+        uint64_t id;
+        void *job, *product;
+        while (yonder_outlive_reap(s_outlive, &id, &job, &product))
+            reaped(id, job, product);
     }
     if ((mask & BELL_WORK) && g.pool != NULL) {
         os64_work_id_t id;
@@ -43615,8 +43678,8 @@ static bool loop_refused(int64_t rc)
 }
 
 // Leaving's steps, timed for `--leave-times`: micros() as each ends.
-enum { LEAVE_BEGUN, LEAVE_WORKERS, LEAVE_WEB_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA, LEAVE_DONE,
-       LEAVE_STEPS };
+enum { LEAVE_BEGUN, LEAVE_WORKERS, LEAVE_WEB_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA,
+       LEAVE_OUTLIVING, LEAVE_DONE, LEAVE_STEPS };
 static int64_t s_leave_at[LEAVE_STEPS];
 
 static void leave_mark(int step)
@@ -43629,7 +43692,8 @@ static void leave_times_said(bool window_early)
     if (!s_leave_times)
         return;
     static const char *const kStep[LEAVE_STEPS] = {"", "the workers", "the web workers", "the pages",
-                                                   "the planes' hides", "the window", "the media", "the rest"};
+                                                   "the planes' hides", "the window", "the media",
+                                                   "the outliving requests", "the rest"};
     char said[320];
     size_t at = (size_t)os64_snprintf(said, sizeof(said), "yonder: leaving took %ld ms (the window gone %s):",
                                       (long)((s_leave_at[LEAVE_DONE] - s_leave_at[LEAVE_BEGUN]) / 1000),
@@ -44494,6 +44558,7 @@ int main(int argc, char **argv)
     yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
     yonder_audio_graph_init(audio_graph_notify);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
+    s_outlive = yonder_outlive_new(&kOutliving);
     workers_begin();
     // The media elements' sessions make their requests as every other
     // request is made (media.h); their threads start with the first.
@@ -44816,10 +44881,18 @@ int main(int argc, char **argv)
     yonder_audio_decode_shutdown();
     bool window_gone = window_leave();
     leave_mark(LEAVE_WINDOW);
+    yonder_keys_close();
     // The sessions' threads use the jar, the cache and the preflight
     // cache, all freed below.
     yonder_media_stop();
     leave_mark(LEAVE_MEDIA);
+    // The requests that outlive their pages have a little longer, counted
+    // from the window's going, while nothing of yonder's shows, hears or
+    // sounds: a window that would not go gets them none. They use the jar,
+    // the preflight cache, the cache and the agent, all let go below.
+    yonder_outlive_finish(s_outlive, window_gone ? s_leave_at[LEAVE_WINDOW] + (int64_t)OUTLIVING_LEAVE_MS * 1000 : 0);
+    s_outlive = NULL;
+    leave_mark(LEAVE_OUTLIVING);
     // After the departure write (page_clear), which reads its counts.
     yonder_paint_cache_free(g.paint_cache);
     g.paint_cache = NULL;

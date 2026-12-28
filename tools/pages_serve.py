@@ -29,6 +29,13 @@ asked and shows the request body's first 4096 bytes, with a link back to the
 file the address names, so a page can show a person that a form's body
 arrived.
 
+Two more let a page show what reached the server after the page that sent it
+had gone. `?keep=NAME` remembers, under NAME, a POST's first 80 bytes, and
+answers with nothing; `?kept=NAME` answers a JSON list of what NAME holds,
+and `&forget=1` empties it as it does. `?hop=MS` waits MS milliseconds and
+sends the request on to the same address without it (a 307), so what is kept
+is only a request still alive then.
+
 --rate sends every body at most that fast, so a seek in a sound can land past
 what has arrived; --no-ranges answers every request whole and says nothing of
 ranges, as a server that has none; --part answers a Range request with at most
@@ -47,13 +54,17 @@ The guest reaches it at 10.0.2.2:<port>.
 import argparse
 import html
 import http.server
+import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 
 ARGS = None
+KEPT = {}           # ?keep's: a name's bodies, in the order they came, 32 at most
+KEPT_LOCK = threading.Lock()
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -97,6 +108,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         whole = no_length or chunked
         if 'delay' in asks:
             time.sleep(int(asks['delay'][0]) / 1000.0)
+        if 'hop' in asks:
+            time.sleep(int(asks['hop'][0]) / 1000.0)
+            parts = urllib.parse.urlsplit(self.path)
+            rest = '&'.join(q for q in parts.query.split('&') if not q.startswith('hop='))
+            self.send_response(307)
+            self.send_header('Location', parts.path + ('?' + rest if rest else ''))
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            print(f'{said} {self.path} -> 307', flush=True)
+            return
+        if 'keep' in asks and self.command == 'POST':
+            with KEPT_LOCK:
+                held = KEPT.setdefault(asks['keep'][0], [])
+                held.append(self.body_head[:80].decode('utf-8', 'replace'))
+                del held[:-32]
+            self.send_response(204)
+            self.end_headers()
+            print(f'{said} {self.path} -> 204 (kept)', flush=True)
+            return
+        if 'kept' in asks:
+            with KEPT_LOCK:
+                held = KEPT.pop(asks['kept'][0], []) if 'forget' in asks else list(KEPT.get(asks['kept'][0], []))
+            body = json.dumps(held).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            print(f'{said} {self.path} -> 200 ({len(held)} kept)', flush=True)
+            return
         if 'status' in asks:
             status = int(asks['status'][0])
             self.send_response(status)

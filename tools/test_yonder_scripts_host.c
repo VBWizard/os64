@@ -24670,6 +24670,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_script_asks.inc"
 #include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
+#include "test_yonder_outliving.inc"
 #include "test_yonder_frame_files.inc"
 #include "test_yonder_frame_line.inc"
 #include "test_yonder_frames_local.inc"
@@ -24792,6 +24793,8 @@ int main(void)
             module_request_cases();
         } else if (os64_streq(only,"policy")) {
             referrer_policy_cases();
+        } else if (os64_streq(only,"outliving")) {
+            outliving_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25395,6 +25398,7 @@ int main(void)
     frames_sandbox_cases();
     csp_sandbox_cases();
     referrer_policy_cases();
+    outliving_cases();
     frames_blob_cases();
     frames_local_cases();
     frame_file_cases();

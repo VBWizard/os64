@@ -4171,6 +4171,7 @@ struct DRequest {
     bool headed;                /* its head came: the body is under way */
     bool asked;                 /* the host has been asked for more and has not answered */
     bool cut;                   /* cancelled with its producer by a keep, its failure queued (d_requests_cut) */
+    bool outlives;              /* its page's end leaves it with its producer and does not cancel it */
     JSValue held[3];            /* C-held: the registry's fourth list, drain releases them */
 };
 /* A request given to the host, which answers through `answer`: the owner's
@@ -4180,10 +4181,12 @@ d_owner_t d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_reques
                           DRequest **started);
 DRequest *d_request_find(os64_dom_t *dom, uint32_t token);
 /* Forgets a request: cancels it with the host when it is still out
- * (`cancel`), releases what it held and frees it. */
+ * (`cancel`; one that outlives its page is left there instead when the
+ * page is what ended), releases what it held and frees it. */
 void d_request_end(os64_dom_t *dom, DRequest *request, bool cancel);
 /* A KEPT WINDOW'S REQUESTS (window_keep.inc): each request out is cancelled
- * with its producer, whose answers for it are discarded from then on, and
+ * with its producer (one that outlives its document is left with it),
+ * whose answers for it are discarded from then on, and
  * its failure is queued on `reserved[i]` (d_message_reserve), in the order
  * the requests were made, to come in a task of its own through the door a
  * producer's network error comes through. *used says how many of `count`

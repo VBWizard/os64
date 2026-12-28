@@ -1048,6 +1048,11 @@ const char *way_refusal_name(way_refusal_t why)
     return "?";
 }
 
+bool way_request_mixed(const way_request_t *r, const char *url)
+{
+    return way_mixed_blocked(&r->origin, url) || (r->prohibits_mixed && !way_url_trustworthy(url));
+}
+
 way_hop_t way_main_fetch(way_request_t *r, const char *url, way_refusal_t *why)
 {
     *why = WAY_REFUSE_NONE;
@@ -1059,7 +1064,7 @@ way_hop_t way_main_fetch(way_request_t *r, const char *url, way_refusal_t *why)
         *why = WAY_REFUSE_PORT;
         return WAY_HOP_REFUSED;
     }
-    if (way_mixed_blocked(&r->origin, url) || (r->prohibits_mixed && !way_url_trustworthy(url))) {
+    if (way_request_mixed(r, url)) {
         *why = WAY_REFUSE_MIXED;
         return WAY_HOP_REFUSED;
     }
@@ -1418,7 +1423,7 @@ void way_metadata_request(way_metadata_t *m, const way_origin_t *page, way_dest_
 way_metadata_t way_metadata_preflight(const way_metadata_t *m)
 {
     way_metadata_t p = *m;
-    p.dest = WAY_DEST_EMPTY;
+    p.dest = m->dest == WAY_DEST_BEACON ? WAY_DEST_BEACON : WAY_DEST_EMPTY;
     p.mode = WAY_MODE_CORS;
     p.activation = false;
     p.preflight = true;
@@ -1531,6 +1536,7 @@ static const char *dest_token(way_dest_t dest)
     case WAY_DEST_AUDIO: return "audio";
     case WAY_DEST_IFRAME: return "iframe";
     case WAY_DEST_WORKER: return "worker";
+    case WAY_DEST_BEACON: return "empty";
     }
     return "empty";
 }
@@ -1586,11 +1592,11 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     if (ok && !(given & WAY_GIVEN_LANGUAGE) && id != NULL && id->language != NULL)
         ok = lines_add(out, cap, &at, "Accept-Language: ", id->language) &&
              lines_add(out, cap, &at, "\r\n", NULL);
-    // A preflight's destination is empty (way_metadata_preflight), and so
-    // is its Priority's row, as Firefox sends it.
-    if (ok && !(given & WAY_GIVEN_PRIORITY) && id != NULL && m->dest < WAY_DESTS &&
-        id->priority[m->dest] != NULL)
-        ok = lines_add(out, cap, &at, "Priority: ", id->priority[m->dest]) &&
+    // A preflight's Priority is the empty destination's row, a beacon's
+    // too, as Firefox sends it.
+    way_dest_t row = m->preflight ? WAY_DEST_EMPTY : m->dest;
+    if (ok && !(given & WAY_GIVEN_PRIORITY) && id != NULL && row < WAY_DESTS && id->priority[row] != NULL)
+        ok = lines_add(out, cap, &at, "Priority: ", id->priority[row]) &&
              lines_add(out, cap, &at, "\r\n", NULL);
     if (!ok)
         out[0] = '\0';

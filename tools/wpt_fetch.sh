@@ -141,6 +141,7 @@ WPT_DIRS=(
     html/semantics/links/links-created-by-a-and-area-elements
     html/semantics/forms/form-submission-0
     html/semantics/forms/form-submission-target
+    beacon
 )
 
 top=$(git rev-parse --show-toplevel)

@@ -1,0 +1,106 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Requests that outlive their page</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#5c7080;font-size:13px;letter-spacing:3px}
+button{font:17px sans-serif;padding:6px 14px}
+.said{display:inline-block;min-width:360px;margin:8px 0 0 12px;padding:4px 10px;background:#f7fafb}
+.good{background:#cfe8cf}.bad{background:#f0c8c4}
+li{margin:12px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / REQUESTS / AFTER THE PAGE</p>
+<h1>Requests that outlive their page</h1>
+<p>A page can send a small report with <code>navigator.sendBeacon</code>, or
+with a <code>fetch</code> marked <code>keepalive</code>, and be left at once:
+the report still arrives. An ordinary <code>fetch</code> ends with its
+page.</p>
+<p>This page needs <code>tools/pages_serve.py</code>, which remembers what
+reached it, and scripts on.</p>
+
+<h2>What to do</h2>
+<ol>
+<li><button id="stay">1. Send three reports</button><span class="said" id="stay-said">not pressed</span><br>
+The box turns green within three seconds and reads
+<i>arrived: beacon, fetch, keepalive</i>.</li>
+<li><button id="big">2. Send too much</button><span class="said" id="big-said">not pressed</span><br>
+The box turns green and reads <i>64 KiB: true, one byte more: false</i>.</li>
+<li><button id="leave">3. Send three reports and leave</button><span class="said" id="leave-said">not pressed</span><br>
+This page goes at once and another takes its place. Wait there until it
+brings you back, about four seconds. The box then is green and reads
+<i>arrived: beacon, keepalive</i>: the ordinary fetch is not among them.</li>
+<li><button id="close">4. Send reports as the window closes</button><span class="said" id="close-said">not pressed</span><br>
+Press it, count to two, then close this window with its X (within ten
+seconds). The window goes straight away. Open this page again: the box is
+green and reads <i>the last report sent, number N, arrived</i>.</li>
+</ol>
+</main>
+<script>
+var here = location.pathname;
+function box(id, text, good) {
+  var b = document.getElementById(id + '-said');
+  b.textContent = text;
+  b.className = 'said ' + (good ? 'good' : 'bad');
+}
+function kept(name, forget) {
+  return fetch(here + '?kept=' + name + (forget ? '&forget=1' : ''), {cache: 'no-store'}).then(function (r) { return r.json(); });
+}
+// Each waits at the server and is sent on, so only a request still alive
+// after `ms` is remembered.
+function three(name, ms) {
+  var to = here + '?hop=' + ms + '&keep=' + name;
+  navigator.sendBeacon(to, 'beacon');
+  fetch(to, {method: 'POST', keepalive: true, body: 'keepalive'}).catch(function () {});
+  fetch(to, {method: 'POST', body: 'fetch'}).catch(function () {});
+}
+function judge(id, name, want) {
+  return kept(name, true).then(function (got) {
+    var text = got.length ? 'arrived: ' + got.sort().join(', ') : 'nothing arrived';
+    box(id, text, got.join() === want);
+  }, function () { box(id, 'no answer: is tools/pages_serve.py the server?', false); });
+}
+document.getElementById('stay').onclick = function () {
+  box('stay', 'sent', true);
+  kept('stay', true).then(function () { three('stay', 500); });
+  setTimeout(function () { judge('stay', 'stay', 'beacon,fetch,keepalive'); }, 2500);
+};
+document.getElementById('big').onclick = function () {
+  var fits = navigator.sendBeacon(here + '?keep=big', 'x'.repeat(65536));
+  var over = navigator.sendBeacon(here + '?keep=big', 'x');
+  box('big', '64 KiB: ' + fits + ', one byte more: ' + over, fits && !over);
+};
+document.getElementById('leave').onclick = function () {
+  three('leave', 1500);
+  location.href = 'beacon-left.html';
+};
+document.getElementById('close').onclick = function () {
+  box('close', 'close this window now', true);
+  // One a tenth of a second, each 700 ms at the server: seven are out as
+  // the window closes, and the last one sent is among them.
+  var n = 0, t;
+  kept('close', true).then(function () {
+    t = setInterval(function () {
+      localStorage.setItem('beacon-closing', ++n);
+      navigator.sendBeacon(here + '?hop=700&keep=close', String(n));
+      if (n === 100) {
+        clearInterval(t);
+        localStorage.removeItem('beacon-closing');
+        box('close', 'ten seconds have passed: press it again', false);
+      }
+    }, 100);
+  });
+};
+if (location.hash === '#left') judge('leave', 'leave', 'beacon,keepalive');
+var last = Number(localStorage.getItem('beacon-closing'));
+if (last) {
+  localStorage.removeItem('beacon-closing');
+  kept('close', true).then(function (got) {
+    var most = Math.max.apply(null, got.map(Number).concat(0));
+    if (most >= last) box('close', 'the last report sent, number ' + most + ', arrived', true);
+    else box('close', 'number ' + last + ' was sent, and ' + most + ' is the last that arrived', false);
+  });
+}
+</script>

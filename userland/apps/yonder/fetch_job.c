@@ -659,7 +659,8 @@ static bool finish(yonder_fetched_t *got, way_request_t *r, const char *current,
             return false;
     } else if (got->has_body && f != NULL) {
         bool limit;
-        if (!read_body(f, max_body, &got->body, &got->body_len, &limit)) {
+        // A beacon asks only that the server answered, which it has.
+        if (!read_body(f, max_body, &got->body, &got->body_len, &limit) && destination != WAY_DEST_BEACON) {
             char text[256];
             os64_snprintf(text, sizeof(text), "%s", limit ? "the body is past its cap" : os64_fetch_reason(f));
             return network_error(got, text), false;
@@ -1431,7 +1432,11 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
 }
 
 int64_t yonder_fetch_run(void *job,bool (*cancelled)(void *),void *ctx,void **out)
-{ return fetch_timed(job,cancelled,ctx,out,((yonder_fetch_job_t *)job)->script?WAY_DEST_SCRIPT:WAY_DEST_EMPTY); }
+{
+    const yonder_fetch_job_t *j = job;
+    return fetch_timed(job, cancelled, ctx, out,
+                       j->script ? WAY_DEST_SCRIPT : j->beacon ? WAY_DEST_BEACON : WAY_DEST_EMPTY);
+}
 int64_t yonder_fetch_image_run(void *job,bool (*cancelled)(void *),void *ctx,void **out)
 { return fetch_timed(job,cancelled,ctx,out,WAY_DEST_IMAGE); }
 
