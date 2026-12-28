@@ -617,7 +617,8 @@ agent, the value that says less (DIVERGENCES). A redirect's own
 `Origin`, which stays judged under the policy the form was sent under: a 307
 that says `no-referrer` on the way still leaves the page's name, and one that
 says `unsafe-url` under a `no-referrer` page leaves `null` (Chrome, the kit's
-`workerscope/refpol/rs307`; Fetch would judge each hop by its own). wend's
+`workerscope/refpol/rs307`; Fetch judges each hop by its own, and so does
+Firefox 161, `ff307`: DIVERGENCES). wend's
 forms go through the same leg: a form on a page names the page's origin, and a
 request no page stands behind names none.
 
