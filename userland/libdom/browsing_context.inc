@@ -783,10 +783,11 @@ bool os64_dom_frame_unturned(const os64_dom_t *holder, const os64_html_node_t *e
  * (D_BINDING_FRAME_REFUSED) until it is removed or moved. Nor, unmarked,
  * while a list of connected nodes is turned and the iframe is still owed
  * its birth load: its turn has not come (birth_load.inc), so it has no
- * window yet, and it is asked again once it has. -1 when the task
- * failed meanwhile (the runtime's budget, as context_navigate asks after its
- * policy), so the reader throws; 0 otherwise, whatever the host did. */
-int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
+ * window yet, and it is asked again once it has. -1 with an exception
+ * pending when the task failed meanwhile (the runtime's budget, which the
+ * hook runs inside), so the reader throws; 0 otherwise, whatever the host
+ * did. */
+int d_frame_ask(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *element)
 {
     os64_dom_cluster_t *cluster = holder ? holder->cluster : NULL;
     if (!cluster || !cluster->frame_wanted || cluster->provider_borrows ||
@@ -797,8 +798,7 @@ int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
         !d_delivery_active(holder) || !frame_connected(holder, element))
         return 0;
     cluster->frame_wanted(cluster->frame_wanted_opaque, holder, element);
-    os64_js_outcome_t out;
-    if (os64_js_check_budget(holder->runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK) return -1;
+    if (!d_work_check(holder, ctx, "Making the frame exceeded the script budget")) return -1;
     if (!d_frame_child(parent, element)) {
         os64_html_set_binding(element, (uint8_t)(element->binding | D_BINDING_FRAME_REFUSED));
         holder->frame_refusals++;

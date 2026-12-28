@@ -1165,14 +1165,6 @@ static void wo_frames_cases(void)
         "window.open frames: a frame the hook refuses, by name");
     check(wanted.offered == 4 && wo.opens == 2 && !strcmp(wo.asked_name, "refused") && wo.asked_context == NULL,
           "window.open frames: the refused frame's name is a new window's");
-    /* A script whose budget the lookup spends ends there: open() neither
-     * asks for a window nor returns. */
-    wo.name_make = wo_find_late;
-    static const char late[] = "open('/late','late');globalThis.late=1";
-    os64_js_realm_run(realm, late, strlen(late), "late-lookup", &out);
-    check(out.status == OS64_JS_LIMIT && wo.opens == 2, "window.open frames: a lookup past the script's time asks for no window");
-    wo_realm_run(realm, "assert(globalThis.late===undefined,'the script ended in open()');",
-                 "window.open frames: nor does the script go on");
     wo.name_make = NULL;
     /* An answer that cannot be navigated is none: a frame taken out in this
      * task keeps its context until the host's turn. */
@@ -1371,6 +1363,18 @@ static void wo_frames_cases(void)
           "window.open frames: the frame it discarded ended after the commit, the top did not");
     wo_realm_run(next.realm, "assert(window.name==='the-top','an opened window keeps its name');",
                  "window.open frames: the name across origins");
+    /* A script whose budget the lookup spends ends there, and open() asks
+     * for no window. Last, since the runtime ends with it. */
+    wo_provide(next.binding, 0);
+    asks = wo.opens;
+    wo_realm_run(next.realm, "open('/r','nobody');", "window.open frames: a name nobody has");
+    check(wo.opens == asks + 1, "window.open frames: is asked for");
+    wo.name_make = wo_find_late;
+    static const char late[] = "open('/late','late');";
+    os64_js_realm_run(next.realm, late, strlen(late), "late-lookup", &out);
+    check(out.status == OS64_JS_LIMIT && wo.opens == asks + 1,
+          "window.open frames: a lookup past the script's time asks for no window");
+    wo.name_make = NULL;
     os64_dom_cluster_drain(cluster);
     os64_js_destroy(runtime);
     os64_dom_cluster_free(cluster);

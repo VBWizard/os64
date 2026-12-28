@@ -4,7 +4,8 @@
  * departure finish, a cluster-wide provider loan. Each is set on the
  * private record for one attempt and put back, so the case proves that
  * check and no other. Beside them, the third result state (consumed, no
- * context), which only the host suite's native allocation cut can provoke.
+ * context), which only the host suite's native allocation cut can provoke,
+ * and a host whose hook spends the script's time, which ends the script.
  * The door's own case (test_dom_frames_door.c) proves the rest through
  * exported names. */
 #include <dom/frames.h>
@@ -217,10 +218,107 @@ static void dom_frames_admission_case(void)
     }
 }
 
+/* A HOST THAT ANSWERS PAST THE SCRIPT'S TIME: the hook that makes a frame
+ * and the policy that judges a navigation run inside the script's own
+ * budget, so one that spends it ends the script at the read or the
+ * navigation that asked, and nothing after it runs. */
+static unsigned frames_late_asked;
+static void frames_late(void)
+{
+    frames_late_asked++;
+    dom_clock += 60000000;
+}
+
+static void frames_late_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    (void)opaque; (void)holder; (void)element;
+    frames_late();
+}
+
+static bool frames_late_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+    os64_dom_frame_nav_snapshot_t *snapshot)
+{
+    (void)opaque; (void)source; (void)target;
+    snapshot->target_loaded = true;
+    frames_late();
+    return true;
+}
+
+static bool frames_late_allow(void *opaque, const os64_dom_frame_nav_request_t *request,
+    os64_dom_frame_nav_phase_t phase)
+{
+    (void)opaque; (void)request; (void)phase;
+    return true;
+}
+
+static void dom_frames_late_case(void)
+{
+    static const struct { const char *act, *asked; bool made; } rows[] = {
+        {"document.querySelector('iframe').contentWindow", "frames late: an iframe's contentWindow ends the script", false},
+        {"window[0]", "frames late: a window's frame by its index ends the script", false},
+        {"window.called", "frames late: a window's frame by its name ends the script", false},
+        {"window[0].location.href='https://a.test/next'", "frames late: a frame's navigation ends the script", true},
+    };
+    int64_t clock = dom_clock;
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        os64_js_config_t config = fixture_config();
+        config.limits.memory_bytes = 64u << 20;
+        os64_js_runtime_t *runtime = NULL;
+        os64_js_outcome_t out;
+        check(os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK, "frames late: runtime");
+        os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+        os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+        os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+        way_origin_t origin;
+        way_origin_of("https://a.test/", 0, &origin);
+        os64_html_document_t *document =
+            frames_refusal_parse("<!doctype html><html><body><iframe id=one name=called></iframe></body></html>");
+        os64_page_state_t *state = os64_page_state_create(document, 0);
+        os64_dom_options_t options = p2b_options("https://a.test/");
+        options.modern = true;
+        os64_dom_admission_t root = os64_dom_create_in_realm_with_origin(cluster, realm, document, state, &options,
+            &origin, &out);
+        os64_dom_context_t *context = root.binding ?
+            os64_dom_context_create(cluster, NULL, root.binding, NULL, "", &out).context : NULL;
+        os64_dom_frame_nav_policy_t policy = {.snapshot = frames_late_snapshot, .allow = frames_late_allow};
+        check(context != NULL && os64_dom_frames_navigation_policy(cluster, &policy, &out) == OS64_JS_OK &&
+            os64_dom_frames_wanted(cluster, frames_late_wanted, NULL, &out) == OS64_JS_OK,
+            "frames late: a page, a policy and a hook");
+        if (context && rows[i].made) {
+            os64_dom_child_t child = frames_refusal_child(cluster, &options, &origin);
+            check(child.binding && os64_dom_context_create(cluster, context, child.binding,
+                native_id(document->document, "one"), "called", &out).context != NULL,
+                "frames late: the frame to navigate");
+        }
+        if (context) {
+            JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, &out);
+            JSValue global = JS_GetGlobalObject(ctx);
+            check(JS_SetPropertyStr(ctx, global, "note", JS_NewCFunction(ctx, frames_admission_note, "note", 1)) == 1,
+                "frames late: the host's note");
+            JS_FreeValue(ctx, global);
+            frames_admission_noted[0] = 0;
+            frames_late_asked = 0;
+            char source[256];
+            snprintf(source, sizeof(source), "try{%s;note('went on')}catch(e){note('caught '+e.name)}", rows[i].act);
+            os64_js_status_t ran = os64_js_realm_run(realm, source, strlen(source), "frames late", &out);
+            bool ended = ran == OS64_JS_LIMIT && frames_late_asked == 1 && frames_admission_noted[0] == 0;
+            if (!ended) fprintf(stderr, "frames late: %s: status %d, asked %u, heard [%s]\n", rows[i].act, ran,
+                frames_late_asked, frames_admission_noted);
+            check(ended, rows[i].asked);
+        }
+        os64_dom_cluster_drain(cluster);
+        os64_js_destroy(runtime);
+        os64_dom_cluster_free(cluster);
+        check(live == 0 && dom_live == 0 && !dom_allocations, "frames late: teardown returns every allocation");
+        dom_clock = clock;
+    }
+}
+
 static void dom_frames_refusal_cases(void)
 {
     dom_frames_identity_failure_case();
     dom_frames_admission_case();
+    dom_frames_late_case();
     os64_js_config_t config = fixture_config();
     config.limits.memory_bytes = 64u << 20;
     os64_js_runtime_t *runtime = NULL;
