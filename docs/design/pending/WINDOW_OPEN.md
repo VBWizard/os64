@@ -1976,10 +1976,9 @@ not found again.
 The window makes the request, so what it needs goes to it in the NAVIGATE:
 the address, the form's `Content-Type` and its body, and, as with any
 NAVIGATE, the Referer and the initiator, whose site `Sec-Fetch-Site` is
-judged against. It carries no `Origin` line, as no form's POST of yonder's
-does (DEBTS.md). From then on it is that window's page: a Reload asks and
-sends the form again, and Back to it asks for its address, by the rules
-every page has.
+judged against and whose origin the `Origin` line names (ORIGIN.md § 11).
+From then on it is that window's page: a Reload asks and sends the form
+again, and Back to it asks for its address, by the rules every page has.
 
 - **The bound.** A body of 32 KiB and a type of 255 bytes, since a start
   is written whole into an empty pipe of 64 KiB before there is a window to
@@ -1997,6 +1996,16 @@ every page has.
   NAVIGATE carries a bit that says it (`OWL_NAVIGATE_DOWNGRADE`). Either is
   enough: a record with the bit clear silences nothing the Referer shows.
   The bit travels in the record alone and is sent to no server.
+- **A form that hides its page** (`rel=noreferrer`) sends no Referer and
+  `Origin: null`, as in Chrome 159. The NAVIGATE says so with a bit
+  (`OWL_NAVIGATE_NO_REFERRER`): an empty Referer alone does not, since a
+  document with no address to name still names its origin. The request goes
+  under the policy no-referrer, which the window's Reload keeps. One over
+  the bound hides its page where it is sent in place: the size of a form
+  does not change who is told. The bit says one policy of the eight; a
+  NAVIGATE that carries the asking document's own (DEBTS, "A document's own
+  `Referrer-Policy` header is not read") says this one in the same byte and
+  has no use for it.
 - **What is written down.** The body is in no record: not the page
   record's, not the status line, not a log line.
 
@@ -2048,9 +2057,10 @@ script's `click()` and, with the Modern Web switch on, a person's; at the
 follow otherwise, where a link its own listener took out is not found.
 `rel=noreferrer` counts for a link followed here too: its request carries
 no Referer, and is still the page's own. A form's `rel` counts for a
-window alone, as in Chrome 159, which sends the Referer of a
-`rel=noreferrer` form sent in place. A form's send reads its submitter's
-`formtarget` and its own `target` the same way.
+window alone, and for a form too large for one, as in Chrome 159, which
+sends the Referer of a `rel=noreferrer` form that names no window. A
+form's send reads its submitter's `formtarget` and its own `target` the
+same way.
 
 **Trying it.** `/tests/pages/window-ask.html` from `file:`, with
 `scripts = on` in `yonder.conf`. Its seven doors, each a button or a

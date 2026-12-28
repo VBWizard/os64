@@ -112,7 +112,11 @@ typedef struct {
 // Only the asker knows it for certain, since `from` is empty for a document
 // that names no referrer.
 #define OWL_NAVIGATE_DOWNGRADE 0x08u
-#define OWL_NAVIGATE_BITS 0x0Fu
+// On a POST alone: the form hides its page (rel=noreferrer), so the request
+// goes with `Origin: null`. An empty `from` does not say it: a document
+// with no address to name still names its origin.
+#define OWL_NAVIGATE_NO_REFERRER 0x10u
+#define OWL_NAVIGATE_BITS 0x1Fu
 #define OWL_CONTENT_TYPE_MAX 255u
 // A POST's body: with it the start still fits an empty pipe (OWL_START_MAX).
 #define OWL_BODY_MAX (32u << 10)

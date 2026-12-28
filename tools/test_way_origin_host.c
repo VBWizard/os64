@@ -1679,6 +1679,12 @@ static void metadata(void)
             snprintf(said, sizeof(said), "-");
         snprintf(name, sizeof(name), "a navigation's origin: %s", names[i].name);
         expect_text(name, said, names[i].want);
+        // One that hides its page names nobody, wherever it goes.
+        m.policy = WAY_POLICY_NO_REFERRER;
+        if (!way_navigation_origin(&m, names[i].left, &to, said, sizeof(said)))
+            snprintf(said, sizeof(said), "-");
+        snprintf(name, sizeof(name), "a navigation's origin, hidden: %s", names[i].name);
+        expect_text(name, said, names[i].want[0] == '-' ? "-" : "null");
     }
 
     // Too little room: nothing, not part of it.

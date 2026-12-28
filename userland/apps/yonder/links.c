@@ -689,7 +689,8 @@ static owl_navigate_t navigate_fields(const char *address, bool replace, const c
         .initiator = text_span(or_null(initiator)),
     };
     if (sent) {
-        navigate.bits |= (uint8_t)(OWL_NAVIGATE_POST | (sent->downgrade ? OWL_NAVIGATE_DOWNGRADE : 0));
+        navigate.bits |= (uint8_t)(OWL_NAVIGATE_POST | (sent->downgrade ? OWL_NAVIGATE_DOWNGRADE : 0) |
+                                   (sent->no_referrer ? OWL_NAVIGATE_NO_REFERRER : 0));
         navigate.type = text_span(sent->type ? sent->type : "");
         // A length past 32 bits stays past owl's bound, which refuses it.
         navigate.body = (owl_span_t){sent->body, sent->body_length > OWL_BODY_MAX ? OWL_BODY_MAX + 1

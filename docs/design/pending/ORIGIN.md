@@ -594,7 +594,7 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 | a page; an `about:blank`, `srcdoc` or `blob:` frame | its origin (an `about:blank`'s is that of the document that asked for it, a `srcdoc`'s its holder's, a `blob:`'s its maker's), to any host, in place, into a frame, to `_top` |
 | a `data:` frame, a sandbox without `allow-same-origin` | `null` |
 | an `https` one, to an `http` address | `null` |
-| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`, in Chrome; yonder sends such a POST in place (DEBTS), and it names its page |
+| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`; the same for one too large to send there, which goes in its own place (WINDOW_OPEN.md, "A form's POST") |
 | none (no document asked: wend's or yonder's own request) | no line |
 
 | The hop | `Origin` |
@@ -607,10 +607,11 @@ The last row is Chrome's and not § 7's: the standard's redirect-taint, which a
 script's request keeps, still names the page on the FIRST hop away (`near`
 to `far`), and so does Firefox 161. yonder sends Chrome's `null` under every
 agent, the value that says less (DIVERGENCES). A navigation is judged under
-the default referrer policy; what a document's own policy would change is
-booked (DEBTS, "A document's own `Referrer-Policy` header is not read").
-wend's forms go through the same leg: a form on a page names the page's
-origin, and a request no page stands behind names none.
+its own referrer policy: the default, or no-referrer for the `noreferrer`
+form above. What a document's own policy would change is booked (DEBTS, "A
+document's own `Referrer-Policy` header is not read"). wend's
+forms go through the same leg: a form on a page names the page's origin, and
+a request no page stands behind names none.
 
 **`Referer`** goes with each hop by the request's referrer and referrer
 policy; the default policy is `strict-origin-when-cross-origin`, which is

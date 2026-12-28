@@ -7819,6 +7819,8 @@ static void frame_load_start(Page *c)
     trip->identity = g.way.identity;
     way_metadata_frame(&trip->metadata, &l->initiator);
     trip->metadata.activation = l->by_person;
+    if (l->posts && l->request.no_referrer)
+        trip->metadata.policy = WAY_POLICY_NO_REFERRER;
     trip->has_request = l->posts;
     trip->request = l->request;
     os64_memset(&l->request, 0, sizeof(l->request));
@@ -15310,8 +15312,9 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // A navigation carries the cookies another window kept since this one
     // last looked: a sign-in there is this window's at its next page.
     yonder_cookies_look(s_cookies);
-    // What a page asked for names that page in its Referer; a Reload, even
-    // one sending a form again, names nothing. Read now: `referrer` may be
+    // What a page asked for names that page in its Referer; a form that
+    // hides its page, and a Reload, even one sending a form again, name
+    // nothing. Read now: `referrer` may be
     // the asking page's own address, which the stop below can let go. The
     // origin it starts from too, for the same reason: `initiator`, the
     // asking document's origin as it was handed down, which an address
@@ -15324,19 +15327,26 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // page_navigation_from, and a noreferrer link hands down the origin
     // its hidden address has, link_followed).
     char named[OS64_FETCH_URL_MAX];
-    os64_strcopy(named, sizeof(named), request != NULL && kind != NAV_RELOAD && referrer != NULL ? referrer : "");
+    const bool names = request != NULL && !request->no_referrer && kind != NAV_RELOAD && referrer != NULL;
+    os64_strcopy(named, sizeof(named), names ? referrer : "");
     way_origin_t from;
     if (initiator != NULL)
         from = *initiator;
     else
         way_origin_of(referrer, 0, &from);
     // How it is asked: the entry's own, when the browser's Reload or Back
-    // replays it (g.replaying), else who asks now, from where.
+    // replays it (g.replaying), else who asks now, from where. A page's
+    // own reload of a form's answer is that page's to be named by, whatever
+    // the form hid.
     way_metadata_t asked;
-    if (g.replaying != NULL)
+    if (g.replaying != NULL) {
         asked = *g.replaying;
-    else
+    } else {
         way_metadata_navigation(&asked, by, &from);
+        if (request != NULL && request->no_referrer && kind != NAV_RELOAD)
+            asked.policy = WAY_POLICY_NO_REFERRER;
+        asked.unopened = request != NULL && request->unopened && kind != NAV_RELOAD;
+    }
     // A QUESTION IS ABOUT THE PAGE ON SCREEN, and going anywhere leaves it:
     // whoever asked, it goes (a form's request with it) before this goes.
     // It goes even when the trip, answered 204 or 205, leaves that page on
@@ -41494,6 +41504,7 @@ static bool windows_request(const owl_navigate_t *navigate, char *address, const
     out->body_len = navigate->body.length;
     out->method = OS64_PAGE_METHOD_POST;
     out->downgrade = out->downgrade || (navigate->bits & OWL_NAVIGATE_DOWNGRADE) != 0;
+    out->no_referrer = (navigate->bits & OWL_NAVIGATE_NO_REFERRER) != 0;
     return true;
 }
 
@@ -41505,7 +41516,6 @@ static bool windows_request(const owl_navigate_t *navigate, char *address, const
 static void windows_navigate(void *opaque, links_token_t link, const void *context, const owl_navigate_t *navigate)
 {
     (void)opaque;
-    (void)link;
     static char address[OWL_ADDRESS_MAX + 1], from[OWL_ADDRESS_MAX + 1], initiator[OWL_ORIGIN_MAX + 1];
     Page *p = context != NULL ? page_of_context(context) : &g.page;
     if (p == NULL || navigate->address.length == 0)
@@ -41527,6 +41537,8 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
         say_failed(frames_diag(p), "form refused", os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY));
         return;
     }
+    // The window's own start comes from no link (windows_start).
+    request.unopened = posts && link == LINKS_NO_TOKEN && (s_start.hello.bits & OWL_HELLO_NOOPENER) != 0;
     PageAsk ask = {.from = from, .origin = &origin, .replace = replace || page_navigation_replaces(p, activated),
                    .replace_asked = replace, .request = posts ? &request : NULL,
                    .way = posts ? WAY_ASK_SEND : WAY_ASK_GO, .activated = activated};

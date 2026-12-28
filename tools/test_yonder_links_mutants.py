@@ -134,6 +134,7 @@ mutants = [
      'ask->document_origin, ask->activation, ask->sent) != LINKS_OK',
      'ask->document_origin, ask->activation, NULL) != LINKS_OK'),
     ('a-posts-downgrade-is-dropped', LINKS, '(sent->downgrade ? OWL_NAVIGATE_DOWNGRADE : 0)', '0'),
+    ('a-posts-hidden-sender-is-dropped', LINKS, '(sent->no_referrer ? OWL_NAVIGATE_NO_REFERRER : 0)', '0'),
     ('a-body-length-is-cut-to-32-bits', LINKS,
      'sent->body_length > OWL_BODY_MAX ? OWL_BODY_MAX + 1\n', '!sent->body ? OWL_BODY_MAX + 1\n'),
     ('the-opener-keeps-the-childs-write-end', LINKS,

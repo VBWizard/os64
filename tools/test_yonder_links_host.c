@@ -1537,8 +1537,10 @@ static bool start_carries(const Page *c, const links_sent_t *sent)
 {
     if (!c || !c->start.ok) return false;
     const owl_navigate_t *n = &c->start.navigate;
-    if (!sent) return !(n->bits & (OWL_NAVIGATE_POST | OWL_NAVIGATE_DOWNGRADE)) && n->type.length == 0 && n->body.length == 0;
+    if (!sent) return !(n->bits & (OWL_NAVIGATE_POST | OWL_NAVIGATE_DOWNGRADE | OWL_NAVIGATE_NO_REFERRER)) &&
+                      n->type.length == 0 && n->body.length == 0;
     return (n->bits & OWL_NAVIGATE_POST) && !(n->bits & OWL_NAVIGATE_DOWNGRADE) == !sent->downgrade &&
+           !(n->bits & OWL_NAVIGATE_NO_REFERRER) == !sent->no_referrer &&
            n->type.length == strlen(sent->type) && memcmp(n->type.bytes, sent->type, n->type.length) == 0 &&
            n->body.length == sent->body_length && memcmp(n->body.bytes, sent->body, n->body.length) == 0;
 }
@@ -1555,7 +1557,7 @@ static void posted_cases(void)
     static const uint8_t kBody[] = "name=x\0y&next=\r\n";
     links_sent_t sent = {.type = "multipart/form-data; boundary=b", .body = kBody, .body_length = sizeof(kBody),
                          .downgrade = true};
-    links_sent_t second = {.type = "text/plain", .body = (const uint8_t *)"z", .body_length = 1};
+    links_sent_t second = {.type = "text/plain", .body = (const uint8_t *)"z", .body_length = 1, .no_referrer = true};
     Page p;
     page_init(&p, "opener");
     p.t = links_make(&p.env);
@@ -1571,12 +1573,13 @@ static void posted_cases(void)
     ask.sent = &second;
     check(links_open(p.t, &ask, &found) == LINKS_FOUND && found == token, "posted: the name finds it");
     check(c && pump(&p, until_child_navigated, &one, false) && navigate_carried(c, &second) &&
-              !(c->navigate_bits & OWL_NAVIGATE_DOWNGRADE), "posted: and it is sent the second POST");
+              !(c->navigate_bits & OWL_NAVIGATE_DOWNGRADE) && (c->navigate_bits & OWL_NAVIGATE_NO_REFERRER),
+          "posted: and it is sent the second POST, whose sender is not named");
     ask.sent = NULL;
     check(links_open(p.t, &ask, &found) == LINKS_FOUND, "posted: found again by a GET");
     check(c && pump(&p, until_child_navigated, &two, false) && c->navigates == 2 &&
-              !(c->navigate_bits & (OWL_NAVIGATE_POST | OWL_NAVIGATE_DOWNGRADE)) && c->navigate_type[0] == 0 &&
-              c->navigate_body_length == 0, "posted: which carries nothing");
+              !(c->navigate_bits & (OWL_NAVIGATE_POST | OWL_NAVIGATE_DOWNGRADE | OWL_NAVIGATE_NO_REFERRER)) &&
+              c->navigate_type[0] == 0 && c->navigate_body_length == 0, "posted: which carries nothing");
     // A body or a type past owl's bound: nothing is sent, the refusal counted.
     static uint8_t large[OWL_BODY_MAX + 1];
     memset(large, 'L', sizeof(large));

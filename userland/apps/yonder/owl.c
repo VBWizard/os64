@@ -152,10 +152,12 @@ size_t owl_put_state(uint8_t *buffer, size_t capacity, const owl_state_t *s)
     return finish(&w, buffer);
 }
 
-// The bits a NAVIGATE may carry together: a downgrade is a POST's to have.
+// The bits a NAVIGATE may carry together: a downgrade and a hidden page are
+// a POST's to have.
 static bool navigate_bits_hold(uint8_t bits)
 {
-    return !(bits & ~OWL_NAVIGATE_BITS) && (!(bits & OWL_NAVIGATE_DOWNGRADE) || (bits & OWL_NAVIGATE_POST));
+    const uint8_t of_a_post = OWL_NAVIGATE_DOWNGRADE | OWL_NAVIGATE_NO_REFERRER;
+    return !(bits & ~OWL_NAVIGATE_BITS) && (!(bits & of_a_post) || (bits & OWL_NAVIGATE_POST));
 }
 
 // Whether what a NAVIGATE carries is its method's: a GET sends no type and

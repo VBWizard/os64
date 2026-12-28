@@ -323,12 +323,17 @@ static window_fit_t form_fits_window(const os64_page_request_t *request)
 }
 
 // A form kept in its own place by its size carries that word with its
-// request (os64_page_request_t.in_place).
+// request (os64_page_request_t.in_place), and hides its page if the window
+// would have (rel=noreferrer): where the answer is shown changes nothing
+// about who is told.
 static Page *form_aimed(Page *p, os64_page_form_ask_t *ask)
 {
     if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE)
         return p;
-    return aimed_page(p, admit_door(ask->target, ask->rel), form_fits_window(&ask->request), &ask->request.in_place);
+    const admit_t door = admit_door(ask->target, ask->rel);
+    Page *target = aimed_page(p, door, form_fits_window(&ask->request), &ask->request.in_place);
+    ask->request.no_referrer = ask->request.in_place && door.noreferrer;
+    return target;
 }
 
 // `address`, a javascript: address of the document `from` describes, that
@@ -372,9 +377,10 @@ static bool followed_address(const char *url, const char *fragment, bool has_fra
 // `door`), or, for NULL, to a window (windows_aimed): `request`, taken
 // here, `blob` the entry a blob: address named, `by_person` a press or a
 // submission of theirs. In a Page `rel=noreferrer` empties a link's
-// Referer, and not a form's, as Chrome 159 sends them (a window's is
-// windows_ask's); a local page's address is not a Referer and stays, being
-// what lets it name another file.
+// Referer, and not a form's, as Chrome 159 sends them, but for a form that
+// a window could not take (form_aimed); a window's is windows_ask's. A
+// local page's address is not a Referer and stays, being what lets it name
+// another file.
 static void frame_followed(Page *c, Page *target, os64_page_request_t *request, admit_t door, bool link,
                            os64_dom_blob_t *blob, bool by_person)
 {
@@ -389,7 +395,8 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
     }
     if (target == NULL) {
         links_sent_t sent = {.type = request->content_type, .body = request->body, .body_length = request->body_len,
-                             .downgrade = page_encrypted(c) && os64_streq(request->scheme, "http")};
+                             .downgrade = page_encrypted(c) && os64_streq(request->scheme, "http"),
+                             .no_referrer = door.noreferrer};
         windows_aimed(c, address, request->method == OS64_PAGE_METHOD_POST ? &sent : NULL, door, by_person);
         os64_page_request_free(request);
         return;
@@ -434,7 +441,7 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
         return;
     }
     f->request.downgrade = f->from.source_encrypted && os64_streq(f->request.scheme, "http");
-    if (link && door.noreferrer &&
+    if (((link && door.noreferrer) || f->request.no_referrer) &&
         !(os64_strlen(f->from.source_url) >= 7 && os64_memcmp(f->from.source_url, "file://", 7) == 0))
         f->from.source_url[0] = '\0';
     f->by_person = by_person;

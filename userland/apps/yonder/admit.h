@@ -20,7 +20,8 @@ typedef struct {
     admit_door_t door;
     bool linked;           // a new window's opener is this page: _blank's with rel=opener, a name's
                            // without rel=noopener or noreferrer; false at any other door
-    bool noreferrer;       // rel=noreferrer: a new window, or a link followed here, sends no Referer
+    bool noreferrer;       // rel=noreferrer: what goes to a window, or a link followed here, sends no
+                           // Referer
     const char *name;      // NAMED alone: the target itself, borrowed from the caller; else NULL
 } admit_t;
 

@@ -582,8 +582,8 @@ static void payload_rule_cases(void)
     p = (Bytes){0}; m_text(&p, address, 1); m_text(&p, origin, 1); m_u8(&p, 1); expect(3, &p, OWL_TRAILING, "state: a byte after");
 
     for (unsigned bits = 0; bits < 256; bits++) {
-        // A downgrade (8) needs a POST (4).
-        bool good = bits < 16 && (!(bits & 8) || (bits & 4));
+        // A downgrade (8) and a hidden sender (16) each need a POST (4).
+        bool good = bits < 32 && (!(bits & 24) || (bits & 4));
         p = (Bytes){0}; m_u8(&p, bits); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
         m_get(&p);
         expect(4, &p, good ? OWL_OK : OWL_BAD_BITS, "navigate: the bits");

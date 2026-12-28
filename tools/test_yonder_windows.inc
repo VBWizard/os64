@@ -58,6 +58,7 @@ typedef struct {
     int at;                      /* which of the window's pages, from 0 */
     bool asks, drives;           /* the question first; Reload and Back after */
     bool unlinked;               /* a window with no opener */
+    bool nameless;               /* its Origin is null */
 } WindowsPost;
 static WindowsPost s_window_post;
 /* A form's body is in no record: the cases that look for one send this. */
@@ -75,9 +76,17 @@ static const char *s_window_referrer=WINDOWS_OPENER_ADDRESS, *s_window_initiator
  * and initiator, and the page's `out` as it was when the next trip came. */
 typedef struct {
     char url[128], referrer[128], initiator[64], said[256];
+    char origin[64];             /* what its Origin line would say, "" for none */
     bool posted, matches;        /* a POST; the one s_window_post says */
+    way_order_t order;           /* whose order its lines go in */
 } WindowsLanded;
 static WindowsLanded s_landed[4];
+/* What the Origin line of a trip's POST says, sent straight to `t->url`. */
+static const char *trip_origin(const yonder_trip_t *t, char *out, size_t cap) {
+    way_origin_t to; way_origin_of(t->url,0,&to);
+    if (!way_navigation_origin(&t->metadata,false,&to,out,cap)) out[0]='\0';
+    return out;
+}
 static bool body_holds(const void *body, size_t length, const char *piece) {
     size_t n=strlen(piece);
     for (size_t at=0;at+n<=length;at++)
@@ -121,6 +130,8 @@ static bool opened_land(void) {
         os64_strcopy(l->initiator,sizeof(l->initiator),t->metadata.origin.host);
         l->posted=t->has_request && t->request.method==OS64_PAGE_METHOD_POST;
         l->matches=opened_post_matches(t);
+        if (l->posted) (void)trip_origin(t,l->origin,sizeof(l->origin));
+        l->order=way_order_of(&t->metadata);
     }
     way_head_t h=stream_head("text/html","",t->has_request && t->request.method==OS64_PAGE_METHOD_POST);
     os64_strcopy(h.url,sizeof(h.url),t->url);
@@ -197,13 +208,21 @@ static void opened_post_checks(void) {
     check(sent,name);
     if (!sent) fprintf(stderr,"%s: %d landed; %s posted %d matches %d from [%s] of [%s]\n",name,s_nlanded,l->url,
                        l->posted,l->matches,l->referrer,l->initiator);
+    const char *origin=want->nameless ? "null" : "http://fixture.test";
+    snprintf(name,sizeof(name),"opened window (post, %s): its Origin is %s",want->name,origin);
+    check(os64_streq(l->origin,origin),name);
+    if (!os64_streq(l->origin,origin)) fprintf(stderr,"%s: [%s]\n",name,l->origin);
+    snprintf(name,sizeof(name),"opened window (post, %s): its lines go in %s order",want->name,
+             want->unlinked ? "the browser's" : "a page's");
+    check(l->order==(want->unlinked ? WAY_ORDER_BROWSER : WAY_ORDER_NAVIGATE),name);
     snprintf(name,sizeof(name),"opened window (post, %s): %s",want->name,
              want->asks ? "asked first, the form going unencrypted from an encrypted page" : "nothing is asked");
     check((strstr(s_opened_question,"b.test would get this unencrypted - send it?")!=NULL)==want->asks &&
           (want->asks || s_opened_question[0]=='\0'),name);
     if (!want->drives) return;
-    check(s_nlanded==4 && s_landed[1].posted && s_landed[1].matches && os64_streq(s_landed[1].url,l->url),
-          "opened window (post): a Reload sends the same form");
+    check(s_nlanded==4 && s_landed[1].posted && s_landed[1].matches && os64_streq(s_landed[1].url,l->url) &&
+          os64_streq(s_landed[1].origin,origin) && s_landed[1].order==WAY_ORDER_BROWSER,
+          "opened window (post): a Reload sends the same form, named or not as it was, in the browser's order");
     check(s_nlanded==4 && !s_landed[2].posted && os64_streq(s_landed[2].url,"http://b.test/next.html") &&
           !s_landed[3].posted && os64_streq(s_landed[3].url,l->url),
           "opened window (post): Back to it asks for its address alone, as Back to a form's reply does anywhere");
@@ -1221,19 +1240,23 @@ static void windows_post_window_cases(void) {
           .initiator="fixture.test"},"p.submit()",true,false,""},
         {{"a frame, _blank",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"http://fixture.test/f.html",
           .initiator="fixture.test"},"p.target='_blank';p.rel='opener';p.submit()",true,false,""},
-        {{"a sandboxed frame",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"",.initiator=""},"p.submit()",true,false,
+        {{"a sandboxed frame",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"",.initiator="",.nameless=true},
+         "p.submit()",true,false,
          " sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'"},
         /* A window with no opener is started where it is let open, so these
          * wait for a Yes: the copy of this process that runs one is then
          * made outside the page's script. */
         {{"_blank, with no opener",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,WINDOWS_OPENER_ADDRESS,"fixture.test",
           .unlinked=true},"p.target='_blank';p.submit()",false,false,NULL},
+        {{"noreferrer",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","fixture.test",.drives=true,.unlinked=true,
+          .nameless=true},"p.rel='noreferrer';p.submit()",false,false,NULL},
         {{"noreferrer, encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","fixture.test",.asks=true,
-          .unlinked=true},"p.rel='noreferrer';p.submit()",false,true,NULL},
-        {{"a sandboxed frame, encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","",.asks=true},"p.submit()",
-         true,true," sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'"},
+          .unlinked=true,.nameless=true},"p.rel='noreferrer';p.submit()",false,true,NULL},
+        {{"a sandboxed frame, encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","",.asks=true,
+          .nameless=true},"p.submit()",true,true,
+         " sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'"},
         {{"encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"https://fixture.test/final","fixture.test",
-          .asks=true},"p.submit()",false,true,NULL},
+          .asks=true,.nameless=true},"p.submit()",false,true,NULL},
     };
     char name[240], html[4096];
     static char record[65536];
@@ -1269,17 +1292,19 @@ static void windows_post_window_cases(void) {
         load_drop(); windows_table_free();
     }
 }
-/* A window that is open by the name takes it as its next page. */
-static void windows_post_found_case(void) {
+/* A window that is open by the name takes it as its next page, and one that
+ * hides its page is hidden there too. */
+static void windows_post_found_case(bool hides) {
     s_window_case=WINDOWS_POST;
-    s_window_post=(WindowsPost){"a window already open",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,
-                                WINDOWS_OPENER_ADDRESS,"fixture.test",.at=1};
+    s_window_post=(WindowsPost){hides ? "a window already open, noreferrer" : "a window already open",
+                                WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,
+                                hides ? "" : WINDOWS_OPENER_ADDRESS,"fixture.test",.at=1,.nameless=hides};
     windows_post_open(WINDOWS_POST_FORM "<a id=c href=http://b.test/child.html target=kid>l</a>",false);
     check(frames_js("onmessage=null;document.getElementById('c').click()"),"windows post: a link opens the window");
     s_windows_heard=windows_info(1).in_records;
     check(windows_until(windows_landed),"windows post: which lands the link's page");
-    check(frames_js("p.submit()") && windows_counts().found==1 && windows_counts().opened==1 && fnav_trip()==NULL,
-          "windows post: the form of the name finds the window");
+    check(frames_js(hides ? "p.rel='noreferrer';p.submit()" : "p.submit()") && windows_counts().found==1 &&
+          windows_counts().opened==1 && fnav_trip()==NULL,"windows post: the form of the name finds the window");
     check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,"windows post: which sends it as its next page");
     load_drop(); windows_table_free();
 }
@@ -1333,15 +1358,19 @@ static void windows_post_refused_cases(void) {
 }
 /* A FORM TOO LARGE for the record to a window goes in the document it is
  * in, and says so: as it goes, and, for the page's own, on the line of the
- * page that answers. With no window to go to it is `popups = off`'s, which
- * says nothing. */
+ * page that answers. One that hid its page from the window hides it there.
+ * With no window to go to it is `popups = off`'s, which says nothing, and
+ * is a form sent in place, whose `rel` counts for nothing. */
 static void windows_post_large_cases(void) {
-    static const struct { const char *act, *name; bool frame, off, open, said; } rows[]={
-        {"p.submit()","a page's, of a name nobody has",false,false,false,true},
-        {"p.target='_blank';p.submit()","a page's, _blank",false,false,false,true},
-        {"p.submit()","a page's, of a window that is open, with no more allowed",false,true,true,true},
-        {"p.submit()","a page's, with no window allowed",false,true,false,false},
-        {"p.submit()","a frame's",true,false,false,true},
+    static const struct { const char *act, *name; bool frame, off, open, said, hides; } rows[]={
+        {"p.submit()","a page's, of a name nobody has",false,false,false,true,false},
+        {"p.target='_blank';p.submit()","a page's, _blank",false,false,false,true,false},
+        {"p.submit()","a page's, of a window that is open, with no more allowed",false,true,true,true,false},
+        {"p.submit()","a page's, with no window allowed",false,true,false,false,false},
+        {"p.submit()","a frame's",true,false,false,true,false},
+        {"p.rel='noreferrer';p.submit()","a page's, noreferrer",false,false,false,true,true},
+        {"p.rel='noreferrer';p.submit()","a page's, noreferrer, with no window allowed",false,true,false,false,false},
+        {"p.rel='noreferrer';p.submit()","a frame's, noreferrer",true,false,false,true,true},
     };
     char name[240], act[256];
     static char record[65536];
@@ -1373,6 +1402,19 @@ static void windows_post_large_cases(void) {
                  rows[i].name);
         check(went && after.opened==before.opened && after.found==before.found && after.unlinked==before.unlinked &&
               after.asked==before.asked && s_aimed_in_place==in_place+1,name);
+        char origin[64], from[128];
+        if (rows[i].frame) {
+            fake_field(asked,"Origin",origin,sizeof(origin));
+            fake_field(asked,"Referer",from,sizeof(from));
+        } else {
+            origin[0]=from[0]='\0';
+            if (t!=NULL) { (void)trip_origin(t,origin,sizeof(origin)); os64_strcopy(from,sizeof(from),t->referrer); }
+        }
+        snprintf(name,sizeof(name),"windows post: a form too large for a window, %s, %s",rows[i].name,
+                 rows[i].hides ? "hides its page" : "names its page");
+        bool hidden=os64_streq(origin,"null") && from[0]=='\0';
+        check(rows[i].hides ? hidden : os64_streq(origin,"http://fixture.test") && from[0]!='\0',name);
+        if (rows[i].hides!=hidden) fprintf(stderr,"%s: Origin [%s] Referer [%s]\n",name,origin,from);
         snprintf(name,sizeof(name),"windows post: a form too large for a window, %s, %s",rows[i].name,
                  rows[i].said ? "says so" : "has no window to say it of");
         /* The page's own start of a load writes its line over it, and the
@@ -1403,14 +1445,19 @@ static void windows_post_large_cases(void) {
 /* THE QUESTION AT THE WINDOW: a POST from an encrypted document to an
  * address that is not is asked about if the asker's bit says so or the
  * Referer shows it. A record is the other window's word, so one that says
- * nothing silences nothing. */
-static void windows_post_downgrade_cases(void) {
-    static const struct { const char *from, *address; uint8_t bits; bool asks; const char *name; } rows[]={
-        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,true,"the Referer alone"},
-        {"","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,true,"the bit alone"},
-        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,true,"both"},
-        {"http://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,false,"neither"},
-        {"https://a.test/f","https://b.test/s#x",OWL_NAVIGATE_POST,false,"an encrypted address"},
+ * nothing silences nothing. And who the request names: the initiator,
+ * whether or not a Referer came with it, unless the record hides it. */
+static void windows_post_record_cases(void) {
+    static const struct { const char *from, *address; uint8_t bits; bool asks; const char *origin, *name; } rows[]={
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,true,"null","the Referer alone"},
+        {"","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,true,"null","the bit alone"},
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,true,"null","both"},
+        {"http://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,false,"null","neither"},
+        {"https://a.test/f","https://b.test/s#x",OWL_NAVIGATE_POST,false,"https://a.test","an encrypted address"},
+        {"","https://b.test/s",OWL_NAVIGATE_POST,false,"https://a.test","a document with no address to name"},
+        {"","https://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_NO_REFERRER,false,"null","a hidden page"},
+        {"https://a.test/f","https://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_NO_REFERRER,false,"null",
+         "a hidden page whose address came all the same"},
     };
     char name[200];
     for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
@@ -1431,14 +1478,20 @@ static void windows_post_downgrade_cases(void) {
               memcmp(t->request.body,"q=1",3)==0 && os64_streq(t->request.content_type,"text/plain") &&
               strncmp(t->url,rows[i].address,strcspn(rows[i].address,"#"))==0 &&
               g.stream.has_fragment==(strchr(rows[i].address,'#')!=NULL),name);
+        char origin[64]="";
+        snprintf(name,sizeof(name),"windows post: by %s, its Origin is %s",rows[i].name,rows[i].origin);
+        const bool hides=(rows[i].bits&OWL_NAVIGATE_NO_REFERRER)!=0;
+        check(t!=NULL && os64_streq(trip_origin(t,origin,sizeof(origin)),rows[i].origin) &&
+              os64_streq(t->referrer,hides ? "" : rows[i].from),name);
         fnav_trip_drop();
         load_drop();
     }
 }
 static void windows_post_case(void) {
-    windows_post_downgrade_cases();
+    windows_post_record_cases();
     windows_post_window_cases();
-    windows_post_found_case();
+    windows_post_found_case(false);
+    windows_post_found_case(true);
     windows_post_refused_cases();
     windows_post_large_cases();
     fake_fetch_reset();

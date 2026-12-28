@@ -1159,7 +1159,7 @@ bool way_navigation_origin(const way_metadata_t *m, bool left, const way_origin_
         return false;
     way_request_t r = {
         .origin = m->origin, .mode = WAY_MODE_NO_CORS, .method = "POST", .tainting = WAY_TAINT_BASIC,
-        .rtaint = left ? WAY_RTAINT_CROSS_SITE : WAY_RTAINT_SAME_ORIGIN,
+        .rtaint = left ? WAY_RTAINT_CROSS_SITE : WAY_RTAINT_SAME_ORIGIN, .policy = m->policy,
     };
     // An origin's text is an address of it, and of an address the rules
     // read its origin alone.
@@ -1338,7 +1338,7 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 way_order_t way_order_of(const way_metadata_t *m)
 {
     if (way_dest_navigates(m->dest))
-        return WAY_ORDER_NAVIGATE;
+        return m->reload || m->unopened ? WAY_ORDER_BROWSER : WAY_ORDER_NAVIGATE;
     if (m->preflight)
         return WAY_ORDER_PREFLIGHT;
     if (m->dest == WAY_DEST_WORKER)
@@ -1355,6 +1355,9 @@ const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m
     // asking for one is taken to order it as its cors requests.
     if (order == WAY_ORDER_WORKER && id->order[order] == NULL)
         order = WAY_ORDER_CORS;
+    // A browser that orders its navigations one way has no row for these.
+    if (order == WAY_ORDER_BROWSER && id->order[order] == NULL)
+        order = WAY_ORDER_NAVIGATE;
     return id->order[order];
 }
 

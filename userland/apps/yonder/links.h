@@ -235,6 +235,7 @@ typedef struct {
     const uint8_t *body;   // `body_length` bytes
     size_t body_length;
     bool downgrade;        // the form's document came encrypted and its address is not
+    bool no_referrer;      // the form hides its page (rel=noreferrer)
 } links_sent_t;
 
 typedef struct {

@@ -938,6 +938,12 @@ typedef struct {
     // place. It goes with the request so that the page the answer makes can
     // say so, however long the request waits.
     bool in_place;
+    // THE FACE'S WORD too, false from libpage: whoever answers is not told
+    // which page the form was on, in `Referer` or in `Origin`.
+    bool no_referrer;
+    // THE FACE'S WORD too, false from libpage: the form starts a window
+    // that has no opener.
+    bool unopened;
 } os64_page_request_t;
 
 // EVERYTHING IN LIBPAGE'S RULES RUNS HERE AND NOWHERE ELSE: form ownership,

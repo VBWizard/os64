@@ -395,6 +395,16 @@ typedef struct {
     // whatever method a redirect has left it (way_open says which): on
     // either the preset's fresh_cache_control goes.
     bool reload, posted;
+    // On a form's POST, it starts a window that has no opener, which its
+    // maker sets. The order of its lines follows it (WAY_ORDER_BROWSER).
+    bool unopened;
+    // On a navigation, how the document that asks for it is named: a form's
+    // POST that hides its page (rel=noreferrer into a window) has
+    // WAY_POLICY_NO_REFERRER, and the default otherwise. It decides the
+    // `Origin` of a hop that is a POST (way_navigation_origin). The Referer
+    // is made from the address the navigation is given, which its asker
+    // leaves empty for a page that is hidden.
+    way_policy_t policy;
 } way_metadata_t;
 
 // A navigation, started by `by` from the page whose origin is `from`
@@ -420,8 +430,8 @@ way_metadata_t way_metadata_preflight(const way_metadata_t *m);
 // composed twice is described once.
 void way_metadata_hop(way_metadata_t *m, const way_origin_t *to);
 // The `Origin` a navigation's POST carries to `to`: way_origin_header's
-// answer for the document `m` says asked, under the default referrer
-// policy. `left`: a redirect has gone off the origin of the address asked
+// answer for the document `m` says asked, under `m`'s referrer policy.
+// `left`: a redirect has gone off the origin of the address asked
 // for, whatever way this hop goes, and from there on it is `null`. That is
 // Chrome's rule for a navigation; Fetch's redirect-taint, a script's
 // request's, still names the page on the first hop away (ORIGIN.md § 11).
@@ -432,9 +442,12 @@ bool way_navigation_origin(const way_metadata_t *m, bool left, const way_origin_
 // (WIRE.md § 2, as built): Chrome orders a navigation's one way and every
 // request a page makes another, its preflight a third and a worker's
 // script a fourth; Firefox orders a navigation, a no-cors request, a cors
-// one and a preflight each its own.
+// one and a preflight each its own. A navigation Chrome's own process
+// starts, and not a page's, has a fifth: its Reload's, and the first of a
+// window with no opener.
 typedef enum {
     WAY_ORDER_NAVIGATE = 0,     // a navigation: a page's or a frame's
+    WAY_ORDER_BROWSER,          // a navigation the browser itself starts, as above
     WAY_ORDER_NO_CORS,          // a picture, a sheet, a script, a font, a no-cors fetch
     WAY_ORDER_CORS,             // a cors or same-origin fetch
     WAY_ORDER_PREFLIGHT,        // a CORS preflight
