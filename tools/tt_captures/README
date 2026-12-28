@@ -355,6 +355,25 @@ tt_hand_said.html (chrome_hand_said.txt; mode none)
     conversion moves into another document, which then decides (range).
     ?which= gives one section's rows.
 
+tt_hand_status.html (chrome_hand_status.txt; mode req)
+    The statusCode of a violation by the kind of address its document came
+    from: a frame's (frame); one that replaced another document, a 404's among
+    them, or was opened by a script, or reloaded (after); one in a frame of
+    such a document (inside); a worker's (worker); and the page itself (top:
+    ?which=itself, and ?which=itself404&status=404, each a run of its own,
+    appended to the file). ?which= with a section's name gives its rows alone.
+    With ?entry a document's row says its navigation entry's responseStatus
+    too, which was the statusCode in the run that was read (not kept).
+    chrome_hand_status_top.txt is the page once it has gone to a blob:
+    address, a javascript: address's string or its own document.open()
+    (?which=blob, javascript, open), none of which yonder does for a page by
+    script.
+
+tt_hand_status_file.html (chrome_hand_status_file.txt)
+    The same of a file, the page's own and a frame's, run headless from
+    file:// with --dump-dom. The scripts host's local page and frame cases
+    hold yonder to it.
+
 tt_hand_converted.html, tt_hand_converted_w.js (chrome_hand_converted.txt;
 mode none)
     A sink given an object whose toString adds the document's first policy,

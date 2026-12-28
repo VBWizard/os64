@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt what status a violation says its document had capture</title></head>
+<body>
+<script src="tt_hand_steps.js"></script>
+<script>
+// The statusCode of a violation, by the kind of address its document came
+// from: a frame's (frame), a frame's that replaced another document or was
+// written into one (after), a frame inside such a frame (inside), a worker's
+// (worker), and the page itself once it has gone to one (top). Run in mode
+// req, so every document made here requires Trusted Types. With ?entry a row
+// says its document's navigation entry's responseStatus too.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1], EMPTY = 'tt_hand_empty.html';
+    // ?which=frame, after, inside or worker: those cases alone; ?which=blob,
+    // javascript or open: the page itself goes there and reports.
+    var which = new URLSearchParams(location.search).get('which');
+    var P = trustedTypes.createPolicy('p', {createHTML: function (s) { return s; }, createScript: function (s) { return s; }, createScriptURL: function (s) { return s; }});
+    function step(section, name, f) { if (!which || which === section) S.step(section, name, f); }
+    // The script a document runs to say it: SAY is given what it found.
+    function probe(say) {
+        return "(function(){document.addEventListener('securitypolicyviolation',function(e){" +
+            (/[?&]entry/.test(location.search) ? "var n=performance.getEntriesByType('navigation')[0];var t=', entry '+(n?String(n.responseStatus):'none');" : "var t='';") + say + "('status '+e.statusCode+', document '+e.documentURI.replace(location.origin,'').replace(/^http:.*?(?=.req)/,'').replace(/[?]which=.*/,'')+t)});" +
+            "try{document.createElement('div').innerHTML='x'}catch(e){}})()";
+    }
+    var TELL = probe("(function(s){top.postMessage({said:s},'*')})"), IN = '<body><script>' + TELL + '<\/script>';
+    addEventListener('message', function (e) { if (e.data && e.data.said) S.log(e.data.said); });
+    function blob(text, type) { return URL.createObjectURL(new Blob([text], {type: type || 'text/html'})); }
+    var DATA = 'data:text/html,' + encodeURIComponent(IN);
+    function put(set, d) { var f = (d || document).createElement('iframe'); if (set) set(f); (d || document).body.appendChild(f); return f; }
+    function run(f) { f.contentWindow.eval(f.contentWindow.trustedTypes.createPolicy('run', {createScript: function (s) { return s; }}).createScript(TELL)); }
+    function loaded(f, then) { f.onload = function () { f.onload = null; then(f); }; }
+    var kinds = {
+        'a page of the server': function (f) { f.src = EMPTY; loaded(f, run); },
+        'a page of the server, answered 404': function (f) { f.src = EMPTY + '?status=404'; loaded(f, run); },
+        'a blob: address': function (f) { f.src = blob(IN); },
+        'a data: address': function (f) { f.src = DATA; },
+        'a srcdoc': function (f) { f.srcdoc = P.createHTML(IN); },
+        'about:blank': function (f) { f.src = 'about:blank'; loaded(f, run); }
+    };
+    Object.keys(kinds).forEach(function (k) { step('frame', k, function () { put(kinds[k]); }); });
+    step('frame', 'no address, touched at once', function () { run(put()); });
+    // A javascript: address is judged by its document's default policy.
+    function string(w, text) {
+        w.trustedTypes.createPolicy('default', {createScript: function (s) { return s; }});
+        w.location.href = 'javascript:' + encodeURIComponent(JSON.stringify(text));
+    }
+    function strung(f) { string(f.contentWindow, IN); }
+    step('frame', 'no address, then a javascript: address\'s string', function () { strung(put()); });
+    // After another document.
+    var before = {'a page of the server': kinds['a page of the server'], 'a page answered 404': kinds['a page of the server, answered 404'], 'a srcdoc': function (f) { f.srcdoc = P.createHTML('<p>'); }, 'a blob: address': function (f) { f.src = blob('<p>'); }};
+    Object.keys(before).forEach(function (b) {
+        function after(name, then) { step('after', b + ', then ' + name, function () { put(function (f) { before[b](f); loaded(f, then); }); }); }
+        after('a blob: address', function (f) { f.contentWindow.location.href = blob(IN); });
+        after('a data: address', function (f) { f.contentWindow.location.href = DATA; });
+        after('about:blank', function (f) { loaded(f, run); f.contentWindow.location.href = 'about:blank'; });
+        after('a javascript: address\'s string', strung);
+        after('document.open', function (f) { var d = f.contentDocument; d.open(); d.close(); run(f); });
+        after('a reload', function (f) { loaded(f, run); f.contentWindow.location.reload(); });
+    });
+    step('after', 'no address, then document.open', function () { var f = put(); f.contentDocument.open(); f.contentDocument.close(); run(f); });
+    // A frame in a frame whose document had no response of the network's.
+    [['a blob: address', function (f, t) { f.src = blob(t); }], ['a srcdoc', function (f, t) { f.srcdoc = P.createHTML(t); }], ['a page of the server', null]].forEach(function (o) {
+        [['about:blank', 'about:blank'], ['no address', null], ['a blob: address', 'blob'], ['a srcdoc', 'srcdoc']].forEach(function (i) {
+            step('inside', i[0] + ', in ' + o[0], function () {
+                var f = put(function (f) { if (o[1]) o[1](f, '<body>'); else f.src = EMPTY; });
+                loaded(f, function () {
+                    put(function (g) {
+                        if (i[1] === 'blob') g.src = blob(IN);
+                        else if (i[1] === 'srcdoc') g.srcdoc = f.contentWindow.trustedTypes.createPolicy('in', {createHTML: function (s) { return s; }}).createHTML(IN);
+                        else { if (i[1]) g.src = i[1]; g.onload = function () { g.onload = null; run(g); }; }
+                    }, f.contentDocument);
+                });
+            });
+        });
+    });
+    var WORK = "addEventListener('securitypolicyviolation',function(e){postMessage('status '+e.statusCode+', document '+e.documentURI.replace(/^http:.*?(?=.req)/,''))});try{setTimeout('1')}catch(e){}";
+    [['a blob: address', function () { return blob(WORK, 'text/javascript'); }], ['a data: address', function () { return 'data:text/javascript,' + encodeURIComponent(WORK); }]].forEach(function (w) {
+        step('worker', w[0], function () { new Worker(P.createScriptURL(w[1]())).onmessage = function (e) { S.log(e.data); }; });
+    });
+    function done(rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); }
+    var SAY = probe("(function(s){fetch('" + location.origin + "/report?c=" + mode + "',{method:'POST',body:'" + mode + "|window|top|" + which + "|said|'+s+'\\nDONE\\n'})})");
+    // Its own hold: the page it replaces took that page's with it.
+    var GONE = '<body><img src="' + location.origin + '/hold?c=' + mode + '"><script>' + SAY + '<\/script>';
+    var there = {
+        'blob': function () { location.href = blob(GONE); },
+        'javascript': function () { string(window, GONE); },
+        'open': function () { document.open(); document.write(P.createHTML(GONE)); document.close(); },
+        'itself': function () { var s = document.createElement('script'); s.text = P.createScript(SAY); document.body.appendChild(s); }
+    };
+    // The same, asked for with &status=404.
+    there.itself404 = there.itself;
+    setTimeout(function () { if (there[which]) there[which](); else S.go('window', done); }, 500);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>
