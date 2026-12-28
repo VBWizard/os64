@@ -22782,11 +22782,10 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 // script sends the form before its page has completely loaded
 // (navigation_perform). What libpage refused is said in the document it is
 // of (form_refusal_say), the focus on an invalid control's widget in a frame
-// as at the root. `policy` is the root's referrer policy as it stood when
-// its form was sent, for one its binding kept until now; WAY_POLICY_UNSAID
-// for one sent now, under the policy as it stands.
-static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by,
-                      way_policy_t policy)
+// as at the root. The root's own goes under the page's referrer policy as it
+// stands here, after the task that sent it, and not at the ask as a link's
+// does (Chrome 159, refpol v-submit).
+static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
 {
     if (ask == NULL) {
         say_failed(frames_diag(p), "form refused", os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY));
@@ -22810,7 +22809,7 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     g.chain = 0;
     way_origin_t storage;
     const way_origin_t *initiator;
-    const Referrer from = referrer_as(page_navigation_from(&storage, &initiator), policy);
+    const Referrer from = page_navigation_from(&storage, &initiator);
     request_navigate(&request, kind, WAY_ASK_SEND, from, initiator, by, g.page.diag);
 }
 
@@ -22845,7 +22844,7 @@ static void form_send(Page *p, int32_t control, os64_page_activation_t how)
     os64_page_what_t what = {how, control, 0, 0};
     size_t cap;
     os64_page_form_ask_t *ask = os64_page_form_read(page_model(p), what, false, page_address(p, &cap));
-    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON, WAY_POLICY_UNSAID);
+    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON);
 }
 
 // A person's submission whose submit event `p`'s scripts have heard and let
@@ -22863,7 +22862,7 @@ static void form_send_decided(Page *p, const os64_html_node_t *form, const os64_
                                     ? os64_page_form_ask(page_doc(p), base, page_address(p, &cap),
                                                          os64_page_shared_state(page_model(p)), form, button, validated)
                                     : NULL;
-    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON, WAY_POLICY_UNSAID);
+    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON);
 }
 
 // The byte offset in a password's value of its `chars`th character, the
@@ -29594,8 +29593,7 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
         // page's entry, as an address does.
         if (shown)
             form_sent(&g.page, &g.page, ask->form, page_navigation_replaces(&g.page, false) ? NAV_REFRESH : NAV_GO,
-                      ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE,
-                      way_policy_or(ask->referrer_policy, WAY_POLICY_UNSAID));
+                      ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE);
         else
             os64_page_form_ask_free(ask->form);
         return;

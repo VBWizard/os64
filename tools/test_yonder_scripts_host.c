@@ -5412,6 +5412,27 @@ static way_head_t stream_head(const char *type, const char *charset, bool posted
     h.referrer_policy=WAY_POLICY_UNSAID;
     return h;
 }
+/* What a request for `url` that names `page` under `policy` sends as its
+ * Referer on its first hop, "" for none. */
+static const char *referer_line(const char *url, const char *page, way_policy_t policy) {
+    static char said[OS64_FETCH_URL_MAX];
+    way_origin_t to;
+    way_origin_of(url,0,&to);
+    if(!way_referrer_for(policy,page,&to,said,sizeof(said))) said[0]='\0';
+    return said;
+}
+static const char *trip_line(const yonder_trip_t *t) { return t!=NULL ? referer_line(t->url,t->referrer,t->policy) : ""; }
+/* `h` for `t`'s answer, with the `document.referrer` its worker makes of
+ * what it asked and where it ended (libway's load_done). */
+static void head_referrer(way_head_t *h, const yonder_trip_t *t) {
+    way_referer_t line;
+    way_origin_t to;
+    way_referer_start(&line,t->referrer,t->policy);
+    way_origin_of(t->url,0,&to);
+    (void)way_referer_hop(&line,&to);
+    way_origin_of(h->url,0,&to);
+    if(!way_referer_told(&line,&to,h->referrer,sizeof(h->referrer))) h->referrer[0]='\0';
+}
 static void stream_post_body(const uint8_t *bytes, size_t len, size_t chunk) {
     for(size_t at=0;at<len;at+=chunk)
         yonder_mail_post(g.stream.mail,bytes+at,len-at<chunk ? len-at : chunk,NULL,NULL);

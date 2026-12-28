@@ -473,8 +473,8 @@ mutants = [
      '    if (p->frames_wait_due != 0) {', CASES),
     # THE RECORD: the frames line, and which frames held the wait.
     ('record-no-frames-line', YONDER,
-     '    reading_key_fact(p);\n    diag_frames(p);',
-     '    reading_key_fact(p);', CASES),
+     '    diag_referrer_policy(p);\n    diag_frames(p);',
+     '    diag_referrer_policy(p);', CASES),
     ('record-departure-after-frames-go', YONDER,
      '        yonder_scripts_depart(p->scripts);\n        diag_frames(p);',
      '        yonder_scripts_depart(p->scripts);', CASES),

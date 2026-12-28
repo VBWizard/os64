@@ -37,11 +37,8 @@ static void rp_open(way_policy_t policy, const char *rest) {
 }
 /* What a job for `url` sends as its Referer on its first hop, "-" for none. */
 static const char *rp_line(const char *url, const char *page, way_policy_t policy) {
-    static char said[OS64_FETCH_URL_MAX];
-    way_origin_t to;
-    way_origin_of(url,0,&to);
-    if (!way_referrer_for(policy,page,&to,said,sizeof(said)) || said[0]=='\0') os64_strcopy(said,sizeof(said),"-");
-    return said;
+    const char *said=referer_line(url,page,policy);
+    return said[0]!='\0' ? said : "-";
 }
 /* The same of the job out for exactly `url`, whatever its kind, or
  * "not asked for". */
@@ -221,10 +218,11 @@ static void rp_meta_case(void) {
 
 /* A NAVIGATION keeps the word that stood when it was asked: a link's own
  * over its page's, noreferrer over both, and a meta said after the ask, in
- * the same task, not reaching it. */
+ * the same task, not reaching it. A form's word is the one that stands once
+ * that task is over. */
+#define RP_LATE "var m=document.createElement('meta');m.name='referrer';m.content='no-referrer';document.head.append(m);"
 static void rp_go_case(void) {
 #define RP_LINK(attrs) "<a id=x " attrs " href=https://b.test/to>x</a>"
-#define RP_LATE "var m=document.createElement('meta');m.name='referrer';m.content='no-referrer';document.head.append(m);"
     static const struct { const char *rule, *html, *act; way_policy_t head; const char *want; } kRows[]={
         {"a link",RP_LINK(""),"x.click()",WAY_POLICY_UNSAID,RP_HOME},
         {"a link, its page saying no-referrer",RP_LINK(""),"x.click()",WAY_POLICY_NO_REFERRER,"-"},
@@ -234,6 +232,8 @@ static void rp_go_case(void) {
         {"a link, a meta after its click in the same task",RP_LINK(""),"x.click();" RP_LATE,WAY_POLICY_UNSAID,RP_HOME},
         {"a form, whose rel counts for nothing in place","<form id=x rel=noreferrer action=https://b.test/to></form>",
          "x.submit()",WAY_POLICY_UNSAID,RP_HOME},
+        {"a form, which goes under a meta after its submit()","<form id=x action=https://b.test/to></form>",
+         "x.submit();" RP_LATE,WAY_POLICY_UNSAID,"-"},
         {"location","<p>x</p>","location.href='https://b.test/to'",WAY_POLICY_UNSAFE_URL,RP_PAGE},
         {"location, a meta after it in the same task","<p>x</p>","location.href='https://b.test/to';" RP_LATE,
          WAY_POLICY_UNSAID,RP_HOME},
@@ -254,9 +254,48 @@ static void rp_go_case(void) {
         rp_check(os64_streq(got,kRows[i].want),got,kRows[i].want,kRows[i].rule);
         rp_drop();
     }
-#undef RP_LATE
 #undef RP_LINK
 }
+
+/* THE PAGE NAVIGATES ITS FRAME: under the page's word at the ask, or a
+ * link's own; the iframe's attribute is the word of its `src` alone, and a
+ * form's `rel=noreferrer` counts for nothing here. */
+static void rp_into_frame_case(void) {
+    if (!s_frames_switch) return;
+#define RP_FRAME(attrs) "<iframe id=k name=kid " attrs "></iframe>"
+#define RP_K "document.getElementById('k')"
+    static const struct { const char *rule, *html, *act; way_policy_t head; const char *want; } kRows[]={
+        {"a frame's location, a meta after it in the same task",RP_FRAME(""),
+         RP_K ".contentWindow.location.href='https://b.test/t/x';" RP_LATE,WAY_POLICY_UNSAID,RP_HOME},
+        {"a frame's src, a meta after it in the same task",RP_FRAME(""),RP_K ".src='https://b.test/t/x';" RP_LATE,
+         WAY_POLICY_UNSAID,RP_HOME},
+        {"a frame's src, its attribute saying origin",RP_FRAME("referrerpolicy=origin"),RP_K ".src='https://b.test/t/x'",
+         WAY_POLICY_UNSAFE_URL,RP_HOME},
+        {"a frame's location, its attribute saying origin",RP_FRAME("referrerpolicy=origin"),
+         RP_K ".contentWindow.location.href='https://b.test/t/x'",WAY_POLICY_UNSAFE_URL,RP_PAGE},
+        {"a link into a frame, saying origin",
+         RP_FRAME("") "<a id=x target=kid referrerpolicy=origin href=https://b.test/t/x>x</a>","x.click()",
+         WAY_POLICY_UNSAFE_URL,RP_HOME},
+        {"a link into a frame, a meta after its click in the same task",
+         RP_FRAME("") "<a id=x target=kid href=https://b.test/t/x>x</a>","x.click();" RP_LATE,WAY_POLICY_UNSAID,RP_HOME},
+        {"open into a frame, noreferrer",RP_FRAME(""),"open('https://b.test/t/x','kid','noreferrer')",
+         WAY_POLICY_UNSAFE_URL,"-"},
+        {"a form into a frame, whose rel counts for nothing",
+         RP_FRAME("") "<form id=x target=kid rel=noreferrer method=post action=https://b.test/t/x></form>","x.submit()",
+         WAY_POLICY_UNSAFE_URL,RP_PAGE},
+    };
+    for (size_t i=0;i<sizeof(kRows)/sizeof(kRows[0]);i++) {
+        rp_open(kRows[i].head,kRows[i].html);
+        for (int n=0;n<6;n++) rp_turn();
+        check(g.page.tree!=NULL && frames_js(kRows[i].act),"referrer policy: the page acts on its frame");
+        rp_until("https://b.test/t/x");
+        rp_sent("https://b.test/t/x",kRows[i].want,kRows[i].rule);
+        rp_drop();
+    }
+#undef RP_FRAME
+#undef RP_K
+}
+#undef RP_LATE
 
 /* A DOCUMENT MADE HERE: a srcdoc one names its holder, under its holder's
  * word and then its own meta's, and never the iframe's attribute; an
@@ -333,6 +372,7 @@ static void referrer_policy_cases(void) {
     rp_words_case();
     rp_meta_case();
     rp_go_case();
+    rp_into_frame_case();
     rp_made_case();
     rp_no_scripts_case();
 }

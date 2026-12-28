@@ -79,10 +79,9 @@ static void link_ask_noreferrer_cases(void) {
         const yonder_trip_t *t=trip_now();
         snprintf(name,sizeof(name),"link asks: noreferrer, %s: %s",rows[i].name,rows[i].named ? "the page named" : "no Referer");
         bool right=t!=NULL && os64_streq(link_ask_went(),"/first") && t->metadata.activation==press &&
-                   os64_streq(t->referrer,rows[i].named ? g.page.way.url : "") &&
-                   os64_streq(g.stream.referrer,t->referrer) &&
+                   os64_streq(trip_line(t),rows[i].named ? g.page.way.url : "") &&
                    t->metadata.site==WAY_SITE_SAME_ORIGIN && os64_streq(t->metadata.origin.host,"fixture.test");
-        if(!right) fprintf(stderr,"%s: went '%s' from '%s'\n",name,link_ask_went(),t!=NULL ? t->referrer : "");
+        if(!right) fprintf(stderr,"%s: went '%s' from '%s'\n",name,link_ask_went(),trip_line(t));
         check(right,name);
         load_drop();
     }
@@ -104,7 +103,8 @@ static void link_ask_noreferrer_cases(void) {
     link_ask_page("<p id=out>-</p><a id=a rel=noreferrer href='http://fixture.test/first'>a link</a>");
     loop_asked=loop_final=NULL; loop_encrypted=false;
     check(frames_js("document.getElementById('a').click()"),"link asks: a downgrade's click");
-    check(g.asker==ASK_REQUEST && g.pending_referrer[0]=='\0' && os64_streq(g.pending_initiator.host,"fixture.test") &&
+    check(g.asker==ASK_REQUEST && g.pending_policy==WAY_POLICY_NO_REFERRER &&
+          os64_streq(g.pending_initiator.host,"fixture.test") &&
           os64_streq(g.pending_initiator.scheme,"https"),
           "link asks: noreferrer, a downgrade the bar asks about: no Referer, and the page's origin");
     bar_answered(false);
@@ -213,7 +213,7 @@ static void link_ask_named_cases(void) {
         check(s_frames_switch ? windows_counts().asked==1 && g.asker==ASK_WINDOW && t==NULL
                               : windows_counts().asked==0 && g.asker==ASK_NONE && t!=NULL &&
                                     os64_streq(link_ask_went(),"/first") &&
-                                    os64_streq(t->referrer,rows[i].referrer ? g.page.way.url : ""),name);
+                                    os64_streq(trip_line(t),rows[i].referrer ? g.page.way.url : ""),name);
         if(g.asker==ASK_WINDOW) bar_answered(false);
         load_drop();
         if(s_links!=NULL) windows_table_free();

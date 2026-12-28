@@ -22,6 +22,7 @@ static void document_answer(const char *final, const char *rest) {
     char *html=pad_page(rest);
     way_head_t h=stream_head("text/html","",false);
     if(final!=NULL) os64_strcopy(h.url,sizeof(h.url),final);
+    head_referrer(&h,pool_work.job);
     os64_strcopy(h.last_modified,sizeof(h.last_modified),"Tue, 14 Nov 2023 22:13:20 GMT");
     yonder_mail_post_head(g.stream.mail,&h);
     stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);

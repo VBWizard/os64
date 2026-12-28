@@ -342,9 +342,10 @@ static void navigation_cases(void) {
 }
 
 /* A page at an address longer than its scripts' host keeps
- * (OS64_DOM_URL_MAX) holds only its start there, and a cut address names
- * a page that is not this one: its script fetch, its fetch() and its
- * navigation go with no Referer at all. */
+ * (OS64_DOM_URL_MAX) holds only its start there, and a cut address names a
+ * page that is not this one: what its script fetch, its fetch() and its
+ * navigation name is the page's whole address, which goes as its origin
+ * past WAY_REFERER_BYTES, on its own site too. */
 static void request_long_address_case(void) {
     static char address[OS64_DOM_URL_MAX+1024];
     int n=snprintf(address,sizeof(address),"https://fixture.test/long?q=");
@@ -363,26 +364,28 @@ static void request_long_address_case(void) {
     bool script=false;
     for(int i=0;i<nscript_jobs;i++) {
         const yonder_script_job_t *job=script_jobs[i].job;
-        if(os64_streq(job->url,"https://fixture.test/s.js")) script=job->hooks.referrer[0]=='\0';
+        if(os64_streq(job->url,"https://fixture.test/s.js")) script=os64_streq(job->hooks.referrer,address) &&
+            os64_streq(referer_line(job->url,job->hooks.referrer,job->hooks.policy),"https://fixture.test/");
     }
-    check(script,"long address: its script's fetch names no Referer");
+    check(script,"long address: its script's fetch names the page, whose origin goes");
     char origin[WAY_ORIGIN_TEXT_MAX];
     way_origin_serialize(&request_jobs[0].job->request.origin,origin,sizeof(origin));
-    check(request_jobs[0].job->referrer[0]=='\0' && os64_streq(origin,"https://fixture.test"),
-          "long address: its fetch() names no Referer, and is still the page's own origin");
+    check(os64_streq(request_jobs[0].job->referrer,address) && os64_streq(origin,"https://fixture.test"),
+          "long address: its fetch() names the page, and is still the page's own origin");
     check(request_land("/f.json") && loop_settle(),"long address: the fetch is answered");
     char referer[64]="x";
     fake_field(request_sent("/f.json"),"Referer",referer,sizeof(referer));
-    check(referer[0]=='\0',"long address: no Referer reaches the wire");
+    check(os64_streq(referer,"https://fixture.test/"),"long address: the page's origin reaches the wire");
     now_ms+=20;
-    check(script_turn() && nav_sent("https://fixture.test/next",""),
-          "long address: its navigation names no Referer");
+    check(script_turn() && nav_sent("https://fixture.test/next",address) &&
+          os64_streq(trip_line(pool_work.job),"https://fixture.test/"),
+          "long address: its navigation names the page, whose origin goes");
     request_drop();
     /* The page's address moves the same way: a binding refuses to push an
      * address past its own limit, so a page gets back to its long address
      * by traversing to the entry it arrived at, and away from it by
      * traversing to the one it pushed. Each move is kept or cut as the
-     * arrival was: the long entry names nothing, the short one names it. */
+     * arrival was, and either entry names the page at its whole address. */
     loop_asked=address; loop_final=address; loop_encrypted=true;
     loop_page("<script>onload=()=>history.pushState(null,'','/short');"
         "onpopstate=()=>{var s=document.createElement('script');"
@@ -398,11 +401,11 @@ static void request_long_address_case(void) {
     bool cut=false, whole=false;
     for(int i=0;i<nscript_jobs;i++) {
         const yonder_script_job_t *job=script_jobs[i].job;
-        if(os64_streq(job->url,"https://fixture.test/cut.js")) cut=job->hooks.referrer[0]=='\0';
+        if(os64_streq(job->url,"https://fixture.test/cut.js")) cut=os64_streq(job->hooks.referrer,address);
         if(os64_streq(job->url,"https://fixture.test/whole.js"))
             whole=os64_streq(job->hooks.referrer,"https://fixture.test/short");
     }
-    check(cut && whole,"long address: a move to the long address names nothing, and back from it names the page");
+    check(cut && whole,"long address: a move to the long address names it whole, and back from it the short one");
     request_drop();
 }
 

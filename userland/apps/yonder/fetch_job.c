@@ -41,7 +41,7 @@
 typedef struct {
     yonder_fetch_job_t *job;
     way_request_t *r;
-    bool preflight;                // a preflight: no cookies go, none are heard
+    bool preflight;                 // a preflight: no cookies go, none are heard
     // The request's Fetch Metadata, stepped at every hop of its URL list,
     // and the lines the page set of its own (WAY_GIVEN_: Accept-Language,
     // Priority), which the browser's then does not double.
