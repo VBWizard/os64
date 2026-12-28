@@ -179,6 +179,8 @@ static void animation_window_cases(void)
             "requestIdleCallback(()=>document.getElementById('result').textContent='idle ran')</script>",
             kind ? "background-color:blue" : "margin-left:100px");
         probe_page(html,true);relayout(true);script_turn();
+        /* The bell for what making the page left (its sheet's load). */
+        s_work_left=false;
         check(yonder_scripts_idle_next(g.page.scripts)==0,
               "frame idle: callback is runnable");
         host_frame();
@@ -198,6 +200,7 @@ static void animation_window_cases(void)
         os64_html_set_attr(g.page.way.doc,probe_id("box"),"title","changed",7);
         check(!script_followup(false,painted),"frame idle: owed rebuild blocks follow-up");
         check(script_rebuild(),"frame idle: native rebuild completes");
+        s_work_left=false;   /* its sheet's load again */
         motion_painted();
         check(script_turn() && probe_text_is("result","idle ran"),
               "frame idle: follow-up delivers idle callback before next CSS frame");

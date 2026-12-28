@@ -38,11 +38,11 @@ static os64_dom_options_t report_options(bool modern)
 /* A script as yonder runs one (scripts.c's run_item): its outcome, the
  * script's own failure first, the jobs a script that threw left drained,
  * and then what it left owed. */
-static os64_js_status_t report_script(DomFixture *f, const char *source, const char *name, const char *address,
-                                      os64_js_outcome_t *outcome)
+static os64_js_status_t report_script_as(DomFixture *f, const char *source, const char *name, const char *address,
+                                         const os64_dom_script_options_t *options, os64_js_outcome_t *outcome)
 {
     char engine_name[32];
-    check(os64_dom_script_name(f->binding, address, engine_name, sizeof(engine_name)),
+    check(os64_dom_script_name_as(f->binding, address, options, engine_name, sizeof(engine_name)),
           "report: the script is named by the binding");
     check(strncmp(engine_name, "os64-script:", 12) == 0, "report: the script's name is the binding's own");
     os64_js_run(f->runtime, source, strlen(source), engine_name, outcome);
@@ -57,6 +57,13 @@ static os64_js_status_t report_script(DomFixture *f, const char *source, const c
     snprintf(outcome->source_name, sizeof(outcome->source_name), "%s", name);
     check(os64_dom_script_ended(f->binding, name, outcome), "report: the script's end is settled");
     return outcome->status;
+}
+
+/* One whose element says nothing. */
+static os64_js_status_t report_script(DomFixture *f, const char *source, const char *name, const char *address,
+                                      os64_js_outcome_t *outcome)
+{
+    return report_script_as(f, source, name, address, NULL, outcome);
 }
 
 /* The page's `log`, joined, compared, and emptied. */
@@ -279,6 +286,25 @@ static void dom_report_muting_cases(void)
                   "https://other.test/two.js", &outcome);
     report_log_is(&f, "'error Uncaught Error: page " REPORT_URL " 1 page|'+" MUTED_ERROR,
                   "muting: two levels down and back, the page's listener is told whole and their script is muted");
+    fixture_free(&f);
+
+    /* One fetched with CORS is told whole, whatever its element says of
+     * credentials; an element's referrerpolicy alone is no CORS request. */
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MUTED_SETUP, "muting: the page listens for a CORS script");
+    const os64_dom_script_options_t anonymous = {.policy = WAY_POLICY_UNSAID, .cors = true},
+        with = {WAY_CREDENTIALS_INCLUDE, WAY_POLICY_UNSAID, true}, quiet = {.policy = WAY_POLICY_NO_REFERRER};
+    report_script_as(&f, "globalThis.theirs=Promise.reject(new Error('told A'));throw new Error('told B')", "cors.js",
+                     "https://other.test/cors.js", &anonymous, &outcome);
+    report_log_is(&f, "'error Uncaught Error: told B https://other.test/cors.js 1 told B|unhandled told A'",
+                  "muting: another site's script fetched with CORS is told whole");
+    report_script_as(&f, "throw new Error('told C')", "cred.js", "https://other.test/cred.js", &with, &outcome);
+    report_log_is(&f, "'error Uncaught Error: told C https://other.test/cred.js 1 told C'",
+                  "muting: with credentials too");
+    report_script_as(&f, "throw new Error('their secret H')", "quiet.js", "https://other.test/quiet.js", &quiet,
+                     &outcome);
+    report_log_is(&f, MUTED_ERROR, "muting: one whose element says only a referrer policy is muted");
     fixture_free(&f);
 }
 

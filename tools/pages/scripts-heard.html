@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Scripts a page changes first</title>
+<style>
+body { font-family: sans-serif; margin: 24px; max-width: 760px; color: #222; background: #fff }
+.row { margin: 6px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
+.good { background: #d8f0d8 } .bad { background: #f6d0d0 }
+.row small { display: block; color: #555 }
+#total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
+</style></head><body>
+<h1>Scripts a page changes first</h1>
+<p>A page can listen for each piece of itself as it arrives, and take a
+script out, or give it other words, before that script runs. A page can also
+write an empty script and fill it a moment later; that script runs once.</p>
+<p><b>What to do:</b> wait two seconds. Every line below turns green and the
+box under them says <b>PASS, 5 of 5</b>. Then press Reload: the same again.
+A red line says what this browser did instead.</p>
+<div id="rows"></div>
+<div id="total">Working...</div>
+<script>
+var ran = {}, order = [];
+function mark(what) { ran[what] = (ran[what] || 0) + 1; order.push(what); }
+// The file scripts-later-mark.js calls this by its own name for it.
+function later() { mark('file'); }
+// It hears of a script before that script is run.
+new MutationObserver(function () {
+    var out = document.getElementById('takenout'), words = document.getElementById('otherwords');
+    if (out) out.remove();
+    if (words && !words.heard) { words.heard = true; words.textContent = "mark('new words')"; }
+}).observe(document.body, { childList: true });
+</script>
+<script id="takenout">mark('taken out')</script>
+<script id="otherwords">mark('old words')</script>
+<script>mark('left alone')</script>
+<script>
+document.write('<script id="filled"></' + 'script>');
+document.getElementById('filled').text = "mark('filled')";
+mark('after filling');
+</script>
+<script>
+document.write('<script id="addressed"></' + 'script>');
+document.getElementById('addressed').src = 'scripts-later-mark.js';
+</script>
+<script>
+(function () {
+    function times(what) { var n = ran[what] || 0; return n === 0 ? 'never' : n === 1 ? 'once' : n + ' times'; }
+    var rows = [
+        ['A script taken out before it runs never runs', function () { return times('taken out'); }, 'never'],
+        ['A script given other words runs the new ones, and not the old',
+         function () { return 'new ' + times('new words') + ', old ' + times('old words'); }, 'new once, old never'],
+        ['The script after those two, left alone, runs once', function () { return times('left alone'); }, 'once'],
+        ['A script written empty and given words runs once, at once',
+         function () {
+             return times('filled') + (order.indexOf('filled') < order.indexOf('after filling') ? ', at once' : ', late');
+         }, 'once, at once'],
+        ['A script written empty and given an address runs once', function () { return times('file'); }, 'once']
+    ];
+    var lines = rows.map(function (row) {
+        var line = document.createElement('div');
+        line.className = 'row';
+        line.textContent = row[0];
+        document.getElementById('rows').appendChild(line);
+        return line;
+    });
+    addEventListener('load', function () {
+        setTimeout(function () {
+            var good = 0;
+            rows.forEach(function (row, i) {
+                var saw = row[1](), right = saw === row[2], small = document.createElement('small');
+                if (right) good++;
+                lines[i].className = 'row ' + (right ? 'good' : 'bad');
+                small.textContent = 'here: ' + saw + (right ? '' : '. Other browsers: ' + row[2]);
+                lines[i].appendChild(small);
+            });
+            var total = document.getElementById('total');
+            total.className = good === rows.length ? 'good' : 'bad';
+            total.textContent = (good === rows.length ? 'PASS, ' : 'FAIL, ') + good + ' of ' + rows.length;
+            document.title = 'scripts-heard ' + good + '/' + rows.length;
+        }, 1000);
+    });
+})();
+</script>
+</body></html>

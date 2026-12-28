@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A picture asked for by an answer</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
+main{max-width:900px;margin:12px auto;padding:0 16px}
+h1{font-size:25px;margin:0 0 6px}p{margin:8px 0}
+#rows{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.row{width:110px;height:92px;box-sizing:border-box;padding:6px;background:#f7fafb;text-align:center}
+.row img{display:block;margin:0 auto 4px;width:52px;height:52px}
+.good{background:#cfe8cf}.bad{background:#f0c8c4}
+#said{padding:8px 12px;background:#f7fafb;font-weight:bold}
+</style>
+<main>
+<h1>A picture asked for by an answer</h1>
+<p><b>What to do:</b> take your hand off the mouse and the keyboard now, since
+moving the pointer wakes the browser too, and count slowly to ten.</p>
+<p><b>What you should see:</b> six pictures, one after another, each in a green
+box with a number of milliseconds under 1000, and then <i>6 of 6 pictures came
+at once</i>. A box that waits several seconds and turns red is the fault this
+page is for.</p>
+<div id="rows"></div>
+<p id="said">Hands off: asking...</p>
+<p>The page asks its server a question and does nothing until the answer comes.
+The answer's handler makes a picture, and the page measures how long the
+picture takes to arrive: it should come at once, though nothing else happens on
+the page to wake the browser. It needs <code>tools/pages_serve.py</code>, which
+holds each answer back a moment, and scripts on.</p>
+</main>
+<script>
+// ?rounds=N asks N times, for a test that drives this page.
+var rounds = +new URLSearchParams(location.search).get('rounds') || 6;
+var at_once = 0, slowest = 0;
+function next(n) {
+  if (n === rounds) return;
+  var row = document.createElement('div');
+  row.className = 'row';
+  document.getElementById('rows').appendChild(row);
+  var ask = new XMLHttpRequest();
+  // The server's list of what it was told to keep under this name, which is
+  // empty: two bytes, and marked not to be cached. A longer answer, or one
+  // the browser writes to its cache, is still being finished when its
+  // handler runs, and the end of that work wakes the browser by itself.
+  ask.open('GET', location.pathname + '?kept=nothing&delay=' + (500 + n % 6 * 70) + '&round=' + n);
+  ask.onload = function () {
+    var asked = performance.now(), over = false, picture = new Image();
+    function end(came) {
+      if (over) return;
+      over = true;
+      var took = Math.round(performance.now() - asked), good = came && took < 1000;
+      row.className = 'row ' + (good ? 'good' : 'bad');
+      row.append(came ? took + ' ms' : 'nothing in ' + took + ' ms');
+      if (good) at_once++;
+      slowest = Math.max(slowest, took);
+      document.getElementById('said').textContent = at_once + ' of ' + (n + 1) +
+        ' pictures came at once, the slowest after ' + slowest + ' ms' + (n + 1 < rounds ? '; asking...' : '. Done.');
+      next(n + 1);
+    }
+    picture.onload = function () { row.prepend(picture); end(true); };
+    picture.onerror = function () { end(false); };
+    setTimeout(function () { end(false); }, 8000);
+    picture.src = 'poster-red.png?round=' + n;
+  };
+  ask.onerror = function () { document.getElementById('said').textContent = 'No answer: is tools/pages_serve.py the server?'; };
+  ask.send();
+}
+next(0);
+</script>

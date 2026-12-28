@@ -141,10 +141,22 @@ static DomFixture view_fixture(bool modern, const char *url)
     return fixture_new(&options);
 }
 
+/* A step, held to os64_dom_view_owed: a host that steps only when that says
+ * so misses no step that tells something (`ran` and not owed), and never
+ * asks for ever (still owed after a step that told nothing). */
+static bool step_as_owed(os64_dom_t *dom, os64_js_outcome_t *outcome, const char *what)
+{
+    bool owed = os64_dom_view_owed(dom);
+    bool ran = os64_dom_view_step(dom, outcome);
+    if (ran ? !owed : os64_dom_view_owed(dom)) fprintf(stderr, "%s: owed %d, ran %d\n", what, owed, ran);
+    check(ran ? owed : !os64_dom_view_owed(dom), "view: a step is owed exactly while one has something to tell");
+    return ran;
+}
+
 static bool view_step(DomFixture *f, const char *what)
 {
     os64_js_outcome_t outcome;
-    bool ran = os64_dom_view_step(f->binding, &outcome);
+    bool ran = step_as_owed(f->binding, &outcome, what);
     if (ran && outcome.status != OS64_JS_OK) fprintf(stderr, "%s: %s\n", what, outcome.message);
     check(!ran || outcome.status == OS64_JS_OK, what);
     return ran;
