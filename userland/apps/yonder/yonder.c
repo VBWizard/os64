@@ -6464,7 +6464,8 @@ static void frame_count_join(Page *c)
 // is owed its `load`
 // (page_load_owe); a frame parent's own load step may be ready, which its
 // turn judges (frame_load_ready). With its tree heard the pass's close
-// rings for that turn (s_frames_look); unheard, the root's mark asks the
+// rings for that turn (s_frames_look, which a frame's parse going on with
+// no task run sets too: frame_resume); unheard, the root's mark asks the
 // frames' turn. A count below zero is a broken rule: counted in
 // s_frames_count_broken, which the host's tripwire reads, and held at
 // zero.
@@ -8526,9 +8527,15 @@ static void frame_load_done(Page *c)
 // as the parser carrying on and not as a task (frame_goes_on); a script the
 // next stop waits for waits for a later turn. A task can end or replace the
 // load, or free the frame's host; the parse goes on only for the same
-// load, still stopped. True when a task ran. A turn that ran none and moved
-// the parse on asks for another pass (s_frames_look), since what the parse
-// left due is this frame's, whose turn is over, and no task's end rings.
+// load, still stopped. True when a task ran.
+//
+// A STEP THAT LEAVES WORK RINGS ONCE: a turn that ran no task and moved the
+// parse on may leave a script ready, or the document's end owed, for this
+// frame, which has had its turn. The page's turn it is part of answers only
+// whether a task ran, so the mark is one the pass's close reads
+// (s_frames_look, BELL_FRAMES). It is spent there, so a pass that leaves
+// nothing sleeps. A turn that ran a task needs none: its answer has the
+// close ask what is owed (script_followup).
 static void frame_goes_on(Page *c);
 static bool frame_stop_due(const Page *c);
 static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
