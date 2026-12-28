@@ -5755,7 +5755,11 @@ static void stream_keeps_the_form(void) {
     check(os64_streq(g.page.way.url,"http://fixture.test/final#done") && g.page.sent.fragment==NULL,
         "stream: the reply's address has the action's fragment, which the kept form does not");
     /* The page's own location.reload() of it asks first, then sends it
-     * again as the page's: its origin, nobody's activation. */
+     * again as the page's: its origin, which it names, and nobody's
+     * activation. */
+    way_origin_t from, to;
+    char sender[WAY_ORIGIN_TEXT_MAX];
+    way_origin_of("http://fixture.test/send",0,&to);
     os64_strcopy(g.page.sent.scheme,sizeof(g.page.sent.scheme),"http");   /* as libpage spells a sent form's */
     reload_as(WAY_BY_PAGE,NULL);
     check(g.asker==ASK_REQUEST,"who: a page's reload of a form's reply asks first");
@@ -5764,6 +5768,9 @@ static void stream_keeps_the_form(void) {
     check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && !again->metadata.activation &&
           again->metadata.site==WAY_SITE_SAME_ORIGIN && os64_streq(again->metadata.origin.host,"fixture.test"),
         "who: a page's reload of a form's reply resends as the page's");
+    check(again!=NULL && way_navigation_origin(&again->metadata,again->policy,false,&to,sender,sizeof(sender)) &&
+          os64_streq(sender,"http://fixture.test"),
+        "who: and names the page");
     check(g.stream.joins && os64_streq(g.stream.join,"done") && !g.stream.has_fragment,
         "stream: a form sent again arrives at the reply's address with its fragment, and is not scrolled to it");
     /* The browser's Reload of it replays the entry's own asking (here an
@@ -5777,14 +5784,11 @@ static void stream_keeps_the_form(void) {
         "who: the browser's reload of a form's reply replays its entry, as a reload");
     /* Of one a page's form asked for, the document that sent the form: its
      * POST names it, and not the reply's own (ORIGIN.md § 11). */
-    way_origin_t from, to;
-    char sender[WAY_ORIGIN_TEXT_MAX];
     way_origin_of("http://sender.test/p",0,&from);
     way_metadata_navigation(&g.page.asked,WAY_BY_PAGE,&from);
     click_reload(NULL,NULL);
     bar_answered(true);
     again=pool_work.job;
-    way_origin_of("http://fixture.test/send",0,&to);
     check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && again->metadata.reload &&
           way_navigation_origin(&again->metadata,again->policy,false,&to,sender,sizeof(sender)) &&
           os64_streq(sender,"http://sender.test"),

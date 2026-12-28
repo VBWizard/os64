@@ -62,6 +62,13 @@ static const char *const kChromeNavigate =
     "Connection, Content-Length, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
     "Upgrade-Insecure-Requests, Content-Type, User-Agent, Origin, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, "
     "Sec-Fetch-User, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
+// One the browser itself starts (WAY_ORDER_BROWSER): a POST's Content-Type
+// after its Origin, over HTTP/1.1 and HTTP/2 alike (the kit's
+// frames-f3/named chrome_swap and chrome_swap_more; Chrome 159).
+static const char *const kChromeBrowser =
+    "Connection, Content-Length, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
+    "Upgrade-Insecure-Requests, User-Agent, Origin, Content-Type, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, "
+    "Sec-Fetch-User, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
 // A page's own requests, no-cors and cors alike (capture-02..06, -08),
 // and a worker's, which carry no hints and keep the rest in these places
 // (WORKERS.md § Fetch).
@@ -146,12 +153,14 @@ static const yonder_agent_preset_t kPresets[] = {
      {.hints = s_chrome_hints,
       .language = "en-US,en;q=0.9", .fresh_cache_control = "max-age=0", .keep_alive = true,
       .script_origin = true,    // Chrome 159, captured: every module of a page, whoever asks for it
+      .post_origin = true,      // Chrome 159, captured: under no-referrer, and from https to loopback http
       // capture-01 (a navigation), -02 (style), -03 (script), -04 (image),
       // -05 (fetch); a worker's script, workers/capture3.
       .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
                  [WAY_DEST_STYLE] = "text/css,*/*;q=0.1", [WAY_DEST_SCRIPT] = "*/*",
                  [WAY_DEST_IMAGE] = "image/*,*/*;q=0.8", [WAY_DEST_EMPTY] = "*/*", [WAY_DEST_WORKER] = "*/*"},
-      .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_NO_CORS] = kChromeRequest,
+      .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_BROWSER] = kChromeBrowser,
+                [WAY_ORDER_NO_CORS] = kChromeRequest,
                 [WAY_ORDER_CORS] = kChromeRequest, [WAY_ORDER_PREFLIGHT] = kChromePreflight,
                 [WAY_ORDER_WORKER] = kChromeWorker},
       .h2 = &kChromeH2,

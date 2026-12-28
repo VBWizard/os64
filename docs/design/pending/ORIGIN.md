@@ -582,6 +582,17 @@ one by the first branch. That is the standard, not a divergence, and this
 design follows it.
 The page can never supply `Origin` itself (forbidden request header).
 
+**A script's POST outside `cors` mode** (`no-cors`, or `same-origin`, and any
+other method but `GET` and `HEAD`) is the second branch's, with two departures,
+both Chrome 159's (the kit's `workerscope/refpol/rcc`, `rs307` and `rq2`;
+Firefox 161, `ffp1`, `ff307` and `ffq2`, does as the standard; DIVERGENCES).
+From the first hop off the origin of the address asked for its `Origin` is
+`null`, under every agent (`way_request_t.left`). And under the Chrome agent
+no referrer policy hides it, the page's or a redirect's, nor does leaving
+`https` for loopback `http` (`post_names_origin`, the preset's
+`post_origin`): the other agents send the switch's `null`. A `cors` request
+keeps the first two branches as they stand.
+
 **A navigation's POST** (a form's) is the second branch's: `no-cors`, method
 `POST`, never `cors`-tainted. It has the same writer, `way_origin_header`:
 `way_navigation_origin` describes the navigation as that request, and libway's
@@ -594,7 +605,7 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 | a page; an `about:blank`, `srcdoc` or `blob:` frame | its origin (an `about:blank`'s is that of the document that asked for it, a `srcdoc`'s its holder's, a `blob:`'s its maker's), to any host, in place, into a frame, to `_top` |
 | a `data:` frame, a sandbox without `allow-same-origin` | `null` |
 | an `https` one, to an `http` address | `null` |
-| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`, in Chrome; yonder sends such a POST in place (DEBTS), and it names its page |
+| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`; the same for one too large to send there, which goes in its own place (WINDOW_OPEN.md, "A form's POST") |
 | none (no document asked: wend's or yonder's own request) | no line |
 
 | The policy it was sent under (§ 11a) | `Origin` |
@@ -610,9 +621,9 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 | a 307 or 308 off that origin, and each POST after it, wherever it goes | `null` |
 
 The last row is Chrome's and not § 7's: the standard's redirect-taint, which a
-script's request keeps, still names the page on the FIRST hop away (`near`
-to `far`), and so does Firefox 161. yonder sends Chrome's `null` under every
-agent, the value that says less (DIVERGENCES). A redirect's own
+script's `cors` request keeps, still names the page on the FIRST hop away
+(`near` to `far`), and so does Firefox 161. yonder sends Chrome's `null` under
+every agent, the value that says less (DIVERGENCES). A redirect's own
 `Referrer-Policy` is the policy of the next hop's `Referer` and not of its
 `Origin`, which stays judged under the policy the form was sent under: a 307
 that says `no-referrer` on the way still leaves the page's name, and one that
@@ -666,7 +677,8 @@ is not the default: an element that writes the default out under a
 reads it, and not on `video`, `audio` or a form; `never` counts on `img`
 and `iframe` alone. `rel=noreferrer`, and `noreferrer` in `window.open`,
 are the word `no-referrer`, over any `referrerpolicy`; a form's `rel`
-counts only where it opens a window. A worker's requests go under its own
+counts only where it goes to a window, or is too large to and goes in place
+(WINDOW_OPEN.md, "A form's POST"). A worker's requests go under its own
 script's response's word, else the default, never its page's.
 
 **The word is copied when the request is made**, with the address it
@@ -991,9 +1003,9 @@ answer.
 138. cors tainting, `GET` → `Origin: <origin>`; redirect-tainted → `Origin: null`; opaque page origin → `Origin: null`.
 139. basic tainting, `GET` and `HEAD` → no `Origin`.
 140. basic tainting, `POST`, `PUT`, `DELETE` → `Origin: <origin>`.
-141. no-cors `POST` from an `https` page to an `https` URL, policy `strict-origin-when-cross-origin` → origin; to an `http` loopback URL (the only `http` mixed content lets through), each of `no-referrer-when-downgrade`, `strict-origin`, `strict-origin-when-cross-origin` → `null`.
-142. no-cors `POST`, policy `no-referrer` → `Origin: null`.
-143. no-cors `POST`, policy `same-origin`, cross-origin URL → `null`; same-origin URL → origin.
+141. no-cors `POST` from an `https` page to an `https` URL, policy `strict-origin-when-cross-origin` → origin; to an `http` loopback URL (the only `http` mixed content lets through), each of `no-referrer-when-downgrade`, `strict-origin`, `strict-origin-when-cross-origin` → `null`, by an agent that names it (`post_names_origin`) → origin.
+142. no-cors `POST`, policy `no-referrer` → `Origin: null`; by an agent that names it → origin; mode `same-origin` alike.
+143. no-cors `POST`, policy `same-origin`, cross-origin URL → `null`, by an agent that names it → origin; same-origin URL → origin. Off the origin asked by a 307, and at each hop after → `null` by every agent.
 144. no-cors `POST`, policy `unsafe-url` or `origin` → origin.
 145. cors-mode `POST` same-origin with policy `no-referrer` → origin (the policy switch applies only when mode is not cors).
 146. the preflight carries the same `Origin` value as its request would.

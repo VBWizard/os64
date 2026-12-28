@@ -114,11 +114,12 @@ capture or a standard disagreed with § 1 above, the build follows them:
   user-activation once, from the source's transient activation, and its
   redirects are the same request; Fetch Metadata § 2.4 reads only that
   flag. So a script's `click()`, `submit()` or `location=` run inside a
-  person's gesture carries `?1` in HTML and the browsers; yonder tracks
-  no transient activation, and every navigation a page's script asks for
-  (a refresh, `location`, `location.reload()`, `history.go()`, `click()`,
-  `submit()`) is nobody's, on every hop: it under-claims (DIVERGENCES;
-  transient activation is booked in BROWSER_DEBTS).
+  person's gesture carries `?1` in HTML and the browsers; in yonder a
+  navigation a page's script asks for in its own window (a refresh,
+  `location`, `location.reload()`, `history.go()`, `click()`, `submit()`)
+  is nobody's, on every hop: it under-claims (DIVERGENCES; booked in
+  BROWSER_DEBTS). One asked of another window carries the activation there
+  (WINDOW_OPEN.md § WO.5, as built).
 - **The browser's Reload and Back replay the entry's own asking.** Both
   browsers' Reload of the clicked link sends its `same-origin` and `?1`
   again (capture-26-chrome-win-get-clicked,
@@ -138,12 +139,17 @@ capture or a standard disagreed with § 1 above, the build follows them:
   `Origin` after `Accept-Encoding` (the kit's `frames-f3/named/origin_c1`,
   `origin_f1`). Chrome's `Cache-Control` goes on every hop of a navigation
   that began as a POST, the GET a redirect made of it too; a form sent by
-  GET carries none, and Firefox sends none. Three orders are left alone:
-  after any redirect Chrome puts its client hints after the `Sec-Fetch-`
-  lines, and on a 307's hop Firefox its `Referer` before `Origin`, where
-  yonder keeps its first hop's order; and Chrome puts `Content-Type` after
-  `Origin` for a form sent into a new window. What `Origin` says is
-  ORIGIN.md § 11's.
+  GET carries none, and Firefox sends none. A POST that Chrome's own
+  process starts, and not a page's, has its `Content-Type` after `Origin`:
+  a form that starts a window with no opener (`_blank`, `rel=noopener`,
+  `rel=noreferrer`), and its Reload of any form's answer; one that starts a
+  window with an opener, or goes to a window already open, has a page's
+  order (`WAY_ORDER_BROWSER`; the kit's `named/chrome_swap`, 20 of 20 loads
+  a row over HTTP/1.1 and HTTP/2, `chrome_swap_more`, `chrome_swap_twice`).
+  Two orders are left alone: after any redirect Chrome puts its client
+  hints after the `Sec-Fetch-` lines, and on a 307's hop Firefox its
+  `Referer` before `Origin`, where yonder keeps its first hop's order. What
+  `Origin` says is ORIGIN.md § 11's.
 - **The site is the public-suffix list's.** `way_origin_site` answers
   `same-origin`, `same-site` (the same scheme and registrable domain,
   PUBLIC_SUFFIX.md; HTML's "same site" is schemeful, and Fetch Metadata

@@ -130,7 +130,7 @@ static uint32_t m_max(unsigned type)
     case 1: return 2 + 1 + 1 + 1 + 1 + 4 + 4 + 4 + 255;
     case 2: return 1u << 20;
     case 3: return 4 + 8191 + 4 + 512;
-    case 4: return 1 + 1 + 1 + 4 + 8191 + 4 + 8191 + 4 + 512;
+    case 4: return 1 + 1 + 1 + 4 + 8191 + 4 + 8191 + 4 + 512 + 4 + 255 + 4 + 32768;
     case 5: return 4 + 512 + 4 + 512 + 4 + (16u << 20) - (64u << 10);
     case 6: case 7: case 8: return 0;
     case 9: return 1;
@@ -252,7 +252,7 @@ static bool same_as_model(const Driven *d, const uint8_t *s, const MStream *m)
 
 static void build_cases(void)
 {
-    uint8_t buffer[1u << 15];
+    uint8_t buffer[1u << 16];
     char *name = filled(255, 'n');
     owl_hello_t h = {.version = 1, .role = OWL_ROLE_OPENED, .bits = 7, .cookies = 2, .width = 480, .height = -1,
                      .name = span(name, 255)};
@@ -313,26 +313,53 @@ static void build_cases(void)
           "state: a field past its bound, or empty, is not written");
     m_free(&model); m_free(&payload);
 
-    owl_navigate_t nv = {.bits = 3, .referrer_policy = 7, .address = span(address, 8191), .from = span(address, 8191),
-                         .initiator = span(origin, 512)};
+    char *type = filled(256, 't'), *body = filled(32769, 'b');
+    body[0] = body[9] = body[32767] = '\0';
+    owl_navigate_t nv = {.bits = 15, .referrer_policy = 7, .address = span(address, 8191), .from = span(address, 8191),
+                         .initiator = span(origin, 512), .type = span(type, 255), .body = span(body, 32768)};
     size = owl_put_navigate(buffer, sizeof(buffer), &nv);
-    m_u8(&payload, 3); m_u8(&payload, 0); m_u8(&payload, 7);
+    m_u8(&payload, 15); m_u8(&payload, 0); m_u8(&payload, 7);
     m_text(&payload, address, 8191); m_text(&payload, address, 8191);
-    m_text(&payload, origin, 512);
+    m_text(&payload, origin, 512); m_text(&payload, type, 255); m_text(&payload, body, 32768);
     m_record(&model, 4, &payload);
     check(size == 12 + OWL_NAVIGATE_MAX && model.length == size && memcmp(model.bytes, buffer, size) == 0,
-          "navigate: at its bounds, laid out as the model does");
+          "navigate: a POST at its bounds, laid out as the model does");
     owl_navigate_t nb;
-    check(owl_parse_navigate(buffer + 12, (uint32_t)(size - 12), &nb) == OWL_OK && nb.bits == 3 &&
-          nb.opener_policy == 0 && nb.referrer_policy == 7 && span_is(nb.address, address, 8191) && span_is(nb.from, address, 8191) &&
-          span_is(nb.initiator, origin, 512), "navigate: read back whole");
+    check(owl_parse_navigate(buffer + 12, (uint32_t)(size - 12), &nb) == OWL_OK && nb.bits == 15 &&
+          nb.opener_policy == 0 && nb.referrer_policy == 7 && span_is(nb.address, address, 8191) &&
+          span_is(nb.from, address, 8191) && span_is(nb.initiator, origin, 512) && span_is(nb.type, type, 255) &&
+          span_is(nb.body, body, 32768), "navigate: read back whole, NULs in the body kept");
+    check(owl_put_navigate(buffer, size - 1, &nv) == 0 && owl_put_navigate(buffer, size, &nv) == size,
+          "navigate: one byte short of room writes nothing");
+    owl_navigate_t npost = nv;
+    npost.type = span(type, 256);
+    check(owl_put_navigate(buffer, sizeof(buffer), &npost) == 0, "navigate: a type past its bound is not written");
+    npost = nv; npost.type = span("a\0b", 3);
+    check(owl_put_navigate(buffer, sizeof(buffer), &npost) == 0, "navigate: a NUL in the type is not written");
+    npost = nv; npost.body = span(body, 32769);
+    check(owl_put_navigate(buffer, sizeof(buffer), &npost) == 0, "navigate: a body past its bound is not written");
+    npost = nv; npost.body = (owl_span_t){NULL, 3};
+    check(owl_put_navigate(buffer, sizeof(buffer), &npost) == 0, "navigate: a body that is not there is not written");
+    npost = nv; npost.type = span("", 0); npost.body = span("", 0);
+    size = owl_put_navigate(buffer, sizeof(buffer), &npost);
+    check(size != 0 && owl_parse_navigate(buffer + 12, (uint32_t)(size - 12), &nb) == OWL_OK &&
+          (nb.bits & OWL_NAVIGATE_POST) && nb.type.length == 0 && nb.body.length == 0,
+          "navigate: a POST with nothing to send is a POST still");
+    npost = nv; npost.bits = 3; npost.body = span("", 0);
+    check(owl_put_navigate(buffer, sizeof(buffer), &npost) == 0, "navigate: a GET with a type is not written");
+    npost = nv; npost.bits = 3; npost.type = span("", 0);
+    check(owl_put_navigate(buffer, sizeof(buffer), &npost) == 0, "navigate: a GET with a body is not written");
+    npost = nv; npost.bits = 8;
+    npost.type = span("", 0); npost.body = span("", 0);
+    check(owl_put_navigate(buffer, sizeof(buffer), &npost) == 0, "navigate: a downgrade without a POST is not written");
+    free(type); free(body);
     owl_navigate_t nfrom = {.address = span("https://b.test/", 15), .from = span("", 0),
                             .initiator = span("https://a.test", 14)};
     size = owl_put_navigate(buffer, sizeof(buffer), &nfrom);
     check(size != 0 && owl_parse_navigate(buffer + 12, (uint32_t)(size - 12), &nb) == OWL_OK && nb.from.length == 0,
           "navigate: an empty from");
     owl_navigate_t nbad = nfrom;
-    nbad.bits = 4;
+    nbad.bits = 16;
     check(owl_put_navigate(buffer, sizeof(buffer), &nbad) == 0, "navigate: an undefined bit is not written");
     for (unsigned policy = 1; policy <= 4; policy++) {
         nbad = nfrom; nbad.opener_policy = (uint8_t)policy;
@@ -514,6 +541,13 @@ static void expect(unsigned type, Bytes *p, owl_rule_t rule, const char *what)
     m_free(p);
 }
 
+// The type and the body a GET's NAVIGATE ends with: both empty.
+static void m_get(Bytes *b)
+{
+    m_text(b, "", 0);
+    m_text(b, "", 0);
+}
+
 static void payload_rule_cases(void)
 {
     Bytes p;
@@ -567,13 +601,18 @@ static void payload_rule_cases(void)
     p = (Bytes){0}; m_text(&p, address, 1); m_text(&p, origin, 1); m_u8(&p, 1); expect(3, &p, OWL_TRAILING, "state: a byte after");
 
     for (unsigned bits = 0; bits < 256; bits++) {
+        // A downgrade (8) needs a POST (4).
+        bool good = bits < 16 && (!(bits & 8) || (bits & 4));
         navigate_head(&p, bits, 0, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
-        expect(4, &p, bits < 4 ? OWL_OK : OWL_BAD_BITS, "navigate: the bits");
+        m_get(&p);
+        expect(4, &p, good ? OWL_OK : OWL_BAD_BITS, "navigate: the bits");
     }
     for (unsigned policy = 0; policy < 256; policy++) {
         navigate_head(&p, 0, policy, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+        m_get(&p);
         expect(4, &p, policy <= 4 ? OWL_OK : OWL_BAD_VALUE, "navigate: the policy");
         navigate_head(&p, 0, 0, policy); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+        m_get(&p);
         expect(4, &p, policy < 8 ? OWL_OK : OWL_BAD_VALUE, "navigate: the referrer policy");
     }
     navigate_head(&p, 0, 0, 0); m_text(&p, "", 0); m_text(&p, "", 0); m_text(&p, origin, 1);
@@ -588,12 +627,40 @@ static void payload_rule_cases(void)
     expect(4, &p, OWL_FIELD_LONG, "navigate: an initiator past its bound");
     navigate_head(&p, 0, 0, 0); m_text(&p, address, 1); m_text(&p, "f\0", 2); m_text(&p, origin, 1);
     expect(4, &p, OWL_NUL, "navigate: a NUL in from");
-    navigate_head(&p, 0, 0, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1); m_u8(&p, 0);
+    navigate_head(&p, 0, 0, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+    m_get(&p); m_u8(&p, 0);
     expect(4, &p, OWL_TRAILING, "navigate: a byte after");
     p = (Bytes){0}; m_u8(&p, 0);
     expect(4, &p, OWL_SHORT, "navigate: no policy");
     p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0);
     expect(4, &p, OWL_SHORT, "navigate: no referrer policy");
+    static const struct { unsigned bits; size_t type, body; owl_rule_t rule; const char *what; } kSent[] = {
+        {4, 255, 32768, OWL_OK, "navigate: a POST at its bounds"},
+        {4, 0, 0, OWL_OK, "navigate: a POST with nothing to send"},
+        {4, 256, 1, OWL_FIELD_LONG, "navigate: a type past its bound"},
+        {4, 1, 32769, OWL_FIELD_LONG, "navigate: a body past its bound"},
+        {0, 1, 0, OWL_BAD_VALUE, "navigate: a GET with a type"},
+        {0, 0, 1, OWL_BAD_VALUE, "navigate: a GET with a body"},
+    };
+    char *type = filled(256, 't'), *body = filled(32769, '\0');
+    for (size_t i = 0; i < sizeof(kSent) / sizeof(kSent[0]); i++) {
+        navigate_head(&p, kSent[i].bits, 0, 0);
+        m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+        m_text(&p, type, kSent[i].type); m_text(&p, body, kSent[i].body);
+        expect(4, &p, kSent[i].rule, kSent[i].what);
+    }
+    navigate_head(&p, 4, 0, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+    m_text(&p, "t\0", 2); m_text(&p, "", 0);
+    expect(4, &p, OWL_NUL, "navigate: a NUL in the type");
+    // Every length short of a whole POST, the fields' own lengths included.
+    Bytes sent;
+    navigate_head(&sent, 4, 0, 0); m_text(&sent, address, 2); m_text(&sent, address, 2); m_text(&sent, origin, 2);
+    m_text(&sent, type, 3); m_text(&sent, body, 5);
+    for (size_t cut = 0; cut < sent.length; cut++) {
+        p = (Bytes){0}; m_raw(&p, sent.bytes, cut);
+        expect(4, &p, OWL_SHORT, "navigate: a POST cut short");
+    }
+    m_free(&sent); free(type); free(body);
 
     p = (Bytes){0}; m_text(&p, origin, 512); m_text(&p, origin, 512); m_text(&p, "\0\0", 2);
     expect(5, &p, OWL_OK, "message: NULs in a pack are bytes");
@@ -729,6 +796,10 @@ static void stream_of_every_kind(Bytes *s)
     owl_navigate_t nv = {.bits = 2, .address = span("https://b.test/next", 19), .from = span("https://a.test/", 15),
                          .initiator = span("https://a.test", 14)};
     m_raw(s, buffer, owl_put_navigate(buffer, sizeof(buffer), &nv));
+    nv.bits = OWL_NAVIGATE_POST;
+    nv.type = span("text/plain", 10);
+    nv.body = span("a=\0\1OWL1", 8);
+    m_raw(s, buffer, owl_put_navigate(buffer, sizeof(buffer), &nv));
     static uint8_t pack[300];
     for (size_t i = 0; i < sizeof(pack); i++) pack[i] = (uint8_t)(i * 7);
     owl_message_t m = {span("https://a.test", 14), span("null", 4), {pack, sizeof(pack)}};
@@ -760,7 +831,7 @@ static void split_cases(void)
     Bytes s = {0};
     stream_of_every_kind(&s);
     MStream whole = m_read(s.bytes, s.length);
-    check(whole.count == 11 && whole.broken == OWL_OK && !whole.ended_mid, "split: the model reads eleven records");
+    check(whole.count == 12 && whole.broken == OWL_OK && !whole.ended_mid, "split: the model reads twelve records");
     check(drive_matches(s.bytes, s.length, NULL, 0, &whole), "split: in one piece, as the model");
     for (size_t at = 0; at <= s.length; at++) {
         size_t cut[1] = {at};

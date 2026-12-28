@@ -718,6 +718,42 @@ static h2_head_rule_t head(const h2_field_t *fields, size_t n, h2_head_kind_t ki
     return rule;
 }
 
+// h2_head_trim: spaces and tabs go from both ends of a regular field's value
+// and from nowhere else, and the rules judge what is left: a CR, an LF or a
+// NUL in a value is refused with the spaces off it as it was with them on.
+static void trim_cases(void)
+{
+    static const struct { const char *in, *out; } kValues[] = {
+        {"v", "v"}, {" v", "v"}, {"v ", "v"}, {"\tv", "v"}, {"v\t", "v"}, {" \t v \t ", "v"},
+        {" a \t b ", "a \t b"}, {" ", ""}, {"\t", ""}, {" \t ", ""}, {"", ""}, {"\r v", "\r v"}, {"v \n", "v \n"},
+    };
+    for (size_t i = 0; i < sizeof(kValues) / sizeof(kValues[0]); i++) {
+        h2_field_t list[] = {F("x-first", " f "), F("x-v", kValues[i].in)};
+        h2_head_trim(list, 2);
+        size_t want = strlen(kValues[i].out);
+        CHECK(list[0].value_len == 1 && list[0].value[0] == 'f');
+        CHECK(list[1].value_len == want && memcmp(list[1].value, kValues[i].out, want) == 0);
+        CHECK(list[1].name_len == 3 && memcmp(list[1].name, "x-v", 3) == 0);
+        bool legal = strpbrk(kValues[i].in, "\r\n") == NULL;
+        CHECK(head(list, 2, H2_HEAD_TRAILERS, legal ? 2 : 1) == (legal ? H2_HEAD_OK : H2_HEAD_VALUE_BYTES));
+    }
+    h2_field_t nul[] = {{(const uint8_t *)"x-v", (const uint8_t *)" a\0b ", 3, 5, false}};
+    h2_head_trim(nul, 1);
+    CHECK(nul[0].value_len == 3 && head(nul, 1, H2_HEAD_TRAILERS, 0) == H2_HEAD_VALUE_BYTES);
+    h2_field_t status[] = {F(":status", " 200"), F("a", " x")};
+    h2_head_trim(status, 2);
+    CHECK(status[0].value_len == 4 && status[1].value_len == 1);
+    CHECK(head(status, 2, H2_HEAD_RESPONSE, 0) == H2_HEAD_VALUE_BYTES);
+    h2_field_t nameless[] = {F("", " x ")};
+    h2_head_trim(nameless, 1);
+    CHECK(nameless[0].value_len == 1);
+    h2_field_t good[] = {F(":status", "200"), F("content-length", " 4 ")};
+    CHECK(head(good, 2, H2_HEAD_RESPONSE, 1) == H2_HEAD_VALUE_BYTES);
+    h2_head_trim(good, 2);
+    CHECK(head(good, 2, H2_HEAD_RESPONSE, 2) == H2_HEAD_OK);
+    h2_head_trim(NULL, 0);
+}
+
 static void head_cases(void)
 {
     h2_field_t request[] = {F(":method", "GET"), F(":scheme", "https"), F(":path", "/"), F(":authority", "a.test"),
@@ -1348,6 +1384,7 @@ int main(void)
     sequence_cases();
     decoder_cases();
     encoder_cases();
+    trim_cases();
     head_cases();
     frame_cases();
     writer_cases();

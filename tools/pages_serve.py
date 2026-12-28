@@ -25,9 +25,15 @@ line, so one page can be served sandboxed by its response
 A POST is answered as a GET of the same address would be, its request body
 read and dropped (its length is logged), as a media player's POST that asks
 for bytes is answered. `?echo=1` answers a small page that says how it was
-asked and shows the request body's first 4096 bytes, with a link back to the
-file the address names, so a page can show a person that a form's body
-arrived.
+asked (by which method, from what `Referer`, with what `Origin`) and shows the
+request body's first 4096 bytes, with a link back to the file the address
+names, so a page can show a person that a form's body arrived.
+
+`?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer.
+`?heard=NAME` remembers, under NAME, the request's `Referer` and `Origin`
+lines, and the request is then answered as it would have been without it.
+`?kept=NAME` answers what NAME holds as a JSON list, to a page of any origin,
+and `&forget=1` empties it as it does.
 
 --rate sends every body at most that fast, so a seek in a sound can land past
 what has arrived; --no-ranges answers every request whole and says nothing of
@@ -47,13 +53,24 @@ The guest reaches it at 10.0.2.2:<port>.
 import argparse
 import html
 import http.server
+import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 
 ARGS = None
+KEPT = {}           # what each name holds, in the order it came, 32 at most
+KEPT_LOCK = threading.Lock()
+
+
+def keep(name, what):
+    with KEPT_LOCK:
+        held = KEPT.setdefault(name, [])
+        held.append(what)
+        del held[:-32]
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -97,6 +114,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         whole = no_length or chunked
         if 'delay' in asks:
             time.sleep(int(asks['delay'][0]) / 1000.0)
+        if 'heard' in asks:
+            keep(asks['heard'][0], {'referer': self.headers.get('Referer'), 'origin': self.headers.get('Origin')})
+        if 'kept' in asks:
+            with KEPT_LOCK:
+                name = asks['kept'][0]
+                held = KEPT.pop(name, []) if 'forget' in asks else list(KEPT.get(name, []))
+            body = json.dumps(held).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            print(f'{said} {self.path} -> 200 ({len(held)} kept)', flush=True)
+            return
         if 'status' in asks:
             status = int(asks['status'][0])
             self.send_response(status)
@@ -118,9 +151,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if 'echo' in asks:
             shown = html.escape(getattr(self, 'body_head', b'').decode('utf-8', 'replace')) or 'nothing'
             back = html.escape(urllib.parse.urlsplit(self.path).path)
+            came = html.escape(self.headers.get('Referer') or 'no page it would name')
+            origin = html.escape(self.headers.get('Origin') or 'not sent')
             body = ('<!doctype html><meta charset="utf-8"><title>echo</title>'
                     '<body style="margin:0;padding:10px;background:#f3d3dc;color:#2f2b25;font:17px sans-serif">'
                     f'<p style="margin:0 0 8px">Asked by <b>{self.command}</b>. The body held: <b>{shown}</b></p>'
+                    f'<p style="margin:0 0 8px">It came from <b>{came}</b>. Its Origin: <b>{origin}</b>.</p>'
                     f'<a href="{back}">Back to the start</a>\n').encode()
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -162,6 +198,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('Content-Security-Policy', value)
         for value in asks.get('cspro', []):
             self.send_header('Content-Security-Policy-Report-Only', value)
+        for value in asks.get('referrer', []):
+            self.send_header('Referrer-Policy', value)
         for value in asks.get('disposition', []):
             self.send_header('Content-Disposition', value)
         if chunked:

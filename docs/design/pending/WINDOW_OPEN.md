@@ -93,8 +93,8 @@ The default is **ask**.
 
 **Admission comes first and is the same for every window a page asks
 for**, whatever kind of window it then gets: `window.open`, with or
-without `noopener`; a link or a GET form aimed at `_blank` or at a name
-no frame of the page has (by its own `target` or `formtarget`, or the
+without `noopener`; a link or a form aimed at `_blank` or at a name no
+frame of the page has (by its own `target` or `formtarget`, or the
 document's `<base target>`); a script's
 `click()` or submission of either. In order (`links_open`):
 
@@ -150,8 +150,9 @@ An ask that names an open child link's name, `window.open`'s or a link's
 or a form's, navigates that window instead of making another; that passes
 steps 2 and 4 and not 3. Who finds it is § WO.5's, as built (A name).
 
-A link or GET form aimed at `_blank`, or at a name no frame and no window
-has, opens a new window; a POST aimed at either is sent in place (§ 9).
+A link or a form aimed at `_blank`, or at a name no frame and no window
+has, opens a new window, which sends a form's POST itself (§ WO.5, as
+built, A form's POST).
 
 ## 5. The pipe
 
@@ -209,7 +210,7 @@ runs as an ordinary window with no opener.
 | HELLO | both, first | version; from the opener also the name, the size, the cookie mode, and `noopener` | the link is up |
 | JAR | both | cookie changes (§ 8) | sent before any record below that the other side might act on |
 | STATE | both | the document's address and its origin, serialized | sent at HELLO and at every commit: the mirror. An address does not always say its document's origin (a popup's first `about:blank` is its opener's; a `data:` document's is opaque), so the origin travels too; before HELLO the mirror is `about:blank` of the opener document's origin (§ WO.2, as built) |
-| NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the address its Referer is made of or none, and the referrer policy it is made under (the asking element's own word, else the document's), whether the ask had the person's activation, and (on the first, from the opener) the opener policy the first document starts from (§ 6) | the first load; `w.location = ...`; `opener.location = ...` |
+| NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the address its Referer is made of or none, and the referrer policy it is made under (the asking element's own word, else the document's), whether the ask had the person's activation, (on the first, from the opener) the opener policy the first document starts from (§ 6), and, for a form's POST, its type and body and whether it leaves an encrypted document (§ WO.5, as built, A form's POST) | the first load; `w.location = ...`; `opener.location = ...` |
 | MESSAGE | both | sender's origin, target origin, a packed clone | `postMessage` |
 | FOCUS | both | none | `focus()` |
 | CLOSE | opener to opened | none | `w.close()` |
@@ -582,9 +583,10 @@ refused a new window unless its sandbox has both `allow-popups` and
 - A name that crosses the pipe: a window finds by name the windows it
   opened itself, and not its opener, its opener's other windows, or a
   frame of any of them.
-- A POST form aimed at a window, `_blank` or a name: it is sent in the
-  document it is in, the page's or a frame's, since a window's start
-  carries no body.
+- A POST form with more to send than a window's start holds (a body of
+  over 32 KiB, or a type of over 255 bytes) aimed at a window: it is sent
+  in the document it is in, the page's or a frame's, and the status line
+  says so.
 - A message sent by a FRAME of the opened window arrives with `source` the
   window's handle, not the frame's.
 - "Always allow this site": the setting is one answer for every site.
@@ -993,15 +995,15 @@ provider, the record's `windows:` block and the page's turn.
 
 **`apps/yonder/owl.c`** (`owl.h`) is the framing of § 5, pure: a writer
 for each record, which refuses a field past its bound (a name of 255
-bytes, an address of 8,191, an origin of 512, a pack of 16 MiB - 64 KiB)
-by answering 0, and a reader that takes bytes in whatever pieces they
-come, hands the caller a NEED for a payload's buffer so a record is never
-copied twice, and names the rule a broken stream broke. The three start
-records' largest total, `OWL_START_MAX`, is held under 64 KiB by a
-`_Static_assert`, so the opener can write them whole into the empty pipe
-before the window runs (`kernel/include/pipe.h`'s capacity, named in the
-comment, since a kernel header cannot be included). JAR is a known type
-in WO.4 and unknown here.
+bytes, an address of 8,191, an origin of 512, a form's type of 255 and its
+body of 32 KiB, a pack of 16 MiB - 64 KiB) by answering 0, and a reader
+that takes bytes in whatever pieces they come, hands the caller a NEED for
+a payload's buffer so a record is never copied twice, and names the rule a
+broken stream broke. The three start records' largest total,
+`OWL_START_MAX`, is held under 64 KiB by a `_Static_assert`, so the opener
+can write them whole into the empty pipe before the window runs
+(`kernel/include/pipe.h`'s capacity, named in the comment, since a kernel
+header cannot be included). JAR is a known type in WO.4 and unknown here.
 
 **`apps/yonder/links.c`** (`links.h`) is §§ 5 and 6 behind `links_env_t`
 (spawn, kill, reap, ring, the records that act), so the host suite drives
@@ -1181,7 +1183,8 @@ SCRIPT OPENS.
   to the kernel log and `/dev/null`.
 - **NAVIGATE** goes through `windows_navigate` as a navigation its
   initiator asked: Referer, fetch metadata and a downgrade are judged from
-  `from` and the initiator, as a script's own navigation is, and a
+  `from` and the initiator, as a script's own navigation is (a form's POST
+  as a form's is: § WO.5, as built, A form's POST), and a
   frame-filed link navigates its frame. A handle's navigation to
   `javascript:` is refused and the status line says so.
 - **Severing.** A browsing context ending (`windows_context_ended`) and a
@@ -1837,8 +1840,8 @@ and taken; asked later: each time the page answered that a record waits,
 so a stuck one shows as a count that climbs).
 
 **Another version.** HELLO's version is `OWL_VERSION`: 2 when the ports
-came, 4 since NAVIGATE carries a referrer policy (ORIGIN.md § 11a). A
-window started by an opener
+came, 4 when NAVIGATE gained a referrer policy (ORIGIN.md § 11a), 5 since
+it carries a form's POST (§ WO.5, as built). A window started by an opener
 of another version (an older yonder still running after an install)
 answers with its own HELLO and says on its status line that it was
 opened by another version of yonder, and to restart yonder; the opener,
@@ -1891,9 +1894,10 @@ window.open 82.
 
 **What it is.** Admission in full (§ 4): `popups = ask`, the default; the
 question bar; Settings' windows row; the status lines; and the doors that
-reach it besides `window.open`: a link or a GET form aimed at `_blank` or
-at a window's name.
-No kernel, ABI, libos64 or owl change: `OWL_VERSION` stays 2.
+reach it besides `window.open`: a link or a form aimed at `_blank` or at
+a window's name.
+No kernel, ABI or libos64 change. owl carries a form's POST (below), which
+is `OWL_VERSION` 5.
 
 **Admission** is `links_open`, read from what `windows_ask` gathers the
 moment a document asks (yonder.c): the setting, the asking context and its
@@ -1928,21 +1932,22 @@ own.
 | `window.open` | `windows_open`, the seam | no | unless `noopener` / `noreferrer` |
 | a link aimed at a window (its `target`, else `<base target>`: `_blank`, or a name no frame has), the person's press or Enter | `windows_aimed`, by way of `frame_followed` | yes | `_blank`: `rel=opener` without `noopener` / `noreferrer`, on a page with scripts. A name: unless `noopener` / `noreferrer`, scripts or none |
 | the same link, a script's `click()` (`user_activated` false) | the same | no | the same |
-| a GET form aimed at a window (the submitter's `formtarget`, else the form's `target`, else `<base target>`; Enter takes the form's first submitting control's) sent by the person | the same | yes | as a link |
+| a form aimed at a window (the submitter's `formtarget`, else the form's `target`, else `<base target>`; Enter takes the form's first submitting control's) sent by the person | the same | yes | as a link |
 | the same form, a script's `submit()` or `requestSubmit()` | the same | no | as a link |
 | any of the four in a frame (IFRAME.md § As built, F.10.3) | the same | the person's, yes; a script's, no | as a link, when the frame has a context or can be given one |
 
 Where a link or a form goes is decided once, as it acts (`aimed_page`,
 followed.inc): the document of a Page, or a window. A window is asked for
 in that task, so two links clicked in one task ask twice, and the page's
-own `location` beside one still goes. A POST aimed at a window is sent in
-the document it is in, a `javascript:` address runs there
+own `location` beside one still goes. A POST with more to send than the
+record to a window holds is sent in the document it is in (A form's POST,
+below), a `javascript:` address runs there
 (DIVERGENCES.md), and an address a window could not load (`mailto:`, a
 `blob:` of this window's) is that document's to follow or refuse
 (`window_loads`). A `target` naming a frame of the page is followed in that
 frame (IFRAME.md § As built, F.10.3); with `frames` off no frame is looked
 for, so no name can be known to be nobody's, and one is followed in place.
-Under `popups = off` a link or a GET form aimed at `_blank`, or at a name
+Under `popups = off` a link or a form aimed at `_blank`, or at a name
 with no open window, is followed in the document it is in, counted `aimed
 at a window, read in place`. `<base target>` is libpage's
 `os64_page_base_target`, read from the first `base` with a `target` as
@@ -1968,6 +1973,61 @@ not found again.
 | `off`, and none open | in place, counted |
 | refused (a sandbox without popups, the limit, a name over 255 bytes, after a No, another question up, no memory, no room to send the found window the address) | nothing is followed, never in place, and the status line says why |
 | the frame that opened it is removed | the window stays, unlinked, and its name is not found |
+
+**A form's POST** (`links_sent_t`, links.h; `windows_request`, yonder.c).
+The window makes the request, so what it needs goes to it in the NAVIGATE:
+the address, the form's `Content-Type` and its body, and, as with any
+NAVIGATE, the address and policy its Referer is made of and the initiator,
+whose site `Sec-Fetch-Site` is judged against and whose origin the `Origin`
+line names (ORIGIN.md § 11).
+From then on it is that window's page: a Reload asks and sends the form
+again, and Back to it asks for its address, by the rules every page has.
+
+- **The bound.** A body of 32 KiB and a type of 255 bytes, since a start
+  is written whole into an empty pipe of 64 KiB before there is a window to
+  read it. A window that is already open is held to the same bound, so
+  whether a form fits does not depend on what is open. A form over it goes
+  in the document it is in, which is what the person asked for but for the
+  place, and the status line says: "That form is too large to send to
+  another window; its answer opened here." (`form_fits_window`,
+  followed.inc; counted with `aimed at a window, read in place`). A
+  sandbox that refuses the window refuses such a form too: nothing is sent.
+- **The question.** A form that leaves an encrypted page for an address
+  that is not is asked about first, as it is in place: in the new window,
+  whose request it is. The window reads that from the address its Referer
+  is made of, whether or not the policy lets one go, and a `noreferrer`
+  form or a document of an opaque origin sends the window none, so the
+  NAVIGATE carries a bit that says it (`OWL_NAVIGATE_DOWNGRADE`). Either is
+  enough: a record with the bit clear silences nothing the address shows.
+  The bit travels in the record alone and is sent to no server.
+- **A form that hides its page** (`rel=noreferrer`) sends no Referer and
+  `Origin: null`, as in Chrome 159. The NAVIGATE says so in its referrer
+  policy, which is then no-referrer (ORIGIN.md § 11a): an empty Referer
+  alone does not, since a document with no address to name still names its
+  origin. The window's Reload keeps the policy. One over the bound hides its
+  page where it is sent in place: the size of a form does not change who is
+  told. One kept in place by `popups = off` is a form sent in place, whose
+  `rel` counts for nothing, and names its page.
+- **Whose act it is.** `Sec-Fetch-User: ?1` goes when the asker had the
+  person's activation as it asked, for a form, a link and a script's
+  address alike, and the window's Reload says it again. A form that starts
+  a window with an opener says none, as in Chrome 159, where a link that
+  starts one does say it. A GET's record does not say which of the two
+  asked, so a GET form says it there too (DIVERGENCES.md). A page such an
+  act sends the window on from did not leave by itself, and Back in that
+  window returns to it.
+- **What is written down.** The window's side of it adds the body to no
+  record: not the page record's, not the status line, not a log line. The
+  network record, a setting of its own that is off until it is turned on,
+  keeps the start of any request's body it is shown, this one's too.
+
+| Held in | From | Freed |
+|---|---|---|
+| the form's own request | the submission | when the window has been asked, whatever it answered |
+| the slot's start (ASKING), with no writer yet | the ask | a second ask of the name takes its place whole, body and all; Yes writes it to the pipe; a No, a withdrawal, the asker's end or the window's leaving frees it |
+| the send queue's node | a NAVIGATE to an open window | written, or the link ends |
+| the reader's payload, and `s_start` | the window's reading | with the record, and with the window |
+| the window's request, then its page's (`Page.sent`) | `windows_request` | with the page, as any form's reply keeps what a Reload sends |
 
 A window is filed under the page (no context) or under the frame's context
 that asked for it, which is where its messages and its `opener` go
@@ -2009,9 +2069,10 @@ script's `click()` and, with the Modern Web switch on, a person's; at the
 follow otherwise, where a link its own listener took out is not found.
 `rel=noreferrer` counts for a link followed here too: its request carries
 no Referer, and is still the page's own. A form's `rel` counts for a
-window alone, as in Chrome 159, which sends the Referer of a
-`rel=noreferrer` form sent in place. A form's send reads its submitter's
-`formtarget` and its own `target` the same way.
+window alone, and for a form too large for one, as in Chrome 159, which
+sends the Referer of a `rel=noreferrer` form that names no window. A
+form's send reads its submitter's `formtarget` and its own `target` the
+same way.
 
 **Trying it.** `/tests/pages/window-ask.html` from `file:`, with
 `scripts = on` in `yonder.conf`. Its seven doors, each a button or a
@@ -2027,17 +2088,19 @@ page that asks as it loads (asked under `ask` and `allow`; Back withdraws
 the question). Its "What to see" says what each setting does to each
 door. The forms are the window-open fixture's (a `file:` page sends no
 form): `http://a.test:8741/forms.html` (a GET aimed at `_blank`, a
-`formtarget`, a script's `requestSubmit`, a POST that is sent in place,
-and a link to `/based.html`, whose `<base target="_blank">` aims its
-links at new windows). The fixture's other pages open their first window
-at an Open button.
+`formtarget`, a script's `requestSubmit`, a POST, and a link to
+`/based.html`, whose `<base target="_blank">` aims its links at new
+windows). The fixture's other pages open their first window at an Open
+button. `/tests/pages/form-window.html`, served by `tools/pages_serve.py`,
+is a POST aimed at a window, step by step.
 
 **Proof.** QEMU (headless, the fixture on 127.0.0.1), each setting booted
 on its own: under `ask`, A asked with its handle not closed, Yes opened
 the window and its hello was heard; C opened unasked with no opener; D
 said hello; E asked, Esc's No; B after the No refused with its status
 line; G asked at load, Back withdrew it; the forms 1 and 2 opened
-unasked, 3 asked and Yes opened it, 4 was sent in place, 5's link opened
+unasked, 3 asked and Yes opened it, 4 was sent in place (a POST carried
+to its window came later), 5's link opened
 a window; `login.html`'s Open, then Yes, passed every line with the
 server's `/api sid=present js=present`. Under `allow`, A and E opened
 unasked; F, with A's window still open, opened seven and refused the

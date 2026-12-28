@@ -471,6 +471,9 @@ struct Page {
     char navigate_address[OWL_ADDRESS_MAX + 1], navigate_from[OWL_ADDRESS_MAX + 1];
     char navigate_initiator[OWL_ORIGIN_MAX + 1];
     uint8_t navigate_bits, navigate_policy;
+    char navigate_type[OWL_CONTENT_TYPE_MAX + 1];
+    uint8_t navigate_body[OWL_BODY_MAX];
+    size_t navigate_body_length;
     links_token_t navigate_link;
     const void *navigate_context;
     bool taking;               // the page takes the messages that reach it
@@ -478,6 +481,7 @@ struct Page {
     unsigned messages;
     uint8_t last_pack[64];
     size_t last_pack_length;
+    uint64_t last_number[LINKS_SLOTS];  // each link's last message's
     char last_origin[OWL_ORIGIN_MAX + 1], last_target[OWL_ORIGIN_MAX + 1];
     Page *opened;              // for a real window: its own page
     links_start_t start;
@@ -630,6 +634,9 @@ static void env_navigate(void *opaque, links_token_t link, const void *context, 
     span_copy(p->navigate_address, n->address);
     span_copy(p->navigate_from, n->from);
     span_copy(p->navigate_initiator, n->initiator);
+    span_copy(p->navigate_type, n->type);
+    memcpy(p->navigate_body, n->body.bytes, n->body.length);
+    p->navigate_body_length = n->body.length;
 }
 
 static void env_focus(void *opaque) { ((Page *)opaque)->focuses++; }
@@ -782,6 +789,11 @@ static void page_pass(Page *p)
             while (links_message_peek(p->t, i, &m)) {
                 p->jar_at_message = p->jar->n;
                 p->messages++;
+                // Asked only of one that fails: how many messages come is the
+                // threads' to say, and the count of checks is not to follow it.
+                if (m.number <= p->last_number[i])
+                    check(false, "a link's messages come with numbers that rise");
+                p->last_number[i] = m.number;
                 size_t n = m.message.pack.length < sizeof(p->last_pack) ? m.message.pack.length : sizeof(p->last_pack);
                 memcpy(p->last_pack, m.message.pack.bytes, n);
                 p->last_pack_length = m.message.pack.length;
@@ -1093,7 +1105,7 @@ static void loopback_case(void)
     // A post and a navigate while ASKING: the post waits behind the start,
     // the navigate replaces the start's.
     check(links_post(p.t, token, "https://a.test", "*", pack_of("early"), 5, NULL, 0) == LINKS_OK, "loopback: a post in ASKING is queued");
-    check(links_navigate(p.t, token, "https://b.test/instead", false, "https://a.test/signin", 3, "https://a.test", false) == LINKS_OK,
+    check(links_navigate(p.t, token, "https://b.test/instead", false, "https://a.test/signin", 3, "https://a.test", false, NULL) == LINKS_OK,
           "loopback: a navigate in ASKING");
     check(pump(&p, until_child_has_link, NULL, false), "loopback: the window starts with a link");
     Window *w = only_window(&p);
@@ -1137,14 +1149,14 @@ static void loopback_case(void)
     // FOCUS, and NAVIGATE each way.
     check(links_focus(p.t, token) == LINKS_OK, "loopback: focus");
     check(pump(&p, until_child_focused, NULL, false), "loopback: the window is focused");
-    check(links_navigate(p.t, token, "https://b.test/third", true, "https://a.test/signin", 5, "https://a.test", true) == LINKS_OK,
+    check(links_navigate(p.t, token, "https://b.test/third", true, "https://a.test/signin", 5, "https://a.test", true, NULL) == LINKS_OK,
           "loopback: w.location");
     check(pump(&p, until_child_navigated, &one, false), "loopback: the window navigates");
     check(strcmp(c->navigate_address, "https://b.test/third") == 0 && strcmp(c->navigate_from, "https://a.test/signin") == 0 &&
           strcmp(c->navigate_initiator, "https://a.test") == 0 && c->navigate_policy == 5 &&
           c->navigate_bits == (OWL_NAVIGATE_REPLACE | OWL_NAVIGATE_ACTIVATION) && c->navigate_link == links_parent(c->t) &&
           c->navigate_context == NULL, "loopback: the navigation's fields");
-    check(links_navigate(c->t, links_parent(c->t), "https://a.test/back", false, "https://b.test/after", 4, "https://b.test", false) == LINKS_OK,
+    check(links_navigate(c->t, links_parent(c->t), "https://a.test/back", false, "https://b.test/after", 4, "https://b.test", false, NULL) == LINKS_OK,
           "loopback: opener.location");
     check(pump(&p, until_opener_navigated, NULL, false), "loopback: the opener navigates");
     check(p.navigate_link == token && p.navigate_context == context && strcmp(p.navigate_address, "https://a.test/back") == 0,
@@ -1525,14 +1537,153 @@ static void unlinked_case(void)
     page_end(&p);
 }
 
-// ── Questions (WINDOW_OPEN.md § 4, the person's answer) ───────────────
-
 static links_counts_t counts_now(const links_t *t)
 {
     links_counts_t c;
     links_counts(t, &c);
     return c;
 }
+
+// ── A form's POST ────────────────────────────────────────────────────
+
+// Whether a window's start carries exactly the POST `sent`, or with NULL a
+// GET's nothing.
+static bool start_carries(const Page *c, const links_sent_t *sent)
+{
+    if (!c || !c->start.ok) return false;
+    const owl_navigate_t *n = &c->start.navigate;
+    if (!sent) return !(n->bits & (OWL_NAVIGATE_POST | OWL_NAVIGATE_DOWNGRADE)) &&
+                      n->type.length == 0 && n->body.length == 0;
+    return (n->bits & OWL_NAVIGATE_POST) && !(n->bits & OWL_NAVIGATE_DOWNGRADE) == !sent->downgrade &&
+           n->type.length == strlen(sent->type) && memcmp(n->type.bytes, sent->type, n->type.length) == 0 &&
+           n->body.length == sent->body_length && memcmp(n->body.bytes, sent->body, n->body.length) == 0;
+}
+
+static bool navigate_carried(const Page *c, const links_sent_t *sent)
+{
+    return (c->navigate_bits & OWL_NAVIGATE_POST) && strcmp(c->navigate_type, sent->type) == 0 &&
+           c->navigate_body_length == sent->body_length &&
+           memcmp(c->navigate_body, sent->body, sent->body_length) == 0;
+}
+
+static void posted_cases(void)
+{
+    static const uint8_t kBody[] = "name=x\0y&next=\r\n";
+    links_sent_t sent = {.type = "multipart/form-data; boundary=b", .body = kBody, .body_length = sizeof(kBody),
+                         .downgrade = true};
+    links_sent_t second = {.type = "text/plain", .body = (const uint8_t *)"z", .body_length = 1};
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token, found;
+    links_open_ask_t ask = ask_for("https://b.test/act", "w");
+    ask.sent = &sent;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "posted: opened");
+    check(pump(&p, until_state, &token, false), "posted: the link opens");
+    Page *c = only_window(&p) ? only_window(&p)->page : NULL;
+    check(start_carries(c, &sent), "posted: the start carries the method, the type and the body whole");
+    // Found by its name: the POST goes to it, and a GET after it carries none of it.
+    unsigned one = 1, two = 2;
+    ask.sent = &second;
+    check(links_open(p.t, &ask, &found) == LINKS_FOUND && found == token, "posted: the name finds it");
+    check(c && pump(&p, until_child_navigated, &one, false) && navigate_carried(c, &second) &&
+              !(c->navigate_bits & OWL_NAVIGATE_DOWNGRADE) && c->navigate_policy == ask.from_policy,
+          "posted: and it is sent the second POST, under the ask's own policy");
+    ask.sent = NULL;
+    check(links_open(p.t, &ask, &found) == LINKS_FOUND, "posted: found again by a GET");
+    check(c && pump(&p, until_child_navigated, &two, false) && c->navigates == 2 &&
+              !(c->navigate_bits & (OWL_NAVIGATE_POST | OWL_NAVIGATE_DOWNGRADE)) &&
+              c->navigate_type[0] == 0 && c->navigate_body_length == 0, "posted: which carries nothing");
+    // A body or a type past owl's bound: nothing is sent, the refusal counted.
+    static uint8_t large[OWL_BODY_MAX + 1];
+    memset(large, 'L', sizeof(large));
+    links_sent_t over = {.type = "text/plain", .body = large, .body_length = sizeof(large)};
+    links_counts_t was = counts_now(p.t);
+    ask.sent = &over;
+    check(links_open(p.t, &ask, &found) == LINKS_REFUSED && counts_now(p.t).refused_full == was.refused_full + 1,
+          "posted: a body past the bound is not sent to a window");
+    ask.name = "";
+    ask.name_length = 0;
+    check(links_open(p.t, &ask, &found) == LINKS_REFUSED && counts_now(p.t).opened == was.opened &&
+              counts_now(p.t).live == was.live, "posted: nor does it open one");
+    over.body_length = ((size_t)1 << 32) + 1;
+    check(links_open(p.t, &ask, &found) == LINKS_REFUSED, "posted: a length past 32 bits is not read as a short one");
+    page_end(&p);
+}
+
+// While a question holds the window, the start bytes hold the body: a later
+// ask of the name replaces it whole, and an unlinked window's waits too.
+static void posted_question_cases(void)
+{
+    static uint8_t large[OWL_BODY_MAX];
+    memset(large, 'q', sizeof(large));
+    links_sent_t sent = {.type = "text/plain", .body = large, .body_length = sizeof(large)};
+    links_sent_t second = {.type = "a/b", .body = (const uint8_t *)"12", .body_length = 2};
+    const links_sent_t *const kNext[] = {NULL, &second, &sent};
+    for (size_t i = 0; i < sizeof(kNext) / sizeof(kNext[0]); i++) {
+        Page p;
+        page_init(&p, "opener");
+        p.t = links_make(&p.env);
+        links_token_t token, found;
+        links_open_ask_t ask = ask_for("https://b.test/act", "w");
+        ask.popups = LINKS_POPUPS_ASK;
+        ask.sent = i == 2 ? NULL : &sent;
+        check(links_open(p.t, &ask, &token) == LINKS_ASKED, "posted question: asked");
+        ask.sent = kNext[i];
+        ask.from = "";
+        ask.from_policy = 1;
+        check(links_open(p.t, &ask, &found) == LINKS_FOUND && found == token, "posted question: asked again by its name");
+        check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_STARTING, "posted question: Yes");
+        check(pump(&p, until_state, &token, false), "posted question: it opens");
+        const Page *c = only_window(&p) ? only_window(&p)->page : NULL;
+        check(start_carries(c, kNext[i]), "posted question: with what was asked last and nothing of the first");
+        check(c && c->start.navigate.from.length == 0 && c->start.navigate.referrer_policy == 1,
+              "posted question: and names whom the last does");
+        page_end(&p);
+    }
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/act", "");
+    ask.popups = LINKS_POPUPS_ASK;
+    ask.noopener = true;
+    ask.sent = &sent;
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED_UNLINKED, "posted question: a window with no link");
+    check(links_answer(p.t, token, LINKS_SAY_NO) == LINKS_ANSWER_CLOSED && only_window(&p) == NULL &&
+              table_empty(p.t), "posted question: No starts nothing and frees what held the body");
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED_UNLINKED &&
+              links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_STARTED, "posted question: Yes to another");
+    check(start_carries(only_window(&p) ? only_window(&p)->page : NULL, &sent), "posted question: carries its body");
+    page_end(&p);
+}
+
+// The largest start there is, with every field at its bound, goes into the
+// empty pipe before the window runs.
+static void posted_largest_case(void)
+{
+    static char address[OWL_ADDRESS_MAX + 1], origin[OWL_ORIGIN_MAX + 1], name[OWL_NAME_MAX + 1];
+    static char type[OWL_CONTENT_TYPE_MAX + 1];
+    static uint8_t body[OWL_BODY_MAX];
+    memset(address, 'a', OWL_ADDRESS_MAX);
+    memset(origin, 'o', OWL_ORIGIN_MAX);
+    memset(name, 'n', OWL_NAME_MAX);
+    memset(type, 't', OWL_CONTENT_TYPE_MAX);
+    links_sent_t sent = {.type = type, .body = body, .body_length = sizeof(body)};
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_open_ask_t ask = ask_for(address, name);
+    ask.document_address = ask.from = address;
+    ask.document_origin = origin;
+    ask.sent = &sent;
+    links_token_t token;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED && pump(&p, until_state, &token, false), "posted largest: opens");
+    check(start_carries(only_window(&p) ? only_window(&p)->page : NULL, &sent), "posted largest: read whole");
+    page_end(&p);
+}
+
+// ── Questions (WINDOW_OPEN.md § 4, the person's answer) ───────────────
 
 // Admission's order: who is asked, who is not, and who is refused.
 static void admission_cases(void)
@@ -2670,7 +2821,7 @@ static void send_bound_case(bool sever)
     unsigned queued = 0;
     bool full = false;
     for (unsigned i = 0; i < 1200 && !full; i++) {
-        links_answer_t a = links_navigate(p.t, token, address, false, from, 0, "https://a.test", false);
+        links_answer_t a = links_navigate(p.t, token, address, false, from, 0, "https://a.test", false, NULL);
         if (a == LINKS_OK) queued++;
         else full = a == LINKS_IS_FULL;
     }
@@ -2846,10 +2997,10 @@ static void javascript_case(void)
     p.t = links_make(&p.env);
     links_token_t token, none;
     links_open_ask_t ask = ask_for("https://b.test/", "w");
-    check(links_navigate(p.t, LINKS_NO_TOKEN, "javascript:1", false, "", 0, "https://a.test", false) == LINKS_IS_CLOSED,
+    check(links_navigate(p.t, LINKS_NO_TOKEN, "javascript:1", false, "", 0, "https://a.test", false, NULL) == LINKS_IS_CLOSED,
           "javascript: no link answers closed");
     check(links_open(p.t, &ask, &token) == LINKS_OPENED, "javascript: open a named window");
-    check(links_navigate(p.t, token, "javascript:1", false, "", 0, "https://a.test", false) == LINKS_IS_JAVASCRIPT,
+    check(links_navigate(p.t, token, "javascript:1", false, "", 0, "https://a.test", false, NULL) == LINKS_IS_JAVASCRIPT,
           "javascript: refused while the link asks");
     check(pump(&p, until_state, &token, false), "javascript: open link");
     links_open_ask_t again = ask_for("JavaScript:alert(1)", "w");
@@ -2858,7 +3009,7 @@ static void javascript_case(void)
     links_counts_t counts;
     links_counts(p.t, &counts);
     check(counts.refused_javascript == 1 && counts.found == 0, "javascript: counted, and no name looked up");
-    check(links_navigate(p.t, token, "javascript:alert(1)", false, "", 0, "https://a.test", false) == LINKS_IS_JAVASCRIPT,
+    check(links_navigate(p.t, token, "javascript:alert(1)", false, "", 0, "https://a.test", false, NULL) == LINKS_IS_JAVASCRIPT,
           "javascript: a handle's navigation is refused");
     check(links_post(p.t, token, "https://a.test", "*", pack_of("m"), 1, NULL, 0) == LINKS_OK, "javascript: a message after");
     check(pump(&p, until_child_messages_one, NULL, false), "javascript: it arrives");
@@ -3118,7 +3269,9 @@ static void allocation_cases(void)
                 post_full = true;
             }
             check(answer == LINKS_OK || answer == LINKS_IS_FULL, "allocation: a post answers OK or FULL");
-            answer = links_navigate(p.t, token, "https://b.test/2", false, "", 0, "https://a.test", false);
+            // A form's POST, whose body the record's own bytes hold.
+            links_sent_t sent = {.type = "text/plain", .body = (const uint8_t *)"a=1", .body_length = 3};
+            answer = links_navigate(p.t, token, "https://b.test/2", false, "", 0, "https://a.test", false, &sent);
             if (answer != LINKS_OK) navigate_full = true;
             check(answer == LINKS_OK || answer == LINKS_IS_FULL, "allocation: a navigate answers OK or FULL");
         }
@@ -3211,7 +3364,7 @@ static void jar_order_case(void)
     check(links_open(p.t, &ask, &token) == LINKS_OPENED, "jar order: open");
     check(p.jar->watches == 0 && !p.jar->watching, "jar order: a link not yet started does not watch");
     check(links_post(p.t, token, "https://a.test", "*", pack_of("early"), 5, NULL, 0) == LINKS_OK, "jar order: a post asked");
-    check(links_navigate(p.t, token, "https://b.test/instead", false, "", 0, "https://a.test", false) == LINKS_OK,
+    check(links_navigate(p.t, token, "https://b.test/instead", false, "", 0, "https://a.test", false, NULL) == LINKS_OK,
           "jar order: a navigate asked");
     jar_set(&p, "asking=2");
     links_turn(p.t, page_now(&p));
@@ -3306,7 +3459,7 @@ static void jar_pace_case(void)
     jar_set(&p, "d=4");
     check(links_focus(p.t, token) == LINKS_OK && info_of(p.t, token).jar_told_records == 4,
           "jar pace: a focus does not tell");
-    check(links_navigate(p.t, token, "https://b.test/2", false, "", 0, "https://a.test", false) == LINKS_OK &&
+    check(links_navigate(p.t, token, "https://b.test/2", false, "", 0, "https://a.test", false, NULL) == LINKS_OK &&
               info_of(p.t, token).jar_told_records == 5,
           "jar pace: a navigate tells first");
     jar_set(&p, "e=5");
@@ -3348,7 +3501,7 @@ static void jar_full_case(void)
     memcpy(address, "https://b.test/", 15);
     memset(address + 15, 'a', sizeof(address) - 16);
     unsigned queued = 0;
-    while (queued < 4096 && links_navigate(p.t, token, address, false, "", 0, "https://a.test", false) == LINKS_OK) queued++;
+    while (queued < 4096 && links_navigate(p.t, token, address, false, "", 0, "https://a.test", false, NULL) == LINKS_OK) queued++;
     while (queued < 8192 && links_focus(p.t, token) == LINKS_OK) queued++;
     static const char kBig[] = "big=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv";
     jar_set(&p, kBig);
@@ -3948,6 +4101,9 @@ int main(void)
     window_filed_case(), handles_closed("window-filed");
     refusal_cases(), handles_closed("refusals");
     unlinked_case(), handles_closed("unlinked");
+    posted_cases(), handles_closed("posted");
+    posted_question_cases(), handles_closed("posted question");
+    posted_largest_case(), handles_closed("posted largest");
     limit_case(), handles_closed("limit");
     broken_cases(), handles_closed("broken");
     opened_cases(), handles_closed("opened");

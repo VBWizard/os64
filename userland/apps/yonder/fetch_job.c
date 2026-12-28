@@ -1401,7 +1401,8 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
                 os64_free(current);
                 current = target;
                 // The redirect's Referrer-Policy is the request's from here
-                // on: its Origin line is judged by it as its Referer is.
+                // on, for its Referer and for an Origin line a policy
+                // decides (way_origin_header).
                 r->policy = way_policy_or(h.referer.heard, r->policy);
                 continue;
             }

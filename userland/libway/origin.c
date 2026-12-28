@@ -1029,6 +1029,7 @@ void way_request_start(way_request_t *r, const char *url)
 {
     r->tainting = WAY_TAINT_BASIC;
     r->rtaint = WAY_RTAINT_SAME_ORIGIN;
+    r->left = false;
     way_origin_of(url, 0, &r->current);
     r->urls = 1;
 }
@@ -1130,6 +1131,10 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
         return false;
     if (r->mode == WAY_MODE_CORS)
         return true;
+    if (r->left)
+        return os64_strcopy(out, cap, "null") < cap;
+    if (r->post_names_origin)
+        return true;
     way_origin_t to;
     way_origin_of(url, 0, &to);
     bool null = false;
@@ -1160,7 +1165,7 @@ bool way_navigation_origin(const way_metadata_t *m, way_policy_t policy, bool le
         return false;
     way_request_t r = {
         .origin = m->origin, .mode = WAY_MODE_NO_CORS, .method = "POST", .tainting = WAY_TAINT_BASIC, .policy = policy,
-        .rtaint = left ? WAY_RTAINT_CROSS_SITE : WAY_RTAINT_SAME_ORIGIN,
+        .left = left,
     };
     // An origin's text is an address of it, and of an address the rules
     // read its origin alone.
@@ -1388,9 +1393,9 @@ void way_metadata_navigation(way_metadata_t *m, way_initiator_t by, const way_or
     // Fetch Metadata § 2.4: a navigation request whose user-activation is
     // true. HTML's "create navigation params by fetching" sets it once,
     // from the source's transient activation, before the fetch, and its
-    // redirects are the same request, so it holds on every hop. yonder
-    // tracks no transient activation: a person's own act is one, a page's
-    // script never (way_initiator_t).
+    // redirects are the same request, so it holds on every hop. Here the
+    // caller's word is that activation: WAY_BY_PAGE has none
+    // (way_initiator_t).
     m->activation = by != WAY_BY_PAGE;
 }
 
@@ -1436,7 +1441,7 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 way_order_t way_order_of(const way_metadata_t *m)
 {
     if (way_dest_navigates(m->dest))
-        return WAY_ORDER_NAVIGATE;
+        return m->reload || m->unopened ? WAY_ORDER_BROWSER : WAY_ORDER_NAVIGATE;
     if (m->preflight)
         return WAY_ORDER_PREFLIGHT;
     if (m->dest == WAY_DEST_WORKER)
@@ -1453,6 +1458,9 @@ const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m
     // asking for one is taken to order it as its cors requests.
     if (order == WAY_ORDER_WORKER && id->order[order] == NULL)
         order = WAY_ORDER_CORS;
+    // A browser that orders its navigations one way has no row for these.
+    if (order == WAY_ORDER_BROWSER && id->order[order] == NULL)
+        order = WAY_ORDER_NAVIGATE;
     return id->order[order];
 }
 
@@ -1464,6 +1472,11 @@ const char *way_identity_accept(const way_identity_t *id, way_dest_t dest)
 bool way_identity_script_origin(const way_identity_t *id)
 {
     return id != NULL && id->script_origin;
+}
+
+bool way_identity_post_origin(const way_identity_t *id)
+{
+    return id != NULL && id->post_origin;
 }
 
 bool way_identity_keep_alive(const way_identity_t *id)
@@ -2269,6 +2282,7 @@ way_follow_t way_redirect_follow(way_request_t *r, int32_t status, const char *f
     if (!way_origin_same(&was, &next))
         delete_headers(r, way_header_non_wildcard);
     taint_step(r, &r->current, &next);
+    r->left = r->left || !way_origin_same(&r->current, &next);
     r->current = next;
     r->urls++;
     return WAY_FOLLOW_GO;

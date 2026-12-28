@@ -150,6 +150,14 @@ typedef enum {
     H2_HEAD_CONTENT_LENGTH,             // not a number, or past 64 bits
 } h2_head_rule_t;
 
+// Takes the spaces and tabs off both ends of every regular field's value, as
+// HTTP/1.1 takes them off a header line and as browsers do over HTTP/2 where
+// § 8.2.1 calls the head malformed (DIVERGENCES.md). For a list the PEER
+// sent, before h2_head_check, which refuses them. A pseudo-header's value is
+// left as it came. The bytes are not touched, only where a value starts and
+// how long it is.
+void h2_head_trim(h2_field_t *fields, size_t count);
+
 // The first rule the list breaks, a stream error (PROTOCOL_ERROR) when it is
 // not H2_HEAD_OK; `*at` (when not NULL) is the field that broke it, or
 // `count` when the fault is something missing.
