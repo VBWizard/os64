@@ -15655,11 +15655,12 @@ static const char *picture_frame(Page *p, char *buf, size_t cap)
 // long data: address IS the picture, often kilobytes of base64, and may be
 // longer than the line it is written into, so it is named by its opening
 // and its length and the line keeps its reason. The record shortens a long
-// data: run itself (diag.c), but only a line that arrives whole.
+// data: run itself, the reason after it included (diag.c), so one is named
+// whole only when it leaves that run room for its reason.
 static const char *picture_name(const char *url, char *buf, size_t cap)
 {
     size_t n = os64_strlen(url);
-    if (!data_address(url, n) || n <= 200)
+    if (!data_address(url, n) || n <= 96)
         return url;
     os64_snprintf(buf, cap, "%.64s...(%lu bytes)", url, (unsigned long)n);
     return buf;
@@ -17220,24 +17221,23 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
-    char why[128 + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
+    char why[128 + sizeof(product->seen) + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
     yonder_diag_t *diag = frames_diag(p);
     url = picture_name(url, name, sizeof(name));
     picture_frame(p, frame, sizeof(frame));
+    const char *seen = product != NULL ? product->seen : "", *then = seen[0] != '\0' ? ": " : "";
     if (product != NULL && product->format != NULL) {
         yonder_diag_missing(diag, "image", product->format, 1);
         char key[OS64_FETCH_URL_MAX + 16];
         os64_snprintf(key, sizeof(key), "picture %s", url);
-        if (product->why[0])
-            os64_snprintf(why, sizeof(why), "%s, %s%s", product->format, product->why, frame);
-        else
-            os64_snprintf(why, sizeof(why), "%s, which yonder does not decode%s", product->format, frame);
+        os64_snprintf(why, sizeof(why), "%s, %s%s%s%s", product->format,
+                      product->why[0] ? product->why : "which yonder does not decode", then, seen, frame);
         yonder_diag_fact(diag, key, why);
     } else {
-        os64_strcopy(why, sizeof(why), asked != NULL ? asked : product == NULL ? "no memory to fetch it" :
-                              product->why[0] != '\0' ? product->why : "no picture came");
-        char line[OS64_FETCH_URL_MAX + 80 + PICTURE_FRAME_SAID];
-        os64_snprintf(line, sizeof(line), "%s: %s%s", url, why, frame);
+        os64_snprintf(why, sizeof(why), "%s%s%s%s", asked != NULL ? asked : product == NULL ? "no memory to fetch it" :
+                              product->why[0] != '\0' ? product->why : "no picture came", then, seen, frame);
+        char line[OS64_FETCH_URL_MAX + sizeof(why) + 8];
+        os64_snprintf(line, sizeof(line), "%s: %s", url, why);
         yonder_diag_failed(diag, asked != NULL ? "picture" : "picture-fetch", line);
     }
     if (page_root(p) == &g.page)

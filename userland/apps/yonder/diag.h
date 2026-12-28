@@ -387,8 +387,11 @@ size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap);
 // order. False when it does not fit `cap`.
 bool yonder_diag_file_name(const yonder_diag_t *d, char *out, size_t cap);
 
-// A picture's format libimage does not decode, named by its first bytes
-// for a `MISSING image` line: "svg", "webp", "avif", "tiff", or "unknown".
+// What a picture's bytes are, by the first of them, whether or not yonder
+// decodes it: "png", "jpeg", "gif", "webp", "bmp", "ppm", "ico", "cur",
+// "tiff", "avif", "heif" or "jxl"; "svg", "html" or another "markup" for
+// text that opens with a tag; "unknown" for anything else. It is the name
+// in a `MISSING image` line and in what a failed picture's line says came.
 const char *yonder_diag_image_format(const uint8_t *bytes, size_t len);
 
 // The sequence a run starts from in `dir`: one past the highest a file

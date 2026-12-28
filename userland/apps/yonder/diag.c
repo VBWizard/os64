@@ -998,21 +998,108 @@ static bool begins(const uint8_t *bytes, size_t len, size_t at, const char *magi
     return len >= at + n && os64_memcmp(bytes + at, magic, n) == 0;
 }
 
-// An SVG is text, so it is found by its element after any XML
-// declaration, white space, comments or doctype in its first kilobyte.
+// The place just after the next `end` at or after `at`, or `len` with none.
+static size_t past(const uint8_t *bytes, size_t len, size_t at, const char *end)
+{
+    size_t n = os64_strlen(end);
+    for (; at + n <= len; at++)
+        if (os64_memcmp(bytes + at, end, n) == 0)
+            return at + n;
+    return len;
+}
+
+// Whether the letters at `at` are `word` (lower case) in any case, ended by
+// something a tag's name does not hold.
+static bool tag_word(const uint8_t *bytes, size_t len, size_t at, const char *word)
+{
+    for (; *word != '\0'; word++, at++)
+        if (at >= len || (bytes[at] | 32) != (uint8_t)*word)
+            return false;
+    return at >= len || bytes[at] <= ' ' || bytes[at] == '>' || bytes[at] == '/' || bytes[at] == '[';
+}
+
+// Text that opens with a tag, by its first element: past a byte order mark,
+// white space, an XML declaration, comments and a doctype, which names the
+// element too. NULL for bytes that open with no tag.
+static const char *markup_format(const uint8_t *bytes, size_t len)
+{
+    size_t at = begins(bytes, len, 0, "\xEF\xBB\xBF") ? 3 : 0;
+    bool tag = false;
+    while (at < len) {
+        if (bytes[at] == ' ' || (bytes[at] >= '\t' && bytes[at] <= '\r')) {
+            at++;
+            continue;
+        }
+        if (bytes[at] != '<')
+            break;
+        tag = true;
+        if (begins(bytes, len, at, "<!--")) {
+            at = past(bytes, len, at + 4, "-->");
+        } else if (begins(bytes, len, at, "<?")) {
+            at = past(bytes, len, at + 2, "?>");
+        } else {
+            size_t name = at + 1;
+            if (name < len && bytes[name] == '!' && tag_word(bytes, len, name + 1, "doctype"))
+                for (name += 8; name < len && bytes[name] <= ' ';)
+                    name++;
+            if (tag_word(bytes, len, name, "svg"))
+                return "svg";
+            if (tag_word(bytes, len, name, "html") || tag_word(bytes, len, name, "head") ||
+                tag_word(bytes, len, name, "body"))
+                return "html";
+            break;
+        }
+    }
+    return tag ? "markup" : NULL;
+}
+
+// An ISO media file (AVIF, HEIF) names its brand in its first box, `ftyp`:
+// the major one, a version, then the compatible ones to the box's end. A
+// still of either kind may have a major brand the two share (`mif1`), so
+// AVIF is looked for among all of them first.
+static const char *ftyp_format(const uint8_t *bytes, size_t len)
+{
+    static const char *const kHeif[] = {"heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"};
+    if (!begins(bytes, len, 4, "ftyp"))
+        return NULL;
+    size_t box = (size_t)bytes[0] << 24 | (size_t)bytes[1] << 16 | (size_t)bytes[2] << 8 | bytes[3];
+    size_t end = box < len ? box : len;
+    bool heif = false;
+    for (size_t at = 8; at + 4 <= end; at += at == 8 ? 8 : 4) {
+        if (begins(bytes, end, at, "avif") || begins(bytes, end, at, "avis"))
+            return "avif";
+        for (size_t k = 0; k < sizeof(kHeif) / sizeof(kHeif[0]); k++)
+            heif = heif || begins(bytes, end, at, kHeif[k]);
+    }
+    return heif ? "heif" : NULL;
+}
+
 const char *yonder_diag_image_format(const uint8_t *bytes, size_t len)
 {
+    static const struct { const char *name; uint8_t n, bytes[12]; } kMagic[] = {
+        {"png",  8, {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}},
+        {"jpeg", 2, {0xFF, 0xD8}},
+        {"gif",  6, {'G', 'I', 'F', '8', '7', 'a'}},
+        {"gif",  6, {'G', 'I', 'F', '8', '9', 'a'}},
+        {"bmp",  2, {'B', 'M'}},
+        {"ppm",  2, {'P', '6'}},
+        {"ico",  4, {0, 0, 1, 0}},
+        {"cur",  4, {0, 0, 2, 0}},
+        {"tiff", 4, {'I', 'I', '*', 0}},
+        {"tiff", 4, {'M', 'M', 0, '*'}},
+        // JPEG XL: its bare codestream, and the file that holds one in boxes.
+        {"jxl",  2, {0xFF, 0x0A}},
+        {"jxl", 12, {0, 0, 0, 12, 'J', 'X', 'L', ' ', '\r', '\n', 0x87, '\n'}},
+    };
+    for (size_t i = 0; i < sizeof(kMagic) / sizeof(kMagic[0]); i++)
+        if (len >= kMagic[i].n && os64_memcmp(bytes, kMagic[i].bytes, kMagic[i].n) == 0)
+            return kMagic[i].name;
     if (begins(bytes, len, 0, "RIFF") && begins(bytes, len, 8, "WEBP"))
         return "webp";
-    if (begins(bytes, len, 4, "ftypavif") || begins(bytes, len, 4, "ftypavis"))
-        return "avif";
-    if (len >= 4 && ((bytes[0] == 'I' && bytes[1] == 'I' && bytes[2] == '*' && bytes[3] == 0) ||
-                     (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0 && bytes[3] == '*')))
-        return "tiff";
-    for (size_t i = 0; i + 4 <= len && i < 1024; i++)
-        if (os64_memcmp(bytes + i, "<svg", 4) == 0)
-            return "svg";
-    return "unknown";
+    const char *name = ftyp_format(bytes, len);
+    if (name == NULL)
+        name = markup_format(bytes, len);
+    return name != NULL ? name : "unknown";
 }
 
 // ── The file ────────────────────────────────────────────────────────────

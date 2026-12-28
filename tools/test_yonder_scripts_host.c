@@ -10411,6 +10411,42 @@ static void diag_picture_case(void) {
         os64_streq(yonder_diag_image_format((const uint8_t *)svg,strlen(svg)),"svg") &&
         os64_streq(yonder_diag_image_format((const uint8_t *)"MM",2),"unknown"),
         "diag: an undecoded picture is named by its first bytes, an SVG past its prolog");
+    /* Each signature whole, then with its last byte gone: a file cut inside
+     * its signature is not named by it. */
+    static const struct { const char *bytes; size_t len; const char *want, *cut; } kinds[]={
+#define KIND(bytes,want,cut) {bytes,sizeof(bytes)-1,want,cut}
+        KIND("\x89PNG\r\n\x1a\n","png","unknown"), KIND("\xff\xd8","jpeg","unknown"),
+        KIND("GIF87a","gif","unknown"), KIND("GIF89a","gif","unknown"), KIND("GIF88a","unknown","unknown"),
+        KIND("BM","bmp","unknown"), KIND("P6","ppm","unknown"), KIND("RIFF....WEBP","webp","unknown"),
+        KIND("RIFF....WAVE","unknown","unknown"), KIND("\0\0\1\0","ico","unknown"), KIND("\0\0\2\0","cur","unknown"),
+        KIND("II*\0","tiff","unknown"), KIND("\xff\x0a","jxl","unknown"),
+        KIND("\0\0\0\x0cJXL \r\n\x87\n","jxl","unknown"),
+        /* ISO media: the major brand, the compatible ones past the version
+         * (which is no brand), AVIF before HEIF, and none past the box. */
+        KIND("\0\0\0\x10" "ftypavis....","avif","avif"), KIND("\0\0\0\x10" "ftypheic....","heif","heif"),
+        KIND("\0\0\0\x18" "ftypmif1....heicavif","avif","heif"), KIND("\0\0\0\x18" "ftypisom....iso2mif1","heif","unknown"),
+        KIND("\0\0\0\x10" "ftypisomavif","unknown","unknown"), KIND("\0\0\0\x10" "ftypisom....avif","unknown","unknown"),
+        KIND("\0\0\0\x10" "ftypmp42....","unknown","unknown"),
+        /* Text by its first element, whatever comes after it. */
+        KIND("<svg>","svg","svg"), KIND("\xef\xbb\xbf \n<SVG xmlns=''>","svg","svg"),
+        KIND("<!DOCTYPE svg PUBLIC ''>","svg","svg"), KIND("<!-- <svg> --><html>","html","html"),
+        KIND("<!doctype html><svg>","html","html"), KIND("<body>","html","html"), KIND("<?xml version='1.0'?><rss>","markup","markup"),
+        KIND("<svgs>","markup","markup"), KIND("<!-- <svg>","markup","markup"), KIND("<","markup","unknown"),
+        KIND("a <svg>","unknown","unknown"), KIND("  ","unknown","unknown"), KIND("","unknown","unknown"),
+#undef KIND
+    };
+    for(size_t i=0;i<sizeof(kinds)/sizeof(kinds[0]);i++) {
+        for(size_t less=0;less<2 && less<=kinds[i].len;less++) {
+            /* In storage of its own size, so a read past it is a report. */
+            size_t n=kinds[i].len-less;
+            uint8_t *held=malloc(n ? n : 1);
+            memcpy(held,kinds[i].bytes,n);
+            const char *got=yonder_diag_image_format(held,n), *want=less ? kinds[i].cut : kinds[i].want;
+            if(!os64_streq(got,want)) fprintf(stderr,"diag: kind %zu less %zu: %s, not %s\n",i,less,got,want);
+            check(os64_streq(got,want),"diag: a picture's bytes are named by the first of them");
+            free(held);
+        }
+    }
     probe_file_page("<img src=file:///logo.svg><img src=file:///broken.png><img src=http://x.test/gone.png>"
         "<img src=http://x.test/far.png><img src=file:///absent.png>",true);
     pictures_start(&g.page);
@@ -10418,10 +10454,11 @@ static void diag_picture_case(void) {
     for(int i=0;i<5;i++) g.page.pics[i].state=PIC_WAITING;
     g.page.waiting=g.page.in_flight=5;
     yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page.identity};
-    yonder_picture_t gone={.status=OS64_IMAGE_UNKNOWN_FORMAT,.format="svg"};
+    yonder_picture_t gone={.status=OS64_IMAGE_UNKNOWN_FORMAT,.format="svg",.seen="no type, 90 bytes, begins as svg"};
     picture_arrived(&job,&gone);
     job.index=1;
-    yonder_picture_t broken={.status=OS64_IMAGE_MALFORMED,.why="would not decode (malformed image)"};
+    yonder_picture_t broken={.status=OS64_IMAGE_MALFORMED,.why="would not decode (malformed image)",
+                             .seen="type image/png, 5120 bytes, begins as gif"};
     picture_arrived(&job,&broken);
     job.index=2;
     yonder_picture_t missing={.status=OS64_IMAGE_NO_FILE,.why="HTTP 404"};
@@ -10461,8 +10498,9 @@ static void diag_picture_case(void) {
     for(int i=0;i<5;i++) all_failed=all_failed && g.page.pics[i].state==PIC_FAILED;
     check(has(text,"\nverdict: 1 MISSING, 4 FAILED\nMISSING image svg (1)\n") && all_failed,
         "diag: a picture in a format yonder lacks is MISSING image; one whose fetch failed otherwise is FAILED picture-fetch");
-    check(has(text,"\npicture file:///logo.svg: svg, which yonder does not decode\n") &&
-        has(text,"\nFAILED picture-fetch: file:///broken.png: would not decode (malformed image) (1)\n") &&
+    check(has(text,"\npicture file:///logo.svg: svg, which yonder does not decode: no type, 90 bytes, begins as svg\n") &&
+        has(text,"\nFAILED picture-fetch: file:///broken.png: would not decode (malformed image): "
+                 "type image/png, 5120 bytes, begins as gif (1)\n") &&
         has(text,"\nFAILED picture-fetch: http://x.test/gone.png: HTTP 404 (1)\n") &&
         has(text,"\nFAILED picture-fetch: http://x.test/far.png: did not fetch (tls-failed) (1)\n") &&
         has(text,"\nFAILED picture-fetch: file:///absent.png: could not be read (1)\n"),

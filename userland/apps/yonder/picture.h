@@ -86,6 +86,9 @@ typedef struct {
     struct yonder_net_tap *tap;
 } yonder_picture_job_t;
 
+// The most of a picture's media type its page's record says.
+#define YONDER_PICTURE_TYPE_SAID 48
+
 // A tagged product: raster pixels, a moving GIF sequence, or an independently
 // owned SVG document. `cost` charges retained storage to the page account;
 // temporary SVG rasterization has a separate serialized working allowance.
@@ -116,6 +119,9 @@ typedef struct {
     // decode (malformed image)". Empty when there is a picture, and when
     // `format` says why.
     char why[64];
+    // What came when bytes came and are no picture yonder shows: "type
+    // image/png, 5120 bytes, begins as webp". Empty otherwise.
+    char seen[YONDER_PICTURE_TYPE_SAID + 64];
 } yonder_picture_t;
 
 int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);

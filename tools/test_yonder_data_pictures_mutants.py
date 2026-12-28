@@ -96,8 +96,8 @@ mutants = [
      '                             os64_streq(scheme, "file") || os64_streq(scheme, "data"));',
      '                             os64_streq(scheme, "file"));'),
     ('a-long-address-is-named-whole', YONDER,
-     '    if (!data_address(url, n) || n <= 200)\n        return url;',
-     '    if (true || !data_address(url, n) || n <= 200)\n        return url;'),
+     '    if (!data_address(url, n) || n <= 96)\n        return url;',
+     '    if (true || !data_address(url, n) || n <= 96)\n        return url;'),
 ]
 
 

@@ -145,6 +145,14 @@ static os64_image_status_t decode(const uint8_t *bytes, size_t len, const char *
         if (st != SVG_OK) {
             yonder_svg_document_free(p->svg);
             p->svg = NULL;
+            // Text that neither its type nor its first element calls an SVG
+            // (a web page a server sent in a picture's place) is no picture
+            // at all, not an SVG with a fault in it.
+            if ((st == SVG_MALFORMED || st == SVG_UNSUPPORTED) && !svg_type(type) &&
+                os64_strcmp(yonder_diag_image_format(bytes, len), "svg") != 0) {
+                os64_strcopy(p->why, sizeof(p->why), "not a picture");
+                return OS64_IMAGE_UNKNOWN_FORMAT;
+            }
             return svg_failure(st, p);
         }
         p->kind = YONDER_PICTURE_SVG;
@@ -188,6 +196,23 @@ static os64_image_status_t decode(const uint8_t *bytes, size_t len, const char *
     return st;
 }
 
+// What came in place of a picture, for the page's record: the media type its
+// server or address gave it, its length and what its first bytes are, so a
+// reader can tell a broken file from one in another format, or from a web
+// page. The type is the server's own text, so a control byte in it is
+// written as `?` and a long one is cut.
+static void say_seen(const uint8_t *bytes, size_t len, const char *type, yonder_picture_t *p)
+{
+    char named[YONDER_PICTURE_TYPE_SAID + 1];
+    size_t n = 0;
+    for (; type != NULL && type[n] != '\0' && n < YONDER_PICTURE_TYPE_SAID; n++)
+        named[n] = (unsigned char)type[n] < ' ' || type[n] == 0x7F ? '?' : type[n];
+    named[n] = '\0';
+    os64_snprintf(p->seen, sizeof(p->seen), "%s%s%s, %lu bytes, begins as %s", n != 0 ? "type " : "no type", named,
+                  n == YONDER_PICTURE_TYPE_SAID && type[n] != '\0' ? "..." : "", (unsigned long)len,
+                  yonder_diag_image_format(bytes, len));
+}
+
 static os64_image_status_t decode_observed(const uint8_t *bytes, size_t len, const char *type,
     const yonder_picture_job_t *job, bool (*cancelled)(void *), void *ctx, yonder_picture_t *p)
 {
@@ -200,6 +225,11 @@ static os64_image_status_t decode_observed(const uint8_t *bytes, size_t len, con
     if (p->decode_timed) p->decode_us = (uint64_t)(ended - began);
     p->reduced = status == OS64_IMAGE_OK && p->kind == YONDER_PICTURE_RASTER &&
                  (p->image.width < p->width || p->image.height < p->height);
+    // The bytes had their say, unlike a decode that was called off or had
+    // no memory.
+    if (status == OS64_IMAGE_UNKNOWN_FORMAT || status == OS64_IMAGE_MALFORMED ||
+        status == OS64_IMAGE_UNSUPPORTED || status == OS64_IMAGE_LIMIT)
+        say_seen(bytes, len, type, p);
     return status;
 }
 

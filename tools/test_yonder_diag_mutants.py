@@ -37,6 +37,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 DIAG = 'userland/apps/yonder/diag.c'
 DIAG_H = 'userland/apps/yonder/diag.h'
+PICTURE = 'userland/apps/yonder/picture.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 WORKER = 'userland/apps/yonder/worker.c'
 WORKERS = 'tools/test_yonder_workers_host.sh'
@@ -152,8 +153,8 @@ mutants = [
      '        yonder_diag_missing(diag, "image", product->format, 1);',
      '        (void)product;', WINDOW),
     ('svg-is-not-sniffed', DIAG,
-     '        if (os64_memcmp(bytes + i, "<svg", 4) == 0)',
-     '        if (os64_memcmp(bytes + i, "<svG", 4) == 0)', WINDOW),
+     '            if (tag_word(bytes, len, name, "svg"))',
+     '            if (tag_word(bytes, len, name, "svh"))', WINDOW),
     ('the-whole-address-is-not-used', SCRIPTS,
      '    if (address != NULL)\n        os64_snprintf(out, cap, "script %s", address);\n    else if (frame_url',
      '    if (false)\n        os64_snprintf(out, cap, "script %s", address);\n    else if (frame_url', WINDOW),
@@ -171,8 +172,35 @@ mutants = [
      '        why = ((void)os64_mkdir(dir), NULL);', WINDOW),
     # The pictures that were not shown.
     ('a-failed-picture-is-only-counted', YONDER,
-     '        os64_snprintf(line, sizeof(line), "%s: %s%s", url, why, frame);\n        yonder_diag_failed(diag, asked != NULL ? "picture" : "picture-fetch", line);',
-     '        os64_snprintf(line, sizeof(line), "%s: %s%s", url, why, frame);', WINDOW),
+     '        os64_snprintf(line, sizeof(line), "%s: %s", url, why);\n        yonder_diag_failed(diag, asked != NULL ? "picture" : "picture-fetch", line);',
+     '        os64_snprintf(line, sizeof(line), "%s: %s", url, why);', WINDOW),
+    # What came in a picture's place.
+    ('what-came-is-left-off', YONDER, '*then = seen[0] != \'\\0\' ? ": " : "";', '*then = (seen = "");', WINDOW),
+    ('a-web-page-is-a-malformed-svg', PICTURE,
+     '            if ((st == SVG_MALFORMED || st == SVG_UNSUPPORTED) && !svg_type(type) &&',
+     '            if (false && !svg_type(type) &&', WINDOW),
+    ('a-typed-svg-is-no-picture', PICTURE, 'st == SVG_UNSUPPORTED) && !svg_type(type) &&', 'st == SVG_UNSUPPORTED) &&',
+     WINDOW),
+    ('an-svg-by-its-element-is-no-picture', PICTURE,
+     '                os64_strcmp(yonder_diag_image_format(bytes, len), "svg") != 0) {', '                true) {', WINDOW),
+    ('a-type-is-never-cut', PICTURE, '"..." : "", (unsigned long)len,', '"" : "", (unsigned long)len,', WINDOW),
+    ('a-types-control-byte-is-written', PICTURE, "type[n] == 0x7F ? '?' : type[n];", "type[n] == 0x7F ? type[n] : type[n];",
+     WINDOW),
+    ('a-malformed-body-is-not-described', PICTURE,
+     'status == OS64_IMAGE_UNKNOWN_FORMAT || status == OS64_IMAGE_MALFORMED ||', 'status == OS64_IMAGE_UNKNOWN_FORMAT ||',
+     WINDOW),
+    ('a-shared-major-brand-ends-the-look-for-avif', DIAG,
+     '            heif = heif || begins(bytes, end, at, kHeif[k]);',
+     '            if (begins(bytes, end, at, kHeif[k]))\n                return "heif";', WINDOW),
+    ('a-version-is-a-brand', DIAG, 'at += at == 8 ? 8 : 4)', 'at += 4)', WINDOW),
+    ('a-brand-past-its-box-counts', DIAG, '    size_t end = box < len ? box : len;', '    size_t end = box > len ? len : len;',
+     WINDOW),
+    ('a-comments-tag-is-the-first', DIAG, '        if (begins(bytes, len, at, "<!--")) {', '        if (false) {', WINDOW),
+    ('a-doctype-names-nothing', DIAG, '                for (name += 8; name < len', '                for (name += 0; name < len',
+     WINDOW),
+    ('a-longer-tags-name-is-the-word', DIAG,
+     "    return at >= len || bytes[at] <= ' ' || bytes[at] == '>' || bytes[at] == '/' || bytes[at] == '[';",
+     '    return true;', WINDOW),
     ('an-undecoded-picture-is-not-named', YONDER,
      '        yonder_diag_fact(diag, key, why);',
      '        (void)key;', WINDOW),
