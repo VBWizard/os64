@@ -6228,16 +6228,16 @@ static bool page_encrypted(Page *p)
 // `from`. The first three are another origin than any, so the policy's
 // answer for one, and none by the default from an https page, whose
 // downgrade they are; a blob: is of its maker's origin, and yet no https
-// address, which the policies that hide a downgrade hold against it.
-// Chrome 159 in each case (refpol rz1).
+// address, which every policy but `origin`, `same-origin` and `unsafe-url`
+// holds against it, `origin-when-cross-origin` among them. Chrome 159 in
+// each case (refpol rz1).
 static void frame_referrer(Referrer from, const char *at, char *out, size_t cap)
 {
     way_origin_t to, asker;
     way_origin_of(at, 0, &to);
     way_origin_of(from.page != NULL ? from.page : "", 0, &asker);
-    bool hides = from.policy == WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE ||
-                 from.policy == WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN ||
-                 from.policy == WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
+    bool hides = from.policy != WAY_POLICY_ORIGIN && from.policy != WAY_POLICY_SAME_ORIGIN &&
+                 from.policy != WAY_POLICY_UNSAFE_URL;
     bool hidden = hides && !asker.opaque && os64_streq(asker.scheme, "https") && way_origin_same(&asker, &to);
     if (hidden || !way_referrer_for(from.policy, from.page, &to, out, cap))
         out[0] = '\0';

@@ -18,23 +18,25 @@ static void rp_check(bool ok, const char *got, const char *want, const char *rul
 }
 /* The page's own trip: a picture's job takes the pool's one slot from it. */
 static void *s_rp_trip;
-/* The page `rest`, its response saying `policy`, up to its first asks. */
-static void rp_open(way_policy_t policy, const char *rest) {
+/* The page `rest` at `url`, its response saying `policy`, up to its first
+ * asks. */
+static void rp_open_at(const char *url, way_policy_t policy, const char *rest) {
     fake_fetch_reset();
     stream_window();
     g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
-    start_trip(RP_PAGE,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    start_trip(url,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     s_rp_trip=pool_work.job;
     char *html=pad_page(rest);
     way_head_t h=stream_head("text/html","",false);
-    os64_strcopy(h.url,sizeof(h.url),RP_PAGE);
-    h.encrypted=true;
+    os64_strcopy(h.url,sizeof(h.url),url);
+    h.encrypted=strncmp(url,"https:",6)==0;
     h.referrer_policy=policy;
     yonder_mail_post_head(g.stream.mail,&h);
     stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
     stream_post_verdict(true,OS64_FETCH_OK,"");
     free(html);
 }
+static void rp_open(way_policy_t policy, const char *rest) { rp_open_at(RP_PAGE,policy,rest); }
 /* What a job for `url` sends as its Referer on its first hop, "-" for none. */
 static const char *rp_line(const char *url, const char *page, way_policy_t policy) {
     const char *said=referer_line(url,page,policy);
@@ -330,6 +332,51 @@ static void rp_made_case(void) {
 #undef RP_WRITTEN
 }
 
+/* `document.referrer` OF A DOCUMENT MADE HERE, from an https holder and an
+ * http one under each policy (refpol rz1): a srcdoc one, a data: one and an
+ * about:blank a script asked for are another origin's and, from https, a
+ * downgrade; a blob: one is its maker's own origin's and yet a downgrade
+ * from https. "O" the holder's origin, "F" its whole address, "-" none. */
+static void rp_referrer_case(void) {
+    if (!s_frames_switch) return;
+#define RP_SAYS(end) "<p id=r>x</p><script>document.getElementById(\"r\").textContent=document.referrer||\"-\"" end
+    static const char kHtml[]="<p id=out>x</p><iframe id=a srcdoc='" RP_SAYS("</script>") "'></iframe>"
+        "<iframe id=b></iframe><iframe id=c src='data:text/html," RP_SAYS("</script>") "'></iframe><iframe id=d></iframe>"
+        "<script>b.src=URL.createObjectURL(new Blob(['" RP_SAYS("<\\/script>") "'],{type:'text/html'}));"
+        "d.contentWindow.location='about:blank'</script>";
+    /* What each reads: the srcdoc, the blob:, the data:, the asked blank. */
+    static const struct { way_policy_t word; const char *name, *https, *http; } kWords[]={
+        {WAY_POLICY_UNSAID,"nothing","----","OFOO"},
+        {WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE,"no-referrer-when-downgrade","----","FFFF"},
+        {WAY_POLICY_ORIGIN,"origin","OOOO","OOOO"},
+        {WAY_POLICY_STRICT_ORIGIN,"strict-origin","----","OOOO"},
+        {WAY_POLICY_SAME_ORIGIN,"same-origin","-F--","-F--"},
+        {WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN,"origin-when-cross-origin","O-OO","OFOO"},
+        {WAY_POLICY_UNSAFE_URL,"unsafe-url","FFFF","FFFF"},
+        {WAY_POLICY_NO_REFERRER,"no-referrer","----","----"},
+    };
+    for (size_t i=0;i<2*sizeof(kWords)/sizeof(kWords[0]);i++) {
+        const bool plain=i%2!=0;
+        const char *page=plain ? "http://fixture.test/dir/p?q=1" : RP_PAGE, *want=plain ? kWords[i/2].http : kWords[i/2].https;
+        const char *home=plain ? "http://fixture.test/" : RP_HOME;
+        rp_open_at(page,kWords[i/2].word,kHtml);
+        for (int n=0;n<12;n++) rp_turn();
+        check(g.page.tree!=NULL && frames_js("document.getElementById('out').textContent=d.contentDocument.referrer||'-'"),
+              "referrer policy: the page reads the blank it asked for");
+        char got[5]={0}, rule[200];
+        for (int k=0;k<4;k++) {
+            static const char *const kIds[]={"a","b","c"};
+            const char *said=k<3 ? frames_text_in(frames_of(&g.page,kIds[k]),"r") : frames_text_in(&g.page,"out");
+            got[k]=os64_streq(said,"-") ? '-' : os64_streq(said,home) ? 'O' : os64_streq(said,page) ? 'F' : '?';
+        }
+        snprintf(rule,sizeof(rule),"document.referrer of a srcdoc, a blob:, a data: and an asked blank document, from an %s "
+                 "page saying %s",plain ? "http" : "https",kWords[i/2].name);
+        rp_check(os64_streq(got,want),got,want,rule);
+        rp_drop();
+    }
+#undef RP_SAYS
+}
+
 /* A PAGE READ WITH SCRIPTS OFF has no binding to say its policy: its tree's
  * metas do (page_referrer_policy). */
 static void rp_no_scripts_case(void) {
@@ -374,5 +421,6 @@ static void referrer_policy_cases(void) {
     rp_go_case();
     rp_into_frame_case();
     rp_made_case();
+    rp_referrer_case();
     rp_no_scripts_case();
 }

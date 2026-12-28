@@ -30,7 +30,6 @@ args.logs.mkdir(parents=True, exist_ok=True)
 ORIGIN = 'userland/libway/origin.c'
 METAS = 'userland/libdom/referrer_policy.c'
 WINDOW = 'userland/libdom/window.c'
-NAVAUTH = 'userland/libdom/navigation_authority.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
 FOLLOWED = 'userland/apps/yonder/followed.inc'
 PRELOAD = 'userland/apps/yonder/style_preload.inc'
@@ -99,6 +98,8 @@ mutants = [
      '    if (l->srcdoc || l->memory) {\n        l->head.csp = way_csp_hold(policies.csp);\n'
      '        l->head.referrer_policy = policies.referrer;\n',
      '    if (l->srcdoc || l->memory) {\n        l->head.csp = way_csp_hold(policies.csp);\n', CASES),
+    ('a-blobs-referrer-is-its-makers-always', YONDER,
+     "    if (hidden || !way_referrer_for(", "    if (!way_referrer_for(", CASES),
     ('no-binding-reads-no-meta', YONDER,
      '        p->referrer_said.policy = os64_dom_tree_referrer_policy(doc, p->referrer_policy);',
      '        p->referrer_said.policy = way_policy_or(p->referrer_policy, WAY_POLICY_UNSAID);', CASES),

@@ -630,7 +630,11 @@ script's response's word, else the default, never its page's.
 names, so nothing said later reaches a request already asked for, a
 navigation that waits its turn included. A picture is asked for at the end
 of the task, so a meta added after `img.src` in the same task still
-reaches it, as in Chrome.
+reaches it, as in Chrome. So is the page's own form, sent in place: a
+meta said after its `submit()` in the same task reaches it, where a
+link's click and a `location` are asked for at once (Chrome). One aimed
+at a frame is read as it acts, link or form (DEBTS.md: Chrome reads that
+form after its task too).
 
 **Error direction.** Where the policy cannot be known (a job made for no
 document, a zeroed request, a word that does not parse) the request goes
