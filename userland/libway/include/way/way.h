@@ -439,6 +439,10 @@ typedef struct {
     // when every one stayed on the origin of the address asked for, and 0
     // when there were none or any left it. way_open's alone.
     uint32_t redirects;
+    // Whether any of them left it: such a page is told nothing of the page
+    // before it, its unload's time included (HTML's "was created via
+    // cross-origin redirects"). way_open's alone.
+    bool crossed;
     // The response's Last-Modified as written, "" when it sent none
     // (document.lastModified reads it).
     char last_modified[OS64_FETCH_KEEP_FIELD];

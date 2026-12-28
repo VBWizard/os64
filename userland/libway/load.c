@@ -810,7 +810,8 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     }
     out->fetch = f;
     head_copy(&out->head, head, body);
-    out->head.redirects = s->left_at != 0 && s->left_at <= head->hops ? 0 : head->hops;
+    out->head.crossed = s->left_at != 0 && s->left_at <= head->hops;
+    out->head.redirects = out->head.crossed ? 0 : head->hops;
     // A load stopped at a hop shows that redirect's head, whose lines
     // hop_ask set aside; every other load's final head is the last heard.
     bool stopped = ended == OS64_FETCH_REDIRECT_STOPPED || ended == OS64_FETCH_TOO_MANY_HOPS;

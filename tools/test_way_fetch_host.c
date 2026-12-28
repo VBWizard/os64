@@ -1246,6 +1246,7 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
         static way_session_t r_session = {.name="fixture", .agent="fixture", .accept="text/html"};
         static const char kOk[] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nok";
         uint32_t counts[4];
+        bool crossed[4];
         for (int c = 0; c < 4; c++) {
             fresh();
             if (c == 0) {
@@ -1269,6 +1270,7 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
             os64_fetch_status_t rwhy;
             bool ropened = way_open(&r_leg, "http://r.test/one", NULL, &ro, &rwhy);
             counts[c] = ropened ? ro.head.redirects : 99;
+            crossed[c] = ropened && ro.head.crossed;
             if (ropened)
                 os64_fetch_close(ro.fetch);
         }
@@ -1276,6 +1278,8 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
                counts[0] == 2, NULL);
         expect("redirectCount: a chain that left the origin, even to come back, counts 0", counts[1] == 0, NULL);
         expect("redirectCount: no redirect counts 0", counts[2] == 0, NULL);
+        expect("crossed: only the chain that left the origin did", !crossed[0] && crossed[1] && !crossed[2] && !crossed[3],
+               NULL);
         expect("redirectCount: a last redirect that was not followed leaves the count of those that were",
                counts[3] == 1, NULL);
     }

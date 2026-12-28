@@ -72,7 +72,8 @@ static const char *const kKindNames[] = {"mark", "measure", "navigation"};
 #define T_NONE (-2)
 #define T_SECURE (-3)
 static const struct { const char *name; int at; } kTiming[] = {
-    {"navigationStart", T_ORIGIN}, {"unloadEventStart", T_NONE}, {"unloadEventEnd", T_NONE},
+    {"navigationStart", T_ORIGIN}, {"unloadEventStart", OS64_DOM_TIMING_UNLOAD_START},
+    {"unloadEventEnd", OS64_DOM_TIMING_UNLOAD_END},
     {"redirectStart", T_NONE}, {"redirectEnd", T_NONE}, {"fetchStart", OS64_DOM_TIMING_FETCH_START},
     {"domainLookupStart", OS64_DOM_TIMING_FETCH_START}, {"domainLookupEnd", OS64_DOM_TIMING_FETCH_START},
     {"connectStart", OS64_DOM_TIMING_FETCH_START}, {"connectEnd", OS64_DOM_TIMING_FETCH_START},

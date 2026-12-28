@@ -24,7 +24,8 @@ static const char *const kinds[D_EVENT_COUNT] = {
     "pause", "ratechange", "volumechange", "fullscreenchange", "fullscreenerror",
     "transitionrun", "transitionstart", "transitionend", "transitioncancel",
     "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd",
-    "focusin", "focusout", "storage", "pointerrawupdate"
+    "focusin", "focusout", "storage", "pointerrawupdate",
+    "pageshow", "pagehide", "unload"
 };
 /* A page's handler attributes are a bit per kind in an
  * os64_dom_handler_mask_t (os64_dom_handler_attributes, attribute_mask). */
@@ -53,7 +54,7 @@ enum {
     T_SCROLLEND, T_SECURITYPOLICYVIOLATION, T_SELECT, T_SELECTSTART, T_SELECTIONCHANGE, T_TOGGLE, T_WHEEL,
     T_COPY, T_CUT, T_PASTE,
     T_POINTERLOCKCHANGE, T_POINTERLOCKERROR,
-    T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, T_PAGEHIDE, T_PAGESHOW, T_UNLOAD,
+    T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD,
     T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED,
     T_PAGEREVEAL, T_PAGESWAP, T_DEVICEMOTION, T_DEVICEORIENTATION,
     T_ENCRYPTED, T_WAITINGFORKEY, T_ENTERPICTUREINPICTURE, T_LEAVEPICTUREINPICTURE,
@@ -82,14 +83,11 @@ static const struct { const char *type; uint8_t flags; } kUncounted[HANDLER_KIND
     U(T_PASTE) = {"paste", T_ATTRIBUTE},
     /* Pointer Lock's, Document's own: no content attribute. */
     U(T_POINTERLOCKCHANGE) = {"pointerlockchange", 0}, U(T_POINTERLOCKERROR) = {"pointerlockerror", 0},
-    /* WindowEventHandlers', window's and a body's. Chrome compiles no
-     * onunload attribute (Firefox does), and neither compiles the
-     * gamepad pair's. */
+    /* WindowEventHandlers', window's and a body's. Neither browser
+     * compiles the gamepad pair's attributes. */
     U(T_AFTERPRINT) = {"afterprint", T_ATTRIBUTE | T_WINDOW},
     U(T_BEFOREPRINT) = {"beforeprint", T_ATTRIBUTE | T_WINDOW},
     U(T_BEFOREUNLOAD) = {"beforeunload", T_ATTRIBUTE | T_WINDOW},
-    U(T_PAGEHIDE) = {"pagehide", T_ATTRIBUTE | T_WINDOW}, U(T_PAGESHOW) = {"pageshow", T_ATTRIBUTE | T_WINDOW},
-    U(T_UNLOAD) = {"unload", T_WINDOW},
     U(T_GAMEPADCONNECTED) = {"gamepadconnected", T_WINDOW},
     U(T_GAMEPADDISCONNECTED) = {"gamepaddisconnected", T_WINDOW},
     /* Window's alone, in Chrome: no body property and no attribute. */
@@ -150,6 +148,8 @@ typedef struct {
     /* A ProgressEvent's (XHR § 4): its three attributes. */
     bool progress, length_computable;
     double loaded, total;
+    /* A PageTransitionEvent's (HTML § 7.4.6.2): its one attribute. */
+    bool page_transition, persisted;
     /* An AnimationEvent's or a TransitionEvent's (D_CSS_EVENT_*, internal.h):
      * which it is, and its elapsedTime; its animationName or propertyName
      * and its pseudoElement are detail[0] and [1], strings. */
@@ -287,13 +287,14 @@ static bool has_handler_name(int kind)
 
 /* Whether an element's on<type> content attribute is a handler for the
  * type: not for the document's own types (internal.h), which HTML gives an
- * IDL property on Document and no content attribute, nor for an uncounted
- * type without T_ATTRIBUTE. */
+ * IDL property on Document and no content attribute, nor for unload, whose
+ * attribute Chrome compiles no handler from (Firefox does), nor for an
+ * uncounted type without T_ATTRIBUTE. */
 static bool content_attribute(int kind)
 {
     if (kind >= D_EVENT_COUNT) return (kUncounted[kind - D_EVENT_COUNT].flags & T_ATTRIBUTE) != 0;
     return has_handler_name(kind) && kind != D_EVENT_READYSTATECHANGE && kind != D_EVENT_VISIBILITYCHANGE &&
-        kind != D_EVENT_PRERENDERINGCHANGE;
+        kind != D_EVENT_PRERENDERINGCHANGE && kind != D_EVENT_UNLOAD;
 }
 
 /* Whether on<type> is a handler on this page: the arc's types (SCROLL on,
@@ -309,6 +310,13 @@ static bool handler_on(const os64_dom_t *dom, int kind)
         (kind != D_EVENT_POINTERRAWUPDATE || d_secure_context(dom));
 }
 
+/* The page's coming and going (HTML § 7.4.6): fired at window, whose
+ * listeners see the document as the target. */
+static bool page_kind(int kind)
+{
+    return kind == D_EVENT_PAGESHOW || kind == D_EVENT_PAGEHIDE || kind == D_EVENT_UNLOAD;
+}
+
 /* A WindowEventHandlers name that is no GlobalEventHandlers one: window's
  * and a body's, and no other element's. HTMLElement, SVGElement and
  * MathMLElement have no property for it, so an on<type> attribute for it
@@ -321,7 +329,7 @@ static bool window_handler(int kind)
     return kind == D_EVENT_POPSTATE || kind == D_EVENT_HASHCHANGE || kind == D_EVENT_ONLINE ||
         kind == D_EVENT_OFFLINE || kind == D_EVENT_LANGUAGECHANGE || kind == D_EVENT_UNHANDLEDREJECTION ||
         kind == D_EVENT_REJECTIONHANDLED || kind == D_EVENT_MESSAGE || kind == D_EVENT_MESSAGEERROR ||
-        kind == D_EVENT_STORAGE;
+        kind == D_EVENT_STORAGE || page_kind(kind);
 }
 
 /* HTML's "window-reflecting body element event handler set" and the body's
@@ -419,8 +427,8 @@ static const int kGlobalLate[] = {D_EVENT_POINTERRAWUPDATE};
 /* WindowEventHandlers' names, window's, a body's and a frameset's. */
 static const int kWindowHandlers[] = {
     T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE,
-    D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE, D_EVENT_ONLINE, T_PAGEHIDE, T_PAGESHOW, D_EVENT_POPSTATE,
-    D_EVENT_REJECTIONHANDLED, D_EVENT_STORAGE, D_EVENT_UNHANDLEDREJECTION, T_UNLOAD,
+    D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE, D_EVENT_ONLINE, D_EVENT_PAGEHIDE, D_EVENT_PAGESHOW, D_EVENT_POPSTATE,
+    D_EVENT_REJECTIONHANDLED, D_EVENT_STORAGE, D_EVENT_UNHANDLEDREJECTION, D_EVENT_UNLOAD,
 };
 static const int kGamepadHandlers[] = {T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED};
 /* Window's own, in the three places Chrome lists them. */
@@ -602,6 +610,13 @@ static void count(os64_dom_t *dom, const DListener *listener, int delta)
     dom = listener->owner;
     if (listener->kind >= 0 && listener->kind < D_EVENT_COUNT && !listener->uncounted)
         dom->listen_counts[listener->kind] += (uint32_t)delta;
+    /* `engine` is a node's record or a collectable target's, which no page
+     * hears its leaving on. */
+    if (delta > 0 && listener->kind == D_EVENT_UNLOAD && !listener->engine &&
+        dom->options.unload_refused != NULL && d_provider_enter(dom)) {
+        dom->options.unload_refused(dom->options.host_opaque);
+        d_provider_leave(dom);
+    }
 }
 
 static void set_callback_record(os64_dom_t *dom, DListener *listener, JSValue value,
@@ -2152,8 +2167,9 @@ os64_js_status_t d_host_dispatch(os64_dom_t *dom, const os64_html_node_t *node, 
     if (ctx == NULL) return d_task_finish(dom, outcome);
     JSValue object = make(dom, ctx, arg);
     if (JS_IsException(object)) { discard(ctx); return d_task_finish(dom, outcome); }
+    int kind = d_event_kind(type);
     Dispatch d = {dom, ctx, object, JS_GetOpaque(object, dom->event_class), outcome,
-                  plain == NULL && node == NULL && d_event_kind(type) == D_EVENT_LOAD, plain, NULL, NULL, NULL, 0, -1, -1};
+                  plain == NULL && node == NULL && (kind == D_EVENT_LOAD || page_kind(kind)), plain, NULL, NULL, NULL, 0, -1, -1};
     /* Engine refusals between the wrapper's calls are latched by libjs and
      * reported by task_end; the binding's own refusal is reported here. */
     if (dispatch(&d, node) < 0 && JS_HasException(ctx)) {
@@ -2188,7 +2204,8 @@ static bool host_composed(int kind, const char *type, const DEvent *event)
 }
 
 /* A host event as os64_dom_event_t describes it: the UI event its kind
- * names, with the switch on; else an Event with its mouse or key fields;
+ * names, with the switch on, or the PageTransitionEvent; else an Event with
+ * its mouse or key fields;
  * composed as host_composed says. */
 static JSValue host_event(os64_dom_t *dom, JSContext *ctx, void *arg)
 {
@@ -2197,7 +2214,11 @@ static JSValue host_event(os64_dom_t *dom, JSContext *ctx, void *arg)
     JSValue object;
     if (kind != D_UI_NONE && dom->ui_prototypes[kind] != NULL) object = ui_host_event(dom, ctx, ev, kind);
     else {
-        object = d_event_new_at(dom, ctx, JS_UNDEFINED, ev->type, ev->bubbles, ev->cancelable, true, ev->at_us);
+        bool page = ev->kind == OS64_DOM_EVENT_PAGE && dom->page_transition_prototype != NULL;
+        object = d_event_new_at(dom, ctx, page ? dom->page_transition_prototype->value : JS_UNDEFINED, ev->type,
+                                ev->bubbles, ev->cancelable, true, ev->at_us);
+        if (page && !JS_IsException(object))
+            ((DEvent *)JS_GetOpaque(object, dom->event_class))->page_transition = true;
         if (!JS_IsException(object) && !event_fields(dom, ctx, object, ev)) {
             JS_FreeValue(ctx, object);
             return JS_EXCEPTION;
@@ -3548,6 +3569,62 @@ int d_progress_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     JS_FreeValue(ctx, event_interface);
     if (JS_IsException(interface)) return -1;
     return JS_DefinePropertyValueStr(ctx, global, "ProgressEvent", interface, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+}
+
+/* PAGETRANSITIONEVENT (HTML § 7.4.6.2): an Event with `persisted`, whether
+ * the browser kept the page to show it again. Yonder keeps none, so the
+ * events it makes say false; a page's own say what they were given. */
+static JSValue page_transition_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                      JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    DEvent *event = JS_GetOpaque(self, dom->event_class);
+    if (event == NULL || !event->page_transition) return JS_ThrowTypeError(ctx, "Expected a PageTransitionEvent");
+    return JS_NewBool(ctx, event->persisted);
+}
+
+static JSValue page_transition_constructor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    os64_dom_t *dom = d_binding(ctx);
+    if (dom == NULL) return JS_EXCEPTION;
+    JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
+    if (JS_IsException(prototype)) return prototype;
+    JSValue object = d_event_construct(dom, ctx, argc, argv, JS_IsObject(prototype)
+                                       ? (JSValueConst)prototype : dom->page_transition_prototype->value);
+    JS_FreeValue(ctx, prototype);
+    if (JS_IsException(object)) return object;
+    /* EventInit's members are read first, then the interface's own. */
+    JSValue value = argc > 1 && JS_IsObject(argv[1]) ? d_dictionary_get(ctx, argv[1], "persisted") : JS_UNDEFINED;
+    int persisted = JS_IsException(value) ? -1 : JS_ToBool(ctx, value);
+    JS_FreeValue(ctx, value);
+    if (persisted < 0) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    DEvent *event = JS_GetOpaque(object, dom->event_class);
+    event->page_transition = true;
+    event->persisted = persisted != 0;
+    return object;
+}
+
+int d_page_transition_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    JSValue event_prototype = JS_GetClassProto(ctx, dom->event_class);
+    dom->page_transition_prototype = d_retain(dom, ctx, JS_NewObjectProto(ctx, event_prototype));
+    JS_FreeValue(ctx, event_prototype);
+    if (dom->page_transition_prototype == NULL) return -1;
+    JSValueConst prototype = dom->page_transition_prototype->value;
+    if (d_accessor(dom, ctx, prototype, "persisted", page_transition_member, 0, false) < 0) return -1;
+    JSValue event_interface = JS_GetPropertyStr(ctx, global, "Event");
+    if (JS_IsException(event_interface)) return -1;
+    JSValue interface = d_interface_new(ctx, "PageTransitionEvent", 1, page_transition_constructor, prototype,
+                                        event_interface);
+    JS_FreeValue(ctx, event_interface);
+    if (JS_IsException(interface)) return -1;
+    return JS_DefinePropertyValueStr(ctx, global, "PageTransitionEvent", interface,
+                                     JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
 }
 
 /* CSS EVENTS (internal.h, D_CSS_EVENT_*): AnimationEvent's and
