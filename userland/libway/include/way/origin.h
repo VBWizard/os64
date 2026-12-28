@@ -600,6 +600,10 @@ typedef struct {
     // the referrer policy says (way_request_t's post_names_origin), where
     // the standard says `null` under one that hides it.
     bool post_origin;
+    // A document hears `unload` only where its Permissions-Policy gives it
+    // the event (way/permissions_policy.h), where the standard names no
+    // such feature and every document hears it.
+    bool unload_asks;
 } way_identity_t;
 
 // The preset's order for a request `m` describes, NULL for none (`id` may
@@ -614,6 +618,9 @@ bool way_identity_script_origin(const way_identity_t *id);
 // Whether the preset's scripts name their page's origin in a POST outside
 // cors mode whatever the referrer policy (false for a NULL `id`).
 bool way_identity_post_origin(const way_identity_t *id);
+// Whether the preset's documents hear `unload` only where their
+// Permissions-Policy gives it to them (false for a NULL `id`).
+bool way_identity_unload_asks(const way_identity_t *id);
 // Whether the preset says `Connection: keep-alive` (false for a NULL `id`).
 bool way_identity_keep_alive(const way_identity_t *id);
 // The preset's HTTP/2 half for a request of `dest`: its greeting (NULL for

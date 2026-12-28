@@ -828,19 +828,9 @@ mutants = [
     # guard never decides. The rule's cases are the sandbox suite's.
     ('sandbox-member-word-dropped', SCRIPTS,
      '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
-     '    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;\n'
-     '    m->options.referrer_policy = document != NULL ? document->referrer_policy : WAY_POLICY_UNSAID;\n'
-     '    m->options.policies_asked = document != NULL && document->policies_asked;\n'
-     '    m->options.response_status = document != NULL ? document->response_status : 0;\n'
-     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
-     '    m->readiness = document == NULL',
+     '    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;\n',
      '    m->options.sandbox = 0;\n'
-     '    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;\n'
-     '    m->options.referrer_policy = document != NULL ? document->referrer_policy : WAY_POLICY_UNSAID;\n'
-     '    m->options.policies_asked = document != NULL && document->policies_asked;\n'
-     '    m->options.response_status = document != NULL ? document->response_status : 0;\n'
-     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
-     '    m->readiness = document == NULL', SANDBOX),
+     '    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;\n', SANDBOX),
     ('sandbox-verdict-ignores-gate', SCRIPTS,
      '    if (!yonder_sandbox_lets_navigate(word, to, activated))\n        return YONDER_NAV_SANDBOXED;',
      '    if (!yonder_sandbox_lets_navigate(word, to, activated) && false)\n        return YONDER_NAV_SANDBOXED;', SANDBOX),

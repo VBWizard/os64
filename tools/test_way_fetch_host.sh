@@ -23,6 +23,7 @@ cc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
    tools/test_way_fetch_host.c \
    userland/libway/load.c userland/libway/session.c userland/libway/jar.c userland/libway/cache.c \
    userland/libway/origin.c userland/libway/frame_policy.c userland/libway/opener_policy.c userland/libway/sandbox.c userland/libway/csp.c \
+   userland/libway/permissions_policy.c \
    "${host_suffix_sources[@]}" \
    userland/libfetch/fetch.c userland/libfetch/http.c \
    userland/libfetch/transport.c userland/libfetch/proxy.c userland/libfetch/pool.c \

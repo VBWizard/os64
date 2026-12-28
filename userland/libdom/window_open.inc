@@ -1122,8 +1122,8 @@ JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     /* Asked after the conversions, which run script that may remove this
      * window's frame: a window or an entry not fully active asks nothing
      * and answers null, as Chrome 159 does (Firefox 161 throws an error no
-     * standard names). */
-    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {
+     * standard names), and so does a window whose document is being left. */
+    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom) || dom->leaving) {
         result = JS_NULL;
         goto done;
     }

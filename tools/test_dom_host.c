@@ -346,6 +346,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_window.inc"
 #include "test_dom_report.inc"
 #include "test_dom_document.inc"
+#include "test_dom_leaving.inc"
 #include "test_dom_message.inc"
 #include "test_dom_animation.inc"
 #include "test_dom_webanimation.inc"
@@ -1359,6 +1360,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--classic")){dom_classic_cases();dom_classic_statics_sweep();printf("DOM classic probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window")){dom_window_cases();printf("DOM window probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--report")){dom_report_cases();dom_report_sweep_cases();printf("DOM report probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--leaving")){dom_leaving_cases();printf("DOM leaving probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--document")){dom_document_cases();printf("DOM document probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--ranges")){dom_range_cases();printf("DOM ranges probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-open")){dom_window_open_cases();dom_window_open_sweep_cases();printf("DOM window.open probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1555,6 +1557,7 @@ int main(int argc, char **argv)
     if(dom_part("window")){dom_window_cases();}
     if(dom_part("report")){dom_report_cases();}
     if(dom_part("document")){dom_document_cases();}
+    if(dom_part("leaving")){dom_leaving_cases();}
     if(dom_part("p2b")){dom_p2b_cases();}
     if(dom_part("clone-pack")){dom_clone_pack_cases();}
     if(dom_part("animation")){dom_animation_cases();}

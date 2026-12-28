@@ -326,7 +326,8 @@ reads the clock through a member of the cluster that still delivers);
 an addressed frame's initial about:blank, read before its
 document arrives, names its entry `about:blank`, where Chrome names it
 `""`; observer entries queued across a re-origin keep their old times;
-the unload pair stays 0 (ruled 2026-12-21);
+a frame's unload pair stays 0 (a top document's is real, LEAVING.md, which
+replaces the ruling of 2026-12-21 that both stay 0);
 `fetchStart` reads 0 when the request leaves within 100 µs of the origin.
 
 **Host cases**: `tools/test_dom_frames_door.c` (`door_act_cases`: the

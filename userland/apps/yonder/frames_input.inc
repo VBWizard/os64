@@ -481,10 +481,7 @@ static void input_scrub(Page *c, bool freed)
         os64_html_release(g.focus_doc, g.focus_node);
         g.focus_node = NULL;
     }
-    if (g.commit_node != NULL && g.commit_doc == page_doc(c)) {
-        os64_html_release(g.commit_doc, g.commit_node);
-        g.commit_node = NULL;
-    }
+    commit_forget(page_doc(c));
     forms_scrub(c, false);
     for (int32_t k = 1; k < s_nhover; k++)
         if (s_hover[k].page == c) {
