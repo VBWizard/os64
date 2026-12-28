@@ -287,14 +287,13 @@ static bool has_handler_name(int kind)
 
 /* Whether an element's on<type> content attribute is a handler for the
  * type: not for the document's own types (internal.h), which HTML gives an
- * IDL property on Document and no content attribute, nor for unload, whose
- * attribute Chrome compiles no handler from (Firefox does), nor for an
- * uncounted type without T_ATTRIBUTE. */
+ * IDL property on Document and no content attribute, nor for an uncounted
+ * type without T_ATTRIBUTE. */
 static bool content_attribute(int kind)
 {
     if (kind >= D_EVENT_COUNT) return (kUncounted[kind - D_EVENT_COUNT].flags & T_ATTRIBUTE) != 0;
     return has_handler_name(kind) && kind != D_EVENT_READYSTATECHANGE && kind != D_EVENT_VISIBILITYCHANGE &&
-        kind != D_EVENT_PRERENDERINGCHANGE && kind != D_EVENT_UNLOAD;
+        kind != D_EVENT_PRERENDERINGCHANGE;
 }
 
 /* Whether on<type> is a handler on this page: the arc's types (SCROLL on,
@@ -308,6 +307,15 @@ static bool handler_on(const os64_dom_t *dom, int kind)
     return has_handler_name(kind) && (kind < D_EVENT_SCROLL || dom->options.modern) &&
         (kind != D_EVENT_SLOTCHANGE || dom->options.shadow_trees) &&
         (kind != D_EVENT_POINTERRAWUPDATE || d_secure_context(dom));
+}
+
+/* Whether an on<type> content attribute compiles into a handler on this
+ * page: a document that may not hear unload makes none of its attribute,
+ * while a script's property for it still holds a function (Chrome 159). */
+static bool attribute_on(const os64_dom_t *dom, int kind)
+{
+    return handler_on(dom, kind) && content_attribute(kind) &&
+        (kind != D_EVENT_UNLOAD || dom->options.unload_refused == NULL);
 }
 
 /* The page's coming and going (HTML § 7.4.6): fired at window, whose
@@ -825,7 +833,7 @@ static bool attribute_holder(const os64_html_node_t *node, int kind)
 /* The element whose content attribute feeds this target's slot. */
 static const os64_html_node_t *attribute_source(os64_dom_t *dom, DValue *entry, int kind)
 {
-    if (!handler_on(dom, kind) || !content_attribute(kind)) return NULL;
+    if (!attribute_on(dom, kind)) return NULL;
     if (entry == dom->window) return window_reflecting(kind) ? body_element(dom) : NULL;
     const os64_html_node_t *node = entry->node;
     if (node == NULL || !attribute_holder(node, kind)) return NULL;
@@ -939,7 +947,7 @@ int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
 {
     dom = d_owner(dom, node);
     int kind = handler_kind(name);
-    if (kind < 0 || !handler_on(dom, kind) || !attribute_holder(node, kind)) return 0;
+    if (kind < 0 || !attribute_on(dom, kind) || !attribute_holder(node, kind)) return 0;
     int target = reflected(dom, node, kind);
     if (target < 0) return 0;
     DValue *entry = target > 0 ? dom->window : d_find(dom, node);
@@ -1602,7 +1610,7 @@ static int invoke_target(Dispatch *d, DValue *entry, uint8_t phase, bool capture
 
 static bool element_has_handler(const os64_dom_t *dom, const os64_html_node_t *node, int kind)
 {
-    return handler_on(dom, kind) && content_attribute(kind) && attribute_holder(node, kind) &&
+    return attribute_on(dom, kind) && attribute_holder(node, kind) &&
         !(body_like(node) && window_reflecting(kind)) && handler_attribute(node, kind) != NULL;
 }
 
@@ -2343,6 +2351,7 @@ static os64_dom_handler_mask_t attribute_mask(os64_dom_t *dom)
     // With the switch off the arc's types' attributes are no handlers.
     if (!dom->options.modern)
         for (int kind = D_EVENT_SCROLL; kind < D_EVENT_COUNT; kind++) mask &= ~HANDLER_BIT(kind);
+    if (!attribute_on(dom, D_EVENT_UNLOAD)) mask &= ~HANDLER_BIT(D_EVENT_UNLOAD);
     dom->attribute_mask = mask;
     dom->attribute_version = version;
     dom->attribute_scanned = true;

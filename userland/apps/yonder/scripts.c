@@ -5802,12 +5802,14 @@ bool yonder_scripts_leave(yonder_scripts_t *s)
     // The events of a leaving are the Modern Web arc's surface.
     if (s == NULL || s->dead || s->frame != NULL || !s->options.modern)
         return false;
+    // A body's `onunload` that is no handler here is said now: libdom has
+    // the word for a listener a script adds.
+    const os64_dom_handler_mask_t unload = os64_dom_handler_bit("unload"), named = handler_types(s);
+    if (s->options.unload_refused && (named & unload) != 0)
+        unload_refused(s);
     if (s->dom == NULL) {
-        os64_dom_handler_mask_t hears = os64_dom_handler_bit("pagehide");
-        if (!s->options.unload_refused)
-            hears |= os64_dom_handler_bit("unload");
         os64_js_outcome_t out;
-        if ((handler_types(s) & hears) == 0)
+        if ((named & (os64_dom_handler_bit("pagehide") | (s->options.unload_refused ? 0 : unload))) == 0)
             return false;
         if (!ensure_runtime(s, &out)) {
             retire(s);

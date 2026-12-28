@@ -29,7 +29,8 @@ asked (by which method, from what `Referer`, with what `Origin`) and shows the
 request body's first 4096 bytes, with a link back to the file the address
 names, so a page can show a person that a form's body arrived.
 
-`?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer.
+`?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer, and
+`?permissions=VALUE` a `Permissions-Policy: VALUE` one.
 `?heard=NAME` remembers, under NAME, the request's `Referer` and `Origin`
 lines, and the request is then answered as it would have been without it.
 `?keep=NAME` remembers a POST's first 80 bytes the same way, and answers with
@@ -219,6 +220,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('Content-Security-Policy-Report-Only', value)
         for value in asks.get('referrer', []):
             self.send_header('Referrer-Policy', value)
+        for value in asks.get('permissions', []):
+            self.send_header('Permissions-Policy', value)
         for value in asks.get('disposition', []):
             self.send_header('Content-Disposition', value)
         if chunked:

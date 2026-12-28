@@ -16602,18 +16602,19 @@ static void sheet_worker_cases(void)
 
 /* THE WINDOW'S LANE FOR REQUESTS THAT OUTLIVE THEIR PAGE (outlive.h): the
  * real one, on threads of the host's (test_yonder_windows_os.inc), each job
- * the real fetch job. Its wire is held until something lets it go, and
- * carries one job at a time, since the fake one is one thread's. */
+ * the real one of its kind, a request's or a picture's. Its wire is held
+ * until something lets it go, and carries one job at a time, since the fake
+ * one is one thread's. */
 static bool s_ol_held;
 static pthread_mutex_t s_ol_wire=PTHREAD_MUTEX_INITIALIZER;
 static int64_t ol_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out) {
     while (__atomic_load_n(&s_ol_held,__ATOMIC_ACQUIRE) && !cancelled(ctx)) link_nap();
     pthread_mutex_lock(&s_ol_wire);
-    int64_t verdict=yonder_fetch_run(job,cancelled,ctx,out);
+    int64_t verdict=outliving_run(job,cancelled,ctx,out);
     pthread_mutex_unlock(&s_ol_wire);
     return verdict;
 }
-static const yonder_outlive_ops_t kOlOps={ol_run,yonder_fetch_release,NULL};
+static const yonder_outlive_ops_t kOlOps={ol_run,outliving_release,NULL};
 /* Each is unused in a unit whose window has no lane, or never lets its
  * wire go. */
 __attribute__((unused)) static void ol_begin(void) {
@@ -24714,6 +24715,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_outliving.inc"
+#include "test_yonder_leaving.inc"
 #include "test_yonder_frame_files.inc"
 #include "test_yonder_frame_line.inc"
 #include "test_yonder_frames_local.inc"
@@ -24838,6 +24840,8 @@ int main(void)
             referrer_policy_cases();
         } else if (os64_streq(only,"outliving")) {
             outliving_cases();
+        } else if (os64_streq(only,"leaving")) {
+            leaving_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25442,6 +25446,7 @@ int main(void)
     csp_sandbox_cases();
     referrer_policy_cases();
     outliving_cases();
+    leaving_cases();
     frames_blob_cases();
     frames_local_cases();
     frame_file_cases();

@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A page that says goodbye</title>
+<style>
+body{margin:0;background:#ece9e0;color:#2b2a26;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#776f5c;font-size:13px;letter-spacing:3px}
+button{font:17px sans-serif;padding:6px 14px}
+.said{display:block;margin:8px 0 4px;padding:4px 10px;background:#f8f6f0}
+.good{background:#cfe8cf}.bad{background:#f0c8c4}
+ol{list-style:none;padding:0}li{margin:16px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / PAGES / LEAVING</p>
+<h1>A page that says goodbye</h1>
+<p>A page is told as it is left. It can note that, and send its last
+reports: they arrive although the page has gone.</p>
+<p>This page needs <code>tools/pages_serve.py</code>, which remembers what
+reached it, and scripts on.</p>
+
+<h2>What to do</h2>
+<ol>
+<li><button id="go">1. Leave this page</button><span class="said" id="go-said">not pressed</span>
+Another page takes its place and brings you back in about three seconds.
+The box then is green and reads <i>heard: pagehide, visibilitychange;
+arrived: beacon, fetch, picture</i>.</li>
+<li><button id="allow">2. Leave a page that may hear unload</button><span class="said" id="allow-said">not pressed</span>
+Two pages pass, and you are back in about four seconds. The box is green
+and reads <i>heard: pagehide, visibilitychange, unload; arrived: beacon,
+fetch, picture; timed: yes</i>.</li>
+<li><button id="close">3. Close the window</button><span class="said" id="close-said">not pressed</span>
+Press it, then close this window with its X. It goes straight away. Open
+this page again: the box is green and reads <i>heard: visibilitychange,
+pagehide; arrived: beacon, fetch, picture</i>, the first two the other way
+round from step 1.</li>
+</ol>
+</main>
+<script>
+// The step under way, what its page heard and whether the page after it was
+// told when, kept where the next page and the next window find them.
+var here = location.pathname, store = localStorage;
+function box(id, text, good) {
+  var b = document.getElementById(id + '-said');
+  b.textContent = text;
+  b.className = 'said ' + (good ? 'good' : 'bad');
+}
+function arm(step) {
+  store.setItem('leaving-step', step);
+  store.setItem('leaving-heard', '');
+  store.removeItem('leaving-timed');
+  function heard(e) {
+    var was = store.getItem('leaving-heard');
+    store.setItem('leaving-heard', (was ? was + ', ' : '') + e.type);
+    if (e.type !== 'pagehide') return;
+    navigator.sendBeacon(here + '?keep=leaving', 'beacon');
+    fetch(here + '?keep=leaving', {method: 'POST', body: 'fetch'}).catch(function () {});
+    new Image().src = here + '?heard=leaving&' + Date.now();
+  }
+  addEventListener('pagehide', heard);
+  addEventListener('unload', heard);
+  document.addEventListener('visibilitychange', heard);
+}
+function forget() { return fetch(here + '?kept=leaving&forget=1', {cache: 'no-store'}).then(function (r) { return r.json(); }); }
+function judge(step) {
+  store.removeItem('leaving-step');
+  forget().then(function (got) {
+    var came = got.map(function (g) { return typeof g === 'string' ? g : 'picture'; }).sort().join(', ');
+    // Under Chrome's name a page hears unload only where its server allows it.
+    var free = !/Chrome/.test(navigator.userAgent);
+    var want = {go: free ? 'pagehide, visibilitychange, unload' : 'pagehide, visibilitychange',
+                allow: 'pagehide, visibilitychange, unload',
+                close: free ? 'visibilitychange, pagehide, unload' : 'visibilitychange, pagehide'}[step];
+    var heard = store.getItem('leaving-heard'), timed = store.getItem('leaving-timed');
+    var text = 'heard: ' + (heard || 'nothing') + '; arrived: ' + (came || 'nothing') +
+               (step === 'allow' ? '; timed: ' + timed : '');
+    box(step, text, heard === want && came === 'beacon, fetch, picture' && (step !== 'allow' || timed === 'yes'));
+  }, function () { box(step, 'no answer: is tools/pages_serve.py the server?', false); });
+}
+document.getElementById('go').onclick = function () {
+  forget().then(function () { arm('go'); location.href = 'leaving-left.html'; });
+};
+document.getElementById('allow').onclick = function () { location.href = here + '?permissions=unload%3D*#allow'; };
+document.getElementById('close').onclick = function () {
+  forget().then(function () { arm('close'); box('close', 'close this window now', true); });
+};
+var step = store.getItem('leaving-step');
+if (location.hash === '#allow') forget().then(function () { arm('allow'); location.href = 'leaving-left.html'; });
+else if (step) judge(step);
+</script>

@@ -94,15 +94,14 @@ static void leaving_shape_cases(void)
         "leaving: shown again; a document no window shows is hidden either way");
     fixture_free(&f);
 
-    /* Handlers: window's properties, a body's, and a body's attributes. An
-     * onunload attribute is no handler in Chrome 159. */
+    /* Handlers: window's properties, a body's, and a body's attributes. */
     f = leaving_fixture(&host, &net, true);
     if (!fixture_ready(&f)) return;
     dom_script(&f, STORAGE_ASSERT
         "globalThis.log=[];const b=document.body;"
         "b.setAttribute('onpagehide','log.push(\"attr \"+event.type+(this===window))');"
-        "b.setAttribute('onunload','log.push(\"no\")');assert(window.onunload===null,'no handler of the attribute');"
-        "window.onunload=()=>log.push('unload');b.onpageshow=()=>log.push('show');"
+        "b.setAttribute('onunload','log.push(\"unload\")');assert(typeof window.onunload==='function','the attribute is a handler');"
+        "b.onpageshow=()=>log.push('show');"
         "assert(window.onpageshow===b.onpageshow&&typeof window.onpagehide==='function');",
         "leaving: handlers");
     check((os64_dom_handler_attributes(f.document) & os64_dom_handler_bit("pagehide")) != 0,
@@ -230,6 +229,11 @@ static void leaving_refused_cases(void)
     dom_script(&f, STORAGE_ASSERT "window.addEventListener('unload',u);window.dispatchEvent(new Event('unload'));assert(ran===1);",
                "unload refused: a script's own event is still heard");
     check(host.refused == 3, "unload refused: a listener added again is said again");
+    /* Chrome 159 makes no handler of the attribute then (the kit's
+     * workerscope/leave/p3.txt), and makes one where the event is allowed. */
+    dom_script(&f, STORAGE_ASSERT "ran=0;document.body.setAttribute('onunload','ran++');"
+               "assert(window.onunload===null,'no handler of the attribute');window.dispatchEvent(new Event('unload'));assert(ran===1,ran);",
+               "unload refused: a body's attribute is no handler");
     fixture_free(&f);
 }
 

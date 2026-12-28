@@ -93,9 +93,9 @@ mutants = [
     # The first ask.
     ('the-first-ask-is-whole', YONDER,
      '        pic->id = picture_submit(p, index, pic->cover_whole ? 0 : pic->cover_w,\n'
-     '                                 pic->cover_whole ? 0 : pic->cover_h, false, &why);',
+     '                                 pic->cover_whole ? 0 : pic->cover_h, false, 0, &why);',
      '        pic->id = picture_submit(p, index, 0,\n'
-     '                                 0, false, &why);'),
+     '                                 0, false, 0, &why);'),
     ('a-waiting-box-is-asked-small', YONDER,
      '            if (c.w <= 0 || c.h <= 0 || b->style->pixelated ||\n'
      '                (fit != FLOW_OBJECT_FILL && fit != FLOW_OBJECT_CONTAIN && fit != FLOW_OBJECT_COVER)) {\n'

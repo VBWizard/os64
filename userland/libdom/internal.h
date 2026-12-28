@@ -260,10 +260,9 @@ int d_proto_parent(int kind);
  * page's other same-origin windows that listen for it (storage.c, so a
  * write with no listener queues nothing); and online, offline,
  * languagechange and prerenderingchange, whose handlers exist though
- * nothing here ever fires them (browsing.c and document.c say why). A script may listen for any
- * other type. The handler
- * properties of the ones from SCROLL on are the Modern Web arc's, there
- * only with its switch on. GlobalEventHandlers', WindowEventHandlers',
+ * nothing here ever fires them (browsing.c and document.c say why). A
+ * script may listen for any other type. The handler properties of the ones
+ * from SCROLL on are the Modern Web arc's, there only with its switch on. GlobalEventHandlers', WindowEventHandlers',
  * the body's, Document's own and the media elements' are installed
  * together by event.c on all their holders, in Chrome's order (§ THE
  * RUNS), SLOTCHANGE's only with shadow trees' switch too (observer.c fires

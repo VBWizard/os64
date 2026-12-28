@@ -191,12 +191,12 @@ static void window_name_memory_case(const char *mode) {
     loop_drop();
 }
 
-/* Listeners for the events a page meets as it is left run none in yonder
- * (DEBTS.md, handlers for events yonder never raises), so a name they would
- * set is never set, and the next document reads the name as it stood
- * (chrome_f38.txt t_pagehide, t_visibility, t_unload: Chrome carries none of
- * theirs either; t_beforeunload: Chrome runs that listener first and carries
- * its set, which yonder will match when it raises the event). */
+/* The next document reads the name as it stood before the page heard that it
+ * was left: what those listeners make of it goes with their page
+ * (chrome_f38.txt t_pagehide, t_visibility, t_unload). Chrome runs a
+ * beforeunload listener earlier and carries its set (t_beforeunload), an
+ * event yonder does not raise (DEBTS.md, handlers for events yonder never
+ * raises), so the name is what it was there too. */
 static void window_name_leaving_case(const char *mode, const char *type, const char *target) {
     char what[200], page[512];
     snprintf(page,sizeof(page),NAME_READ "<script>name='before';%s.addEventListener('%s',function(){name='%s1'})</script>",
@@ -205,7 +205,7 @@ static void window_name_leaving_case(const char *mode, const char *type, const c
     check(name_reads("[]"),"window name: the page that listens as it is left");
     check(name_leave("location.href='/next'"),"window name: it is left");
     name_arrive("http://fixture.test/next",200,WAY_COOP_UNSAFE_NONE,NAME_READ);
-    snprintf(what,sizeof(what),"window name (%s): a %s listener runs none, and the name as it stood is carried",mode,type);
+    snprintf(what,sizeof(what),"window name (%s): what a %s listener sets is not carried, the name as it stood is",mode,type);
     check(name_reads("[before]"),what);
     loop_drop();
 }

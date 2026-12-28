@@ -3080,11 +3080,10 @@ its own page: `window.open(url, ownName)` (`frameless_named`, libdom) and a
 link or form aimed at it navigate the window. It is the one name there is
 then.
 
-**The events a page meets as it is left** run nothing in yonder (DEBTS:
-"Handlers for events yonder never raises"), so the copy follows the last
-set a script made. Chrome copies after `beforeunload`'s listeners (a set
-there is carried) and before `pagehide`'s and `visibilitychange`'s (a set
-there is not); its `unload` listeners did not run.
+**The events a page meets as it is left** (LEAVING.md): the copy is made
+before the first of them that yonder raises, `pagehide`, so a set in one is
+not carried, as in Chrome. Chrome's `beforeunload` comes earlier and a set
+there is carried; yonder does not raise it (DEBTS.md).
 
 Cases: the DOM host's `--window-name` (the accessor, the frameless store,
 the budget, the cuts, a root replaced cross-origin keeping its name),
@@ -3179,8 +3178,8 @@ row (`n_frame_target204`) with it.
 **The events a page meets as it is left**: for a navigation that comes to
 a 204, Chrome fires `beforeunload` alone, in the document the navigation
 would have left, the top's or the frame's (`pagehide` and `unload` never
-come); yonder raises none of them (DEBTS: "Handlers for events yonder
-never raises").
+come); yonder raises none of them for one either, `beforeunload` being one
+it does not have (LEAVING.md, DEBTS.md).
 
 Cases: yonder's `YONDER_NO_CONTENT_ONLY` (`tools/test_yonder_no_content.inc`:
 the top's trips run for real against the fake libfetch, frames off and
