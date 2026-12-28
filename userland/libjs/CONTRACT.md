@@ -532,8 +532,9 @@ an existing active turn, or an open task between calls. Entry and an optional
 captured incumbent must be published, non-retired members of the same wrapper
 runtime. Private candidate setup, failed/cancelled runtimes, foreign realms,
 invalid ABI and missing arguments refuse before the native body runs. Scope
-nesting is bounded by the engine's `JS_SETTINGS_SCOPE_LIMIT`; overflow is a
-non-sticky ADMISSION_REFUSED. A null incumbent means ordinary script entry;
+nesting is bounded by the engine's stack check and nothing else (patch 0073): a
+recursion through scopes ends at a call inside one, with the exception any
+other recursion gets, and each scope on the way out returns it. A null incumbent means ordinary script entry;
 a non-null incumbent prepares callback suppression and backup selection. The
 host supplies that captured realm explicitly; this API does not capture it.
 
@@ -1603,6 +1604,66 @@ one (a window proxy) is upstream's: its listings read each name's
 descriptor through the hook, and so make it.
 
 A delete removes it unasked.
+
+### What an object handed to eval or to the Function constructor stands for (patch 0071)
+
+`JS_SetHostCodeForEval(rt, callback, opaque)` is ECMA-262's
+HostGetCodeForEval, for the whole runtime. The callback is asked what code
+an object stands for, and is given the realm of the eval function or
+constructor being called (the engine calls a C function in its own realm),
+never the caller's. It answers:
+- a string: the code the object stands for;
+- any other value, JS_UNDEFINED among them: "not mine";
+- an exception, which is thrown from the call that asked.
+
+The callback reads; it must run no script. It is asked in the middle of a
+conversion whose other steps call a page's code in a fixed order, and a
+callback that ran script would put its effects among them.
+
+Two places ask it, and nothing else does:
+- **eval**, direct or indirect, handed an object. A string answer is
+  evaluated exactly as that string handed to the same eval would be,
+  direct eval's scope included; "not mine" gives the object back
+  unevaluated, as upstream does for every object.
+- **The Function constructor** and its generator, async and async-generator
+  kin. Left to right, each argument that is an object is asked about
+  before its ToString. A string answer is that argument's text, and the
+  object's own toString is not called; "not mine" goes through ToString as
+  upstream's, which may call it. An exception, the callback's or a
+  toString's, ends the conversion there: no later argument is asked about
+  or converted.
+
+A string, and a primitive that is not one, are never asked about, in
+either place. Passing NULL takes the callback away, and both places are
+upstream's again. With no callback the patch changes nothing.
+
+### Whether a string may be compiled as code (patch 0072)
+
+`JS_SetHostCanCompile(rt, callback, opaque)` is ECMA-262's
+HostEnsureCanCompileStrings, for the whole runtime. The callback is asked
+about a string that is about to be compiled, before it is parsed, and is
+given the realm of the eval function or constructor being called. 0 lets it
+compile. Nonzero, with an exception pending, refuses it, and that exception
+is what eval or the constructor throws, a syntax error in the string never
+being reached. It cannot change the string.
+
+- **eval**, direct or indirect (`JS_HOST_COMPILE_EVAL`): asked about its
+  argument when that is a string, the empty one too, or about the code
+  patch 0071's callback gave for an object, `trusted` then being true. eval
+  of anything else compiles nothing and asks nothing.
+- **The Function constructor** and its generator, async and async-generator
+  kin (`JS_HOST_COMPILE_FUNCTION`): asked about the whole function they
+  assembled, after every argument has been converted, with `trusted` false
+  whatever the arguments were.
+
+Unlike 0071's, **this callback may run script**, compiling included: it is
+then asked about that too, and one with no end stops at the engine's stack
+check. The string asked about is held by the engine across the call and is
+the one compiled.
+
+`JS_Eval` and its kin do not ask: a host's own compile is the host's to
+judge. Passing NULL takes the callback away, and with none everything
+compiles as upstream does.
 
 ### Explicit browser questions and listings
 

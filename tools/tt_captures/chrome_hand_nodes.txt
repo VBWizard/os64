@@ -1,0 +1,264 @@
+none|window|nodes|append string, the default policy answering same, then connected|result|ok string self.__ran+='n1,'
+none|window|nodes|append string, the default policy answering same, then connected|ran|n1,
+none|window|nodes|append string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n2,'
+none|window|nodes|append string, the default policy answering same, into a connected empty script|ran|n2,
+none|window|nodes|append TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n3,'
+none|window|nodes|append TrustedScript, the default policy answering same, then connected|ran|n3,
+none|window|nodes|append TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n4,'
+none|window|nodes|append TrustedScript, the default policy answering same, into a connected empty script|ran|n4,
+none|window|nodes|prepend string, the default policy answering same, then connected|result|ok string self.__ran+='n5,'
+none|window|nodes|prepend string, the default policy answering same, then connected|ran|n5,
+none|window|nodes|prepend string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n6,'
+none|window|nodes|prepend string, the default policy answering same, into a connected empty script|ran|n6,
+none|window|nodes|prepend TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n7,'
+none|window|nodes|prepend TrustedScript, the default policy answering same, then connected|ran|n7,
+none|window|nodes|prepend TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n8,'
+none|window|nodes|prepend TrustedScript, the default policy answering same, into a connected empty script|ran|n8,
+none|window|nodes|replaceChildren string, the default policy answering same, then connected|result|ok string self.__ran+='n9,'
+none|window|nodes|replaceChildren string, the default policy answering same, then connected|ran|n9,
+none|window|nodes|replaceChildren string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n10,'
+none|window|nodes|replaceChildren string, the default policy answering same, into a connected empty script|ran|n10,
+none|window|nodes|replaceChildren TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n11,'
+none|window|nodes|replaceChildren TrustedScript, the default policy answering same, then connected|ran|n11,
+none|window|nodes|replaceChildren TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n12,'
+none|window|nodes|replaceChildren TrustedScript, the default policy answering same, into a connected empty script|ran|n12,
+none|window|nodes|before string, the default policy answering same, then connected|result|ok string self.__ran+='n13,'
+none|window|nodes|before string, the default policy answering same, then connected|ran|n13,
+none|window|nodes|before string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n14,'
+none|window|nodes|before string, the default policy answering same, into a connected empty script|ran|n14,
+none|window|nodes|before TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n15,'
+none|window|nodes|before TrustedScript, the default policy answering same, then connected|ran|n15,
+none|window|nodes|before TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n16,'
+none|window|nodes|before TrustedScript, the default policy answering same, into a connected empty script|ran|n16,
+none|window|nodes|after string, the default policy answering same, then connected|result|ok string self.__ran+='n17,'
+none|window|nodes|after string, the default policy answering same, then connected|ran|n17,
+none|window|nodes|after string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n18,'
+none|window|nodes|after string, the default policy answering same, into a connected empty script|ran|n18,
+none|window|nodes|after TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n19,'
+none|window|nodes|after TrustedScript, the default policy answering same, then connected|ran|n19,
+none|window|nodes|after TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n20,'
+none|window|nodes|after TrustedScript, the default policy answering same, into a connected empty script|ran|n20,
+none|window|nodes|replaceWith string, the default policy answering same, then connected|result|ok string self.__ran+='n21,'
+none|window|nodes|replaceWith string, the default policy answering same, then connected|ran|n21,
+none|window|nodes|replaceWith string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n22,'
+none|window|nodes|replaceWith TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n23,'
+none|window|nodes|replaceWith TrustedScript, the default policy answering same, then connected|ran|n23,
+none|window|nodes|replaceWith TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n24,'
+none|window|nodes|text = trusted, then append TrustedScript, the default policy answering same|result|ok string self.__ran+='n25,';self.__ran+='n26,'
+none|window|nodes|text = trusted, then append TrustedScript, the default policy answering same|ran|n25,n26,
+none|window|nodes|append TrustedScript, then text = the same trusted, the default policy answering same|result|ok string self.__ran+='n27,'
+none|window|nodes|append TrustedScript, then text = the same trusted, the default policy answering same|ran|n27,
+none|window|nodes|a div: append, textContent and innerText a string, the default policy answering same|result|ok string abc
+none|window|nodes|an SVG script: textContent a string, the default policy answering same|result|ok string b
+none|window|nodes|a script: outerText a string, the default policy answering same|result|ok string b
+none|window|nodes|append string, the default policy answering null, then connected|result|ok string self.__ran+='n28,'
+none|window|nodes|append string, the default policy answering null, then connected|ran|n28,
+none|window|nodes|append string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n29,'
+none|window|nodes|append string, the default policy answering null, into a connected empty script|ran|n29,
+none|window|nodes|append TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n30,'
+none|window|nodes|append TrustedScript, the default policy answering null, then connected|ran|n30,
+none|window|nodes|append TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n31,'
+none|window|nodes|append TrustedScript, the default policy answering null, into a connected empty script|ran|n31,
+none|window|nodes|prepend string, the default policy answering null, then connected|result|ok string self.__ran+='n32,'
+none|window|nodes|prepend string, the default policy answering null, then connected|ran|n32,
+none|window|nodes|prepend string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n33,'
+none|window|nodes|prepend string, the default policy answering null, into a connected empty script|ran|n33,
+none|window|nodes|prepend TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n34,'
+none|window|nodes|prepend TrustedScript, the default policy answering null, then connected|ran|n34,
+none|window|nodes|prepend TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n35,'
+none|window|nodes|prepend TrustedScript, the default policy answering null, into a connected empty script|ran|n35,
+none|window|nodes|replaceChildren string, the default policy answering null, then connected|result|ok string self.__ran+='n36,'
+none|window|nodes|replaceChildren string, the default policy answering null, then connected|ran|n36,
+none|window|nodes|replaceChildren string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n37,'
+none|window|nodes|replaceChildren string, the default policy answering null, into a connected empty script|ran|n37,
+none|window|nodes|replaceChildren TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n38,'
+none|window|nodes|replaceChildren TrustedScript, the default policy answering null, then connected|ran|n38,
+none|window|nodes|replaceChildren TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n39,'
+none|window|nodes|replaceChildren TrustedScript, the default policy answering null, into a connected empty script|ran|n39,
+none|window|nodes|before string, the default policy answering null, then connected|result|ok string self.__ran+='n40,'
+none|window|nodes|before string, the default policy answering null, then connected|ran|n40,
+none|window|nodes|before string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n41,'
+none|window|nodes|before string, the default policy answering null, into a connected empty script|ran|n41,
+none|window|nodes|before TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n42,'
+none|window|nodes|before TrustedScript, the default policy answering null, then connected|ran|n42,
+none|window|nodes|before TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n43,'
+none|window|nodes|before TrustedScript, the default policy answering null, into a connected empty script|ran|n43,
+none|window|nodes|after string, the default policy answering null, then connected|result|ok string self.__ran+='n44,'
+none|window|nodes|after string, the default policy answering null, then connected|ran|n44,
+none|window|nodes|after string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n45,'
+none|window|nodes|after string, the default policy answering null, into a connected empty script|ran|n45,
+none|window|nodes|after TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n46,'
+none|window|nodes|after TrustedScript, the default policy answering null, then connected|ran|n46,
+none|window|nodes|after TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n47,'
+none|window|nodes|after TrustedScript, the default policy answering null, into a connected empty script|ran|n47,
+none|window|nodes|replaceWith string, the default policy answering null, then connected|result|ok string self.__ran+='n48,'
+none|window|nodes|replaceWith string, the default policy answering null, then connected|ran|n48,
+none|window|nodes|replaceWith string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n49,'
+none|window|nodes|replaceWith TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n50,'
+none|window|nodes|replaceWith TrustedScript, the default policy answering null, then connected|ran|n50,
+none|window|nodes|replaceWith TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n51,'
+none|window|nodes|text = trusted, then append TrustedScript, the default policy answering null|result|ok string self.__ran+='n52,';self.__ran+='n53,'
+none|window|nodes|text = trusted, then append TrustedScript, the default policy answering null|ran|n52,n53,
+none|window|nodes|append TrustedScript, then text = the same trusted, the default policy answering null|result|ok string self.__ran+='n54,'
+none|window|nodes|append TrustedScript, then text = the same trusted, the default policy answering null|ran|n54,
+none|window|nodes|a div: append, textContent and innerText a string, the default policy answering null|result|ok string abc
+none|window|nodes|an SVG script: textContent a string, the default policy answering null|result|ok string b
+none|window|nodes|a script: outerText a string, the default policy answering null|result|ok string b
+req|window|nodes|append string, the default policy answering same, then connected|result|ok string self.__ran+='n1,'
+req|window|nodes|append string, the default policy answering same, then connected|calls|script(self.__ran+='n1,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|append string, the default policy answering same, then connected|ran|n1,
+req|window|nodes|append string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n2,'
+req|window|nodes|append string, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n2,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|append string, the default policy answering same, into a connected empty script|ran|n2,
+req|window|nodes|append TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n3,'
+req|window|nodes|append TrustedScript, the default policy answering same, then connected|calls|script(self.__ran+='n3,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|append TrustedScript, the default policy answering same, then connected|ran|n3,
+req|window|nodes|append TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n4,'
+req|window|nodes|append TrustedScript, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n4,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|append TrustedScript, the default policy answering same, into a connected empty script|ran|n4,
+req|window|nodes|prepend string, the default policy answering same, then connected|result|ok string self.__ran+='n5,'
+req|window|nodes|prepend string, the default policy answering same, then connected|calls|script(self.__ran+='n5,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|prepend string, the default policy answering same, then connected|ran|n5,
+req|window|nodes|prepend string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n6,'
+req|window|nodes|prepend string, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n6,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|prepend string, the default policy answering same, into a connected empty script|ran|n6,
+req|window|nodes|prepend TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n7,'
+req|window|nodes|prepend TrustedScript, the default policy answering same, then connected|calls|script(self.__ran+='n7,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|prepend TrustedScript, the default policy answering same, then connected|ran|n7,
+req|window|nodes|prepend TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n8,'
+req|window|nodes|prepend TrustedScript, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n8,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|prepend TrustedScript, the default policy answering same, into a connected empty script|ran|n8,
+req|window|nodes|replaceChildren string, the default policy answering same, then connected|result|ok string self.__ran+='n9,'
+req|window|nodes|replaceChildren string, the default policy answering same, then connected|calls|script(self.__ran+='n9,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceChildren string, the default policy answering same, then connected|ran|n9,
+req|window|nodes|replaceChildren string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n10,'
+req|window|nodes|replaceChildren string, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n10,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceChildren string, the default policy answering same, into a connected empty script|ran|n10,
+req|window|nodes|replaceChildren TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n11,'
+req|window|nodes|replaceChildren TrustedScript, the default policy answering same, then connected|calls|script(self.__ran+='n11,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceChildren TrustedScript, the default policy answering same, then connected|ran|n11,
+req|window|nodes|replaceChildren TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n12,'
+req|window|nodes|replaceChildren TrustedScript, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n12,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceChildren TrustedScript, the default policy answering same, into a connected empty script|ran|n12,
+req|window|nodes|before string, the default policy answering same, then connected|result|ok string self.__ran+='n13,'
+req|window|nodes|before string, the default policy answering same, then connected|calls|script(self.__ran+='n13,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|before string, the default policy answering same, then connected|ran|n13,
+req|window|nodes|before string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n14,'
+req|window|nodes|before string, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n14,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|before string, the default policy answering same, into a connected empty script|ran|n14,
+req|window|nodes|before TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n15,'
+req|window|nodes|before TrustedScript, the default policy answering same, then connected|calls|script(self.__ran+='n15,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|before TrustedScript, the default policy answering same, then connected|ran|n15,
+req|window|nodes|before TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n16,'
+req|window|nodes|before TrustedScript, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n16,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|before TrustedScript, the default policy answering same, into a connected empty script|ran|n16,
+req|window|nodes|after string, the default policy answering same, then connected|result|ok string self.__ran+='n17,'
+req|window|nodes|after string, the default policy answering same, then connected|calls|script(self.__ran+='n17,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|after string, the default policy answering same, then connected|ran|n17,
+req|window|nodes|after string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n18,'
+req|window|nodes|after string, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n18,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|after string, the default policy answering same, into a connected empty script|ran|n18,
+req|window|nodes|after TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n19,'
+req|window|nodes|after TrustedScript, the default policy answering same, then connected|calls|script(self.__ran+='n19,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|after TrustedScript, the default policy answering same, then connected|ran|n19,
+req|window|nodes|after TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n20,'
+req|window|nodes|after TrustedScript, the default policy answering same, into a connected empty script|calls|script(self.__ran+='n20,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|after TrustedScript, the default policy answering same, into a connected empty script|ran|n20,
+req|window|nodes|replaceWith string, the default policy answering same, then connected|result|ok string self.__ran+='n21,'
+req|window|nodes|replaceWith string, the default policy answering same, then connected|calls|script(self.__ran+='n21,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceWith string, the default policy answering same, then connected|ran|n21,
+req|window|nodes|replaceWith string, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n22,'
+req|window|nodes|replaceWith string, the default policy answering same, into a connected empty script|calls|script(0, TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceWith TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n23,'
+req|window|nodes|replaceWith TrustedScript, the default policy answering same, then connected|calls|script(self.__ran+='n23,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceWith TrustedScript, the default policy answering same, then connected|ran|n23,
+req|window|nodes|replaceWith TrustedScript, the default policy answering same, into a connected empty script|result|ok string self.__ran+='n24,'
+req|window|nodes|replaceWith TrustedScript, the default policy answering same, into a connected empty script|calls|script(0, TrustedScript, HTMLScriptElement text)
+req|window|nodes|text = trusted, then append TrustedScript, the default policy answering same|result|ok string self.__ran+='n25,';self.__ran+='n26,'
+req|window|nodes|text = trusted, then append TrustedScript, the default policy answering same|calls|script(self.__ran+='n25,';self.__ran+='n26,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|text = trusted, then append TrustedScript, the default policy answering same|ran|n25,n26,
+req|window|nodes|append TrustedScript, then text = the same trusted, the default policy answering same|result|ok string self.__ran+='n27,'
+req|window|nodes|append TrustedScript, then text = the same trusted, the default policy answering same|ran|n27,
+req|window|nodes|a div: append, textContent and innerText a string, the default policy answering same|result|ok string abc
+req|window|nodes|an SVG script: textContent a string, the default policy answering same|result|ok string b
+req|window|nodes|a script: outerText a string, the default policy answering same|result|ok string b
+req|window|nodes|append string, the default policy answering null, then connected|result|ok string self.__ran+='n28,'
+req|window|nodes|append string, the default policy answering null, then connected|calls|script(self.__ran+='n28,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|append string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n28,' target=#document
+req|window|nodes|append string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n29,'
+req|window|nodes|append string, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n29,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|append string, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n29,' target=#document
+req|window|nodes|append TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n30,'
+req|window|nodes|append TrustedScript, the default policy answering null, then connected|calls|script(self.__ran+='n30,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|append TrustedScript, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n30,' target=#document
+req|window|nodes|append TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n31,'
+req|window|nodes|append TrustedScript, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n31,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|append TrustedScript, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n31,' target=#document
+req|window|nodes|prepend string, the default policy answering null, then connected|result|ok string self.__ran+='n32,'
+req|window|nodes|prepend string, the default policy answering null, then connected|calls|script(self.__ran+='n32,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|prepend string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n32,' target=#document
+req|window|nodes|prepend string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n33,'
+req|window|nodes|prepend string, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n33,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|prepend string, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n33,' target=#document
+req|window|nodes|prepend TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n34,'
+req|window|nodes|prepend TrustedScript, the default policy answering null, then connected|calls|script(self.__ran+='n34,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|prepend TrustedScript, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n34,' target=#document
+req|window|nodes|prepend TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n35,'
+req|window|nodes|prepend TrustedScript, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n35,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|prepend TrustedScript, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n35,' target=#document
+req|window|nodes|replaceChildren string, the default policy answering null, then connected|result|ok string self.__ran+='n36,'
+req|window|nodes|replaceChildren string, the default policy answering null, then connected|calls|script(self.__ran+='n36,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceChildren string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n36,' target=#document
+req|window|nodes|replaceChildren string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n37,'
+req|window|nodes|replaceChildren string, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n37,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceChildren string, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n37,' target=#document
+req|window|nodes|replaceChildren TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n38,'
+req|window|nodes|replaceChildren TrustedScript, the default policy answering null, then connected|calls|script(self.__ran+='n38,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceChildren TrustedScript, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n38,' target=#document
+req|window|nodes|replaceChildren TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n39,'
+req|window|nodes|replaceChildren TrustedScript, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n39,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceChildren TrustedScript, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n39,' target=#document
+req|window|nodes|before string, the default policy answering null, then connected|result|ok string self.__ran+='n40,'
+req|window|nodes|before string, the default policy answering null, then connected|calls|script(self.__ran+='n40,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|before string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n40,' target=#document
+req|window|nodes|before string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n41,'
+req|window|nodes|before string, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n41,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|before string, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n41,' target=#document
+req|window|nodes|before TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n42,'
+req|window|nodes|before TrustedScript, the default policy answering null, then connected|calls|script(self.__ran+='n42,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|before TrustedScript, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n42,' target=#document
+req|window|nodes|before TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n43,'
+req|window|nodes|before TrustedScript, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n43,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|before TrustedScript, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n43,' target=#document
+req|window|nodes|after string, the default policy answering null, then connected|result|ok string self.__ran+='n44,'
+req|window|nodes|after string, the default policy answering null, then connected|calls|script(self.__ran+='n44,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|after string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n44,' target=#document
+req|window|nodes|after string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n45,'
+req|window|nodes|after string, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n45,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|after string, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n45,' target=#document
+req|window|nodes|after TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n46,'
+req|window|nodes|after TrustedScript, the default policy answering null, then connected|calls|script(self.__ran+='n46,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|after TrustedScript, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n46,' target=#document
+req|window|nodes|after TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n47,'
+req|window|nodes|after TrustedScript, the default policy answering null, into a connected empty script|calls|script(self.__ran+='n47,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|after TrustedScript, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n47,' target=#document
+req|window|nodes|replaceWith string, the default policy answering null, then connected|result|ok string self.__ran+='n48,'
+req|window|nodes|replaceWith string, the default policy answering null, then connected|calls|script(self.__ran+='n48,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceWith string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n48,' target=#document
+req|window|nodes|replaceWith string, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n49,'
+req|window|nodes|replaceWith string, the default policy answering null, into a connected empty script|calls|script(0, TrustedScript, HTMLScriptElement text) ; script(self.__ran+='n49,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceWith string, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p0 target=#document ; task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n49,' target=#document
+req|window|nodes|replaceWith TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n50,'
+req|window|nodes|replaceWith TrustedScript, the default policy answering null, then connected|calls|script(self.__ran+='n50,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceWith TrustedScript, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n50,' target=#document
+req|window|nodes|replaceWith TrustedScript, the default policy answering null, into a connected empty script|result|ok string self.__ran+='n51,'
+req|window|nodes|replaceWith TrustedScript, the default policy answering null, into a connected empty script|calls|script(0, TrustedScript, HTMLScriptElement text) ; script(self.__ran+='n51,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|replaceWith TrustedScript, the default policy answering null, into a connected empty script|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p0 target=#document ; task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n51,' target=#document
+req|window|nodes|text = trusted, then append TrustedScript, the default policy answering null|result|ok string self.__ran+='n52,';self.__ran+='n53,'
+req|window|nodes|text = trusted, then append TrustedScript, the default policy answering null|calls|script(self.__ran+='n52,';self.__ran+='n53,', TrustedScript, HTMLScriptElement text)
+req|window|nodes|text = trusted, then append TrustedScript, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n52,';self.__ran+='n53,' target=#document
+req|window|nodes|append TrustedScript, then text = the same trusted, the default policy answering null|result|ok string self.__ran+='n54,'
+req|window|nodes|append TrustedScript, then text = the same trusted, the default policy answering null|ran|n54,
+req|window|nodes|a div: append, textContent and innerText a string, the default policy answering null|result|ok string abc
+req|window|nodes|an SVG script: textContent a string, the default policy answering null|result|ok string b
+req|window|nodes|a script: outerText a string, the default policy answering null|result|ok string b

@@ -1,0 +1,321 @@
+none|window|member|Element.setHTMLUnsafe absent|result|ok string sync -
+none|window|member|Element.setHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Element.setHTMLUnsafe null|result|ok string sync -
+none|window|member|Element.setHTMLUnsafe {}|result|ok string sync -
+none|window|member|Element.setHTMLUnsafe true|result|ok string sync x,
+none|window|member|Element.setHTMLUnsafe true|ran|x,
+none|window|member|Element.setHTMLUnsafe false|result|ok string sync -
+none|window|member|Element.setHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Element.setHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|Element.setHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|Element.setHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|Element.setHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|Element.setHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|Element.appendHTMLUnsafe absent|result|ok string sync -
+none|window|member|Element.appendHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Element.appendHTMLUnsafe null|result|ok string sync -
+none|window|member|Element.appendHTMLUnsafe {}|result|ok string sync -
+none|window|member|Element.appendHTMLUnsafe true|result|ok string sync x,
+none|window|member|Element.appendHTMLUnsafe true|ran|x,
+none|window|member|Element.appendHTMLUnsafe false|result|ok string sync -
+none|window|member|Element.appendHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Element.appendHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|Element.appendHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|Element.appendHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|Element.appendHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|Element.appendHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|Element.prependHTMLUnsafe absent|result|ok string sync -
+none|window|member|Element.prependHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Element.prependHTMLUnsafe null|result|ok string sync -
+none|window|member|Element.prependHTMLUnsafe {}|result|ok string sync -
+none|window|member|Element.prependHTMLUnsafe true|result|ok string sync x,
+none|window|member|Element.prependHTMLUnsafe true|ran|x,
+none|window|member|Element.prependHTMLUnsafe false|result|ok string sync -
+none|window|member|Element.prependHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Element.prependHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|Element.prependHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|Element.prependHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|Element.prependHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|Element.prependHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|Element.beforeHTMLUnsafe absent|result|ok string sync -
+none|window|member|Element.beforeHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Element.beforeHTMLUnsafe null|result|ok string sync -
+none|window|member|Element.beforeHTMLUnsafe {}|result|ok string sync -
+none|window|member|Element.beforeHTMLUnsafe true|result|ok string sync x,
+none|window|member|Element.beforeHTMLUnsafe true|ran|x,
+none|window|member|Element.beforeHTMLUnsafe false|result|ok string sync -
+none|window|member|Element.beforeHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Element.beforeHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|Element.beforeHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|Element.beforeHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|Element.beforeHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|Element.beforeHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|Element.afterHTMLUnsafe absent|result|ok string sync -
+none|window|member|Element.afterHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Element.afterHTMLUnsafe null|result|ok string sync -
+none|window|member|Element.afterHTMLUnsafe {}|result|ok string sync -
+none|window|member|Element.afterHTMLUnsafe true|result|ok string sync x,
+none|window|member|Element.afterHTMLUnsafe true|ran|x,
+none|window|member|Element.afterHTMLUnsafe false|result|ok string sync -
+none|window|member|Element.afterHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Element.afterHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|Element.afterHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|Element.afterHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|Element.afterHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|Element.afterHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|Element.replaceWithHTMLUnsafe absent|result|ok string sync -
+none|window|member|Element.replaceWithHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Element.replaceWithHTMLUnsafe null|result|ok string sync -
+none|window|member|Element.replaceWithHTMLUnsafe {}|result|ok string sync -
+none|window|member|Element.replaceWithHTMLUnsafe true|result|ok string sync x,
+none|window|member|Element.replaceWithHTMLUnsafe true|ran|x,
+none|window|member|Element.replaceWithHTMLUnsafe false|result|ok string sync -
+none|window|member|Element.replaceWithHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Element.replaceWithHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|Element.replaceWithHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|Element.replaceWithHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|Element.replaceWithHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|Element.replaceWithHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|Text.beforeHTMLUnsafe absent|result|ok string sync -
+none|window|member|Text.beforeHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Text.beforeHTMLUnsafe null|result|ok string sync -
+none|window|member|Text.beforeHTMLUnsafe {}|result|ok string sync -
+none|window|member|Text.beforeHTMLUnsafe true|result|ok string sync x,
+none|window|member|Text.beforeHTMLUnsafe true|ran|x,
+none|window|member|Text.beforeHTMLUnsafe false|result|ok string sync -
+none|window|member|Text.beforeHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Text.beforeHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|Text.beforeHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|Text.beforeHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|Text.beforeHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|Text.beforeHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|Comment.replaceWithHTMLUnsafe absent|result|ok string sync -
+none|window|member|Comment.replaceWithHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Comment.replaceWithHTMLUnsafe null|result|ok string sync -
+none|window|member|Comment.replaceWithHTMLUnsafe {}|result|ok string sync -
+none|window|member|Comment.replaceWithHTMLUnsafe true|result|ok string sync x,
+none|window|member|Comment.replaceWithHTMLUnsafe true|ran|x,
+none|window|member|Comment.replaceWithHTMLUnsafe false|result|ok string sync -
+none|window|member|Comment.replaceWithHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Comment.replaceWithHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|Comment.replaceWithHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|Comment.replaceWithHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|Comment.replaceWithHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|Comment.replaceWithHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|ShadowRoot.setHTMLUnsafe absent|result|ok string sync -
+none|window|member|ShadowRoot.setHTMLUnsafe undefined|result|ok string sync -
+none|window|member|ShadowRoot.setHTMLUnsafe null|result|ok string sync -
+none|window|member|ShadowRoot.setHTMLUnsafe {}|result|ok string sync -
+none|window|member|ShadowRoot.setHTMLUnsafe true|result|ok string sync x,
+none|window|member|ShadowRoot.setHTMLUnsafe true|ran|x,
+none|window|member|ShadowRoot.setHTMLUnsafe false|result|ok string sync -
+none|window|member|ShadowRoot.setHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|ShadowRoot.setHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|ShadowRoot.setHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|ShadowRoot.setHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|ShadowRoot.setHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|ShadowRoot.setHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|ShadowRoot.appendHTMLUnsafe absent|result|ok string sync -
+none|window|member|ShadowRoot.appendHTMLUnsafe undefined|result|ok string sync -
+none|window|member|ShadowRoot.appendHTMLUnsafe null|result|ok string sync -
+none|window|member|ShadowRoot.appendHTMLUnsafe {}|result|ok string sync -
+none|window|member|ShadowRoot.appendHTMLUnsafe true|result|ok string sync x,
+none|window|member|ShadowRoot.appendHTMLUnsafe true|ran|x,
+none|window|member|ShadowRoot.appendHTMLUnsafe false|result|ok string sync -
+none|window|member|ShadowRoot.appendHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|ShadowRoot.appendHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|ShadowRoot.appendHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|ShadowRoot.appendHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|ShadowRoot.appendHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|ShadowRoot.appendHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|ShadowRoot.prependHTMLUnsafe absent|result|ok string sync -
+none|window|member|ShadowRoot.prependHTMLUnsafe undefined|result|ok string sync -
+none|window|member|ShadowRoot.prependHTMLUnsafe null|result|ok string sync -
+none|window|member|ShadowRoot.prependHTMLUnsafe {}|result|ok string sync -
+none|window|member|ShadowRoot.prependHTMLUnsafe true|result|ok string sync x,
+none|window|member|ShadowRoot.prependHTMLUnsafe true|ran|x,
+none|window|member|ShadowRoot.prependHTMLUnsafe false|result|ok string sync -
+none|window|member|ShadowRoot.prependHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|ShadowRoot.prependHTMLUnsafe {runScripts: 1}|result|ok string sync x,
+none|window|member|ShadowRoot.prependHTMLUnsafe {runScripts: 1}|ran|x,
+none|window|member|ShadowRoot.prependHTMLUnsafe {runScripts: "false"}|result|ok string sync x,
+none|window|member|ShadowRoot.prependHTMLUnsafe {runScripts: "false"}|ran|x,
+none|window|member|ShadowRoot.prependHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe absent|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe undefined|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe null|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe {}|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe true|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe false|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe {runScripts: undefined}|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe {runScripts: 1}|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe {runScripts: "false"}|result|ok string sync -
+none|window|member|Document.parseHTMLUnsafe {runScripts: null}|result|ok string sync -
+none|window|what|two, in order|result|ok string sync 1,2,
+none|window|what|two, in order|ran|1,2,
+none|window|what|one sees what follows it|result|ok string sync there,
+none|window|what|one sees what follows it|ran|there,
+none|window|what|one sees the parent filled|result|ok string sync 2,
+none|window|what|one sees the parent filled|ran|2,
+none|window|what|currentScript|result|ok string sync me,
+none|window|what|currentScript|ran|me,
+none|window|what|src|result|ok string sync -
+none|window|what|src|ran|mark,
+none|window|what|src then inline|result|ok string sync inline,
+none|window|what|src then inline|ran|inline,mark,
+none|window|what|two src in order|result|ok string sync -
+none|window|what|two src in order|ran|mark,mark,
+none|window|what|src: async and defer as parsed|result|ok string sync - answered string true/false true/false true/true
+none|window|what|src: async and defer as parsed|ran|mark,mark,mark,
+none|window|what|a module|result|ok string sync -
+none|window|what|a module|ran|m,
+none|window|what|type text/plain|result|ok string sync -
+none|window|what|nomodule|result|ok string sync -
+none|window|what|nested in an element|result|ok string sync in,
+none|window|what|nested in an element|ran|in,
+none|window|what|in a template|result|ok string sync -
+none|window|what|in a declarative shadow root|result|ok string sync d,
+none|window|what|in a declarative shadow root|ran|d,
+none|window|what|in an svg, an svg script|result|ok string sync -
+none|window|what|in an iframe srcdoc|result|ok string sync -
+none|window|what|in an iframe srcdoc|ran|doc,
+none|window|what|one removes the next|result|ok string sync 1,
+none|window|what|one removes the next|ran|1,
+none|window|what|one empties the parent|result|ok string sync 1, answered number 0
+none|window|what|one empties the parent|ran|1,
+none|window|what|one that throws, then another|result|ok string sync 1,2,
+none|window|what|one that throws, then another|ran|1,2,
+none|window|what|an empty script, then given text|result|ok string sync later, answered string later,
+none|window|what|an empty script, then given text|ran|later,
+none|window|what|a script that sets the same member|result|ok string sync 1,2,
+none|window|what|a script that sets the same member|ran|1,2,
+none|window|later|false, then cloned and connected|result|ok string 
+none|window|later|false, then moved|result|ok string 
+none|window|later|true on a detached element, then connected|result|ok string detached  connected d,
+none|window|later|true on a detached element, then connected|ran|d,
+none|window|later|false on a detached element, then connected|result|ok string 
+none|window|later|true on a template, its content then connected|result|ok string before  after t,
+none|window|later|true on a template, its content then connected|ran|t,
+none|window|later|false on a template, its content then connected|result|ok string 
+none|window|later|true run once, then cloned|result|ok string r,
+none|window|later|true run once, then cloned|ran|r,
+none|window|later|true into a made document|result|ok string there  here 
+none|window|nested|innerHTML, cloned in|result|ok string 
+none|window|nested|innerHTML, moved in|result|ok string 
+none|window|nested|insertAdjacentHTML, cloned in|result|ok string 
+none|window|nested|insertAdjacentHTML, moved in|result|ok string 
+none|window|nested|setHTMLUnsafe, absent, cloned in|result|ok string 
+none|window|nested|setHTMLUnsafe, absent, moved in|result|ok string 
+none|window|nested|setHTMLUnsafe, true, cloned in|result|ok string n,
+none|window|nested|setHTMLUnsafe, true, cloned in|ran|n,
+none|window|nested|setHTMLUnsafe, true, moved in|result|ok string n,
+none|window|nested|setHTMLUnsafe, true, moved in|ran|n,
+none|window|nested|DOMParser, cloned in|result|ok string n,
+none|window|nested|DOMParser, cloned in|ran|n,
+none|window|nested|DOMParser, moved in|result|ok string n,
+none|window|nested|DOMParser, moved in|ran|n,
+none|window|nested|parseHTMLUnsafe, cloned in|result|ok string n,
+none|window|nested|parseHTMLUnsafe, cloned in|ran|n,
+none|window|nested|parseHTMLUnsafe, moved in|result|ok string n,
+none|window|nested|parseHTMLUnsafe, moved in|ran|n,
+none|window|nested|a made document, written, cloned in|result|ok string n,
+none|window|nested|a made document, written, cloned in|ran|n,
+none|window|nested|a made document, written, moved in|result|ok string n,
+none|window|nested|a made document, written, moved in|ran|n,
+none|window|nested|createContextualFragment, cloned in|result|ok string n,
+none|window|nested|createContextualFragment, cloned in|ran|n,
+none|window|nested|createContextualFragment, moved in|result|ok string n,
+none|window|nested|createContextualFragment, moved in|ran|n,
+none|window|nested|a template in a template, innerHTML, cloned in|result|ok string 
+none|window|nested|a template in a template, innerHTML, moved in|result|ok string 
+none|window|nested|async in a template, true|result|ok boolean true
+none|window|nested|async in a template, absent|result|ok boolean false
+none|window|nested|async in a declarative root, true|result|ok boolean true
+none|window|nested|async in a declarative root, true|ran|d,
+none|window|nested|async in a clonable declarative root, true|result|ok boolean true
+none|window|nested|async in a clonable declarative root, true|ran|d,
+none|window|unclosed|setHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|setHTMLUnsafe, true, after one that is closed|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, true, after one that is closed|calls|connected  ; given text  ; cloned 
+none|window|unclosed|setHTMLUnsafe, true, no text|result|ok string self.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, true, no text|calls|connected  ; given text  ; cloned 
+none|window|unclosed|setHTMLUnsafe, true, an end tag cut short|result|ok string self.__ran+="u,";</scriptself.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, true, an end tag cut short|calls|connected  ; given text  ; cloned 
+none|window|unclosed|setHTMLUnsafe, true, an svg script|result|ok undefined undefined
+none|window|unclosed|setHTMLUnsafe, true, an svg script|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|setHTMLUnsafe, true, an svg script|ran|u,t,
+none|window|unclosed|setHTMLUnsafe, absent|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|setHTMLUnsafe, absent|calls|connected  ; given text  ; cloned 
+none|window|unclosed|appendHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|appendHTMLUnsafe, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|innerHTML|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|innerHTML|calls|connected  ; given text  ; cloned 
+none|window|unclosed|detached setHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|detached setHTMLUnsafe, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|createContextualFragment|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|createContextualFragment|calls|connected  ; given text  ; cloned 
+none|window|unclosed|parseHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|parseHTMLUnsafe, true|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|parseHTMLUnsafe, true|ran|u,t,
+none|window|unclosed|parseHTMLUnsafe, absent|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|parseHTMLUnsafe, absent|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|parseHTMLUnsafe, absent|ran|u,t,
+none|window|unclosed|DOMParser|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|DOMParser|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|DOMParser|ran|u,t,
+none|window|unclosed|a made document, written|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|a made document, written|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|a made document, written|ran|u,t,
+none|window|unclosed|in a template, setHTMLUnsafe, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|in a template, setHTMLUnsafe, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|in a template, DOMParser|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|in a template, DOMParser|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|in a template, DOMParser|ran|u,t,
+none|window|unclosed|in a declarative root, true|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|in a declarative root, true|calls|connected  ; given text  ; cloned 
+none|window|unclosed|a frame's document, written|result|ok string self.__ran+="u,";self.__ran+="t,";
+none|window|unclosed|a frame's document, written|calls|connected  ; given text  ; cloned u,t,
+none|window|unclosed|a frame's document, written|ran|u,t,
+none|window|unclosed|a frame's document, written, given text there|result|ok undefined undefined
+none|window|unclosed|a frame's document, written, given text there|calls|given text  ; cloned u,t,
+none|window|unclosed|a frame's document, written, given text there|ran|u,t,
+none|window|unclosed|a script still being read, moved, then read to its end|result|ok string parent.__ran+="u,";parent.__ran+="w,";
+none|window|unclosed|a script still being read, moved, then read to its end|calls|moved  ; moved here  ; moved back  ; read u,w,
+none|window|unclosed|a script still being read, moved, then read to its end|ran|u,w,
+none|window|order|the getters read|result|ok string runScripts,sanitizer
+none|window|order|parseHTMLUnsafe's getters read|result|ok string sanitizer
+none|window|order|a getter that throws|result|ok string throws RangeError: mine sync -0
+none|window|order|the markup's toString, then the options|result|ok string markup,runScripts
+none|window|order|mutation records and microtasks|result|ok undefined undefined
+none|window|order|mutation records and microtasks|calls|one ; two ; returned ; later micro ; later records 1
+none|window|order|custom elements beside|result|ok undefined undefined
+none|window|order|custom elements beside|calls|script ; connected a ; connected b
+none|window|compare|createContextualFragment|result|ok string sync 1,2, async true
+none|window|compare|createContextualFragment|ran|1,2,mark,
+none|window|policy|input true, answered as given|result|ok string sync p,
+none|window|policy|input true, answered as given|calls|runScripts=true
+none|window|policy|input true, answered as given|ran|p,
+none|window|policy|input 1, answered as given|result|ok string sync p,
+none|window|policy|input 1, answered as given|calls|runScripts=true
+none|window|policy|input 1, answered as given|ran|p,
+none|window|policy|input null, answered as given|result|ok string sync -
+none|window|policy|input null, answered as given|calls|runScripts=false
+none|window|policy|input true, answered {}|result|ok string sync -
+none|window|policy|input true, answered null|result|ok string sync -
+none|window|policy|input {}, answered true|result|ok string sync p,
+none|window|policy|input {}, answered true|ran|p,
+none|window|policy|input none, answered "false"|result|ok string sync p,
+none|window|policy|input none, answered "false"|ran|p,
+none|window|policy|an answer changed later|result|ok string sync -
+none|window|policy|an answer whose getter throws|result|ok string throws RangeError: mine sync -
+none|window|policy|the getters read|result|ok string sync p,
+none|window|policy|the getters read|calls|in runScripts ; in sanitizer ; called ; out runScripts ; out sanitizer ; made
+none|window|policy|the getters read|ran|p,
+none|window|policy|trusted options as the input|result|ok string sync -
+none|window|policy|trusted options as the input|calls|runScripts=false
+none|window|policy|own properties of the options object|result|ok string 
+none|window|policy|a runScripts property put on the options object|result|ok string sync -
+none|window|policy|parseHTMLUnsafe|result|ok string sync -
+none|window|what|document.write inside|result|ok string sync w, answered string [object HTMLParagraphElement]
+none|window|what|document.write inside|ran|w,

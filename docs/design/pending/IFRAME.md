@@ -1761,9 +1761,10 @@ there. Chrome's answers are the same for an archive; for a PDF it fires
 `load` and commits the viewer's document, and here no document came (the
 PDF row of DEBTS.md has the cost). A file that comes for a frame nobody can
 see is said and not offered (DEBTS.md). `object` and `embed` load nothing
-here. Cases: `tools/test_yonder_frame_line.inc`, in the same group; the
-captures are `named/chrome_born.txt`; the page read by eye is
-`tools/pages/frame-embed.html`.
+here. Cases: `tools/test_yonder_frame_line.inc`, in the same group;
+`tools/test_yonder_frame_file_mutants.py` breaks this section's rules and
+those of the one above; the captures are `named/chrome_born.txt`; the page
+read by eye is `tools/pages/frame-embed.html`.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
@@ -2937,9 +2938,8 @@ the document `about:blank`; kit `chrome_f35_class.txt`).
 **Who fires it (libdom, frames.h § THE BORN BLANK'S LOAD).** Four doors,
 each in tree order, each taking the debt whether or not anything hears
 the load: a verb's move (`d_tree_change` collects the iframes with the
-scripts and runs both after the move, `d_connected_run`), innerHTML and
-`setHTMLUnsafe` (which replace the children by another road,
-`d_births_under`), a written parse's `write()` and `close()` (before each
+scripts and runs both after the move, `d_connected_run`), innerHTML
+(which replaces the children by another road, `d_births_under`), a written parse's `write()` and `close()` (before each
 script the parse runs inside the call and before its end,
 `d_births_nested`, which walks the document only when its placement stamp
 has moved since the window's last walk, so a write that placed no iframe

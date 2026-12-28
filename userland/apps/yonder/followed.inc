@@ -44,6 +44,7 @@ typedef struct Followed {
     way_ask_t way;
     uint64_t at_us;
     os64_dom_blob_t *blob;              // held
+    way_csp_list_t *policies;           // held (followed_policies)
     char url[];                         // the whole address, its fragment included
 } Followed;
 
@@ -51,6 +52,7 @@ static void followed_free(Followed *f)
 {
     os64_page_request_free(&f->request);
     os64_dom_blob_release(f->blob);
+    way_csp_release(f->policies);
     os64_free(f);
 }
 
@@ -77,7 +79,7 @@ static void followed_perform(Page *p)
     Followed *f = followed_take(p);
     PageAsk ask = {.from = f->from.source_url, .origin = &f->from.source_origin, .by_person = f->by_person,
                    .replace = f->replace, .base = f->from.source_base[0] != '\0' ? f->from.source_base : NULL,
-                   .encrypted = f->from.source_encrypted, .at_us = f->at_us, .blob = f->blob,
+                   .encrypted = f->from.source_encrypted, .at_us = f->at_us, .blob = f->blob, .policies = f->policies,
                    .request = &f->request, .way = f->way, .sandbox = (uint32_t)f->from.restrictions,
                    .activated = f->activated};
     page_navigate(p, f->url, &ask);
@@ -107,6 +109,18 @@ static bool followed_leaves(const Page *p)
 {
     return p->followed != NULL && (p->followed->request.method == OS64_PAGE_METHOD_POST ||
                                    !page_place(p, p->followed->url));
+}
+
+// The policies a document that `asker`'s link or form to `url` makes in
+// `target` takes, as they stand now, held (TRUSTED_TYPES.md § 5.3): the
+// asker's, but for about:srcdoc, whose document is made of the one holding
+// the iframe, whoever asks (libdom's navigation_policies, for a location).
+static way_csp_list_t *followed_policies(Page *asker, Page *target, const char *url)
+{
+    static const char kSrcdoc[] = "about:srcdoc";
+    bool srcdoc = target->parent != NULL && before_fragment(url) == sizeof(kSrcdoc) - 1 &&
+                  os64_memcmp(url, kSrcdoc, sizeof(kSrcdoc) - 1) == 0;
+    return page_policies(srcdoc ? target->parent : asker);
 }
 
 // Whether something waits that takes `p` to another document.
@@ -429,6 +443,7 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
     f->way = !link ? WAY_ASK_SEND : by_person ? WAY_ASK_NEVER : WAY_ASK_GO;
     f->at_us = (uint64_t)yonder_now_us();
     f->blob = os64_dom_blob_hold(blob);
+    f->policies = followed_policies(c, target, f->url);
     followed_drop(target);
     target->followed = f;
     s_pages_followed++;

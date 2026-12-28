@@ -1,0 +1,56 @@
+req|window|parsed|left|result|ok undefined undefined
+req|window|parsed|left|calls|later changed ; later asked ; later ran in the frame ; later to its end ; later the next ; later connected again
+req|window|parsed|left, null answered|result|ok undefined undefined
+req|window|parsed|left, null answered|calls|later changed ; later asked ; later the next ; later connected again ; later asked ; later ran in the frame ; later to its end ; later heard HTMLScriptElement text
+req|window|parsed|removed|result|ok undefined undefined
+req|window|parsed|removed|calls|later changed ; later asked ; later the next ; later connected again ; later asked ; later ran in the frame ; later to its end
+req|window|parsed|removed, null answered|result|ok undefined undefined
+req|window|parsed|removed, null answered|calls|later changed ; later asked ; later the next ; later connected again ; later asked ; later ran in the frame ; later to its end ; later heard HTMLScriptElement text
+req|window|parsed|moved|result|ok undefined undefined
+req|window|parsed|moved|calls|later changed ; later asked ; later asked ; later ran in the frame ; later to its end ; later ran in the frame ; later to its end ; later the next ; later connected again
+req|window|parsed|moved, null answered|result|ok undefined undefined
+req|window|parsed|moved, null answered|calls|later changed ; later asked ; later asked ; later ran in the frame ; later to its end ; later the next ; later connected again ; later heard HTMLScriptElement text
+req|window|parsed|fresh|result|ok undefined undefined
+req|window|parsed|fresh|calls|later changed ; later asked ; later asked ; later the next ; later in no window
+req|window|parsed|fresh, null answered|result|ok undefined undefined
+req|window|parsed|fresh, null answered|calls|later changed ; later asked ; later asked ; later the next ; later in no window ; later heard HTMLScriptElement text
+req|window|parsed|freshback|result|ok undefined undefined
+req|window|parsed|freshback|calls|later changed ; later asked ; later asked ; later ran in the frame ; later to its end ; later the next ; later connected again
+req|window|parsed|freshback, null answered|result|ok undefined undefined
+req|window|parsed|freshback, null answered|calls|later changed ; later asked ; later asked ; later the next ; later connected again ; later heard HTMLScriptElement text
+req|window|parsed|page|result|ok undefined undefined
+req|window|parsed|page|calls|later changed ; later asked ; later the next ; later in the page
+req|window|parsed|page, null answered|result|ok undefined undefined
+req|window|parsed|page, null answered|calls|later changed ; later asked ; later the next ; later in the page ; later heard HTMLScriptElement text
+req|window|parsed|pageback|result|ok undefined undefined
+req|window|parsed|pageback|calls|later changed ; later asked ; later asked ; later ran in the frame ; later to its end ; later ran in the frame ; later to its end ; later the next ; later connected again
+req|window|parsed|pageback, null answered|result|ok undefined undefined
+req|window|parsed|pageback, null answered|calls|later changed ; later asked ; later asked ; later ran in the frame ; later to its end ; later the next ; later connected again ; later heard HTMLScriptElement text
+req|window|parsed|type|result|ok undefined undefined
+req|window|parsed|type|calls|later changed ; later asked ; later the next ; later connected again ; later asked ; later ran in the frame ; later to its end
+req|window|parsed|type, null answered|result|ok undefined undefined
+req|window|parsed|type, null answered|calls|later changed ; later asked ; later the next ; later connected again ; later asked ; later ran in the frame ; later to its end ; later heard HTMLScriptElement text
+req|window|parsed|src|result|ok undefined undefined
+req|window|parsed|src|calls|later changed ; later asked ; later asked ; later the file ran in the frame ; later the file ran in the frame ; later the next ; later connected again
+req|window|parsed|src, null answered|result|ok undefined undefined
+req|window|parsed|src, null answered|calls|later changed ; later asked ; later asked ; later heard HTMLScriptElement text ; later the file ran in the frame ; later the file ran in the frame ; later the next ; later connected again
+req|window|parsed|text|result|ok undefined undefined
+req|window|parsed|text|calls|later changed ; later asked ; later ran in the frame ; later to its end ; later the next ; later connected again
+req|window|parsed|text, null answered|result|ok undefined undefined
+req|window|parsed|text, null answered|calls|later changed ; later asked ; later the next ; later connected again ; later asked ; later heard HTMLScriptElement text
+req|window|parsed|emptied|result|ok undefined undefined
+req|window|parsed|emptied|calls|later changed ; later asked ; later ran in the frame ; later to its end ; later the next ; later connected again
+req|window|parsed|emptied, null answered|result|ok undefined undefined
+req|window|parsed|emptied, null answered|calls|later changed ; later asked ; later the next ; later connected again ; later heard HTMLScriptElement text
+req|window|parsed|open|result|ok undefined undefined
+req|window|parsed|open|calls|later changed ; later asked ; later ran in the frame ; later to its end ; later the next ; later connected again
+req|window|parsed|open, null answered|result|ok undefined undefined
+req|window|parsed|open, null answered|calls|later changed ; later asked ; later the next ; later connected again ; later asked ; later ran in the frame ; later to its end ; later heard HTMLScriptElement text
+req|window|parsed|frame|result|ok undefined undefined
+req|window|parsed|frame|calls|later changed ; later asked
+req|window|parsed|frame, null answered|result|ok undefined undefined
+req|window|parsed|frame, null answered|calls|later changed ; later asked
+req|window|parsed|again|result|ok undefined undefined
+req|window|parsed|again|calls|later changed ; later asked ; later asked ; later ran in the frame ; later to its end ; later ran in the frame ; later to its end ; later the next ; later connected again
+req|window|parsed|again, null answered|result|ok undefined undefined
+req|window|parsed|again, null answered|calls|later changed ; later asked ; later asked ; later ran in the frame ; later to its end ; later the next ; later connected again ; later heard HTMLScriptElement text

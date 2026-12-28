@@ -1,0 +1,128 @@
+<!DOCTYPE html><body><script>
+// The other callbacks whose answer is needed at once, a stream's among
+// them, given to the page's objects before a frame goes and after: the
+// page's functions handed over by the frame's code, then the frame's
+// functions handed over by the page's. Each row says what came back or was
+// thrown, or what a promise settled to, and whose: the window whose
+// prototype it has.
+var out = [], runs = [], f = document.createElement('iframe'), going = location.search === '?navigated' || !!window.navigated;
+document.body.appendChild(f);
+var root = document.createElement('div');
+root.innerHTML = '<p></p><i></i>';
+var w = f.contentWindow;
+function whose(v) {
+    var names = ['Error', 'TypeError', 'RangeError', 'DOMException', 'Object'], p = Object.getPrototypeOf(v);
+    function of(o) { return names.some(function (n) { return o[n].prototype === p; }); }
+    return of(window) ? 'page' : of(W) ? 'frame' : 'neither';
+}
+var W = {}; ['Error', 'TypeError', 'RangeError', 'DOMException', 'Object'].forEach(function (n) { W[n] = w[n]; });
+function thrown(e) { return e === null || typeof e !== 'object' ? String(e) : e.name + ' of the ' + whose(e) + ': ' + e.message; }
+function show(v) { return v === null || typeof v !== 'object' ? String(v) : v.nodeName ? v.nodeName : 'done' in v ? '{' + v.value + ', ' + v.done + '}' : Object.prototype.toString.call(v); }
+function ran() { var r = runs.length ? ', ran ' + runs.join(' ') : ', none ran'; runs = []; return r; }
+function t(n, g) { var line; runs = []; try { line = n + ' = ' + show(g()); } catch (e) { line = n + ' throws ' + thrown(e); } out.push(line + ran()); }
+async function a(n, g) { var line; runs = []; try { line = n + ' = ' + show(await g()); } catch (e) { line = n + ' rejects ' + thrown(e); } out.push(line + ran()); }
+function body(name, answer) { return function (x) { runs.push(name); return typeof answer === 'function' ? answer(x) : answer; }; }
+var wrapped = w.Function('f', 'return function (x) { return f(x); }'), fn = body;
+
+// What the frame's code does. The page calls it, and it calls the page's
+// objects itself, so its window is the one handing the callback over.
+function hands(o) {
+    return {
+        walker: o.Function('d', 'r', 'f', 'return d.createTreeWalker(r, 1, f)'),
+        iterator: o.Function('d', 'r', 'f', 'return d.createNodeIterator(r, 1, f)'),
+        each: o.Function('o', 'f', 'return o.forEach(f)'),
+        stream: o.Function('C', 'a', 'b', 'c', 'return new C(a, b, c)')
+    };
+}
+var theirs, ways = [['the frame\'s code', hands(w), body], ['the frame\'s functions', hands(window), function (name, answer) { return wrapped(body(name, answer)); }]];
+var params = new URLSearchParams('a=1&b=2'), headers = new Headers({a: '1', b: '2'}), form = new FormData();
+form.append('a', '1'); form.append('b', '2');
+var made = {};
+function walks(state, live) {
+    [['TreeWalker', 'walker'], ['NodeIterator', 'iterator']].forEach(function (row) {
+        [['a function', fn('filter', 1)], ['an object', {acceptNode: fn('acceptNode', 1)}]].forEach(function (filter) {
+            var name = row[0] + ', ' + filter[0], key = state.split(', ')[1] + name;
+            if (live) made[key] = theirs[row[1]](document, root, filter[1]);
+            var walk;
+            t(state + ', ' + name + ', made earlier, nextNode', function () { return made[key].nextNode(); });
+            t(state + ', ' + name + ', made now', function () { return walk = theirs[row[1]](document, root, filter[1]); });
+            t(state + ', ' + name + ', its filter', function () { return walk.filter === filter[1]; });
+            t(state + ', ' + name + ', its nextNode', function () { return walk.nextNode(); });
+        });
+    });
+    [['URLSearchParams', params], ['Headers', headers], ['FormData', form]].forEach(function (row) {
+        t(state + ', ' + row[0] + ', forEach', function () { return theirs.each(row[1], fn('pair')); });
+    });
+}
+function source(start) {
+    var s = {pull: fn('pull', function (c) { c.enqueue('chunk'); }), cancel: fn('cancel')};
+    if (start) s.start = fn('start');
+    return s;
+}
+function bytes() { return {type: 'bytes', pull: fn('pull', function (c) { c.enqueue(new Uint8Array(1)); }), cancel: fn('cancel')}; }
+function sink(start) {
+    var s = {write: fn('write'), close: fn('close'), abort: fn('abort')};
+    if (start) s.start = fn('start');
+    return s;
+}
+function transformer(start) {
+    var s = {transform: fn('transform', function (x) { return x; }), flush: fn('flush'), cancel: fn('cancel')};
+    if (start) s.start = fn('start');
+    return s;
+}
+function lazy(size) { return size ? {highWaterMark: 0, size: fn('size', 1)} : {highWaterMark: 0}; }
+var kinds = {
+    'a source': function () { return theirs.stream(ReadableStream, source(false), lazy(false)); },
+    'a byte source': function () { return theirs.stream(ReadableStream, bytes(), lazy(false)); },
+    'a sink': function () { return theirs.stream(WritableStream, sink(false), {highWaterMark: 1}); },
+    'a sink with a size': function () { return theirs.stream(WritableStream, {}, {highWaterMark: 1, size: fn('size', 1)}); },
+    'a transformer': function () { return theirs.stream(TransformStream, transformer(false), {highWaterMark: 1}, {highWaterMark: 1}); }
+};
+// What each stream is asked, of its reader or writer, and then what that
+// one's `closed` has come to.
+function lock(kind, s) { return kind.indexOf('source') > 0 ? s.getReader() : (s.writable || s).getWriter(); }
+var acts = {
+    'a source': [['read', function (s, l) { return l.read(); }], ['cancel', function (s, l) { return l.cancel('why'); }]],
+    'a byte source': [['read', function (s, l) { return l.read().then(function (r) { return r.done; }); }], ['cancel', function (s, l) { return l.cancel('why'); }]],
+    'a sink': [['write', function (s, l) { return l.write('x'); }], ['close', function (s, l) { return l.close(); }], ['abort', function (s, l) { return l.abort('why'); }]],
+    'a sink with a size': [['write', function (s, l) { return l.write('x'); }]],
+    'a transformer': [['write', function (s, l) { return l.write('x'); }], ['close', function (s, l) { return l.close(); }],
+                      ['cancel', function (s) { return s.readable.cancel('why'); }]]
+};
+async function later() { for (var i = 0; i < 20; i++) await null; return 'pending'; }
+async function act(name, kind, i, make) {
+    var l;
+    await a(name, function () { var s = make(); l = lock(kind, s); return acts[kind][i][1](s, l); });
+    if (l) await a(name + ', then its closed', function () { return Promise.race([l.closed, later()]); });
+}
+async function streams(state, live) {
+    for (var kind in kinds) for (var i = 0; i < acts[kind].length; i++) {
+        var name = kind + ', ' + acts[kind][i][0], key = state.split(', ')[1] + name;
+        if (!live) await act(state + ', ' + name + ', made earlier', kind, i, function () { return made[key]; });
+        await act(state + ', ' + name + ', made now', kind, i, kinds[kind]);
+        if (live) made[key] = kinds[kind]();
+    }
+    t(state + ', a source with a start, made', function () { return theirs.stream(ReadableStream, source(true), lazy(false)); });
+    t(state + ', a sink with a start, made', function () { return theirs.stream(WritableStream, sink(true)); });
+    t(state + ', a transformer with a start, made', function () { return theirs.stream(TransformStream, transformer(true)); });
+}
+async function all(state) {
+    for (var i = 0; i < ways.length; i++) {
+        theirs = ways[i][1]; fn = ways[i][2];
+        walks(state + ', ' + ways[i][0], state === 'live');
+        await streams(state + ', ' + ways[i][0], state === 'live');
+    }
+}
+async function run() {
+    await all('live');
+    if (going) {
+        await new Promise(function (go) { f.onload = go; f.src = 'about:blank?2'; });
+        await all('navigated');
+    } else {
+        f.remove();
+        await all('removed');
+    }
+    document.body.textContent = out.join('\n');
+}
+run();
+</script></body>

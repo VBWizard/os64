@@ -1,0 +1,14 @@
+<!DOCTYPE html><body><script>
+var out = [];
+function t(n, f) { var line; try { line = n + ' = ' + String(f()); } catch (e) { line = n + ' throws ' + e.name + ': ' + e.message; } out.push(line); }
+var get = Object.getOwnPropertyDescriptor(window, 'trustedTypes').get, f = document.createElement('iframe');
+document.body.appendChild(f);
+var w = f.contentWindow;
+// A frame removed before anything of its Trusted Types was read.
+f.remove();
+t('trustedTypes', function () { return w.trustedTypes; });
+t('by this window\'s getter', function () { return get.call(w); });
+t('typeof TrustedHTML', function () { return typeof w.TrustedHTML; });
+t('typeof TrustedTypePolicyFactory', function () { return typeof w.TrustedTypePolicyFactory; });
+document.body.textContent = out.join('\n');
+</script></body>

@@ -1,0 +1,74 @@
+<!DOCTYPE html><body><script>
+var out = [];
+function t(n, f) { var line; try { line = n + ' = ' + String(f()); } catch (e) { line = n + ' throws ' + e.name + ': ' + e.message; } out.push(line.replace(/\u0000/g, '\\0')); }
+var tt = trustedTypes, html = 'http://www.w3.org/1999/xhtml', svg = 'http://www.w3.org/2000/svg', ml = 'http://www.w3.org/1998/Math/MathML', xl = 'http://www.w3.org/1999/xlink';
+function a(n) { return 'a'.repeat(n); }
+function A(label, tag, name, ns, ans) { t('attribute ' + label, function () { return ns === undefined ? tt.getAttributeType(tag, name) : ans === undefined ? tt.getAttributeType(tag, name, ns) : tt.getAttributeType(tag, name, ns, ans); }); }
+function P(label, tag, name, ns) { t('property ' + label, function () { return ns === undefined ? tt.getPropertyType(tag, name) : tt.getPropertyType(tag, name, ns); }); }
+// The tag: a name longer than any row's still meets the rows for every element.
+[45, 46, 47, 200, 5000].forEach(function (n) {
+    P('x-' + n + ' innerHTML', 'x-' + a(n), 'innerHTML');
+    P('x-' + n + ' outerHTML', 'x-' + a(n), 'outerHTML');
+    P('X-' + n + ' upper case innerHTML', 'X-' + a(n).toUpperCase(), 'innerHTML');
+    A('x-' + n + ' onclick', 'x-' + a(n), 'onclick');
+    A('x-' + n + ' src', 'x-' + a(n), 'src');
+});
+P('script then 60 letters, src', 'script' + a(60), 'src');
+A('script then 60 letters, src', 'script' + a(60), 'src');
+A('iframe then 60 letters, srcdoc', 'iframe' + a(60), 'srcdoc');
+P('x-60 innerHTML, svg', 'x-' + a(60), 'innerHTML', svg);
+P('x-60 innerHTML, other namespace', 'x-' + a(60), 'innerHTML', 'urn:x');
+A('x-60 onclick, svg', 'x-' + a(60), 'onclick', svg);
+A('x-60 onclick, mathml', 'x-' + a(60), 'onclick', ml);
+A('x-60 onclick, other namespace', 'x-' + a(60), 'onclick', 'urn:x');
+P('empty tag innerHTML', '', 'innerHTML');
+A('empty tag onclick', '', 'onclick');
+P('tag x NUL y innerHTML', 'x\u0000y', 'innerHTML');
+A('tag x NUL y onclick', 'x\u0000y', 'onclick');
+P('tag script NUL src', 'script\u0000', 'src');
+A('tag script NUL src', 'script\u0000', 'src');
+P('tag beyond ASCII innerHTML', '\u212a\u00c9', 'innerHTML');
+P('tag SCR\u0130PT src', 'SCR\u0130PT', 'src');
+// The attribute and the property.
+A('on then 60 letters', 'div', 'on' + a(60));
+A('onclick then 60 letters', 'div', 'onclick' + a(60));
+A('onclick NUL', 'div', 'onclick\u0000');
+A('onclick NUL more', 'div', 'onclick\u0000more');
+A('ONCLICK', 'div', 'ONCLICK');
+A('ONCLICK, svg', 'g', 'ONCLICK', svg);
+A('src NUL of script', 'script', 'src\u0000');
+A('src then 60 letters of script', 'script', 'src' + a(60));
+A('on', 'div', 'on');
+A('empty attribute', 'div', '');
+A('the longest handler of the table', 'div', 'onbackgroundfetchsuccess');
+A('the longest handler and one letter', 'div', 'onbackgroundfetchsuccessx');
+P('innerHTML NUL', 'div', 'innerHTML\u0000');
+P('innerHTML then 60 letters', 'div', 'innerHTML' + a(60));
+P('INNERHTML', 'div', 'INNERHTML');
+P('empty property', 'div', '');
+// The namespaces: compared whole, in their own case.
+A('script src, html namespace', 'script', 'src', html);
+A('script src, html namespace NUL', 'script', 'src', html + '\u0000');
+A('script src, html namespace NUL more', 'script', 'src', html + '\u0000x');
+A('script src, html namespace upper case', 'script', 'src', html.toUpperCase());
+A('script src, html namespace then 5000', 'script', 'src', html + a(5000));
+A('script href, svg namespace NUL', 'script', 'href', svg + '\u0000');
+A('script href, svg namespace then 5000', 'script', 'href', svg + a(5000));
+A('div onclick, mathml namespace NUL', 'div', 'onclick', ml + '\u0000');
+A('script href, svg, xlink', 'script', 'href', svg, xl);
+A('script href, svg, xlink NUL', 'script', 'href', svg, xl + '\u0000x');
+A('script href, svg, xlink then 5000', 'script', 'href', svg, xl + a(5000));
+A('script href, svg, xlink upper case', 'script', 'href', svg, xl.toUpperCase());
+A('div onclick, html, 5000 letters', 'div', 'onclick', html, a(5000));
+A('div onclick, html, NUL', 'div', 'onclick', html, '\u0000');
+A('script src, namespaces ""', 'script', 'src', '', '');
+A('script src, attribute namespace ""', 'script', 'src', html, '');
+A('div onclick, namespaces ""', 'div', 'onclick', '', '');
+P('script src, namespace ""', 'script', 'src', '');
+P('script src, html namespace NUL', 'script', 'src', html + '\u0000');
+P('div innerHTML, html namespace NUL', 'div', 'innerHTML', html + '\u0000x');
+P('script src, namespace of NUL', 'script', 'src', '\u0000');
+t('mapping, namespace of NUL', function () { return tt.getTypeMapping('\u0000'); });
+t('mapping, 5000 letters', function () { return tt.getTypeMapping(a(5000)); });
+document.body.textContent = out.join('\n');
+</script></body>

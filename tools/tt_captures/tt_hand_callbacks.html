@@ -1,0 +1,60 @@
+<!DOCTYPE html><body><script>
+// A policy whose callbacks are a frame's functions, the page's policy and
+// the frame's own, with the frame there and then with it gone: removed, by
+// one of the callbacks as it runs, or, at ?navigated, navigated; and
+// policies the frame's code makes of the page's functions. Each row says what came back or was thrown, and whose: the window whose prototype
+// it has.
+var out = [], handed, f = document.createElement('iframe'), first = true;
+document.body.appendChild(f);
+var w = f.contentWindow;
+function protos(o) {
+    return ['TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'TrustedTypePolicy', 'TrustedHTMLParserOptions', 'Error', 'TypeError', 'DOMException', 'Object']
+        .map(function (n) { return o[n].prototype; });
+}
+var P = protos(window), F = protos(w), names = ['createHTML', 'createScript', 'createScriptURL', 'createParserOptions'];
+function whose(v) { var p = Object.getPrototypeOf(v); return P.indexOf(p) >= 0 ? 'page' : F.indexOf(p) >= 0 ? 'frame' : 'neither'; }
+function show(v) { return v === null || typeof v !== 'object' ? String(v) : Object.prototype.toString.call(v) + ' of the ' + whose(v); }
+function t(n, g) { var line; try { line = n + ' = ' + show(g()); } catch (e) { line = n + ' throws ' + e.name + ' of the ' + whose(e) + ': ' + e.message; } out.push(line); }
+// The frame's functions, each handed the page's function it calls first.
+function theirs(first, answer) { return w.Function('first', 'return function (x) { first(x); return ' + answer + '; };')(first); }
+var options = {}, leaves = {createHTML: theirs(function () { f.remove(); }, 'x + "?"')};
+names.forEach(function (n) { options[n] = theirs(function (x) { handed = x; }, n === 'createParserOptions' ? '{}' : 'x + "?"'); });
+var policies = [['the page\'s policy', window.trustedTypes.createPolicy('page', options)], ['the frame\'s policy', w.trustedTypes.createPolicy('frame', options)]];
+// The frame's code making a policy of a factory, of the page's functions.
+var mine = {createHTML: function (s) { return s + '!'; }}, frames = w.Function('factory', 'options', 'return factory.createPolicy("made", options);');
+var early = frames(window.trustedTypes, mine), frameFactory = w.trustedTypes;
+var leaving = window.trustedTypes.createPolicy('leaving', leaves);
+function all(state) {
+    policies.forEach(function (row) {
+        names.forEach(function (n) {
+            handed = undefined;
+            t(state + ', ' + row[0] + ', ' + n, function () { return row[1][n](n === 'createParserOptions' ? {} : 'q'); });
+        });
+        t(state + ', ' + row[0] + ', what createParserOptions handed its callback', function () { return handed; });
+    });
+    var made;
+    t(state + ', a policy made now of those callbacks', function () { return made = window.trustedTypes.createPolicy(state, options); });
+    t(state + ', its createHTML', function () { return made.createHTML('q'); });
+}
+function incumbents(state) {
+    var made;
+    t(state + ', a policy the frame\'s code made earlier of the page\'s functions, createHTML', function () { return early.createHTML('q'); });
+    t(state + ', a policy the frame\'s code makes now of the page\'s functions', function () { return made = frames(window.trustedTypes, mine); });
+    t(state + ', its createHTML', function () { return made.createHTML('q'); });
+    t(state + ', the frame\'s code asking for a policy whose createHTML is 5', function () { return frames(window.trustedTypes, {createHTML: 5}); });
+    t(state + ', the frame\'s code asking the frame\'s factory', function () { return frames(frameFactory, mine); });
+}
+function finish() { document.body.textContent = out.join('\n'); }
+all('live');
+incumbents('live');
+if (window.navigated || location.search === '?navigated') {
+    f.onload = function () { f.onload = null; all('navigated'); incumbents('navigated'); finish(); };
+    f.src = 'about:blank?2';
+} else {
+    t('removed by its callback, createHTML', function () { return leaving.createHTML('q'); });
+    t('removed by its callback, createHTML\'s text', function () { return String(leaving.createHTML('q')); });
+    all('removed');
+    incumbents('removed');
+    finish();
+}
+</script></body>

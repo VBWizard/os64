@@ -328,8 +328,10 @@ static void inside_verb_cases(bool settings)
         "inside-empty.js");
     check(inside.connected == asked, "inside c8: an empty script is not told");
     inside_run(&f,
-        "e8.text=`log.push('e')`;e8.remove();document.body.append(e8);"
+        "e8.remove();e8.text=`log.push('e')`;assert(log.length===0,'out of the document, text runs nothing');"
+        "document.body.append(e8);"
         "assert(log.join()==='e','an empty script was not marked: connected with text, it runs');"
+        "e8.text=`log.push('e2')`;e8.src='x.js';assert(log.join()==='e','started: neither text nor src runs it');"
         "log=[];const w=S(' ');document.body.append(w);w.text=`log.push('w')`;w.remove();document.body.append(w);"
         "assert(log.length===0,'whitespace is not empty: marked');",
         "inside-empty-later.js");
@@ -479,21 +481,40 @@ static void inside_sticky_cases(bool settings)
  * them the inner run has no outcome to report, and the outer script stops
  * where the engine next looks. The outer's log is read straight from its
  * context, since the runtime refuses its doors after a sticky failure;
- * strings and += make no call that could stop it sooner. */
-static void inside_cancel_cases(void)
+ * strings and += make no call that could stop it sooner. Each verb is one
+ * that connects a script or fills one connected empty (`x`). */
+static const char *const kInsideCancel[] = {
+    "document.body.append(S(T,'x9'))", "x.append(T)", "x.textContent=T", "x.text=T", "x.innerHTML=T", "x.innerText=T",
+    "x.setHTMLUnsafe(T)", "x.firstChild.splitText(0)", "x.append(document.createComment('c'))",
+    "x.lastChild.outerHTML=''", "x.lastChild.outerHTML=T"
+};
+
+static void inside_cancel_case(const char *verb)
 {
     DomFixture f = inside_fixture(true);
     if (!fixture_ready(&f)) return;
+    bool holds = strstr(verb, "firstChild") != NULL || strstr(verb, "createComment") != NULL ||
+                 strstr(verb, "lastChild") != NULL;
     inside.cancel = f.runtime;
     os64_js_outcome_t out;
     JSContext *ctx = os64_js_context(f.runtime, OS64_JS_ABI_ID, &out);
-    const char *source = INSIDE_PRELUDE
-        "globalThis.log='';"
-        "try{document.body.append(S(`alert('cancel');log+='inner;'`,'x9'));log+='after verb;'}"
-        "catch(e){log+='caught;'}finally{log+='finally;'}log+='after;'";
+    char source[1024], label[160];
+    snprintf(source, sizeof(source), INSIDE_PRELUDE
+             "globalThis.log='';const T=\"alert('cancel');log+='inner;'\",x=S('','x9');document.body.append(x);"
+             "if(%d){x.append('');%s}"
+             "try{%s;log+='after verb;'}"
+             "catch(e){log+='caught;'}finally{log+='finally;'}log+='after;'", holds,
+             strstr(verb, "lastChild") != NULL ? "x.append(document.createElement('b'))" : "x.firstChild.data=T", verb);
     os64_js_status_t status = os64_js_run(f.runtime, source, strlen(source), "inside-cancel.js", &out);
     inside.cancel = NULL;
-    check(status == OS64_JS_CANCELLED, "inside cancel: the outer script ends cancelled");
+    if (!strcmp(verb, "x.lastChild.outerHTML=''")) {
+        /* Nothing goes into the script: nothing is prepared. */
+        check(status == OS64_JS_OK && inside.ran == 0, "inside cancel: a removal prepares nothing");
+        fixture_free(&f);
+        return;
+    }
+    snprintf(label, sizeof(label), "inside cancel: the outer script ends cancelled: %s", verb);
+    check(status == OS64_JS_CANCELLED, label);
     char log[64] = "?";
     if (ctx != NULL) {
         JSValue global = JS_GetGlobalObject(ctx);
@@ -504,11 +525,17 @@ static void inside_cancel_cases(void)
         JS_FreeValue(ctx, value);
         JS_FreeValue(ctx, global);
     }
-    check(!strcmp(log, "inner;"),
-          "inside cancel: neither the catch, the finally nor any later outer statement runs");
-    check(inside.ran == 1 && inside.told[0].status == OS64_JS_CANCELLED,
-          "inside cancel: the host is told the cancel, for the inner script");
+    snprintf(label, sizeof(label), "inside cancel: neither the catch, the finally nor any later outer statement runs: %s",
+             verb);
+    check(!strcmp(log, "inner;"), label);
+    snprintf(label, sizeof(label), "inside cancel: the host is told the cancel, for the inner script: %s", verb);
+    check(inside.ran == 1 && inside.told[0].status == OS64_JS_CANCELLED, label);
     fixture_free(&f);
+}
+
+static void inside_cancel_cases(void)
+{
+    for (size_t i = 0; i < sizeof(kInsideCancel) / sizeof(kInsideCancel[0]); i++) inside_cancel_case(kInsideCancel[i]);
 }
 
 /* The binding stops delivering inside the run (the inner script makes the
@@ -592,15 +619,16 @@ static void inside_realm_cases(bool settings)
               inside.told[2].status == OS64_JS_OK, "inside realms: each run told to its owner's host, OK");
         /* A script of A's verb that an earlier one moved into B while it
          * was empty (connected there, it was neither marked nor run) and
-         * then gave text: when A's verb reaches it, it runs in B, as B's
+         * then gave text while its type was no script's, so nothing ran
+         * it: when A's verb reaches it, it runs in B, as B's
          * currentScript, and what it throws is B's error event. */
         inside_realm_run(realms[0],
             "globalThis.errs=[];B.errs=[];addEventListener('error',()=>errs.push('A'));"
             "B.addEventListener('error',e=>B.errs.push(B.document.currentScript.id+' '+e.message));"
             "const fr=document.createDocumentFragment();"
             "fr.append(S(`const e=document.getElementById('e13'),f=document.getElementById('f13');"
-            "B.document.body.append(e,f);e.text='globalThis.w4=document.currentScript.id';"
-            "f.text='throw new Error(\"f13\")'`),S('','e13'),S('','f13'));"
+            "B.document.body.append(e,f);e.type=f.type='x/y';e.text='globalThis.w4=document.currentScript.id';"
+            "f.text='throw new Error(\"f13\")';e.type=f.type=''`),S('','e13'),S('','f13'));"
             "document.body.append(fr);"
             "assert(B.w4==='e13'&&globalThis.w4===undefined,'moved empty into B, then given text: runs in B');"
             "assert(B.errs.length===1&&B.errs[0].indexOf('f13 ')===0&&B.errs[0].indexOf('f13',4)>0&&errs.length===0,"

@@ -37,9 +37,10 @@ static void args_free(os64_dom_t *dom, Arg *args, int count)
     d_free(dom, args);
 }
 
-/* Node-or-string arguments, converted in order. False with the exception
- * thrown (a node from another document is appendChild's TypeError);
- * `*args` is NULL for none. */
+/* Node-or-string arguments, converted in order; a TrustedScript is its kept
+ * text, whatever the node (TRUSTED_TYPES.md § 3.1, row 15a). False with
+ * the exception thrown (a node from another document is appendChild's
+ * TypeError); `*args` is NULL for none. */
 static bool args_of(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, Arg **args)
 {
     *args = NULL;
@@ -52,7 +53,7 @@ static bool args_of(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *arg
         } else if (JS_GetOpaque(argv[i], dom->node_class) != NULL) {
             (*args)[i].node = d_node(dom, ctx, argv[i]);
             if ((*args)[i].node == NULL) { args_free(dom, *args, i); *args = NULL; return false; }
-        } else if (!d_string(dom, ctx, argv[i], &(*args)[i].text)) {
+        } else if (!d_trusted_string(dom, NULL, ctx, argv[i], D_TRUSTED_SCRIPT, NULL, &(*args)[i].text)) {
             args_free(dom, *args, i);
             *args = NULL;
             return false;
@@ -234,7 +235,7 @@ const os64_html_node_t *d_fragment_context(os64_dom_t *dom, const os64_html_node
 /* After the arguments are converted (the position, then the HTML or the
  * text, both strings; or the element). */
 static JSValue adjacent_steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *self, int magic,
-                              DString *word, const os64_html_node_t *element, const DString *text)
+                              DString *word, const os64_html_node_t *element, const DString *text, bool run)
 {
     const os64_html_node_t *parent = NULL, *before = NULL;
     int place = adjacent(ctx, self, word->data, &parent, &before);
@@ -256,8 +257,10 @@ static JSValue adjacent_steps(os64_dom_t *dom, JSContext *ctx, const os64_html_n
             os64_html_parse_fragment(dom->document, context, text->data, text->length, d_scripting(dom, parent), &status);
         if (fragment == NULL) return d_html_error(ctx, status);
         os64_html_hold(dom->document, fragment);
-        /* A script insertAdjacentHTML inserts never runs: it is born started. */
-        int placed = d_script_mark_tree(dom, fragment) < 0
+        /* A script insertAdjacentHTML inserts never runs, born started,
+         * unless a default policy's parser options run it (`run`). */
+        if (run) d_members_made(fragment);
+        int placed = !run && d_script_mark_tree(dom, fragment, true) < 0
             ? (d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded"), -1)
             : d_tree_change(dom, ctx, D_INSERT, parent, fragment, before);
         os64_html_release(dom->document, fragment);
@@ -286,6 +289,7 @@ static JSValue insert_adjacent(os64_dom_t *dom, JSContext *ctx, const os64_html_
 {
     if (argc < 2) return JS_ThrowTypeError(ctx, "insertAdjacent takes a position and what to insert");
     DString word = {0}, text = {0};
+    DHtmlOptions options = {0};
     const os64_html_node_t *element = NULL;
     if (!d_string(dom, ctx, argv[0], &word)) return JS_EXCEPTION;
     JSValue result = JS_EXCEPTION;
@@ -295,9 +299,14 @@ static JSValue insert_adjacent(os64_dom_t *dom, JSContext *ctx, const os64_html_
             JS_ThrowTypeError(ctx, "insertAdjacentElement takes an element");
             element = NULL;
         }
-        if (element != NULL) result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, element, NULL);
-    } else if (d_string(dom, ctx, argv[1], &text)) {
-        result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, NULL, &text);
+        if (element != NULL) result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, element, NULL, false);
+    } else if (magic == D_ADJACENT_HTML
+                   /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 3). */
+                   ? d_trusted_fragment(dom, self, ctx,
+                                        D_SINK_OF("Element", "insertAdjacentHTML", D_SINK_CALL, D_EMPTY_NONE),
+                                        argv[1], &options, &text)
+                   : d_string(dom, ctx, argv[1], &text)) {
+        result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, NULL, &text, options.run);
     }
     d_string_free(dom, &text);
     d_string_free(dom, &word);
@@ -550,7 +559,13 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
         return set_attribute(dom, ctx, self, name, digits, os64_strlen(digits), false);
     }
     DString text = {0};
-    if (!d_string(dom, ctx, value, &text)) return JS_EXCEPTION;
+    /* A script's src is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
+     * 17). */
+    bool converted = magic == R_URL && is_html(self, OS64_HTML_TAG_SCRIPT)
+        ? d_trusted_string(dom, self, ctx, value, D_TRUSTED_SCRIPT_URL,
+                           D_SINK_OF("HTMLScriptElement", "src", D_SINK_SET, D_EMPTY_NONE), &text)
+        : d_string(dom, ctx, value, &text);
+    if (!converted) return JS_EXCEPTION;
     JSValue result = set_attribute(dom, ctx, self, name, text.data, text.length, false);
     d_string_free(dom, &text);
     return result;
@@ -1194,13 +1209,13 @@ static JSValue rendered_text_accessor(JSContext *ctx, JSValueConst this_value, i
     const os64_html_node_t *self = d_node(dom, ctx, this_value);
     if (self == NULL) return JS_EXCEPTION;
     if (!is_element(self) || self->ns != OS64_HTML_NS_HTML)
-        return JS_ThrowTypeError(ctx, "innerText requires an HTML element");
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
-    /* A setter called with no value at all is a TypeError (WebIDL); an
-     * undefined passed is converted like any other value. */
-    if (set && argc < 1) return JS_ThrowTypeError(ctx, "innerText needs a value");
-    return d_rendered_text_member(dom, ctx, self, magic == T_OUTER, set, set ? argv[0] : JS_UNDEFINED);
+    /* A setter called with no value is given undefined (WebIDL), which is
+     * converted like any other value. */
+    return d_rendered_text_member(dom, ctx, self, magic == T_OUTER ? D_RENDERED_OUTER : D_RENDERED_INNER, set,
+                                  argc > 0 ? argv[0] : JS_UNDEFINED);
 }
 
 int d_mixin_install(os64_dom_t *dom, JSContext *ctx)
@@ -1406,6 +1421,12 @@ static JSValue text_member(JSContext *ctx, JSValueConst this_value, int argc, JS
     int64_t status = os64_page_node_split_text(d_owner(dom, self)->state, (os64_html_node_t *)self, offset, &tail);
     if (status < 0) return d_html_error(ctx, status);
     JSValue wrapped = d_wrap_in(dom, ctx, tail, d_node_document(dom, self));
+    if (JS_IsException(wrapped)) return wrapped;
+    /* The new node is a child put into its parent. */
+    if (tail->parent != NULL && d_script_filled(dom, tail->parent) < 0) {
+        JS_FreeValue(ctx, wrapped);
+        return JS_EXCEPTION;
+    }
     return wrapped;
 }
 
