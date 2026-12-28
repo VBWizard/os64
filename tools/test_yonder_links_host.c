@@ -478,6 +478,7 @@ struct Page {
     unsigned messages;
     uint8_t last_pack[64];
     size_t last_pack_length;
+    uint64_t last_number[LINKS_SLOTS];  // each link's last message's
     char last_origin[OWL_ORIGIN_MAX + 1], last_target[OWL_ORIGIN_MAX + 1];
     Page *opened;              // for a real window: its own page
     links_start_t start;
@@ -781,6 +782,11 @@ static void page_pass(Page *p)
             while (links_message_peek(p->t, i, &m)) {
                 p->jar_at_message = p->jar->n;
                 p->messages++;
+                // Asked only of one that fails: how many messages come is the
+                // threads' to say, and the count of checks is not to follow it.
+                if (m.number <= p->last_number[i])
+                    check(false, "a link's messages come with numbers that rise");
+                p->last_number[i] = m.number;
                 size_t n = m.message.pack.length < sizeof(p->last_pack) ? m.message.pack.length : sizeof(p->last_pack);
                 memcpy(p->last_pack, m.message.pack.bytes, n);
                 p->last_pack_length = m.message.pack.length;
