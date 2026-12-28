@@ -2404,7 +2404,8 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask);
  * False when there is none. */
 bool os64_dom_take_report(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* A script the host is about to run with os64_js_run is compiled under the
- * name this writes to `out` (`os64-script:<n>`, the binding's), never its
+ * name this writes to `out` (`os64-script:<n>`, the binding's, with its
+ * place in the cluster before `n` when it is not the first), never its
  * address: `address` is the script's own, where its response came from
  * after any redirects (HTML mutes a script by its response), NULL for an
  * inline one, which is the page's. The name is how the binding knows a script's code wherever
@@ -2454,8 +2455,9 @@ typedef enum {
 os64_dom_imports_t os64_dom_script_imports(const os64_dom_t *dom, const char *name,
                                            os64_dom_script_options_t *options, const char **address);
 /* The inverse: the address a name os64_dom_script_name gave was given for,
- * borrowed while the binding lives; NULL for an inline script's name (the
- * page's) and for any name not the binding's. */
+ * by this binding or another of its cluster's, borrowed while that binding
+ * lives; NULL for an inline script's name (the page's) and for any name no
+ * binding of them gave. */
 const char *os64_dom_script_address(const os64_dom_t *dom, const char *name);
 /* The first frame of an engine stack text (an outcome's stack_trace, the
  * frames os64_js_error_stack writes) that names a place in a script, as

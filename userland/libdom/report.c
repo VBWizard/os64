@@ -203,7 +203,10 @@ static JSValue pending_pop(os64_dom_t *dom, bool error, uint32_t *script)
 /* THE SCRIPTS' NAMES (the MUTED ERRORS paragraph above). A script's name in
  * the engine is the binding's, `os64-script:<n>`, never one the page or the
  * address gives, so a frame or a function names its script by a lookup and
- * nothing is read back out of text a page can shape. */
+ * nothing is read back out of text a page can shape. `n` is a place in the
+ * table of the binding that gave the name. A window's script can call and
+ * throw in another's, so a cluster's later windows say which they are,
+ * `os64-script:<window>.<n>`: a name is one script's in all of them. */
 #define D_SCRIPT_PREFIX "os64-script:"
 #define D_SCRIPT_FOREIGN 1u
 #define D_SCRIPT_TIMER 2u
@@ -237,19 +240,55 @@ static uint32_t script_record(os64_dom_t *dom, const char *address, bool muted,
     return dom->script_name_count++;
 }
 
-/* The number a name of the binding's names, or D_NO_SCRIPT for any other
- * name (a handler attribute's, code a page compiled with eval or Function). */
-static uint32_t script_named(const os64_dom_t *dom, const char *name)
+/* The name of the binding's script `n`, into `out`; false when `cap` is too
+ * small for it. */
+static bool script_name(const os64_dom_t *dom, uint32_t n, char *out, size_t cap)
+{
+    int length = dom->script_window == 0
+        ? os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", n)
+        : os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u.%u", dom->script_window, n);
+    return (size_t)length < cap;
+}
+
+/* The binding of `dom`'s cluster that gave `name`, and the script's place
+ * in its table in *n. NULL for any other name (a handler attribute's, code
+ * a page compiled with eval or Function, a module's), and for one whose
+ * binding has no table left. */
+static const os64_dom_t *script_owner(const os64_dom_t *dom, const char *name, uint32_t *n)
 {
     size_t prefix = sizeof(D_SCRIPT_PREFIX) - 1;
-    if (name == NULL || os64_memcmp(name, D_SCRIPT_PREFIX, prefix) != 0 || name[prefix] == '\0')
-        return D_NO_SCRIPT;
-    uint64_t n = 0;
+    *n = D_NO_SCRIPT;
+    if (name == NULL || os64_memcmp(name, D_SCRIPT_PREFIX, prefix) != 0) return NULL;
+    uint64_t part[2] = {0, 0};
+    size_t parts = 0, digits = 0;
     for (const char *p = name + prefix; *p != '\0'; p++) {
-        if (*p < '0' || *p > '9' || n > UINT32_MAX) return D_NO_SCRIPT;
-        n = n * 10 + (uint64_t)(*p - '0');
+        if (*p == '.' && parts == 0 && digits != 0) {
+            parts = 1;
+            digits = 0;
+            continue;
+        }
+        if (*p < '0' || *p > '9' || part[parts] > UINT32_MAX) return NULL;
+        part[parts] = part[parts] * 10 + (uint64_t)(*p - '0');
+        digits++;
     }
-    return n < dom->script_name_count ? (uint32_t)n : D_NO_SCRIPT;
+    if (digits == 0) return NULL;
+    uint64_t window = parts != 0 ? part[0] : 0;
+    const os64_dom_t *its = dom;
+    if (window != dom->script_window) {
+        if (dom->cluster == NULL || window >= dom->cluster->count) return NULL;
+        its = dom->cluster->members[window];
+    }
+    if (part[parts] >= its->script_name_count) return NULL;
+    *n = (uint32_t)part[parts];
+    return its;
+}
+
+/* The place in the binding's own table a name of its names, or D_NO_SCRIPT
+ * for any other name. */
+static uint32_t script_named(const os64_dom_t *dom, const char *name)
+{
+    uint32_t n;
+    return script_owner(dom, name, &n) == dom ? n : D_NO_SCRIPT;
 }
 
 static bool script_muted(const os64_dom_t *dom, uint32_t script)
@@ -268,8 +307,9 @@ static bool script_of_page(const os64_dom_t *dom, uint32_t script)
 const char *os64_dom_script_address(const os64_dom_t *dom, const char *name)
 {
     if (dom == NULL) return NULL;
-    uint32_t script = script_named(dom, name);
-    return script != D_NO_SCRIPT ? dom->script_names[script].address : NULL;
+    uint32_t script;
+    const os64_dom_t *its = script_owner(dom, name, &script);
+    return its != NULL ? its->script_names[script].address : NULL;
 }
 
 /* The address a stack the engine lays out names a script by
@@ -299,7 +339,9 @@ const char *os64_dom_frame_script(const os64_dom_t *dom, const os64_dom_frame_t 
         return NULL;
     os64_memcpy(name, frame->file, frame->file_length);
     name[frame->file_length] = '\0';
-    *page = script_of_page(dom, script_named(dom, name));
+    uint32_t script;
+    const os64_dom_t *its = script_owner(dom, name, &script);
+    *page = its != NULL && script_of_page(its, script);
     return os64_dom_script_address(dom, name);
 }
 
@@ -356,14 +398,12 @@ static uint32_t running_script_of(os64_dom_t *dom, JSContext *ctx, os64_dom_t **
     return current_script(*its);
 }
 
-/* running_script_of in `dom`'s own numbers. Another window's script is
- * known here by its address and whether its errors are muted, recorded once
+/* `its` script in `dom`'s own numbers. Another window's script is known
+ * here by its address and whether its errors are muted, recorded once
  * however often it is met; one at this page's address, or with no room for
  * its record, is the page's. */
-static uint32_t running_script(os64_dom_t *dom, JSContext *ctx)
+static uint32_t script_here(os64_dom_t *dom, const os64_dom_t *its, uint32_t script)
 {
-    os64_dom_t *its;
-    uint32_t script = running_script_of(dom, ctx, &its);
     if (its == dom) return script;
     if (script_muted(its, script)) return D_SCRIPT_FOREIGN;
     const char *address = script_address(its, script);
@@ -374,6 +414,13 @@ static uint32_t running_script(os64_dom_t *dom, JSContext *ctx)
             return i;
     script = script_record(dom, address, false, NULL);
     return script != D_NO_SCRIPT ? script : D_SCRIPT_PAGE;
+}
+
+static uint32_t running_script(os64_dom_t *dom, JSContext *ctx)
+{
+    os64_dom_t *its;
+    uint32_t script = running_script_of(dom, ctx, &its);
+    return script_here(dom, its, script);
 }
 
 uint32_t d_callback_script(os64_dom_t *dom, JSContext *ctx, JSValueConst function)
@@ -387,7 +434,8 @@ uint32_t d_callback_script(os64_dom_t *dom, JSContext *ctx, JSValueConst functio
         const char *text = JS_IsException(name) ? NULL : JS_IsString(name) ? JS_ToCString(ctx, name) : NULL;
         if (JS_IsException(name)) discard(ctx);
         JS_FreeValue(ctx, name);
-        script = script_named(dom, text);
+        const os64_dom_t *its = script_owner(dom, text, &script);
+        if (its != NULL) script = script_here(dom, its, script);
         if (text != NULL) JS_FreeCString(ctx, text);
     }
     return script != D_NO_SCRIPT ? script : running_script(dom, ctx);
@@ -702,7 +750,7 @@ bool os64_dom_script_name_as(os64_dom_t *dom, const char *address, const os64_do
 {
     if (dom == NULL || dom->closed || out == NULL || cap == 0) return false;
     dom->running_script = script_number(dom, address, options);
-    return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", dom->running_script) < cap;
+    return script_name(dom, dom->running_script, out, cap);
 }
 
 bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_t cap)
@@ -715,14 +763,14 @@ uint32_t d_script_inline(os64_dom_t *dom, const os64_html_node_t *script, char *
     os64_dom_script_options_t options;
     os64_dom_script_options(script, &options);
     uint32_t number = script_number(dom, NULL, &options);
-    os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", number);
+    script_name(dom, number, out, cap);
     return number;
 }
 
 void d_script_timer_name(os64_dom_t *dom, char *out, size_t cap)
 {
     dom->running_script = D_SCRIPT_TIMER;
-    os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", D_SCRIPT_TIMER);
+    script_name(dom, D_SCRIPT_TIMER, out, cap);
 }
 
 os64_dom_imports_t os64_dom_script_imports(const os64_dom_t *dom, const char *name,
@@ -744,7 +792,7 @@ uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char 
 {
     uint32_t script = script_record(dom, address, muted, NULL);
     if (script == D_NO_SCRIPT) script = muted ? D_SCRIPT_FOREIGN : D_SCRIPT_PAGE;
-    os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", script);
+    script_name(dom, script, out, cap);
     return script;
 }
 
@@ -1060,30 +1108,14 @@ static bool inline_module(const char *name)
     return digits < end && digits >= mark && os64_memcmp(name + digits - mark, OS64_DOM_INLINE_MARK, mark) == 0;
 }
 
-/* The binding whose window made `error`, NULL when that window is gone or
- * no member of the cluster's. Each binding numbers its own scripts, so a
- * frame's name means a script in the table of the window it ran in. The
- * engine says no window for a frame, and the error's is the one its first
- * frame ran in, unless a script made it with another window's constructor. */
-static const os64_dom_t *error_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst error)
-{
-    if (dom->cluster == NULL || !JS_IsObject(error)) return dom;
-    JSContext *made = JS_GetObjectRealm(ctx, error);
-    os64_js_realm_t *realm = made != NULL ? os64_js_query_realm_from_context(&dom->query, made) : NULL;
-    for (size_t i = 0; realm != NULL && i < dom->cluster->count; i++)
-        if (dom->cluster->members[i]->realm == realm) return dom->cluster->members[i];
-    return NULL;
-}
-
 /* The address the frame at `file` has, for the event's filename to say the
  * file its line and column count in: a module is compiled under its own
  * address, which has a scheme and no space after it; a script of a
- * binding's is named by its record in `made`, whose window made the error.
+ * window's is named by its record there, whichever window hears the error.
  * Any other name (eval'd code's, an inline module's, a host's own words
  * for a script) is `script`'s, whose failure it is, as another site's
  * script is. */
-static void frame_filename(os64_dom_t *dom, const os64_dom_t *made, JSContext *ctx, JSAtom file, uint32_t script,
-                           ErrorFacts *f)
+static void frame_filename(os64_dom_t *dom, JSContext *ctx, JSAtom file, uint32_t script, ErrorFacts *f)
 {
     f->filename = script_address(dom, script);
     const char *name = file != JS_ATOM_NULL ? JS_AtomToCString(ctx, file) : NULL;
@@ -1091,11 +1123,12 @@ static void frame_filename(os64_dom_t *dom, const os64_dom_t *made, JSContext *c
         if (file != JS_ATOM_NULL) discard(ctx);
         return;
     }
-    uint32_t framed = made != NULL ? script_named(made, name) : D_NO_SCRIPT;
+    uint32_t framed;
+    const os64_dom_t *its = script_owner(dom, name, &framed);
     size_t scheme = 0;
     while ((name[scheme] | 32) >= 'a' && (name[scheme] | 32) <= 'z') scheme++;
-    if (framed != D_NO_SCRIPT) {
-        if (!script_muted(made, framed)) f->filename = script_address(made, framed);
+    if (its != NULL) {
+        if (!script_muted(its, framed)) f->filename = script_address(its, framed);
     } else if (scheme > 1 && name[scheme] == ':' && name[scheme + 1] > ' ' && !inline_module(name)) {
         size_t length = os64_strlen(name) + 1;
         f->module = d_alloc(dom, length);
@@ -1120,13 +1153,9 @@ static void error_facts(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uin
     char text[OS64_JS_MESSAGE_CAP];
     d_error_text(dom, ctx, error, text, sizeof(text));
     os64_snprintf(f->message, sizeof(f->message), "Uncaught %s", text);
-    const os64_dom_t *made = error_binding(dom, ctx, error);
-    if (f->line == 0 && running) {
-        here_location(dom, ctx, &f->line, &f->col, &file);
-        made = dom;
-    }
+    if (f->line == 0 && running) here_location(dom, ctx, &f->line, &f->col, &file);
     f->module = NULL;
-    frame_filename(dom, made, ctx, file, script, f);
+    frame_filename(dom, ctx, file, script, f);
     JS_FreeAtom(ctx, file);
 }
 

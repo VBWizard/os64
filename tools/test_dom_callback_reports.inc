@@ -111,6 +111,19 @@ static void dom_callback_report_cases(void)
                   "assert(errors[0][0]==='callback'&&errors[0][1]==='https://reports.example/callback.js','wrong script table');", label);
             check(!os64_dom_take_report(bindings[0], &out) && !os64_dom_take_report(bindings[1], &out),
                   "callback reports: shared task close leaves no sibling diagnostic debt");
+            if (mode == CR_TIMER && !retire) {
+                /* callback.js has the same place in the first window's table
+                 * that caller.js has in the second's. */
+                check(os64_dom_script_name(bindings[1], "https://reports.example/caller.js", other, sizeof(other)),
+                      "callback reports: the calling script named");
+                realm_script(realms[1], "errors.length=A.errors.length=0;let e;"
+                    "try{A.document.appendChild(1)}catch(x){e=x}"
+                    "assert(e instanceof A.TypeError,'the member is the other window\\'s');reportError(e);A.reportError(e);"
+                    "assert(errors[0][1]==='https://reports.example/caller.js','heard here: '+errors[0][1]);"
+                    "assert(A.errors[0][1]==='https://reports.example/caller.js','heard there: '+A.errors[0][1]);", other);
+                check(os64_dom_script_ended(bindings[1], "caller", &out),
+                      "callback reports: a throw in another window's member names the caller's file");
+            }
         }
         os64_dom_cluster_drain(cluster); os64_js_destroy(runtime); os64_dom_cluster_free(cluster);
         check(live == 0 && dom_live == 0 && !dom_allocations, "callback reports: native and engine holds released");

@@ -1457,6 +1457,9 @@ struct os64_dom {
      * remember_muted). */
     struct DScriptName *script_names;
     uint32_t script_name_count, script_name_cap;
+    /* The binding's place in its cluster, which its scripts' names carry
+     * (report.c's THE SCRIPTS' NAMES); 0 for the first, and out of one. */
+    uint32_t script_window;
     uint32_t running_script, calling_script, task_script, thrown_script;
     /* An error that left an imported script (a worker's importScripts) and
      * that script, held until the error is heard or the task closes: told

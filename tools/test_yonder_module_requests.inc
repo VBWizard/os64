@@ -782,6 +782,34 @@ static void mr_trusted_case(void) {
     mr_drop();
 }
 
+/* What a navigation would save as a file is a module like any other: an
+ * answer sent as an attachment runs by its type, one of a file's type is
+ * refused by it, and neither is offered to save. A file: address is no
+ * request of a page from the network. */
+static void mr_file_case(void) {
+#define MR_SENT "Content-Disposition: attachment; filename=a.js\r\n"
+    fake_fetch_reset();
+    mr_answer("https://fixture.test/sent.js",MR_JS MR_SENT,"import './sent-in.js';note('sent')");
+    mr_answer("https://fixture.test/sent-in.js",MR_JS MR_SENT,"note('sent in')");
+    mr_answer("https://fixture.test/sent-call.js",MR_JS MR_SENT,"note('sent call')");
+    mr_answer("https://fixture.test/file.js","Content-Type: application/zip\r\n" MR_SENT,"note('file ran')");
+    mr_page("<script type=module src=/sent.js onload=\"note('load')\"></script>"
+            "<script type=module src=/file.js onload=\"note('file load')\" onerror=\"note('file error')\"></script>"
+            "<script type=module src=file:///etc/m.js onload=\"note('local load')\" onerror=\"note('local error')\"></script>"
+            "<script>onload=()=>import('/sent-call.js').then(()=>import('/file.js?again')).catch(e=>note(e.name))"
+            ".then(()=>import('file:///etc/m.js')).catch(e=>note('local '+e.name))</script>",true);
+    mr_settle();
+    char name[512];
+    bool rebuilt=script_rebuild();
+    snprintf(name,sizeof(name),"module requests: a module sent as an attachment runs, and a file is none (\"%s\")",
+             probe_text_of("out"));
+    check(rebuilt && probe_text_is("out","sent in|sent|load|file error|local error|sent call|TypeError|local TypeError"),name);
+    check(s_ask.url==NULL && !fmod_sent("file:///etc/m.js"),
+          "module requests: and nothing is offered to save, nor asked of the machine's files");
+    mr_drop();
+#undef MR_SENT
+}
+
 /* An error in an inline module is in the page's file; HTML names it by the
  * document's address, never by the name yonder gives it for the engine. */
 static void mr_inline_file_case(void) {
@@ -850,6 +878,7 @@ static void module_request_cases(void) {
     mr_partial_case();
     mr_cut_case();
     mr_inline_file_case();
+    mr_file_case();
     mr_trusted_case();
     if (s_frames_switch) {
         mr_frames_case();
