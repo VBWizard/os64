@@ -6035,6 +6035,11 @@ static void loop_limit(void) {
     loop_drop();
 }
 #include "test_yonder_focus_load.inc"
+/* A file that requires Trusted Types and shows its violation's status. */
+static const char kFileStatus[]="<meta http-equiv=Content-Security-Policy content=\"require-trusted-types-for 'script'\">"
+    "<p id=out>-</p><script>document.addEventListener('securitypolicyviolation',function(e){"
+    "document.getElementById('out').textContent='status '+e.statusCode});"
+    "try{document.createElement('div').innerHTML='x'}catch(e){}</script>";
 static void loop_local_file(void) {
     stream_window();
     g.scripts_on=true; g.script_ms=5000;
@@ -6045,6 +6050,15 @@ static void loop_local_file(void) {
     check(loop_settle() && !g.stream.active && probe_text_is("out","ran from disk") &&
         os64_streq(g.page.way.url,"file:///pages/local.html") && g.page.way.note[0]=='\0',
         "loop: a page from disk runs its scripts as it is parsed and arrives with no standing line");
+    loop_drop();
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000;
+    slurp_bytes=kFileStatus;
+    open_address("/pages/local.html",NAV_GO,NULL,NULL);
+    check(loop_settle(),"loop: a page from disk that requires Trusted Types settles");
+    for(int i=0;i<4 && !probe_text_is("out","status 200");i++) script_turn();
+    check(probe_text_is("out","status 200"),
+        "loop: a violation in a page from disk says status 200 (chrome_hand_status_file.txt)");
     slurp_path=NULL;
     loop_drop();
 }
@@ -18884,6 +18898,13 @@ static void frames_load_cases(void) {
     (void)frames_load_settle(NULL);
     check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"caf\xc3\xa9"),
           "frames load: a UTF-8 file in a frame reads as UTF-8, as a local page does");
+    frames_load_drop();
+    slurp_bytes=kFileStatus;
+    frames_load_page("<p id=out>-</p><iframe id=a src=frame.html></iframe>","file:///pages/root.html",true);
+    (void)frames_load_settle(NULL);
+    for(int i=0;i<4 && !os64_streq(frames_text_in(frames_of(&g.page,"a"),"out"),"status 200");i++) script_turn();
+    check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"out"),"status 200"),
+          "frames load: a violation in a file in a frame says status 200 (chrome_hand_status_file.txt)");
     frames_load_drop();
     slurp_bytes="<p id=x>local</p>";
     frames_load_page("<p id=out>-</p><iframe id=a src=file:///pages/frame.html></iframe>","https://fixture.test/page",true);

@@ -74,7 +74,6 @@ does not do, with or without Trusted Types, and each is booked in DEBTS.md:
 | SVG scripts | they do not run, so nothing asks about their text | "An SVG `script` never runs" |
 | `document.execCommand` | absent | "`document.execCommand` is absent" |
 | SharedWorker, ServiceWorker | absent | "There is no SharedWorker and no service worker" |
-| a violation's `statusCode` in a document made from a `blob:`, a `data:` or a `javascript:` address's string | 0, where Chrome says 200 | "A violation in a document made from a blob:, a data: or a javascript: address's string says status 0" |
 
 `fromLiteral`, which some WPT pages ask for, is a proposal that Chrome 159
 does not have; yonder has no row for it.
@@ -1263,16 +1262,35 @@ and the script connected once more, which asks nothing.
 Its fields: `documentURI` and `referrer` the document's; `violatedDirective`
 and `effectiveDirective` the directive's name; `blockedURI`
 `trusted-types-sink` or `trusted-types-policy`; `originalPolicy` and
-`disposition` the policy's; `statusCode` the response's, 0 where the
-document had none and in a worker (Chrome 159 says 200 for a document made
-from a `blob:`, a `data:` or a `javascript:` address's string: DEBTS.md,
-"A violation in a document made from a blob:"); `sample` D12's, `sink|text` for a sink
+`disposition` the policy's; `statusCode` the table's below, and 0 in a
+worker; `sample` D12's, `sink|text` for a sink
 and the name for a policy; `sourceFile` the running script's address as the
 engine's stack names it, looked up in the window whose code is running, not the
 deciding one, without its query (`chrome_hand_where.txt`), and "" for code
 compiled by `eval` or `Function`; `lineNumber` and `columnNumber` from the same
 frame. For `Function` the sample drops `(function anonymous` and its kin and
 keeps the rest.
+
+**The status.** What a violation says its document came with, by how the
+document came, as Chrome 159 has it (`chrome_hand_status.txt`,
+`chrome_hand_status_file.txt`, `chrome_hand_status_top.txt`). Those are
+rows of a frame, and of some kinds for the page itself and for a frame in
+a frame, where none answered otherwise:
+
+| the document came from | `statusCode` |
+|---|---|
+| a server | its response's: 200, 404 |
+| a `file:`, a `data:` or a `blob:` address | 200 |
+| about:blank, a srcdoc, or no address | 0 (and the empty document a failed load leaves, not captured) |
+| a `javascript:` address's string | the status of the document it replaces |
+| `document.open()` | what it was before |
+| a reload | as its address says above |
+
+The Page holds it (`response_status`, frame_commit_facts), and the window
+takes it with the document's policies. A sound in a frame, which yonder does
+not show there, leaves an empty document that says 0. `PerformanceNavigationTiming`'s
+`responseStatus` is the same number in Chrome; yonder does not have that
+member.
 
 ### 5.12 `report-uri` and `report-to`
 

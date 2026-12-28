@@ -3522,8 +3522,8 @@ address is unchanged (DECLINED.md).
   nothing; Chrome's, rows U, where Firefox keeps the document's), the
   replaced document's sandbox, a new window, and the replaced document's
   referrer (Chrome's; none where that is the about:blank a frame inserted
-  with an address was born with, which has none itself, rows T), encryption
-  and fallback base, the last a copy as it was then, when that was not the
+  with an address was born with, which has none itself, rows T), encryption, the
+  status a violation says (TRUSTED_TYPES.md § 5.11), and fallback base, the last a copy as it was then, when that was not the
   document's own address (rows N: a born blank's string resolves against
   the base its page had). Its cookies are its
   address's, so an about:blank's string has none, as in Chrome (Firefox

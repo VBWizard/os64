@@ -455,8 +455,9 @@ typedef struct {
      * it inherits; the default policy for 0 and for WAY_POLICY_UNSAID. What
      * it is from then on is os64_dom_referrer_policy's answer. */
     way_policy_t referrer_policy;
-    /* The status its response had, which a violation of a policy names; 0,
-     * the default, for a document no response made. */
+    /* The status a violation of a policy says the document came with: its
+     * response's, or whatever else the host gives a document that had none;
+     * 0, the default, for no status. */
     uint16_t response_status;
     /* For a frame's document: whether the document that holds the frame is
      * a secure context (os64_dom_secure_context). Said before the binding
