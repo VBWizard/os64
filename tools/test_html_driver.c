@@ -1489,24 +1489,26 @@ static bool spliced_as(os64_html_parser_t *p, const char *spliced)
     free(want);
     return same;
 }
-/* A stop the host has not taken yet, and a write that moves the stop to a
- * script it wrote: the parse holds both, each until it is taken. */
+/* A stop is held until the host takes it, or the script writes; what a
+ * write stops the parse at is held in its turn. */
 static void stop_held_checks(void)
 {
     os64_html_options_t on = scripted();
-    os64_html_parser_t *p = stopped_at(&on, "<script id=a>a</script><p>b");
+    os64_html_parser_t *p = stopped_at(&on, "<script id=a>a</script><p>b<script id=b>b</script>");
     HNode *first = os64_html_parser_script(p);
+    check(os64_html_script_stopped(first), "held: the script the parse stopped at");
+    os64_html_script_taken(first->parent);
+    check(os64_html_script_stopped(first), "held: taking another node takes nothing");
     check(write_text(p, "<script id=w>w</script>") == OS64_HTML_SCRIPT, "held: the write stops at its script");
     HNode *wrote = os64_html_parser_script(p);
-    check(wrote != first && os64_html_script_stopped(first) && os64_html_script_stopped(wrote),
-          "held: the script the parse stopped at, and the one a write moved the stop to");
-    os64_html_script_taken(first);
-    check(!os64_html_script_stopped(first) && os64_html_script_stopped(wrote), "held: one taken, the other not");
+    check(wrote != first && !os64_html_script_stopped(first) && os64_html_script_stopped(wrote),
+          "held: the writer is running, and the script it wrote is held");
     check(os64_html_parser_resume(p) == OS64_HTML_SCRIPT && os64_html_parser_script(p) == wrote &&
-              os64_html_script_stopped(wrote), "held: the written script is the next stop");
+              os64_html_script_stopped(wrote), "held: still, as the next stop");
     os64_html_script_taken(wrote);
-    check(!os64_html_script_stopped(wrote) && write_text(p, "<i>") == OS64_HTML_SCRIPT &&
-              !os64_html_script_stopped(wrote), "held: a write by a script taken holds it no more");
+    check(!os64_html_script_stopped(wrote) && os64_html_parser_script(p) == wrote, "held: no longer, once taken");
+    check(os64_html_parser_resume(p) == OS64_HTML_SCRIPT && os64_html_script_stopped(os64_html_parser_script(p)),
+          "held: the next script of the page");
     os64_html_document_free(os64_html_parser_finish(p));
 }
 static void write_checks(void)

@@ -251,24 +251,20 @@ static const struct { const char *name, *code, *want[HEARD_KINDS]; } kHeardActs[
      {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
 };
 
-/* A callback of that checkpoint that writes a script. Other browsers
- * replace the page with what it wrote; yonder's parser takes it at the
- * script it is stopped at (DEBTS.md), and then neither script is lost or
- * run twice: the page's own, then the one written. */
+/* A callback of that checkpoint that writes: no script is running, so there
+ * is no insertion point, the write is refused (other browsers open the
+ * document anew: DEBTS.md) and the script goes on as it was read. */
 static void script_heard_write_cases(void) {
     static const struct { const char *name, *markup, *want; } rows[]={
-        {"an inline script","<script id=x>say('ran')</script>","mo< ran< ws< next<"},
-        {"a script of no script type","<script id=x type=text/plain>say('ran')</script>","mo< ws< next<"},
-        {"an empty script, which it then fills","<script id=x></script>","mo< filled< ws< next<"},
+        {"an inline script","<script id=x>say('ran')</script>","mo< InvalidStateError< ran< next<"},
+        {"a script of no script type","<script id=x type=text/plain>say('ran')</script>","mo< InvalidStateError< next<"},
     };
     for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
         char html[4096], name[256];
-        snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,
-                 i==2 ? "document.write('<script>say(\"ws\")<\\/script>');n.textContent=\"say('filled')\""
-                      : "document.write('<script>say(\"ws\")<\\/script>')",rows[i].markup);
+        snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,"try{document.write('<p id=w>w</p>')}catch(e){say(e.name)}",rows[i].markup);
         load_open(html);
         bool settled=script_ask_settle();
-        snprintf(name,sizeof(name),"script heard: %s, the callback writing a script: %s",rows[i].name,rows[i].want);
+        snprintf(name,sizeof(name),"script heard: %s, the callback writing: %s",rows[i].name,rows[i].want);
         bool right=settled && probe_text_is("out",rows[i].want);
         if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
         check(right,name);
@@ -276,8 +272,154 @@ static void script_heard_write_cases(void) {
     }
 }
 
+/* A script a timer changes while the parser is still reading it, no
+ * observer listening: what is at its end tag is what is prepared, and one
+ * out of the tree there runs when it is put back. */
+static void script_changed_unread_cases(void) {
+    static const struct { const char *name, *act, *want; } rows[]={
+        {"left alone","","first,second,end"},
+        {"taken out","held.remove()","end"},
+        {"taken out and put back after","held.remove();setTimeout(function(){document.body.append(held)},60)","end,first,second"},
+        {"moved","document.head.append(held)","first,second,end"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char rest[1024], name[160];
+        snprintf(rest,sizeof(rest),"<body><p id=out>-</p><script>var log=[],held;"
+            "function note(w){log.push(w);out.textContent=log.join()}"
+            "setTimeout(function(){held=changed;%s},0)</script><script id=changed>note('first');",rows[i].act);
+        stream_window();
+        g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
+        start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+        char *html=pad_page(rest);
+        way_head_t h=stream_head("text/html","",false);
+        yonder_mail_post_head(g.stream.mail,&h);
+        stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+        free(html);
+        bool rested=loop_settle();
+        now_ms+=20;
+        rested=loop_settle() && rested && g.stream.active;
+        const char *tail="note('second')</script><script>note('end')</script>";
+        stream_post_body((const uint8_t *)tail,strlen(tail),YONDER_STREAM_CHUNK);
+        stream_post_verdict(true,OS64_FETCH_OK,"");
+        rested=script_ask_settle() && rested;
+        now_ms+=100; clock_us=(int64_t)now_ms*1000;
+        rested=script_ask_settle() && rested;
+        snprintf(name,sizeof(name),"script changed as it is read: %s",rows[i].name);
+        bool right=rested && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+        check(right,name);
+        loop_drop();
+    }
+}
+
+/* An import map connected before the module after it is prepared, by an
+ * earlier script or by that callback, is the module's. The answers are
+ * Chrome 159's. */
+static void script_heard_map_cases(void) {
+    static const char kMap[]="var m=document.createElement('script');m.type='importmap';"
+        "m.textContent='{\"imports\":{\"bare\":\"/dep.js\"}}';document.head.appendChild(m);say('map')";
+    static const struct { const char *name; bool heard; const char *module, *want; } rows[]={
+        {"by a script, a static import",false,"import {d} from 'bare';say('mod '+d)","map, mo, next, mod dep"},
+        {"by a script, a dynamic import",false,"import('bare').then(function(n){say('mod '+n.d)},function(e){say(e.name)})",
+         "map, mo, next, mod dep"},
+        {"by the callback, a static import",true,"import {d} from 'bare';say('mod '+d)","mo, map, next, mod dep"},
+        {"by the callback, a dynamic import",true,"import('bare').then(function(n){say('mod '+n.d)},function(e){say(e.name)})",
+         "mo, map, next, mod dep"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char html[4096], name[256];
+        fake_fetch_reset();
+        fake_answer("GET","http://fixture.test/dep.js",200,MODULE_JS,"export var d='dep'");
+        snprintf(html,sizeof(html),"<!DOCTYPE html><head></head><body><p id=out>-</p><script>var got=[];"
+            "function say(w){got.push(w);document.getElementById('out').textContent=got.join(', ')}"
+            "new MutationObserver(function(ms){ms.forEach(function(r){r.addedNodes.forEach(function(n){"
+            "if(n.id=='x'&&!n.seen){n.seen=1;say('mo');%s}})})}).observe(document.documentElement,{childList:true,subtree:true})</script>"
+            "<script>%s</script><script id=x type=module>%s</script><script>say('next')</script>",
+            rows[i].heard?kMap:"",rows[i].heard?"":kMap,rows[i].module);
+        load_open(html);
+        bool settled=true;
+        for(int k=0;k<4;k++) {
+            settled=script_ask_settle() && settled;
+            now_ms+=20; clock_us=(int64_t)now_ms*1000;
+            (void)request_land("/dep.js");
+        }
+        snprintf(name,sizeof(name),"script heard: an import map connected %s: %s",rows[i].name,rows[i].want);
+        bool right=settled && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+        check(right,name);
+        load_drop();
+    }
+}
+
+/* What that callback measures has the sheets above the script in it. */
+static void script_heard_measure_case(void) {
+    load_open("<!DOCTYPE html><body><p id=out>-</p><script>var got=[];"
+        "function say(w){got.push(w);document.getElementById('out').textContent=got.join(' ')}"
+        "new MutationObserver(function(ms){var x=document.getElementById('x');if(x&&!x.seen){x.seen=1;"
+        "say(document.getElementById('b').offsetWidth+' '+getComputedStyle(document.getElementById('b')).paddingLeft)}})"
+        ".observe(document.documentElement,{childList:true,subtree:true})</script>"
+        "<style>#b{width:123px;padding-left:7px;box-sizing:border-box}</style><div id=b>b</div>"
+        "<script id=x async src=/ran.js></script><p>x</p>");
+    bool settled=script_ask_settle(), right=settled && probe_text_is("out","123 7px");
+    if(!right) fprintf(stderr,"script heard, measuring: heard '%s'\n",probe_text_of("out"));
+    check(right,"script heard: the callback measures with the style above the script");
+    load_drop();
+}
+
+/* What a script's end tag costs a page of many scripts, by what the page
+ * listens with: clock reads, allocations and host time for each script,
+ * the page's own load taken off (the same page with a fifth of them). */
+typedef struct { uint64_t reads; size_t made; double us; uint64_t said; } checkpoint_cost_t;
+static checkpoint_cost_t checkpoint_load(const char *listen, const char *script, int scripts) {
+    size_t cap=4096+(size_t)scripts*(strlen(script)+16), n=0;
+    char *html=malloc(cap);
+    n+=(size_t)snprintf(html+n,cap-n,"<!DOCTYPE html><body><p id=out>-</p><script>var heard=0;%s</script>",listen);
+    for(int i=0;i<scripts;i++) n+=(size_t)snprintf(html+n,cap-n,"%s<p>a</p>",script);
+    (void)snprintf(html+n,cap-n,"<script>document.getElementById('out').textContent=heard</script>");
+    struct timespec t0,t1;
+    uint64_t reads=now_reads; size_t made=attempts;
+    clock_gettime(CLOCK_MONOTONIC,&t0);
+    load_open(html);
+    bool settled=false;
+    for(int i=0;i<40 && !settled;i++) settled=script_ask_settle();
+    check(settled,"a page of many scripts settles");
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    checkpoint_cost_t cost={now_reads-reads,attempts-made,
+        (double)(t1.tv_sec-t0.tv_sec)*1e6+(double)(t1.tv_nsec-t0.tv_nsec)/1e3,strtoull(probe_text_of("out"),NULL,10)};
+    load_drop();
+    free(html);
+    return cost;
+}
+static void script_checkpoint_cost_cases(void) {
+    static const struct { const char *name, *listen; int heard; } listens[]={
+        {"no observer","",0},
+        {"an observer of another element","new MutationObserver(function(){heard++}).observe(document.head,{childList:true})",0},
+        {"an observer of the whole page","new MutationObserver(function(){heard++}).observe(document,{childList:true,subtree:true})",1}};
+    static const struct { const char *name, *markup; } scripts[]={
+        {"data scripts","<script type=text/plain>x</script>"},{"inline scripts","<script>;</script>"}};
+    for(size_t k=0;k<sizeof(scripts)/sizeof(*scripts);k++) {
+        double none_reads=0, none_made=0;
+        for(size_t i=0;i<sizeof(listens)/sizeof(*listens);i++) {
+            checkpoint_cost_t few=checkpoint_load(listens[i].listen,scripts[k].markup,100);
+            checkpoint_cost_t many=checkpoint_load(listens[i].listen,scripts[k].markup,500);
+            double reads=(double)(many.reads-few.reads)/400, made=(double)(many.made-few.made)/400;
+            char name[200];
+            printf("checkpoint: %s, %s: a script costs %.2f clock reads, %.2f allocations, %.1f us (host); heard %lu\n",
+                   scripts[k].name,listens[i].name,reads,made,(many.us-few.us)/400,(unsigned long)many.said);
+            if(i==0) { none_reads=reads; none_made=made; }
+            snprintf(name,sizeof(name),"checkpoint: %s, %s: %s",scripts[k].name,listens[i].name,
+                     listens[i].heard ? "heard at each script's end" : "costs what a page that listens to nothing does");
+            check(listens[i].heard ? many.said>=500 : many.said==0 && reads<=none_reads+0.05 && made<=none_made+0.05,name);
+        }
+    }
+}
+
 static void script_heard_cases(void) {
+    script_checkpoint_cost_cases();
+    script_heard_measure_case();
+    script_heard_map_cases();
     script_heard_write_cases();
+    script_changed_unread_cases();
     for(size_t a=0;a<sizeof(kHeardActs)/sizeof(*kHeardActs);a++)
         for(size_t k=0;k<HEARD_KINDS;k++) {
             char html[4096], name[256];

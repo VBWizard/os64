@@ -35804,14 +35804,11 @@ static void stream_births(void)
 // THE CHECKPOINT AT A SCRIPT'S END TAG: HTML performs one there before it
 // prepares the script, so what the parser's insertions left owed runs
 // first, and a callback may take the script out, move it or change what it
-// is; stream_stop then reads the script as they left it. The sheets the
-// parse has revealed are sent for before a callback that may measure.
+// is; stream_stop then reads the script as they left it. A page that is
+// owed nothing pays two tests. The parse is not looked over for sheets
+// here: a callback that measures gathers its own (measured_layout).
 static void stream_checkpoint(void)
 {
-    yonder_scripts_t *host = g.stream.scripts;
-    if (!yonder_scripts_births_due(host) && !yonder_scripts_reactions_owed(host))
-        return;
-    stream_sheets();
     stream_births();
     stream_reactions();
 }
@@ -35824,11 +35821,8 @@ static void stream_checkpoint(void)
 static int64_t stream_parsed(int64_t r)
 {
     while (r == OS64_HTML_SCRIPT) {
-        // Read before the checkpoint: a callback that writes a script moves
-        // the parser's stop to that one, which is the stop after this.
-        os64_html_node_t *script = os64_html_parser_script(g.stream.parser);
         stream_checkpoint();
-        if (stream_stop(script) != YONDER_STOP_RESUME) {
+        if (stream_stop(os64_html_parser_script(g.stream.parser)) != YONDER_STOP_RESUME) {
             g.stream.stopped = true;
             stream_sheets();
             stream_births();

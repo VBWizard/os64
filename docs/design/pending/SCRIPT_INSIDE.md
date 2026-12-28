@@ -94,16 +94,16 @@ is made, one inside a template of the markup too, so neither filling it nor
 moving it runs anything. A range's `insertNode` that splits a
 Text child of a waiting script prepares it once, at the insertion.
 
-**A script is its parser's** until the parser hands it over: moved or
-filled while it is still being read, or given a `src`, it runs nothing, and
-runs once, whole, at its end tag. That holds through the checkpoint before it
-is prepared (`stream_checkpoint`; `os64_html_script_stopped`), so an
-observer's callback there changes what is prepared and starts nothing; it
-ends as the preparing begins (`os64_dom_script_parsed`), so a policy asked
-about the script that moves it prepares it again. One the markup ends inside of is its parser's for good
-(`OS64_HTML_BINDING_CUT`, a bit libhtml leaves on the node), so nothing
-prepares it. A clone of one a document's parse left so runs, as in Chrome
-(HTML and Firefox 161 have it started, so its clone does not); one a
+**A script is its parser's** until the parser hands it over: moved or filled
+while it is still being read, or given a `src`, it runs nothing, and runs
+once, whole, at its end tag. That holds through the checkpoint before it is
+prepared (`stream_checkpoint`; `os64_html_script_stopped`), so an observer's
+callback there changes what is prepared and starts nothing; it ends as the
+preparing begins (`os64_dom_script_parsed`), so a policy asked about the
+script that moves it prepares it again. One the markup ends inside of is its
+parser's for good (`OS64_HTML_BINDING_CUT`, a bit libhtml leaves on the node),
+so nothing prepares it. A clone of one a document's parse left so runs, as in
+Chrome (HTML and Firefox 161 have it started, so its clone does not); one a
 fragment's markup left so is started, `runScripts` or not, and so are its
 clones.
 

@@ -337,8 +337,7 @@ bool os64_html_text_unfinished(const os64_html_node_t *node);
  * stopped at it and still holds it: its text is whole, and the host has
  * neither taken it nor told the parse to go on. `taken` is the host's word
  * that it is preparing the script now, and does nothing for a script no
- * parse holds. A write before that word moves the stop to a script it
- * wrote, and the parse then holds both. */
+ * parse holds. A write says it too: the writer is that script, running. */
 bool os64_html_script_stopped(const os64_html_node_t *node);
 void os64_html_script_taken(const os64_html_node_t *node);
 int64_t os64_html_parser_resume(os64_html_parser_t *p);
