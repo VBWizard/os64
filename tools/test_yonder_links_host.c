@@ -470,7 +470,7 @@ struct Page {
     unsigned navigates, focuses, leaves, leave_posts;
     char navigate_address[OWL_ADDRESS_MAX + 1], navigate_from[OWL_ADDRESS_MAX + 1];
     char navigate_initiator[OWL_ORIGIN_MAX + 1];
-    uint8_t navigate_bits;
+    uint8_t navigate_bits, navigate_policy;
     links_token_t navigate_link;
     const void *navigate_context;
     bool taking;               // the page takes the messages that reach it
@@ -627,6 +627,7 @@ static void env_navigate(void *opaque, links_token_t link, const void *context, 
     p->navigate_link = link;
     p->navigate_context = context;
     p->navigate_bits = n->bits;
+    p->navigate_policy = n->referrer_policy;
     span_copy(p->navigate_address, n->address);
     span_copy(p->navigate_from, n->from);
     span_copy(p->navigate_initiator, n->initiator);
@@ -925,7 +926,7 @@ static links_open_ask_t ask_for(const char *address, const char *name)
     return (links_open_ask_t){.popups = LINKS_POPUPS_ALLOW, .touched = true, .address = address, .name = name, .name_length = strlen(name),
                               .width = 480, .height = 360, .cookies = 1,
                               .document_address = "https://a.test/signin", .document_origin = "https://a.test",
-                              .from = "https://a.test/signin", .activation = true};
+                              .from = "https://a.test/signin", .from_policy = 6, .activation = true};
 }
 
 static uint8_t *pack_of(const char *text)
@@ -1098,7 +1099,7 @@ static void loopback_case(void)
     // A post and a navigate while ASKING: the post waits behind the start,
     // the navigate replaces the start's.
     check(links_post(p.t, token, "https://a.test", "*", pack_of("early"), 5, NULL, 0) == LINKS_OK, "loopback: a post in ASKING is queued");
-    check(links_navigate(p.t, token, "https://b.test/instead", false, "https://a.test/signin", "https://a.test", false) == LINKS_OK,
+    check(links_navigate(p.t, token, "https://b.test/instead", false, "https://a.test/signin", 3, "https://a.test", false) == LINKS_OK,
           "loopback: a navigate in ASKING");
     check(pump(&p, until_child_has_link, NULL, false), "loopback: the window starts with a link");
     Window *w = only_window(&p);
@@ -1113,7 +1114,8 @@ static void loopback_case(void)
     span_copy(text, c->start.state.address);
     check(strcmp(text, "https://a.test/signin") == 0, "loopback: STATE is the opener's document");
     span_copy(text, c->start.navigate.address);
-    check(strcmp(text, "https://b.test/instead") == 0 && c->start.navigate.bits == 0,
+    check(strcmp(text, "https://b.test/instead") == 0 && c->start.navigate.bits == 0 &&
+          c->start.navigate.referrer_policy == 3,
           "loopback: the start NAVIGATE is the one asked last");
     check(pump(&p, until_state, &token, false), "loopback: HELLO opens the link");
     links_state(c->t, links_parent(c->t), &m);
@@ -1141,14 +1143,14 @@ static void loopback_case(void)
     // FOCUS, and NAVIGATE each way.
     check(links_focus(p.t, token) == LINKS_OK, "loopback: focus");
     check(pump(&p, until_child_focused, NULL, false), "loopback: the window is focused");
-    check(links_navigate(p.t, token, "https://b.test/third", true, "https://a.test/signin", "https://a.test", true) == LINKS_OK,
+    check(links_navigate(p.t, token, "https://b.test/third", true, "https://a.test/signin", 5, "https://a.test", true) == LINKS_OK,
           "loopback: w.location");
     check(pump(&p, until_child_navigated, &one, false), "loopback: the window navigates");
     check(strcmp(c->navigate_address, "https://b.test/third") == 0 && strcmp(c->navigate_from, "https://a.test/signin") == 0 &&
-          strcmp(c->navigate_initiator, "https://a.test") == 0 &&
+          strcmp(c->navigate_initiator, "https://a.test") == 0 && c->navigate_policy == 5 &&
           c->navigate_bits == (OWL_NAVIGATE_REPLACE | OWL_NAVIGATE_ACTIVATION) && c->navigate_link == links_parent(c->t) &&
           c->navigate_context == NULL, "loopback: the navigation's fields");
-    check(links_navigate(c->t, links_parent(c->t), "https://a.test/back", false, "https://b.test/after", "https://b.test", false) == LINKS_OK,
+    check(links_navigate(c->t, links_parent(c->t), "https://a.test/back", false, "https://b.test/after", 4, "https://b.test", false) == LINKS_OK,
           "loopback: opener.location");
     check(pump(&p, until_opener_navigated, NULL, false), "loopback: the opener navigates");
     check(p.navigate_link == token && p.navigate_context == context && strcmp(p.navigate_address, "https://a.test/back") == 0,
@@ -1161,8 +1163,8 @@ static void loopback_case(void)
     again.context = context;
     links_token_t found;
     check(links_open(p.t, &again, &found) == LINKS_FOUND && found == token, "loopback: a name finds its link");
-    check(pump(&p, until_child_navigated, &two, false) && strcmp(c->navigate_address, "https://b.test/fourth") == 0,
-          "loopback: and navigates it");
+    check(pump(&p, until_child_navigated, &two, false) && strcmp(c->navigate_address, "https://b.test/fourth") == 0 &&
+          c->navigate_policy == 6, "loopback: and navigates it, under the ask's own policy");
     again.context = NULL;
     links_token_t other;
     links_counts_t counts;
@@ -1513,8 +1515,9 @@ static void unlinked_case(void)
     check(links_open(p.t, &ask, &token) == LINKS_UNLINKED && token == LINKS_NO_TOKEN, "unlinked: started with no token");
     Window *w = only_window(&p);
     check(w && w->page && w->page->start.ok && (w->page->start.hello.bits & OWL_HELLO_NOOPENER) &&
-          !w->page->start.has_state && w->page->start.navigate.from.length == 0,
-          "unlinked: HELLO and NAVIGATE, no STATE, from empty under noreferrer");
+          !w->page->start.has_state && w->page->start.navigate.from.length == 0 &&
+          w->page->start.navigate.referrer_policy == 6,
+          "unlinked: HELLO and NAVIGATE, no STATE, from empty under noreferrer, the ask's policy with it");
     check(table_empty(p.t), "unlinked: no slot");
     links_counts_t counts;
     links_counts(p.t, &counts);
@@ -2673,7 +2676,7 @@ static void send_bound_case(bool sever)
     unsigned queued = 0;
     bool full = false;
     for (unsigned i = 0; i < 1200 && !full; i++) {
-        links_answer_t a = links_navigate(p.t, token, address, false, from, "https://a.test", false);
+        links_answer_t a = links_navigate(p.t, token, address, false, from, 0, "https://a.test", false);
         if (a == LINKS_OK) queued++;
         else full = a == LINKS_IS_FULL;
     }
@@ -2849,10 +2852,10 @@ static void javascript_case(void)
     p.t = links_make(&p.env);
     links_token_t token, none;
     links_open_ask_t ask = ask_for("https://b.test/", "w");
-    check(links_navigate(p.t, LINKS_NO_TOKEN, "javascript:1", false, "", "https://a.test", false) == LINKS_IS_CLOSED,
+    check(links_navigate(p.t, LINKS_NO_TOKEN, "javascript:1", false, "", 0, "https://a.test", false) == LINKS_IS_CLOSED,
           "javascript: no link answers closed");
     check(links_open(p.t, &ask, &token) == LINKS_OPENED, "javascript: open a named window");
-    check(links_navigate(p.t, token, "javascript:1", false, "", "https://a.test", false) == LINKS_IS_JAVASCRIPT,
+    check(links_navigate(p.t, token, "javascript:1", false, "", 0, "https://a.test", false) == LINKS_IS_JAVASCRIPT,
           "javascript: refused while the link asks");
     check(pump(&p, until_state, &token, false), "javascript: open link");
     links_open_ask_t again = ask_for("JavaScript:alert(1)", "w");
@@ -2861,7 +2864,7 @@ static void javascript_case(void)
     links_counts_t counts;
     links_counts(p.t, &counts);
     check(counts.refused_javascript == 1 && counts.found == 0, "javascript: counted, and no name looked up");
-    check(links_navigate(p.t, token, "javascript:alert(1)", false, "", "https://a.test", false) == LINKS_IS_JAVASCRIPT,
+    check(links_navigate(p.t, token, "javascript:alert(1)", false, "", 0, "https://a.test", false) == LINKS_IS_JAVASCRIPT,
           "javascript: a handle's navigation is refused");
     check(links_post(p.t, token, "https://a.test", "*", pack_of("m"), 1, NULL, 0) == LINKS_OK, "javascript: a message after");
     check(pump(&p, until_child_messages_one, NULL, false), "javascript: it arrives");
@@ -3121,7 +3124,7 @@ static void allocation_cases(void)
                 post_full = true;
             }
             check(answer == LINKS_OK || answer == LINKS_IS_FULL, "allocation: a post answers OK or FULL");
-            answer = links_navigate(p.t, token, "https://b.test/2", false, "", "https://a.test", false);
+            answer = links_navigate(p.t, token, "https://b.test/2", false, "", 0, "https://a.test", false);
             if (answer != LINKS_OK) navigate_full = true;
             check(answer == LINKS_OK || answer == LINKS_IS_FULL, "allocation: a navigate answers OK or FULL");
         }
@@ -3214,7 +3217,7 @@ static void jar_order_case(void)
     check(links_open(p.t, &ask, &token) == LINKS_OPENED, "jar order: open");
     check(p.jar->watches == 0 && !p.jar->watching, "jar order: a link not yet started does not watch");
     check(links_post(p.t, token, "https://a.test", "*", pack_of("early"), 5, NULL, 0) == LINKS_OK, "jar order: a post asked");
-    check(links_navigate(p.t, token, "https://b.test/instead", false, "", "https://a.test", false) == LINKS_OK,
+    check(links_navigate(p.t, token, "https://b.test/instead", false, "", 0, "https://a.test", false) == LINKS_OK,
           "jar order: a navigate asked");
     jar_set(&p, "asking=2");
     links_turn(p.t, page_now(&p));
@@ -3309,7 +3312,7 @@ static void jar_pace_case(void)
     jar_set(&p, "d=4");
     check(links_focus(p.t, token) == LINKS_OK && info_of(p.t, token).jar_told_records == 4,
           "jar pace: a focus does not tell");
-    check(links_navigate(p.t, token, "https://b.test/2", false, "", "https://a.test", false) == LINKS_OK &&
+    check(links_navigate(p.t, token, "https://b.test/2", false, "", 0, "https://a.test", false) == LINKS_OK &&
               info_of(p.t, token).jar_told_records == 5,
           "jar pace: a navigate tells first");
     jar_set(&p, "e=5");
@@ -3351,7 +3354,7 @@ static void jar_full_case(void)
     memcpy(address, "https://b.test/", 15);
     memset(address + 15, 'a', sizeof(address) - 16);
     unsigned queued = 0;
-    while (queued < 4096 && links_navigate(p.t, token, address, false, "", "https://a.test", false) == LINKS_OK) queued++;
+    while (queued < 4096 && links_navigate(p.t, token, address, false, "", 0, "https://a.test", false) == LINKS_OK) queued++;
     while (queued < 8192 && links_focus(p.t, token) == LINKS_OK) queued++;
     static const char kBig[] = "big=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv";
     jar_set(&p, kBig);

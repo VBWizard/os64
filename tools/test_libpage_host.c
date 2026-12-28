@@ -716,6 +716,31 @@ static void target_cases(void)
     }
 }
 
+// A link's `referrerpolicy` is read as written, NULL without one: what it
+// means is the reader's (way_policy_written).
+static void link_policy_word_cases(void)
+{
+    static const char *const kAt = "https://a.test/dir/page";
+    static const struct { const char *html, *want; } kLinks[] = {
+        {"<a id=l href=to>x</a>", NULL},
+        {"<a id=l href=to referrerpolicy=origin>x</a>", "origin"},
+        {"<a id=l href=to referrerpolicy=' Origin'>x</a>", " Origin"},
+        {"<a id=l href=to referrerpolicy>x</a>", ""},
+        {"<map><area id=l href=to referrerpolicy=no-referrer></map>", "no-referrer"},
+    };
+    for (size_t i = 0; i < sizeof(kLinks) / sizeof(kLinks[0]); i++) {
+        checks++;
+        os64_html_document_t *doc = parse(kLinks[i].html, "utf-8");
+        const os64_html_node_t *link = doc != NULL ? rebuild_id(doc, "l") : NULL;
+        os64_page_link_ask_t *ask = link != NULL ? os64_page_link_ask(doc, kAt, kAt, link) : NULL;
+        if (ask == NULL || !text_same(ask->referrerpolicy, kLinks[i].want))
+            fail("referrerpolicy", "link %zu: |%s|", i,
+                 ask != NULL && ask->referrerpolicy != NULL ? ask->referrerpolicy : "(none)");
+        os64_page_link_ask_free(ask);
+        os64_html_document_free(doc);
+    }
+}
+
 // A link read at its click (os64_page_link_ask) and followed after the page
 // has moved on: the place it names is looked for in the page as it then is.
 static void link_ask_cases(void)
@@ -944,6 +969,7 @@ int main(int argc, char **argv)
         sheets_walk_cases();
         base_url_cases();
         target_cases();
+        link_policy_word_cases();
         link_ask_cases();
         form_ask_cases();
     }

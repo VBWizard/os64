@@ -481,8 +481,9 @@ static bool hop_followed(os64_fetch_t *f, os64_fetch_hop_t *hop, fetch_proxy_t *
 // direct request, where it would hand the proxy's credential to the
 // destination. Without the first rule a 302 off the origin would collect
 // the caller's session; without the second a `no_proxy` match would leak
-// the proxy password to the site. Other fields ride along; HTTPS Referer
-// is stripped on an unencrypted connection, including a plain proxy.
+// the proxy password to the site. Other fields ride along; an https Referer
+// is stripped on an unencrypted connection, including a plain proxy's,
+// since a line written once cannot have been judged for the hop it is on.
 // The block is validated line by line, so the walk can trust its shape.
 typedef enum { HEADER_FREE, HEADER_ORIGINS, HEADER_PROXYS } header_owner_t;
 
@@ -509,9 +510,11 @@ static header_owner_t header_owner(const char *line, size_t nameLen)
     return HEADER_FREE;
 }
 
-static bool referer_downgrade(const char *line, const char *colon, bool encrypted)
+// Whether `line` is a Referer that names an https address, for a hop that is
+// not `fit` to carry one.
+static bool referer_downgrade(const char *line, const char *colon, bool fit)
 {
-    if (encrypted || !name_is(line, (size_t)(colon - line), "referer"))
+    if (fit || !name_is(line, (size_t)(colon - line), "referer"))
         return false;
     const char *value = colon + 1;
     while (*value == ' ' || *value == '\t')
@@ -580,7 +583,11 @@ static unsigned hop_field(const char *line, size_t nameLen)
 }
 
 // Add the navigator's per-URL fields after static credential filtering.
-// Validate the entire callback block before emitting any of it.
+// Validate the entire callback block before emitting any of it. Its Referer
+// was made for this hop's address, so on an http one what it says is what
+// the caller's policy lets it say, an https page's address included. An
+// https hop a plain proxy carries is not the wire that policy was asked
+// about, and an https Referer is stripped there.
 static bool request_extras(os64_fetch_t *f, char *out, size_t cap, bool encrypted)
 {
     extras_for_hop(f, out, cap, encrypted);
@@ -611,6 +618,7 @@ static bool request_extras(os64_fetch_t *f, char *out, size_t cap, bool encrypte
         while (!(p[0] == '\r' && p[1] == '\n')) p++;
         p += 2;
     }
+    const bool judged = encrypted || !os64_streq(f->current.scheme, "https");
     size_t used = os64_strlen(out);
     for (const char *p = dynamic; *p;) {
         const char *colon = p;
@@ -623,7 +631,7 @@ static bool request_extras(os64_fetch_t *f, char *out, size_t cap, bool encrypte
         while (!(end[0] == '\r' && end[1] == '\n')) end++;
         end += 2;
         size_t n = (size_t)(end - p);
-        if (!referer_downgrade(p, colon, encrypted)) {
+        if (!referer_downgrade(p, colon, judged)) {
             if (n >= cap - used) return false;
             os64_memcpy(out + used, p, n);
             used += n;
@@ -1337,12 +1345,6 @@ static bool on_h2_field(void *ctx, const h2_field_t *field)
             f->reply.status = (value[0] - '0') * 100 + (value[1] - '0') * 10 + (value[2] - '0');
         return true;
     }
-    while (value_len != 0 && (value[0] == ' ' || value[0] == '\t')) {
-        value++;
-        value_len--;
-    }
-    while (value_len != 0 && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t'))
-        value_len--;
     // The name NUL-terminated, for the reader of what the fetch depends on.
     // No name that reader knows is as long as this holds, so a longer one
     // is an observer's alone.

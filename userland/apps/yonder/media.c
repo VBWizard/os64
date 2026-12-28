@@ -179,6 +179,7 @@ struct yonder_media {
     way_origin_t origin;            // what its requests ask as (yonder_media_request_t)
     bool prohibits_mixed;           // ... and whether mixed content is prohibited to them
     char *referrer;                 // the address its Referer is made from; NULL for none
+    way_policy_t policy;            // ... and the policy it is made under
     const char *agent;              // borrowed (yonder_media_request_t)
     const way_identity_t *identity;
     uint64_t page;
@@ -817,12 +818,10 @@ static bool loader_start(yonder_media_t *m, uint64_t from)
     job->request.credentials = m->cors == OS64_DOM_MEDIA_CORS_ANONYMOUS ? WAY_CREDENTIALS_SAME_ORIGIN
                                                                         : WAY_CREDENTIALS_INCLUDE;
     job->request.redirect = WAY_REDIRECT_FOLLOW;
-    job->request.policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
+    job->request.policy = m->policy;
     os64_strcopy(job->request.method, sizeof(job->request.method), "GET");
-    os64_url_t to;
-    if (m->referrer == NULL || os64_url_parse(m->url, &to) != OS64_URL_OK ||
-        !way_referrer(m->referrer, &to, job->referrer, sizeof(job->referrer)))
-        job->referrer[0] = '\0';
+    // The job cuts it as the policy says, hop by hop.
+    os64_strcopy(job->referrer, sizeof(job->referrer), m->referrer != NULL ? m->referrer : "");
     job->jar = s_env.jar;
     job->preflight = s_env.preflight;
     job->cache = s_env.cache;
@@ -1268,6 +1267,7 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     m->origin = r->origin;
     m->prohibits_mixed = r->prohibits_mixed;
     m->referrer = r->referrer != NULL ? copy_text(r->referrer) : NULL;
+    m->policy = r->policy;
     m->picture = r->picture;
     os64_strcopy(m->element, sizeof(m->element), r->element != NULL ? r->element : (r->picture ? "video" : "audio"));
     m->named = copy_text(r->named != NULL ? r->named : r->url);

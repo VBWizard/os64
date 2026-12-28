@@ -481,6 +481,26 @@ static bool named(const h2_field_t *f, const char *name)
     return same(f->name, f->name_len, (const uint8_t *)name, (uint32_t)os64_strlen(name));
 }
 
+static bool blank(uint8_t c)
+{
+    return c == ' ' || c == '\t';
+}
+
+void h2_head_trim(h2_field_t *fields, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        h2_field_t *f = &fields[i];
+        if (f->name_len != 0 && f->name[0] == ':')
+            continue;
+        while (f->value_len != 0 && blank(f->value[0])) {
+            f->value++;
+            f->value_len--;
+        }
+        while (f->value_len != 0 && blank(f->value[f->value_len - 1]))
+            f->value_len--;
+    }
+}
+
 h2_head_rule_t h2_head_check(const h2_field_t *fields, size_t count, h2_head_kind_t kind, size_t *at)
 {
     static const char *const kRequest[] = {":method", ":scheme", ":path", ":authority"};

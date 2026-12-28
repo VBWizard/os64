@@ -80,8 +80,7 @@ typedef struct {
     way_mode_t mode;
     way_credentials_t credentials;
     way_redirect_t redirect;
-    way_policy_t policy;
-    bool policy_given;          /* referrerPolicy is not "" */
+    way_policy_t policy;        /* WAY_POLICY_UNSAID where referrerPolicy is "" */
     int cache;
     char *referrer;             /* "about:client", "" for none, or an address */
     char *integrity;
@@ -1730,8 +1729,7 @@ static int request_init(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
     q->mode = in != NULL ? in->mode : WAY_MODE_CORS;
     q->credentials = in != NULL ? in->credentials : WAY_CREDENTIALS_SAME_ORIGIN;
     q->redirect = in != NULL ? in->redirect : WAY_REDIRECT_FOLLOW;
-    q->policy = in != NULL ? in->policy : WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-    q->policy_given = in != NULL && in->policy_given;
+    q->policy = in != NULL ? in->policy : WAY_POLICY_UNSAID;
     q->cache = in != NULL ? in->cache : 0;
     q->keepalive = in != NULL && in->keepalive;
     q->priority = in != NULL ? in->priority : 0;
@@ -1739,10 +1737,7 @@ static int request_init(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
      * copied (step 12), and an init that is not empty starts them over,
      * the referrer "client" and the policy "" (step 13), before the init's
      * own referrer and referrerPolicy are read. */
-    if (in != NULL && init.given) {
-        q->policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-        q->policy_given = false;
-    }
+    if (init.given) q->policy = WAY_POLICY_UNSAID;
     const char *from = in != NULL && !init.given ? in->referrer : "about:client";
     q->referrer = engine_dup(ctx, from, os64_strlen(from));
     q->integrity = engine_dup(ctx, in != NULL ? in->integrity : "", in != NULL ? os64_strlen(in->integrity) : 0);
@@ -1780,10 +1775,7 @@ static int request_init(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
             }
         }
     }
-    if (result == 0 && init.policy != -1) {
-        q->policy_given = init.policy != -2;
-        q->policy = init.policy >= 0 ? (way_policy_t)init.policy : WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-    }
+    if (result == 0 && init.policy >= 0) q->policy = (way_policy_t)init.policy;
     if (result == 0 && init.mode == -2) {
         JS_ThrowTypeError(ctx, "A request's mode cannot be navigate");
         result = -1;
@@ -1982,7 +1974,7 @@ static JSValue request_member(JSContext *ctx, JSValueConst self, int argc, JSVal
     case Q_REFERRER:
         if (q->referrer[0] == '\0') return JS_NewString(ctx, "");
         return JS_NewString(ctx, q->referrer);
-    case Q_REFERRER_POLICY: return JS_NewString(ctx, q->policy_given ? kPolicies[q->policy] : "");
+    case Q_REFERRER_POLICY: return JS_NewString(ctx, way_policy_name(q->policy));
     case Q_MODE: return JS_NewString(ctx, kModes[q->mode]);
     case Q_CREDENTIALS: return JS_NewString(ctx, kCredentials[q->credentials]);
     case Q_CACHE: return JS_NewString(ctx, kCaches[q->cache]);
@@ -2695,15 +2687,17 @@ void d_fetch_abort(os64_dom_t *dom, JSContext *ctx, uint32_t token, void *answer
     JS_FreeValue(ctx, held);
 }
 
-/* The request as the host takes it. */
+/* The request as the host takes it, `document` the policy it goes under where
+ * it says none of its own. */
 static void host_request(const DReq *q, const char *headers, size_t headers_length, const char *referrer,
-                         os64_dom_request_t *out)
+                         way_policy_t document, os64_dom_request_t *out)
 {
     *out = (os64_dom_request_t){
         .url = q->url, .method = q->method, .headers = headers, .headers_length = headers_length,
         .body = q->body.has ? (const void *)(q->body.bytes != NULL ? q->body.bytes : (const uint8_t *)"") : NULL,
         .body_length = q->body.has ? q->body.length : 0,
-        .mode = q->mode, .credentials = q->credentials, .redirect = q->redirect, .policy = q->policy,
+        .mode = q->mode, .credentials = q->credentials, .redirect = q->redirect,
+        .policy = way_policy_or(q->policy, document),
         .preflight = false, .referrer = referrer, .cache = (uint8_t)q->cache, .blob = q->blob,
         .initiator = OS64_DOM_BY_FETCH,
     };
@@ -2766,7 +2760,7 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
     /* The referrer: the page's address for "about:client", none for "". */
     const char *referrer = os64_streq(q->referrer, "about:client") ? (dom->url != NULL ? dom->url : "") : q->referrer;
     os64_dom_request_t host;
-    host_request(q, headers, headers_length, referrer, &host);
+    host_request(q, headers, headers_length, referrer, dom->referrer_policy, &host);
     /* A start the host refuses rejects as a network error does, with an
      * error of the realm that called fetch (fetch_answered says why), and
      * so does a retired window's, as Chrome's does. */

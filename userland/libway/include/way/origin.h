@@ -212,7 +212,16 @@ typedef enum {
     WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN = 0, WAY_POLICY_NO_REFERRER,
     WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE, WAY_POLICY_SAME_ORIGIN, WAY_POLICY_ORIGIN,
     WAY_POLICY_STRICT_ORIGIN, WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN, WAY_POLICY_UNSAFE_URL,
+    // No word: an element, a call or an answer that names none, which leaves
+    // the document's in force (way_policy_or). Not a policy, and not the
+    // default one, which a page may write out under a stricter document. A
+    // request that still holds it is sent under the default.
+    WAY_POLICY_UNSAID,
 } way_policy_t;
+
+// The policy a request goes under: `word`, or `document`'s when `word` is
+// unsaid or no policy at all; the default when neither is one.
+way_policy_t way_policy_or(way_policy_t word, way_policy_t document);
 
 // A request's facts and the fetch's bookkeeping about it. The caller fills
 // the first group and calls way_request_start; the rest is this file's.
@@ -238,9 +247,14 @@ typedef struct {
                                             //   Origin too: a script element's, as the
                                             //   agent sends it (way_identity_t's
                                             //   script_origin)
+    bool post_names_origin;                 // a POST outside cors mode names the page's
+                                            //   origin whatever `policy` says, as the agent
+                                            //   sends it (way_identity_t's post_origin)
 
     way_tainting_t tainting;
     way_rtaint_t rtaint;
+    bool left;                              // a redirect went off the origin asked,
+                                            //   whatever way the hops since have gone
     way_origin_t current;                   // the origin of the URL list's last URL
     uint32_t urls;                          // the URL list's length
 } way_request_t;
@@ -287,12 +301,52 @@ bool way_request_origin(const way_request_t *r, char *out, size_t cap);
 // § 3.2: the Origin header's value for a hop to `url`. False when the hop
 // sends none (or it does not fit). The standard sends none with a GET or a
 // HEAD to the page's own host; `names_origin` is the agent that does.
+// Outside cors mode it is judged by the policy (`post_names_origin` is the
+// agent whose is not), and is `null` once a redirect has left the origin
+// asked (`left`): Chrome's rule, which says less than the standard's
+// redirect-taint does (DIVERGENCES.md).
 bool way_origin_header(const way_request_t *r, const char *url, char *out, size_t cap);
 
-// Referrer Policy § 8.3: the Referer a hop to `url` carries from the page at
-// `referrer` under the request's policy. False for none.
-bool way_referrer_for(const way_request_t *r, const char *referrer, const char *url, char *out,
-                      size_t cap);
+// Referrer Policy § 8.3: the Referer a request to `to` carries from the page
+// at `page` under `policy`: the page's address without its fragment, its
+// origin as an address ("https://a.test/"), or false for none. A page that
+// is not http(s) is never named.
+//
+// A DOWNGRADE is a request from https to http, a loopback host's http
+// included: the standard asks whether the target is potentially
+// trustworthy, which loopback is, and Chrome 159 asks the scheme. An opaque
+// `to` (an about:srcdoc, about:blank or data: document's own address, whose
+// `document.referrer` is judged here) is a downgrade the same way.
+bool way_referrer_for(way_policy_t policy, const char *page, const way_origin_t *to, char *out, size_t cap);
+
+// The longest address a Referer carries (Referrer Policy § 8.3, step 7),
+// its NUL aside: a longer one goes as its origin.
+#define WAY_REFERER_BYTES 4096
+
+// ONE FETCH'S REFERER, hop by hop (Fetch § 4.1 main fetch). Each hop is cut
+// from what the hop before SENT, so an address once cut to its origin, or to
+// nothing, stays so on the way home; and a redirect whose answer says a
+// Referrer-Policy changes the policy of the hops after it.
+typedef struct {
+    way_policy_t asked;     // the policy the fetch was asked for under
+    way_policy_t policy;    // the hop's
+    way_policy_t heard;     // the word of the head last heard, WAY_POLICY_UNSAID for
+                            //   none: when the fetch is over, its answer's own
+    char from[WAY_REFERER_BYTES + 1];   // what the last hop sent, "" for nothing
+} way_referer_t;
+
+// Before the first hop: `page` asks, under `policy`.
+void way_referer_start(way_referer_t *r, const char *page, way_policy_t policy);
+// The Referer of the hop to `to`, "" for none. Asked again for the same
+// hop, the answer is the same.
+const char *way_referer_hop(way_referer_t *r, const way_origin_t *to);
+// A line of a head: `value` NULL for one too long to read, which names an
+// unknown policy and is taken for the one that sends nothing.
+void way_referer_hear(way_referer_t *r, const char *name, size_t name_len, const char *value, size_t value_len);
+// `document.referrer` of the document the fetch's last hop, to `to`,
+// brings: what was sent, cut again under the policy asked with, since a
+// redirect that loosens the policy loosens the wire's line and not this.
+bool way_referer_told(const way_referer_t *r, const way_origin_t *to, char *out, size_t cap);
 
 // Referrer Policy § 8.1, "parse a referrer policy from a Referrer-Policy
 // header", over a response's header block: the last policy its lines name,
@@ -302,6 +356,22 @@ bool way_policy_of_headers(const char *block, size_t len, way_policy_t *policy);
 // The policy a word names (Referrer Policy § 3), in any case; false for any
 // other word, the empty one among them.
 bool way_policy_named(const char *word, size_t len, way_policy_t *policy);
+
+// Who wrote a word in a page: the words from before the standard's are read
+// in a `<meta name=referrer>` (never, default, always, origin-when-crossorigin)
+// and, `never` alone, in the `referrerpolicy` of an img or an iframe
+// (Chrome 159's table).
+typedef enum {
+    WAY_POLICY_WRITER_PLAIN = 0,    // way_policy_named's words
+    WAY_POLICY_WRITER_META,
+    WAY_POLICY_WRITER_PICTURE,      // an img, an iframe
+} way_policy_writer_t;
+
+// The policy the whole of `word` names, written by `who`, or
+// WAY_POLICY_UNSAID.
+way_policy_t way_policy_written(way_policy_writer_t who, const char *word);
+// The word way_policy_named reads as `policy`, "" for WAY_POLICY_UNSAID.
+const char *way_policy_name(way_policy_t policy);
 
 // ── Who is asking, and for what ─────────────────────────────────────────
 //
@@ -395,6 +465,10 @@ typedef struct {
     // whatever method a redirect has left it (way_open says which): on
     // either the preset's fresh_cache_control goes.
     bool reload, posted;
+    // The referrer policy a page's navigation was asked for under, kept for
+    // the browser's Reload, whose Referer names nothing: a form it sends
+    // again names its document's Origin as the first sending did.
+    way_policy_t policy;
 } way_metadata_t;
 
 // A navigation, started by `by` from the page whose origin is `from`
@@ -420,13 +494,16 @@ way_metadata_t way_metadata_preflight(const way_metadata_t *m);
 // composed twice is described once.
 void way_metadata_hop(way_metadata_t *m, const way_origin_t *to);
 // The `Origin` a navigation's POST carries to `to`: way_origin_header's
-// answer for the document `m` says asked, under the default referrer
-// policy. `left`: a redirect has gone off the origin of the address asked
-// for, whatever way this hop goes, and from there on it is `null`. That is
-// Chrome's rule for a navigation; Fetch's redirect-taint, a script's
-// request's, still names the page on the first hop away (ORIGIN.md § 11).
-// False when no document asked (site NONE): there is no origin to name.
-bool way_navigation_origin(const way_metadata_t *m, bool left, const way_origin_t *to, char *out, size_t cap);
+// answer for the document `m` says asked, under `policy`, the referrer policy
+// the navigation was asked under: a redirect's own word changes the hops'
+// Referer and not this. `left`: a redirect has gone off the origin of the
+// address asked for, whatever way this hop goes, and from there on it is
+// `null`. Both are Chrome's rules for a navigation; Fetch judges each hop by
+// its own policy, and its redirect-taint, a script's cors request's, still
+// names the page on the first hop away (ORIGIN.md § 11). False when no document
+// asked (site NONE): there is no origin to name.
+bool way_navigation_origin(const way_metadata_t *m, way_policy_t policy, bool left, const way_origin_t *to,
+                           char *out, size_t cap);
 
 // The kinds of request a browser writes its lines in a different order for
 // (WIRE.md § 2, as built): Chrome orders a navigation's one way and every
@@ -495,6 +572,10 @@ typedef struct {
     // origin to the page's own host (way_request_t's names_origin), where
     // the Fetch standard names it to another host alone.
     bool script_origin;
+    // A script's POST outside cors mode names the page's origin whatever
+    // the referrer policy says (way_request_t's post_names_origin), where
+    // the standard says `null` under one that hides it.
+    bool post_origin;
 } way_identity_t;
 
 // The preset's order for a request `m` describes, NULL for none (`id` may
@@ -506,6 +587,9 @@ const char *way_identity_accept(const way_identity_t *id, way_dest_t dest);
 // Whether the preset's script elements name their origin to their own host
 // (false for a NULL `id`).
 bool way_identity_script_origin(const way_identity_t *id);
+// Whether the preset's scripts name their page's origin in a POST outside
+// cors mode whatever the referrer policy (false for a NULL `id`).
+bool way_identity_post_origin(const way_identity_t *id);
 // Whether the preset says `Connection: keep-alive` (false for a NULL `id`).
 bool way_identity_keep_alive(const way_identity_t *id);
 // The preset's HTTP/2 half for a request of `dest`: its greeting (NULL for

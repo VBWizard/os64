@@ -177,7 +177,7 @@ static int window_frame_at(JSContext *ctx, DBrowsingContext *context, uint32_t i
     const os64_html_node_t *element = at[index];
     *child = d_frame_child(context, element);
     if (!*child && make) {
-        if (d_frame_ask(context->active, element) < 0) return -1;
+        if (d_frame_ask(context->active, ctx, element) < 0) return -1;
         *child = d_frame_child(context, element);
     }
     /* A frame the hook refused has no window to give: its index reads as no
@@ -237,7 +237,7 @@ static int window_frame_named(JSContext *ctx, DBrowsingContext *context, const c
     const os64_html_node_t *element, *offered = NULL;
     int found;
     while ((found = window_frame_by_name(ctx, context, name, length, child, &element)) > 0 && !*child && make) {
-        if (element == offered || d_frame_ask(context->active, element) < 0) {
+        if (element == offered || d_frame_ask(context->active, ctx, element) < 0) {
             found = element == offered ? 0 : -1;
             break;
         }

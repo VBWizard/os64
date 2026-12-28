@@ -139,9 +139,10 @@ typedef struct {
     // importScripts' fetch of `url` (a classic script: destination script,
     // no-cors) for the worker at `worker_url`, whose binding takes a blob:
     // address's entry as `blob_as` (os64_dom_blob_origin): the job,
-    // answered by yonder_workers_imported, or 0.
+    // answered by yonder_workers_imported, or 0. It names the worker under
+    // `policy`, the worker's own.
     uint64_t (*import)(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
-                       const char *worker_url, const way_origin_t *blob_as, const char *url);
+                       const char *worker_url, way_policy_t policy, const way_origin_t *blob_as, const char *url);
 } yonder_workers_env_t;
 
 // NULL on no memory, or for an `env` with no `ring`. The workers hold
@@ -159,9 +160,11 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
 // NULL for none and for an address with no response; the hold is the
 // record's from now on. A refusal, or a list that is closed, since what the
 // worker is to be held to is then unknown, ends a WAITING record as a
-// failure, with no thread made for it.
+// failure, with no thread made for it. `policy` is the response's
+// Referrer-Policy, WAY_POLICY_UNSAID for none: the worker's from then on,
+// its owner's word having no part in it (Chrome 159).
 void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, char *source, size_t length,
-                           const char *final_url, way_csp_list_t *policies);
+                           const char *final_url, way_csp_list_t *policies, way_policy_t policy);
 
 // A worker's request's job, reaped: its answer `got`, taken (NULL for a
 // job that made none, a network error). One whose head went down its pipe

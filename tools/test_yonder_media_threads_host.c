@@ -173,10 +173,11 @@ int os64_media_type_supported(const char *type) { (void)type; return 0; }
  * (fetch_pipe.h): `s_pipes` counts the holds not yet let go. */
 static int s_pipes, s_jobs_released;
 /* What the last job let go asked as, whether mixed content was prohibited
- * to it, and the address it would have named as its Referer
- * (way_referrer's `page`, below; "" when it was not asked). */
+ * to it, and the address its Referer is made from ("" for none), with the
+ * policy it is made under. */
 static way_origin_t s_released_origin;
 static bool s_released_prohibits;
+static way_policy_t s_released_policy;
 static char s_referrer_asked[128];
 static int s_dummy_pipe;
 yonder_fetch_pipe_t *yonder_fetch_pipe_new(void (*ring)(void *), void *ctx)
@@ -191,6 +192,8 @@ void yonder_fetch_release(void *raw, void *product)
     s_jobs_released++;
     s_released_origin = job->request.origin;
     s_released_prohibits = job->request.prohibits_mixed;
+    s_released_policy = job->request.policy;
+    snprintf(s_referrer_asked, sizeof(s_referrer_asked), "%s", job->referrer);
     if (job->pipe != NULL)
         yonder_fetch_pipe_release(job->pipe);
     free(job->url);
@@ -207,9 +210,6 @@ int64_t yonder_fetch_media_run(void *job, bool (*cancelled)(void *), void *ctx, 
 { (void)job; (void)cancelled; (void)ctx; *out = NULL; return 0; }
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob) { return blob; }
 void os64_dom_blob_release(os64_dom_blob_t *blob) { (void)blob; }
-os64_url_result_t os64_url_parse(const char *text, os64_url_t *out) { (void)text; memset(out, 0, sizeof(*out)); return OS64_URL_OK; }
-bool way_referrer(const char *page, const os64_url_t *to, char *out, size_t cap)
-{ (void)to; snprintf(s_referrer_asked, sizeof(s_referrer_asked), "%s", page); if (cap > 0) out[0] = '\0'; return true; }
 
 /* ── the cases ────────────────────────────────────────────────────────── */
 
@@ -313,6 +313,7 @@ static void request_origin_case(bool sandboxed)
         r.prohibits_mixed = true;
         r.referrer = NULL;
     }
+    r.policy = WAY_POLICY_ORIGIN;
     s_referrer_asked[0] = '\0';
     memset(&s_released_origin, 0, sizeof(s_released_origin));
     s_released_prohibits = !sandboxed;
@@ -337,6 +338,8 @@ static void request_origin_case(bool sandboxed)
               what);
         snprintf(what, sizeof(what), "origin (%s): and its Referer is made from the page's address", which);
         check(strcmp(s_referrer_asked, "http://page.test/") == 0, what);
+        snprintf(what, sizeof(what), "origin (%s): under the document's own policy", which);
+        check(s_released_policy == WAY_POLICY_ORIGIN, what);
     }
     yonder_media_close(m);
     yonder_media_reap();

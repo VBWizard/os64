@@ -375,6 +375,9 @@ os64_dom_t *os64_dom_create_worker(os64_js_runtime_t *runtime, const os64_dom_wo
     if (__atomic_exchange_n(&s_binding_refuse, 0, __ATOMIC_ACQ_REL))
         return NULL;
     check(settings->options->modern, "a worker's binding is modern");
+    check(settings->options->referrer_policy ==
+              (strcmp(settings->options->url, "http://test/w.js") == 0 ? WAY_POLICY_ORIGIN : WAY_POLICY_UNSAID),
+          "a worker's binding has its script's response's referrer policy");
     os64_dom_t *dom = calloc(1, sizeof(*dom));
     dom->token = settings->link;
     dom->runtime = runtime;
@@ -853,6 +856,7 @@ typedef struct {
     uint64_t relay, job;
     bool import;
     uint64_t blob_as;               // an import's: the id it takes blob: entries as
+    way_policy_t policy;            // an import's: what it names its worker under
     char url[64], referrer[64], worker_url[64], method[8], body[16], headers[16];
     yonder_fetch_pipe_t *pipe;
 } Asked;
@@ -881,14 +885,14 @@ static uint64_t env_request(void *opaque, os64_dom_t *owner, os64_dom_link_t tok
 }
 
 static uint64_t env_import(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
-                           const char *worker_url, const way_origin_t *blob_as, const char *url)
+                           const char *worker_url, way_policy_t policy, const way_origin_t *blob_as, const char *url)
 {
     (void)opaque;
     (void)owner;
     if (s_pool_gone || s_nasked == sizeof(s_asked) / sizeof(s_asked[0]))
         return 0;
     Asked *a = &s_asked[s_nasked++];
-    *a = (Asked){.token = token, .relay = relay, .job = ++s_jobs, .import = true,
+    *a = (Asked){.token = token, .relay = relay, .job = ++s_jobs, .import = true, .policy = policy,
                  .blob_as = blob_as != NULL && blob_as->opaque ? blob_as->id : 0};
     snprintf(a->url, sizeof(a->url), "%s", url);
     snprintf(a->worker_url, sizeof(a->worker_url), "%s", worker_url);
@@ -908,7 +912,7 @@ static os64_dom_link_t start(yonder_workers_t *w, os64_dom_t *owner, const char 
 
 static void give_script(yonder_workers_t *w, os64_dom_link_t token, const char *word)
 {
-    yonder_workers_script(w, token, true, strdup(word), strlen(word), "http://test/w.js", NULL);
+    yonder_workers_script(w, token, true, strdup(word), strlen(word), "http://test/w.js", NULL, WAY_POLICY_ORIGIN);
 }
 
 // The owner's link, as libdom's provider asks it: a POST (with the
@@ -1158,7 +1162,7 @@ static void case_spin_terminate(yonder_workers_t *w)
 static void case_refusals(yonder_workers_t *w)
 {
     os64_dom_link_t t = start(w, kOwner, "http://test/missing.js");
-    yonder_workers_script(w, t, false, NULL, 0, NULL, NULL);
+    yonder_workers_script(w, t, false, NULL, 0, NULL, NULL, WAY_POLICY_UNSAID);
     expect_end(w, t, true, "a script that could not be fetched ends the worker FAILED");
     check(said("FAILED worker http://test/missing.js: its script could not be fetched"),
           "its FAILED line says why");
@@ -1169,13 +1173,13 @@ static void case_refusals(yonder_workers_t *w)
     static const char kEnforced[] = "Content-Security-Policy", kReport[] = "Content-Security-Policy-Report-Only";
     t = start(w, kOwner, "http://test/longpolicy.js");
     yonder_workers_script(w, t, true, strdup("quiet"), 5, "http://test/longpolicy.js",
-                          way_csp_hear(NULL, kEnforced, sizeof(kEnforced) - 1, NULL, 0));
+                          way_csp_hear(NULL, kEnforced, sizeof(kEnforced) - 1, NULL, 0), WAY_POLICY_UNSAID);
     expect_end(w, t, true, "a script whose response's policy could not be kept ends the worker FAILED");
     check(said("FAILED worker http://test/longpolicy.js: its response's Content-Security-Policy could not be kept whole"),
           "its FAILED line names the policy");
     t = start(w, kOwner, "http://test/longreport.js");
     yonder_workers_script(w, t, true, strdup("spin"), 4, "http://test/longreport.js",
-                          way_csp_hear(NULL, kReport, sizeof(kReport) - 1, NULL, 0));
+                          way_csp_hear(NULL, kReport, sizeof(kReport) - 1, NULL, 0), WAY_POLICY_UNSAID);
     check(wait_spinning(w, 1), "a report-only one that could not be kept stops nothing");
     yonder_workers_terminate(w, t);
     expect_end(w, t, false, "and its worker ends when it is told to");
@@ -1506,6 +1510,7 @@ static void case_import(yonder_workers_t *w)
     check(wait_asked(w, 1), "an import reaches the window");
     check(s_asked[0].import && strcmp(s_asked[0].url, "http://test/i.js") == 0 &&
           strcmp(s_asked[0].worker_url, "http://test/w.js") == 0, "it names the script and the worker");
+    check(s_asked[0].policy == WAY_POLICY_ORIGIN, "under the policy the worker's own response said");
     check(s_asked[0].blob_as == BLOB_AS_ID(t),
           "it takes a blob: entry as the origin the worker's binding names its URLs as");
     yonder_workers_imported(w, t, s_asked[0].relay, true, strdup("x=1"), 3, "http://other/i.js", true);

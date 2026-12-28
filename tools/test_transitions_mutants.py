@@ -740,7 +740,7 @@ mutants = [
     ('least-is-the-first', YONDER,
      '    if (p->least_ticks == 0 || ticks < p->least_ticks)', '    if (p->least_ticks == 0)', STOPPED),
     ('least-takes-a-refused-layout', YONDER,
-     '    if (!laid || p->laid_width <= 0 ||', '    if (p->tree == NULL || p->laid_width <= 0 ||', STOPPED),
+     '    if (!laid || p->laid_width <= 0 ||', '    if ((!laid && p->tree == NULL) || p->laid_width <= 0 ||', STOPPED),
     ('least-takes-a-frame-of-no-size', YONDER,
      '    if (!laid || p->laid_width <= 0 || p->laid_height <= 0 ||', '    if (!laid ||', STOPPED),
     ('least-takes-an-unfinished-layout', YONDER,

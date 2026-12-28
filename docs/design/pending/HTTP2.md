@@ -1369,7 +1369,11 @@ or says more than it did:
   three digits, a request's method, scheme and path to be present
   (`:authority` may be absent, § 8.3.1), and a value to carry no NUL, CR
   or LF and no space or tab at either end (§ 8.2.1). CONNECT's different
-  pseudo-header set is not modelled (§ 2.10).
+  pseudo-header set is not modelled (§ 2.10). The connection takes those
+  spaces and tabs off a RESPONSE's values first (`h2_head_trim`, trailers
+  included, a pseudo-header's value left as it came), because Chrome 159
+  and Firefox 161 both do, and obey what is left, where the RFC calls the
+  head malformed. A server that sends one worked in both and reset here.
 - **Proof.** `tools/test_h2_host.sh` under ASan and UBSan, 630,000-odd
   checks in about eleven seconds: the Huffman code proved canonical and
   complete from its lengths; RFC 7541 C.1 to C.6, each block in both
@@ -1525,7 +1529,7 @@ even one, is the connection's PROTOCOL_ERROR wherever a stream is needed.
 | Frame | On an open stream | On a closed stream |
 |---|---|---|
 | DATA | Charged to both receive windows by its whole payload; past either window is FLOW_CONTROL_ERROR (the stream's, or the connection's). The body bytes are appended and the bell rung; padding is credited at once, having no reader. END_STREAM ends the peer's side. The body's bytes are counted against the head's `content-length`, when it had one (below). | Charged to the connection's window and credited straight back (§ 2.6). |
-| HEADERS | Judged by `h2_head_check`. A 1xx head is dropped and the wait goes on. The final head is kept and the bell rung. A second head is trailers: it must end the stream, and its fields are dropped. A head that breaks a rule resets the stream (PROTOCOL_ERROR) and ends its fetch BAD_HEAD; one past `H2_HEAD_MOST` resets it (ENHANCE_YOUR_CALM), UNSUPPORTED. | Decoded, since the table must see it, and dropped. |
+| HEADERS | Its values' outer spaces and tabs come off, a pseudo-header's excepted (`h2_head_trim`, § 4 H2.3), and it is judged by `h2_head_check`. A 1xx head is dropped and the wait goes on. The final head is kept and the bell rung. A second head is trailers: it must end the stream, and its fields are dropped. A head that breaks a rule resets the stream (PROTOCOL_ERROR) and ends its fetch BAD_HEAD; one past `H2_HEAD_MOST` resets it (ENHANCE_YOUR_CALM), UNSUPPORTED. | Decoded, since the table must see it, and dropped. |
 | RST_STREAM | Before the peer's END_STREAM: the stream ends with the peer's code, and the bell is rung. AFTER it: the response is whole and stays whole, whatever the code; the reset only stops our sending (below). | Ignored. |
 | WINDOW_UPDATE | Added to the stream's send window (or the connection's, on stream 0) and every sender waiting on it is rung. Past 2^31 - 1 is FLOW_CONTROL_ERROR, the stream's or the connection's. | Ignored. |
 | SETTINGS | Each value judged by `h2_setting_check`, then applied: the header table size to the encoder; the initial window as a difference to every stream's send window, which may go negative and may not pass 2^31 - 1; max frame size and max streams as they are. Then our acknowledgement is queued. The peer's acknowledgement of ours tells the decoder (`h2_hpack_decoder_settings_acked`). | |

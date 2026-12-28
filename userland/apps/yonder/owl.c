@@ -155,10 +155,10 @@ size_t owl_put_state(uint8_t *buffer, size_t capacity, const owl_state_t *s)
 size_t owl_size_navigate(const owl_navigate_t *n)
 {
     if ((n->bits & ~OWL_NAVIGATE_BITS) || n->opener_policy > OWL_OPENER_POLICIES ||
-        !string_fits(n->address, 1, OWL_ADDRESS_MAX) ||
+        n->referrer_policy >= OWL_REFERRER_POLICIES || !string_fits(n->address, 1, OWL_ADDRESS_MAX) ||
         !string_fits(n->from, 0, OWL_ADDRESS_MAX) || !string_fits(n->initiator, 1, OWL_ORIGIN_MAX))
         return 0;
-    return OWL_HEADER_BYTES + 2u + 12u + n->address.length + n->from.length + n->initiator.length;
+    return OWL_HEADER_BYTES + 3u + 12u + n->address.length + n->from.length + n->initiator.length;
 }
 
 size_t owl_put_navigate(uint8_t *buffer, size_t capacity, const owl_navigate_t *n)
@@ -169,6 +169,7 @@ size_t owl_put_navigate(uint8_t *buffer, size_t capacity, const owl_navigate_t *
     put_header(&w, OWL_NAVIGATE, (uint32_t)(size - OWL_HEADER_BYTES));
     put_u8(&w, n->bits);
     put_u8(&w, n->opener_policy);
+    put_u8(&w, n->referrer_policy);
     put_string(&w, n->address);
     put_string(&w, n->from);
     put_string(&w, n->initiator);
@@ -426,6 +427,8 @@ owl_rule_t owl_parse_navigate(const uint8_t *payload, uint32_t length, owl_navig
     fail(&p, (out->bits & ~OWL_NAVIGATE_BITS) != 0, OWL_BAD_BITS);
     out->opener_policy = take_u8(&p);
     fail(&p, out->opener_policy > OWL_OPENER_POLICIES, OWL_BAD_VALUE);
+    out->referrer_policy = take_u8(&p);
+    fail(&p, out->referrer_policy >= OWL_REFERRER_POLICIES, OWL_BAD_VALUE);
     out->address = take_string(&p, 1, OWL_ADDRESS_MAX);
     out->from = take_string(&p, 0, OWL_ADDRESS_MAX);
     out->initiator = take_string(&p, 1, OWL_ORIGIN_MAX);

@@ -1497,6 +1497,9 @@ static int invoke_typed(Dispatch *d, DValue *entry, int kind, uint8_t phase, boo
                     if (final) break;
                     continue;
                 }
+                /* The runtime has failed: a listener before this one spent
+                 * the script's time and caught the throw that said so. */
+                if (d->host == NULL) d_error(d->ctx, "InvalidStateError", "Dispatching the event exceeded the script budget");
                 result = -1;
                 break;
             }

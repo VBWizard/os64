@@ -571,7 +571,7 @@ static void frames_sandbox_cases(void) {
         frames_scripts_settle();
         // The trip carries the document's address, its fragment with it,
         // and the request's Referer is made of it without the fragment
-        // (libway's way_referrer), as the frames' requests above read.
+        // (libway's way_referrer_for), as the frames' requests above read.
         const yonder_trip_t *trip=pool_work.job;
         check(g.stream.active && trip!=NULL && os64_streq(trip->url,"https://fixture.test/elsewhere") &&
               os64_streq(trip->referrer,so ? "https://fixture.test/f.html#here" : ""),

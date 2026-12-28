@@ -86,10 +86,11 @@ typedef struct {
  * it (os64_dom_t.frame_policies), the element borrowed as a blob row's is:
  * the policies as they were when it was inserted, for its born document,
  * and as they were when its address was last asked for, each until the
- * host takes it. */
+ * host takes it. The document's referrer policy is one of them. */
 typedef struct {
     const os64_html_node_t *element;
     way_csp_list_t *born, *asked;
+    way_policy_t born_referrer, asked_referrer;
     bool born_taken;
 } DFramePolicies;
 int64_t d_non_negative(const char *);
@@ -657,6 +658,8 @@ typedef struct {
     os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link and .form, owned */
     os64_page_form_ask_t *form;
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
+    char from[OS64_DOM_URL_MAX];    /* os64_dom_navigation_t's, as the policy is */
+    way_policy_t referrer_policy;
 } DNavigation;
 /* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was
  * written on, foot first, each held, so a move or a loss clears the chain
@@ -916,6 +919,12 @@ struct os64_dom {
     /* The document's policies now (os64_dom_policies): a hold, moved to a
      * new list by each policy a `<meta>` adds, NULL for none. */
     way_csp_list_t *policies;
+    /* The document's referrer policy now (os64_dom_referrer_policy), never
+     * WAY_POLICY_UNSAID. */
+    way_policy_t referrer_policy;
+    /* While open() navigates this window for a caller that said
+     * `noreferrer` (open_navigate): the ask made then names nobody. */
+    bool asked_noreferrer;
     /* The window's: some document it showed had a policy that required, so
      * its sinks ask its default policy (TRUSTED_TYPES.md § 5.3, the kept
      * window). And which of its documents a violation is of. */
@@ -1940,14 +1949,14 @@ bool d_frame_link_live(const DBrowsingContext *);
  * d_frame_count how many frames a window has either way (none for a context
  * discarded or marked removed, which only a cluster with a hook does),
  * d_frame_child the live
- * child holding one, and d_frame_ask offers one to the hook (-1 when the
- * task failed meanwhile; a refusal is remembered on the element,
- * D_BINDING_FRAME_REFUSED). */
+ * child holding one, and d_frame_ask offers one to the hook (-1 with an
+ * exception pending when the task failed meanwhile; a refusal is remembered
+ * on the element, D_BINDING_FRAME_REFUSED). */
 bool d_frames_counted(const DBrowsingContext *context);
 int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *const **at, size_t *count);
 int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count);
 DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_node_t *element);
-int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element);
+int d_frame_ask(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *element);
 void d_frame_list_free(os64_dom_t *dom);
 /* THE ACT (dom/frames.h, os64_dom_frame_act_take): each change to `dom`'s
  * document, heard by its listener (mutation.c), stamps the iframes a
@@ -1956,9 +1965,14 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
 /* Lets go of every row of the binding's held frame blob entries
  * (os64_dom_t.frame_blobs) and the block that held them. */
 void d_frame_blobs_release(os64_dom_t *dom);
-/* `dom`'s document's policies are no longer `was`, borrowed: each connected
- * iframe with no row gets one that remembers it. */
-void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was);
+/* `dom`'s document's policies, or its referrer policy, are no longer `was`,
+ * borrowed, and `referrer`: each connected iframe with no row gets one that
+ * remembers them. Where the change is a meta put in the tree, `put` is the
+ * meta, and `end` the first node after all that came with it, NULL for
+ * none: an iframe between the two was inserted after the meta, under the
+ * policies of now, and gets no row. `put` is NULL for any other change. */
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was, way_policy_t referrer,
+                           const os64_html_node_t *put, const os64_html_node_t *end);
 void d_frame_policies_release(os64_dom_t *dom);
 /* A frame's `src` or `srcdoc` set and not yet followed is unmarked: libhtml's
  * navigate mark cleared, and the blob entry its holder kept for that `src`
@@ -2047,8 +2061,9 @@ static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking
  *   declaration's walk. It is not measured; it only has to be small next
  *   to the threshold and more than nothing, so a loop of such calls still
  *   reaches a check.
- * - A call that made a layout or a restyle checks at once (d_work_check):
- *   its work has no bound worth counting. */
+ * - A call that made a layout or a restyle, or that waited on a host's
+ *   answer (a frame made, a window found, a navigation judged), checks at
+ *   once (d_work_check): its work has no bound worth counting. */
 #define D_WORK_CHECK ((uint32_t)16384)
 #define D_WORK_ANSWERED ((uint32_t)64)
 /* `units` charged to `dom`, then the budget checked if the count reached
@@ -4056,10 +4071,16 @@ typedef enum { D_NAME_ADMITTED, D_NAME_TAKEN, D_NAME_REFUSED } DTrustedName;
 DTrustedName d_trusted_name(os64_dom_t *dom, JSContext *ctx, const char *name, size_t length, bool taken);
 const char *d_trusted_kind_name(DTrustedKind kind);
 /* A change to the document, heard by its one listener (mutation.c): the
- * policies its metas add, and the scripts whose text changed. */
+ * scripts whose text changed. */
 void d_trusted_changed(os64_dom_t *dom, const os64_html_change_t *change);
-/* The policies of the metas the document had before its binding listened. */
+/* The policies `meta`, in the document, adds if it is under the head and one
+ * of Content-Security-Policy. `put` and `end` are d_frame_policies_note's. */
+void d_csp_meta_heard(os64_dom_t *dom, const os64_html_node_t *meta, const os64_html_node_t *put,
+                      const os64_html_node_t *end);
+/* What the document's metas say of its policies (meta_policies.c): those it
+ * had before its binding listened, and what a change says. */
 void d_metas_first(os64_dom_t *dom);
+void d_metas_changed(os64_dom_t *dom, const os64_html_change_t *change);
 /* The scripts of a tree a script made or cloned: d_members_made's mark, and
  * no text any sink gave them. */
 void d_script_made(os64_dom_t *dom, const os64_html_node_t *made);

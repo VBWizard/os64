@@ -53,7 +53,7 @@ static const char *fw_went(void) {
         bool post=t->has_request && t->request.method==OS64_PAGE_METHOD_POST;
         n+=(size_t)snprintf(out+n,sizeof(out)-n,"%spage %s %s",n ? ", " : "",post ? "POST" : "GET",fw_short(t->url));
         if (post) n+=(size_t)snprintf(out+n,sizeof(out)-n," [%.*s]",(int)t->request.body_len,(const char *)t->request.body);
-        snprintf(out+n,sizeof(out)-n," from %s%s",fw_short(t->referrer),t->metadata.activation ? " pressed" : "");
+        snprintf(out+n,sizeof(out)-n," from %s%s",fw_short(trip_line(t)),t->metadata.activation ? " pressed" : "");
     }
     return out;
 }
@@ -125,6 +125,14 @@ static const FwRow kFwRows[]={
     {.name="and none to the page",.act="l.rel='noreferrer';l.target='_top';l.click()",.went="page GET /to from -"},
     {.name="noopener alone keeps it",.act="l.rel='noopener';l.click()",.went="GET /to from /k.html"},
     {.name="a form's noreferrer keeps it",.act="f.rel='noreferrer';f.submit()",.went="GET /send?q=one from /k.html"},
+    /* The policy is the act's: what the document says while the ask waits
+     * for the frames' turn is the next request's. */
+#define FW_SAYS(word) "document.head.innerHTML='<meta name=referrer content=" word ">';"
+    {.name="a link keeps the policy it was clicked under",.act="l.click();" FW_SAYS("no-referrer"),.went="GET /to from /k.html"},
+    {.name="and gains no looser one",.act=FW_SAYS("no-referrer") "l.click();" FW_SAYS("unsafe-url"),.went="GET /to from -"},
+    {.name="one aimed at the page keeps it",.act="l.target='_top';" FW_SAYS("origin") "l.click();" FW_SAYS("unsafe-url"),
+     .went="page GET /to from /"},
+    {.name="and a frame's form",.act=FW_SAYS("no-referrer") "f.submit();" FW_SAYS("unsafe-url"),.went="GET /send?q=one from -"},
     {.name="another origin's frame sends its own origin to its own server",.url=FW_OTHER,.act="l.click()",
      .went="GET https://other.test/to from https://other.test/k.html"},
 
@@ -711,7 +719,7 @@ static const char *fw_origins(void) {
         char origin[WAY_ORIGIN_TEXT_MAX];
         way_origin_t to;
         way_origin_of(t->url,0,&to);
-        bool named=post && way_navigation_origin(&t->metadata,false,&to,origin,sizeof(origin));
+        bool named=post && way_navigation_origin(&t->metadata,t->policy,false,&to,origin,sizeof(origin));
         snprintf(out+n,sizeof(out)-n,"%spage %s %s",n ? ", " : "",post ? "POST" : "GET",named ? origin : "-");
     }
     return out;
@@ -745,6 +753,18 @@ static void fw_posts_origin(void) {
         {.name="the page's",.by_page=true,.act="pf.submit()",.want="page POST " FW_ORIGIN},
         {.name="the page's, by requestSubmit()",.by_page=true,.act="pf.requestSubmit()",.want="page POST " FW_ORIGIN},
         {.name="the page's GET form",.by_page=true,.act="pf.method='get';pf.submit()",.want="page GET -"},
+        /* What the sender's own policy hides (Chrome 159, the kit's
+         * co1-origin). */
+        {.name="a no-referrer frame's, to its own origin",.act=FW_SAYS("no-referrer") "f.submit()",.want="POST null"},
+        {.name="a no-referrer frame's, to another",
+         .act=FW_SAYS("no-referrer") "f.action='https://other.test/send';f.submit()",.want="POST null"},
+        {.name="a no-referrer page's",.by_page=true,.act=FW_SAYS("no-referrer") "pf.submit()",.want="page POST null"},
+        {.name="a same-origin page's, to its own origin",.by_page=true,.act=FW_SAYS("same-origin") "pf.submit()",
+         .want="page POST " FW_ORIGIN},
+        {.name="a same-origin page's, to another",.by_page=true,
+         .act=FW_SAYS("same-origin") "pf.action='https://other.test/send';pf.submit()",.want="page POST null"},
+        {.name="an unsafe-url page's, to another",.by_page=true,
+         .act=FW_SAYS("unsafe-url") "pf.action='https://other.test/send';pf.submit()",.want="page POST " FW_ORIGIN},
     };
     char name[160];
     for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
