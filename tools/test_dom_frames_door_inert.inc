@@ -88,6 +88,7 @@ static const char *const door_inert_rows[] = {
     "ctor MediaSource addSourceBuffer() = throws InvalidStateError frame",
     "nav userAgent = \"\"",
     "nav appVersion = \"\"",
+    "nav sendBeacon() = false",
     "win devicePixelRatio = 0",
     "screen width = 0",
     "screen height = 0",

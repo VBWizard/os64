@@ -4,7 +4,7 @@
 // then rings the window; the window takes them at its loop's turn
 // (keys_turn in yonder.c) and does each as a page task. The queue is the
 // one thing both touch, under `s_lock`. The reader is never joined: it
-// lives as long as the session, which is the window's life.
+// lives as long as the session, whose close ends its read.
 
 #include "keys.h"
 
@@ -29,8 +29,16 @@ static int64_t reader_main(void *arg)
 {
     (void)arg;
     for (;;) {
+        // Read afresh each time: yonder_keys_close takes the handle away
+        // before it closes it, so a reader the close woke does not go back
+        // to a number the next open may be given. One between this look and
+        // its read as the close comes still can: a press in the moment
+        // yonder leaves.
+        int32_t session = __atomic_load_n(&s_session, __ATOMIC_ACQUIRE);
+        if (session < 0)
+            return 0;
         os64_media_key_t k;
-        int64_t n = os64_read(s_session, &k, sizeof(k));
+        int64_t n = os64_read(session, &k, sizeof(k));
         if (n == OS64_INTERRUPTED)
             continue;
         if (n != (int64_t)sizeof(k))
@@ -64,6 +72,15 @@ bool yonder_keys_open(void (*bell)(void))
     }
     os64_close((int32_t)reader);
     return true;
+}
+
+void yonder_keys_close(void)
+{
+    int32_t session = s_session;
+    if (session < 0)
+        return;
+    __atomic_store_n(&s_session, -1, __ATOMIC_RELEASE);
+    (void)os64_close(session);
 }
 
 bool yonder_keys_opened(void)

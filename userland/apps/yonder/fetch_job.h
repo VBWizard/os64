@@ -90,6 +90,13 @@ typedef struct {
     // Any module's, a dynamic import()'s among them: yonder_fetch_run's
     // request is for a script, not a page's fetch().
     bool script;
+    // navigator.sendBeacon's: nobody takes its answer, whose body is read,
+    // to `max_body`, only so that its connection may serve another request.
+    bool beacon;
+    // The document that asked for a request that outlives its page
+    // (outlive.h), and 0 for any other: `page` may name a window that has
+    // gone on to its next document by the time this one is answered.
+    uint64_t outlives;
     // When the window handed it to the pool, on os64_micros' clock; 0
     // when it was not (a synchronous request runs where it is made).
     int64_t submitted_us;
@@ -134,6 +141,9 @@ typedef struct {
     bool streamed;
     uint8_t *body;                  // os64_malloc'd
     size_t body_len;
+    // An answered beacon's body that was past max_body or broke off, and is
+    // not here: nobody reads one, and the page record says so.
+    bool body_lost;
     way_cookies_short_t cookies_short;  // what its hops left out for want of room (way/jar.h)
     // How long the fetch took, from the job's start to its answer, in
     // microseconds; -1 when the clock could not say. The page record's

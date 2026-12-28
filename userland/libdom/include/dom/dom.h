@@ -2743,8 +2743,15 @@ os64_dom_blob_usage_t os64_dom_blob_store_usage(os64_dom_blob_store_t *store);
  * (way/origin.h), its body bytes (NULL for none), its mode, credentials
  * mode, redirect mode and referrer policy, whether an upload listener asks
  * for a preflight, the address its Referer names ("" for none), its cache
- * mode, and which API made it. */
-typedef enum { OS64_DOM_BY_FETCH = 0, OS64_DOM_BY_XHR, OS64_DOM_BY_MODULE } os64_dom_initiator_t;
+ * mode, which API made it, and whether it outlives the page. */
+typedef enum {
+    OS64_DOM_BY_FETCH = 0, OS64_DOM_BY_XHR, OS64_DOM_BY_MODULE,
+    OS64_DOM_BY_BEACON  /* navigator.sendBeacon's, whose answer nobody takes */
+} os64_dom_initiator_t;
+/* The body bytes a document may have out in requests that outlive it, all
+ * of them together (Fetch's 64 KiB): the host counts them, from a request's
+ * start to its end, and refuses to start one that does not fit. */
+#define OS64_DOM_OUTLIVING_MAX ((size_t)64 * 1024)
 typedef struct {
     const char *url;
     const char *method;
@@ -2768,9 +2775,14 @@ typedef struct {
     // address, and for a blob: URL that named nothing then.
     os64_dom_blob_t *blob;
     // fetch() or XMLHttpRequest, for the host's record of what the page
-    // asked, which run alike; or the host's own for a module script, which
+    // asked, which run alike; a beacon, asked for with token 0; or the
+    // host's own for a module script, which
     // goes out as a script's request and names the referrer it is given.
     uint8_t initiator;
+    // A beacon, or a fetch() that said `keepalive`: it goes on when its
+    // page has gone (the network's `leave`), and its body is counted
+    // against OS64_DOM_OUTLIVING_MAX.
+    bool outlives;
 } os64_dom_request_t;
 /* The answer, borrowed for the call: `ok` false is a network error, which
  * carries nothing else (Fetch: a network error tells the page nothing; the
@@ -2795,11 +2807,15 @@ typedef struct {
  * start: begin `request` for the binding's request `token`, answering an id
  * for cancel, or 0 when it could not be begun (the request fails as a
  * network error); its answer comes back through os64_dom_fetched, or in
- * pieces (os64_dom_fetch_head, below).
+ * pieces (os64_dom_fetch_head, below). Token 0 is a beacon's: the id says it
+ * will be sent, and the binding never hears of it again.
  * cancel: the id's answer is no longer wanted (a fetch aborted, an XHR's
  * abort(), a body's stream cancelled, a page leaving); a cancelled request
  * should stop producing answers, including the rest of a body. Late payloads
  * already in flight remain the host's to release; they cannot revive a token.
+ * leave: the page is leaving and the id's request `outlives` it: its answer
+ * is no longer wanted, as after a cancel, and the request goes on. NULL
+ * cancels it.
  * run: a synchronous XMLHttpRequest's request, run to its end before this
  * returns, filling `*response`, which stays the host's until `release`;
  * false when it could not be run, which the page sees as a network error.
@@ -2826,6 +2842,7 @@ typedef struct {
     void (*release)(void *opaque, os64_dom_response_t *response);
     void *opaque;
     void (*more)(void *opaque, uint64_t id);
+    void (*leave)(void *opaque, uint64_t id);
 } os64_dom_network_t;
 void os64_dom_set_network(os64_dom_t *dom, const os64_dom_network_t *network);
 /* The answer to request `token`, as ONE TASK: the bytes are copied into the

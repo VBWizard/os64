@@ -1401,6 +1401,12 @@ static void net_more(void *opaque, uint64_t id)
         s->options.more(s->options.opaque, id);
 }
 
+static void net_leave(void *opaque, uint64_t id)
+{
+    yonder_scripts_t *s = opaque;
+    s->options.leave(s->options.opaque, id);
+}
+
 static yonder_modules_t *module_map_new(yonder_scripts_t *s);
 
 size_t yonder_script_stack_limit(size_t stack)
@@ -1752,7 +1758,8 @@ static void binding_services(yonder_scripts_t *s)
         os64_dom_set_member_asked(s->dom, member_asked, s);
     }
     if (s->options.request != NULL) {
-        const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, s, net_more};
+        const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, s, net_more,
+                                            s->options.leave != NULL ? net_leave : NULL};
         os64_dom_set_network(s->dom, &network);
     }
 }

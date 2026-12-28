@@ -1034,6 +1034,9 @@ static bool wpt_answer(void) {
         reaped(id,job,got);
         any=true;
     }
+    /* One that outlives its page (a beacon, a keepalive fetch): the same
+     * job on the window's lane. */
+    any|=ol_turn();
     while(nfont_jobs>0) {
         os64_work_id_t id=font_jobs[0].id; yonder_webfont_job_t *job=font_jobs[0].job;
         font_jobs[0]=font_jobs[--nfont_jobs];
@@ -1282,6 +1285,7 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     stream_window();
     if(wpt_script_memory!=0) g.script_memory=wpt_script_memory;
     pool_submit_hook=wpt_submit;pool_cancel_hook=wpt_cancel_image;
+    ol_begin();
     g.scripts_on=true; g.script_ms=5000; now_ms=100; clock_step=1000;
     now_us_read_ms=WPT_READ_MS;
     /* Each page's frames start from none: the clock starts again, and a
@@ -1291,7 +1295,8 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     g.modern=!wpt_modern_off;
     s_web_audio = !strncmp(wpt_dir, "webaudio/", 9);
     if (s_web_audio) yonder_audio_graph_init(offline_ready);
-    s_frames_switch = wpt_frames || !strcmp(wpt_dir, "trusted-types");
+    /* Directories whose cases are asked in frames, as yonder runs. */
+    s_frames_switch = wpt_frames || !strcmp(wpt_dir, "trusted-types") || !strcmp(wpt_dir, "beacon");
     s_ranges=true;
     s_shadow_dom=true;
     wpt_navigated=false;
@@ -1303,7 +1308,7 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     if(pool_work.job==NULL || !g.stream.active) {
         out->unjudged=true;
         out->why="the window did not start the navigation";
-        workers_leave(); stream_window_drop(); clock_step=0; now_us_read_ms=0;
+        workers_leave(); stream_window_drop(); ol_end(); clock_step=0; now_us_read_ms=0;
         return NULL;
     }
     way_head_t h=stream_head("text/html","",false);
@@ -1353,6 +1358,7 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     while(wpt_answer()) {}
     workers_leave();
     stream_window_drop();
+    ol_end();
     pool_submit_hook=NULL;pool_cancel_hook=NULL;
     check(wpt_nimages==0,"wpt: image jobs released");
     check(nscript_jobs==0,"wpt: every script fetch was answered or cancelled");

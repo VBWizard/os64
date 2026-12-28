@@ -17,6 +17,9 @@
 // start: presses then go to other programs, as if this window had none.
 bool yonder_keys_open(void (*bell)(void));
 bool yonder_keys_opened(void);
+// The window has gone: the session is given up, so a press goes to another
+// program even while this one stays for its last requests (outlive.h).
+void yonder_keys_close(void);
 // Say the window's state: written to the session only when it changed.
 void yonder_keys_say(os64_dom_media_session_state_t state);
 // The next press the reader queued (OS64_MEDIA_KEY_*): true and it, or

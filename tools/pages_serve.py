@@ -32,8 +32,11 @@ names, so a page can show a person that a form's body arrived.
 `?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer.
 `?heard=NAME` remembers, under NAME, the request's `Referer` and `Origin`
 lines, and the request is then answered as it would have been without it.
-`?kept=NAME` answers what NAME holds as a JSON list, to a page of any origin,
-and `&forget=1` empties it as it does.
+`?keep=NAME` remembers a POST's first 80 bytes the same way, and answers with
+nothing. `?kept=NAME` answers what NAME holds as a JSON list, to a page of any
+origin, and `&forget=1` empties it as it does. `?hop=MS` waits MS milliseconds
+and sends the request on to the same address without it (a 307), so a page can
+show that a request was still alive after the page that sent it had gone.
 
 --rate sends every body at most that fast, so a seek in a sound can land past
 what has arrived; --no-ranges answers every request whole and says nothing of
@@ -114,6 +117,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         whole = no_length or chunked
         if 'delay' in asks:
             time.sleep(int(asks['delay'][0]) / 1000.0)
+        if 'hop' in asks:
+            time.sleep(int(asks['hop'][0]) / 1000.0)
+            parts = urllib.parse.urlsplit(self.path)
+            rest = '&'.join(q for q in parts.query.split('&') if not q.startswith('hop='))
+            self.send_response(307)
+            self.send_header('Location', parts.path + ('?' + rest if rest else ''))
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            print(f'{said} {self.path} -> 307', flush=True)
+            return
+        if 'keep' in asks and self.command == 'POST':
+            keep(asks['keep'][0], self.body_head[:80].decode('utf-8', 'replace'))
+            self.send_response(204)
+            self.end_headers()
+            print(f'{said} {self.path} -> 204 (kept)', flush=True)
+            return
         if 'heard' in asks:
             keep(asks['heard'][0], {'referer': self.headers.get('Referer'), 'origin': self.headers.get('Origin')})
         if 'kept' in asks:

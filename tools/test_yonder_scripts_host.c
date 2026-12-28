@@ -16624,6 +16624,45 @@ static void sheet_worker_cases(void)
 
 #include "test_yonder_pointer.inc"
 
+/* THE WINDOW'S LANE FOR REQUESTS THAT OUTLIVE THEIR PAGE (outlive.h): the
+ * real one, on threads of the host's (test_yonder_windows_os.inc), each job
+ * the real fetch job. Its wire is held until something lets it go, and
+ * carries one job at a time, since the fake one is one thread's. */
+static bool s_ol_held;
+static pthread_mutex_t s_ol_wire=PTHREAD_MUTEX_INITIALIZER;
+static int64_t ol_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out) {
+    while (__atomic_load_n(&s_ol_held,__ATOMIC_ACQUIRE) && !cancelled(ctx)) link_nap();
+    pthread_mutex_lock(&s_ol_wire);
+    int64_t verdict=yonder_fetch_run(job,cancelled,ctx,out);
+    pthread_mutex_unlock(&s_ol_wire);
+    return verdict;
+}
+static const yonder_outlive_ops_t kOlOps={ol_run,yonder_fetch_release,NULL};
+/* Each is unused in a unit whose window has no lane, or never lets its
+ * wire go. */
+__attribute__((unused)) static void ol_begin(void) {
+    __atomic_store_n(&s_ol_held,true,__ATOMIC_RELEASE);
+    s_outlive=yonder_outlive_new(&kOlOps);
+}
+/* The wire let go until nothing is out, the window standing still, each
+ * answer the page's as the loop's bell would have it, then held again:
+ * whether anything was out. */
+__attribute__((unused)) static bool ol_turn(void) {
+    if (yonder_outlive_out(s_outlive)==0) return false;
+    __atomic_store_n(&s_ol_held,false,__ATOMIC_RELEASE);
+    for (int i=0;i<20000 && yonder_outlive_out(s_outlive)!=0;i++) {
+        link_nap();
+        on_doorbell(NULL,&(os64_gui_event_t){.type=OS64_GUI_EVENT_DOORBELL,.doorbell.mask=BELL_OUTLIVING});
+    }
+    __atomic_store_n(&s_ol_held,true,__ATOMIC_RELEASE);
+    return true;
+}
+/* The lane gone, what is out cancelled. */
+__attribute__((unused)) static void ol_end(void) {
+    yonder_outlive_finish(s_outlive,0);
+    s_outlive=NULL;
+}
+
 /* A unit that includes this file for the window and its fakes alone (the
  * WPT runner, the replay runner) defines YONDER_HOST_FAKES_ONLY and brings
  * its own main. */
@@ -24705,6 +24744,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_script_asks.inc"
 #include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
+#include "test_yonder_outliving.inc"
 #include "test_yonder_frame_files.inc"
 #include "test_yonder_frame_line.inc"
 #include "test_yonder_frames_local.inc"
@@ -24827,6 +24867,8 @@ int main(void)
             module_request_cases();
         } else if (os64_streq(only,"policy")) {
             referrer_policy_cases();
+        } else if (os64_streq(only,"outliving")) {
+            outliving_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25430,6 +25472,7 @@ int main(void)
     frames_sandbox_cases();
     csp_sandbox_cases();
     referrer_policy_cases();
+    outliving_cases();
     frames_blob_cases();
     frames_local_cases();
     frame_file_cases();

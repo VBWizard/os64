@@ -359,13 +359,16 @@ typedef struct {
     // its end on this thread, filling `*response`, which `release` frees.
     // `more` is the binding asking for the next bytes of job `id`'s
     // streamed body (os64_dom_network_t's more), which come back through
-    // yonder_scripts_piece. A NULL `request`: every request is a network
-    // error.
+    // yonder_scripts_piece. `leave` is the page's end for a request that
+    // outlives it (os64_dom_network_t's leave): job `id` goes on, its answer
+    // no page's; NULL cancels it. A beacon's token is 0, and nothing is told
+    // its answer. A NULL `request`: every request is a network error.
     uint64_t (*request)(void *opaque, uint64_t serial, uint32_t token, const os64_dom_request_t *request);
     bool (*run)(void *opaque, uint64_t serial, const os64_dom_request_t *request, bool (*stop)(void *stop_ctx),
                 void *stop_ctx, os64_dom_response_t *response);
     void (*release)(void *opaque, os64_dom_response_t *response);
     void (*more)(void *opaque, uint64_t id);
+    void (*leave)(void *opaque, uint64_t id);
     // The document's own request, for P1-Da's members (os64_dom_options_t):
     // the Referer it carried ("" or NULL for none), copied; and its
     // response's Last-Modified, epoch seconds, 0 for none (which a zeroed
