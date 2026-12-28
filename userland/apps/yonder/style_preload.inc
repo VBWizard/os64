@@ -136,9 +136,12 @@ static void preloads_tell(Page *p)
     yonder_scripts_t *host = page_host(p);
     for (int32_t i = 0; i < p->preloads->count; i++) {
         StylePreload *entry = &p->preloads->entries[i];
-        if (entry->active && entry->settled && !entry->told)
+        if (entry->active && entry->settled && !entry->told) {
             entry->told = yonder_scripts_owe_guarded(host, entry->node,
                            !entry->fetched, preload_event_valid, entry);
+            if (entry->told)
+                work_left();
+        }
     }
 }
 
