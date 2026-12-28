@@ -282,7 +282,7 @@ mutants = [
      '            if (!r->cut) oldest = r;\n', '            if (!r->cut && oldest == NULL) oldest = r;\n'),
     ('cut-unmarked', FETCH, '        oldest->cut = true;\n', ''),
     ('cut-not-cancelled', FETCH,
-     '        if (oldest->network.cancel != NULL) oldest->network.cancel(oldest->network.opaque, oldest->id);\n', ''),
+     '        request_give_up(oldest, true);\n', ''),
     ('cut-answer-taken', FETCH,
      '    if (request == NULL || request->cut != cut || request->headed != body ||',
      '    (void)cut;\n    if (request == NULL || request->headed != body ||'),

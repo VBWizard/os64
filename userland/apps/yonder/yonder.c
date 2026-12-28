@@ -14464,8 +14464,9 @@ static void refresh_if_declared(void)
 // scripts read it: localStorage in the file, sessionStorage in the
 // window's image. The page stays on screen, scriptless, until the new one
 // is laid out, and stays so if that one never is (Stop, or a layout out of
-// memory). The requests its scripts have out go with the runtime:
-// draining it cancels each one; its frames' loads end here too.
+// memory). The requests its scripts have out go with the runtime: draining
+// it cancels each one but those that outlive their page (outlive.h), which
+// go on with nobody to answer; its frames' loads end here too.
 static void page_departs(void)
 {
     // The compositor keeps a pressed window's grab across navigation.
@@ -27708,8 +27709,9 @@ static void script_cancel(void *opaque, uint64_t job)
 }
 
 // The page ended with a request out that outlives it: the lane's job goes
-// on, and the page's hold on its answer is let go, so a body nobody reads
-// any more ends the job once its head has come.
+// on, and the page's hold on its answer is let go, so once its head has
+// come the job ends at its next read of a body nobody takes: at once while
+// bytes arrive, and at the fetch's own idle limit when none do.
 static void script_leave(void *opaque, uint64_t job)
 {
     (void)opaque;
@@ -28880,7 +28882,7 @@ static uint64_t s_bodies_turns;
 // has made the window: a host that drives pages without one never rings.
 static bool s_bells;
 
-// A pipe's writer, on a pool worker: the window has news to look at.
+// A pipe's writer, on its fetch job's thread: the window has news to look at.
 static void body_bell(void *ctx)
 {
     (void)ctx;
@@ -29206,8 +29208,13 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
     uint32_t number = got->served != WAY_SERVED_KEPT ? yonder_net_tap_last(job->tap) : 0;
     if (number != 0)
         os64_snprintf(message, sizeof(message), ", message %lu", (unsigned long)number);
-    os64_snprintf(value, sizeof(value), "%d %s, %u hops, %lu bytes%s%s%s%s", (int)got->status,
-                  way_type_name(got->type), (unsigned)got->hops, (unsigned long)got->body_len, took, from,
+    char size[32];
+    if (got->body_lost)
+        os64_strcopy(size, sizeof(size), "body not kept");
+    else
+        os64_snprintf(size, sizeof(size), "%lu bytes", (unsigned long)got->body_len);
+    os64_snprintf(value, sizeof(value), "%d %s, %u hops, %s%s%s%s%s", (int)got->status,
+                  way_type_name(got->type), (unsigned)got->hops, size, took, from,
                   sync ? ", synchronous" : "", message);
     yonder_diag_fact(diag, key, value);
 }
@@ -44886,6 +44893,9 @@ int main(int argc, char **argv)
     // cache, all freed below.
     yonder_media_stop();
     leave_mark(LEAVE_MEDIA);
+    // What the jar owes its file (in SESSION, the file emptied), before any
+    // waiting: a yonder opened in the meantime reads that file.
+    yonder_cookies_flush(s_cookies);
     // The requests that outlive their pages have a little longer, counted
     // from the window's going, while nothing of yonder's shows, hears or
     // sounds: a window that would not go gets them none. They use the jar,
@@ -44902,9 +44912,8 @@ int main(int argc, char **argv)
     g.paint_scratch = NULL;
     yonder_keeps_free(g.keeps);
     g.keeps = NULL;
-    // What the jar owes its file, written as yonder leaves (in SESSION, the
-    // file emptied): the workers that changed it are gone, and so are the
-    // pages' scripts.
+    // Again, for what those last answers set: the threads that changed the
+    // jar are gone, and so are the pages' scripts.
     yonder_cookies_flush(s_cookies);
     yonder_cookies_free(s_cookies);
     s_cookies = NULL;

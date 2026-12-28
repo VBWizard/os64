@@ -4170,7 +4170,7 @@ struct DRequest {
     void (*depart)(os64_dom_t *, DRequest *); /* native bookkeeping, no author callbacks */
     bool headed;                /* its head came: the body is under way */
     bool asked;                 /* the host has been asked for more and has not answered */
-    bool cut;                   /* cancelled with its producer by a keep, its failure queued (d_requests_cut) */
+    bool cut;                   /* given up by a keep, its failure queued (d_requests_cut) */
     bool outlives;              /* its page's end leaves it with its producer and does not cancel it */
     JSValue held[3];            /* C-held: the registry's fourth list, drain releases them */
 };

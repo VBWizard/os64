@@ -141,6 +141,9 @@ typedef struct {
     bool streamed;
     uint8_t *body;                  // os64_malloc'd
     size_t body_len;
+    // An answered beacon's body that was past max_body or broke off, and is
+    // not here: nobody reads one, and the page record says so.
+    bool body_lost;
     way_cookies_short_t cookies_short;  // what its hops left out for want of room (way/jar.h)
     // How long the fetch took, from the job's start to its answer, in
     // microseconds; -1 when the clock could not say. The page record's

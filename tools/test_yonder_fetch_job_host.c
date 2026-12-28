@@ -979,6 +979,7 @@ static void who_is_asking(void)
                    .identity = &kWho, .beacon = true, .max_body = 4});
     expect("who: a beacon answered at length", g != NULL && g->ok && g->status == 200 && nfake_requests == 2,
            g ? g->why : NULL);
+    expect("who: whose body is said to be lost", g != NULL && g->body_lost && g->body == NULL && g->body_len == 0, NULL);
     expect_text("who: a beacon's preflight's dest", field(0, "Sec-Fetch-Dest"), "empty");
     expect_text("who: a beacon's preflight's priority", field(0, "Priority"), "u=4");
     expect_text("who: a beacon's dest", field(1, "Sec-Fetch-Dest"), "empty");

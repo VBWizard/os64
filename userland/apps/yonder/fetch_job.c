@@ -660,7 +660,8 @@ static bool finish(yonder_fetched_t *got, way_request_t *r, const char *current,
     } else if (got->has_body && f != NULL) {
         bool limit;
         // A beacon asks only that the server answered, which it has.
-        if (!read_body(f, max_body, &got->body, &got->body_len, &limit) && destination != WAY_DEST_BEACON) {
+        got->body_lost = !read_body(f, max_body, &got->body, &got->body_len, &limit);
+        if (got->body_lost && destination != WAY_DEST_BEACON) {
             char text[256];
             os64_snprintf(text, sizeof(text), "%s", limit ? "the body is past its cap" : os64_fetch_reason(f));
             return network_error(got, text), false;

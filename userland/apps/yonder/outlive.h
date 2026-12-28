@@ -16,8 +16,8 @@
 // from its submit until it is reaped or cancelled. The next document starts
 // with a budget of its own, as in Chrome 159.
 //
-// One thread owns the lane: every call here is the window thread's. Only
-// `run`, `release` and `ring` are called on others. Pure over
+// One thread owns the lane: every call here is the window thread's, and so
+// is `release`; `run` and `ring` are called on the lane's own. Pure over
 // os64/lock.h, os64/thread.h and the clock: tools/test_outlive_host.sh.
 
 #include <stdbool.h>

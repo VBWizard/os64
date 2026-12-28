@@ -1,4 +1,4 @@
-/* REQUESTS THAT OUTLIVE THEIR PAGE (ORIGIN.md § 13, outlive.h), yonder's
+/* REQUESTS THAT OUTLIVE THEIR PAGE (ORIGIN.md § 13a, outlive.h), yonder's
  * half: navigator.sendBeacon's and a fetch() that asked for `keepalive`,
  * from a page's script to the wire. Whose lane they take, the lines each
  * goes out with by its body and its page, the budget and whose it is, and
@@ -118,19 +118,63 @@ static void ol_lines_case(void) {
         }
 }
 
-/* Under `no-referrer` and off its host by a 307: the no-cors POST's
- * `Origin` rule holds for a beacon. */
-static void ol_origin_case(void) {
+/* What WPT's beacon/ asks its own server about beyond the lines above: a
+ * FormData's type names the boundary its body uses, an address is spelled
+ * in UTF-8 whatever its page's encoding, and a preflight refused sends
+ * nothing. */
+static void ol_server_case(void) {
     int at;
+    char type[200];
     ol_open();
-    fake_answer("POST",OL_TO,307,"Location: " OL_FAR "\r\n","");
-    fake_answer("POST",OL_FAR,200,"","");
-    ol_page("<p id=out>-</p><script>navigator.sendBeacon('" OL_TO "','x')</script>",&s_window_identity);
+    fake_answer("POST",OL_TO,200,"","");
+    ol_page("<p id=out>-</p><script>var f=new FormData;f.append('a','1');navigator.sendBeacon('" OL_TO "',f)</script>",
+            &s_window_identity);
     ol_land();
-    (void)ol_sent("POST",OL_FAR,&at);
-    ol_is(ol_line(at),"no-cors|text/plain;charset=UTF-8|null|https://fixture.test/|1","a beacon sent on to another host");
+    check(ol_sent("POST",OL_TO,&at)==1,"outliving: a FormData beacon went out");
+    if (at>=0) {
+        const char *said=fake_field(at,"Content-Type",type,sizeof(type));
+        if (said[0]=='\0') said=fake_requests[at].content_type;
+        const char *mark=strstr(said,"boundary=");
+        check(strncmp(said,"multipart/form-data;",20)==0 && mark!=NULL && mark[9]!='\0' &&
+              fake_requests[at].body_len>strlen(mark+9)*2,"outliving: its type names a boundary");
+    }
     frames_load_drop();
     ol_close();
+    ol_open();
+    fake_answer("POST",OL_TO "?icon=%EC%95%84%EC%9D%B4",200,"","");
+    ol_page("<meta charset=euc-kr><p id=out>-</p><script>navigator.sendBeacon('/b?icon=\\uc544\\uc774','x')</script>",
+            &s_window_identity);
+    ol_land();
+    check(ol_sent("POST",OL_TO "?icon=%EC%95%84%EC%9D%B4",NULL)==1,"outliving: a beacon's address is spelled in UTF-8");
+    frames_load_drop();
+    ol_close();
+    ol_open();
+    fake_answer("OPTIONS",OL_FAR,204,"",NULL);
+    ol_page("<p id=out>-</p><script>out.textContent=navigator.sendBeacon('" OL_FAR
+            "',new Blob(['{}'],{type:'application/json'}))</script>",&s_window_identity);
+    ol_out("true","a beacon that must be asked about first is taken");
+    ol_land();
+    check(ol_sent("OPTIONS",OL_FAR,NULL)==1 && ol_sent("POST",OL_FAR,NULL)==0,
+          "outliving: and not sent when the other host does not allow it");
+    frames_load_drop();
+    ol_close();
+}
+
+/* Under `no-referrer` and off its host by a 307 or a 308, its body and type
+ * with it: the no-cors POST's `Origin` rule holds for a beacon. */
+static void ol_origin_case(void) {
+    int at;
+    for (int status=307;status<=308;status++) {
+        ol_open();
+        fake_answer("POST",OL_TO,status,"Location: " OL_FAR "\r\n","");
+        fake_answer("POST",OL_FAR,200,"","");
+        ol_page("<p id=out>-</p><script>navigator.sendBeacon('" OL_TO "','words')</script>",&s_window_identity);
+        ol_land();
+        (void)ol_sent("POST",OL_FAR,&at);
+        ol_is(ol_line(at),"no-cors|text/plain;charset=UTF-8|null|https://fixture.test/|5","a beacon sent on to another host");
+        frames_load_drop();
+        ol_close();
+    }
     for (int naming=0;naming<2;naming++) {
         ol_open();
         fake_answer("POST",OL_TO,200,"","");
@@ -247,17 +291,40 @@ static void ol_refused_case(void) {
     check(ol_sent("GET",OL_TO,NULL)==0,"outliving: it never reached the wire");
 }
 
+/* THE POOL BREAKS, its workers gone: a keepalive fetch, whose threads are
+ * the lane's, is still answered to the page that made it. */
+static void ol_pool_case(void) {
+    ol_open();
+    fake_answer("PUT",OL_TO,200,"","kept");
+    ol_page("<p id=out>-</p><script>var said='';fetch('" OL_TO "',{method:'PUT',keepalive:true,body:'y'})"
+            ".then(function(r){return r.text()}).then(function(t){said+=t},function(e){said+=e.name})</script>",
+            &s_window_identity);
+    check(yonder_outlive_out(s_outlive)==1 && g.pool!=NULL,"outliving: the keepalive fetch is out and the pool is whole");
+    int64_t was=pool_error;
+    pool_error=-1;
+    on_doorbell(&g.ui,&(os64_gui_event_t){.type=OS64_GUI_EVENT_DOORBELL,.doorbell.mask=BELL_WORK});
+    pool_error=was;
+    check(g.pool==NULL && s_streamed!=NULL,"outliving: the pool is gone and the page's hold on the answer is not");
+    ol_land();
+    frames_answers_settle();
+    (void)frames_js("out.textContent=said");
+    ol_out("kept","a keepalive fetch is answered after the pool broke");
+    frames_load_drop();
+    ol_close();
+}
+
 /* A WINDOW KEPT for its next document: a keepalive fetch of the first
- * document ends unheard in the second, whose own is answered. */
+ * document ends unheard in the second, whose own is answered, and whose
+ * budget is its own: the two bodies would not fit in one. */
 static void ol_kept_case(void) {
     if (!s_frames_switch) return;
     ol_open();
     fake_answer(NULL,"https://fixture.test/f.html",200,"Content-Type: text/html\r\n",
-                "<script>fetch('" OL_TO "',{method:'PUT',keepalive:true,body:'2'}).then(r=>r.text()).then(t=>parent.log.push(t))</script>");
+                "<script>fetch('" OL_TO "',{method:'PUT',keepalive:true,body:'2'.repeat(40000)}).then(r=>r.text()).then(t=>parent.log.push(t))</script>");
     fake_answer("POST",OL_TO,200,"","first");
     fake_answer("PUT",OL_TO,200,"","second");
     Page *a=keep_page("<iframe id=a src=f.html></iframe>",
-                      "window.log=[];w.fetch('" OL_TO "',{method:'POST',keepalive:true,body:'1'})"
+                      "window.log=[];w.fetch('" OL_TO "',{method:'POST',keepalive:true,body:'1'.repeat(40000)})"
                       ".then(function(r){return r.text()}).then(function(t){log.push(t)},function(e){log.push(e.name)});");
     check(a!=NULL && yonder_outlive_out(s_outlive)==1,"outliving: the born document's keepalive fetch is out");
     frames_scripts_settle();
@@ -273,9 +340,11 @@ static void ol_kept_case(void) {
 
 static void outliving_cases(void) {
     ol_lines_case();
+    ol_server_case();
     ol_origin_case();
     ol_budget_case();
     ol_departed_case();
     ol_refused_case();
+    ol_pool_case();
     ol_kept_case();
 }

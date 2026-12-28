@@ -3,9 +3,10 @@
 // THREE LISTS AND ONE LOCK. A job is in `waiting` until a thread takes it,
 // with that thread (`running`) until its run returns, then in `finished`
 // until the window reaps it. A thread takes jobs until none waits, then
-// ends; the window joins it at its next submit or reap, or at the finish.
-// The lock covers the lists and the threads' slots, never a run, a release,
-// a ring or a join.
+// ends; the window joins it when it next reaps, wants the seat, or
+// finishes. The lock covers the lists and the end of a seat's thread, never
+// a run, a release, a ring or a join; a seat with no thread is the window
+// thread's alone.
 //
 // A cancelled job stays in the list it is in, its bytes no longer counted:
 // its run looks at the flag, and whoever would hand it to the window lets
@@ -88,8 +89,8 @@ static int64_t seat_main(void *arg)
             lane->ops.ring();
         os64_lock_acquire(&lane->lock);
     }
-    // Under the hold that saw nothing waiting: a submit after it finds the
-    // seat ended, and starts another thread.
+    // Under the hold that saw nothing waiting: a job put there after it is
+    // offered this seat again (seat_filled).
     seat->state = SEAT_ENDED;
     os64_lock_release(&lane->lock);
     return 0;
@@ -136,13 +137,18 @@ static void seats_joined(yonder_outlive_t *lane)
     }
 }
 
-// Another thread for the lane, when a seat is empty and one can be made.
+// Another thread for the lane, when a seat has none working and one can be
+// made. Called with the job already waiting: a thread that ends after that
+// saw it taken, and one that ended before is joined here for its seat.
 static bool seat_filled(yonder_outlive_t *lane)
 {
     for (int i = 0; i < YONDER_OUTLIVE_THREADS; i++) {
         Seat *seat = &lane->seats[i];
-        if (seat_state(lane, seat) != SEAT_EMPTY)
+        SeatState state = seat_state(lane, seat);
+        if (state == SEAT_TAKEN)
             continue;
+        if (state == SEAT_ENDED)
+            seat_empty(lane, seat);
         seat->state = SEAT_TAKEN;
         seat->thread = os64_thread_named(seat_main, seat, "outliving");
         if (seat->thread >= 0)
@@ -166,7 +172,6 @@ uint64_t yonder_outlive_submit(yonder_outlive_t *lane, void *job, size_t bytes, 
 {
     if (lane == NULL || bytes > OS64_DOM_OUTLIVING_MAX)
         return 0;
-    seats_joined(lane);
     Out *o = os64_calloc(1, sizeof(*o));
     if (o == NULL)
         return 0;

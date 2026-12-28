@@ -30,8 +30,10 @@ static int64_t reader_main(void *arg)
     (void)arg;
     for (;;) {
         // Read afresh each time: yonder_keys_close takes the handle away
-        // before it closes it, so the loop does not go back to a number the
-        // next open may be given.
+        // before it closes it, so a reader the close woke does not go back
+        // to a number the next open may be given. One between this look and
+        // its read as the close comes still can: a press in the moment
+        // yonder leaves.
         int32_t session = __atomic_load_n(&s_session, __ATOMIC_ACQUIRE);
         if (session < 0)
             return 0;

@@ -59,6 +59,9 @@ mutants = [
      '    bool served = true;\n    for (const Out *at', '    bool served = true;\n    o = NULL;\n    for (const Out *at', LANES),
     ('a-thread-ends-without-saying', LANE,
      '    seat->state = SEAT_ENDED;\n', '', LANES),
+    ('ended-seat-not-had-again', LANE,
+     '        if (state == SEAT_ENDED)\n            seat_empty(lane, seat);\n',
+     '        if (state == SEAT_ENDED)\n            continue;\n', LANES),
     ('handle-left-open', LANE,
      '    (void)os64_close((int32_t)seat->thread);        // a join leaves the handle open\n', '', LANES),
     ('cancelled-answer-handed-over', LANE,
@@ -121,6 +124,9 @@ mutants = [
     ('leaving-cancels-the-lane', YONDER,
      '{\n    (void)opaque;\n    streamed_cancel(job);\n}',
      '{\n    (void)opaque;\n    yonder_outlive_cancel(s_outlive, job);\n    streamed_cancel(job);\n}', CASES),
+    ('lane-orphaned-with-the-pool', YONDER,
+     '        if (!e->reaped && (e->id & YONDER_OUTLIVE_ID) == 0)', '        if (!e->reaped)', CASES),
+    ('budget-is-the-windows', YONDER, 'job, job->body_len, job->outlives)', 'job, job->body_len, serial)', CASES),
     ('beacon-not-marked', YONDER, 'job->beacon ? " (beacon)" : ""', 'job->beacon ? "" : ""', CASES),
 ]
 

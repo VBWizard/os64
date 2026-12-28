@@ -212,6 +212,17 @@ static void lane_cases(void)
     for (int i = 0; i < JOBS; i++)
         CHECK(atomic_load(&jobs[i].began) == 1 && atomic_load(&jobs[i].cut) == 0, "job %d ran once, whole", i);
     until_equal(&s_rings, rings + JOBS);
+    // A seat whose thread ended and was not joined yet is had again: no reap
+    // comes between these, and there are more of them than seats.
+    static Job rest[YONDER_OUTLIVE_THREADS * 2];
+    for (int i = 0; i < YONDER_OUTLIVE_THREADS * 2; i++) {
+        atomic_store(&rest[i].go, true);
+        CHECK(yonder_outlive_submit(lane, &rest[i], 0, 1) != 0, "job %d is taken after others ended", i);
+        until_equal(&rest[i].ended, 1);
+        usleep(1000);
+    }
+    for (int i = 0; i < YONDER_OUTLIVE_THREADS * 2; i++)
+        (void)reaped(lane, &id);
     // A lane gone quiet serves the next job with a thread made for it.
     static Job late = {.go = true};
     CHECK(yonder_outlive_submit(lane, &late, 0, 1) != 0 && reaped(lane, &id) == &late, "a quiet lane still serves");
@@ -380,6 +391,9 @@ static void storm_case(void)
     enum { JOBS = 600 };
     static Job jobs[JOBS];
     static uint64_t ids[JOBS];
+    static size_t bytes[JOBS];
+    static unsigned owners[JOBS];
+    static bool cancelled[JOBS];
     yonder_outlive_t *lane = yonder_outlive_new(&kOps);
     int submitted = 0, taken = 0, kept = 0, got = 0;
     while (submitted < JOBS) {
@@ -387,18 +401,32 @@ static void storm_case(void)
         void *job, *product;
         switch (dice(4)) {
         case 0:
-        case 1:
+        case 1: {
+            // The window knows what it has out, so a refusal is the
+            // budget's or a full lane's and never a thread's just ending.
             atomic_store(&jobs[submitted].go, dice(4) != 0);
-            ids[submitted] = yonder_outlive_submit(lane, &jobs[submitted], dice(9000), dice(3));
+            size_t out = bytes[submitted] = dice(9000);
+            unsigned owner = owners[submitted] = dice(3), held = 0;
+            for (int i = 0; i < submitted; i++) {
+                bool in = ids[i] != 0 && jobs[i].released == 0;
+                held += in;
+                out += in && !cancelled[i] && owners[i] == owner ? bytes[i] : 0;
+            }
+            ids[submitted] = yonder_outlive_submit(lane, &jobs[submitted], bytes[submitted], owner);
+            CHECK((ids[submitted] != 0) == (held < YONDER_OUTLIVE_MAX && out <= OS64_DOM_OUTLIVING_MAX),
+                  "job %d: %u held, %zu bytes with it", submitted, held, out);
             taken += ids[submitted] != 0;
             submitted++;
             break;
+        }
         case 2:
             if (submitted > 0) {
                 int i = submitted - 1 - (int)dice((unsigned)(submitted < 30 ? submitted : 30));
                 atomic_store(&jobs[i].go, true);
-                if (dice(2) == 0)
+                if (dice(2) == 0) {
                     yonder_outlive_cancel(lane, ids[i]);
+                    cancelled[i] = true;
+                }
             }
             break;
         default:
