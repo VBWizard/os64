@@ -1152,6 +1152,20 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
     return true;
 }
 
+bool way_navigation_origin(const way_metadata_t *m, bool left, const way_origin_t *to, char *out, size_t cap)
+{
+    if (m->site == WAY_SITE_NONE)
+        return false;
+    way_request_t r = {
+        .origin = m->origin, .mode = WAY_MODE_NO_CORS, .method = "POST", .tainting = WAY_TAINT_BASIC,
+        .rtaint = left ? WAY_RTAINT_CROSS_SITE : WAY_RTAINT_SAME_ORIGIN,
+    };
+    // An origin's text is an address of it, and of an address the rules
+    // read its origin alone.
+    char at[WAY_ORIGIN_TEXT_MAX];
+    return way_origin_serialize(to, at, sizeof(at)) && way_origin_header(&r, at, out, cap);
+}
+
 // Referrer Policy § 8.4 "strip url for use as a referrer": the address
 // without its fragment (os64's URL never holds userinfo), or its origin
 // alone as a URL ("https://a.test/"). Only http(s) pages are referrers
@@ -1394,8 +1408,8 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     bool trustworthy = way_origin_trustworthy(to);
     bool hinted = trustworthy && !m->preflight && !m->from_worker && m->dest != WAY_DEST_WORKER;
     bool ok = true;
-    if (m->reload && id != NULL && id->reload_cache_control != NULL)
-        ok = lines_add(out, cap, &at, "Cache-Control: ", id->reload_cache_control) &&
+    if ((m->reload || m->posted) && id != NULL && id->fresh_cache_control != NULL)
+        ok = lines_add(out, cap, &at, "Cache-Control: ", id->fresh_cache_control) &&
              lines_add(out, cap, &at, "\r\n", NULL);
     if (ok && hinted && id != NULL && id->hints != NULL)
         ok = lines_add(out, cap, &at, id->hints, NULL);

@@ -281,12 +281,15 @@ typedef struct {
     // a refresh — which its Referer names (way_referrer). Empty for an
     // address typed, Back, Forward and Reload.
     char referrer[OS64_FETCH_URL_MAX];
-    // way_open's own, for way_head_t.redirects: the origin of the address
-    // asked for (origin.h's, opaque and equal to nothing for an address
-    // with no tuple origin), and the number of the first hop that left it
-    // (0 for none).
+    // way_open's own, for way_head_t.redirects and a POST's Origin line:
+    // the origin of the address asked for (origin.h's, opaque and equal to
+    // nothing for an address with no tuple origin), and the number of the
+    // first hop that left it (0 for none).
     way_origin_t asked_origin;
     uint32_t left_at;
+    // way_open's own: the hop about to be sent is a POST, which a redirect
+    // may have made a GET.
+    bool posting;
     // way_open's own, for way_head_t.opener_policy: the Cross-Origin-Opener-
     // Policy lines of the head being heard, and of the last head a hop was
     // asked about, which is the final head when the load stops at a hop and

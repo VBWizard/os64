@@ -468,9 +468,9 @@ false otherwise, and always false for a preflight.
   **RULED (2):** the standard's rule replaces the library's, in the job.
   Driving the loop in the job is what lets the `Origin` header, the
   preflight and the tainting change per hop (none of which libfetch's
-  per-hop hooks can express: `headers_for` may supply only `Cookie`,
-  `Referer` and the lines that say who is asking, never `Origin`). libfetch's typed-origin rule never fires inside a fetch job,
-  so nothing here may rely on it.
+  per-hop hooks can decide: `headers_for` writes a hop's lines, an `Origin`
+  among them, and judges nothing that comes back). libfetch's typed-origin
+  rule never fires inside a fetch job, so nothing here may rely on it.
 - **Downgrade hops.** **DIVERGES:** a redirect from `https` to `http` is a
   network error for every script request, also on an `http` page where the
   standard would follow it. fetch.h states the house policy ("a person at a
@@ -581,6 +581,35 @@ that is not cors-tainted sends none, while a cors-tainted `HEAD` carries
 one by the first branch. That is the standard, not a divergence, and this
 design follows it.
 The page can never supply `Origin` itself (forbidden request header).
+
+**A navigation's POST** (a form's) is the second branch's: `no-cors`, method
+`POST`, never `cors`-tainted. It has the same writer, `way_origin_header`:
+`way_navigation_origin` describes the navigation as that request, and libway's
+per-hop lines (`leg_origin`, load.c) ask it for each hop that sends the body,
+under every agent. What it says, Chrome 159's rows (captured from our own
+pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
+
+| The document that sent the form | `Origin` |
+|---|---|
+| a page; an `about:blank`, `srcdoc` or `blob:` frame | its origin (an `about:blank`'s and a `srcdoc`'s are their holder's, a `blob:`'s its maker's), to any host, in place, into a frame, to `_top` |
+| a `data:` frame, a sandbox without `allow-same-origin` | `null` |
+| an `https` one, to an `http` address | `null` |
+| none (no document asked: wend's or yonder's own request) | no line |
+
+| The hop | `Origin` |
+|---|---|
+| a 301, 302 or 303 makes the POST a GET | no line, as with any GET |
+| a 307 or 308 on the origin of the address asked for | unchanged |
+| a 307 or 308 off that origin, and each POST after it, wherever it goes | `null` |
+
+The last row is Chrome's and not § 7's: the standard's redirect-taint, which a
+script's request keeps, still names the page on the FIRST hop away (`near`
+to `far`), and so does Firefox 161. yonder sends Chrome's `null` under every
+agent, the value that says less (DIVERGENCES). A navigation is judged under
+the default referrer policy; what a document's own policy would change is
+booked (DEBTS, "A document's own `Referrer-Policy` header is not read").
+wend's forms go through the same leg: a form on a page names the page's
+origin, and a request no page stands behind names none.
 
 **`Referer`** goes with each hop by the request's referrer and referrer
 policy; the default policy is `strict-origin-when-cross-origin`, which is

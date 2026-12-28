@@ -131,6 +131,17 @@ capture or a standard disagreed with § 1 above, the build follows them:
   (capture-26), and its preset does; Firefox adds nothing. Both send the
   entry's Referer again on Reload, which yonder does not yet
   (BROWSER_DEBTS).
+- **A form's POST has its own lines in the navigation's order.** Chrome 159
+  puts `Content-Length` and `Cache-Control: max-age=0` after `Connection`,
+  `Content-Type` after `Upgrade-Insecure-Requests` and `Origin` after
+  `User-Agent`; Firefox 161 puts `Content-Type`, `Content-Length` and
+  `Origin` after `Accept-Encoding` (the kit's `frames-f3/named/origin_c1`,
+  `origin_f1`). Chrome's `Cache-Control` goes on every hop of a navigation
+  that began as a POST, the GET a redirect made of it too; a form sent by
+  GET carries none, and Firefox sends none. Two orders are left alone: on a
+  307's hop Chrome puts its client hints after the `Sec-Fetch-` lines and
+  Firefox its `Referer` before `Origin`, and yonder sends its first hop's
+  order. What `Origin` says is ORIGIN.md § 11's.
 - **The site is the public-suffix list's.** `way_origin_site` answers
   `same-origin`, `same-site` (the same scheme and registrable domain,
   PUBLIC_SUFFIX.md; HTML's "same site" is schemeful, and Fetch Metadata
@@ -184,14 +195,14 @@ capture or a standard disagreed with § 1 above, the build follows them:
   are not: a typed `http://` address that redirects to `https://` must
   send nothing of Fetch Metadata on the first hop and all of it on the
   second, and `Sec-Fetch-Site` grows with every URL a redirect adds.
-  `headers_for` accepts eleven names (Accept-Language, the three
+  `headers_for` accepts twelve names (Accept-Language, the three
   `sec-ch-ua` lines, the four `Sec-Fetch-` lines,
-  `Upgrade-Insecure-Requests`, `Priority`, a Reload's `Cache-Control`)
-  beside Cookie and Referer, each once; none is a credential.
-  `OS64_FETCH_HOP_FIELDS_MAX` holds 512 bytes for them beside the Cookie
-  line and the Referer (`WAY_IDENTITY_MAX`; Chrome's longest block, its
-  Reload of a clicked link, is about 320 bytes); `OS64_FETCH_EXTRA_MAX` is
-  not involved.
+  `Upgrade-Insecure-Requests`, `Priority`, `Cache-Control`, a POST's
+  `Origin`) beside Cookie and Referer, each once; none is a credential.
+  `OS64_FETCH_HOP_FIELDS_MAX` holds 512 bytes for who is asking
+  (`WAY_IDENTITY_MAX`; Chrome's longest block, its Reload of a clicked
+  link, is about 320 bytes) and 320 for the `Origin`, beside the Cookie
+  line and the Referer; `OS64_FETCH_EXTRA_MAX` is not involved.
 - **Header order is libfetch's, not each browser's**, booked in
   BROWSER_DEBTS beside § 2, whose change to the `Connection` line touches
   the same request writer. (Paid by W2: each preset's order per kind of
