@@ -6892,7 +6892,8 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 }
 
 // A FRAME'S FILE (IFRAME.md § A file aimed at a frame): a frame's
-// navigation came to a body that is no page. It goes through a page's own
+// navigation came to a body that is no page, or to one of any type its
+// server sent as an attachment. It goes through a page's own
 // door (download_ask), its refusals and its one question at a time the
 // page's, as Chrome 159 saves it, with one exception: a file nobody pressed
 // for, come to a frame still showing the document it was born with, is one
@@ -6917,6 +6918,7 @@ typedef struct {
     int64_t length;
     uint32_t word;
     bool by_person, pressed;
+    bool attachment;    // its server sent it to be saved, whatever its type (way_offer_t)
 } FrameFile;
 static void frame_line_set(Page *c, const FrameFile *f);
 static void frame_line_drop(Page *c);
@@ -6962,7 +6964,9 @@ static void frame_file(Page *c, const FrameFile *f)
         // The address is in the key, so a second file has a line of its own.
         char key[16 + 160];
         os64_snprintf(key, sizeof(key), "frame file %.160s", f->url);
-        os64_snprintf(line, sizeof(line), "%s, not a page: offered to save, and the frame keeps its document", f->type);
+        os64_snprintf(line, sizeof(line), "%s, %s: offered to save, and the frame keeps its document",
+                      f->type[0] != '\0' ? f->type : "no type",
+                      f->attachment ? "sent as an attachment" : "not a page");
         yonder_diag_fact(diag, key, line);
     }
 }
@@ -8287,7 +8291,7 @@ static void frame_load_filed(Page *c)
     FrameFile file = {.url = again ? offer.url : asked, .type = offer.type, .disposition = offer.disposition,
                       .referrer = referrer, .why_not = again ? NULL : why_not, .initiator = &initiator,
                       .length = offer.length, .word = l->sandbox | l->asker_sandbox, .by_person = l->by_person,
-                      .pressed = l->pressed};
+                      .pressed = l->pressed, .attachment = offer.attachment};
     frame_keeps(c);
     frame_file(c, &file);
 }
@@ -8310,7 +8314,7 @@ static void frame_load_done(Page *c)
             uint32_t word = l->sandbox;
             frame_load_end(c, true);
             frame_fails(c, line, false, NULL, word, false);
-        } else if (l->verdict.offer.type[0] != '\0') {
+        } else if (l->verdict.offer.file) {
             frame_load_filed(c);
         } else {
             frame_load_fails(c, trim(l->verdict.reason));
@@ -35825,8 +35829,8 @@ static bool stream_turn(void)
     }
     if (!g.stream.verdict.page) {
         // There never was a page: a head that did not come, or one that was
-        // not a page. libway's sentence says which. One that was not a page,
-        // and was asked for by a GET, is offered to save (§ Downloads)
+        // not a page or was sent as an attachment. libway's sentence says
+        // which. A file, asked for by a GET, is offered to save (§ Downloads)
         // instead of said: the page on screen stays, and the Save dialog
         // asks where it goes. It is fetched again for the download.
         char line[WAY_SENTENCE_MAX];
@@ -39652,7 +39656,7 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
 // ── Downloads ───────────────────────────────────────────────────────────
 //
 // YONDER_HONEY_DO.md § 6. A download is asked for (a Save verb, or a click
-// on something that is no page), named in the Save dialog, and fetched by
+// on something that is a file), named in the Save dialog, and fetched by
 // a job on the window's pool into a staging file of its own, renamed whole
 // at the end (download_job.h). It is the WINDOW's: it goes on across pages,
 // and closing yonder cancels it, its run removing what it staged. The downloads

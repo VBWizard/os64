@@ -741,6 +741,7 @@ static void fl_parts(void) {
     check(seen[0]>0 && seen[1]>0 && seen[2]>0 && seen[3]>0,"file offer: a small box gives each smaller form in turn");
     static const struct { const char *type, *kind; } kinds[]={
         {"application/pdf","PDF document"},{"application/zip","ZIP archive"},{"application/octet-stream","File"},
+        {"text/html","Web page"},{"application/xhtml+xml","Web page"},{"text/plain","Text file"},{"text/csv","CSV file"},
         {"audio/flac","Sound"},{"video/x","Video"},{"image/x-raw","Picture"},{"","File"},{"audio/","File (audio/)"},
         {"application/x-thing","File (application/x-thing)"},{"a/b\x01\xffz","File (a/b__z)"}};
     for (size_t i=0;i<sizeof(kinds)/sizeof(*kinds);i++) {

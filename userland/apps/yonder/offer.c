@@ -83,6 +83,10 @@ void yonder_offer_kind(const char *type, char *out, size_t cap)
         {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel spreadsheet"},
         {"application/vnd.ms-powerpoint", "PowerPoint slides"},
         {"application/vnd.openxmlformats-officedocument.presentationml.presentation", "PowerPoint slides"},
+        {"text/html", "Web page"},
+        {"application/xhtml+xml", "Web page"},
+        {"text/plain", "Text file"},
+        {"text/csv", "CSV file"},
         {"application/octet-stream", "File"},
     };
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)

@@ -19,7 +19,8 @@ and `?chunked=N` (as --chunked). `?csp=VALUE` adds a
 `Content-Security-Policy: VALUE` line to a file's answer, one line for each
 time it is asked, and `?cspro=VALUE` a `Content-Security-Policy-Report-Only`
 line, so one page can be served sandboxed by its response
-(`?csp=sandbox%20allow-scripts`) or not.
+(`?csp=sandbox%20allow-scripts`) or not. `?disposition=VALUE` adds a
+`Content-Disposition: VALUE` line, so a page can be sent as an attachment.
 
 A POST is answered as a GET of the same address would be, its request body
 read and dropped (its length is logged), as a media player's POST that asks
@@ -161,6 +162,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('Content-Security-Policy', value)
         for value in asks.get('cspro', []):
             self.send_header('Content-Security-Policy-Report-Only', value)
+        for value in asks.get('disposition', []):
+            self.send_header('Content-Disposition', value)
         if chunked:
             self.send_header('Transfer-Encoding', 'chunked')
             self.send_header('Connection', 'close')

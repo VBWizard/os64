@@ -1938,6 +1938,89 @@ static void frames_judged(void)
            !way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why) && leg.offer.url[0] == '\0' &&
            strcmp(leg.offer.type, "application/zip") == 0, leg.status);
 
+    // SENT AS AN ATTACHMENT: of a type that is a page, a file all the same,
+    // in a frame and in a page's own load, judged before the framing rule.
+    // The final head says it, never a redirect's.
+#define SENT_REPLY(type, lines) "HTTP/1.1 200 OK\r\n" type lines "Content-Length: 2\r\n\r\nhi"
+#define SENT_HTML "Content-Type: text/html\r\n"
+#define SENT_GO(lines) "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\n" lines "Content-Length: 0\r\n\r\n"
+    static char sent_long[WAY_DISPOSITION_MAX + 200];
+    int sent_at = snprintf(sent_long, sizeof(sent_long),
+                           "HTTP/1.1 200 OK\r\n" SENT_HTML "Content-Disposition: attachment; filename=");
+    memset(sent_long + sent_at, 'n', WAY_DISPOSITION_MAX);
+    strcpy(sent_long + sent_at + WAY_DISPOSITION_MAX, "\r\nContent-Length: 2\r\n\r\nhi");
+    static const struct { const char *name, *go, *reply; bool file; const char *type, *line, *says; } sents[] = {
+        {"HTML", NULL, SENT_REPLY(SENT_HTML, "Content-Disposition: attachment; filename=a.html\r\n"), true, "text/html",
+         "attachment; filename=a.html", "that is text/html, sent as an attachment"},
+        {"HTML, forbidding framing", NULL,
+         SENT_REPLY(SENT_HTML, "X-Frame-Options: DENY\r\nContent-Disposition: attachment\r\n"), true, "text/html",
+         "attachment", "that is text/html, sent as an attachment"},
+        {"text", NULL, SENT_REPLY("Content-Type: text/plain\r\n", "Content-Disposition: attachment\r\n"), true,
+         "text/plain", "attachment", "that is text/plain, sent as an attachment"},
+        {"a reply of no type", NULL, SENT_REPLY("", "Content-Disposition: attachment\r\n"), true, "", "attachment",
+         "that is a file, sent as an attachment"},
+        {"by a line too long to keep", NULL, sent_long, true, "text/html", "",
+         "that is text/html, sent as an attachment"},
+        {"HTML, after a redirect", SENT_GO(""), SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"), true,
+         "text/html", "attachment", "that is text/html, sent as an attachment"},
+        {"inline", NULL, SENT_REPLY(SENT_HTML, "Content-Disposition: inline; filename=a.html\r\n"), false, "", NULL, NULL},
+        {"HTML after a redirect that said attachment", SENT_GO("Content-Disposition: attachment\r\n"),
+         SENT_REPLY(SENT_HTML, ""), false, "", NULL, NULL},
+        {"HTML with a redirect's status and no Location", NULL,
+         "HTTP/1.1 302 Found\r\n" SENT_HTML "Content-Disposition: attachment\r\nContent-Length: 2\r\n\r\nhi", true,
+         "text/html", "attachment", "that is text/html, sent as an attachment"},
+    };
+    for (size_t i = 0; i < sizeof(sents) / sizeof(sents[0]); i++) {
+        for (int framed_leg = 0; framed_leg < 2; framed_leg++) {
+            fresh();
+            if (sents[i].go != NULL)
+                script("a.test", sents[i].go);
+            script("b.test", sents[i].reply);
+            leg = framed_leg ? frame_leg(&session, "http://a.test/p") : way_leg(&session);
+            way_opening_t o;
+            os64_fetch_status_t sent_why;
+            bool opened = way_open(&leg, sents[i].go != NULL ? "http://a.test/go" : "http://b.test/f", NULL, &o, &sent_why);
+            char name[200];
+            snprintf(name, sizeof(name), "attachment: %s, in %s", sents[i].name, framed_leg ? "a frame" : "a page's load");
+            expect(name, opened == !sents[i].file && leg.offer.file == sents[i].file &&
+                   leg.offer.attachment == sents[i].file &&
+                   strcmp(leg.offer.url, sents[i].file ? "http://b.test/f" : "") == 0 &&
+                   strcmp(leg.offer.type, sents[i].type) == 0 &&
+                   (!sents[i].file || (strcmp(leg.offer.disposition, sents[i].line) == 0 &&
+                                       strstr(leg.status, sents[i].says) != NULL)), leg.status);
+            if (opened)
+                os64_fetch_close(o.fetch);
+        }
+    }
+    fresh();
+    script("b.test", SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"));
+    leg = way_leg(&session);
+    {
+        bool shown = way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why);
+        expect("attachment: a POST's, which cannot be asked for again, is shown", shown && !leg.offer.file, leg.status);
+        if (shown)
+            os64_fetch_close(post_opening.fetch);
+    }
+    fresh();
+    script("b.test", "HTTP/1.1 204 No Content\r\nContent-Disposition: attachment\r\n\r\n");
+    leg = way_leg(&session);
+    expect("attachment: a 204 has nothing to save",
+           !way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why) && !leg.offer.file &&
+           leg.no_content == 204, leg.status);
+    // A leg used again: nothing of the file it met is the next load's.
+    fresh();
+    script("b.test", SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"));
+    script("b.test", SENT_REPLY(SENT_HTML, ""));
+    leg = way_leg(&session);
+    {
+        bool first = way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why), was = leg.offer.file;
+        bool second = way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why);
+        expect("attachment: the leg's next load is judged by its own head",
+               !first && was && second && !leg.offer.file && !leg.offer.attachment, leg.status);
+        if (second)
+            os64_fetch_close(post_opening.fetch);
+    }
+
     // The frame's own Accept, and its Fetch Metadata to a trustworthy host.
     static const way_identity_t framed = {
         .accept = {[WAY_DEST_DOCUMENT] = "text/html;page", [WAY_DEST_IFRAME] = "text/html;frame"}};

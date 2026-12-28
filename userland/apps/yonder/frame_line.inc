@@ -42,8 +42,8 @@ typedef struct FrameLine {
     LineState state;
     // The status line said it; Save was pressed, for the next turn; the
     // question was asked, so the record says that and no longer where the
-    // line is.
-    bool told, pressed, asked;
+    // line is; its server sent it to be saved (FrameFile.attachment).
+    bool told, pressed, asked, attachment;
 } FrameLine;
 
 // How many frames of the program have one; whether one is owed a judgement
@@ -112,7 +112,8 @@ static void frame_line_fact(Page *c)
                     : line->state == LINE_HIDDEN ? "its frame is not shown, so nothing offers it"
                     : "its frame is not drawn yet, so nothing offers it yet";
     char said[HTTP_TYPE_MAX + 96];
-    os64_snprintf(said, sizeof(said), "%s, not a page: %s", line->type, now);
+    os64_snprintf(said, sizeof(said), "%s, %s: %s", line->type[0] != '\0' ? line->type : "no type",
+                  line->attachment ? "sent as an attachment" : "not a page", now);
     yonder_diag_fact(frames_diag(c), line->fact, said);
 }
 
@@ -137,6 +138,7 @@ static void frame_line_set(Page *c, const FrameFile *f)
         frame_file_unsaved(c, f->url, line == NULL ? "no memory" : why);
     if (line == NULL)
         return;
+    line->attachment = f->attachment;
     line->initiator = *f->initiator;
     line->blob = why == NULL ? os64_dom_blob_hold(f->blob) : NULL;
     os64_strcopy(line->type, sizeof(line->type), f->type);
