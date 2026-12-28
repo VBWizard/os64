@@ -440,10 +440,9 @@ static void frames_local_cases(void) {
           "frames local: text/plain, no type, application/json and text/xml are text documents");
     check(local_has_tag(frames_of(&g.page,"g")->way.doc,"img"),"frames local: image/gif is an image document");
     Page *o=frames_of(&g.page,"o");
-    check(o!=NULL && os64_streq(o->way.url,"about:blank") && o->load==NULL &&
-          frames_record_has(": application/octet-stream, not a page: offered to save") && s_ask.blob!=NULL,
-          "frames local: an octet-stream blob navigates nothing, and is offered to save");
-    ff_forget();
+    check(o!=NULL && os64_streq(o->way.url,"about:blank") && o->load==NULL && s_ask.url==NULL && o->line!=NULL &&
+          o->line->blob!=NULL && frames_record_has(": application/octet-stream, not a page: "),
+          "frames local: an octet-stream blob navigates nothing, asks nothing, and has the frame's line");
     check(os64_streq(frames_text_in(frames_of(&g.page,"big"),"y"),"big"),"frames local: an 8 MB blob loads");
     frames_load_drop();
 
