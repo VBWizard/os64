@@ -1018,9 +1018,10 @@ static void dom_report_file_cases(void)
 static void dom_report_import_cases(void)
 {
     static const struct { const char *cors, *policy; os64_dom_script_options_t want; } kSaid[] = {
-        {NULL, NULL, {0}},
-        {"", "", {.cors = true}},
-        {"anonymous", "no-such-word", {.cors = true}},
+        {NULL, NULL, {.policy = WAY_POLICY_UNSAID}},
+        {"", "", {.policy = WAY_POLICY_UNSAID, .cors = true}},
+        {"anonymous", "no-such-word", {.policy = WAY_POLICY_UNSAID, .cors = true}},
+        {"anonymous", "always", {.policy = WAY_POLICY_UNSAID, .cors = true}},
         {"USE-credentials", "No-Referrer", {WAY_CREDENTIALS_INCLUDE, WAY_POLICY_NO_REFERRER, true}},
         {"use-credentials ", "origin", {WAY_CREDENTIALS_SAME_ORIGIN, WAY_POLICY_ORIGIN, true}}};
     os64_dom_options_t options = report_options(true);
@@ -1036,7 +1037,8 @@ static void dom_report_import_cases(void)
         check(said.credentials == kSaid[i].want.credentials && said.policy == kSaid[i].want.policy &&
               said.cors == kSaid[i].want.cors, "imports: an element's attributes are its options");
     }
-    const os64_dom_script_options_t with = {WAY_CREDENTIALS_INCLUDE, WAY_POLICY_ORIGIN, true}, cors = {.cors = true};
+    const os64_dom_script_options_t with = {WAY_CREDENTIALS_INCLUDE, WAY_POLICY_ORIGIN, true},
+        cors = {.policy = WAY_POLICY_UNSAID, .cors = true};
     static const char kOwn[] = "https://example.test/a.js", kFar[] = "https://other.test/b.js";
     const struct { const char *address; const os64_dom_script_options_t *options; os64_dom_imports_t is; const char *what; }
     kNamed[] = {
@@ -1056,7 +1058,7 @@ static void dom_report_import_cases(void)
               (address != NULL) == (kNamed[i].is == OS64_DOM_IMPORT_ADDRESS) &&
               (address == NULL || !strcmp(address, kNamed[i].address)) &&
               got.credentials == (kNamed[i].options != NULL ? kNamed[i].options->credentials : WAY_CREDENTIALS_SAME_ORIGIN) &&
-              got.policy == (kNamed[i].options != NULL ? kNamed[i].options->policy : (way_policy_t)0), kNamed[i].what);
+              got.policy == (kNamed[i].options != NULL ? kNamed[i].options->policy : WAY_POLICY_UNSAID), kNamed[i].what);
         check(kNamed[i].address != NULL || (!strcmp(name, page)) == (kNamed[i].options == NULL),
               "imports: an inline script that says something has a name of its own");
     }

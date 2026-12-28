@@ -88,7 +88,7 @@ mutants = [
      '    else if (p->sandbox & WAY_SANDBOX_ORIGIN)\n        *out = p->sandbox_origin;\n    else\n        way_origin_of(page_address(p, &cap), 0, out);',
      '    else\n        way_origin_of(page_address(p, &cap), 0, out);', CSP),
     ('root-referrer-kept', YONDER,
-     '    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : p->way.url;', '    return p->way.url;', CSP),
+     '    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : page_address(p, &cap);', '    return page_address(p, &cap);', CSP),
     ('frames-off-scripts', YONDER,
      '    return g.stream.scripting && !(word & WAY_SANDBOX_SCRIPTS) &&\n'
      '           (s_frames_switch || !(word & WAY_SANDBOX_ORIGIN));',
@@ -109,8 +109,8 @@ mutants = [
      '    if (s == NULL || s->frame == NULL)', CSP),
     ('root-navigation-from-address', YONDER,
      '    if (g.page.sandbox & WAY_SANDBOX_ORIGIN) {\n        page_origin(&g.page, storage);\n        *initiator = storage;\n'
-     '    }\n    return page_referrer_address(&g.page);',
-     '    (void)storage;\n    return g.page.way.url;', CSP),
+     '    }\n    return page_referrer(&g.page);',
+     '    (void)storage;\n    return (Referrer){g.page.way.url, page_referrer_policy(&g.page)};', CSP),
     ('root-form-validates-first', YONDER,
      '    if (form_sandbox_refuses(p) || !page_validates_in(p, control, how, &validated)',
      '    if ((how != OS64_PAGE_ACTIVATE_CONTROL && form_sandbox_refuses(p)) ||\n'
@@ -143,22 +143,25 @@ mutants = [
      '        way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);\n', CSP),
     ('media-referrer-named', YONDER,
      '    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),\n'
-     '                                yonder_scripts_referrer(host), serial,',
+     '                                from.page, from.policy, serial,',
      '    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),\n'
-     '                                yonder_scripts_url(host), serial,', CSP),
+     '                                yonder_scripts_url(host), from.policy, serial,', CSP),
     ('media-mixed-not-asked', YONDER,
      '    return p != NULL && request_prohibits_mixed(p);\n',
      '    return p != NULL && p == NULL;\n', CSP),
     ('media-mixed-not-carried', MEDIA,
      '    job->request.prohibits_mixed = m->prohibits_mixed;\n', '', MEDIA_THREADS),
     ('download-save-page-tuple', YONDER,
-     '        way_origin_of(from, 0, &own);\n        initiator = &own;\n    }\n'
+     '        way_origin_of(from.page, 0, &own);\n        initiator = &own;\n    }\n'
      '    way_metadata_navigation(out, WAY_BY_PERSON, initiator);\n',
      '        initiator = &own;\n    }\n    way_origin_of(g.page.way.url, 0, &own);\n'
      '    way_metadata_navigation(out, WAY_BY_PERSON, &own);\n', CSP),
     ('download-save-names-page', YONDER,
-     '    download_ask(url, from, &asked, disposition, blob);\n',
-     '    (void)from;\n    download_ask(url, g.page.way.url, &asked, disposition, blob);\n', CSP),
+     '    download_ask(url, referrer_as(from, word), &asked, NULL, blob);\n',
+     '    from.page = g.page.way.url;\n    download_ask(url, referrer_as(from, word), &asked, NULL, blob);\n', CSP),
+    ('download-save-forgets-its-word', YONDER,
+     '    download_ask(url, referrer_as(from, word), &asked, NULL, blob);\n',
+     '    (void)word;\n    download_ask(url, from, &asked, NULL, blob);\n', CSP),
     ('attachment-asked-from-referrer', YONDER,
      '        way_metadata_t asked = g.stream.page.asked;\n',
      '        way_metadata_t asked;\n        way_origin_t asked_from;\n'
@@ -166,8 +169,8 @@ mutants = [
      '        way_metadata_navigation(&asked, referrer[0] != \'\\0\' ? WAY_BY_PERSON : WAY_BY_BROWSER, &asked_from);\n',
      CSP),
     ('reload-page-tuple', YONDER,
-     '    start_trip_as(url, NULL, url, initiator, NAV_RELOAD, by, NULL);\n',
-     '    start_trip_as(url, NULL, url, NULL, NAV_RELOAD, by, NULL);\n', CSP),
+     '    start_trip_as(url, NULL, from, initiator, NAV_RELOAD, by, NULL);\n',
+     '    start_trip_as(url, NULL, from, NULL, NAV_RELOAD, by, NULL);\n', CSP),
     ('src-script-before-binding', SCRIPTS,
      '    if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))\n',
      '    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))\n',

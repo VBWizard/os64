@@ -31,8 +31,8 @@
     "document.domain,document.referrer,name,t(function(){return parent.document})," \
     "t(function(){return localStorage}),t(function(){return document.cookie}),isSecureContext].join(\"|\")" \
     "<\\/script>"
-#define LOCAL_DATA_ANSWER "null|data:|true||https://fixture.test/|fa|!SecurityError|!SecurityError|!SecurityError|false"
-#define LOCAL_BLOB_ANSWER "https://fixture.test|blob:|true|fixture.test|https://fixture.test/page|fb|obj|obj|[]|true"
+#define LOCAL_DATA_ANSWER "null|data:|true|||fa|!SecurityError|!SecurityError|!SecurityError|false"
+#define LOCAL_BLOB_ANSWER "https://fixture.test|blob:|true|fixture.test||fb|obj|obj|[]|true"
 /* A page script's maker of a blob: URL of `s`, typed text/html. */
 #define LOCAL_MK "<script>function mk(s,t){return URL.createObjectURL(new Blob([s],{type:t===undefined?" \
     "'text/html':t}))}</script>"
@@ -85,7 +85,7 @@ static void frames_local_cases(void) {
 
     /* D1p: a data: frame in the page's markup. Twice, the heap counted
      * after the first. Read from memory with no trip, of an opaque origin,
-     * at its address, its referrer the page's origin alone. */
+     * at its address, its referrer none, the page being https. */
     for (int pass=0;pass<2;pass++) {
         size_t before=live;
         frames_load_page(LOCAL_MK "<p id=out>-</p><iframe id=a name=fa " LOCAL_COUNT("a")
@@ -99,7 +99,7 @@ static void frames_local_cases(void) {
         check(nframe_jobs==0 && !frames_requested(a!=NULL ? a->way.url : ""),
               "frames local: a data: frame asks for nothing");
         check(local_is(frames_text_in(a,"r"),LOCAL_DATA_ANSWER,"D1p"),
-              "frames local: a data: frame's document, of an opaque origin, its referrer the page's origin");
+              "frames local: a data: frame's document, of an opaque origin, with no referrer");
         check(a!=NULL && a->frame_memory && !a->frame_inherits && a->frame_origin.opaque &&
               strncmp(a->way.url,"data:text/html,",15)==0,
               "frames local: at its address, of its own opaque origin");
@@ -125,10 +125,10 @@ static void frames_local_cases(void) {
           "frames local: a data: address by the page's location, then by the frame's own, loads");
     frames_load_drop();
 
-    /* D10: nested in a cross-origin frame, its referrer that frame's
-     * origin; D9sb: under a sandboxed one, none. */
+    /* D10: nested in a cross-origin frame that says `origin`, its referrer
+     * that frame's origin; D9sb: under a sandboxed one, none. */
     fake_answer(NULL,"https://other.test/f.html",200,html_type,
-                "<iframe id=n name=fa src='data:text/html," LOCAL_READER "'></iframe>");
+                "<meta name=referrer content=origin><iframe id=n name=fa src='data:text/html," LOCAL_READER "'></iframe>");
     frames_load_page("<p id=out>-</p><iframe id=a src=https://other.test/f.html></iframe>"
                      "<iframe id=s sandbox=allow-scripts srcdoc=\"<iframe id=n name=fa src='data:text/html,"
                      "<p id=r>-</p><script>document.getElementById(&quot;r&quot;).textContent=document.referrer+&quot;|&quot;+"
@@ -195,7 +195,7 @@ static void frames_local_cases(void) {
 
     /* B1, B2same: the page's blob, revoked in the same script as its src
      * was set: loaded from the entry taken then, of the page's origin, at
-     * its address, its referrer the page's whole address, its storage the
+     * its address, its referrer none (the page is https), its storage the
      * page's, its cookie "" (chrome_f316b.txt C1). */
     for (int pass=0;pass<2;pass++) {
         size_t before=live;
@@ -511,6 +511,20 @@ static void frames_local_cases(void) {
                     : "frames local: a refused frame has no policy its page got after the ask");
         frames_load_drop();
     }
+
+    /* A srcdoc iframe that stands after a <meta> in a frame's document
+     * before its first script makes the binding: it was inserted under the
+     * meta's policy, which the binding hears only then. (None stands before
+     * one: a policy's meta counts in the head alone.) */
+    frames_load_page("<iframe id=o srcdoc=\"<meta http-equiv=Content-Security-Policy "
+                     "content=&quot;require-trusted-types-for 'script'&quot;><iframe id=v srcdoc=y></iframe>"
+                     "<script>1</script>\"></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *outer=frames_of(&g.page,"o");
+    Page *asked=outer!=NULL?frames_of(outer,"v"):NULL;
+    check(asked!=NULL && way_csp_requires(asked->policies),
+          "frames local: an iframe after its frame's <meta> policy is born under it");
+    frames_load_drop();
 
     /* B6gif's picture is the entry its navigation took: revoked in the
      * same script, and in a sandbox whose image document has an opaque

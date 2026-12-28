@@ -3,8 +3,9 @@
  * other browsers make it: of the asker's origin as bound (an opaque one
  * the same identity, except that a file's ask makes a new opaque origin
  * the asker cannot reach, as Chrome does) and its encryption, its fallback base the asker's
- * document base as it was at the ask, its referrer the asker's origin
- * alone, its cookies of the address its parent's are of and none while
+ * document base as it was at the ask, its referrer none by the default
+ * from an https asker (test_yonder_referrer_policy.inc has the other
+ * policies), its cookies of the address its parent's are of and none while
  * its origin is not that address's. An about:blank nobody
  * asked for (the birth, a src removed or set to about:blank) stays its
  * parent's. Values are Chrome 159's (the F3.2c captures). Included by
@@ -56,10 +57,10 @@ static void frames_blank_cases(void) {
 
     /* THE GRANDCHILD (capture 2): the top, of fixture.test, sends the leaf
      * of its other.test child to about:blank. The leaf's document is the
-     * top's: readable by the top, its base the top's, its referrer the
-     * top's origin; its cookies of its parent's address, which is of
-     * another origin, so none. A reload keeps the asker's origin and base,
-     * its referrer then none (capture 9). */
+     * top's: readable by the top, its base the top's, its referrer none;
+     * its cookies of its parent's address, which is of another origin, so
+     * none. A reload keeps the asker's origin and base, its referrer none
+     * under any policy (capture 9). */
     {
         fake_answer(NULL,"https://other.test/b.html",200,html_type,
                     "<iframe id=leaf src=leaf.html></iframe><script>addEventListener('message',function(e){"
@@ -76,11 +77,11 @@ static void frames_blank_cases(void) {
         (void)frames_js("var w=frames[0].frames[0];w.location='about:blank'");
         frames_scripts_settle();
         leaf=b!=NULL ? frames_of(b,"leaf") : NULL;
-        check(blank_facts(leaf,"fixture.test","https://fixture.test/dir/page","https://fixture.test/"),
+        check(blank_facts(leaf,"fixture.test","https://fixture.test/dir/page",NULL),
               "frames blank: the top's about:blank in its grandchild is the top's: origin, base, referrer");
         check(frames_js("var d=frames[0].frames[0].document;document.getElementById('out').textContent="
                         "[d.URL,d.baseURI,d.referrer].join('|')") &&
-              os64_streq(frames_text_in(&g.page,"out"),"about:blank|https://fixture.test/dir/page|https://fixture.test/"),
+              os64_streq(frames_text_in(&g.page,"out"),"about:blank|https://fixture.test/dir/page|"),
               "frames blank: the top reads it, as other browsers let it");
         check(frames_js("frames[0].postMessage('read','*')"),"frames blank: its parent is asked to read it");
         frames_scripts_settle();
@@ -103,7 +104,7 @@ static void frames_blank_cases(void) {
     }
 
     /* THE PARENT ASKS (capture 3): the other.test child sends its own leaf
-     * to about:blank: the child's origin, base and origin as referrer. */
+     * to about:blank: the child's origin and base, and no referrer. */
     {
         fake_answer(NULL,"https://other.test/b.html",200,html_type,
                     "<iframe id=leaf src=leaf.html></iframe><script>addEventListener('message',function(e){"
@@ -115,8 +116,8 @@ static void frames_blank_cases(void) {
         check(frames_js("frames[0].postMessage('blank','*')"),"frames blank: the child is asked to blank its leaf");
         frames_scripts_settle();
         Page *b=frames_of(&g.page,"b"), *leaf=b!=NULL ? frames_of(b,"leaf") : NULL;
-        check(blank_facts(leaf,"other.test","https://other.test/b.html","https://other.test/"),
-              "frames blank: a parent's about:blank in its frame is the parent's, its referrer the parent's origin");
+        check(blank_facts(leaf,"other.test","https://other.test/b.html",NULL),
+              "frames blank: a parent's about:blank in its frame is the parent's, with no referrer");
         char jar[64];
         check(os64_streq(blank_cookie_read(blank_member(leaf),jar,sizeof(jar)),"https://other.test/b.html"),
               "frames blank: of the parent's origin, its cookies are the parent's address's");
@@ -139,7 +140,7 @@ static void frames_blank_cases(void) {
         (void)frames_js("frames[0].frames[0].location='about:blank'");
         frames_scripts_settle();
         leaf=c!=NULL ? frames_of(c,"leaf") : NULL;
-        check(blank_facts(leaf,"fixture.test","https://fixture.test/page","https://fixture.test/"),
+        check(blank_facts(leaf,"fixture.test","https://fixture.test/page",NULL),
               "frames blank: a same-origin ancestor's about:blank takes its base and origin");
         check(frames_js("document.getElementById('out').textContent=frames[0].frames[0].document.cookie") &&
               os64_streq(fake_cookie_url,"https://fixture.test/sub/c.html"),
@@ -171,7 +172,7 @@ static void frames_blank_cases(void) {
               "frames blank: in the asking task the born document is still shown");
         frames_scripts_settle();
         Page *c=frames_of(&g.page,"c"), *leaf=c!=NULL ? frames_of(c,"leaf") : NULL;
-        check(blank_facts(leaf,"fixture.test","https://fixture.test/before/","https://fixture.test/"),
+        check(blank_facts(leaf,"fixture.test","https://fixture.test/before/",NULL),
               "frames blank: then the born blank is replaced, its base the top's at the ask");
         check(frames_js("var w=frames[0].frames[0];document.getElementById('out').textContent="
                         "String(w.mark)+'|'+(w.document===window.born)+'|'+w.document.baseURI") &&
@@ -338,7 +339,7 @@ static void frames_blank_cases(void) {
         frames_scripts_settle();
         Page *leaf=c!=NULL ? frames_of(c,"leaf") : NULL;
         snprintf(what,sizeof(what),"%s: first the asked blank, the top's base at the ask",name);
-        check(blank_facts(leaf,"fixture.test","https://fixture.test/basedir/","https://fixture.test/"),what);
+        check(blank_facts(leaf,"fixture.test","https://fixture.test/basedir/",NULL),what);
         char jar[64];
         snprintf(what,sizeof(what),"%s: the asked blank's cookies are its holder's address's",name);
         check(os64_streq(blank_cookie_read(blank_member(leaf),jar,sizeof(jar)),cross ? "-" : child),what);
@@ -347,7 +348,7 @@ static void frames_blank_cases(void) {
                         "document.getElementById('out').textContent=[d.URL,d.baseURI,d.referrer,"
                         "frames[0].frames[0].origin,!!d.getElementById('w')].join('|')") &&
               os64_streq(frames_text_in(&g.page,"out"),
-                         "https://fixture.test/dir/page|https://fixture.test/dir/page|https://fixture.test/|"
+                         "https://fixture.test/dir/page|https://fixture.test/dir/page||"
                          "https://fixture.test|true"),what);
         leaf=c!=NULL ? frames_of(c,"leaf") : NULL;
         snprintf(what,sizeof(what),"%s: no asked blank now: no asker's base, its base its address",name);

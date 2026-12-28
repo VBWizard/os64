@@ -827,6 +827,36 @@ static void fields(void)
     g = run(&(Ask){"https://a.test/page", "https://b.test/x", .policy = WAY_POLICY_NO_REFERRER});
     expect_text("referer: none", field(1, "Referer"), "");
     yonder_fetched_free(g);
+
+    // A redirect's word is the next hop's, for the Referer and for the
+    // Origin of a request that is not cors alike.
+    fresh();
+    fake_answer(NULL, "https://a.test/r", 302, "Location: /s\r\nReferrer-Policy: origin\r\n", NULL);
+    fake_answer(NULL, "https://a.test/s", 307, "Location: /t\r\nReferrer-Policy: no-referrer\r\n", NULL);
+    fake_answer(NULL, "https://a.test/t", 200, "", "x");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/r"});
+    expect_text("referer: the first hop's", field(0, "Referer"), "https://a.test/page");
+    expect_text("referer: a redirect's word", field(1, "Referer"), "https://a.test/");
+    expect_text("referer: and the next's", field(2, "Referer"), "");
+    yonder_fetched_free(g);
+    fresh();
+    fake_answer(NULL, "https://a.test/r", 307, "Location: https://b.test/s\r\nReferrer-Policy: no-referrer\r\n", NULL);
+    fake_answer(NULL, "https://b.test/s", 200, "", "x");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/r", "POST", .body = "x", .mode = WAY_MODE_NO_CORS});
+    expect_text("origin: under the request's policy", field(0, "Origin"), "https://a.test");
+    expect_text("origin: a redirect's no-referrer names none", field(1, "Origin"), "null");
+    yonder_fetched_free(g);
+
+    // A preflight carries the line its request will, and its answer's word
+    // is not the request's.
+    fresh();
+    fake_answer("OPTIONS", "https://b.test/api", 204,
+                "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: PUT\r\nReferrer-Policy: no-referrer\r\n", NULL);
+    fake_answer("PUT", "https://b.test/api", 200, "Access-Control-Allow-Origin: *\r\n", "x");
+    g = run(&(Ask){"https://a.test/page", "https://b.test/api", "PUT", .policy = WAY_POLICY_UNSAFE_URL});
+    expect_text("referer: a preflight's", field(0, "Referer"), "https://a.test/page");
+    expect_text("referer: its answer's word is nobody's", field(1, "Referer"), "https://a.test/page");
+    yonder_fetched_free(g);
 }
 
 // ── Every allocation failed in turn ─────────────────────────────────────

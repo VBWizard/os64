@@ -448,6 +448,7 @@ typedef struct {
     bool same_document;      // it named this document then (os64_page_link_t's)
     const char *target;      // what it is aimed at (os64_page_target); NULL for nothing
     const char *rel;         // NULL without one
+    const char *referrerpolicy;  // the attribute as written; NULL without one
     const char *download;    // the attribute's value, "" when it is bare; NULL without one
 } os64_page_link_ask_t;
 // `link` read against `doc`'s base, `fallback` standing for a document with

@@ -235,6 +235,9 @@ typedef struct {
     // a worker's own script needs to know before it runs from here. False
     // for a reply whose keeper did not listen.
     bool no_policy;
+    // Its Referrer-Policy, WAY_POLICY_UNSAID for none, and for one kept
+    // before entries said it.
+    way_policy_t referrer_policy;
     way_keep_t keep;
 } way_entry_t;
 

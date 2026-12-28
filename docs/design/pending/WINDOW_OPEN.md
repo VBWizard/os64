@@ -209,7 +209,7 @@ runs as an ordinary window with no opener.
 | HELLO | both, first | version; from the opener also the name, the size, the cookie mode, and `noopener` | the link is up |
 | JAR | both | cookie changes (§ 8) | sent before any record below that the other side might act on |
 | STATE | both | the document's address and its origin, serialized | sent at HELLO and at every commit: the mirror. An address does not always say its document's origin (a popup's first `about:blank` is its opener's; a `data:` document's is opaque), so the origin travels too; before HELLO the mirror is `about:blank` of the opener document's origin (§ WO.2, as built) |
-| NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the referrer to send or none, whether the ask had the person's activation, and (on the first, from the opener) the opener policy the first document starts from (§ 6) | the first load; `w.location = ...`; `opener.location = ...` |
+| NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the address its Referer is made of or none, and the referrer policy it is made under (the asking element's own word, else the document's), whether the ask had the person's activation, and (on the first, from the opener) the opener policy the first document starts from (§ 6) | the first load; `w.location = ...`; `opener.location = ...` |
 | MESSAGE | both | sender's origin, target origin, a packed clone | `postMessage` |
 | FOCUS | both | none | `focus()` |
 | CLOSE | opener to opened | none | `w.close()` |
@@ -980,8 +980,7 @@ and dispatches nothing, the listeners counted outside the page's runtime.
 the arrival's own refusals fail 90 arrivals.
 
 **Booked** (DEBTS.md § Classic browser scripting): the mirror's other
-keys; `noreferrer` on an existing context; HTML's termination nesting
-level; `w.opener` after the opened window disowned; the name search's
+keys; HTML's termination nesting level; `w.opener` after the opened window disowned; the name search's
 reach and order; `window.name` with frames off and across navigations; a
 `MessagePort` across a link; `window.open` with the Modern Web switch off.
 The row "`open()` with three arguments opens nothing" is paid.
@@ -1837,7 +1836,9 @@ N; asked later N` (opened: lanes this side gave; closed: PORT_CLOSEs sent
 and taken; asked later: each time the page answered that a record waits,
 so a stuck one shows as a count that climbs).
 
-**Another version.** HELLO's version is 2. A window started by an opener
+**Another version.** HELLO's version is `OWL_VERSION`: 2 when the ports
+came, 4 since NAVIGATE carries a referrer policy (ORIGIN.md § 11a). A
+window started by an opener
 of another version (an older yonder still running after an install)
 answers with its own HELLO and says on its status line that it was
 opened by another version of yonder, and to restart yonder; the opener,

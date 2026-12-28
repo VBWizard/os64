@@ -3,7 +3,8 @@
 
 static bool style_request_read(const os64_html_node_t *node, StyleRequest *r)
 {
-    *r = (StyleRequest){.mode = WAY_MODE_NO_CORS, .credentials = WAY_CREDENTIALS_INCLUDE};
+    *r = (StyleRequest){.mode = WAY_MODE_NO_CORS, .credentials = WAY_CREDENTIALS_INCLUDE,
+                        .policy = WAY_POLICY_UNSAID};
     if (node == NULL)
         return true;
     const os64_html_attr_t *cors = os64_html_attr(node, "crossorigin");
@@ -12,14 +13,7 @@ static bool style_request_read(const os64_html_node_t *node, StyleRequest *r)
         r->credentials = os64_streq_nocase(cors->value, "use-credentials")
                          ? WAY_CREDENTIALS_INCLUDE : WAY_CREDENTIALS_SAME_ORIGIN;
     }
-    static const char *const policies[] = {
-        "strict-origin-when-cross-origin", "no-referrer", "no-referrer-when-downgrade",
-        "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "unsafe-url"
-    };
-    const os64_html_attr_t *policy = os64_html_attr(node, "referrerpolicy");
-    for (size_t i = 0; policy != NULL && i < sizeof(policies) / sizeof(*policies); i++)
-        if (os64_streq_nocase(policy->value, policies[i]))
-            r->policy = (way_policy_t)i;
+    r->policy = element_policy(node, WAY_POLICY_WRITER_PLAIN);
     const os64_html_attr_t *integrity = os64_html_attr(node, "integrity");
     if (integrity != NULL && integrity->value[0] != '\0') {
         r->integrity = copy_text(integrity->value);
@@ -48,11 +42,11 @@ static void style_job_request(Page *p, const StyleRequest *r, const char *url, y
     job->request.prohibits_mixed = request_prohibits_mixed(p);
     job->request.mode = r->mode;
     job->request.credentials = r->credentials;
-    job->request.policy = r->policy;
     os64_strcopy(job->request.method, sizeof(job->request.method), "GET");
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), request_referrer(p));
+    hooks_name(&job->hooks, referrer_as(page_referrer(p), r->policy));
+    job->request.policy = job->hooks.policy;
     way_origin_t from;
     request_origin(p, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_STYLE);

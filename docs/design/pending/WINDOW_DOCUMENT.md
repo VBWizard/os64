@@ -368,8 +368,8 @@ Document to 42.1% C / 90.5% scan. Each line names the state the member reads.
 - `visibilityState`, `hidden` and `onvisibilitychange`: 378, 233 and 7
   pages. They read `visible` and false.
   - A desktop minimize as `hidden`, and its event, is a later host hook.
-- `referrer`: 316 pages. It is the trip's referrer (`trip.c`, libway's
-  `way_referrer`), handed in through the options.
+- `referrer`: 316 pages. It is what the trip named (`trip.c`, libway's
+  `way_head_t.referrer`), handed in through the options.
 - `activeElement` and `hasFocus()`: 298 and 78 pages. They read yonder's
   `g.focus_node` through a host hook; the body when nothing has focus.
 - `currentScript`: 271 pages. It is the script element yonder is running,
@@ -957,7 +957,7 @@ Columns as in Appendix A, without MISSING (the census hears only lookups on `win
 | `removeEventListener` | method | dom | classic |  | 416 |  |  |
 | `readyState` | ro attr | html | absent |  | 378 | a P1-Da | loading/interactive/complete, moved by the host's own DOMContentLoaded and load dispatches; readystatechange fired just before each |
 | `visibilityState` | ro attr | html | absent |  | 378 | a P1-Da | 'visible'/false; visibilitychange when the desktop minimizes the window is (b) and can wait |
-| `referrer` | ro attr | html | absent |  | 316 | a P1-Da | the trip's referrer (trip.c's leg.referrer, way_referrer), handed in options |
+| `referrer` | ro attr | html | absent |  | 316 | a P1-Da | what the trip named (trip.c, way_head_t.referrer), handed in options |
 | `getElementsByClassName` | method | dom | classic |  | 301 |  |  |
 | `activeElement` | ro attr | html | absent |  | 298 | a P1-Da | yonder's g.focus_node through a host hook (body when none); hasFocus whether the page is the one on screen (yonder does not follow its window's own focus: DEBTS.md) |
 | `createEvent` | method | dom | classic |  | 295 |  |  |

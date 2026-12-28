@@ -668,7 +668,7 @@ request log beside it):
 | Reader | What it does with the fragment | Evidence |
 |---|---|---|
 | The request line | absent: the trip fetches the address before its `#` (top level and frame) | case: the fake libfetch records `…/p`, never `…/p#x`; Chrome's log has no `#` in any request line |
-| Referer, of every fetch the page makes | absent: `way_referrer` builds it from the parsed address | case: a script's `fetch` and the next page's request from `…/p#x` send `Referer: …/p`; Chrome sends `r.html` for an image, a `fetch`, the favicon and a link |
+| Referer, of every fetch the page makes | absent: `way_referrer_for` builds it from the parsed address | case: a script's `fetch` and the next page's request from `…/p#x` send `Referer: …/p`; Chrome sends `r.html` for an image, a `fetch`, the favicon and a link |
 | Origin | structurally absent: built from `way_origin_t` | case: the script's POST sends `Origin: http://fixture.test` |
 | The cache's key | absent: keyed by the fetched (bare) address | `libway/load.c` reads the trip's URL |
 | The cookie jar's path and domain match | absent: the jar takes the parsed URL | `way_jar_cookies(…, const os64_url_t *to, …)` |

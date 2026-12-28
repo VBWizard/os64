@@ -390,7 +390,7 @@ static void image_sources_flush(Page *p)
         image_source_read(p,s);
         if(!s->url || s->broken)continue;
         if(s->wants_display && s->display<0) {
-            s->display=picture_for_mode(p,s->url,s->mode==1?0:s->mode+2);
+            s->display=picture_for_img(p,s->node,s->url,s->mode==1?0:s->mode+2);
             if(s->display>=0 && !picture_sized(p,s->node))p->pics[s->display].moves=true;
         }
         bool refused=s->wants_display && s->display<0;

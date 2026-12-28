@@ -94,6 +94,7 @@ static int fake_fed_session, fake_fed_media, fake_fed_buffer, fake_fed_evicts;
  * address its Referer is made from ("" for none). */
 static int fake_media_opens;
 static char fake_media_url[256], fake_media_referrer[256];
+static way_policy_t fake_media_policy;      /* and the policy it is made under */
 static way_origin_t fake_media_origin;
 static bool fake_media_prohibits_mixed;
 yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
@@ -102,6 +103,7 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     fake_media_prohibits_mixed = r->prohibits_mixed;
     snprintf(fake_media_url, sizeof(fake_media_url), "%s", r->url);
     snprintf(fake_media_referrer, sizeof(fake_media_referrer), "%s", r->referrer != NULL ? r->referrer : "");
+    fake_media_policy = r->policy;
     fake_media_origin = r->origin;
     if (r->fed)
         return fake_fed_on ? (yonder_media_t *)&fake_fed_session : NULL;
@@ -5407,7 +5409,29 @@ static way_head_t stream_head(const char *type, const char *charset, bool posted
     os64_strcopy(h.charset,sizeof(h.charset),charset);
     os64_strcopy(h.url,sizeof(h.url),"http://fixture.test/final");
     h.posted=posted; h.body=os64_streq(type,"text/html") ? WAY_BODY_HTML : WAY_BODY_TEXT;
+    h.referrer_policy=WAY_POLICY_UNSAID;
     return h;
+}
+/* What a request for `url` that names `page` under `policy` sends as its
+ * Referer on its first hop, "" for none. */
+static const char *referer_line(const char *url, const char *page, way_policy_t policy) {
+    static char said[OS64_FETCH_URL_MAX];
+    way_origin_t to;
+    way_origin_of(url,0,&to);
+    if(!way_referrer_for(policy,page,&to,said,sizeof(said))) said[0]='\0';
+    return said;
+}
+static const char *trip_line(const yonder_trip_t *t) { return t!=NULL ? referer_line(t->url,t->referrer,t->policy) : ""; }
+/* `h` for `t`'s answer, with the `document.referrer` its worker makes of
+ * what it asked and where it ended (libway's load_done). */
+static void head_referrer(way_head_t *h, const yonder_trip_t *t) {
+    way_referer_t line;
+    way_origin_t to;
+    way_referer_start(&line,t->referrer,t->policy);
+    way_origin_of(t->url,0,&to);
+    (void)way_referer_hop(&line,&to);
+    way_origin_of(h->url,0,&to);
+    if(!way_referer_told(&line,&to,h->referrer,sizeof(h->referrer))) h->referrer[0]='\0';
 }
 static void stream_post_body(const uint8_t *bytes, size_t len, size_t chunk) {
     for(size_t at=0;at<len;at+=chunk)
@@ -5733,7 +5757,7 @@ static void stream_keeps_the_form(void) {
     /* The page's own location.reload() of it asks first, then sends it
      * again as the page's: its origin, nobody's activation. */
     os64_strcopy(g.page.sent.scheme,sizeof(g.page.sent.scheme),"http");   /* as libpage spells a sent form's */
-    reload_as(WAY_BY_PAGE);
+    reload_as(WAY_BY_PAGE,NULL);
     check(g.asker==ASK_REQUEST,"who: a page's reload of a form's reply asks first");
     bar_answered(true);
     const yonder_trip_t *again=pool_work.job;
@@ -5762,9 +5786,18 @@ static void stream_keeps_the_form(void) {
     again=pool_work.job;
     way_origin_of("http://fixture.test/send",0,&to);
     check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && again->metadata.reload &&
-          way_navigation_origin(&again->metadata,false,&to,sender,sizeof(sender)) &&
+          way_navigation_origin(&again->metadata,again->policy,false,&to,sender,sizeof(sender)) &&
           os64_streq(sender,"http://sender.test"),
         "who: a form sent again by Reload names the document that sent it");
+    /* And under the policy it was sent under, not the reply's. */
+    g.page.asked.policy=WAY_POLICY_NO_REFERRER;
+    click_reload(NULL,NULL);
+    bar_answered(true);
+    again=pool_work.job;
+    check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && again->metadata.reload &&
+          way_navigation_origin(&again->metadata,again->policy,false,&to,sender,sizeof(sender)) &&
+          os64_streq(sender,"null"),
+        "who: a form sent again by Reload names nobody where its document's policy hid it");
     stream_window_drop();
 }
 static void stream_mail_wiring(void) {
@@ -16131,7 +16164,7 @@ static void blob_download_case(void)
     way_origin_of("http://fixture.test/p", 0, &from);
     way_metadata_t asked;
     way_metadata_navigation(&asked, WAY_BY_PERSON, &from);
-    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), &asked,
+    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), WAY_POLICY_UNSAID, &asked,
                    "/home/downloads/abc.txt", false, os64_dom_blob_hold(blob));
     check(s_ndownloads == row + 1 && door_download != NULL && door_download->blob == blob &&
           s_downloads[row].blob == NULL && s_downloads[row].state == DL_RUNNING,
@@ -21764,8 +21797,10 @@ static void frames_navigation_cases(void) {
           "frame navigation: a frame navigates its sibling under a document of its origin, its own address the Referer");
     frames_scripts_settle();
     b=frames_of(&g.page,"b");
-    check(b!=NULL && b->frame_asker!=NULL && os64_streq(b->frame_asker,"https://fixture.test/c.html"),
-          "frame navigation: the document b shows keeps who asked for it, for its document.referrer");
+    check(b!=NULL && b->frame_referrer!=NULL &&
+          os64_streq(b->frame_referrer,"https://fixture.test/"),
+          "frame navigation: the document b shows keeps what its request named, the asker's origin alone from "
+          "another one, for its document.referrer");
 
     /* b MAY NOT NAVIGATE THE PAGE without the person's activation. */
     check(frames_js("frames[1].postMessage('top','*')"),"frame navigation: b is asked to navigate the page");
@@ -24630,6 +24665,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_no_content.inc"
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
+#include "test_yonder_referrer_policy.inc"
 #include "test_yonder_link_asks.inc"
 #include "test_yonder_script_asks.inc"
 #include "test_yonder_followed.inc"
@@ -24687,6 +24723,7 @@ int main(void)
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
          * =files a file aimed at a frame,
+         * =policy the referrer policy each kind of request goes under,
          * =pictures what a frame's scripts are told of its pictures,
          * =svg getBBox answered from the layout, =javascript a frame's
          * javascript: address and the document its string makes, =events a frame's load and its
@@ -24753,6 +24790,8 @@ int main(void)
             frames_module_cases();
         } else if (os64_streq(only,"module-requests")) {
             module_request_cases();
+        } else if (os64_streq(only,"policy")) {
+            referrer_policy_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25355,6 +25394,7 @@ int main(void)
     frames_blank_cases();
     frames_sandbox_cases();
     csp_sandbox_cases();
+    referrer_policy_cases();
     frames_blob_cases();
     frames_local_cases();
     frame_file_cases();
