@@ -38,7 +38,6 @@ typedef struct {
     bool works;                     // it starts a worker of its own blob: address (DEBTS.md: an opaque document does not)
 } door_asker_t;
 
-/* The pool's jobs out for a page's fonts, scripts and pictures. */
 static bool door_tail(const char *url, const char *tail) {
     size_t n=strlen(url), t=strlen(tail);
     return n>=t && strcmp(url+n-t,tail)==0;
@@ -52,6 +51,8 @@ static bool door_reads(const way_hooks_t *hooks, const char *url) {
     check((got==YONDER_LOCAL_REFUSED)==(slurps==before),"file door: a file refused is never opened, and one that is not is");
     return got!=YONDER_LOCAL_REFUSED;
 }
+/* The job out for the font, or below the script, whose address ends in
+ * `tail`. */
 static const yonder_webfont_job_t *door_font(const char *tail) {
     for (int i=0;i<nfont_jobs;i++) if (door_tail(font_jobs[i].job->url,tail)) return font_jobs[i].job;
     return NULL;
@@ -164,14 +165,14 @@ static void door_askers(const char *html, const char *url, const door_asker_t *a
     const char *record=request_record_text();
     for (size_t i=0;i<n;i++) {
         const door_asker_t *a=&askers[i];
-        snprintf(line,sizeof(line),"FAILED file: file:///doors/%s/s.js: a script: " YONDER_LOCAL_REFUSED_WHY,a->who);
+        snprintf(line,sizeof(line),"FAILED file: a script: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/%s/s.js",a->who);
         snprintf(what,sizeof(what),"file door: the record says why %s's script did not come, if it was refused",a->what);
         check((strstr(record,line)!=NULL)==!a->may,what);
         /* The page's fonts have a line for whatever fails them. */
         snprintf(line,sizeof(line),os64_streq(a->who,"p") ? "FAILED font-fetch: file:///doors/%s/f.ttf: " YONDER_LOCAL_REFUSED_WHY :
-                 "FAILED file: file:///doors/%s/f.ttf: a frame's font: " YONDER_LOCAL_REFUSED_WHY,a->who);
+                 "FAILED file: a frame's font: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/%s/f.ttf",a->who);
         check((strstr(record,line)!=NULL)==!a->may,"file door: and its font");
-        snprintf(line,sizeof(line),"FAILED file: file:///doors/%s/i.js: a worker's imported script: " YONDER_LOCAL_REFUSED_WHY,
+        snprintf(line,sizeof(line),"FAILED file: a worker's imported script: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/%s/i.js",
                  a->who);
         check((strstr(record,line)!=NULL)==a->works,"file door: and its worker's import");
     }
@@ -188,17 +189,18 @@ typedef struct {
 } door_shut_t;
 static const door_shut_t kDoorsShut[]={
     {"a picture","<img src=file:///doors/p.svg>",NULL,"FAILED picture",false},
-    {"a style sheet","<link rel=stylesheet href=file:///doors/c.css>",NULL,"a style sheet: " YONDER_LOCAL_REFUSED_WHY,false},
-    {"an @import","<style>@import url(file:///doors/c.css);</style>",NULL,"a style sheet: " YONDER_LOCAL_REFUSED_WHY,false},
+    {"a background picture","<p style=\"background-image:url(file:///doors/p.svg)\">-</p>",NULL,"FAILED picture",false},
+    {"a style sheet","<link rel=stylesheet href=file:///doors/c.css>",NULL,"a style sheet: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/c.css",false},
+    {"an @import","<style>@import url(file:///doors/c.css);</style>",NULL,"a style sheet: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/c.css",false},
     {"a preloaded sheet","<link rel=preload as=style href=file:///doors/c.css>",NULL,
-     "a preloaded style sheet: " YONDER_LOCAL_REFUSED_WHY,false},
-    {"an iframe","<iframe src=file:///doors/h.html></iframe>",NULL,"local-file-under-web-page",false},
+     "a preloaded style sheet: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/c.css",false},
+    {"an iframe","<iframe src=file:///doors/h.html></iframe>",NULL,"local-file-refused",false},
     {"a frame's location","<iframe id=f></iframe>","document.getElementById('f').contentWindow.location='file:///doors/h.html'",
-     "local-file-under-web-page",false},
+     "local-file-refused",false},
     {"a srcdoc frame's own location","<iframe srcdoc=\"<script>location='file:///doors/h.html'</script>\"></iframe>",NULL,
-     "local-file-under-web-page",false},
+     "local-file-refused",false},
     {"a data: frame's own location","<iframe src=\"data:text/html,<script>location='file:///doors/h.html'</script>\"></iframe>",
-     NULL,"local-file-under-web-page",true},
+     NULL,"local-file-refused",true},
     {"a fetch","","fetch('file:///doors/t.txt').catch(function(){})","file:///doors/t.txt",true},
     {"an XMLHttpRequest","","var x=new XMLHttpRequest;x.open('GET','file:///doors/t.txt');x.send()","file:///doors/t.txt",true},
     {"a module","","var s=document.createElement('script');s.type='module';s.src='file:///doors/m.js';document.body.appendChild(s)",
@@ -302,6 +304,61 @@ static void door_navigations(void) {
         }
 }
 
+/* A frame that a file: page gave a document which may not read a file, sent
+ * to one by its own script, its own link or its reload: the document it
+ * shows stays (Chrome 159: the kit's workerscope/filedoor/nav). */
+static void door_stays(void) {
+    static const struct { const char *what, *script; } kStays[]={
+        {"its reload","location.reload()"},
+        {"its own location","location='file:///doors/h.html'"},
+        {"its own link","var a=document.createElement('a');a.href='file:///doors/h.html';document.body.appendChild(a);a.click()"},
+    };
+    char kid[400], what[160];
+    for (size_t i=0;i<sizeof(kStays)/sizeof(kStays[0]);i++) {
+        int n=snprintf(kid,sizeof(kid),"<p id=x>-</p><script>document.getElementById('x').textContent='mine';%s</script>",
+                       kStays[i].script);
+        fake_put("/doors/z.html",kid,(size_t)n);
+        int before=slurps;
+        door_begin("<p>-</p>","file:///home/page.html");
+        check(door_put("<iframe id=z sandbox=allow-scripts src=file:///doors/z.html></iframe>",NULL),"file door: the page asks");
+        for (int k=0;k<4;k++) door_settle();
+        Page *z=frames_of(&g.page,"z");
+        snprintf(what,sizeof(what),"file door: a sandboxed frame of a file asks for one by %s, and keeps its document",kStays[i].what);
+        check(z!=NULL && strcmp(frames_text_in(z,"x"),"mine")==0 && slurps==before+1,what);
+        check(strstr(request_record_text(),"not navigated: local-file-refused: file:///doors/")!=NULL,
+              "file door: and the record says so");
+        door_end();
+    }
+}
+
+/* Another window's navigation of this one to a file: who asked is told by
+ * its address, a file's origin crossing between windows as "null". */
+static void door_windows(void) {
+    static const struct { const char *what, *from, *initiator; bool goes; } kAsks[]={
+        {"a file: page","file:///home/page.html","null",true},
+        {"a page that names no address","","null",false},
+        {"a data: page","data:text/html,x","null",false},
+        {"a page from the network","https://a.test/page","https://a.test",false},
+        {"a sandboxed page from the network","https://a.test/page","null",false},
+    };
+    static const char kTo[]="file:///doors/h.html";
+    char what[160];
+    for (size_t i=0;i<sizeof(kAsks)/sizeof(kAsks[0]);i++) {
+        door_begin("<p>-</p>","https://fixture.test/page");
+        int before=slurps;
+        owl_navigate_t n={.address={(const uint8_t *)kTo,sizeof(kTo)-1},
+                          .from={(const uint8_t *)kAsks[i].from,(uint32_t)strlen(kAsks[i].from)},
+                          .initiator={(const uint8_t *)kAsks[i].initiator,(uint32_t)strlen(kAsks[i].initiator)}};
+        windows_navigate(NULL,LINKS_NO_TOKEN,NULL,&n);
+        for (int k=0;k<8;k++) door_settle();
+        bool went=pool_work.job!=NULL || slurps!=before || door_tail(g.page.way.url,"/h.html");
+        snprintf(what,sizeof(what),"file door: %s sends another window to a file: %s",kAsks[i].what,
+                 kAsks[i].goes ? "it goes" : "it stays");
+        check(went==kAsks[i].goes,what);
+        door_end();
+    }
+}
+
 static void file_door_cases(void) {
     if (!s_frames_switch) return;
     static const door_asker_t kWeb[]={
@@ -334,5 +391,7 @@ static void file_door_cases(void) {
     door_shut();
     door_redirected();
     door_navigations();
+    door_stays();
+    door_windows();
     fake_reset();
 }

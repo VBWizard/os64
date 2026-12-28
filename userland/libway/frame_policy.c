@@ -111,7 +111,7 @@ const char *way_frame_verdict_name(way_frame_verdict_t verdict)
     case WAY_FRAME_SRCDOC:          return "about-srcdoc";
     case WAY_FRAME_JAVASCRIPT:      return "javascript-address";
     case WAY_FRAME_LOCAL:           return "local-file";
-    case WAY_FRAME_LOCAL_REFUSED:   return "local-file-under-web-page";
+    case WAY_FRAME_LOCAL_REFUSED:   return "local-file-refused";
     case WAY_FRAME_RECURSION:       return "recursion";
     case WAY_FRAME_UNSUPPORTED:     return "unsupported-scheme";
     case WAY_FRAME_DATA:            return "data-address";

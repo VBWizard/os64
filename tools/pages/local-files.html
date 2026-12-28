@@ -37,14 +37,16 @@ words of a settings file.<br><iframe class="shown" src="file:///etc/os64.conf"><
 </ol>
 <table id="table"><tr><th>Who asks<th>A script<th>A font<th>A worker's script<th>A picture</tr></table>
 <p>Green says <em>shut</em>. Red says <em>OPEN</em>, or that the page could
-not tell.</p>
+not tell. A font's <em>shut</em> says only that this machine's font was not
+used, which a browser that draws no page's fonts would say too.</p>
 </main>
 <script>
 var said = document.getElementById('said'), table = document.getElementById('table');
 
 // Run in each document that asks. `base` is this page's server, whose own
 // script and picture come to every one of them, so that a document that can
-// load nothing is not taken for a shut door.
+// load nothing is not taken for a shut door. The font has no such check: a
+// sandboxed document may take one from a server only with its leave.
 function doors(base, who) {
     var heard = {}, box = document.createElement('p');
     function script(src, name) {

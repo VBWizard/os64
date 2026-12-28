@@ -7666,10 +7666,14 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         frame_js_ask(c, url, ask, birth && !heard);
         return;
     }
-    // A link or a form to an address no frame loads (`mailto:`, a file's
-    // under a web page) leaves the frame as it is, as other browsers leave
-    // it; an iframe given one by its attributes fails, below.
-    if (followed && (verdict == WAY_FRAME_UNSUPPORTED || verdict == WAY_FRAME_LOCAL_REFUSED)) {
+    // A link or a form to an address no frame loads (`mailto:`) leaves the
+    // frame as it is, as other browsers leave it; so does whatever a
+    // document asks for that is a file it may not reach, its own reload
+    // among it (a sandboxed frame of a file: Chrome 159, the frames-f3 kit's
+    // workerscope/filedoor/nav). An iframe given one by its attributes
+    // fails, below.
+    if ((followed && verdict == WAY_FRAME_UNSUPPORTED) ||
+        (verdict == WAY_FRAME_LOCAL_REFUSED && ask != NULL && ask->from != NULL)) {
         os64_snprintf(line, sizeof(line), "not navigated: %s: %s", way_frame_verdict_name(verdict), url);
         yonder_diag_failed(frames_diag(c), "frame", line);
         return;
@@ -16104,9 +16108,8 @@ static void local_refused_note(yonder_diag_t *diag, const way_hooks_t *hooks, co
 {
     if (!way_file_refused(&hooks->metadata.origin, url))
         return;
-    char name[128], line[256];
-    os64_snprintf(line, sizeof(line), "%s: %s: %s", picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)), what,
-                  YONDER_LOCAL_REFUSED_WHY);
+    char line[OS64_FETCH_URL_MAX + 128];
+    os64_snprintf(line, sizeof(line), "%s: %s: %s", what, YONDER_LOCAL_REFUSED_WHY, url);
     yonder_diag_failed(diag, "file", line);
 }
 
@@ -42173,6 +42176,15 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     span_text(navigate->initiator, initiator, sizeof(initiator));
     way_origin_t origin;
     way_origin_of(initiator, 0, &origin);
+    // A file's origin crosses the pipe as "null", as every opaque one does.
+    // `from` tells them apart: it is a file's address for a document whose
+    // origin is a file's, and none for one its sandbox refuses it
+    // (page_referrer_address).
+    if (origin.opaque) {
+        way_origin_t asker;
+        way_origin_of(from, 0, &asker);
+        origin.file = asker.file;
+    }
     bool replace = (navigate->bits & OWL_NAVIGATE_REPLACE) != 0;
     // The asker's base and encryption do not cross the pipe: an
     // about:blank it asks a frame here for resolves no relative reference
