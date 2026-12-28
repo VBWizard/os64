@@ -83,7 +83,7 @@ mutants = [
      '    frame_file(c, &file);',
      '    frame_file(c, &file);', FILES),
     ('file-a-failure', YONDER,
-     "        } else if (l->verdict.offer.type[0] != '\\0') {",
+     '        } else if (l->verdict.offer.file) {',
      '        } else if (false) {', FILES),
     ('file-posts-asked-again', YONDER,
      '.why_not = again ? NULL : why_not,',
