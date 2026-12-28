@@ -573,6 +573,9 @@ struct DTimer {
     /* Callable reporting provenance; the timer queue still owns activity. */
     os64_dom_t *report_owner;
     uint64_t due, delay;
+    /* Its place among the queued tasks (os64_dom_task_number), had once it
+     * waits for no time: 0 before that. */
+    uint64_t number;
     uint32_t id, nesting;
     /* The callback's script (d_callback_script); a string's is the page's. */
     uint32_t script;
@@ -1251,7 +1254,10 @@ struct os64_dom {
     DValue *invoking_entry;
     const os64_js_callback_t *invoking_capture;
     os64_js_realm_t *invoking_realm;
-    DTimer *timers;
+    /* The numbered timers first, in their order, `timers_queued` the last of
+     * them (NULL for none); then those still waiting for their time, by it
+     * (timer.c). */
+    DTimer *timers, *timers_queued;
     size_t timer_count;
     uint32_t timer_id, timer_nesting;
     /* The timers' sites (os64_dom_timer_sites): NULL while off; and the
@@ -1934,14 +1940,14 @@ bool d_frame_link_live(const DBrowsingContext *);
  * d_frame_count how many frames a window has either way (none for a context
  * discarded or marked removed, which only a cluster with a hook does),
  * d_frame_child the live
- * child holding one, and d_frame_ask offers one to the hook (-1 when the
- * task failed meanwhile; a refusal is remembered on the element,
- * D_BINDING_FRAME_REFUSED). */
+ * child holding one, and d_frame_ask offers one to the hook (-1 with an
+ * exception pending when the task failed meanwhile; a refusal is remembered
+ * on the element, D_BINDING_FRAME_REFUSED). */
 bool d_frames_counted(const DBrowsingContext *context);
 int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *const **at, size_t *count);
 int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count);
 DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_node_t *element);
-int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element);
+int d_frame_ask(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *element);
 void d_frame_list_free(os64_dom_t *dom);
 /* THE ACT (dom/frames.h, os64_dom_frame_act_take): each change to `dom`'s
  * document, heard by its listener (mutation.c), stamps the iframes a
@@ -2041,8 +2047,9 @@ static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking
  *   declaration's walk. It is not measured; it only has to be small next
  *   to the threshold and more than nothing, so a loop of such calls still
  *   reaches a check.
- * - A call that made a layout or a restyle checks at once (d_work_check):
- *   its work has no bound worth counting. */
+ * - A call that made a layout or a restyle, or that waited on a host's
+ *   answer (a frame made, a window found, a navigation judged), checks at
+ *   once (d_work_check): its work has no bound worth counting. */
 #define D_WORK_CHECK ((uint32_t)16384)
 #define D_WORK_ANSWERED ((uint32_t)64)
 /* `units` charged to `dom`, then the budget checked if the count reached
@@ -2512,6 +2519,10 @@ void d_timer_free(os64_dom_t *dom);
  * Cancelling an id that has fired, or 0, does nothing. */
 d_owner_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay, uint32_t *id);
 void d_timer_cancel(os64_dom_t *dom, uint32_t id);
+/* The numbers (os64_dom_task_number) of the first queued timer and the first
+ * queued message, UINT64_MAX for none. */
+uint64_t d_timer_number(const os64_dom_t *dom);
+uint64_t d_message_number(const os64_dom_t *dom);
 /* A page's function called once with `argument`, in a task of its own: a
  * timeout of no delay made by setTimeout's own steps, so what those do
  * for a handler the page set they do for this one (its settings captured,

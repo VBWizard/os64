@@ -171,8 +171,8 @@ typedef enum {
     LINKS_PORT_LATER,      // not now: it stays at the head, asked again LINKS_LATER_MS later
 } links_port_taken_t;
 
-// What the page gives the links. Every call but `ring` and `pack_free` is
-// made on the page's thread.
+// What the page gives the links. Every call but `ring`, `number` and
+// `pack_free` is made on the page's thread.
 typedef struct {
     void *opaque;
     // Start a window on these ends as its slots 0, 1 and 2 (-1: /dev/null).
@@ -186,6 +186,9 @@ typedef struct {
     void (*reaped_other)(void *opaque, int64_t pid);
     // The page's bell (BELL_LINKS): any thread.
     void (*ring)(void *opaque);
+    // The next number of the page's queued tasks (os64_dom_task_number),
+    // which each record takes as its reader hands it over: any thread.
+    uint64_t (*number)(void);
     // A pack a POST took, freed from the writer's thread or the page's.
     void (*pack_free)(uint8_t *pack);
     // The records that act, from links_turn. `context` is what the link was
@@ -508,6 +511,7 @@ typedef struct {
     links_token_t link;
     const void *context;
     uint64_t queued_us;    // when its reader took it
+    uint64_t number;       // and its place then among the page's queued tasks (env.number)
     owl_message_t message; // spans valid until links_message_taken
 } links_message_t;
 

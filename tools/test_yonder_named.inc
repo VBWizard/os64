@@ -274,6 +274,8 @@ static const FnRow kFnRows[]={
     /* What is aimed at a window is asked for as it acts, and leaves what
      * the page asked of itself alone. */
     {.name="a form's GET to a name nobody has: a window",.act="f.target='w';f.submit()",.went="",.asks=true},
+    {.name="and to an address no window can load is the page's own",.act="f.target='w';f.action='mailto:x@example.test';f.submit()",
+     .went=""},
     {.name="#p at a name nobody has: a window",.act="l.target='w';l.href='#p';l.click()",.went="",.asks=true},
     {.name="and a form's POST: a window",.act="f.target='w';f.method='post';f.submit()",.went="",.asks=true},
     {.name="and code runs in the page (DIVERGENCES.md)",.act="l.target='w';l.href='javascript:void L(1)';l.click()",.went="",
@@ -403,6 +405,27 @@ static void fn_rows(void) {
     }
     s_popups=popups;
     s_shadow_dom=shadow;
+}
+
+/* A name a frame's window.name gave it is the frame's in the next document
+ * too, whatever its name attribute says: for the document's own script and
+ * for a link that looks for it. */
+static void fn_name_kept(void) {
+    fn_documents();
+    (void)fw_open(FW_ORIGIN "/k.html","",FW_KID,FN_PAGE FN_N,true);
+    fi_settle();
+    bool named=frames_js("W('n').name='new';W('n').location='/k.html'");
+    fi_settle();
+    fi_settle();
+    fw_check(named && frames_js("document.getElementById('out').textContent=W('n').name+' '+W('n').location.pathname") &&
+             os64_streq(probe_text_of("out"),"new /k.html"),"named: a frame's next document has the name its window.name gave it");
+    fw_from=nfake_requests;
+    bool told=frames_js("l.target='new';l.click()");
+    fi_settle();
+    fi_settle();
+    fw_check(told && os64_streq(fw_went(),"GET /to from /page"),"named: and is found by it");
+    fn_drop();
+    if (s_links!=NULL) windows_table_free();
 }
 
 /* A name open() finds nobody for asks for a window: one nobody has, and one
@@ -720,6 +743,7 @@ static void frames_named_cases(void) {
         return;
     }
     fn_rows();
+    fn_name_kept();
     fn_open_asks();
     fn_popups_off();
     for (int input=0;input<3;input++) fn_pressed(input);

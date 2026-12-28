@@ -332,7 +332,8 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
          * or off (yonder.c § The window's name). */
         const char *named="name kid";
         char want[160];
-        snprintf(want,sizeof(want),"%s,opener,o back http://fixture.test,o disown http://fixture.test",named);
+        snprintf(want,sizeof(want),"%s,opener,o back http://fixture.test,o back http://fixture.test,"
+                 "o back http://fixture.test,o disown http://fixture.test",named);
         check(os64_streq(s_landed[0].said,want),
               "opened window (exchange): its name and opener at birth, and its opener's posts arrive from it");
         check(s_nlanded==2 && os64_streq(s_landed[1].url,"http://b.test/two.html") &&
@@ -371,6 +372,26 @@ static bool windows_until(bool (*done)(void)) {
     return false;
 }
 static bool windows_heard_back(void) { return strstr(load_log(),"w heard back http://b.test")!=NULL; }
+static bool windows_t1_said(void) { return strstr(load_log(),"t1")!=NULL; }
+static bool windows_heard_twice(void) {
+    const char *first=strstr(load_log(),"w heard back");
+    return first!=NULL && strstr(first+1,"w heard back")!=NULL && strstr(load_log(),"t2")!=NULL;
+}
+/* `code` run in the page on screen, and no turn taken. */
+static bool windows_js(const char *code) {
+    char address[512];
+    snprintf(address,sizeof(address),"javascript:void(function(){%s}())",code);
+    os64_js_outcome_t out;
+    return yonder_scripts_address(page_scripts(&g.page),address,NULL) && yonder_scripts_step(page_scripts(&g.page),&out);
+}
+/* The window's next message is at its reader, and no turn taken. */
+static bool windows_message_waits(void) {
+    for (uint64_t until=windows_wall_ms()+10000;windows_wall_ms()<until;link_nap()) {
+        windows_turn();
+        if (windows_message_at(NULL,NULL)!=YONDER_NEVER) return true;
+    }
+    return false;
+}
 static bool windows_disowned(void) { return strstr(load_log(),"w disowned http://b.test")!=NULL; }
 static bool windows_hello(void) { return strstr(load_log(),"w hello http://b.test")!=NULL; }
 static bool windows_closed_seen(void) {
@@ -883,7 +904,10 @@ static void windows_named_case(const char *mode) {
     windows_load(WINDOWS_NAMED);
     s_popups=LINKS_POPUPS_ASK;
     check(frames_js("c.click()") && g.asker==ASK_WINDOW,"named windows: a script's link asks under ask");
-    bool first=strstr(g.qtext,"open a window at b.test.")!=NULL;
+    /* Seen, and so ready for a Yes: other words have to be seen too before
+     * the bar takes one. */
+    yonder_bar_settled(&g.bar);
+    bool first=g.bar.armed && strstr(g.qtext,"open a window at b.test.")!=NULL;
     check(frames_js("c.href='http://c.test/x';c.click()"),"named windows: the link again, to another host");
     snprintf(name,sizeof(name),"named windows (%s): the question names the host the window will go to, the last asked",mode);
     check(first && g.asker==ASK_WINDOW && strstr(g.qtext,"open a window at c.test.")!=NULL && windows_counts().asked==1 &&
@@ -1613,6 +1637,18 @@ static void windows_cases(void) {
     snprintf(name,sizeof(name),"windows (%s): the window says hello and hears back, each post's source the "
              "other's window",mode);
     check(heard && strstr(load_log(),"w hello http://b.test,w heard back http://b.test")!=NULL,name);
+    /* Its answer and a zero timer of the page's, in the order queued: the
+     * answer's reader has it before the timer is set, and then the timer
+     * is set before the answer is asked for. */
+    check(windows_js("got.length=0;w.postMessage('back','http://b.test')") && windows_message_waits() &&
+          windows_js("setTimeout(function(){say('t1')},0)"),"windows: an answer is there, then a timer is set");
+    snprintf(name,sizeof(name),"windows (%s): a window's message queued before a zero timer runs before it",mode);
+    check(windows_until(windows_t1_said) && strcmp(load_log(),"w heard back http://b.test,t1")==0,name);
+    check(windows_js("setTimeout(function(){say('t2')},0);w.postMessage('back','http://b.test')") &&
+          windows_message_waits(),"windows: a timer is set, then an answer is there");
+    snprintf(name,sizeof(name),"windows (%s): and one queued after it runs after it",mode);
+    check(windows_until(windows_heard_twice) &&
+          strcmp(load_log(),"w heard back http://b.test,t1,t2,w heard back http://b.test")==0,name);
     links_counts(s_links,&c);
     snprintf(name,sizeof(name),"windows (%s): under allow a page the person used is not asked",mode);
     check(c.asked==0 && g.asker==ASK_NONE,name);

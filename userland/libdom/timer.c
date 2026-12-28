@@ -37,13 +37,20 @@ static void timer_free(os64_dom_t *dom, DTimer *timer)
     d_free(dom, timer);
 }
 
-/* Ordered by due time, then by id: two timers due together fire in the order
- * they were set, as HTML's "run steps after a timeout" orders them. */
+/* THE LIST. A timer that waits for no time is a queued task: it has its
+ * number (os64_dom_task_number) and stands with the others that do, in
+ * their order, at the front. One with a delay stands behind them by its due
+ * time, then by id (two due together in the order they were set, as HTML's
+ * "run steps after a timeout" orders them), until a look finds its time come
+ * (queue_due) and numbers it then: behind what was queued while it waited,
+ * as other browsers put it (MODERN_WEB.md § The order of the queued tasks). */
 static void insert(os64_dom_t *dom, DTimer *timer)
 {
-    DTimer **link = &dom->timers;
+    DTimer **link = dom->timers_queued != NULL ? &dom->timers_queued->next : &dom->timers;
     uint64_t walked = 0;
-    while (*link != NULL && ((*link)->due < timer->due ||
+    timer->number = timer->delay == 0 ? os64_dom_task_number() : 0;
+    if (timer->number != 0) dom->timers_queued = timer;
+    while (timer->number == 0 && *link != NULL && ((*link)->due < timer->due ||
            ((*link)->due == timer->due && (*link)->id < timer->id))) {
         link = &(*link)->next;
         walked++;
@@ -57,16 +64,35 @@ static void insert(os64_dom_t *dom, DTimer *timer)
     *link = timer;
 }
 
+/* The timer at `link` out of the list, still counted. A link past the first
+ * is its timer's `next`, the first member, which names the one before. */
+_Static_assert(offsetof(DTimer, next) == 0, "a link in the list names its timer");
+static DTimer *unlink_at(os64_dom_t *dom, DTimer **link)
+{
+    DTimer *timer = *link;
+    if (dom->timers_queued == timer) dom->timers_queued = link == &dom->timers ? NULL : (DTimer *)link;
+    *link = timer->next;
+    return timer;
+}
+
+/* The waiting timers whose time has come by `now`, numbered in their order. */
+static void queue_due(os64_dom_t *dom, uint64_t now)
+{
+    DTimer *timer = dom->timers_queued != NULL ? dom->timers_queued->next : dom->timers;
+    for (; timer != NULL && timer->due <= now; timer = timer->next) {
+        timer->number = os64_dom_task_number();
+        dom->timers_queued = timer;
+    }
+}
+
 /* The timer `id`, unlinked: one the page set (clearTimeout's), or with
  * `binding` one the binding set for itself (d_timer_cancel's). */
 static DTimer *unlink_id(os64_dom_t *dom, uint32_t id, bool binding)
 {
     for (DTimer **link = &dom->timers; *link != NULL; link = &(*link)->next)
         if ((*link)->id == id && (*link)->binding == binding) {
-            DTimer *timer = *link;
-            *link = timer->next;
             dom->timer_count--;
-            return timer;
+            return unlink_at(dom, link);
         }
     return NULL;
 }
@@ -397,7 +423,34 @@ uint64_t os64_dom_timer_next(const os64_dom_t *dom)
 {
     if (!d_delivery_active(dom)) return UINT64_MAX;
     if (os64_dom_reactions_owed(dom)) return 0;
-    return dom != NULL && !dom->closed && dom->timers != NULL ? dom->timers->due : UINT64_MAX;
+    if (dom == NULL || dom->closed || dom->timers == NULL) return UINT64_MAX;
+    /* The first queued and the first waiting: a waiting one's time may have
+     * come before the queued one was set, if nothing has looked since. */
+    const DTimer *waiting = dom->timers_queued != NULL ? dom->timers_queued->next : NULL;
+    return waiting != NULL && waiting->due < dom->timers->due ? waiting->due : dom->timers->due;
+}
+
+uint64_t d_timer_number(const os64_dom_t *dom)
+{
+    return dom->timers_queued != NULL ? dom->timers->number : UINT64_MAX;
+}
+
+os64_dom_task_t os64_dom_task_due(os64_dom_t *dom, uint64_t now, uint64_t *number)
+{
+    *number = UINT64_MAX;
+    if (dom == NULL || !d_delivery_active(dom)) return OS64_DOM_TASK_NONE;
+    if (os64_dom_reactions_owed(dom)) {
+        *number = 0;
+        return OS64_DOM_TASK_TIMER;
+    }
+    uint64_t message = d_message_number(dom);
+    if (!dom->closed) queue_due(dom, now);
+    if (!dom->closed && d_timer_number(dom) < message) {
+        *number = d_timer_number(dom);
+        return OS64_DOM_TASK_TIMER;
+    }
+    *number = message;
+    return message != UINT64_MAX ? OS64_DOM_TASK_MESSAGE : OS64_DOM_TASK_NONE;
 }
 
 static void fold(os64_js_outcome_t *into, const os64_js_outcome_t *from)
@@ -421,19 +474,17 @@ bool os64_dom_timer_fire(os64_dom_t *dom, uint64_t now, os64_js_outcome_t *outco
      * (a keep's arrival) never run: they go unrun, a binding's stay. */
     if (dom != NULL && d_sandboxed(dom, WAY_SANDBOX_SCRIPTS))
         for (DTimer **link = &dom->timers; *link != NULL;) {
-            DTimer *timer = *link;
-            if (timer->binding) {
-                link = &timer->next;
+            if ((*link)->binding) {
+                link = &(*link)->next;
                 continue;
             }
-            *link = timer->next;
             dom->timer_count--;
-            timer_free(dom, timer);
+            timer_free(dom, unlink_at(dom, link));
         }
-    if (outcome == NULL || dom == NULL || dom->closed || dom->timers == NULL || dom->timers->due > now)
-        return false;
-    DTimer *timer = dom->timers;
-    dom->timers = timer->next;
+    if (outcome == NULL || dom == NULL || dom->closed) return false;
+    queue_due(dom, now);
+    if (dom->timers_queued == NULL) return false;
+    DTimer *timer = unlink_at(dom, &dom->timers);
     dom->timer_site_ran = timer->site;
     char name[OS64_JS_SOURCE_NAME_CAP];
     os64_snprintf(name, sizeof(name), "%.*s#timer-%u", (int)(sizeof(name) - 24),
@@ -573,6 +624,7 @@ void d_timer_free(os64_dom_t *dom)
         d_free(dom, timer->source);
         d_free(dom, timer);
     }
+    dom->timers_queued = NULL;
     dom->timer_count = 0;
     d_free(dom, dom->timer_sites);
     dom->timer_sites = NULL;

@@ -609,6 +609,12 @@ static links_answer_t close_now(Page *p, links_token_t token) { return links_clo
 
 static void env_ring(void *opaque) { __atomic_add_fetch(&((Page *)opaque)->rings, 1, __ATOMIC_RELAXED); }
 static void env_pack_free(uint8_t *pack) { free(pack); }
+// The numbers a page's queued tasks take (os64_dom_task_number).
+static uint64_t env_number(void)
+{
+    static uint64_t number;
+    return __atomic_add_fetch(&number, 1, __ATOMIC_RELAXED);
+}
 
 static void span_copy(char *out, owl_span_t s)
 {
@@ -766,7 +772,7 @@ static void page_init(Page *p, const char *who)
     p->env = (links_env_t){.opaque = p, .spawn = env_spawn, .kill = env_kill, .reap = env_reap,
                            .reaped_other = env_reaped_other, .ring = env_ring, .pack_free = env_pack_free,
                            .navigate = env_navigate, .focus = env_focus, .leave = env_leave, .jar = &kFakeJar,
-                           .port = env_port, .port_closed = env_port_closed, .ended = env_ended};
+                           .port = env_port, .port_closed = env_port_closed, .ended = env_ended, .number = env_number};
     p->close_known = true;
 }
 
