@@ -1001,6 +1001,14 @@ static os64_dom_context_t *wo_find_made(os64_dom_t *asker, const char *name, siz
     return NULL;
 }
 
+/* A lookup that takes longer than its script may run, and finds nobody. */
+static os64_dom_context_t *wo_find_late(os64_dom_t *asker, const char *name, size_t length)
+{
+    (void)asker; (void)name; (void)length;
+    dom_clock += 60000000;
+    return NULL;
+}
+
 /* The front door's page helpers (test_dom_frames_door.c has its own: that
  * file is a translation unit of public headers alone). */
 static os64_html_document_t *wo_parse(const char *html, os64_page_state_t **state)
@@ -1355,6 +1363,18 @@ static void wo_frames_cases(void)
           "window.open frames: the frame it discarded ended after the commit, the top did not");
     wo_realm_run(next.realm, "assert(window.name==='the-top','an opened window keeps its name');",
                  "window.open frames: the name across origins");
+    /* A script whose budget the lookup spends ends there, and open() asks
+     * for no window. Last, since the runtime ends with it. */
+    wo_provide(next.binding, 0);
+    asks = wo.opens;
+    wo_realm_run(next.realm, "open('/r','nobody');", "window.open frames: a name nobody has");
+    check(wo.opens == asks + 1, "window.open frames: is asked for");
+    wo.name_make = wo_find_late;
+    static const char late[] = "open('/late','late');";
+    os64_js_realm_run(next.realm, late, strlen(late), "late-lookup", &out);
+    check(out.status == OS64_JS_LIMIT && wo.opens == asks + 1,
+          "window.open frames: a lookup past the script's time asks for no window");
+    wo.name_make = NULL;
     os64_dom_cluster_drain(cluster);
     os64_js_destroy(runtime);
     os64_dom_cluster_free(cluster);

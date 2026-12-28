@@ -802,7 +802,10 @@ static void windows_named_case(const char *mode) {
     windows_load(WINDOWS_NAMED);
     s_popups=LINKS_POPUPS_ASK;
     check(frames_js("c.click()") && g.asker==ASK_WINDOW,"named windows: a script's link asks under ask");
-    bool first=strstr(g.qtext,"open a window at b.test.")!=NULL;
+    /* Seen, and so ready for a Yes: other words have to be seen too before
+     * the bar takes one. */
+    yonder_bar_settled(&g.bar);
+    bool first=g.bar.armed && strstr(g.qtext,"open a window at b.test.")!=NULL;
     check(frames_js("c.href='http://c.test/x';c.click()"),"named windows: the link again, to another host");
     snprintf(name,sizeof(name),"named windows (%s): the question names the host the window will go to, the last asked",mode);
     check(first && g.asker==ASK_WINDOW && strstr(g.qtext,"open a window at c.test.")!=NULL && windows_counts().asked==1 &&
