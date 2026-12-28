@@ -27,7 +27,7 @@
 //
 //   /sys/                        the root: "bluetooth", "bus", "console", "cpu", "memory", "net",
 //                                "acpi", "block", "cache", "conf", "gui", "log", "mounts",
-//                                "openfiles", "random", "shlib", "clipboard", "appearance", "decorations", "mouse", "usb", "audio",
+//                                "openfiles", "random", "shlib", "clipboard", "appearance", "decorations", "switcher", "mouse", "usb", "audio",
 //                                "mediakeys"
 //   /sys/boot-kernel             the exact ELF handed to this boot by Limine
 //   /sys/acpi                    everything the firmware's ACPI tables
@@ -108,9 +108,7 @@
 //                                the driver registered it ("r81250") — never
 //                                by index, which would renumber if probe
 //                                order changed
-//   /sys/net/ip                  the machine's address. MACHINE-wide and it
-//                                says so: os64 is single-homed (one
-//                                kNetIPv4Address, up to NET_MAX_DEVICES cards)
+//   /sys/net/ip                  default uplink configuration and optional static Ethernet address
 //   /sys/net/dhcp                how that address was come by — state, lease,
 //                                and the conversation's counters
 //   /sys/net/tcp                 the transport: the machine-wide counters,
@@ -139,6 +137,7 @@
 //                                each write compares and publishes atomically.
 //                                Store and rulings: appearance.c, APPEARANCE.md
 //
+//   /sys/switcher                task switcher preferences and prepared assets
 //   /sys/decorations             prepared window decoration: generation plus
 //                                content fingerprint and length on read;
 //                                staged compare-and-publish commands on write.
@@ -232,6 +231,7 @@
 #include "os64/mouse.h"
 #include "decorations.h"
 #include "os64/decoration.h"
+#include "os64/switcher.h"
 #include "clipboard.h"      // /sys/clipboard — the snarf store behind the file
 #include "console_font.h"   // /sys/console/font — the VTs' face, and its door
 #include "shared_object.h"  // /sys/shlib — the loaded-shared-object registry
@@ -433,6 +433,7 @@ typedef enum
 	SYS_NODE_OPENFILESFILE, // /openfiles — the open-file registry (lsof's deep half)
 	SYS_NODE_MOUSE, // /mouse — per-device pointer preferences and live devices
 	SYS_NODE_DECORATIONS,
+	SYS_NODE_SWITCHER,
 	SYS_NODE_APPEARANCE, // /appearance — session appearance generation and payload
 	SYS_NODE_CLIPFILE,   // /clipboard — the system clipboard (2026-08-21)
 	SYS_NODE_SHLIBFILE,  // /shlib — every loaded shared object (2026-08-22)
@@ -660,6 +661,11 @@ static void sys_parse_path(const char *path, sys_path_t *out)
 		out->type = SYS_NODE_MOUSE; return;
 	}
 
+	if (strcmp(comp, "switcher") == 0) {
+		if (synth_next_component(path, &pos, comp, sizeof(comp))) return;
+		out->type = SYS_NODE_SWITCHER;
+		return;
+	}
 	if (strcmp(comp, "decorations") == 0) {
 		if (synth_next_component(path, &pos, comp, sizeof(comp))) return;
 		out->type = SYS_NODE_DECORATIONS;
@@ -2078,57 +2084,23 @@ static void sys_gen_gui(synth_text_t *t)
 
 // ── /sys/net (2026-08-20) ───────────────────────────────────────────────────
 //
-// Chris asked for "a sys entry for what any currently enabled NIC's network
-// settings are", and the interesting part turned out to be the shape rather
-// than the data. os64 registers up to NET_MAX_DEVICES cards but has exactly
-// ONE address: kNetIPv4Address/Gateway/Netmask are globals and s_dhcp is a
-// single client bound to a single device. So a per-card `ip` file would be a
-// LIE IN THE FILESYSTEM — four cards each appearing to own an address that
-// only one of them carries.
-//
-// Hence the split. `<card>` holds what is genuinely per-card (identity, link,
-// counters); `ip` holds the machine's addressing and says out loud that it is
-// machine-wide; `dhcp` holds how that address was come by. The day addressing
-// becomes per-interface, `ip` grows a column or moves into the card files and
-// nothing else has to change.
-//
-// THE TWO TRADITIONS, since this had to pick one. Linux splits the same facts
-// across /sys/class/net/<if> (link only — MAC, MTU, operstate) and rtnetlink
-// (the addresses, reachable by ioctl and `ip addr` but NOT by cat), with DHCP
-// nowhere in the kernel at all. That split is chronology, not design:
-// rtnetlink predates sysfs, so the addresses never moved. Plan 9 put the whole
-// stack in the filesystem — /net/ipifc/<n>/status hands you device, MTU and
-// every address in one read. os64 already follows Plan 9 for /proc, and this
-// follows it here: everything about the network is readable with cat.
-//
-// One place per QUESTION, not per object: a NIC also appears under
-// /sys/bus/pci, because "what is on the bus" and "what does networking look
-// like" are different questions. That is why `location` is printed in lspci's
-// spelling — so the two entries can be read against each other. It is
-// deliberately NOT a second device tree; the header's 2026-08-08 ruling (no
-// devices/, no symlinks) is what keeps os64 out of sysfs's three-views-of-one-
-// device maze.
-
-// net/ip — the machine's addressing. Machine-wide, and it says so.
+// /sys/net/ip describes the default route and the optional static Ethernet link.
 static void sys_gen_net_ip(synth_text_t *t)
 {
 	synth_text_addf(t, "address: %u.%u.%u.%u\n", NET_IPV4_OCTETS(kNetIPv4Address));
 	synth_text_addf(t, "netmask: %u.%u.%u.%u\n", NET_IPV4_OCTETS(kNetIPv4Netmask));
 	synth_text_addf(t, "gateway: %u.%u.%u.%u\n", NET_IPV4_OCTETS(kNetIPv4Gateway));
 
-	// Where it came from, in the words the boot line uses. DHCP_BOUND is the
-	// only state that means "the network gave us this"; everything else means
-	// the cmdline's IP=/GW=/MASK= (or their built-in defaults) are in force.
-	synth_text_addf(t, "source: %s\n",
-	                kDhcpStats.state == DHCP_BOUND ? "dhcp" : "static");
+	net_device_t *uplink = net_uplink();
+	synth_text_addf(t, "uplink: %s\n", uplink == NULL ? "none" : uplink->name);
+	synth_text_addf(t, "source: %s\n", net_uplink_explicit() && net_ready_uplink() == NULL ? "none" :
+	                                     kDhcpStats.state == DHCP_BOUND ? "dhcp" : "static");
 
-	// SINGLE-HOMED, stated rather than implied. A reader with two cards
-	// installed will otherwise reasonably wonder which one this belongs to —
-	// and the honest answer is "the machine", until addressing goes
-	// per-interface. Naming the card that carries it costs one line and saves
-	// that question. Loopback is the one other address, and it is on no card.
-	synth_text_addf(t, "scope: machine (os64 is single-homed: one LAN address, %u NIC slot(s))\n",
-	                (unsigned)NET_MAX_DEVICES);
+	net_device_t *wired = ipv4_static_wired();
+	if (wired) {
+		ipv4_config_t cfg = ipv4_device_config(wired);
+		synth_text_addf(t, "wired: %s %u.%u.%u.%u (static)\n", wired->name, NET_IPV4_OCTETS(cfg.address));
+	}
 	if (kNetLoopback != NULL)
 		synth_text_addf(t, "loopback: 127.0.0.1 (lo, 127.0.0.0/8, TCP only)\n");
 	// A 127/8 source or destination arriving on a card: a forgery, dropped
@@ -2136,10 +2108,8 @@ static void sys_gen_net_ip(synth_text_t *t)
 	synth_text_addf(t, "martians_dropped: %lu\n", kIPv4Stats.rx_martian);
 }
 
-// net/dhcp — how the address above was come by, and whether it is still a
-// conversation. Renewal is a booked debt (dhcp.h), so a BOUND lease here is
-// held until reboot no matter what lease_seconds says; the file reports the
-// number honestly rather than implying a timer that does not exist.
+// net/dhcp reports the negotiation and its current lease. An expired
+// Wi-Fi lease is cleared when the driver retires the association.
 static void sys_gen_net_dhcp(synth_text_t *t)
 {
 	static const char *kStateNames[] = {
@@ -2154,7 +2124,9 @@ static void sys_gen_net_dhcp(synth_text_t *t)
 	{
 		// Same courtesy /sys/gui pays: a "no" that names the reason instead
 		// of sending its reader to the source.
-		synth_text_addf(t, "reason: never started (no NIC, or IP= chose static)\n");
+		synth_text_addf(t, "reason: %s\n", net_uplink_explicit() ?
+		                 "Wi-Fi has no active DHCP transaction" :
+		                 "never started (no NIC, or IP= chose static)");
 	}
 
 	if (kDhcpStats.state == DHCP_BOUND)
@@ -2565,13 +2537,15 @@ static void sys_gen_net_card(synth_text_t *t, uint32_t index)
 	if (d->link_raw[0] != '\0')
 		synth_text_addf(t, "link_raw: %s\n", d->link_raw);
 
-	// Does this card carry the machine's one address? kNetDevices[0] does:
-	// syscall dial hands it to tcp/udp/icmp_conn_dial, and kernel_init hands
-	// it to dhcp_start — "kNetDevices[0] is the NIC the stack dials", in
-	// kernel.c's own words. That makes registration ORDER load-bearing, which
-	// is exactly the sort of thing a person deserves to read rather than
-	// deduce, especially on a machine with two cards in it.
-	synth_text_addf(t, "carries_address: %s\n", index == 0 ? "yes" : "no");
+	synth_text_addf(t, "selected_uplink: %s\n", d == net_uplink() ? "yes" : "no");
+	synth_text_addf(t, "carries_address: %s\n", ((d == net_uplink() || d == ipv4_static_wired()) && ipv4_device_config(d).address) ? "yes" : "no");
+
+	if (d == net_uplink() || d == ipv4_static_wired()) {
+		ipv4_config_t cfg = ipv4_device_config(d);
+		synth_text_addf(t, "address: %u.%u.%u.%u\n", NET_IPV4_OCTETS(cfg.address));
+		synth_text_addf(t, "netmask: %u.%u.%u.%u\n", NET_IPV4_OCTETS(cfg.netmask));
+		synth_text_addf(t, "gateway: %u.%u.%u.%u\n", NET_IPV4_OCTETS(cfg.gateway));
+	}
 
 	synth_text_addf(t, "tx_frames: %lu\n", d->tx_frames);
 	synth_text_addf(t, "tx_bytes: %lu\n", d->tx_bytes);
@@ -2707,6 +2681,7 @@ typedef enum
 	SYS_HANDLE_SNAPSHOT = 0,   // the ordinary case: text generated at open
 	SYS_HANDLE_MOUSE_WRITE,
 	SYS_HANDLE_MEDIAKEYS_WRITE,   // /sys/mediakeys opened "w" — each line is a press
+	SYS_HANDLE_WIFI_WRITE,        // /sys/net/wifi diagnostic commands
 	SYS_HANDLE_GUI_WRITE,         // /sys/gui opened "w" — each line sets the frame clock's dial
 	SYS_HANDLE_APPEARANCE_WRITE,
 	SYS_HANDLE_DECORATIONS_WRITE,
@@ -2736,14 +2711,14 @@ typedef struct
 	decoration_pending_t *decoration;
 	console_font_pending_t *font; // FONTWRITE: the image being accumulated
 	// One writer at a time in the command being assembled below (bt_* and
-	// mk_*): two threads may write one handle at once, and a length checked
+	// line buffer): two threads may write one handle at once, and a length checked
 	// by one and advanced by the other indexes past the buffer.
 	spinlock_t cmd_lock;
 	char bt_command[64];
 	bool bt_connection;
 	uint8_t bt_length;
 	bool bt_refused;
-	char mk_line[32];         // MEDIAKEYS_WRITE and GUI_WRITE: the line so far
+	char mk_line[32];         // Partial line for a newline-delimited command handle
 	uint8_t mk_length;
 	bool mk_refused;          // the line outgrew mk_line: refused at its newline
 } sys_file_handle_t;
@@ -2759,17 +2734,19 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 	// no contract for these command or immutable-snapshot interfaces.
 	bool is_probe = (sp.type == SYS_NODE_CPUFILE && strcmp(sp.name, "probe") == 0);
 	bool is_clip  = (sp.type == SYS_NODE_CLIPFILE);
-	bool is_decoration = (sp.type == SYS_NODE_DECORATIONS);
+	bool is_switcher = sp.type == SYS_NODE_SWITCHER;
+	bool is_decoration = is_switcher || sp.type == SYS_NODE_DECORATIONS;
 	bool is_mouse = (sp.type == SYS_NODE_MOUSE);
 	bool is_mediakeys = (sp.type == SYS_NODE_MEDIAKEYS);
 	bool is_appearance = (sp.type == SYS_NODE_APPEARANCE);
 	bool is_font = (sp.type == SYS_NODE_CONSOLEFONT);
 	bool is_bt = (sp.type == SYS_NODE_BTSCAN || sp.type == SYS_NODE_BTCONNECTION);
 	bool is_gui = (sp.type == SYS_NODE_GUIFILE);
+	bool is_wifi = (sp.type == SYS_NODE_NETWIFI);
 	if (mode == NULL || mode[0] == '\0' || mode[1] != '\0' || (mode[0] != 'r' && mode[0] != 'w'))
 		return -1;
 	if (mode[0] == 'w' && !is_probe && !is_clip && !is_appearance && !is_font && !is_decoration && !is_bt && !is_mouse
-	    && !is_mediakeys && !is_gui)
+	    && !is_mediakeys && !is_gui && !is_wifi)
 		return -1;
 
 	if (sp.type == SYS_NODE_BOOTKERNEL)
@@ -2787,17 +2764,15 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		return 0;
 	}
 
-	// /sys/gui written: the frame clock's lines (gui_frame_clock_command:
-	// the reservation's dial, and the stall tripwire's proof). Read, it is
-	// the report below, like any snapshot.
-	if (is_gui && mode[0] == 'w')
+	// Both files publish a snapshot on read and accept complete command lines on write.
+	if ((is_gui || is_wifi) && mode[0] == 'w')
 	{
 		synth_text_t text = {0};
 		sys_file_handle_t *gh = synth_snapshot_publish(vfs_file, &text, path, vfs_fs,
 		                                              sizeof(sys_file_handle_t), FILETYPE_SYSFILE);
 		if (gh == NULL)
 			return -1;
-		gh->kind = SYS_HANDLE_GUI_WRITE;
+		gh->kind = is_wifi ? SYS_HANDLE_WIFI_WRITE : SYS_HANDLE_GUI_WRITE;
 		return 0;
 	}
 
@@ -2875,10 +2850,10 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		decoration_pending_t *pending = NULL;
 		if (mode[0] == 'r') {
 			if (!synth_text_init(&text, OS64_DECOR_STATUS_MAX)) return -1;
-			int n = decorations_status(text.buf, text.cap);
+			int n = decorations_status(text.buf, text.cap, is_switcher);
 			if (n < 0) { kfree(text.buf); return -1; }
 			text.len = (size_t)n;
-		} else if (!(pending = decorations_begin())) return -1;
+		} else if (!(pending = decorations_begin(is_switcher))) return -1;
 		sys_file_handle_t *dh = synth_snapshot_publish(vfs_file, &text, path, vfs_fs,
 			sizeof(sys_file_handle_t), FILETYPE_SYSFILE);
 		if (!dh) { decorations_discard(pending); return -1; }
@@ -2998,7 +2973,7 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		return -1;   // directories go through dops; everything else is not a file
 
 	synth_text_t text;
-	if (!synth_text_init(&text, 512))
+	if (!synth_text_init(&text, sp.type == SYS_NODE_NETWIFI ? AX210_REPORT_SIZE : 512))
 		return -1;
 
 	if (sp.type == SYS_NODE_PCIFILE)
@@ -3045,8 +3020,9 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		sys_gen_net_tcp(&text);
 	else if (sp.type == SYS_NODE_NETKNET)
 		sys_gen_net_knet(&text);
-	else if (sp.type == SYS_NODE_NETWIFI)
-		synth_text_addf(&text, "%s", ax210_probe_report());
+	else if (sp.type == SYS_NODE_NETWIFI) {
+		text.len = ax210_copy_report(text.buf, text.cap);
+	}
 	else if (sp.type == SYS_NODE_NETCARD)
 		sys_gen_net_card(&text, sp.net);
 	else if (sp.type == SYS_NODE_CPUCOUNT)
@@ -3071,7 +3047,7 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 	return 0;
 }
 
-// /sys/mediakeys and /sys/gui take a line a command. echo writes its words,
+// Line-oriented controls accept one command per newline. echo writes its words,
 // the spaces between and the newline separately, so the bytes are gathered
 // until a newline and the line is carried out by the write that brought it —
 // never at close, which can run with interrupts off or inside a burial: text
@@ -3147,6 +3123,9 @@ static int sys_write(vfs_file_t *vfs_file, const void *buffer, size_t size)
 
 	if (h->kind == SYS_HANDLE_MEDIAKEYS_WRITE)
 		return sys_line_write(h, buffer, size, media_keys_command);
+
+	if (h->kind == SYS_HANDLE_WIFI_WRITE)
+		return sys_line_write(h, buffer, size, ax210_control_command);
 
 	if (h->kind == SYS_HANDLE_GUI_WRITE)
 		return sys_line_write(h, buffer, size, gui_frame_clock_command);
@@ -3337,7 +3316,7 @@ static int sys_read_dir(vfs_directory_t *vfs_dir, os64_dirent_t *entry)
 			// a listing that drops a name reads exactly like a name that
 			// does not exist.)
 			static const char *kSysRootDirs[] = { "bluetooth", "bus", "console", "cpu", "memory", "net" };
-			static const char *kSysRootFiles[] = { "acpi", "block", "boot-kernel", "cache", "conf", "gui", "log", "mounts", "openfiles", "random", "shlib", "clipboard", "appearance", "decorations", "mouse", "usb", "audio", "mediakeys" };
+			static const char *kSysRootFiles[] = { "acpi", "block", "boot-kernel", "cache", "conf", "gui", "log", "mounts", "openfiles", "random", "shlib", "clipboard", "appearance", "decorations", "switcher", "mouse", "usb", "audio", "mediakeys" };
 			const int kDirCount  = (int)(sizeof(kSysRootDirs) / sizeof(kSysRootDirs[0]));
 			const int kFileCount = (int)(sizeof(kSysRootFiles) / sizeof(kSysRootFiles[0]));
 			if (h->index < kDirCount)
@@ -3357,6 +3336,8 @@ static int sys_read_dir(vfs_directory_t *vfs_dir, os64_dirent_t *entry)
 					entry->size = clipboard_length();
 				if (strcmp(name, "appearance") == 0)
 					entry->size = appearance_length();
+				if (strcmp(name, "switcher") == 0)
+					entry->size = sizeof(os64_switcher_status_t);
 				h->index++;
 				return 1;
 			}
@@ -3616,6 +3597,10 @@ static int sys_stat(const char *path, os64_dirent_t *entry, vfs_filesystem_t *vf
 		case SYS_NODE_MOUSE:
 			strncpy(entry->name, "mouse", OS64_DIRENT_NAME_MAX);
 			entry->size = sizeof(os64_mouse_snapshot_t);
+			return 0;
+		case SYS_NODE_SWITCHER:
+			strncpy(entry->name, "switcher", OS64_DIRENT_NAME_MAX);
+			entry->size = sizeof(os64_switcher_status_t);
 			return 0;
 		case SYS_NODE_DECORATIONS:
 			strncpy(entry->name, "decorations", OS64_DIRENT_NAME_MAX);

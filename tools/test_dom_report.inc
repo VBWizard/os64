@@ -970,6 +970,128 @@ static void dom_report_stack_cases(void)
     fixture_free(&f);
 }
 
+/* WHICH FILE AN ERROR EVENT NAMES: the one its line and column count in,
+ * the file of the frame the error was made in, whichever script failed. A
+ * module's file is its own address; an inline module's, named by the host,
+ * is the document's; another site's stays unnamed to the page. */
+static void dom_report_file_cases(void)
+{
+    static const char kModule[] = "https://example.test/js/module.js";
+    static const struct { const char *name, *filename, *what; } kFiles[] = {
+        {kModule, kModule, "file: a module's error is in its own file"},
+        {"data:text/javascript,x", "data:text/javascript,x", "file: a data: module's too"},
+        {REPORT_URL OS64_DOM_INLINE_MARK "12", REPORT_URL, "file: an inline module's is in the document"},
+        {REPORT_URL OS64_DOM_INLINE_MARK "12a", REPORT_URL OS64_DOM_INLINE_MARK "12a",
+         "file: an address that only looks like one keeps its name"},
+        {REPORT_URL "?7", REPORT_URL "?7", "file: and one that ends in digits"},
+        {"c:x", REPORT_URL, "file: a name with no scheme is the script's that failed"}};
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    os64_js_outcome_t outcome;
+    dom_script(&f, "globalThis.log=[];"
+               "addEventListener('error',function(e){log.push([e.filename,e.lineno].join(' '))});",
+               "file: the page listens");
+    for (size_t i = 0; i < sizeof(kFiles) / sizeof(kFiles[0]); i++) {
+        char engine_name[32], want[256];
+        check(os64_dom_script_name(f.binding, NULL, engine_name, sizeof(engine_name)), "file: the page's script runs");
+        os64_js_run(f.runtime, "\nthrow Error('x')", 17, kFiles[i].name, &outcome);
+        check(os64_dom_script_ended(f.binding, kFiles[i].name, &outcome), "file: and its end is settled");
+        snprintf(want, sizeof(want), "'%s 2'", kFiles[i].filename);
+        report_log_is(&f, want, kFiles[i].what);
+    }
+    check(report_script(&f, "\n\nfunction lib(){throw Error('lib')}", "lib.js", "https://example.test/js/lib.js",
+                        &outcome) == OS64_JS_OK &&
+          report_script(&f, "function theirs(){throw Error('theirs')}", "other.js", "https://other.test/other.js",
+                        &outcome) == OS64_JS_OK, "file: two scripts from files");
+    check(report_script(&f, "lib()", "page.html#inline-1", NULL, &outcome) == OS64_JS_EXCEPTION, "file: the page calls one");
+    report_log_is(&f, "'https://example.test/js/lib.js 3'", "file: and the error is in the file that made it");
+    check(report_script(&f, "\ntheirs()", "page.html#inline-2", NULL, &outcome) == OS64_JS_EXCEPTION,
+          "file: the page calls the other site's");
+    report_log_is(&f, "'" REPORT_URL " 1'", "file: which is not named");
+    fixture_free(&f);
+}
+
+/* What a classic script says of the modules it imports, by the name it was
+ * compiled under (os64_dom_script_imports), and what an element says
+ * (os64_dom_script_options). */
+static void dom_report_import_cases(void)
+{
+    static const struct { const char *cors, *policy; os64_dom_script_options_t want; } kSaid[] = {
+        {NULL, NULL, {0}},
+        {"", "", {.cors = true}},
+        {"anonymous", "no-such-word", {.cors = true}},
+        {"USE-credentials", "No-Referrer", {WAY_CREDENTIALS_INCLUDE, WAY_POLICY_NO_REFERRER, true}},
+        {"use-credentials ", "origin", {WAY_CREDENTIALS_SAME_ORIGIN, WAY_POLICY_ORIGIN, true}}};
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    for (size_t i = 0; i < sizeof(kSaid) / sizeof(kSaid[0]); i++) {
+        os64_html_attr_t policy = {.name = "referrerpolicy", .value = kSaid[i].policy};
+        os64_html_attr_t crossorigin = {.name = "crossorigin", .value = kSaid[i].cors, .next = &policy};
+        os64_html_node_t element = {.kind = OS64_HTML_ELEMENT, .name = "script",
+                                    .attrs = kSaid[i].cors != NULL ? &crossorigin : NULL};
+        os64_dom_script_options_t said;
+        os64_dom_script_options(&element, &said);
+        check(said.credentials == kSaid[i].want.credentials && said.policy == kSaid[i].want.policy &&
+              said.cors == kSaid[i].want.cors, "imports: an element's attributes are its options");
+    }
+    const os64_dom_script_options_t with = {WAY_CREDENTIALS_INCLUDE, WAY_POLICY_ORIGIN, true}, cors = {.cors = true};
+    static const char kOwn[] = "https://example.test/a.js", kFar[] = "https://other.test/b.js";
+    const struct { const char *address; const os64_dom_script_options_t *options; os64_dom_imports_t is; const char *what; }
+    kNamed[] = {
+        {NULL, NULL, OS64_DOM_IMPORT_DOCUMENT, "imports: an inline script's are the document's"},
+        {NULL, &with, OS64_DOM_IMPORT_DOCUMENT, "imports: with its element's options"},
+        {kOwn, NULL, OS64_DOM_IMPORT_ADDRESS, "imports: a script's from a file are its address's"},
+        {kOwn, &with, OS64_DOM_IMPORT_ADDRESS, "imports: with its element's options too"},
+        {kFar, NULL, OS64_DOM_IMPORT_NONE, "imports: another site's, asked without CORS, have no address"},
+        {kFar, &cors, OS64_DOM_IMPORT_ADDRESS, "imports: and with it, its own"}};
+    char name[32], page[32];
+    check(os64_dom_script_name(f.binding, NULL, page, sizeof(page)), "imports: the page's name");
+    for (size_t i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]); i++) {
+        os64_dom_script_options_t got;
+        const char *address;
+        check(os64_dom_script_name_as(f.binding, kNamed[i].address, kNamed[i].options, name, sizeof(name)) &&
+              os64_dom_script_imports(f.binding, name, &got, &address) == kNamed[i].is &&
+              (address != NULL) == (kNamed[i].is == OS64_DOM_IMPORT_ADDRESS) &&
+              (address == NULL || !strcmp(address, kNamed[i].address)) &&
+              got.credentials == (kNamed[i].options != NULL ? kNamed[i].options->credentials : WAY_CREDENTIALS_SAME_ORIGIN) &&
+              got.policy == (kNamed[i].options != NULL ? kNamed[i].options->policy : (way_policy_t)0), kNamed[i].what);
+        check(kNamed[i].address != NULL || (!strcmp(name, page)) == (kNamed[i].options == NULL),
+              "imports: an inline script that says something has a name of its own");
+    }
+    os64_dom_script_options_t got;
+    const char *address;
+    /* No room to record a script: one that said something names no referrer,
+     * rather than one it asked to keep quiet. */
+    const struct { const char *address; const os64_dom_script_options_t *options; os64_dom_imports_t is; } kRefused[] = {
+        {kOwn, &with, OS64_DOM_IMPORT_TIMER}, {kOwn, NULL, OS64_DOM_IMPORT_DOCUMENT}, {kFar, &with, OS64_DOM_IMPORT_NONE}};
+    for (size_t i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        cut_arm(&binding_cut, dom_attempts + 1);
+        bool named = os64_dom_script_name_as(f.binding, kRefused[i].address, kRefused[i].options, name, sizeof(name));
+        cut_disarm(&binding_cut);
+        check(named && os64_dom_script_imports(f.binding, name, &got, &address) == kRefused[i].is && address == NULL &&
+              got.credentials == WAY_CREDENTIALS_SAME_ORIGIN, "imports: a script no record could be made for");
+    }
+    check(os64_dom_script_imports(f.binding, "onclick attribute", &got, &address) == OS64_DOM_IMPORT_DOCUMENT &&
+          address == NULL && got.credentials == WAY_CREDENTIALS_SAME_ORIGIN,
+          "imports: code of no script's, a handler attribute's, is the document's");
+    /* A string timer's code is the page's to its errors, and its imports
+     * name no referrer. */
+    os64_js_outcome_t outcome;
+    dom_script(&f, "globalThis.log=[];addEventListener('error',e=>log.push(e.filename+' '+e.message));"
+               "setTimeout('throw Error(\"t\")',0)", "imports: a string timer");
+    check(os64_dom_timer_fire(f.binding, UINT64_MAX - 1, &outcome), "imports: which fires");
+    report_log_is(&f, "'" REPORT_URL " Uncaught Error: t'", "imports: whose error is the page's");
+    check(strstr(outcome.stack_trace, "os64-script:") != NULL &&
+          sscanf(strstr(outcome.stack_trace, "os64-script:"), "%31[^:]:%9[0-9]", name, page) == 2,
+          "imports: and whose frames have a name of the binding's");
+    snprintf(name, sizeof(name), "os64-script:%.9s", page);
+    check(os64_dom_script_imports(f.binding, name, &got, &address) == OS64_DOM_IMPORT_TIMER && address == NULL,
+          "imports: under which it is a timer's");
+    fixture_free(&f);
+}
+
 /* A CLONED ERROR THROWN (libjs patch 0061, CHROME_LIKE.md CL.30): the
  * reader gives the clone the original's `stack` and no frames, and its
  * first throw from script gives it that throw's, so the error event is
@@ -1040,6 +1162,8 @@ static void dom_report_cases(void)
     dom_report_error_cases();
     dom_report_element_cases();
     dom_report_stack_cases();
+    dom_report_file_cases();
+    dom_report_import_cases();
     dom_report_clone_cases();
     dom_report_host_cases();
     dom_report_muting_cases();

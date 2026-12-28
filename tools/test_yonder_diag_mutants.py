@@ -97,7 +97,7 @@ mutants = [
      '', WINDOW),
     ('a-told-rejection-loses-its-stack', REPORT, 'failure.message, failure.stack_trace);',
      'failure.message, "");', WINDOW),
-    ('the-page-is-not-inline', REPORT, '    *page = os64_streq(name, page_name);', '    *page = false;', WINDOW),
+    ('the-page-is-not-inline', REPORT, '    *page = its != NULL && script_of_page(its, script);', '    *page = false;', WINDOW),
     ('the-own-script-is-named', SCRIPTS,
      '    if (address != NULL && own != NULL && os64_streq(address, own)) {',
      '    if (address != NULL && own != NULL && false) {', WINDOW),

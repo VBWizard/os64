@@ -443,6 +443,11 @@
       "path": "patches/0073-settings-scope-depth.patch",
       "sha256": "d6c89e3078b7fde5009b90d10c17d15416e926a23555dfd0ec9f692567405097",
       "reason": "Settings scopes nest as deep as the stack allows: JS_SETTINGS_SCOPE_LIMIT, 64, goes, from JS_RunWithSettings, which refused a scope past it, and from the neutral job body. Every scope's body reaches script through a call the engine's own stack check meets, so a callback that calls itself through a native member without end is thrown out of there with the exception of any other recursion, as in other engines. JS_RunWithSettings still answers false for a bad argument and under the recovery barrier."
+    },
+    {
+      "path": "patches/0074-import-call.patch",
+      "sha256": "d3f17bcd71955b3d5b9072e4168c2de411e3d9591a7bce3126c8c3b3782b2dda",
+      "reason": "Two facts of an import() a host's module loader cannot learn from what it is asked, kept by the engine and read through JS_GetImportCall: the name the call's own specifier resolved to, while that module and its imports are asked for (a module three imports down that cannot be had fails the call with the address the call named), and the call's number in the order import() was called, with the count so far (a call made before a module's failure shares the failure, a later one asks again). The number is taken where the call's job is enqueued and travels in the job's arguments; JS_LoadModuleInternal publishes both only while the call's module and its imports are resolved. No language behaviour changes."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

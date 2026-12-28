@@ -38,7 +38,7 @@
 // 0 and *ip (host order, like every address in the ABI) on success. A
 // dotted quad resolves to itself. Negative on failure, from the dial table
 // (os64/net.h): OS64_NET_ERR_NO_SUCH_HOST, OS64_NET_ERR_NO_RESOLVER,
-// OS64_NET_ERR_TIMEOUT, or whatever dialing the name server itself said.
+// OS64_NET_ERR_TIMEOUT, OS64_NET_ERR_DNS_SEND, or the error from dialing the name server.
 int64_t os64_resolve(const char *name, uint32_t *ip);
 
 // The quad parser on its own: "10.0.2.2" -> 0x0a000202. False for
