@@ -5,17 +5,19 @@ values and the type lookups (userland/libdom/trusted_types.c), the sinks
 that read a trusted value's kept text, the engine's question for eval and
 Function (libjs patch 0071), SecurityPolicyViolationEvent's constructor
 (event.c) and which of the family's names a worker has (families.c). The
-judge is the DOM host's `tt` part, which holds each to Chrome 159's rows. A
-mutant is CAUGHT when it fails, MISSED when it passes, which means a test
-is missing and gets written. A build failure is neither.
+judge is the DOM host's `tt` part, or for document.write the replay's page
+`said`, which hold each to Chrome 159's rows. A mutant is CAUGHT when its
+judge fails, MISSED when it passes, which means a test is missing and gets
+written. A build failure is neither.
 
 The shape is test_dom_receivers_mutants.py's: each mutant is applied to the
 tree's copy of its file, its suites are run, and the file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 A patch of libjs is pinned by its hash in libjs/manifest.json, so a mutant
 of 0071 writes the manifest's hash for it, and both files are put back.
-Run it through tools/mutants_parallel.py, never beside another harness that
-edits the same tree; the per-mutant logs are in --logs.
+Run it through tools/mutants_parallel.py with `--with kernel --with
+DEBTS.md` (the replay's needs), never beside another harness that edits the
+same tree; the per-mutant logs are in --logs.
 """
 import argparse
 import hashlib
@@ -33,6 +35,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 TT = 'tools/test_dom_host.sh --part tt'
+SAID = 'tools/test_yonder_tt_enforce.sh said'
 TYPES_C = 'userland/libdom/trusted_types.c'
 CONTENT_C = 'userland/libdom/content.c'
 ELEMENTS_C = 'userland/libdom/elements.c'
@@ -249,7 +252,7 @@ mutants = [
      '        pieces[made] = JS_ToString(ctx, argv[made]);', (TT,)),
     ('sink-document-write', WINDOW_C,
      '        ok = d_trusted_string(dom, NULL, ctx, argv[done], D_TRUSTED_HTML, NULL, &parts[done]);',
-     '        ok = d_string(dom, ctx, argv[done], &parts[done]);', (TT,)),
+     '        ok = d_string(dom, ctx, argv[done], &parts[done]);', (SAID,)),
     ('sink-string-timer', TIMER_C,
      '        code = d_trusted_input(ctx, handler, D_TRUSTED_SCRIPT, NULL, &trusted);',
      '        code = d_trusted_input(ctx, handler, D_TRUSTED_HTML, NULL, &trusted);', (TT,)),

@@ -347,9 +347,10 @@ tt_hand_queued.html (chrome_hand_queued.txt; mode none)
 tt_hand_said.html (chrome_hand_said.txt; mode none)
     What a violation's event says of its document's address, status and
     referrer and of a text with surrogate pairs in it (said); the words of
-    a policy's name refused, a list's or a second one (names); every kind
-    of sink in a frame that has left the page, which asks nothing and
-    refuses nothing (gone); a <meta> policy before the document's first
+    a policy's name refused, a list's or a second one (names); what write and
+    writeln read of a trusted value whose toString the page replaced (kept);
+    every kind of sink in a frame that has left the page, which asks
+    nothing and refuses nothing (gone); a <meta> policy before the document's first
     script, or in a document with none (first); and a range its markup's
     conversion moves into another document, which then decides (range).
     ?which= gives one section's rows.

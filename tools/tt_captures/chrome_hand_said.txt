@@ -30,6 +30,22 @@ none|window|names|under list_ro: one, one, two, two|result|ok undefined undefine
 none|window|names|under list_ro: one, one, two, two|calls|later string one ; later string one ; later string two ; later string two ; later heard one ; later heard two ; later heard two
 none|window|names|under none: default, default, one, one|result|ok undefined undefined
 none|window|names|under none: default, default, one, one|calls|later string default ; later throws TypeError: Policy with name "default" already exists. ; later string one ; later string one
+none|window|kept|write under none, a trusted value twice|result|ok undefined undefined
+none|window|kept|write under none, a trusted value twice|calls|later string <i>kept</i><i>kept</i>
+none|window|kept|write under none, a trusted value beside a string|result|ok undefined undefined
+none|window|kept|write under none, a trusted value beside a string|calls|later string <i>kept</i>x
+none|window|kept|writeln under none, a trusted value twice|result|ok undefined undefined
+none|window|kept|writeln under none, a trusted value twice|calls|later string <i>kept</i><i>kept</i>\n
+none|window|kept|writeln under none, a trusted value beside a string|result|ok undefined undefined
+none|window|kept|writeln under none, a trusted value beside a string|calls|later string <i>kept</i>x\n
+none|window|kept|write under req, a trusted value twice|result|ok undefined undefined
+none|window|kept|write under req, a trusted value twice|calls|later string <i>kept</i><i>kept</i>
+none|window|kept|write under req, a trusted value beside a string|result|ok undefined undefined
+none|window|kept|write under req, a trusted value beside a string|calls|later throws TypeError: This document requires 'TrustedHTML' assignment.
+none|window|kept|writeln under req, a trusted value twice|result|ok undefined undefined
+none|window|kept|writeln under req, a trusted value twice|calls|later string <i>kept</i><i>kept</i>\n
+none|window|kept|writeln under req, a trusted value beside a string|result|ok undefined undefined
+none|window|kept|writeln under req, a trusted value beside a string|calls|later throws TypeError: This document requires 'TrustedHTML' assignment.
 none|window|gone|innerHTML|result|ok undefined undefined
 none|window|gone|innerHTML|calls|later string x
 none|window|gone|setHTMLUnsafe|result|ok undefined undefined

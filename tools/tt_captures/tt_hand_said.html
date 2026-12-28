@@ -6,7 +6,8 @@
 <script src="tt_hand_steps.js"></script>
 <script>
 // What a violation's event says of its document and of the text refused
-// (said), and an error of a policy's name (names); the sinks of a frame's
+// (said), and an error of a policy's name (names); what write reads of a
+// trusted value whose toString is replaced (kept); the sinks of a frame's
 // document once the frame is out of the page (gone); a `<meta>` policy that
 // stands before the document's first script, or in one with none (first);
 // and a range that converting its markup moves into another document
@@ -14,7 +15,7 @@
 // headers its address names.
 (function () {
     var S = TTS, mode = location.pathname.split('/')[1], EMPTY = 'tt_hand_empty.html';
-    // ?which=said, names, gone, first or range: those cases alone, for a
+    // ?which=said, names, kept, gone, first or range: those cases alone, for a
     // browser that gives one page fewer windows than all of them make.
     var which = new URLSearchParams(location.search).get('which');
     function step(section, name, f) { if (!which || which === section) S.step(section, name, f); }
@@ -77,6 +78,21 @@
             frame(window, '/' + t[0] + '/' + EMPTY, function (w) {
                 hear(w.document);
                 t[1].forEach(function (n) { tried(function () { return w.trustedTypes.createPolicy(n, {}).name; }); });
+            });
+        });
+    });
+    // The text a page's own write reads of a trusted value: the one the
+    // policy gave it, whatever its toString says by then.
+    ['none', 'req'].forEach(function (under) {
+        ['write', 'writeln'].forEach(function (verb) {
+            [['a trusted value twice', function (v) { return [v, v]; }], ['a trusted value beside a string', function (v) { return [v, 'x']; }]].forEach(function (a) {
+                step('kept', verb + ' under ' + under + ', ' + a[0], function () {
+                    frame(window, '/' + under + '/' + EMPTY, function (w) {
+                        var d = w.document, v = w.trustedTypes.createPolicy('kept', {createHTML: function (s) { return s; }}).createHTML('<i>kept</i>');
+                        w.TrustedHTML.prototype.toString = function () { return '<b>replaced</b>'; };
+                        tried(function () { d[verb].apply(d, a[1](v)); return d.body.innerHTML; });
+                    });
+                });
             });
         });
     });
