@@ -1750,9 +1750,10 @@ there. Chrome's answers are the same for an archive; for a PDF it fires
 `load` and commits the viewer's document, and here no document came (the
 PDF row of DEBTS.md has the cost). A file that comes for a frame nobody can
 see is said and not offered (DEBTS.md). `object` and `embed` load nothing
-here. Cases: `tools/test_yonder_frame_line.inc`, in the same group; the
-captures are `named/chrome_born.txt`; the page read by eye is
-`tools/pages/frame-embed.html`.
+here. Cases: `tools/test_yonder_frame_line.inc`, in the same group;
+`tools/test_yonder_frame_file_mutants.py` breaks this section's rules and
+those of the one above; the captures are `named/chrome_born.txt`; the page
+read by eye is `tools/pages/frame-embed.html`.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
