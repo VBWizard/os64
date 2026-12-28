@@ -1922,12 +1922,35 @@ os64_dom_handler_mask_t os64_dom_handler_attributes(const os64_html_document_t *
  * alone; or one outside the types os64_dom_listens counts). */
 os64_dom_handler_mask_t os64_dom_handler_bit(const char *type);
 
-/* TIMERS, in the host's clock (options.now_ms). next answers the earliest due
- * time, or UINT64_MAX with none. fire runs AT MOST ONE timer due at or before
- * now, as one task, and answers whether it ran one (outcome filled). An
- * interval is re-armed before its callback, so a callback that clears it
- * wins. Custom element reactions owed (below) come first: next answers 0
- * while any are, and fire runs them as its one task. */
+/* THE ORDER OF THE QUEUED TASKS (MODERN_WEB.md § The order of the
+ * queued tasks): a page's messages and its timers run in the order they
+ * were queued, as other browsers run them, and no clock says which was
+ * first, since two can share its reading. Each queued task has a number: a
+ * message as it joins its window's queue, a timer without a delay as it is
+ * set, one with a delay at the first look after it fell due, so behind
+ * whatever was queued while it waited. A page that queues without end
+ * therefore holds no timer for long: what it queues next is numbered behind
+ * it.
+ *
+ * task_number gives the next number, one count for the whole program, from
+ * any thread: a host numbers with it what it queues for a page itself (a
+ * worker's message, another window's), as it queues it. task_due is the look:
+ * which of the binding's own the host should fire next (message_fire's or
+ * timer_fire's), and its number, to hold against the host's own queues: the
+ * lowest runs. Custom element reactions owed (below) are a TIMER of number 0.
+ * NONE's number is UINT64_MAX. Owner thread, between tasks. */
+typedef enum { OS64_DOM_TASK_NONE, OS64_DOM_TASK_MESSAGE, OS64_DOM_TASK_TIMER } os64_dom_task_t;
+uint64_t os64_dom_task_number(void);
+os64_dom_task_t os64_dom_task_due(os64_dom_t *dom, uint64_t now, uint64_t *number);
+
+/* TIMERS, in the host's clock (options.now_ms). next answers when one is next
+ * due, a time gone by for one queued already, or UINT64_MAX with none; which
+ * runs first is task_due's to say (above). fire runs AT MOST ONE timer, the
+ * first queued once those due by now are, as one task, and answers whether
+ * it ran one (outcome filled). An interval is re-armed before its callback,
+ * so a callback that clears it wins. Custom element reactions owed (below)
+ * come first: next answers 0 while any are, and fire runs them as its one
+ * task. */
 uint64_t os64_dom_timer_next(const os64_dom_t *dom);
 bool os64_dom_timer_fire(os64_dom_t *dom, uint64_t now, os64_js_outcome_t *outcome);
 /* Timers by where they were set, for the host's record of what each costs.
@@ -2032,19 +2055,22 @@ uint64_t os64_dom_custom_visits(const os64_dom_t *dom);
  * window.postMessage queued, one task each, oldest first, and the
  * binding's own tasks that ride the same queue (a FileReader's read,
  * BLOB_URLS.md decision 10). next answers when the oldest was queued on
- * the host's clock (options.now_ms), so a host can run it in its turn
- * among the timers by time, or UINT64_MAX with none. fire runs AT MOST ONE
- * as one task, a `message` (or `messageerror`) at window or the binding's
+ * the host's clock (options.now_ms), or UINT64_MAX with none: how long it
+ * has waited, not its turn, which os64_dom_task_due says. fire runs AT MOST
+ * ONE as one task, a `message` (or `messageerror`) at window or the binding's
  * own task, and answers whether it ran one (outcome filled). A message
  * whose targetOrigin the document does not have, or that nothing could
- * hear, is dropped without a task, and the next is tried, unless it was
- * posted after the page's next timer fell due (a timer queued first, whose
- * task may add a listener for it): then fire answers false and leaves it.
+ * hear, is dropped without a task, and the next is tried, unless a timer
+ * was queued before it (whose task may add a listener for it): then fire
+ * answers false and leaves it. fire_until tries none past one dropped that
+ * is numbered after `before` either: the first of what the host itself holds
+ * for the page, whose task may add the listener too (UINT64_MAX for none).
  * A message a message's task posts is queued behind it. kind names the
  * source of the task the last fire ran, for the host's record ("message",
  * "file reading"), NULL before any. Owner thread, between tasks. */
 uint64_t os64_dom_message_next(const os64_dom_t *dom);
 bool os64_dom_message_fire(os64_dom_t *dom, os64_js_outcome_t *outcome);
+bool os64_dom_message_fire_until(os64_dom_t *dom, uint64_t before, os64_js_outcome_t *outcome);
 const char *os64_dom_message_kind(const os64_dom_t *dom);
 
 /* A FRAME'S TIME, for the two frame steps below: the instant the host's frame

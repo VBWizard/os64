@@ -20,6 +20,7 @@ typedef struct LinkNode {
     bool last;              // the writer closes its end after this one
     uint32_t length;        // in: the payload's; out: the head's
     uint64_t queued_us;     // in: when the reader took it whole
+    uint64_t number;        // in: its place then among the page's queued tasks
     uint8_t *bytes;         // in: the payload; out: the head
     uint8_t *pack;          // out: a MESSAGE's or a PORT's pack, the link's to free
     uint32_t pack_length;
@@ -1155,6 +1156,7 @@ static uint32_t record_rule(Reading *r, const LinkNode *n)
 static void reader_queue(LinkSlot *s, LinkNode *n)
 {
     n->queued_us = (uint64_t)os64_micros();
+    n->number = s->t->env.number();
     os64_lock_acquire(&s->lock);
     if (s->retired) {
         os64_lock_release(&s->lock);
@@ -2101,6 +2103,7 @@ bool links_message_peek(const links_t *t, uint32_t slot, links_message_t *out)
     out->link = token_of(s);
     out->context = s->context;
     out->queued_us = n->queued_us;
+    out->number = n->number;
     owl_parse_message(n->bytes, n->length, &out->message);
     return true;
 }

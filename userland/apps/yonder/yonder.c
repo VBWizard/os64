@@ -310,15 +310,15 @@ static void window_name_keep(const char *name, size_t length);
 static const char *window_name_kept(size_t *length);
 static void windows_turn(void);
 static uint64_t windows_due(void);
-static uint64_t windows_message_at(const void *context);
+static uint64_t windows_message_at(const void *context, uint64_t *number);
 // The window's dedicated workers (the section DEDICATED WORKERS): NULL
 // before the window is made and after its leave.
 static yonder_workers_t *s_workers;
 static const os64_dom_workers_t kWorkers;
 static void workers_begin(void);
 static void workers_turn(void);
-static uint64_t workers_at(const os64_dom_t *owner);
-static uint64_t frame_workers_at(const yonder_frame_t *f);
+static uint64_t workers_at(const os64_dom_t *owner, uint64_t *number);
+static uint64_t frame_workers_at(const yonder_frame_t *f, uint64_t *number);
 static bool workers_fire(const os64_dom_t *owner, yonder_scripts_t *host, yonder_frame_t *frame,
                          os64_js_outcome_t *out);
 static bool windows_message_fire(const void *context, yonder_scripts_t *host, yonder_frame_t *frame,
@@ -30044,71 +30044,89 @@ static void pass_after_task(PassClock *c)
     c->us = 0;
 }
 
-// Whether a queue's next task is its oldest message rather than its timer
-// (queued_task's rule): the message was posted before the timer fell due.
-// A timer's 0 (custom element reactions owed) goes first.
-static bool queued_message_first(uint64_t message, uint64_t timer, uint64_t now)
-{
-    return message <= now && (timer > now || message < timer);
-}
+// How often a turn asks a document's sources again after one that ran no
+// task, and whether one stopped there with more to ask: the loop then comes
+// back (script_followup).
+#define QUEUED_ASKS 16
+static bool s_queued_left;
 
-// A page's queued task (MODERN_WEB.md § P2b): the oldest on its message
-// queue (a posted message, or a task of the binding's own such as a
-// FileReader's read) or its next due timer, whichever was queued first —
-// a message when it was posted, a timer when it fell due — the timer first
-// when both were queued at once, so a page whose every message posts
-// another still has its timers run. A message another window's link
-// brought is one more message, queued when its reader took it, each link's
-// in order; so is what one of the document's workers sent it, queued when
-// the worker sent it. `what` names the one tried, by the source of the
-// task that ran.
-// True when one ran.
-static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what, os64_js_outcome_t *out)
+// A document's queued task (MODERN_WEB.md § The order of the queued tasks):
+// the one queued first among its own messages and timers
+// (os64_dom_task_due), a message another window's link brought, numbered as
+// its reader took it, each link's in order, and what its workers sent it,
+// numbered as they sent it. The document is a root's, `host` (`frame` NULL;
+// the windows' links deliver to the page on screen alone), or a frame's.
+// `what` names the one tried last, by the source of the task that ran. True
+// when one ran.
+static bool queued_task(yonder_scripts_t *host, yonder_frame_t *frame, uint64_t now, const char **what,
+                        os64_js_outcome_t *out)
 {
-    uint64_t timer = yonder_scripts_timer_next(host), message = yonder_scripts_message_next(host);
-    // Another window's message, by the same rule, before the page's own
-    // when it was queued first: the window's links deliver to the page on
-    // screen.
-    uint64_t link = host == page_scripts(&g.page) ? windows_message_at(NULL) : YONDER_NEVER;
-    if (link <= message && queued_message_first(link, timer, now)) {
-        *what = "window message";
-        if (windows_message_fire(NULL, host, NULL, out))
-            return true;
-    }
-    // What the document's workers sent it, by the same rule.
-    const os64_dom_t *owner = yonder_scripts_binding(host);
-    uint64_t worker = workers_at(owner);
-    if (worker <= message && queued_message_first(worker, timer, now)) {
-        *what = "worker message";
-        if (workers_fire(owner, host, NULL, out))
-            return true;
-        // A take that ran no task may have queued its lanes' records at
-        // the document's ports.
-        message = yonder_scripts_message_next(host);
-    }
-    if (queued_message_first(message, timer, now)) {
-        *what = "message";
-        if (yonder_scripts_message_fire(host, out)) {
-            // Named after it ran: the queue may drop a message nobody
-            // hears and run what follows it.
-            *what = yonder_scripts_message_kind(host);
-            return true;
+    const void *context = frame != NULL ? yonder_frame_context(frame) : NULL;
+    const os64_dom_t *owner = frame != NULL ? yonder_frame_binding(frame) : yonder_scripts_binding(host);
+    bool links = frame != NULL || (host != NULL && host == page_scripts(&g.page)), workers = true;
+    // A source may have its first gone and no task run: a message its
+    // document refused or nobody hears, a take that handed on lanes'
+    // records, which may have joined the document's own queue. Then all are
+    // asked again, up to QUEUED_ASKS times, and past that by the next pass
+    // (s_queued_left). One whose first is still there cannot run it now (a
+    // link's message the engine refused), and is let be this turn.
+    uint64_t tried = YONDER_NEVER;
+    for (int asked = 0; asked < QUEUED_ASKS; asked++) {
+        uint64_t own, link = YONDER_NEVER, worker = YONDER_NEVER;
+        os64_dom_task_t next = frame != NULL ? yonder_frame_task_due(frame, now, &own)
+                                             : yonder_scripts_task_due(host, now, &own);
+        if (links)
+            (void)windows_message_at(context, &link);
+        if (workers)
+            (void)(frame != NULL ? frame_workers_at(frame, &worker) : workers_at(owner, &worker));
+        uint64_t others = link < worker ? link : worker, first = own < others ? own : others;
+        if (first != YONDER_NEVER && first == tried) {
+            if (first == own)
+                return false;
+            *(first == link ? &links : &workers) = false;
+            continue;
+        }
+        tried = first;
+        if (link < own && link < worker) {
+            *what = "window message";
+            if (windows_message_fire(context, host, frame, out))
+                return true;
+        } else if (worker < own) {
+            *what = "worker message";
+            if (workers_fire(owner, host, frame, out))
+                return true;
+        } else if (next == OS64_DOM_TASK_MESSAGE) {
+            *what = "message";
+            if (frame != NULL ? yonder_frame_message_fire(frame, others, out)
+                              : yonder_scripts_message_fire(host, others, out)) {
+                // Named after it ran: the queue may drop a message nobody
+                // hears and run what follows it.
+                *what = frame != NULL ? yonder_frame_message_kind(frame) : yonder_scripts_message_kind(host);
+                return true;
+            }
+        } else {
+            *what = "timer";
+            return next == OS64_DOM_TASK_TIMER && (frame != NULL ? yonder_frame_timer_fire(frame, now, out)
+                                                                 : yonder_scripts_timer_fire(host, now, out));
         }
     }
-    *what = "timer";
-    return yonder_scripts_timer_fire(host, now, out);
+    s_queued_left = true;
+    return false;
 }
 
 // A frame's one task in its turn (realms_task): a ready script of its
 // document's, else a picture's `load` or `error` with the decodes it
 // settles, else a sheet's `load` or `error` owed it (sheet_owe), else a
-// ready media task, else its queued task, by queued_task's rule over its
-// binding, the links filed under its context and its workers. Its animations'
+// ready media task, else its queued task (queued_task). Its animations'
 // update step and animation frames run in the root's display frames
 // (frames_rendering_part); what else a frame's loop would run is not
 // served (DEBTS.md, the rows booked with F.7.5).
 static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
+    // A timer that has fallen due takes its place among the queued tasks
+    // now, as the root's does (ordinary_task).
+    uint64_t number;
+    (void)yonder_frame_task_due(f, now, &number);
     *what = "script";
     if (yonder_scripts_pending(yonder_frame_member(f)) && yonder_frame_script_fire(f, out))
         return true;
@@ -30126,31 +30144,7 @@ static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what
         if (yonder_frame_media_fire(f, out))
             return true;
     }
-    uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
-    const void *context = yonder_frame_context(f);
-    uint64_t link = windows_message_at(context);
-    if (link <= message && queued_message_first(link, timer, now)) {
-        *what = "window message";
-        if (windows_message_fire(context, NULL, f, out))
-            return true;
-    }
-    const os64_dom_t *owner = yonder_frame_binding(f);
-    uint64_t worker = frame_workers_at(f);
-    if (worker <= message && queued_message_first(worker, timer, now)) {
-        *what = "worker message";
-        if (workers_fire(owner, NULL, f, out))
-            return true;
-        message = yonder_frame_message_next(f);
-    }
-    if (queued_message_first(message, timer, now)) {
-        *what = "message";
-        if (yonder_frame_message_fire(f, out)) {
-            *what = yonder_frame_message_kind(f);
-            return true;
-        }
-    }
-    *what = "timer";
-    return yonder_frame_timer_fire(f, now, out);
+    return queued_task(NULL, f, now, what, out);
 }
 
 static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, PassClock *clock,
@@ -30290,8 +30284,8 @@ static bool frame_task_due(const Page *c, uint64_t now)
     return yonder_scripts_births_due(yonder_frame_member(c->frame_host)) ||
            (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
            frame_owed_due(c, now) || frame_view_due(c, now) ||
-           (c->frame_host != NULL && windows_message_at(yonder_frame_context(c->frame_host)) <= now) ||
-           frame_workers_at(c->frame_host) <= now;
+           (c->frame_host != NULL && windows_message_at(yonder_frame_context(c->frame_host), NULL) <= now) ||
+           frame_workers_at(c->frame_host, NULL) <= now;
 }
 
 // A FRAME'S VIEW STEP, in its turn when one is owed (frame_view_owe): one
@@ -30557,8 +30551,8 @@ static bool root_owed(const yonder_scripts_t *host, const Page *p, uint64_t now)
            yonder_scripts_owed_pending(host) || yonder_scripts_finalization_pending(host) ||
            yonder_scripts_message_next(host) <= now || yonder_scripts_timer_next(host) <= now ||
            yonder_scripts_intersections_due(host) ||
-           (host != NULL && host == page_scripts(&g.page) && windows_message_at(NULL) <= now) ||
-           workers_at(yonder_scripts_binding(host)) <= now;
+           (host != NULL && host == page_scripts(&g.page) && windows_message_at(NULL, NULL) <= now) ||
+           workers_at(yonder_scripts_binding(host), NULL) <= now;
 }
 
 // Whether a root or one of its frames has a task to run now (`p` the
@@ -32891,7 +32885,7 @@ static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown)
 // ONE ORDINARY TASK of a host's (task_order.h): a script ready to run, an
 // image's, a media element's or a sheet's event, the intersection
 // observers' delivery and the view's events (`shown`: the page on screen's
-// alone), a message or a timer (queued_task, the older first), opted-in
+// alone), a message or a timer (queued_task, the first queued), opted-in
 // engine cleanup. A task ready less than TASK_ORDER_BOUND_MS keeps to that
 // order; one ready longer goes ahead of all of those, the oldest first.
 // Messages and timers say when they were ready (posted, fell due), counted
@@ -32904,6 +32898,10 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
                           const char **what, os64_js_outcome_t *out)
 {
     uint64_t now = pass_ms(clock);
+    // A timer that has fallen due takes its place among the queued tasks at
+    // this pass, whichever source's task it runs.
+    uint64_t number;
+    (void)yonder_scripts_task_due(host, now, &number);
     task_source_t src[TS_COUNT];
     for (int k = 0; k < TS_COUNT; k++)
         src[k] = task_age_observe(&ages[k], task_source_ready(host, (TaskSource)k, shown), now);
@@ -32915,11 +32913,11 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
         timer = now;
     // Another window's message to the page on screen is one of its
     // messages (queued_task).
-    uint64_t link = host != NULL && host == page_scripts(&g.page) ? windows_message_at(NULL) : YONDER_NEVER;
+    uint64_t link = host != NULL && host == page_scripts(&g.page) ? windows_message_at(NULL, NULL) : YONDER_NEVER;
     if (link < message)
         message = link;
     // And so is what its workers sent it.
-    uint64_t worker = workers_at(yonder_scripts_binding(host));
+    uint64_t worker = workers_at(yonder_scripts_binding(host), NULL);
     if (worker < message)
         message = worker;
     uint64_t queued = message <= now ? message : UINT64_MAX;
@@ -32939,7 +32937,7 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
         case TS_SHEET: *what = "sheet"; ran = yonder_scripts_owed_fire(host, out); break;
         // The delivery task the last rendering step queued (intersections_turn).
         case TS_INTERSECTION: *what = "intersection-observer"; ran = yonder_scripts_intersections_fire(host, out); break;
-        case TS_QUEUED: ran = queued_task(host, now, what, out); break;
+        case TS_QUEUED: ran = queued_task(host, NULL, now, what, out); break;
         case TS_VIEW: *what = "view"; ran = s_view_ran = yonder_scripts_view_step(host, out); break;
         case TS_CLEANUP: *what = "cleanup"; ran = yonder_scripts_finalization_fire(host, true, out); break;
         default: break;
@@ -33466,9 +33464,15 @@ static bool script_turn(void)
 // or take time, at a time read then: what a task, a callback or a history
 // event's handler queued, and a timer that fell due during the paint, ring
 // the bell now. It is asked only after a turn that ran (`scripts_ready`)
-// or a painted frame; a pass with neither reads no clock.
+// or a painted frame; a pass with neither reads no clock. A turn that
+// stopped asking a document's sources with some left (s_queued_left) has
+// another whatever it ran.
 static bool script_followup(bool scripts_ready, bool painted_frame)
 {
+    if (s_queued_left) {
+        s_queued_left = false;
+        return true;
+    }
     bool idle_ready = scripts_ready || (painted_frame && g.scripts_on &&
                       g.page.tree != NULL && !page_rebuild_owed(&g.page));
     if (!idle_ready)
@@ -41147,7 +41151,7 @@ static const links_env_t kLinksEnv = {
     .spawn = windows_spawn, .kill = windows_kill, .reap = windows_reap, .reaped_other = windows_reaped_other,
     .ring = windows_ring, .pack_free = os64_dom_pack_free, .navigate = windows_navigate, .focus = windows_focus,
     .leave = windows_close_taken, .jar = &kLinksJar, .port = windows_port, .port_closed = windows_port_closed,
-    .ended = windows_link_ended};
+    .ended = windows_link_ended, .number = os64_dom_task_number};
 
 // A link broken by a HELLO of another OWL_VERSION, said on each side: the
 // two windows are different builds (the binary was replaced while the
@@ -41811,28 +41815,36 @@ static void windows_no_document(void)
     }
 }
 
-// The earliest head MESSAGE filed under `context`, on yonder_now_ms's
-// clock (YONDER_NEVER for none), and its slot.
-static uint64_t windows_message_first(const void *context, uint32_t *slot)
+// The head MESSAGE filed under `context` that was queued first: its place
+// among the queued tasks (YONDER_NEVER for none), its slot, and when it was
+// queued on yonder_now_ms's clock.
+static uint64_t windows_message_first(const void *context, uint32_t *slot, uint64_t *at_ms)
 {
     uint64_t first = YONDER_NEVER;
+    *at_ms = YONDER_NEVER;
     for (uint32_t i = 0; s_links != NULL && i < LINKS_SLOTS; i++) {
         links_message_t m;
-        if (links_message_peek(s_links, i, &m) && m.context == context && m.queued_us / 1000 < first) {
-            first = m.queued_us / 1000;
+        if (links_message_peek(s_links, i, &m) && m.context == context && m.number < first) {
+            first = m.number;
+            *at_ms = m.queued_us / 1000;
             *slot = i;
         }
     }
     return first;
 }
 
-static uint64_t windows_message_at(const void *context)
+// When that MESSAGE was queued (YONDER_NEVER for none), and its place in
+// `*number` when it is asked for.
+static uint64_t windows_message_at(const void *context, uint64_t *number)
 {
     uint32_t slot;
-    return windows_message_first(context, &slot);
+    uint64_t at_ms, first = windows_message_first(context, &slot, &at_ms);
+    if (number != NULL)
+        *number = first;
+    return at_ms;
 }
 
-// The earliest link MESSAGE filed under `context`, run as one task of the
+// The first link MESSAGE filed under `context`, run as one task of the
 // document now there (`frame`'s member, or `host`): true when a task ran.
 // One the engine refused waits for a later turn; any other arrival is
 // taken and counted. A pack never unpacked has its lanes closed back, and
@@ -41844,7 +41856,8 @@ static bool windows_message_fire(const void *context, yonder_scripts_t *host, yo
     static char origin[OWL_ORIGIN_MAX + 1], target[OWL_ORIGIN_MAX + 1];
     uint32_t slot = 0;
     links_message_t m;
-    if (windows_message_first(context, &slot) == YONDER_NEVER || !links_message_peek(s_links, slot, &m))
+    uint64_t at_ms;
+    if (windows_message_first(context, &slot, &at_ms) == YONDER_NEVER || !links_message_peek(s_links, slot, &m))
         return false;
     span_text(m.message.origin, origin, sizeof(origin));
     span_text(m.message.target, target, sizeof(target));
@@ -42126,17 +42139,22 @@ static void workers_turn(void)
 }
 
 // When `owner`'s oldest item from its workers was queued (yonder_now_ms'
-// clock), YONDER_NEVER for none.
-static uint64_t workers_at(const os64_dom_t *owner)
+// clock), YONDER_NEVER for none, and its place among the queued tasks in
+// `*number` when it is asked for.
+static uint64_t workers_at(const os64_dom_t *owner, uint64_t *number)
 {
-    return s_workers != NULL && owner != NULL ? yonder_workers_next(s_workers, owner) : YONDER_NEVER;
+    uint64_t first;
+    uint64_t at_ms = yonder_workers_next(s_workers, owner, &first);
+    if (number != NULL)
+        *number = first;
+    return at_ms;
 }
 
 // A frame's, while it serves (yonder_frame_serves), as its timers are: an
 // item it cannot run is not due, and stays on its record.
-static uint64_t frame_workers_at(const yonder_frame_t *f)
+static uint64_t frame_workers_at(const yonder_frame_t *f, uint64_t *number)
 {
-    return yonder_frame_serves(f) ? workers_at(yonder_frame_binding(f)) : YONDER_NEVER;
+    return workers_at(yonder_frame_serves(f) ? yonder_frame_binding(f) : NULL, number);
 }
 
 // That item, run as one task of `owner`'s document (`frame`'s member, or
