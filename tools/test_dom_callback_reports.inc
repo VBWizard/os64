@@ -120,7 +120,7 @@ static void dom_callback_report_cases(void)
                     "try{A.document.appendChild(1)}catch(x){e=x}"
                     "assert(e instanceof A.TypeError,'the member is the other window\\'s');reportError(e);A.reportError(e);"
                     "assert(errors[0][1]==='https://reports.example/caller.js','heard here: '+errors[0][1]);"
-                    "assert(A.errors[0][1]==='https://reports.example/caller.js','heard there: '+A.errors[0][1]);", other);
+                    "assert(A.errors[0][1]==='https://reports.example/caller.js','heard there: '+A.errors.join('|'));", other);
                 check(os64_dom_script_ended(bindings[1], "caller", &out),
                       "callback reports: a throw in another window's member names the caller's file");
             }

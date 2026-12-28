@@ -184,8 +184,8 @@ static void dom_report_retirement_cases(void)
                           own_name, sizeof(own_name)), "report retirement: offset callable script table");
                 check(os64_dom_script_name(p[0].binding, "https://reports.example/live.js", own_name, sizeof(own_name)) &&
                       os64_dom_script_name(p[1].binding, "https://foreign.example/muted.js", other_name, sizeof(other_name)) &&
-                      (mode == RR_CALLBACK_SCRIPT ? strcmp(own_name, other_name) != 0 : !strcmp(own_name, other_name)),
-                      "report retirement: independent script tables include collisions and unequal ids");
+                      strcmp(own_name, other_name) != 0,
+                      "report retirement: a name says its window, the same place in two tables or not");
                 realm_script(realms[0],
                     "globalThis.reaction=function(){throw new Error('reaction')};"
                     "globalThis.Failing=class extends B.HTMLElement{constructor(){super();throw new Error('constructor')}};",
