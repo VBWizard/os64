@@ -1013,12 +1013,26 @@ static void iframe_addressed_decide(HNode *n)
         return;
     for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
         if (d_iframe(at)) {
-            *h_word(at) &= ~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH | H_IFRAME_BORN | H_IFRAME_LOADED);
+            *h_word(at) &= ~(H_IFRAME_ADDRESSED | H_IFRAME_BIRTH | H_IFRAME_BORN | H_IFRAME_LOADED | H_IFRAME_PARSED);
             if (iframe_addresses(at))
                 *h_word(at) |= H_IFRAME_ADDRESSED;
             else
                 *h_word(at) |= H_IFRAME_BORN | (iframe_born_blank(at) ? H_IFRAME_BIRTH : 0);
         }
+}
+/* The tag is read before the climb to the root, so a parse pays one step for
+ * each node it links once the document owns an iframe, and nothing before. */
+void h_iframes_parsed(HNode *n)
+{
+    if (n->kind != OS64_HTML_ELEMENT || d_node_document_owner(n)->iframes == 0)
+        return;
+    for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
+        if (d_iframe(at) && os64_html_shadow_including_root(at)->kind == OS64_HTML_DOCUMENT)
+            *h_word(at) |= H_IFRAME_PARSED;
+}
+bool os64_html_iframe_parsed(const os64_html_node_t *node)
+{
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_PARSED);
 }
 /* `n`, about to be unlinked, holds an iframe: its iframes are owed no turn
  * and keep no born document, wherever the subtree goes. */

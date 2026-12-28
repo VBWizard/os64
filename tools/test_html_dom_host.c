@@ -3070,6 +3070,41 @@ static void t_iframe_addressed(void)
     os64_html_hold(doc, fr);
     check(!os64_html_insert(doc, box, frag, NULL) && os64_html_iframe_addressed(fr),
           "iframe addressed: the fragment inserted decides it");
+    // Whose link it was: the document's parser's, or a verb's.
+    check(os64_html_iframe_parsed(id_in(doc, "c")) && os64_html_iframe_parsed(id_in(doc, "r")),
+          "iframe parsed: the parser's iframes, addressed or not");
+    check(!os64_html_iframe_parsed(a) && !os64_html_iframe_parsed(b), "iframe parsed: put back by a verb, no more the parser's");
+    check(!os64_html_iframe_parsed(made) && !os64_html_iframe_parsed(fr) && !os64_html_iframe_parsed(inner) &&
+              !os64_html_iframe_parsed(copy_a),
+          "iframe parsed: made, written as a fragment, in a shadow tree, cloned: not the parser's");
+    check(!os64_html_iframe_parsed(tmpl->template_contents->first_child) && !os64_html_iframe_parsed(id_in(doc, "s")) &&
+              !os64_html_iframe_parsed(box) && !os64_html_iframe_parsed(NULL),
+          "iframe parsed: a template's contents, a foreign iframe, a div and NULL answer false");
+    // Markup the parser puts right by moving it is the parser's still.
+    os64_html_document_t *moved = parse("<b><p><iframe id=m src=x.html></iframe></b>y</p>");
+    check(moved && os64_html_iframe_parsed(id_in(moved, "m")), "iframe parsed: one the parser moved is the parser's");
+    os64_html_document_free(moved);
+    // A script that changed the tree while the parse waited for it: what the
+    // parser links afterwards is the parser's, what the script put is not.
+    os64_html_options_t waits = os64_html_options_default();
+    waits.charset = "utf-8";
+    waits.scripting = true;
+    os64_html_parser_t *stopped = os64_html_parser_new(&waits);
+    static const char around[] = "<body><script>s</script><iframe id=after src=x.html></iframe>";
+    char held[1200];
+    memset(held, ' ', 1024);
+    strcpy(held + 1024, around);
+    check(stopped && os64_html_parser_feed(stopped, held, strlen(held)) == OS64_HTML_SCRIPT,
+          "iframe parsed: the parse stops at a script");
+    os64_html_document_t *changed = os64_html_parser_document(stopped);
+    HNode *put = os64_html_create_element(changed, OS64_HTML_NS_HTML, "iframe", &why);
+    check(put && !os64_html_insert(changed, changed->body, put, changed->body->first_child),
+          "iframe parsed: the script puts an iframe there");
+    check(os64_html_parser_resume(stopped) == OS64_HTML_OK, "iframe parsed: the parse goes on");
+    changed = os64_html_parser_finish(stopped);
+    check(changed && os64_html_iframe_parsed(id_in(changed, "after")) && !os64_html_iframe_parsed(put),
+          "iframe parsed: one the parser links in a document a script changed is the parser's, the script's is not");
+    os64_html_document_free(changed);
     os64_html_release(doc, fr);
     os64_html_release(doc, a);
     os64_html_release(doc, b);

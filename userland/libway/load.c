@@ -570,6 +570,7 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     os64_memset(&s->coop_hop, 0, sizeof(s->coop_hop));
     s->sandbox = s->sandbox_hop = 0;
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
+    s->offer.length = -1;
     s->no_content = 0;
     way_frame_load_t *frame = s->frame;
     if (frame != NULL) {
@@ -722,6 +723,8 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
         // A GET's is offered too (way_leg_t.offer), for a face that saves
         // it itself; the sentence is for one that does not.
         os64_strcopy(s->offer.type, sizeof(s->offer.type), type);
+        if (head->has_length && head->encoding[0] == '\0' && head->length <= INT64_MAX)
+            s->offer.length = (int64_t)head->length;
         if (head->method == OS64_FETCH_METHOD_POST) {
             leg_say(s, " that is %s - %s cannot display or save this POST response",
                     type, s->session->name);

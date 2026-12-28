@@ -1880,6 +1880,45 @@ static void frames_judged(void)
                strcmp(leg.offer.url, "http://b.test/f") == 0 && strcmp(leg.offer.type, "application/zip") == 0 &&
                strstr(leg.status, "that is application/zip, not a page") != NULL, leg.status);
     }
+    // A 204 or 205 is no file, whatever type it names: a frame may be refused
+    // by its framing lines, and with none of those there is nothing to save.
+    static const struct { const char *name, *reply; int32_t status; } empties[] = {
+        {"a 204", "HTTP/1.1 204 No Content\r\nContent-Type: application/zip\r\n\r\n", 204},
+        {"a 205", "HTTP/1.1 205 Reset Content\r\nContent-Type: application/zip\r\nContent-Length: 0\r\n\r\n", 205},
+        {"a 204 that forbids framing",
+         "HTTP/1.1 204 No Content\r\nContent-Type: application/zip\r\nX-Frame-Options: DENY\r\n\r\n", 0},
+        {"a 205 that forbids framing", "HTTP/1.1 205 Reset Content\r\nContent-Type: application/zip\r\n"
+         "X-Frame-Options: DENY\r\nContent-Length: 0\r\n\r\n", 0},
+    };
+    for (size_t i = 0; i < sizeof(empties) / sizeof(empties[0]); i++) {
+        fresh();
+        script("b.test", empties[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        char name[120];
+        snprintf(name, sizeof(name), "frame: %s of a file's type is no file", empties[i].name);
+        expect(name, !frame_open(&leg, "http://b.test/f") && leg.no_content == empties[i].status &&
+               leg.offer.url[0] == '\0' && leg.offer.type[0] == '\0' &&
+               s_frame.verdict == (empties[i].status != 0 ? WAY_FRAME_ALLOWED : WAY_FRAME_XFO_DENY), leg.status);
+    }
+    // The offer's size is the file's own, as the final head gives it: not
+    // that of a body sent under a coding, nor one made up when none is said.
+    static const struct { const char *name, *reply; int64_t length; } sizes[] = {
+        {"frame: a file's offer says its size", FILE_REPLY(""), 2},
+        {"frame: a body sent under a coding is not the file's size", FILE_REPLY("Content-Encoding: gzip\r\n"), -1},
+        {"frame: a head with no length gives no size",
+         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nConnection: close\r\n\r\nPK", -1},
+        {"frame: an empty file's size is said",
+         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 0\r\n\r\n", 0},
+        {"frame: a page has no offer, and no size of one", PAGE_REPLY(""), -1},
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        fresh();
+        script("b.test", sizes[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        leg.offer.length = 77;
+        (void)frame_open(&leg, "http://b.test/f");
+        expect(sizes[i].name, leg.offer.length == sizes[i].length, leg.status);
+    }
     // After a redirect the offer is the address that answered.
     fresh();
     script("a.test", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");

@@ -783,6 +783,12 @@ void os64_html_iframe_navigate_clear(const os64_html_node_t *node);
  * answer of its last insertion. A clone starts undecided. NULL, a node that
  * is no HTML iframe, and an iframe never connected answer false. */
 bool os64_html_iframe_addressed(const os64_html_node_t *node);
+/* Whether the document's own parser made that connection: the iframe came
+ * with the page's markup (what a script writes with document.write
+ * included, which the same parser reads), where any verb's link, a parsed
+ * fragment's insertion among them, answers false. Decided and kept as the
+ * insertion fact is, and false where that is undecided. */
+bool os64_html_iframe_parsed(const os64_html_node_t *node);
 /* THE BIRTH LOAD: an HTML iframe connected with no address (the insertion
  * fact above false) is BORN: the about:blank document it is born with is
  * its document. One whose `src` also has no fragment is OWED A TURN,

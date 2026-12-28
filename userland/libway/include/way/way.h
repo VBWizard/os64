@@ -176,10 +176,14 @@ typedef struct {
 // A reply that was no page (way_leg_t.offer): the address it came from
 // after its redirects, its type, and the final head's Content-Disposition
 // as the server sent it ("" for none, or one too long to keep whole).
+// `length` is the file's size in bytes as that head gives it, -1 when it
+// gives none, or gives the size of a body sent under a content coding,
+// which is not the file's.
 typedef struct {
     char url[OS64_FETCH_URL_MAX];
     char type[HTTP_TYPE_MAX];
     char disposition[WAY_DISPOSITION_MAX];
+    int64_t length;
 } way_offer_t;
 
 // The most of a frame's final head way_open keeps for way_frame_framing:

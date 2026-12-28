@@ -18627,8 +18627,7 @@ static void frames_load_cases(void) {
      * page. A picture is shown in a frame as a page shows one: the
      * document image_page writes, which asks for the picture. A file is
      * no failure either: the frame keeps the document it was born with
-     * (test_yonder_frame_files.inc has the question; no downloads folder
-     * can be made here, so none is asked). */
+     * and has a line for it (test_yonder_frame_line.inc). */
     fake_answer(NULL,"https://a.test/locked",401,"Content-Type: text/html\r\nWWW-Authenticate: Basic realm=\"x\"\r\n",
                 "<p id=x>denied</p>")->reason="Unauthorized";
     fake_answer_t *bad=fake_answer(NULL,"https://b.test/bad",200,html_type,"<p id=x>never</p>");
@@ -18640,9 +18639,8 @@ static void frames_load_cases(void) {
     (void)frames_load_settle(NULL);
     Page *l=frames_of(&g.page,"l"), *c=frames_of(&g.page,"c"), *p=frames_of(&g.page,"p"), *z=frames_of(&g.page,"z");
     check(z!=NULL && !z->frame_origin.opaque && !z->frame_failed && os64_streq(z->way.url,"about:blank") &&
-          s_ask.url==NULL && frames_record_has("a file, not saved (the downloads folder cannot be made): "
-                                               "https://fixture.test/file.zip"),
-          "frames load: a file leaves the frame the document it was born with, and the record says why it is not saved");
+          s_ask.url==NULL && z->line!=NULL && frames_record_has("frame file https://fixture.test/file.zip: application/zip, not a page: "),
+          "frames load: a file leaves the frame the document it was born with, asks nothing, and is on the record");
     check(l!=NULL && os64_streq(frames_text_in(l,"x"),"denied") && frames_record_has("HTTP 401 Unauthorized: https://a.test/locked") &&
           yonder_trip_frame_questions()==questions,
           "frames load: a 401 shows its body in the frame, says so on the record, and asks nobody");
@@ -22196,10 +22194,17 @@ static void frames_resource_cases(void) {
 static unsigned frames_micros_reads;
 static void frames_micros_count(void) { frames_micros_reads++; }
 /* The frames' layouts, pass after pass, until none is left, each followed
- * by the frames' controls' step as the loop follows it; the passes. */
+ * by the frames' lines' and controls' steps as the loop follows it; the
+ * passes. */
 static int frames_lay_all(void) {
     int passes=0;
-    while (passes<400) { passes++; bool owed=frames_lay_out(); forms_frames_turn(); if (!owed) break; }
+    while (passes<400) {
+        passes++;
+        bool owed=frames_lay_out();
+        frame_lines_turn();
+        forms_frames_turn();
+        if (!owed) break;
+    }
     return passes;
 }
 /* The budget, set through the counter's rate (counter_per_ms): a tick a
@@ -23197,7 +23202,7 @@ static void frames_load_rules_cases(void) {
               frame_cancels==cancels+4 && g.page.frames_departed,
               "frames depart: the page departing ends every load of its frames, cancelling the four trips");
         Page *h5=frames_of(&g.page,"h5");
-        frame_navigate(h5,0);
+        frame_navigate(h5,0,true);
         for (int i=0;i<4;i++) frames_turn();
         bool more=frames_load_turn();
         check(h5->load==NULL && frame_submits==submits && s_frame_loads==0 && !frames_load_bell(more),
@@ -24357,6 +24362,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
 #include "test_yonder_frame_files.inc"
+#include "test_yonder_frame_line.inc"
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_frames_pictures.inc"
 #include "test_yonder_svg_measure.inc"
