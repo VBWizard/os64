@@ -239,6 +239,14 @@ bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap)
     return n > 0 && (size_t)n < cap;
 }
 
+bool way_file_refused(const way_origin_t *asker, const char *url)
+{
+    char scheme[OS64_URL_SCHEME_MAX];
+    if (!os64_url_scheme_of(url, scheme, sizeof(scheme)) || !os64_streq(scheme, "file"))
+        return false;
+    return asker == NULL || !asker->opaque || !asker->file;
+}
+
 bool way_origin_prohibits_mixed(const way_origin_t *page)
 {
     return !page->opaque && os64_streq(page->scheme, "https");

@@ -33,15 +33,12 @@ static bool image_sources_served(Page *p)
     return p==&g.page || (p->parent && !p->measuring && !p->frame_going && !page_root(p)->frames_departed);
 }
 
-// Whether `url` is a file `p`'s document may not show: a file's picture is
-// for a document of a file's origin alone, which a network page's is not,
-// nor a sandboxed file's.
+// Whether `url` is a file `p`'s document may not show (way_file_refused).
 static bool image_file_refused(Page *p,const char *url)
 {
-    if(os64_strlen(url)<7 || os64_memcmp(url,"file://",7))return false;
     way_origin_t asking;
     page_origin(p,&asking);
-    return !asking.file;
+    return way_file_refused(&asking,url);
 }
 
 // What an image's address in `p`'s document resolves against before a

@@ -63,6 +63,7 @@
 #include "strip.h"
 #include "keep.h"
 #include "load_timeline.h"
+#include "local_read.h"
 #include "thread_reading.h"
 #include "picture.h"
 #include "svg.h"
@@ -7608,12 +7609,15 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     // The recursion check is HTML's for an iframe's own attributes. A link
     // or a form followed into a frame meets none: one of a srcdoc
     // document's to "" or "#p" loads the page's own address in it (Chrome
-    // 159 and Firefox: kit frames-f3/named nt_own). A page read from a file
-    // is refused all the same, libway needing the chain's addresses to know
-    // that every document of it is a file's.
+    // 159 and Firefox: kit frames-f3/named nt_own).
     bool followed = ask != NULL && ask->request != NULL;
     if (followed && verdict == WAY_FRAME_RECURSION)
         verdict = way_frame_address(url, NULL, origins, depth);
+    // A document that asks for another's frame may be one the chain does
+    // not hold (a sandboxed or a data: frame of a file's page), and a file
+    // is refused by who asks for it as by who would hold it.
+    if (verdict == WAY_FRAME_LOCAL && ask != NULL && ask->from != NULL && way_file_refused(ask->origin, url))
+        verdict = WAY_FRAME_LOCAL_REFUSED;
     const char *asked = resolved ? url : address != NULL ? address : src != NULL ? src->value : "about:blank";
     // A blob: src refused here (the bounds, the recursion check) is never
     // read from memory, so the entry libdom kept for it goes now, not with
@@ -15667,13 +15671,18 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
 static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask_t ask, Referrer from,
                              const way_origin_t *initiator, way_initiator_t by, yonder_diag_t *record)
 {
-    // The network scheme policy cannot authorize the local reader. A file
-    // document may follow another file, while a network document still goes
-    // through libway's refusal. The local reader does not submit POST bodies.
-    if (request->method == OS64_PAGE_METHOD_GET && os64_streq(request->scheme, "file") &&
-        from.page != NULL && os64_strlen(from.page) >= 7 && os64_memcmp(from.page, "file://", 7) == 0 &&
-        request->url != NULL && os64_strlen(request->url) >= 7 &&
-        os64_memcmp(request->url, "file://", 7) == 0) {
+    // The network scheme policy cannot authorize the local reader. A
+    // document that may read this machine's files may follow a link to one
+    // (way_file_refused, of the origin the request is asked as); any other
+    // goes through libway, which refuses the scheme. The local reader does
+    // not submit POST bodies.
+    way_origin_t asker;
+    if (initiator != NULL)
+        asker = *initiator;
+    else
+        way_origin_of(from.page, 0, &asker);
+    if (request->method == OS64_PAGE_METHOD_GET && request->url != NULL && os64_strlen(request->url) >= 7 &&
+        os64_memcmp(request->url, "file://", 7) == 0 && !way_file_refused(&asker, request->url)) {
         start_trip_as(request->url, request, from, initiator, kind, by, NULL);
         return;
     }
@@ -15893,6 +15902,21 @@ static void hooks_ask_from(way_hooks_t *hooks, const way_origin_t *page, way_des
 {
     hooks->identity = g.way.identity;
     way_metadata_request(&hooks->metadata, page, dest, WAY_MODE_NO_CORS);
+}
+
+// The record of a job that asked for a file on this machine its document
+// may not read, `what` it asked for it as: the pool's reader refused it
+// (yonder_local_read) by this same question of the same `hooks`. The page
+// is told no more than that it failed, as for any address that does, so the
+// record is where the reason is.
+static void local_refused_note(yonder_diag_t *diag, const way_hooks_t *hooks, const char *url, const char *what)
+{
+    if (!way_file_refused(&hooks->metadata.origin, url))
+        return;
+    char name[128], line[256];
+    os64_snprintf(line, sizeof(line), "%s: %s: %s", picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)), what,
+                  YONDER_LOCAL_REFUSED_WHY);
+    yonder_diag_failed(diag, "file", line);
 }
 
 // The origin `p`'s own subresources are asked for from: a frame's
@@ -16828,6 +16852,8 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     // retained response fetched nothing: that response was kept at the
     // preload's arrival (preload_arrived).
     bool came = got != NULL && got->ok;
+    if (!job->input_present)
+        local_refused_note(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks, job->url, "a style sheet");
     if (!job->input_present)
         diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
                   yonder_diag_sheet_identity(job->index, false), job->url, came ? got->url : job->url,
@@ -18872,8 +18898,11 @@ static void webfont_frame_reaped(yonder_webfont_job_t *job, yonder_webfont_t *pr
     Page *p = page_of_identity(job->generation);
     WebFonts *t = p != NULL && p->parent != NULL ? p->web : NULL;
     bool live = t != NULL && t->serial == job->table && job->index >= 0 && job->index < t->nfiles;
-    if (live)
+    if (live) {
+        // A frame's table has no record of its own (webfonts_diag).
+        local_refused_note(frames_diag(p), &job->hooks, job->url, "a frame's font");
         webfont_take(p, t, job, product);
+    }
     yonder_webfont_release(job, product);
     if (live)
         webfonts_feed(p, t, false);
@@ -27957,15 +27986,6 @@ static void script_keep_bytecode(void *opaque, const yonder_bytecode_t *where, u
 // belongs to without holding the page. Whether the page may play sound is
 // its host's sticky activation (§ Autoplay).
 
-static bool media_file_scheme(const char *url)
-{
-    static const char kFile[] = "file:";
-    for (size_t i = 0; i < sizeof(kFile) - 1; i++)
-        if (url[i] == '\0' || (url[i] | 0x20) != kFile[i])
-            return false;
-    return true;
-}
-
 static Page *page_of_host(const yonder_scripts_t *host);
 
 // A media element as a failure's record names it: its kind and its place
@@ -28064,13 +28084,13 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
     (void)preload;
     uint64_t serial = (uint64_t)(uintptr_t)opaque;
     yonder_scripts_t *host = scripts_for_window(serial);
-    const char *page = host != NULL ? yonder_scripts_url(host) : "about:blank";
-    // A file on this machine is a file: page's to play and nobody else's:
-    // a page from the network naming one would learn whether it exists
-    // (the error tells a missing file from one that will not decode) and
-    // what it holds. Refused, it is the element's network error.
-    if (media_file_scheme(url) && !media_file_scheme(page)) {
-        media_refused(node, "a file on this machine, asked for by a page that is not");
+    way_origin_t origin = media_origin(host, serial);
+    // A page that may not read a file would learn from one it named here
+    // whether it exists (the error tells a missing file from one that will
+    // not decode) and what it holds. Refused, it is the element's network
+    // error.
+    if (way_file_refused(&origin, url)) {
+        media_refused(node, YONDER_LOCAL_REFUSED_WHY);
         return NULL;
     }
     // A blob: address's entry is taken here, at the resource selection's
@@ -28084,7 +28104,7 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
                                                    "a sound's or a video's bytes are not kept") : NULL;
     // Chrome 159 reads no `referrerpolicy` on a media element.
     Referrer from = host_referrer(host);
-    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),
+    yonder_media_request_t r = {url,   origin, media_prohibits_mixed(host),
                                 from.page, from.policy, serial, cors, g.way.agent, g.way.identity, blob,
                                 picture, element, picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)), false, tap};
     yonder_media_t *session = yonder_media_open(&r);
@@ -28429,6 +28449,8 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
         bool came = got != NULL && got->ok;
         yonder_scripts_t *host = scripts_for_window(job->page);
         if (host != NULL)
+            local_refused_note(yonder_scripts_diag(host), &job->hooks, job->url, "a worker's imported script");
+        if (host != NULL)
             diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                       came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
         yonder_workers_imported(s_workers, job->worker, job->relay, came, came ? got->source : NULL,
@@ -28462,6 +28484,8 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
     bool came = got != NULL && got->ok;
     if (host != NULL)
         diag_cookies_short(yonder_scripts_diag(host), &job->hooks.cookies_short);
+    if (host != NULL)
+        local_refused_note(yonder_scripts_diag(host), &job->hooks, job->url, "a script");
     if (host != NULL)
         diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                   came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);

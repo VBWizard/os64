@@ -336,6 +336,7 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     // stylesheet that consumes the preload is fed these bytes and fetches
     // nothing, so its arrival keeps nothing more (sheet_arrived).
     bool came = got != NULL && got->fetched && got->usable;
+    local_refused_note(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks, job->url, "a preloaded style sheet");
     diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
               yonder_diag_sheet_identity(job->index, true), job->url, came ? got->url : job->url,
               came ? got->label : "",

@@ -6,7 +6,8 @@
  * source's tag, beside the entry the fetch kept it under (the page's
  * partition, credentialed, the address), and gets a record a compile's
  * form is kept under; one it
- * does not hold gets neither. A blob: or data: script is its own body. */
+ * does not hold gets neither. A blob: or data: script is its own body. A
+ * file: one is read for the documents that may (file_askers.h). */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -15,6 +16,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "file_askers.h"
 #include "script_job.h"
 #include "dom/dom.h"
 #include "os64/slurp.h"
@@ -57,10 +59,23 @@ void os64_free(void *ptr)
     free(ptr);
 }
 
+/* The one file of this machine there is, and how many were asked for. */
+static const char kFileScript[] = "local = 1;";
+static int s_opened;
 os64_slurp_status_t os64_slurp(const char *path, size_t max, uint8_t **out, size_t *len)
 {
-    (void)path; (void)max; (void)out; (void)len;
-    return OS64_SLURP_NO_FILE;
+    s_opened++;
+    *out = NULL;
+    *len = 0;
+    size_t n = strlen(kFileScript);
+    if (strcmp(path, "/pages/app.js") != 0)
+        return OS64_SLURP_NO_FILE;
+    if (n > max)
+        return OS64_SLURP_TOO_BIG;
+    *out = os64_malloc(n);
+    memcpy(*out, kFileScript, n);
+    *len = n;
+    return OS64_SLURP_OK;
 }
 
 /* Decoding is not what is held here (script_decode.c is the window's suites'
@@ -330,6 +345,32 @@ int main(void)
     expect("data: base64 that is not fails", yonder_script_run(dj, never, NULL, &dout) == 0);
     yonder_script_release(dj, dout);
     expect("data: no cache was asked", s_gets == gets);
+
+    // A file: script, a page's and one a worker imports, is read for a
+    // document that may read files and opened for no other: a page that may
+    // not is told the same of a file that is there and of one that is not.
+    for (size_t i = 0; i < 2 * FILE_ASKERS; i++) {
+        const file_asker_t *asker = &kFileAskers[i / 2];
+        for (int there = 0; there < 2; there++) {
+            yonder_script_job_t *fj = os64_calloc(1, sizeof(*fj));
+            fj->kind = YONDER_JOB_SCRIPT;
+            fj->import = i % 2 != 0;
+            snprintf(fj->url, sizeof(fj->url), there ? "file:///pages/app.js" : "file:///pages/none.js");
+            way_origin_of(asker->url, 1, &fj->hooks.metadata.origin);
+            int before = s_opened;
+            void *fout = NULL;
+            bool ran = yonder_script_run(fj, never, NULL, &fout) == 1;
+            got = fout;
+            char name[160];
+            snprintf(name, sizeof(name), "file: %s %s, asked for by %s", fj->import ? "an imported script" : "a script",
+                     there ? "that is there" : "that is not", asker->who);
+            bool came = asker->may && there;
+            expect(name, ran == came && got != NULL && got->ok == came &&
+                             (came ? strcmp(got->source, kFileScript) == 0 : got->source == NULL) &&
+                             s_opened == before + (asker->may ? 1 : 0));
+            yonder_script_release(fj, got);
+        }
+    }
 
     expect("everything let go", live == 0);
     printf("yonder script job: %d checks, %d failed\n", checks, failures);

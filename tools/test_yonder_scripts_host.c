@@ -1046,7 +1046,9 @@ static const char *slurp_path, *slurp_bytes;
 static size_t slurp_length;
 static int64_t slurp_us;
 static bool fake_slurp_fail;
+static int slurps;      /* the files asked for under /doors/, there or not */
 os64_slurp_status_t os64_slurp(const char *path, size_t cap, uint8_t **bytes, size_t *length) {
+    if(strncmp(path,"/doors/",7)==0) slurps++;
     *bytes=NULL; *length=0;
     int f=fake_file(path);
     if(f>=0) {
@@ -16585,7 +16587,8 @@ static void sheet_worker_cases(void)
         if (!j) continue;
         os64_strcopy(j->url, sizeof(j->url), scenario == 5 ? "https://a.test/same.css"
                       : (scenario == 6 || scenario == 9) ? "file:///test.css" : "https://a.test/start.css");
-        way_origin_of("https://a.test/page", 1, &j->request.origin);
+        way_origin_of(scenario == 6 ? "file:///page.html" : "https://a.test/page", 1, &j->request.origin);
+        j->hooks.metadata.origin = j->request.origin;
         j->request.mode = scenario == 7 ? WAY_MODE_CORS : WAY_MODE_NO_CORS;
         j->request.credentials = WAY_CREDENTIALS_INCLUDE;
         os64_strcopy(j->request.method, sizeof(j->request.method), "GET");
@@ -24753,6 +24756,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
 #include "test_yonder_frames_javascript.inc"
+#include "test_yonder_file_door.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -24847,6 +24851,8 @@ int main(void)
             frames_blob_cases();
         } else if (os64_streq(only,"local")) {
             frames_local_cases();
+        } else if (os64_streq(only,"filedoor")) {
+            file_door_cases();
         } else if (os64_streq(only,"pictures")) {
             frames_pictures_cases();
         } else if (os64_streq(only,"svg")) {
@@ -25475,6 +25481,7 @@ int main(void)
     outliving_cases();
     frames_blob_cases();
     frames_local_cases();
+    file_door_cases();
     frame_file_cases();
     frames_pictures_cases();
     frames_svg_measure_cases();

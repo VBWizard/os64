@@ -355,8 +355,7 @@ mutants = [
     # § 4: a style preload's fetch is kept at its arrival, and the sheet
     # it feeds keeps nothing more.
     ('preload-not-kept', PRELOADS,
-     '    bool came = got != NULL && got->fetched && got->usable;\n    diag_keep(',
-     '    bool came = got != NULL && got->fetched && got->usable;\n    if (false) diag_keep(',
+     '"a preloaded style sheet");\n    diag_keep(', '"a preloaded style sheet");\n    if (false) diag_keep(',
      PROOF),
     # § 4: a preload's identity is marked as a preload's, so a preload and
     # a stylesheet for one address at the same place are two jobs.
