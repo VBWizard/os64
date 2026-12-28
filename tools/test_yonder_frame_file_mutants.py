@@ -148,9 +148,9 @@ mutants = [
      '        h_attach(d, parent, before, n);', DOM),
     ('parsed-not-marked-in-a-disturbed-one', HTML_TREE,
      '        h_iframes_parsed(n);\n'
-     '        d_tell_placed(d, parent, n, before, NULL, &seen, true);\n'
+     '        tell_placed(d, parent, n, before, &seen);\n'
      '    }',
-     '        d_tell_placed(d, parent, n, before, NULL, &seen, true);\n'
+     '        tell_placed(d, parent, n, before, &seen);\n'
      '    }', DOM),
     ('parsed-mark-outlives-its-connection', HTML_CORE,
      'H_IFRAME_LOADED | H_IFRAME_PARSED);',
