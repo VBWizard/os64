@@ -39,6 +39,9 @@ WAY = 'bash tools/test_way_origin_host.sh'
 JOB = 'bash tools/test_yonder_fetch_job_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=policy bash tools/test_yonder_scripts_host.sh'
 WINDOWS = 'YONDER_FRAMES=on YONDER_WINDOWS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+LOAD = 'userland/libway/load.c'
+LEG = 'bash tools/test_way_fetch_host.sh'
+REPLAYS = 'YONDER_FRAMES=off bash tools/test_yonder_scripts_host.sh'
 LIBFETCH = 'userland/libfetch/fetch.c'
 FETCH_HOST = 'bash tools/test_fetch_host.sh'
 
@@ -125,6 +128,14 @@ mutants = [
     ('no-binding-reads-no-meta', YONDER,
      '        p->referrer_said.policy = os64_dom_tree_referrer_policy(doc, p->referrer_policy);',
      '        p->referrer_said.policy = way_policy_or(p->referrer_policy, WAY_POLICY_UNSAID);', CASES),
+    ('posts-origin-under-the-default', LOAD,
+     'way_navigation_origin(&s->metadata, s->policy, ',
+     'way_navigation_origin(&s->metadata, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, ', LEG),
+    ('posts-origin-by-a-redirects-word', LOAD,
+     'way_navigation_origin(&s->metadata, s->policy, ',
+     'way_navigation_origin(&s->metadata, way_policy_or(s->referer.heard, s->referer.policy), ', LEG),
+    ('reloaded-post-under-the-replys-policy', YONDER,
+     '    trip->policy = asked.policy;\n', '    trip->policy = referrer.policy;\n', REPLAYS),
     # 6. another window
     ('windows-load-under-the-default', YONDER,
      '    ask->from_policy = (uint8_t)from.policy;', '    ask->from_policy = 0;', WINDOWS),

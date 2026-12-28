@@ -300,7 +300,7 @@ mutants = [
      '"User-Agent, Accept, Accept-Language, Accept-Encoding, Connection, Referer, Origin, Sec-Fetch-Dest, "',
      YONDER),
     ('table-chrome-silent', AGENT_C,
-     '.reload_cache_control = "max-age=0", .keep_alive = true,', '.reload_cache_control = "max-age=0",', YONDER),
+     '.fresh_cache_control = "max-age=0", .keep_alive = true,', '.fresh_cache_control = "max-age=0",', YONDER),
 ]
 
 caught, missed, unbuilt = [], [], []

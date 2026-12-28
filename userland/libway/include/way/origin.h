@@ -452,7 +452,14 @@ typedef struct {
     // the destination, which a page's own fetch and a worker's share; its
     // maker sets it after way_metadata_request.
     bool from_worker;
-    bool reload;            // the browser's Reload: the preset's reload line goes
+    // The browser's Reload, and a navigation that began as a form's POST,
+    // whatever method a redirect has left it (way_open says which): on
+    // either the preset's fresh_cache_control goes.
+    bool reload, posted;
+    // The referrer policy a page's navigation was asked for under, kept for
+    // the browser's Reload, whose Referer names nothing: a form it sends
+    // again names its document's Origin as the first sending did.
+    way_policy_t policy;
 } way_metadata_t;
 
 // A navigation, started by `by` from the page whose origin is `from`
@@ -477,6 +484,17 @@ way_metadata_t way_metadata_preflight(const way_metadata_t *m);
 // Asking again for the same `to` changes nothing, so a hop that is
 // composed twice is described once.
 void way_metadata_hop(way_metadata_t *m, const way_origin_t *to);
+// The `Origin` a navigation's POST carries to `to`: way_origin_header's
+// answer for the document `m` says asked, under `policy`, the referrer policy
+// the navigation was asked under: a redirect's own word changes the hops'
+// Referer and not this. `left`: a redirect has gone off the origin of the
+// address asked for, whatever way this hop goes, and from there on it is
+// `null`. Both are Chrome's rules for a navigation; Fetch judges each hop by
+// its own policy, and its redirect-taint, a script's request's, still names
+// the page on the first hop away (ORIGIN.md § 11). False when no document
+// asked (site NONE): there is no origin to name.
+bool way_navigation_origin(const way_metadata_t *m, way_policy_t policy, bool left, const way_origin_t *to,
+                           char *out, size_t cap);
 
 // The kinds of request a browser writes its lines in a different order for
 // (WIRE.md § 2, as built): Chrome orders a navigation's one way and every
@@ -512,10 +530,11 @@ typedef struct {
     // Chrome sends none over HTTP/1.1. It says how urgent the request is,
     // not what the browser can do, so a preset may say it truthfully.
     const char *priority[WAY_DESTS];
-    // Cache-Control's value on the browser's Reload, NULL for none: Chrome
-    // asks every cache on the way to revalidate (max-age=0), Firefox adds
+    // Cache-Control's value on the browser's Reload and on every hop of a
+    // navigation that began as a form's POST, NULL for none: Chrome asks
+    // every cache on the way to revalidate (max-age=0), Firefox adds
     // nothing.
-    const char *reload_cache_control;
+    const char *fresh_cache_control;
     // Accept for a request of each destination, NULL for the caller's own
     // list: the browser's, LESS every type yonder cannot decode, since a
     // type in an Accept invites a body in it. A page's own Accept on a
@@ -567,13 +586,16 @@ void way_identity_h2(const way_identity_t *id, way_dest_t dest, const struct os6
 // The most a hop's identity lines may take: Chrome's longest (its Reload
 // of a clicked link) is about 320 bytes, and the rest is room for a brand
 // list that grows. libfetch's per-hop cap
-// (OS64_FETCH_HOP_FIELDS_MAX) holds this much on top of a hop's Cookie
-// and Referer lines (way/jar.h's WAY_COOKIE_LINE_MAX and
-// WAY_REFERER_LINE_MAX).
+// (OS64_FETCH_HOP_FIELDS_MAX) holds this much on top of a hop's Origin,
+// Cookie and Referer lines (WAY_ORIGIN_LINE_MAX, and way/jar.h's
+// WAY_COOKIE_LINE_MAX and WAY_REFERER_LINE_MAX).
 #define WAY_IDENTITY_MAX 512
+// An `Origin` line whole, its name and CRLF and all.
+#define WAY_ORIGIN_LINE_MAX (WAY_ORIGIN_TEXT_MAX + 10)
 
-// A hop to `to`'s lines, in this order: on a Reload (`m->reload`) the
-// preset's Cache-Control, on every hop; the client hints,
+// A hop to `to`'s lines, in this order: on a Reload (`m->reload`) or a
+// navigation that began as a POST (`m->posted`) the preset's
+// Cache-Control, on every hop; the client hints,
 // Upgrade-Insecure-Requests (a navigation's, on every hop), Sec-Fetch-Site,
 // -Mode, -User and -Dest (a trustworthy `to` only), Accept-Language, and
 // the preset's Priority for the request's destination, on every hop. A

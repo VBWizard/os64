@@ -343,9 +343,9 @@ static void navigation_cases(void) {
 
 /* A page at an address longer than its scripts' host keeps
  * (OS64_DOM_URL_MAX) holds only its start there, and a cut address names a
- * page that is not this one: what its script fetch, its fetch() and its
- * navigation name is the page's whole address, which goes as its origin
- * past WAY_REFERER_BYTES, on its own site too. */
+ * page that is not this one: what its script fetch and its fetch() name is
+ * the page's whole address. Past WAY_REFERER_BYTES either goes as the
+ * page's origin, on its own site too. */
 static void request_long_address_case(void) {
     static char address[OS64_DOM_URL_MAX+1024];
     int n=snprintf(address,sizeof(address),"https://fixture.test/long?q=");
@@ -377,9 +377,13 @@ static void request_long_address_case(void) {
     fake_field(request_sent("/f.json"),"Referer",referer,sizeof(referer));
     check(os64_streq(referer,"https://fixture.test/"),"long address: the page's origin reaches the wire");
     now_ms+=20;
-    check(script_turn() && nav_sent("https://fixture.test/next",address) &&
-          os64_streq(trip_line(pool_work.job),"https://fixture.test/"),
-          "long address: its navigation names the page, whose origin goes");
+    /* libdom's own copy of the address, which a navigation is asked with, is
+     * the cut one: its origin is the page's all the same. */
+    check(script_turn(),"long address: its script navigates");
+    const yonder_trip_t *next=pool_work.job;
+    check(next!=NULL && next->kind==YONDER_JOB_TRIP && os64_streq(next->url,"https://fixture.test/next") &&
+          os64_streq(trip_line(next),"https://fixture.test/"),
+          "long address: its navigation sends the page's origin");
     request_drop();
     /* The page's address moves the same way: a binding refuses to push an
      * address past its own limit, so a page gets back to its long address

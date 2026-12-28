@@ -250,11 +250,11 @@ typedef struct {
     // What that agent's preset sends beside it, NULL for none: read with
     // the agent, from the same place.
     const way_identity_t *identity;
-    // What the load is and who started it, which each hop's Fetch Metadata
-    // says (way_metadata_navigation). way_leg makes it the browser's own,
-    // an address given to it; a face whose load a person on the page or the
-    // page itself started sets it before the load. The load steps it hop by
-    // hop.
+    // What the load is and who started it (way_metadata_navigation): each
+    // hop's Fetch Metadata, and the `Origin` a hop that is a POST names, on
+    // plain http too. way_leg makes it the browser's own, an address given
+    // to it; a face whose load a person on the page or the page itself
+    // started sets it before the load. The load steps it hop by hop.
     way_metadata_t metadata;
     way_face_t face;
     // Parser noscript policy for this load, captured by the requesting face.
@@ -286,12 +286,15 @@ typedef struct {
     // way_open's own: that Referer hop by hop, and the Referrer-Policy of
     // the head last heard.
     way_referer_t referer;
-    // way_open's own, for way_head_t.redirects: the origin of the address
-    // asked for (origin.h's, opaque and equal to nothing for an address
-    // with no tuple origin), and the number of the first hop that left it
-    // (0 for none).
+    // way_open's own, for way_head_t.redirects and a POST's Origin line:
+    // the origin of the address asked for (origin.h's, opaque and equal to
+    // nothing for an address with no tuple origin), and the number of the
+    // first hop that left it (0 for none).
     way_origin_t asked_origin;
     uint32_t left_at;
+    // way_open's own: the hop about to be sent is a POST, which a redirect
+    // may have made a GET.
+    bool posting;
     // way_open's own, for way_head_t.opener_policy: the Cross-Origin-Opener-
     // Policy lines of the head being heard, and of the last head a hop was
     // asked about, which is the final head when the load stops at a hop and

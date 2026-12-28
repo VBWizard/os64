@@ -367,11 +367,12 @@ static void cookie_order_and_room(void)
 }
 
 // THE BUDGET a hop's Cookie line gets (WAY_COOKIE_LINE_MAX), through
-// way_hop_headers at the room a page's own hop has (libfetch's per-hop
-// room less who is asking), and which cookies go when they do not all fit.
+// way_hop_headers at the least room a page's own hop has (libfetch's
+// per-hop room less who is asking and a POST's Origin), and which cookies go
+// when they do not all fit.
 static void cookie_budget(void)
 {
-    const size_t hop_room = OS64_FETCH_HOP_FIELDS_MAX - WAY_IDENTITY_MAX;
+    const size_t hop_room = OS64_FETCH_HOP_FIELDS_MAX - WAY_IDENTITY_MAX - WAY_ORIGIN_LINE_MAX;
     static char lines[OS64_FETCH_HOP_FIELDS_MAX];
     char line[400];
     os64_url_t u = url_of("https://login.test/home");

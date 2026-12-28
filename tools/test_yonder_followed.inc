@@ -695,6 +695,102 @@ static void fw_refusals(void) {
     check(rows>0 && went>1 && left>0,"followed refusal: the sweep reached the ask's allocations");
 }
 
+/* THE Origin OF A FORM'S POST by the document that sent it (ORIGIN.md
+ * § 11): Chrome 159's rows (the kit's origin_c1). A frame's is read off the
+ * request it made; the page's own trip lands nowhere here, so its is the
+ * one its load would write on its first hop. */
+#define FW_FORM(id, method) "<form id=" id " method=" method " action=" FW_ORIGIN "/send><input name=q value=one></form>"
+#define FW_FORMED FW_FORM("f","post") "<script>var f=document.getElementById('f');" \
+    "onmessage=function(e){(0,eval)(e.data)}</script>"
+static const char *fw_origins(void) {
+    static char out[1024];
+    size_t n=0;
+    out[0]='\0';
+    for (int i=fw_from;i<nfake_requests && i<FAKE_REQUESTS;i++) {
+        const fake_request_t *q=&fake_requests[i];
+        if (strstr(q->url,"/send")==NULL) continue;
+        char origin[300];
+        fake_field(i,"Origin",origin,sizeof(origin));
+        n+=(size_t)snprintf(out+n,sizeof(out)-n,"%s%s %s",n ? ", " : "",q->method,origin[0] ? origin : "-");
+    }
+    const yonder_trip_t *t=trip_now();
+    if (t!=NULL) {
+        bool post=t->has_request && t->request.method==OS64_PAGE_METHOD_POST;
+        char origin[WAY_ORIGIN_TEXT_MAX];
+        way_origin_t to;
+        way_origin_of(t->url,0,&to);
+        bool named=post && way_navigation_origin(&t->metadata,t->policy,false,&to,origin,sizeof(origin));
+        snprintf(out+n,sizeof(out)-n,"%spage %s %s",n ? ", " : "",post ? "POST" : "GET",named ? origin : "-");
+    }
+    return out;
+}
+static void fw_posts_origin(void) {
+    static const struct { const char *name, *url, *attrs, *prep, *act, *want; bool by_page; } rows[]={
+        {.name="a frame's own",.act="f.submit()",.want="POST " FW_ORIGIN},
+        {.name="to another site",.act="f.action='https://other.test/send';f.submit()",.want="POST " FW_ORIGIN},
+        {.name="with rel=noreferrer, in place",.act="f.rel='noreferrer';f.submit()",.want="POST " FW_ORIGIN},
+        {.name="sent as a GET",.act="f.method='get';f.submit()",.want="GET -"},
+        {.name="to _parent",.act="f.target='_parent';f.submit()",.want="page POST " FW_ORIGIN},
+        {.name="another origin's frame",.url="https://other.test/k.html",.act="f.submit()",.want="POST https://other.test"},
+        {.name="another origin's frame, to _top",.url="https://other.test/k.html",
+         .attrs=" sandbox='allow-scripts allow-forms allow-same-origin allow-top-navigation'",
+         .act="f.target='_top';f.submit()",.want="page POST https://other.test"},
+        {.name="a sandboxed frame",.attrs=" sandbox='allow-scripts allow-forms'",.act="f.submit()",.want="POST null"},
+        {.name="a sandboxed frame, to _top",.attrs=" sandbox='allow-scripts allow-forms allow-top-navigation'",
+         .act="f.target='_top';f.submit()",.want="page POST null"},
+        {.name="a sandboxed frame that keeps its origin",.attrs=" sandbox='allow-scripts allow-forms allow-same-origin'",
+         .act="f.submit()",.want="POST " FW_ORIGIN},
+        {.name="a srcdoc frame",.attrs=" srcdoc=\"" FW_FORMED "\"",.act="f.submit()",.want="POST " FW_ORIGIN},
+        {.name="a sandboxed srcdoc frame",.attrs=" sandbox='allow-scripts allow-forms' srcdoc=\"" FW_FORMED "\"",
+         .act="f.submit()",.want="POST null"},
+        {.name="an about:blank frame",.attrs=" src=about:blank",.by_page=true,
+         .act="var d=a.contentDocument;d.body.innerHTML=pf.outerHTML;d.forms[0].submit()",.want="POST " FW_ORIGIN},
+        {.name="a data: frame",.attrs=" src=\"data:text/html," FW_FORMED "\"",.act="f.submit()",.want="POST null"},
+        {.name="a blob: frame",.prep="a.src=URL.createObjectURL(new Blob([\"" FW_FORMED "\"],{type:'text/html'}))",
+         .act="f.submit()",.want="POST " FW_ORIGIN},
+        {.name="the page's, into a frame",.url="https://other.test/k.html",.attrs=" name=k",.by_page=true,
+         .act="pf.target='k';pf.submit()",.want="POST " FW_ORIGIN},
+        {.name="the page's",.by_page=true,.act="pf.submit()",.want="page POST " FW_ORIGIN},
+        {.name="the page's, by requestSubmit()",.by_page=true,.act="pf.requestSubmit()",.want="page POST " FW_ORIGIN},
+        {.name="the page's GET form",.by_page=true,.act="pf.method='get';pf.submit()",.want="page GET -"},
+        /* What the sender's own policy hides (Chrome 159, the kit's
+         * co1-origin). */
+        {.name="a no-referrer frame's, to its own origin",.act=FW_SAYS("no-referrer") "f.submit()",.want="POST null"},
+        {.name="a no-referrer frame's, to another",
+         .act=FW_SAYS("no-referrer") "f.action='https://other.test/send';f.submit()",.want="POST null"},
+        {.name="a no-referrer page's",.by_page=true,.act=FW_SAYS("no-referrer") "pf.submit()",.want="page POST null"},
+        {.name="a same-origin page's, to its own origin",.by_page=true,.act=FW_SAYS("same-origin") "pf.submit()",
+         .want="page POST " FW_ORIGIN},
+        {.name="a same-origin page's, to another",.by_page=true,
+         .act=FW_SAYS("same-origin") "pf.action='https://other.test/send';pf.submit()",.want="page POST null"},
+        {.name="an unsafe-url page's, to another",.by_page=true,
+         .act=FW_SAYS("unsafe-url") "pf.action='https://other.test/send';pf.submit()",.want="page POST " FW_ORIGIN},
+    };
+    char name[160];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        Page *a=fw_open(rows[i].url!=NULL ? rows[i].url : FW_ORIGIN "/k.html",rows[i].attrs!=NULL ? rows[i].attrs : "",
+                        FW_FORMED,FW_FORM("pf","post"),true);
+        check(frames_js("var a=document.getElementById('a'),pf=document.getElementById('pf')"),
+              "followed: the page's own form");
+        if (rows[i].prep!=NULL) {
+            check(frames_js(rows[i].prep),"followed: the frame's document made");
+            fi_settle();
+            fi_settle();
+            fw_from=nfake_requests;
+        }
+        bool told=rows[i].by_page ? frames_js(rows[i].act) : fw_tell("frames[0]",rows[i].act);
+        fi_settle();
+        fi_settle();
+        snprintf(name,sizeof(name),"followed: the Origin of a form's POST, %s: %s",rows[i].name,rows[i].want);
+        bool ok=a!=NULL && told && os64_streq(fw_origins(),rows[i].want);
+        if (!ok) fprintf(stderr,"%s: told %d, had [%s]\n",name,told,fw_origins());
+        fw_check(ok,name);
+        fw_drop();
+    }
+}
+#undef FW_FORM
+#undef FW_FORMED
+
 #include "test_yonder_named.inc"
 
 static void frames_followed_cases(void) {
@@ -712,6 +808,7 @@ static void frames_followed_cases(void) {
             fw_opaque(modern);
         }
         fw_answers();
+        fw_posts_origin();
         fw_blank();
         fw_scripts_off();
         fw_early();

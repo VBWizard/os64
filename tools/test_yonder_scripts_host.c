@@ -5775,6 +5775,29 @@ static void stream_keeps_the_form(void) {
     check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && again->metadata.activation &&
           again->metadata.site==WAY_SITE_NONE && again->metadata.reload,
         "who: the browser's reload of a form's reply replays its entry, as a reload");
+    /* Of one a page's form asked for, the document that sent the form: its
+     * POST names it, and not the reply's own (ORIGIN.md § 11). */
+    way_origin_t from, to;
+    char sender[WAY_ORIGIN_TEXT_MAX];
+    way_origin_of("http://sender.test/p",0,&from);
+    way_metadata_navigation(&g.page.asked,WAY_BY_PAGE,&from);
+    click_reload(NULL,NULL);
+    bar_answered(true);
+    again=pool_work.job;
+    way_origin_of("http://fixture.test/send",0,&to);
+    check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && again->metadata.reload &&
+          way_navigation_origin(&again->metadata,again->policy,false,&to,sender,sizeof(sender)) &&
+          os64_streq(sender,"http://sender.test"),
+        "who: a form sent again by Reload names the document that sent it");
+    /* And under the policy it was sent under, not the reply's. */
+    g.page.asked.policy=WAY_POLICY_NO_REFERRER;
+    click_reload(NULL,NULL);
+    bar_answered(true);
+    again=pool_work.job;
+    check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && again->metadata.reload &&
+          way_navigation_origin(&again->metadata,again->policy,false,&to,sender,sizeof(sender)) &&
+          os64_streq(sender,"null"),
+        "who: a form sent again by Reload names nobody where its document's policy hid it");
     stream_window_drop();
 }
 static void stream_mail_wiring(void) {

@@ -1018,7 +1018,9 @@ static Referrer referrer_as(Referrer r, way_policy_t word)
 // `now`, whom a document names as it stands, for a navigation it asked for
 // earlier in its task: `asked` is its address and policy at the ask, which
 // is what the request goes out with (Chrome 159). A document that names
-// nobody (page_referrer_address) named nobody then too.
+// nobody (page_referrer_address) named nobody then too. libdom holds only
+// the start of an address past OS64_DOM_URL_MAX, which goes as its origin
+// whole or cut (WAY_REFERER_BYTES).
 static Referrer referrer_asked(Referrer now, Referrer asked)
 {
     if (now.page == NULL || now.page[0] == '\0')
@@ -15486,10 +15488,12 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
     // How it is asked: the entry's own, when the browser's Reload or Back
     // replays it (g.replaying), else who asks now, from where.
     way_metadata_t asked;
-    if (g.replaying != NULL)
+    if (g.replaying != NULL) {
         asked = *g.replaying;
-    else
+    } else {
         way_metadata_navigation(&asked, by, &from);
+        asked.policy = referrer.policy;
+    }
     // A QUESTION IS ABOUT THE PAGE ON SCREEN, and going anywhere leaves it:
     // whoever asked, it goes (a form's request with it) before this goes.
     // It goes even when the trip, answered 204 or 205, leaves that page on
@@ -15549,10 +15553,10 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
     trip->mail_bell = BELL_MAIL;
     os64_strcopy(trip->url, sizeof(trip->url), bare);
     os64_strcopy(trip->referrer, sizeof(trip->referrer), named);
-    trip->policy = referrer.policy;
+    trip->policy = asked.policy;
     os64_memset(&g.stream, 0, sizeof(g.stream));
     os64_strcopy(g.stream.referrer, sizeof(g.stream.referrer), named);
-    g.stream.policy = referrer.policy;
+    g.stream.policy = asked.policy;
     // The browser's Reload is of the page on screen (reload_as, a form sent
     // again): its document.referrer goes with it, though its Referer names
     // nothing. A page's own location.reload() is told what its request

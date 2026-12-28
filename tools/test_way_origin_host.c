@@ -1627,7 +1627,7 @@ static void metadata(void)
 
     // The browser's Reload: the preset's Cache-Control first, on any hop;
     // never on a preflight, never for a preset without one.
-    static const way_identity_t reloads = {.language = "en", .reload_cache_control = "max-age=0"};
+    static const way_identity_t reloads = {.language = "en", .fresh_cache_control = "max-age=0"};
     m = navigation_from(WAY_BY_PERSON, "https://a.test/p");
     m.reload = true;
     expect_text("reload: the preset's Cache-Control leads",
@@ -1644,6 +1644,64 @@ static void metadata(void)
     m.reload = true;
     expect_text("reload: a preset without the line sends none",
                 line_value(hop_lines(&m, &hinted, "http://a.test/x", false), "Cache-Control"), "<absent>");
+    // A navigation that began as a form's POST says it too, once.
+    m = navigation_from(WAY_BY_PAGE, "https://a.test/p");
+    m.posted = true;
+    expect_text("posted: the preset's Cache-Control leads",
+                hop_lines(&m, &reloads, "http://a.test/s", false),
+                "Cache-Control: max-age=0\r\nUpgrade-Insecure-Requests: 1\r\nAccept-Language: en\r\n");
+    m.reload = true;
+    expect_text("posted: and once on its Reload",
+                hop_lines(&m, &reloads, "http://a.test/s", false),
+                "Cache-Control: max-age=0\r\nUpgrade-Insecure-Requests: 1\r\nAccept-Language: en\r\n");
+
+    // A NAVIGATION'S POST NAMES ITS PAGE (ORIGIN.md § 11): the rows Chrome
+    // 159 gave (the kit's origin_c1, origin_c2 and origin_c1b). "-": none.
+    static const struct { const char *name, *page; way_initiator_t by; const char *to; bool left; const char *want; } names[] = {
+        {"its own host", "https://a.test/p", WAY_BY_PAGE, "https://a.test/s", false, "https://a.test"},
+        {"a person's press", "https://a.test/p", WAY_BY_PERSON, "https://a.test/s", false, "https://a.test"},
+        {"another site", "https://a.test:8443/p", WAY_BY_PAGE, "https://b.test/s", false, "https://a.test:8443"},
+        {"http to http", "http://a.test/p", WAY_BY_PAGE, "http://b.test/s", false, "http://a.test"},
+        {"http to https", "http://a.test/p", WAY_BY_PAGE, "https://a.test/s", false, "http://a.test"},
+        {"https to http", "https://a.test/p", WAY_BY_PAGE, "http://a.test/s", false, "null"},
+        {"a load that left the asked origin", "https://a.test/p", WAY_BY_PAGE, "https://b.test/s", true, "null"},
+        {"the same, come back", "https://a.test/p", WAY_BY_PAGE, "https://a.test/s", true, "null"},
+        {"an opaque document", "data:text/html,", WAY_BY_PAGE, "https://a.test/s", false, "null"},
+        {"nobody's document", "https://a.test/p", WAY_BY_BROWSER, "https://a.test/s", false, "-"},
+        {"nobody's document, a load that left", "https://a.test/p", WAY_BY_BROWSER, "https://a.test/s", true, "-"},
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        char name[96], said[WAY_ORIGIN_TEXT_MAX] = "-";
+        way_origin_t to;
+        way_origin_of(names[i].to, 0, &to);
+        m = navigation_from(names[i].by, names[i].page);
+        if (!way_navigation_origin(&m, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, names[i].left, &to, said,
+                                   sizeof(said)))
+            snprintf(said, sizeof(said), "-");
+        snprintf(name, sizeof(name), "a navigation's origin: %s", names[i].name);
+        expect_text(name, said, names[i].want);
+    }
+    // And by the policy it goes under, from https://a.test/p (the kit's
+    // co1-origin; the last row is the default's, said by nobody).
+    static const struct { way_policy_t policy; const char *name, *to; bool left; const char *want; } hides[] = {
+        {WAY_POLICY_NO_REFERRER, "no-referrer, its own host", "https://a.test/s", false, "null"},
+        {WAY_POLICY_NO_REFERRER, "no-referrer, another site", "https://b.test/s", false, "null"},
+        {WAY_POLICY_SAME_ORIGIN, "same-origin, its own host", "https://a.test/s", false, "https://a.test"},
+        {WAY_POLICY_SAME_ORIGIN, "same-origin, its host's other port", "https://a.test:8443/s", false, "null"},
+        {WAY_POLICY_UNSAFE_URL, "unsafe-url, another site", "https://b.test/s", false, "https://a.test"},
+        {WAY_POLICY_UNSAFE_URL, "unsafe-url, a load that left", "https://b.test/s", true, "null"},
+        {WAY_POLICY_UNSAID, "unsaid, https to http", "http://a.test/s", false, "null"},
+    };
+    for (size_t i = 0; i < sizeof(hides) / sizeof(hides[0]); i++) {
+        char name[96], said[WAY_ORIGIN_TEXT_MAX] = "-";
+        way_origin_t to;
+        way_origin_of(hides[i].to, 0, &to);
+        m = navigation_from(WAY_BY_PAGE, "https://a.test/p");
+        if (!way_navigation_origin(&m, hides[i].policy, hides[i].left, &to, said, sizeof(said)))
+            snprintf(said, sizeof(said), "-");
+        snprintf(name, sizeof(name), "a navigation's origin under %s", hides[i].name);
+        expect_text(name, said, hides[i].want);
+    }
 
     // Too little room: nothing, not part of it.
     m = navigation_from(WAY_BY_BROWSER, "https://a.test/p");
