@@ -5919,9 +5919,9 @@ static void door_sandbox_invariant_cases(door_settled_fn settled)
         "frames door sandbox keep: the born window sets timers");
     door_check(os64_dom_timer_next(blank.binding) != UINT64_MAX, "frames door sandbox keep: they are queued");
     os64_dom_keep_arrival_t lacking_arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
-        WAY_SANDBOX_SCRIPTS, NULL, 0};
+        WAY_SANDBOX_SCRIPTS, NULL, WAY_POLICY_UNSAID, 0};
     os64_dom_keep_arrival_t tuple_arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE, NULL, NULL,
-        WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_ORIGIN, NULL, 0};
+        WAY_SANDBOX_POINTER_LOCK | WAY_SANDBOX_ORIGIN, NULL, WAY_POLICY_UNSAID, 0};
     door_check(!os64_dom_context_keep_prepare(context, 1, blank.binding, &lacking_arrival, &out) &&
         out.status == OS64_JS_BAD_ARGUMENT, "frames door sandbox keep: an arrival lacking the parent's bit is refused");
     door_check(!os64_dom_context_keep_prepare(context, 1, blank.binding, &tuple_arrival, &out) &&
