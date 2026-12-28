@@ -497,7 +497,8 @@ static bool script_followed(const yonder_scripts_t *source, const os64_dom_follo
             if (form || !root_link_beside(page_scripts(p), p, ask->link))
                 return false;
         } else if (form) {
-            form_sent(p, target, ask->form, NAV_GO, ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE);
+            form_sent(p, target, ask->form, NAV_GO, ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE,
+                      WAY_POLICY_UNSAID);
         } else {
             frame_link_followed(p, target, ask->link, ask->blob, ask->user_activated);
         }

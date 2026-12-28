@@ -574,9 +574,9 @@ typedef struct os64_dom_follow {
  * `url` is the address assigned, and `blob` its entry when it is a blob:
  * one, taken inside the call as the standard parses it, so a page that
  * assigns and revokes on the next line still navigates; empty for a FOLLOW
- * and a SUBMIT. `referrer_policy` is what a URL's or a REPLACE's request
- * goes under: the document's as it stood at the ask, or no-referrer for
- * open()'s `noreferrer`. */
+ * and a SUBMIT. `referrer_policy` is what the request goes under: the
+ * document's as it stood at the ask, or no-referrer for open()'s
+ * `noreferrer`; a FOLLOW's `link` may name another, which outranks it. */
 typedef struct {
     os64_dom_navigation_kind_t kind;
     const os64_html_node_t *node;

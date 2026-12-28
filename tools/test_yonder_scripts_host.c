@@ -94,6 +94,7 @@ static int fake_fed_session, fake_fed_media, fake_fed_buffer, fake_fed_evicts;
  * address its Referer is made from ("" for none). */
 static int fake_media_opens;
 static char fake_media_url[256], fake_media_referrer[256];
+static way_policy_t fake_media_policy;      /* and the policy it is made under */
 static way_origin_t fake_media_origin;
 static bool fake_media_prohibits_mixed;
 yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
@@ -102,6 +103,7 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     fake_media_prohibits_mixed = r->prohibits_mixed;
     snprintf(fake_media_url, sizeof(fake_media_url), "%s", r->url);
     snprintf(fake_media_referrer, sizeof(fake_media_referrer), "%s", r->referrer != NULL ? r->referrer : "");
+    fake_media_policy = r->policy;
     fake_media_origin = r->origin;
     if (r->fed)
         return fake_fed_on ? (yonder_media_t *)&fake_fed_session : NULL;
@@ -5407,6 +5409,7 @@ static way_head_t stream_head(const char *type, const char *charset, bool posted
     os64_strcopy(h.charset,sizeof(h.charset),charset);
     os64_strcopy(h.url,sizeof(h.url),"http://fixture.test/final");
     h.posted=posted; h.body=os64_streq(type,"text/html") ? WAY_BODY_HTML : WAY_BODY_TEXT;
+    h.referrer_policy=WAY_POLICY_UNSAID;
     return h;
 }
 static void stream_post_body(const uint8_t *bytes, size_t len, size_t chunk) {
@@ -24359,6 +24362,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_no_content.inc"
 #include "test_yonder_frames_abort.inc"
 #include "test_yonder_csp_sandbox.inc"
+#include "test_yonder_referrer_policy.inc"
 #include "test_yonder_link_asks.inc"
 #include "test_yonder_script_asks.inc"
 #include "test_yonder_followed.inc"
@@ -24416,6 +24420,7 @@ int main(void)
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
          * =files a file aimed at a frame,
+         * =policy the referrer policy each kind of request goes under,
          * =pictures what a frame's scripts are told of its pictures,
          * =svg getBBox answered from the layout, =javascript a frame's
          * javascript: address and the document its string makes, =events a frame's load and its
@@ -24482,6 +24487,8 @@ int main(void)
             frames_module_cases();
         } else if (os64_streq(only,"module-requests")) {
             module_request_cases();
+        } else if (os64_streq(only,"policy")) {
+            referrer_policy_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25084,6 +25091,7 @@ int main(void)
     frames_blank_cases();
     frames_sandbox_cases();
     csp_sandbox_cases();
+    referrer_policy_cases();
     frames_blob_cases();
     frames_local_cases();
     frame_file_cases();

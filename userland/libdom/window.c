@@ -133,6 +133,7 @@ void d_follow(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_
     dom->navigation.link = ask.link;
     dom->navigation.form = ask.form;
     dom->navigation.blob = ask.blob;
+    dom->navigation.referrer_policy = dom->referrer_policy;
     if (ask.form != NULL && ask.form->invalid != NULL) {
         dom->navigation.node = ask.form->invalid;
         os64_html_hold(dom->document, dom->navigation.node);

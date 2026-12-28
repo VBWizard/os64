@@ -14366,7 +14366,8 @@ static void click_back(os64_ui_widget_t *w, void *user);
 static void click_forward(os64_ui_widget_t *w, void *user);
 static void click_reload(os64_ui_widget_t *w, void *user);
 static void reload_as(way_initiator_t by);
-static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by);
+static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by,
+                            way_policy_t document);
 static void follow_link(int32_t link);
 static os64_page_link_ask_t *page_link_read(Page *p, const os64_html_node_t *node);
 static void download_ask_page(const char *url, const char *disposition);
@@ -22781,8 +22782,11 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 // script sends the form before its page has completely loaded
 // (navigation_perform). What libpage refused is said in the document it is
 // of (form_refusal_say), the focus on an invalid control's widget in a frame
-// as at the root.
-static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
+// as at the root. `policy` is the root's referrer policy as it stood when
+// its form was sent, for one its binding kept until now; WAY_POLICY_UNSAID
+// for one sent now, under the policy as it stands.
+static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by,
+                      way_policy_t policy)
 {
     if (ask == NULL) {
         say_failed(frames_diag(p), "form refused", os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY));
@@ -22806,7 +22810,7 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     g.chain = 0;
     way_origin_t storage;
     const way_origin_t *initiator;
-    Referrer from = page_navigation_from(&storage, &initiator);
+    const Referrer from = referrer_as(page_navigation_from(&storage, &initiator), policy);
     request_navigate(&request, kind, WAY_ASK_SEND, from, initiator, by, g.page.diag);
 }
 
@@ -22841,7 +22845,7 @@ static void form_send(Page *p, int32_t control, os64_page_activation_t how)
     os64_page_what_t what = {how, control, 0, 0};
     size_t cap;
     os64_page_form_ask_t *ask = os64_page_form_read(page_model(p), what, false, page_address(p, &cap));
-    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON);
+    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON, WAY_POLICY_UNSAID);
 }
 
 // A person's submission whose submit event `p`'s scripts have heard and let
@@ -22859,7 +22863,7 @@ static void form_send_decided(Page *p, const os64_html_node_t *form, const os64_
                                     ? os64_page_form_ask(page_doc(p), base, page_address(p, &cap),
                                                          os64_page_shared_state(page_model(p)), form, button, validated)
                                     : NULL;
-    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON);
+    form_sent(p, form_aimed(p, ask), ask, NAV_GO, WAY_BY_PERSON, WAY_POLICY_UNSAID);
 }
 
 // The byte offset in a password's value of its `chars`th character, the
@@ -29583,14 +29587,15 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
     case OS64_DOM_NAVIGATE_FOLLOW:
         if (shown && (ask->link == NULL || !blob_follow(ask->link, ask->blob)))
             follow_link_ask(ask->link, ask->user_activated ? WAY_ASK_NEVER : WAY_ASK_GO,
-                            ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE);
+                            ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, ask->referrer_policy);
         return;
     case OS64_DOM_NAVIGATE_SUBMIT:
         // A form sent before its page has completely loaded replaces the
         // page's entry, as an address does.
         if (shown)
             form_sent(&g.page, &g.page, ask->form, page_navigation_replaces(&g.page, false) ? NAV_REFRESH : NAV_GO,
-                      ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE);
+                      ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE,
+                      way_policy_or(ask->referrer_policy, WAY_POLICY_UNSAID));
         else
             os64_page_form_ask_free(ask->form);
         return;
@@ -39501,12 +39506,13 @@ static void follow_link(int32_t link)
 
 // A link whose click libdom made, a person's or a script's, as that click
 // read it; NULL, a click that had no memory to read it, follows nothing and
-// says so.
-static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by)
+// says so. `document` is the page's referrer policy as it stood at the click.
+static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by,
+                            way_policy_t document)
 {
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate_link_ask(page_model(&g.page), link, &request);
-    link_followed(verdict, request, link_policy(link), ask, by);
+    link_followed(verdict, request, way_policy_or(link_policy(link), document), ask, by);
 }
 
 // An `input type=image` is a picture that sends its form: libflow gave it
