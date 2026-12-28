@@ -275,9 +275,10 @@ static links_t *s_links;
 // line's sentence when the key was there and could not be taken.
 static links_popups_t s_popups = LINKS_POPUPS_ASK;
 static const char *s_popups_refused;
-// Links and forms aimed at a new window that went in their own under
-// `popups = off`, for the record.
+// Links and forms aimed at a window that went in their own, under
+// `popups = off` or by a form's size (aimed_page), for the record.
 static uint64_t s_aimed_in_place;
+#define FORM_TOO_LARGE_FOR_WINDOW "That form is too large to send to another window; its answer opened here."
 
 // WHAT YONDER SAYS OF ITSELF, a line on its own terminal (slot 1). An
 // opened window's slot 1 is its link to its opener, where a stray line
@@ -1901,6 +1902,10 @@ typedef struct Page {
     // The form whose reply this is, when the reply was to a POST: what
     // Reload sends again. Its url is NULL otherwise.
     os64_page_request_t sent;
+    // This page answers a form too large for the window it was aimed at
+    // (os64_page_request_t.in_place), through a redirect too, where `sent`
+    // is not kept: its standing line says so.
+    bool answers_in_place;
     BoxScroll *box_scrolls;
     int32_t nbox_scrolls, cap_box_scrolls;
     // THE PAGE'S PLACE IN THE SESSION (MODERN_WEB.md § Slice 1b; the
@@ -2015,7 +2020,8 @@ static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
 static void window_host_going(const yonder_scripts_t *host);
 static void window_question_raise(void);
-static void windows_aimed(Page *p, const char *address, admit_t door, way_policy_t word, bool pressed);
+static void windows_aimed(Page *p, const char *address, const links_sent_t *sent, admit_t door, way_policy_t word,
+                          bool pressed);
 static bool windows_finds(Page *p, const char *name);
 
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out)
@@ -5317,7 +5323,8 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // base URL (`base`, NULL for none) and encryption, which an about:blank it
 // asks a frame for is made of (Page.frame_asked);
 // `by_person`, a person's input on it asked rather than the page itself,
-// which the request says (WAY_BY_PERSON, Sec-Fetch-User);
+// which the request says (WAY_BY_PERSON, Sec-Fetch-User), or, for another
+// window's ask, that window's activation (windows_navigate);
 // `replace`, the navigation replaces the target's entry, as libdom decided
 // it (replace(), or the target not yet loaded and no activation);
 // `replace_asked`, replace() itself, the one of the two a fragment
@@ -5333,10 +5340,10 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // else the asking document's at the ask. `policies`, that document's own at
 // the ask, borrowed, for the about:blank, data: or blob: document it asks a
 // frame for; for about:srcdoc, those of the document holding the iframe.
-// `request`, a link followed or a form sent (Followed), the caller's, what
-// a load wants of it moved out: its method, body and type, and `way`, how
-// libway judges it for a root. NULL is an address alone: a GET, judged as
-// the page's own (WAY_ASK_GO).
+// `request`, a link followed or a form sent (Followed), or another window's
+// form (windows_navigate), the caller's, what a load wants of it moved out:
+// its method, body and type, and `way`, how libway judges it for a root.
+// NULL is an address alone: a GET, judged as the page's own (WAY_ASK_GO).
 // `own`, the target's document asks this of itself, so a javascript:
 // address has no two origins to compare (frame_js_ask).
 // `sandbox`, the asking document's sandbox word at the ask (Page.sandbox),
@@ -14172,8 +14179,10 @@ static void say_laid_out(uint64_t ms)
                   flow_incomplete(g.page.tree) ? " - INCOMPLETE: the layout stopped partway" : "");
     size_t used = os64_strlen(tail) + STATUS_MODES_ROOM;
     size_t head = used < sizeof(line) ? sizeof(line) - used : 1;
-    os64_snprintf(line, head, "%s%s%s", g.page.way.url, g.page.way.note[0] ? " - " : "",
-                  g.page.way.note);
+    // A form that did not go where it was aimed comes before the address,
+    // which could push it off the row.
+    os64_snprintf(line, head, "%s%s%s%s", g.page.answers_in_place ? FORM_TOO_LARGE_FOR_WINDOW " " : "",
+                  g.page.way.url, g.page.way.note[0] ? " - " : "", g.page.way.note);
     os64_strcopy(line + os64_strlen(line), sizeof(line) - os64_strlen(line), tail);
     status_rest(line);
     // A layout may change what the cost rule stops.
@@ -15491,6 +15500,7 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
     } else {
         way_metadata_navigation(&asked, by, &from);
         asked.policy = referrer.policy;
+        asked.unopened = request != NULL && request->unopened && kind != NAV_RELOAD;
     }
     // A QUESTION IS ABOUT THE PAGE ON SCREEN, and going anywhere leaves it:
     // whoever asked, it goes (a form's request with it) before this goes.
@@ -22807,7 +22817,7 @@ static void form_refusal_say(Page *p, const os64_page_form_ask_t *ask)
         os64_ui_set_focus(&g.ui, failed->w);
 }
 
-static Page *form_aimed(Page *p, const os64_page_form_ask_t *ask);
+static Page *form_aimed(Page *p, os64_page_form_ask_t *ask);
 static void frame_followed(Page *c, Page *target, os64_page_request_t *request, admit_t door, bool link,
                            way_policy_t word, os64_dom_blob_t *blob, bool by_person);
 
@@ -22823,7 +22833,10 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 // of (form_refusal_say), the focus on an invalid control's widget in a frame
 // as at the root. The root's own goes under the page's referrer policy as it
 // stands here, after the task that sent it, and not at the ask as a link's
-// does (Chrome 159, refpol v-submit).
+// does (Chrome 159, refpol v-submit). A form's `rel=noreferrer` counts only
+// where it goes to a window (Chrome 159: windows_ask), and for one kept in its
+// own place by its size (in_place), which a window would have hidden: a
+// form's size changes nothing about who is told.
 static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
 {
     if (ask == NULL) {
@@ -22837,10 +22850,15 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     }
     os64_page_request_t request = ask->request;
     os64_memset(&ask->request, 0, sizeof(ask->request));
+    // The page's own answer says it again, on its standing line
+    // (say_laid_out); a frame's has none.
+    if (request.in_place)
+        status_rest(FORM_TOO_LARGE_FOR_WINDOW);
+    // The door's name is the ask's.
+    const admit_t door = admit_door(ask->target, ask->rel);
+    const way_policy_t word = request.in_place && door.noreferrer ? WAY_POLICY_NO_REFERRER : WAY_POLICY_UNSAID;
     if (p->parent != NULL || target != p) {
-        // The door's name is the ask's.
-        frame_followed(p, target, &request, admit_door(ask->target, ask->rel), false, WAY_POLICY_UNSAID, NULL,
-                       by == WAY_BY_PERSON);
+        frame_followed(p, target, &request, door, false, word, NULL, by == WAY_BY_PERSON);
         os64_page_form_ask_free(ask);
         return;
     }
@@ -22849,7 +22867,7 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     way_origin_t storage;
     const way_origin_t *initiator;
     const Referrer from = page_navigation_from(&storage, &initiator);
-    request_navigate(&request, kind, WAY_ASK_SEND, from, initiator, by, g.page.diag);
+    request_navigate(&request, kind, WAY_ASK_SEND, referrer_as(from, word), initiator, by, g.page.diag);
 }
 
 // THE SANDBOX'S FORMS (IFRAME.md § Sandbox): whether document `p`'s
@@ -29518,9 +29536,9 @@ static bool blob_follow(const os64_page_link_ask_t *link, os64_dom_blob_t *blob)
 // (NULL: the origin of `from`, which is a root page's own), `base` what
 // the address is read against, `by` who asked, and `record` takes a
 // refusal's line. `followed`, a link or a form a frame of the page's sent
-// here, is what is sent, judged with `way`: taken by the request, and left
-// the caller's where nothing is. NULL makes a GET of `url`, judged as the
-// page's own (WAY_ASK_GO).
+// here, or a form another window did, is what is sent, judged with `way`:
+// taken by the request, and left the caller's where nothing is. NULL makes a
+// GET of `url`, judged as the page's own (WAY_ASK_GO).
 static void page_go_url(const yonder_scripts_t *host, const char *url, bool replace_asked, bool replaces,
                         bool shown, Referrer from, const way_origin_t *initiator, const char *base,
                         way_initiator_t by, yonder_diag_t *record, os64_page_request_t *followed, way_ask_t way)
@@ -35515,6 +35533,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         os64_strcopy(fresh.way.note, sizeof(fresh.way.note), noted.note);
         fresh.way.posted = noted.posted;
     }
+    fresh.answers_in_place = g.stream.has_sent && g.stream.sent.in_place;
     if (fresh.way.posted && g.stream.has_sent) {
         fresh.sent = g.stream.sent;     // moved: stream_drop frees nothing
         g.stream.has_sent = false;
@@ -40843,7 +40862,7 @@ static void popups_use(yonder_popups_t popups)
         window_question_end(LINKS_SAY_WITHDRAW);
     status_rest("Windows are off: the window the page asked for was not opened.");
 }
-// An opened window's start records (links_start_t is about 46 KiB, so
+// An opened window's start records (links_start_t is about 80 KiB, so
 // static storage).
 static links_start_t s_start;
 // THE WINDOW'S NAME (window.name). A window's name outlives its documents,
@@ -41381,7 +41400,8 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, way_polic
 
 // A link or a form aimed at a window (admit.h): the one open by its name
 // goes to `address`, or a new one opens there, with no features and no
-// handle held. A new one is linked as `door` says, to `p`'s browsing
+// handle held; `sent`, borrowed, is what a POST sends with it, NULL for a
+// GET. A new one is linked as `door` says, to `p`'s browsing
 // context, which a frame no script has touched is given here (frame_join).
 // A frame that can be given none opens it unlinked, as nothing could be its
 // opener, and its name is not found again (DEBTS.md). A page without
@@ -41389,7 +41409,8 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, way_polic
 // next time, and none for rel=opener, there being no one to be its opener.
 // `pressed`: the person's own press or submit, never asked about, and shown
 // where it went when that is a window already open. `word`: windows_ask's.
-static void windows_aimed(Page *p, const char *address, admit_t door, way_policy_t word, bool pressed)
+static void windows_aimed(Page *p, const char *address, const links_sent_t *sent, admit_t door, way_policy_t word,
+                          bool pressed)
 {
     const bool named = door.door == ADMIT_NAMED;
     bool linked = door.linked;
@@ -41400,7 +41421,7 @@ static void windows_aimed(Page *p, const char *address, admit_t door, way_policy
     if (p->parent != NULL && p->frame_host != NULL)
         os64_dom_context_asked_window(yonder_frame_context(p->frame_host));
     links_open_ask_t ask = {
-        .context = windows_filed(p), .address = address, .name = named ? door.name : "",
+        .context = windows_filed(p), .address = address, .sent = sent, .name = named ? door.name : "",
         .name_length = named ? os64_strlen(door.name) : 0, .width = -1, .height = -1,
         .noopener = !linked, .noreferrer = door.noreferrer, .pressed = pressed};
     links_token_t token;
@@ -41543,7 +41564,7 @@ static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, c
             windows_origin_text(p, initiator, sizeof(initiator));
         const Referrer from = p != NULL ? page_referrer(p) : (Referrer){"", WAY_POLICY_NO_REFERRER};
         a = links_navigate(s_links, link, ask->address, ask->replace, from.page, (uint8_t)from.policy, initiator,
-                           yonder_scripts_activation_transient(host));
+                           yonder_scripts_activation_transient(host), NULL);
         if (a == LINKS_IS_JAVASCRIPT) {
             status_rest("A page asked another window to go to a javascript: address; it was refused.");
             return OS64_DOM_LINK_OK;
@@ -41695,14 +41716,47 @@ static void windows_retiring(void *opaque, const yonder_scripts_t *root)
         links_cluster_retired(s_links, root);
 }
 
+// The request of a NAVIGATE that is a POST, for `address`, into `out`: its
+// type and body copied from the record. A downgrade is one if either the
+// asker says so or `from` shows it: the asker knows it where `from` is
+// empty, and its silence quiets nothing `from` shows. False when memory
+// ran out, with nothing in `out` to free.
+static bool windows_request(const owl_navigate_t *navigate, char *address, const char *from, os64_page_request_t *out)
+{
+    size_t n = before_fragment(address);
+    const char hash = address[n];
+    address[n] = '\0';
+    bool made = request_for(address, from, out);
+    address[n] = hash;
+    char *type = made ? os64_malloc(navigate->type.length + 1) : NULL;
+    void *body = made && navigate->body.length != 0 ? os64_malloc(navigate->body.length) : NULL;
+    out->content_type = type;
+    out->body = body;
+    out->has_fragment = made && hash != '\0';
+    if (out->has_fragment)
+        out->fragment = copy_text(address + n + 1);
+    if (!made || type == NULL || (navigate->body.length != 0 && body == NULL) ||
+        (out->has_fragment && out->fragment == NULL)) {
+        os64_page_request_free(out);
+        return false;
+    }
+    span_text(navigate->type, type, navigate->type.length + 1);
+    if (body != NULL)
+        os64_memcpy(body, navigate->body.bytes, navigate->body.length);
+    out->body_len = navigate->body.length;
+    out->method = OS64_PAGE_METHOD_POST;
+    out->downgrade = out->downgrade || (navigate->bits & OWL_NAVIGATE_DOWNGRADE) != 0;
+    return true;
+}
+
 // A NAVIGATE the other window sent, performed as a navigation its
 // initiator asked: the Referer, the fetch metadata and a downgrade judged
 // from `from` and the initiator, as a script's own navigation is
-// (WINDOW_OPEN.md § 7). A frame-filed link's navigates its frame.
+// (WINDOW_OPEN.md § 7), a form's POST judged as a form's is where it was
+// sent (windows_request). A frame-filed link's navigates its frame.
 static void windows_navigate(void *opaque, links_token_t link, const void *context, const owl_navigate_t *navigate)
 {
     (void)opaque;
-    (void)link;
     static char address[OWL_ADDRESS_MAX + 1], from[OWL_ADDRESS_MAX + 1], initiator[OWL_ORIGIN_MAX + 1];
     Page *p = context != NULL ? page_of_context(context) : &g.page;
     if (p == NULL || navigate->address.length == 0)
@@ -41719,11 +41773,28 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     // does, so a document made of it is held to no
     // Content-Security-Policy (DEBTS.md). Nor does its sandbox word.
     bool activated = (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0;
+    const bool posts = (navigate->bits & OWL_NAVIGATE_POST) != 0;
+    os64_page_request_t request = {0};
+    if (posts && !windows_request(navigate, address, from, &request)) {
+        say_failed(frames_diag(p), "form refused", os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY));
+        return;
+    }
+    // The window's own start comes from no link (windows_start).
+    const bool starts = link == LINKS_NO_TOKEN, unopened = (s_start.hello.bits & OWL_HELLO_NOOPENER) != 0;
+    request.unopened = posts && starts && unopened;
+    // The asker's activation is what Sec-Fetch-User says, as in HTML. A form
+    // that starts a window with an opener says none, as in Chrome 159, where
+    // starting the window has used it up; a link says it there. A GET's
+    // record does not say which of the two asked, and is read as a link's.
+    const bool by_person = activated && !(posts && starts && !unopened);
     const way_policy_t policy = (way_policy_t)navigate->referrer_policy;
     PageAsk ask = {.from = from, .policy = policy, .origin = &origin,
                    .replace = replace || page_navigation_replaces(p, activated), .replace_asked = replace,
-                   .policies = {NULL, policy}, .way = WAY_ASK_GO, .activated = activated};
+                   .policies = {NULL, policy}, .by_person = by_person, .request = posts ? &request : NULL,
+                   .way = posts ? WAY_ASK_SEND : WAY_ASK_GO, .activated = activated};
     page_navigate(p, address, &ask);
+    if (posts)
+        os64_page_request_free(&request);
 }
 
 // The window's document now, for the other windows' mirrors of it, when it

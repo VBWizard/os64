@@ -62,6 +62,13 @@ static const char *const kChromeNavigate =
     "Connection, Content-Length, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
     "Upgrade-Insecure-Requests, Content-Type, User-Agent, Origin, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, "
     "Sec-Fetch-User, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
+// One the browser itself starts (WAY_ORDER_BROWSER): a POST's Content-Type
+// after its Origin, over HTTP/1.1 and HTTP/2 alike (the kit's
+// frames-f3/named chrome_swap and chrome_swap_more; Chrome 159).
+static const char *const kChromeBrowser =
+    "Connection, Content-Length, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
+    "Upgrade-Insecure-Requests, User-Agent, Origin, Content-Type, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, "
+    "Sec-Fetch-User, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
 // A page's own requests, no-cors and cors alike (capture-02..06, -08),
 // and a worker's, which carry no hints and keep the rest in these places
 // (WORKERS.md § Fetch).
@@ -152,7 +159,8 @@ static const yonder_agent_preset_t kPresets[] = {
       .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
                  [WAY_DEST_STYLE] = "text/css,*/*;q=0.1", [WAY_DEST_SCRIPT] = "*/*",
                  [WAY_DEST_IMAGE] = "image/*,*/*;q=0.8", [WAY_DEST_EMPTY] = "*/*", [WAY_DEST_WORKER] = "*/*"},
-      .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_NO_CORS] = kChromeRequest,
+      .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_BROWSER] = kChromeBrowser,
+                [WAY_ORDER_NO_CORS] = kChromeRequest,
                 [WAY_ORDER_CORS] = kChromeRequest, [WAY_ORDER_PREFLIGHT] = kChromePreflight,
                 [WAY_ORDER_WORKER] = kChromeWorker},
       .h2 = &kChromeH2,

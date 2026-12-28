@@ -436,13 +436,13 @@ typedef enum {
     // Reload replay the entry's own asking instead (way_crumb_t.asked), and
     // are this only for an entry that kept none.
     WAY_BY_BROWSER = 0,
-    // A person, on the page: a link followed, a form sent. The page's site,
-    // and a person's.
+    // A person, on the page: a link followed, a form sent, another window
+    // sent somewhere by their act. The page's site, and a person's.
     WAY_BY_PERSON,
     // The page itself: a refresh, a script. The page's site, and nobody's
     // in yonder: HTML gives a script's navigation the person's activation
     // when it runs inside their gesture (transient activation), which
-    // yonder does not track, so it under-claims there (DIVERGENCES).
+    // yonder does not ask here, so it under-claims (DIVERGENCES).
     WAY_BY_PAGE,
 } way_initiator_t;
 
@@ -465,6 +465,9 @@ typedef struct {
     // whatever method a redirect has left it (way_open says which): on
     // either the preset's fresh_cache_control goes.
     bool reload, posted;
+    // On a form's POST, it starts a window that has no opener, which its
+    // maker sets. The order of its lines follows it (WAY_ORDER_BROWSER).
+    bool unopened;
     // The referrer policy a page's navigation was asked for under, kept for
     // the browser's Reload, whose Referer names nothing: a form it sends
     // again names its document's Origin as the first sending did.
@@ -509,9 +512,12 @@ bool way_navigation_origin(const way_metadata_t *m, way_policy_t policy, bool le
 // (WIRE.md § 2, as built): Chrome orders a navigation's one way and every
 // request a page makes another, its preflight a third and a worker's
 // script a fourth; Firefox orders a navigation, a no-cors request, a cors
-// one and a preflight each its own.
+// one and a preflight each its own. A navigation Chrome's own process
+// starts, and not a page's, has a fifth: its Reload's, and the first of a
+// window with no opener.
 typedef enum {
     WAY_ORDER_NAVIGATE = 0,     // a navigation: a page's or a frame's
+    WAY_ORDER_BROWSER,          // a navigation the browser itself starts, as above
     WAY_ORDER_NO_CORS,          // a picture, a sheet, a script, a font, a no-cors fetch
     WAY_ORDER_CORS,             // a cors or same-origin fetch
     WAY_ORDER_PREFLIGHT,        // a CORS preflight

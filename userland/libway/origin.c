@@ -1393,9 +1393,9 @@ void way_metadata_navigation(way_metadata_t *m, way_initiator_t by, const way_or
     // Fetch Metadata § 2.4: a navigation request whose user-activation is
     // true. HTML's "create navigation params by fetching" sets it once,
     // from the source's transient activation, before the fetch, and its
-    // redirects are the same request, so it holds on every hop. yonder
-    // tracks no transient activation: a person's own act is one, a page's
-    // script never (way_initiator_t).
+    // redirects are the same request, so it holds on every hop. Here the
+    // caller's word is that activation: WAY_BY_PAGE has none
+    // (way_initiator_t).
     m->activation = by != WAY_BY_PAGE;
 }
 
@@ -1441,7 +1441,7 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 way_order_t way_order_of(const way_metadata_t *m)
 {
     if (way_dest_navigates(m->dest))
-        return WAY_ORDER_NAVIGATE;
+        return m->reload || m->unopened ? WAY_ORDER_BROWSER : WAY_ORDER_NAVIGATE;
     if (m->preflight)
         return WAY_ORDER_PREFLIGHT;
     if (m->dest == WAY_DEST_WORKER)
@@ -1458,6 +1458,9 @@ const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m
     // asking for one is taken to order it as its cors requests.
     if (order == WAY_ORDER_WORKER && id->order[order] == NULL)
         order = WAY_ORDER_CORS;
+    // A browser that orders its navigations one way has no row for these.
+    if (order == WAY_ORDER_BROWSER && id->order[order] == NULL)
+        order = WAY_ORDER_NAVIGATE;
     return id->order[order];
 }
 
