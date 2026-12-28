@@ -84,6 +84,11 @@ mutants = [
     ('workers-not-waited-for', RUNNER,
      '        if(at!=YONDER_WORKERS_RUNNING) return true;',
      '        return true;', PROOF),
+    # § 3: what two workers send at once is in the order their threads were
+    # made.
+    ('last-thread-first', 'tools/test_yonder_scripts_host.c',
+     '    return now << 40 | s_link_thread_order << 24 | count;',
+     '    return now << 40 | (0xffff - s_link_thread_order) << 24 | count;', PROOF),
     # § 3: a turn that leaves the page's scripts a task is followed by
     # another before the clock moves or the page is called quiet.
     ('task-owed-not-turned', RUNNER,

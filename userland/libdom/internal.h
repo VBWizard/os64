@@ -573,6 +573,9 @@ struct DTimer {
     /* Callable reporting provenance; the timer queue still owns activity. */
     os64_dom_t *report_owner;
     uint64_t due, delay;
+    /* Its place among the queued tasks (os64_dom_task_number), had once it
+     * waits for no time: 0 before that. */
+    uint64_t number;
     uint32_t id, nesting;
     /* The callback's script (d_callback_script); a string's is the page's. */
     uint32_t script;
@@ -1251,7 +1254,10 @@ struct os64_dom {
     DValue *invoking_entry;
     const os64_js_callback_t *invoking_capture;
     os64_js_realm_t *invoking_realm;
-    DTimer *timers;
+    /* The numbered timers first, in their order, `timers_queued` the last of
+     * them (NULL for none); then those still waiting for their time, by it
+     * (timer.c). */
+    DTimer *timers, *timers_queued;
     size_t timer_count;
     uint32_t timer_id, timer_nesting;
     /* The timers' sites (os64_dom_timer_sites): NULL while off; and the
@@ -2513,6 +2519,10 @@ void d_timer_free(os64_dom_t *dom);
  * Cancelling an id that has fired, or 0, does nothing. */
 d_owner_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay, uint32_t *id);
 void d_timer_cancel(os64_dom_t *dom, uint32_t id);
+/* The numbers (os64_dom_task_number) of the first queued timer and the first
+ * queued message, UINT64_MAX for none. */
+uint64_t d_timer_number(const os64_dom_t *dom);
+uint64_t d_message_number(const os64_dom_t *dom);
 /* A page's function called once with `argument`, in a task of its own: a
  * timeout of no delay made by setTimeout's own steps, so what those do
  * for a handler the page set they do for this one (its settings captured,

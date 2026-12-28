@@ -3153,13 +3153,49 @@ of the table (LIBDOM.md § P2b's rows has every rule):
   HTML's computeDeadline (50 ms, or the next timer) has not passed, read
   again at every `timeRemaining()`; a `timeout` is a timer of the
   window's, which calls the callback timed out if no period ran it first.
-- **yonder** runs a page's posted messages and due timers by when each was
-  queued, a timer first on a tie, in every page's turn (`queued_task`),
-  the view's events first in a turn once a rendering opportunity while
+- **yonder** runs a page's posted messages and due timers in the order
+  they were queued (§ The order of the queued tasks, below), in every
+  page's turn (`queued_task`), the view's events first in a turn once a rendering opportunity while
   those keep coming (`yonder_scripts_view_due`), and the shown page's idle
   callbacks when its turn finds nothing else to run;
   the bell brings the loop back while one is due and the ticker is offered
   the time the next idle period may start.
+
+**The order of the queued tasks.** What a page queues runs in the order it
+was queued, whatever kind it is: its messages and its ports', a Trusted
+Types or CSP violation's event, a FileReader's read, a storage event, what
+its workers and other windows send it, and its timers. HTML leaves a
+browser free to choose between task sources; Chrome 159 does not use that
+freedom here, and pages lean on it: `tools/tt_captures/chrome_hand_order.txt`
+has every pair twenty times over, in a page, a frame and a worker, and none
+of them ever came out both ways. A clock cannot say which was first, since
+a page queues many things in one millisecond, so each queued task has a
+NUMBER (`os64_dom_task_number`), one count for the program, atomic, since
+workers' and links' reader threads queue for a page too. The lowest runs.
+
+| What | Its number, had when |
+|---|---|
+| A message, or a task of the binding's own that rides the messages' queue | it joins its window's queue; one waiting on a port, as the port starts |
+| A timer with no delay | it is set (an interval's: re-armed) |
+| A timer with a delay, 4 ms among them for one of no delay set more than five deep | the first look after it falls due (`os64_dom_task_due`): behind all that was queued by then, so a delay that ran out while a task was busy runs after what that task queued. Several found together: by when each fell due, then in the order set |
+| What a worker sends its page, or a page its worker | it goes on the other's inbox, under that inbox's lock. A record on a port's lane is queued at the port, and numbered there, when its reader hands it over |
+| Another window's message | its reader has taken it whole |
+| Custom element reactions owed | 0: before all of them |
+
+`os64_dom_task_due` is the one place the rule is written. A page's turn, a
+frame's (both `queued_task`) and a worker's (`serving_task`) ask it which
+of the binding's own is first and hold that number against their inboxes';
+`os64_dom_message_fire_until`, having dropped a message nobody hears, stops
+at a timer, or at what the host holds, numbered before the next. A source
+that ran no task (that one, or a worker's lane records, which are none) has
+the others asked again in the same turn, so nothing it left is passed over,
+nor left waiting as the loop sleeps. Nothing starves: what a page queues
+without end is numbered behind the timer already waiting. The times messages and
+timers keep say when the loop must wake and how long a source has waited
+(task_order.h), not which is first. Outside the rule are microtasks, before
+them all, and an animation frame, which is no queued task. A file's
+read, and a message a script posts while its document is parsed, take
+their place by yonder's own steps, not by Chrome's (DEBTS.md).
 
 **The frame rule** (IFRAME.md § What the open slices do now, "0e P2b";
 § The cluster and the window proxy, its `postMessage` paragraph). P2b's
@@ -3209,7 +3245,8 @@ same-window `postMessage` is that design with the target the caller:
    that asks for itself again runs once a turn of yonder's loop and holds
    it busy for as long as the page wants. Any other request lets the next
    period start at once.
-3. **Messages and timers are run by when each was queued.** HTML leaves
+3. **Messages and timers run in the order they were queued** (§ The order
+   of the queued tasks). HTML leaves
    task sources' order to the browser; a fixed order (messages first)
    would let a page whose every message posts another starve its own
    timers, and the setImmediate trick is exactly that shape. Such a page

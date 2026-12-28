@@ -98,12 +98,21 @@ bool os64_tls_entropy(void *out, size_t length)
     return true;
 }
 uint64_t yonder_now_us(void) { return now_us(); }
-uint64_t yonder_now_ms(void) { return now_us() / 1000u; }
+// The reads made on threads other than the one that marked itself the
+// window's (case_order).
+static __thread bool t_window;
+static unsigned s_thread_reads;
+uint64_t yonder_now_ms(void)
+{
+    if (!t_window)
+        __atomic_add_fetch(&s_thread_reads, 1, __ATOMIC_RELAXED);
+    return now_us() / 1000u;
+}
 size_t yonder_script_stack_limit(size_t stack) { return stack - (256u << 10); }
 
 // ── libjs and libdom, stood in for ──────────────────────────────────────
 
-typedef enum { RUN_QUIET, RUN_ECHO, RUN_THROW, RUN_CLOSE, RUN_BUDGET, RUN_SPIN, RUN_FETCH, RUN_PORT } RunMode;
+typedef enum { RUN_QUIET, RUN_ECHO, RUN_THROW, RUN_CLOSE, RUN_BUDGET, RUN_SPIN, RUN_FETCH, RUN_PORT, RUN_ORDER } RunMode;
 
 // A "fetch" worker's requests: their binding tokens, 1 to FETCHES.
 #define FETCHES 3u
@@ -126,7 +135,17 @@ struct os64_dom {
     uint32_t own;                   // a "port" worker's lane, given by its link
     uint32_t owed;                  // a lane whose close it owes, 0 for none
     bool revoked;                   // its blob URLs revoked (os64_dom_blob_revoke_own)
+    uint64_t timer;                 // an "order" worker's queued timer, by its number; 0 for none
 };
+
+// How far case_order's page has come, for its worker to wait on.
+static int s_order;
+static void order_wait(int step)
+{
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (__atomic_load_n(&s_order, __ATOMIC_ACQUIRE) < step && now_us() < deadline)
+        usleep(200);
+}
 
 static int s_runtimes, s_doms, s_stores, s_spinning;
 static int s_echoed;    // echoes an "echo" worker has posted back
@@ -322,7 +341,10 @@ os64_js_status_t os64_js_run(os64_js_runtime_t *runtime, const void *source, siz
         outcome->status = OS64_JS_LIMIT;
     else if (strcmp(word, "fetch") == 0)
         fetch_start(dom);
-    else if (strcmp(word, "sync") == 0)
+    else if (strcmp(word, "order") == 0) {
+        fetch_start(dom);
+        dom->mode = RUN_ORDER;
+    } else if (strcmp(word, "sync") == 0)
         fetch_sync(dom);
     else if (strcmp(word, "import") == 0)
         fetch_import(dom);
@@ -536,6 +558,19 @@ os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t work
         memcpy(&n, pack, 4);
         port_message(dom, n, refusal);
     }
+    // An "order" worker's first message sets a timer between the page's
+    // second and its third.
+    if (dom->mode == RUN_ORDER && pack_length == 4) {
+        uint32_t m;
+        memcpy(&m, pack, 4);
+        tell_page(dom, "M%u", m);
+        if (m == 1) {
+            order_wait(1);
+            dom->timer = os64_dom_task_number();
+            __atomic_store_n(&s_order, 2, __ATOMIC_RELEASE);
+            order_wait(3);
+        }
+    }
     // A "fetch" worker sent 100 + n cancels its request n.
     uint32_t n = 0;
     if (dom->mode == RUN_FETCH && pack_length == 4 && (memcpy(&n, pack, 4), n > 100 && n - 100 <= FETCHES)) {
@@ -559,23 +594,32 @@ uint64_t os64_dom_message_next(const os64_dom_t *dom)
     (void)dom;
     return UINT64_MAX;
 }
-bool os64_dom_message_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
+bool os64_dom_message_fire_until(os64_dom_t *dom, uint64_t before, os64_js_outcome_t *outcome)
 {
     (void)dom;
+    (void)before;
     (void)outcome;
     return false;
 }
 uint64_t os64_dom_timer_next(const os64_dom_t *dom)
 {
-    (void)dom;
-    return UINT64_MAX;
+    return dom->timer != 0 ? 0 : UINT64_MAX;
 }
 bool os64_dom_timer_fire(os64_dom_t *dom, uint64_t now, os64_js_outcome_t *outcome)
 {
-    (void)dom;
     (void)now;
-    (void)outcome;
-    return false;
+    memset(outcome, 0, sizeof(*outcome));
+    if (dom->timer == 0)
+        return false;
+    dom->timer = 0;
+    tell_page(dom, "T");
+    return true;
+}
+os64_dom_task_t os64_dom_task_due(os64_dom_t *dom, uint64_t now, uint64_t *number)
+{
+    (void)now;
+    *number = dom->timer != 0 ? dom->timer : UINT64_MAX;
+    return dom->timer != 0 ? OS64_DOM_TASK_TIMER : OS64_DOM_TASK_NONE;
 }
 bool os64_dom_worker_closed(const os64_dom_t *dom) { return dom->closed; }
 void os64_dom_drain(os64_dom_t *dom) { (void)dom; }
@@ -739,7 +783,7 @@ void os64_dom_lanes_settle(os64_dom_t *dom)
 static int s_rings;                     // any thread
 static uint64_t s_jobs, s_cancels;      // the window's thread, all below
 static int s_fetch_refuse;
-static char s_said[16384];              // every line the record was given, one a line
+static char s_said[32768];              // every line the record was given, one a line
 
 static void env_ring(void *opaque)
 {
@@ -1235,7 +1279,8 @@ static void case_owner_gone(yonder_workers_t *w)
     }
     check(yonder_workers_counts(w).live == 0, "the gone owner's workers end");
     check(!yonder_workers_take(w, kOther, &item), "nor once they have ended");
-    check(yonder_workers_next(w, kOther) == UINT64_MAX, "and their records are freed");
+    uint64_t number = 0;
+    check(yonder_workers_next(w, kOther, &number) == UINT64_MAX && number == UINT64_MAX, "and their records are freed");
 }
 
 // A worker's requests (WORKERS.md § Fetch): each reaches the window with
@@ -1290,6 +1335,82 @@ static void case_fetch(yonder_workers_t *w)
     yonder_workers_reaped(w, t, a[2].relay, false, fetched(200, "http://test/r3", "late"));
     yonder_workers_terminate(w, t);
     expect_end(w, t, false, "a worker with its requests answered ends");
+}
+
+// The order of a worker's queued tasks: the page's messages and the
+// worker's own timer as they were queued, and a request's news ahead of the
+// timer once, not twice. Then numbers from every thread at once: two
+// echoing workers' and this one's, each inbox's rising along it.
+static void case_order(yonder_workers_t *w)
+{
+    s_nasked = 0;
+    s_order = 0;
+    os64_dom_link_t t = start(w, kOwner, "http://test/order.js");
+    give_script(w, t, "order");
+    check(wait_asked(w, FETCHES), "an ordered worker's requests reach the window");
+    check(post(w, t, pack_of(1), 4) == OS64_DOM_LINK_OK && post(w, t, pack_of(2), 4) == OS64_DOM_LINK_OK,
+          "two messages are posted before the worker's timer");
+    __atomic_store_n(&s_order, 1, __ATOMIC_RELEASE);
+    order_wait(2);
+    check(post(w, t, pack_of(3), 4) == OS64_DOM_LINK_OK, "and one after it");
+    for (unsigned i = 0; i < FETCHES && i < s_nasked; i++) {
+        yonder_fetch_pipe_release(s_asked[i].pipe);
+        yonder_workers_reaped(w, t, s_asked[i].relay, false, fetched(200, s_asked[i].url, "a"));
+    }
+    __atomic_store_n(&s_order, 3, __ATOMIC_RELEASE);
+    check(hear(w, kOwner, "M1") && hear(w, kOwner, "M2"), "the messages posted before the timer run before it");
+    check(hear(w, kOwner, "W1:1:200:a") && hear(w, kOwner, "T"), "one request's news, then the timer, not a second's");
+    check(hear(w, kOwner, "M3"), "and the message posted after the timer runs after it");
+    check(hear(w, kOwner, "W2:1:200:a") && hear(w, kOwner, "W3:1:200:a"), "then the rest of the news");
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "the ordered worker ends");
+
+    os64_dom_link_t both[2] = {start(w, kOwner, "http://test/echo-a.js"), start(w, kOther, "http://test/echo-b.js")};
+    os64_dom_t *owners[2] = {kOwner, kOther};
+    give_script(w, both[0], "echo");
+    give_script(w, both[1], "echo");
+    const uint32_t N = 1000;
+    uint32_t posted = 0, heard[2] = {0, 0};
+    uint64_t last[2] = {0, 0}, mine = 0;
+    bool rising = true;
+    uint64_t deadline = now_us() + 20u * 1000000u;
+    t_window = true;
+    unsigned reads = __atomic_load_n(&s_thread_reads, __ATOMIC_RELAXED);
+    while (heard[0] + heard[1] < 2 * N && now_us() < deadline) {
+        if (posted < N) {
+            for (int i = 0; i < 2; i++)
+                check(post(w, both[i], pack_of(posted), 4) == OS64_DOM_LINK_OK, "an echo is asked for");
+            posted++;
+        }
+        (void)yonder_workers_turn(w);
+        for (int i = 0; i < 2; i++) {
+            uint64_t before = os64_dom_task_number(), number;
+            uint64_t at_ms = yonder_workers_next(w, owners[i], &number);
+            yonder_worker_item_t item;
+            rising = rising && before > mine && (number != UINT64_MAX) == (at_ms != UINT64_MAX);
+            mine = before;
+            if (number == UINT64_MAX || !yonder_workers_take(w, owners[i], &item))
+                continue;
+            rising = rising && number > last[i];
+            last[i] = number;
+            heard[i]++;
+            yonder_workers_item_free(&item);
+        }
+    }
+    check(heard[0] == N && heard[1] == N, "both workers' echoes are heard");
+    reads = __atomic_load_n(&s_thread_reads, __ATOMIC_RELAXED) - reads;
+    if (reads > 2 * N)
+        fprintf(stderr, "the echoing workers read the clock %u times for %u messages\n", reads, 2 * N);
+    check(reads <= 2 * N,
+          "a worker with no timer set reads the clock for the answer it sends, and not to take a message");
+    check(rising, "numbers taken on three threads at once rise on each and along each inbox");
+    for (int i = 0; i < 2; i++)
+        yonder_workers_terminate(w, both[i]);
+    expect_end(w, both[0], false, "the first echoing worker ends");
+    yonder_worker_item_t item;
+    check(next_item(w, kOther, &item) && item.kind == YONDER_WORKER_ITEM_END && item.token == both[1],
+          "and the second");
+    yonder_workers_item_free(&item);
 }
 
 // A synchronous request: the worker waits inside its task for the answer;
@@ -1686,6 +1807,7 @@ int main(void)
     case_bound(w);
     case_owner_gone(w);
     case_fetch(w);
+    case_order(w);
     case_sync(w);
     case_import(w);
     case_orphaned(w);

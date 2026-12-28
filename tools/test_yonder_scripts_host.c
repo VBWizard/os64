@@ -8648,6 +8648,26 @@ yonder_scripts_t *__wrap_yonder_scripts_new(os64_html_document_t *doc, os64_page
     selected.browser_jobs = fixture_browser_jobs;
     return __real_yonder_scripts_new(doc, state, &selected);
 }
+/* The queued tasks' numbers by the harness's turns (s_task_turn, not 0),
+ * where the program's one count would follow which thread the host ran
+ * first. In a turn the window's come first, then each thread's in the
+ * order the threads were made, and each thread's rise. The harness moves
+ * the turn on only while no other thread can take a number. */
+static uint64_t s_task_turn;
+uint64_t __real_os64_dom_task_number(void);
+uint64_t __wrap_os64_dom_task_number(void)
+{
+    static __thread uint64_t turn, count;
+    uint64_t now = __atomic_load_n(&s_task_turn, __ATOMIC_ACQUIRE);
+    if (now == 0) return __real_os64_dom_task_number();
+    if (now != turn) { turn = now; count = 0; }
+    count++;
+    if (now >> 24 != 0 || s_link_thread_order >> 16 != 0 || count >> 24 != 0) {
+        fprintf(stderr, "FAIL: a queued task's number by turns ran out\n");
+        abort();
+    }
+    return now << 40 | s_link_thread_order << 24 | count;
+}
 /* The abort's tripwire made to fire (frames_abort_cases): while a case
  * sets this, every live member reads as running a script, so frame_abort
  * finds one on the stack. */
@@ -18004,6 +18024,153 @@ static void handon_cases(void) {
     check(probe_text_is("out","r|b"),"handon: and runs in the next pass");
     probe_drop();
 }
+/* What a pass costs in reads of the clock, each a system call, with no timer
+ * set: a pass that runs a message, in the page and in a frame, and one with
+ * nothing to run. The bounds are the whole pass's, its other turns' reads
+ * among them, so a new read anywhere in it is a bound to raise knowingly. */
+static void order_reads_case(void) {
+    for (int in_frame=0;in_frame<(s_frames_switch?2:1);in_frame++) {
+        probe_page("<p id=out>-</p><iframe id=a></iframe><script>var n=0,A=document.getElementById('a').contentWindow||window;"
+                   "function go(w){w.onmessage=function(){n++};for(var i=0;i<8;i++)w.postMessage(i,'*')}</script>",true);
+        script_turn(); frames_turn();
+        for (int i=0;i<4;i++) turns_pass();
+        check(frames_js(in_frame?"go(A)":"go(window)"),"order: messages are there, and no timer");
+        uint64_t most=0,idle;
+        for (int i=0;i<8;i++) {
+            uint64_t was=now_reads;
+            turns_pass();
+            if (now_reads-was>most) most=now_reads-was;
+        }
+        idle=now_reads; turns_pass(); idle=now_reads-idle;
+        bool few=most<=(in_frame?8u:7u) && idle<=6;
+        if (!few) fprintf(stderr,"order: in %s a message's pass reads the clock %lu times, an idle one %lu\n",
+                          in_frame?"a frame":"the page",(unsigned long)most,(unsigned long)idle);
+        check(few,in_frame?"order: with no timer set, a frame's message costs its pass no read of the clock past its turns'"
+                          :"order: with no timer set, a message costs the page's pass no read of the clock past its turns'");
+        check(frames_js("document.getElementById('out').textContent=n") && probe_text_is("out","8"),"order: a message a pass");
+        probe_drop();
+    }
+}
+/* THE ORDER OF QUEUED TASKS (libdom's os64_dom_task_due): what a page
+ * queues runs in the order it was queued, a message (the window's, a
+ * port's) and a zero timer alike, whatever the clock said; a timer with a
+ * delay is queued at the first look after it falls due, behind what was
+ * queued by then. The rows are Chrome 159's
+ * (tools/tt_captures/chrome_hand_order.txt), in the page and in a frame:
+ * one task that runs `first`, is busy until `ms` have gone by (the clock
+ * moves as it is read), and runs `later`. */
+static const char *order_page =
+    "<p id=out>-</p><iframe id=a></iframe><script>"
+    "var log=[];function note(n){log.push(n);document.getElementById('out').textContent=log.join('|')}"
+    "var A=document.getElementById('a').contentWindow||window,W;"
+    "function hear(w){W=w;w.onmessage=function(e){note(e.data)}}"
+    "function T(n,ms){W.setTimeout(function(){note(n)},ms)}"
+    "function M(n){W.postMessage(n,'*')}"
+    "function P(n){var c=new W.MessageChannel();c.port1.onmessage=function(){note(n)};c.port2.postMessage(0)}"
+    "function busy(ms){var end=performance.now()+ms;while(performance.now()<end);}"
+    "function deep(n,f){n?W.setTimeout(function(){deep(n-1,f)},0):f()}</script>";
+static void order_cases(void) {
+    static const struct { const char *first; int ms; const char *later, *heard; } row[]={
+        {"T('t',0);M('m')",0,"","t|m"},
+        {"M('m');T('t',0)",0,"","m|t"},
+        {"T('t',0);P('p')",0,"","t|p"},
+        {"P('p');T('t',0)",0,"","p|t"},
+        {"M('m1');T('t',0);M('m2');P('p')",0,"","m1|t|m2|p"},
+        {"T('t',0)",6,"M('m')","t|m"},
+        {"M('m')",6,"T('t',0)","m|t"},
+        /* A delay that ran out in the task that set it: behind all of what
+         * the task queued after. */
+        {"T('one',1)",0,"M('m')","m|one"},
+        {"T('one',1)",6,"M('m')","m|one"},
+        {"T('four',4)",10,"M('m')","m|four"},
+        {"T('one',1)",6,"P('p')","p|one"},
+        {"T('one',1)",6,"T('t',0)","t|one"},
+        {"T('four',4)",6,"T('t',0)","t|four"},
+        {"T('one',1)",6,"M('m');T('t',0)","m|t|one"},
+        {"T('one',1);T('t',0)",0,"","t|one"},
+        /* Those with a delay among themselves: by when they fall due, and
+         * two due together in the order set. */
+        {"T('four',4);T('one',1)",0,"","one|four"},
+        {"T('four',4)",6,"T('one',1)","four|one"},
+        {"T('a',1);T('b',1);T('c',1)",0,"","a|b|c"},
+        {"T('a',0);T('b',0);T('c',0)",0,"","a|b|c"},
+        /* The sixth timer in a chain is one of 4 ms, whatever it asked. */
+        {"deep(4,function(){T('t',0);M('m')})",0,"","t|m"},
+        {"deep(5,function(){T('t',0);M('m')})",0,"","m|t"}};
+    char name[240];
+    for (int in_frame=0;in_frame<(s_frames_switch?2:1);in_frame++)
+        for (size_t k=0;k<sizeof(row)/sizeof(*row);k++) {
+            probe_page(order_page,true);
+            script_turn(); frames_turn();
+            char code[256];
+            snprintf(code,sizeof(code),"hear(%s);%s;busy(%d);%s",in_frame?"A":"window",row[k].first,row[k].ms,row[k].later);
+            now_step=row[k].ms!=0;
+            check(frames_js(code),"order: armed");
+            now_step=0;
+            for (int i=0;i<12;i++) {
+                turns_pass();
+                if (i==5) now_ms+=10;
+            }
+            snprintf(name,sizeof(name),"order: in %s, %s, %d ms, %s: %s, as Chrome 159 runs them",
+                     in_frame?"a frame":"the page",row[k].first,row[k].ms,row[k].later,row[k].heard);
+            if (!probe_text_is("out",row[k].heard)) fprintf(stderr,"order: the page says %s\n",window_text("out"));
+            check(probe_text_is("out",row[k].heard),name);
+            probe_drop();
+        }
+    /* The look is each pass's, whichever source's task the pass runs: a
+     * timer due as a style element's `load` runs is before the message that
+     * handler posts. */
+    for (int in_frame=0;in_frame<(s_frames_switch?2:1);in_frame++) {
+        probe_page(order_page,true);
+        script_turn(); frames_turn();
+        char code[512];
+        snprintf(code,sizeof(code),"hear(%s);var D=W.document,s=D.createElement('style');s.textContent='a{top:0}';"
+                 "s.onload=function(){note('sheet');M('m')};D.head.appendChild(s);T('one',1);busy(6)",in_frame?"A":"window");
+        now_step=1;
+        check(frames_js(code),"order: a sheet's event armed");
+        now_step=0;
+        frames_resources();     /* the frame's sheets are read between turns */
+        for (int i=0;i<6;i++) turns_pass();
+        snprintf(name,sizeof(name),"order: in %s, a timer due before a sheet's event is before what the event queues",
+                 in_frame?"a frame":"the page");
+        if (!probe_text_is("out","sheet|one|m")) fprintf(stderr,"order: the page says %s\n",window_text("out"));
+        check(probe_text_is("out","sheet|one|m"),name);
+        probe_drop();
+    }
+    /* Nothing a page queues without end holds its timers or its frames: a
+     * message that posts the next, with a zero timer and one of 4 ms
+     * waiting, and an animation frame asked for. */
+    static const char *endless[]={"W.onmessage=function(){n++;M(0)};M(0);",
+        "var c=new W.MessageChannel();c.port1.onmessage=function(){n++;c.port2.postMessage(0)};c.port2.postMessage(0);"};
+    for (int in_frame=0;in_frame<(s_frames_switch?2:1);in_frame++)
+        for (size_t k=0;k<2;k++) {
+            probe_page(order_page,true);
+            script_turn(); frames_turn();
+            char code[512];
+            snprintf(code,sizeof(code),"hear(%s);n=0;%sT('t',0);T('four',4);"
+                     "W.requestAnimationFrame(function(){note('frame')})",in_frame?"A":"window",endless[k]);
+            check(frames_js(code),"order: an endless queue armed");
+            int zero=-1,four=-1;
+            for (int i=0;i<12;i++) {
+                turns_pass();
+                now_ms++;
+                if (zero<0 && strstr(window_text("out"),"t")!=NULL) zero=i;
+                if (four<0 && strstr(window_text("out"),"four")!=NULL) four=i;
+            }
+            snprintf(name,sizeof(name),"order: %s's messages without end (%s): its timers run, the zero one behind one message",
+                     in_frame?"a frame":"the page",k?"a port's":"its own");
+            check(zero>=0 && zero<=2 && four>=4 && four<=7,name);
+            host_frame();
+            for (int i=0;i<3 && strstr(window_text("out"),"frame")==NULL;i++) turns_pass();
+            frame_close();
+            snprintf(name,sizeof(name),"order: %s's messages without end (%s): and its animation frame",
+                     in_frame?"a frame":"the page",k?"a port's":"its own");
+            check(strstr(window_text("out"),"frame")!=NULL,name);
+            check(frames_js("note(n>6?'many':'few')") && strstr(window_text("out"),"many")!=NULL,
+                  "order: and the messages kept coming");
+            probe_drop();
+        }
+}
 static void frames_turns_cases(void) {
     const char *mode = s_frames_switch ? "frames on" : "frames off";
     char name[200];
@@ -18055,6 +18222,8 @@ static void frames_turns_cases(void) {
     check(task.reads<=11.0 && task.script_reads<=9.0,name);
     probe_drop();
     followup_cases();
+    order_cases();
+    order_reads_case();
     /* A port a page posts itself through the window door arrives in the
      * message's ports, what was queued for it follows it there, and a
      * message over it carries a further port that works. */

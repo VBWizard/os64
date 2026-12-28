@@ -10,7 +10,7 @@
 #                      stand-in (test_js_port_calendar.c); a harness adds
 #                      host_suffix_sources (tools/host_build.sh) and its
 #                      own driver
-dom_host_libdom=(core node collection content inner_text event timer window geometry classic chrome style mixin modern view
+dom_host_libdom=(core node collection content inner_text event timer task_number window geometry classic chrome style mixin modern view
     storage performance url encoding screen base64 implementation attr all exception abort blob fetch xhr
     browsing crypto subtle subtle_core report document frames data_transfer families trusted_types trusted_check clone clone_pack message idle animation webanimation pointer state_chain options selection importmap controls elements members tables
     forms validity compare custom observer streams
