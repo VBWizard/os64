@@ -1975,11 +1975,11 @@ not found again.
 **A form's POST** (`links_sent_t`, links.h; `windows_request`, yonder.c).
 The window makes the request, so what it needs goes to it in the NAVIGATE:
 the address, the form's `Content-Type` and its body, and, as with any
-NAVIGATE, the Referer and the initiator, which gives the request the
-`Origin` the form's own document would have sent it with (`null` for a
-sandboxed document without `allow-same-origin`, as Chrome 159 sends). From
-then on it is that window's page: a Reload asks and sends the form again,
-and Back to it asks for its address, by the rules every page has.
+NAVIGATE, the Referer and the initiator, whose site `Sec-Fetch-Site` is
+judged against. It carries no `Origin` line, as no form's POST of yonder's
+does (DEBTS.md). From then on it is that window's page: a Reload asks and
+sends the form again, and Back to it asks for its address, by the rules
+every page has.
 
 - **The bound.** A body of 32 KiB and a type of 255 bytes, since a start
   is written whole into an empty pipe of 64 KiB before there is a window to
