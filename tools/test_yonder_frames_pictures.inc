@@ -336,4 +336,19 @@ static void frames_pictures_cases(void) {
           frames_record_count(", in frame 2 of https://b.test")==2,
           "frames pictures: and its unread picture is on the record with its frame");
     fpic_drop();
+
+    /* A long data: picture's line keeps its reason, its length and its first
+     * bytes' kind, in a frame of a long host's too. */
+    static const char kFar[]="https://a-frame-whose-host-has-a-long-name.b.test/f.html";
+    char body[512];
+    snprintf(body,sizeof(body),"<img src='data:image/png;base64,iVBORw0KGgo%0189d'>",0);
+    fake_answer(NULL,kFar,200,html_type,body);
+    fpic_page("<iframe id=a src=https://a-frame-whose-host-has-a-long-name.b.test/f.html></iframe>");
+    fpic_settle();
+    diag_observe(&g.page,"test");
+    /* (The status's name is this host's own stub.) */
+    check(frames_record_count("FAILED picture-fetch: data:image/png;base64,iVBORw0KGgo000000000000000000000...(222 bytes): would not decode (fixture "
+              "status): 150 bytes, begins as png, in frame 1 of https://a-frame-whose-host-has-a-long-name.b.test")==1,
+          "frames pictures: a long data: picture's record is not cut at a long frame's name");
+    fpic_drop();
 }

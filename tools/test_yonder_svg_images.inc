@@ -84,6 +84,8 @@ static void picture_svg_worker_cases(void)
     /* What came in place of a picture: the server's type as it was sent, the
      * length and what the bytes begin as; and bytes of no format decoded
      * here are not a malformed file of one that is. */
+    static char page[4*1024*1024+16];
+    memset(page,' ',sizeof(page)-1); memcpy(page,"<html>",6);
     static const struct { const char *type, *bytes; os64_image_status_t status; const char *format, *why, *seen; } odd[]={
         /* (The status's name is this host's own stub.) */
         {"image/png","GIF89a..",OS64_IMAGE_MALFORMED,NULL,"would not decode (fixture status)",
@@ -97,13 +99,23 @@ static void picture_svg_worker_cases(void)
          "type image/svg+xml, 18 bytes, begins as html"},
         {"image/png\x01; a=0123456789012345678901234567890123456789","NOTAPICTURE",OS64_IMAGE_UNKNOWN_FORMAT,"unknown","",
          "type image/png?; a=0123456789012345678901234567890123..., 11 bytes, begins as unknown"},
+        /* An SVG's fault under a type that does not name it, and a web page
+         * past the SVG parser's limit. The rows from RASTER on are read with
+         * Modern Web off. */
+        {"text/xml","<s:svg xmlns:s='http://www.w3.org/2000/svg'><s:g></s:svg>",OS64_IMAGE_MALFORMED,NULL,
+         "malformed SVG document","type text/xml, 57 bytes, begins as svg"},
+        {"text/html",page,OS64_IMAGE_UNKNOWN_FORMAT,NULL,"not a picture","type text/html, 4194319 bytes, begins as html"},
+        {"image/png","\xff\xfe" "abc",OS64_IMAGE_UNKNOWN_FORMAT,"unknown","","type image/png, 5 bytes, begins as unknown"},
+#define RASTER 9
+        {"text/html","<html>",OS64_IMAGE_UNKNOWN_FORMAT,NULL,"not a picture","type text/html, 6 bytes, begins as html"},
+        {"text/html","<svg/>",OS64_IMAGE_UNKNOWN_FORMAT,"svg","","type text/html, 6 bytes, begins as svg"},
     };
     fake_resolve=picture_resolve;
     /* Twice: as a page's picture is fetched, and with nothing to keep. */
     for(size_t k=0;k<2*sizeof(odd)/sizeof(odd[0]);k++) {
         size_t i=k/2;
         picture_http_type=odd[i].type;picture_http_bytes=odd[i].bytes;
-        job=picture_svg_job("https://fixture.test/logo");job->recoverable=k%2==0;out=NULL;
+        job=picture_svg_job("https://fixture.test/logo");job->recoverable=k%2==0;job->svg_enabled=i<RASTER;out=NULL;
         int64_t r=yonder_picture_run(job,picture_cancel,NULL,&out);
         const yonder_picture_t *p=out;
         bool right=r==0 && p && p->status==odd[i].status && os64_streq(p->why,odd[i].why) &&

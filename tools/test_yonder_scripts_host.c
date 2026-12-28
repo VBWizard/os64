@@ -10433,8 +10433,25 @@ static void diag_picture_case(void) {
         KIND("<!doctype html><svg>","html","html"), KIND("<body>","html","html"), KIND("<?xml version='1.0'?><rss>","markup","markup"),
         KIND("<svgs>","markup","markup"), KIND("<!-- <svg>","markup","markup"), KIND("<","markup","unknown"),
         KIND("a <svg>","unknown","unknown"), KIND("  ","unknown","unknown"), KIND("","unknown","unknown"),
+        /* By a namespace's prefix, and in UTF-16 of either order. */
+        KIND("<s:svg>","svg","svg"), KIND("<s:g>","markup","markup"), KIND("<a b:svg>","markup","markup"),
+        KIND("\xff\xfe<\0s\0v\0g\0>\0","svg","svg"), KIND("\xfe\xff\0<\0h\0t\0m\0l","html","markup"),
+        KIND("\xff\xfe<\0s\0v\1g\0","markup","markup"), KIND("\xff\xfe" "a\0","unknown","unknown"),
 #undef KIND
     };
+    /* No more than the first of a long file is looked at. */
+    uint8_t *many=calloc(1,70000);
+    memcpy(many,"\0\0\x10\0" "ftypisom",12);
+    memcpy(many+1020,"avif",4);
+    check(os64_streq(yonder_diag_image_format(many,70000),"avif"),"diag: a brand near a long box's start is read");
+    memset(many+1020,0,4); memcpy(many+1024,"avif",4);
+    check(os64_streq(yonder_diag_image_format(many,70000),"unknown"),"diag: one far into it is not looked for");
+    memset(many,' ',70000);
+    memcpy(many,"<!--",4); memcpy(many+65000,"--><svg>",8);
+    check(os64_streq(yonder_diag_image_format(many,70000),"svg"),"diag: a long comment is passed");
+    memset(many+65000,' ',8); memcpy(many+66000,"--><svg>",8);
+    check(os64_streq(yonder_diag_image_format(many,70000),"markup"),"diag: a longer one ends the look");
+    free(many);
     for(size_t i=0;i<sizeof(kinds)/sizeof(kinds[0]);i++) {
         for(size_t less=0;less<2 && less<=kinds[i].len;less++) {
             /* In storage of its own size, so a read past it is a report. */

@@ -160,7 +160,7 @@ static char *copy(const char *s)
 // when the field ends in one), and says how many bytes went between. A shortened run is shorter than DATA_RUN_MAX, so a
 // field shortened again is unchanged, and a key looked up finds the line it
 // was stored as.
-#define DATA_RUN_MAX 200
+#define DATA_RUN_MAX YONDER_DIAG_DATA_RUN
 #define DATA_HEAD 100
 #define DATA_TAIL 40
 
@@ -1009,9 +1009,14 @@ static size_t past(const uint8_t *bytes, size_t len, size_t at, const char *end)
 }
 
 // Whether the letters at `at` are `word` (lower case) in any case, ended by
-// something a tag's name does not hold.
+// something a tag's name does not hold, past a namespace prefix (`<s:svg`).
 static bool tag_word(const uint8_t *bytes, size_t len, size_t at, const char *word)
 {
+    size_t colon = at;
+    while (colon < len && bytes[colon] > ' ' && bytes[colon] != '>' && bytes[colon] != '/' && bytes[colon] != ':')
+        colon++;
+    if (colon < len && bytes[colon] == ':')
+        at = colon + 1;
     for (; *word != '\0'; word++, at++)
         if (at >= len || (bytes[at] | 32) != (uint8_t)*word)
             return false;
@@ -1020,9 +1025,26 @@ static bool tag_word(const uint8_t *bytes, size_t len, size_t at, const char *wo
 
 // Text that opens with a tag, by its first element: past a byte order mark,
 // white space, an XML declaration, comments and a doctype, which names the
-// element too. NULL for bytes that open with no tag.
+// element too. NULL for bytes that open with no tag. The first MARKUP_LOOK
+// bytes are looked at, so a comment that never ends costs no more; UTF-16
+// text, known by its mark, is read from as many as WIDE_LOOK characters.
+#define MARKUP_LOOK 65536
+#define WIDE_LOOK 1024
 static const char *markup_format(const uint8_t *bytes, size_t len)
 {
+    uint8_t narrow[WIDE_LOOK];
+    bool little = begins(bytes, len, 0, "\xFF\xFE");
+    if (little || begins(bytes, len, 0, "\xFE\xFF")) {
+        size_t n = 0;
+        for (size_t i = 2; i + 1 < len && n < sizeof(narrow); i += 2) {
+            uint8_t low = bytes[little ? i : i + 1], high = bytes[little ? i + 1 : i];
+            narrow[n++] = high == 0 ? low : 0xFF;   // no letter of a tag's name
+        }
+        bytes = narrow;
+        len = n;
+    }
+    if (len > MARKUP_LOOK)
+        len = MARKUP_LOOK;
     size_t at = begins(bytes, len, 0, "\xEF\xBB\xBF") ? 3 : 0;
     bool tag = false;
     while (at < len) {
@@ -1054,9 +1076,11 @@ static const char *markup_format(const uint8_t *bytes, size_t len)
 }
 
 // An ISO media file (AVIF, HEIF) names its brand in its first box, `ftyp`:
-// the major one, a version, then the compatible ones to the box's end. A
+// the major one, a version, then the compatible ones to the box's end (the
+// first FTYP_LOOK bytes of it, room for some 250 of them). A
 // still of either kind may have a major brand the two share (`mif1`), so
 // AVIF is looked for among all of them first.
+#define FTYP_LOOK 1024
 static const char *ftyp_format(const uint8_t *bytes, size_t len)
 {
     static const char *const kHeif[] = {"heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"};
@@ -1064,6 +1088,8 @@ static const char *ftyp_format(const uint8_t *bytes, size_t len)
         return NULL;
     size_t box = (size_t)bytes[0] << 24 | (size_t)bytes[1] << 16 | (size_t)bytes[2] << 8 | bytes[3];
     size_t end = box < len ? box : len;
+    if (end > FTYP_LOOK)
+        end = FTYP_LOOK;
     bool heif = false;
     for (size_t at = 8; at + 4 <= end; at += at == 8 ? 8 : 4) {
         if (begins(bytes, end, at, "avif") || begins(bytes, end, at, "avis"))

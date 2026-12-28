@@ -381,6 +381,11 @@ uint64_t yonder_diag_steps(void);
 
 // The file's text, as snprintf: the length it needs, writing what fits.
 size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap);
+
+// The longest `data:` run a line keeps whole (above), for a writer that
+// would rather shorten the address itself and keep what it says after it.
+#define YONDER_DIAG_DATA_RUN 200
+
 // The file's name, `<host>-<seq>.txt`: the host as an address names it,
 // in the characters a file name keeps (`file` for a file's, `page` for
 // none), the sequence zero-padded to four digits so `ls` lists in browse

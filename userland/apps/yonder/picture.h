@@ -110,8 +110,9 @@ typedef struct {
     bool fetched, decoded, reduced, decode_timed;
     way_served_t served;
     uint64_t decode_us;             // includes reduction and codec/parser work
-    // UNKNOWN_FORMAT: what the bytes are (yonder_diag_image_format), for
-    // the page's record. NULL otherwise.
+    // The format yonder does not decode that the bytes are in
+    // (yonder_diag_image_format), "unknown" for none it knows, for the
+    // page's record. NULL otherwise, and for text that is no picture.
     const char *format;
     // Otherwise, why there is no picture, for the page's record: "HTTP
     // 404" (an error's body is not read as a picture), "did not fetch

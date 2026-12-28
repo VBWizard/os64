@@ -1534,8 +1534,9 @@ now worth trusting.
 - **A picture in a format yonder does not decode is `MISSING image
   <format>`**, named by its first bytes (`yonder_diag_image_format`),
   with its address on a plain line. Bytes of no known format are
-  `unknown`, never malformed; text that opens with a tag and is no SVG,
-  by its type or its first element, is `not a picture`. A picture that failed
+  `unknown`, never malformed; text that opens with a tag, UTF-16 or not,
+  and is no SVG by its type or its first element is `FAILED picture-fetch`,
+  `not a picture`. A picture that failed
   any other way is `FAILED picture-fetch` when its fetch decided it, and
   `FAILED picture` when it was never fetched (Batch 3; § The page kept).
 - **A script is recorded by its whole address.** The engine's source name
@@ -1622,9 +1623,10 @@ each was a page dying on something that browsers have had since the 2000s.
   svg, which yonder does not decode`. **Bytes that came and are no picture
   yonder shows are described after the why**
   (`yonder_picture_t.seen`): the media type the server gave them, cut at 48
-  bytes, a control byte as `?` (a `data:` or `blob:` picture's own type;
-  `no type` for a file or a reply without one), their length, and what the
-  first of them are, whichever format failed:
+  bytes, a control byte as `?` (a `blob:` picture's own type; `no type`
+  for a file or a reply without one; left out for a `data:` picture, whose
+  address opens with it), their length, and what the first of them are,
+  whichever format failed:
 
   ```
   FAILED picture-fetch: https://b.test/x.png: would not decode (malformed image): type image/png, 5120 bytes, begins as webp (1)
@@ -1647,8 +1649,10 @@ each was a page dying on something that browsers have had since the 2000s.
   and an address that was refused is `FAILED picture` as written, with
   the refusal. Met with no picture out, it writes the record then. A
   `data:` picture is decoded, not fetched, and fails as a fetched one does;
-  one longer than 96 bytes is named by its first 64 and its length, so
-  the line keeps its reason.
+  one longer than 96 bytes is named by its opening and its length, the
+  opening from 76 bytes down to 24 as what follows needs the room, so the
+  line is not cut where a long `data:` run is (one with a very long
+  frame's name may still be, in the middle).
   However the pictures settle, if one moved the page the record waits
   until the page is laid out again (`diag_pictures_in` leaves it
   `record_owed`, `pictures_settle` writes it), so it says what that
