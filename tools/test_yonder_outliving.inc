@@ -334,6 +334,11 @@ static void ol_kept_case(void) {
     (void)frames_js("out.textContent=log.join()");
     check(ol_sent("POST",OL_TO,NULL)==1 && ol_sent("PUT",OL_TO,NULL)==1,"outliving: both went out");
     ol_out("TypeError,second","the first document's was cut from its page and the second's answered");
+    /* Unheard means unwritten too: a record's line for an answer is written
+     * by the document that hears it. */
+    const char *record=request_record_text();
+    check(strstr(record,"request PUT " OL_TO ": 200 ")!=NULL && strstr(record,"request POST " OL_TO)==NULL,
+          "outliving: the record has the second document's answer and not the first's");
     frames_load_drop();
     ol_close();
 }
