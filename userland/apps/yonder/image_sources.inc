@@ -24,13 +24,17 @@ struct ImageSource {
 static uint64_t s_image_generations;
 
 // Whether scripts of `p`'s document are answered about its images and its
-// sources are asked for: the page on screen, and a frame until it goes or
-// its page departs. Never the copy of a Page a measured layout is made
-// from (measured_layout): it shares the Page's sources and its picture
-// table, and what it asked for would be written in those and lost with it.
+// sources are asked for: the page on screen, one not yet shown while it
+// hears that it is left (its listeners' pictures are requests as any,
+// pictures_outlive), and a frame until it goes or its page departs. Never
+// the copy of a Page a measured layout is made from (measured_layout): it
+// shares the Page's sources and its picture table, and what it asked for
+// would be written in those and lost with it.
 static bool image_sources_served(Page *p)
 {
-    return p==&g.page || (p->parent && !p->measuring && !p->frame_going && !page_root(p)->frames_departed);
+    if(p==&g.page)return true;
+    if(p->measuring)return false;
+    return p->parent?!p->frame_going && !page_root(p)->frames_departed:p->leaving;
 }
 
 // Whether `url` is a file `p`'s document may not show: a file's picture is
@@ -256,8 +260,9 @@ static void image_source_read(Page *p, ImageSource *s)
     if(!s->dirty && s->base_hash==hash && image_same_environment(s->environment,env))return;
     // A first selection that reads a view not known yet waits for it, still
     // loading: chosen for no width it would load the smallest candidate,
-    // tell the page so, and then load the right one as well.
-    if(!s->generation && image_reads_view(s->node) && !image_view_known(p))return;
+    // tell the page so, and then load the right one as well. In a page being
+    // left there is no later view to wait for.
+    if(!s->generation && image_reads_view(s->node) && !image_view_known(p) && !page_root(p)->leaving)return;
     s->dirty=false;s->base_hash=hash;s->environment=env;
     os64_page_source_t chosen={0};
     os64_page_source_status_t status=image_choose(p,s->node,&chosen);

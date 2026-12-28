@@ -904,7 +904,8 @@ static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, con
     os64_dom_response_t response = {0};
     uint32_t timeout = xhr_state(self)->timeout;
     SyncStop stop = {.dom = dom, .due = timeout != 0 ? now_ms(dom) + timeout : 0};
-    bool ran = network.run != NULL && network.run(network.opaque, request, sync_stop, &stop, &response);
+    /* A document being left does not wait for the network. */
+    bool ran = !dom->leaving && network.run != NULL && network.run(network.opaque, request, sync_stop, &stop, &response);
     DXhr *x = xhr_state(self);
     /* An answer that came after the timeout, between two of the host's
      * asks, is a timeout too. */

@@ -155,6 +155,7 @@ static const yonder_agent_preset_t kPresets[] = {
       .element_origin = true,   // Chrome 159, captured: scripts, modules, sheets, pictures; not media or fetch()
       .poster_cors = true,      // Chrome 159, captured
       .post_origin = true,      // Chrome 159, captured: under no-referrer, and from https to loopback http
+      .unload_asks = true,      // Chrome 159, captured: no header, and no unload
       // capture-01 (a navigation), -02 (style), -03 (script), -04 (image),
       // -05 (fetch); a worker's script, workers/capture3; a media
       // element's, Chrome 159.
