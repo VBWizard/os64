@@ -467,7 +467,8 @@ mutants = [
      '    if (link == NULL || link->href.url == NULL || !page_leaving(p))',
      '    if (true || link == NULL || link->href.url == NULL || !page_leaving(p))', FOLLOWED),
     ('named-own-name-with-no-context-opens', WINDOW_OPEN,
-     '    else if (!frameless_named(dom, name, name_length)) {', '    else {', FRAMES_OFF),
+     '    else if (!frameless_named(dom, name, name_length)) {',
+     '    else if (!frameless_named(dom, name, name_length) || true) {', FRAMES_OFF),
     # A TARGET THAT IS A NAME (followed.inc § A name): the order it is
     # looked for in, who is passed over, what a frame is called, and that
     # the lookup is made as the click acts.
@@ -531,9 +532,10 @@ mutants = [
      '    if (g.asker == ASK_WINDOW)\n        bar_answered(true);', WINDOWS),
     ('window-open-takes-another-contexts', YONDER, '                            .own_only = true, ',
      '                            .own_only = false, ', WINDOWS),
-    ('window-link-of-a-frame-reads-its-href', LIBPAGE_RESOLVE, 'framed ? "src" : "href"', '"href"', LIBPAGE),
+    ('window-link-of-a-frame-reads-its-href', LIBPAGE_RESOLVE, 'framed ? "src" : "href"', 'framed ? "href" : "href"', LIBPAGE),
     ('window-open-not-found-with-popups-off', FOLLOW,
-     '(door.door == ADMIT_NAMED && windows_finds(p, door.name))', 'false', WINDOWS),
+     '(door.door == ADMIT_NAMED && windows_finds(p, door.name))',
+     '(door.door == ADMIT_NAMED && windows_finds(p, door.name) && false)', WINDOWS),
     ('window-opened-with-popups-off', FOLLOW,
      '    if (s_popups != LINKS_POPUPS_OFF ||', '    if (true || s_popups != LINKS_POPUPS_OFF ||', FOLLOWED),
     ('window-of-the-page-filed-under-its-context', YONDER,

@@ -4,7 +4,9 @@
  * departure finish, a cluster-wide provider loan. Each is set on the
  * private record for one attempt and put back, so the case proves that
  * check and no other. Beside them, the third result state (consumed, no
- * context), which only the host suite's native allocation cut can provoke.
+ * context), which only the host suite's native allocation cut can provoke,
+ * and a script whose time a host spends, in a hook or in a layout: the call
+ * that finds it spent throws.
  * The door's own case (test_dom_frames_door.c) proves the rest through
  * exported names. */
 #include <dom/frames.h>
@@ -217,10 +219,166 @@ static void dom_frames_admission_case(void)
     }
 }
 
+/* A HOST THAT ANSWERS PAST THE SCRIPT'S TIME: the hook that makes a frame
+ * and the policy that judges a navigation run inside the script's own
+ * budget, so one that spends it throws at the read or the navigation that
+ * asked, and the script ends out of time whatever its own catch does. */
+static unsigned frames_late_asked;
+static void frames_late(void)
+{
+    frames_late_asked++;
+    dom_clock += 60000000;
+}
+
+static void frames_late_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    (void)opaque; (void)holder; (void)element;
+    frames_late();
+}
+
+static bool frames_late_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+    os64_dom_frame_nav_snapshot_t *snapshot)
+{
+    (void)opaque; (void)source; (void)target;
+    snapshot->target_loaded = true;
+    frames_late();
+    return true;
+}
+
+static bool frames_late_allow(void *opaque, const os64_dom_frame_nav_request_t *request,
+    os64_dom_frame_nav_phase_t phase)
+{
+    (void)opaque; (void)request; (void)phase;
+    return true;
+}
+
+static void dom_frames_late_case(void)
+{
+    static const struct { const char *act, *asked; bool made; } rows[] = {
+        {"document.querySelector('iframe').contentWindow", "frames late: an iframe's contentWindow ends the script", false},
+        {"window[0]", "frames late: a window's frame by its index ends the script", false},
+        {"window.called", "frames late: a window's frame by its name ends the script", false},
+        {"window[0].location.href='https://a.test/next'", "frames late: a frame's navigation ends the script", true},
+    };
+    int64_t clock = dom_clock;
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        os64_js_config_t config = fixture_config();
+        config.limits.memory_bytes = 64u << 20;
+        os64_js_runtime_t *runtime = NULL;
+        os64_js_outcome_t out;
+        check(os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK, "frames late: runtime");
+        os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+        os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+        os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+        way_origin_t origin;
+        way_origin_of("https://a.test/", 0, &origin);
+        os64_html_document_t *document =
+            frames_refusal_parse("<!doctype html><html><body><iframe id=one name=called></iframe></body></html>");
+        os64_page_state_t *state = os64_page_state_create(document, 0);
+        os64_dom_options_t options = p2b_options("https://a.test/");
+        options.modern = true;
+        os64_dom_admission_t root = os64_dom_create_in_realm_with_origin(cluster, realm, document, state, &options,
+            &origin, &out);
+        os64_dom_context_t *context = root.binding ?
+            os64_dom_context_create(cluster, NULL, root.binding, NULL, "", &out).context : NULL;
+        os64_dom_frame_nav_policy_t policy = {.snapshot = frames_late_snapshot, .allow = frames_late_allow};
+        check(context != NULL && os64_dom_frames_navigation_policy(cluster, &policy, &out) == OS64_JS_OK &&
+            os64_dom_frames_wanted(cluster, frames_late_wanted, NULL, &out) == OS64_JS_OK,
+            "frames late: a page, a policy and a hook");
+        if (context && rows[i].made) {
+            os64_dom_child_t child = frames_refusal_child(cluster, &options, &origin);
+            check(child.binding && os64_dom_context_create(cluster, context, child.binding,
+                native_id(document->document, "one"), "called", &out).context != NULL,
+                "frames late: the frame to navigate");
+        }
+        if (context) {
+            JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, &out);
+            JSValue global = JS_GetGlobalObject(ctx);
+            check(JS_SetPropertyStr(ctx, global, "note", JS_NewCFunction(ctx, frames_admission_note, "note", 1)) == 1,
+                "frames late: the host's note");
+            JS_FreeValue(ctx, global);
+            frames_admission_noted[0] = 0;
+            frames_late_asked = 0;
+            char source[256];
+            /* The frame's own window throws its own Error, and an exception
+             * that was never thrown is of no type. */
+            snprintf(source, sizeof(source), "try{%s;note('went on')}catch(e){note(typeof e==='object'?'thrown':'no error, '+typeof e)}",
+                rows[i].act);
+            os64_js_status_t ran = os64_js_realm_run(realm, source, strlen(source), "frames late", &out);
+            bool ended = ran == OS64_JS_LIMIT && frames_late_asked == 1 &&
+                os64_streq(frames_admission_noted, "thrown");
+            if (!ended) fprintf(stderr, "frames late: %s: status %d, asked %u, heard [%s]\n", rows[i].act, ran,
+                frames_late_asked, frames_admission_noted);
+            check(ended, rows[i].asked);
+        }
+        os64_dom_cluster_drain(cluster);
+        os64_js_destroy(runtime);
+        os64_dom_cluster_free(cluster);
+        check(live == 0 && dom_live == 0 && !dom_allocations, "frames late: teardown returns every allocation");
+        dom_clock = clock;
+    }
+}
+
+/* A layout that takes sixty seconds; `opaque` counts the asks. */
+static bool dom_late_geometry(void *opaque, const os64_html_node_t *node, os64_dom_geometry_t *out)
+{
+    (void)node;
+    ++*(unsigned *)opaque;
+    *out = (os64_dom_geometry_t){.need = out->need, .layouts = 1, .elapsed_us = 60000000};
+    dom_clock += 60000000;
+    return true;
+}
+
+/* THE NEXT ONE AFTER A LATE ONE. A listener, a reaction or a constructor
+ * whose layout read spends the script's time may catch that read's throw
+ * and return, and the runtime has failed by the time the next is due. The
+ * call that runs them throws then, so the script that made it hears of it.
+ * On a binding with no origin: one with settings ends the first call by an
+ * exception no script catches. */
+static void dom_late_caller_case(void)
+{
+    static const struct { const char *act, *asked; } rows[] = {
+        {"var n=document.createElement('p');n.addEventListener('x',late);n.addEventListener('x',function(){note('second')});"
+         "make=()=>n.dispatchEvent(new Event('x'))", "late caller: an event's next listener"},
+        {"customElements.define('x-late',class extends HTMLElement{connectedCallback(){late()}});"
+         "var h=document.createElement('p');document.body.append(h);"
+         "make=()=>{h.innerHTML='<x-late></x-late><x-late></x-late>'}", "late caller: a custom element's next reaction"},
+        {"var h=document.createElement('p');document.body.append(h);h.innerHTML='<x-up></x-up><x-up></x-up>';"
+         "make=()=>customElements.define('x-up',class extends HTMLElement{constructor(){super();late()}})",
+         "late caller: the next element to upgrade"},
+    };
+    int64_t clock = dom_clock;
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        DomFixture f = fixture_new(NULL);
+        if (!fixture_ready(&f)) return;
+        unsigned layouts = 0;
+        os64_dom_set_geometry(f.binding, dom_late_geometry, &layouts);
+        os64_js_outcome_t out;
+        JSContext *ctx = os64_js_context(f.runtime, OS64_JS_ABI_ID, &out);
+        JSValue global = JS_GetGlobalObject(ctx);
+        check(JS_SetPropertyStr(ctx, global, "note", JS_NewCFunction(ctx, frames_admission_note, "note", 1)) == 1,
+            "late caller: the host's note");
+        JS_FreeValue(ctx, global);
+        frames_admission_noted[0] = 0;
+        char source[1024];
+        snprintf(source, sizeof(source), "var make,late=()=>{try{document.body.offsetWidth}catch(e){note('late')}};%s;"
+            "try{make();note('went on')}catch(e){note(e instanceof Error?'thrown':'no error, '+typeof e)}", rows[i].act);
+        os64_js_status_t ran = os64_js_run(f.runtime, source, strlen(source), "late caller", &out);
+        bool thrown = ran == OS64_JS_LIMIT && layouts == 1 && os64_streq(frames_admission_noted, "late,thrown");
+        if (!thrown) fprintf(stderr, "%s: status %d, layouts %u, heard [%s]\n", rows[i].asked, ran, layouts,
+            frames_admission_noted);
+        check(thrown, rows[i].asked);
+        dom_clock = clock;
+        fixture_free(&f);
+    }
+}
+
 static void dom_frames_refusal_cases(void)
 {
     dom_frames_identity_failure_case();
     dom_frames_admission_case();
+    dom_frames_late_case();
+    dom_late_caller_case();
     os64_js_config_t config = fixture_config();
     config.limits.memory_bytes = 64u << 20;
     os64_js_runtime_t *runtime = NULL;
