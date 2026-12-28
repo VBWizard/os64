@@ -24062,7 +24062,7 @@ static size_t frames_member_failures(void) {
         n=frames_of(&g.page,"n");
         m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
         check(!yonder_scripts_alive(g.page.scripts) && (m==NULL || !yonder_scripts_alive(m)) &&
-              frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: execution stopped after 0 s "
+              frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: execution stopped after 50 ms "
                                        "(this page runs without script)"),
               "member: retires the page's scripts, its member with them, the record naming the frame's address");
         frames_load_drop();

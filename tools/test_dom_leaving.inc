@@ -31,6 +31,7 @@ static DomFixture leaving_fixture(LeavingHost *host, FakeNet *net, bool unload_a
 {
     os64_dom_options_t options = os64_dom_default_options();
     options.url = LEAVING_URL;
+    options.shadow_trees = true; /* Event's `composed` */
     options.alert = leaving_alert;
     options.alert_opaque = host;
     options.host_opaque = host;

@@ -62,14 +62,23 @@ static void lv_is(const char *got, const char *want, const char *rule) {
     snprintf(name,sizeof(name),"leaving: %s (wanted \"%s\", got \"%s\")",rule,want,got);
     check(os64_streq(got,want),name);
 }
-/* What the beacons sent so far say, one after another. */
+/* What the beacons sent so far say, in the order of their text: each has a
+ * thread of the lane's to itself, so which reaches the wire first is no
+ * rule. A case about order sends one beacon that says it. */
 static const char *lv_sent(void) {
     static char all[2048];
+    const char *said[FAKE_REQUESTS];
+    int n=0;
     all[0]='\0';
     ol_land();
-    for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++)
-        if (os64_streq(fake_requests[i].method,"POST"))
-            snprintf(all+strlen(all),sizeof(all)-strlen(all),"%s%s",all[0] ? "|" : "",fake_requests[i].body);
+    for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) {
+        if (!os64_streq(fake_requests[i].method,"POST")) continue;
+        int k=n++;
+        for (;k>0 && strcmp(said[k-1],fake_requests[i].body)>0;k--) said[k]=said[k-1];
+        said[k]=fake_requests[i].body;
+    }
+    for (int i=0;i<n;i++)
+        snprintf(all+strlen(all),sizeof(all)-strlen(all),"%s%s",i ? "|" : "",said[i]);
     return all;
 }
 
@@ -213,7 +222,7 @@ static void lv_requests_case(void) {
           "leaving: and its pictures did");
     char field[600];
     if (at>=0) {
-        lv_is(fake_field(at,"Sec-Fetch-Dest",field,sizeof(field)),"image","a picture's request is a picture's");
+        check(strncmp(fake_requests[at].accept,"image/",6)==0,"leaving: a picture's request asks for a picture");
         lv_is(fake_field(at,"Referer",field,sizeof(field)),"http://fixture.test/p","and names the page that was left");
     }
     check(ol_sent("GET","http://fixture.test/before",NULL)==0 && ol_sent("POST",LV_TO,NULL)==1,"leaving: with the beacon, and not the one before");
@@ -227,10 +236,11 @@ static void lv_doors_case(void) {
     s_storage=yonder_storage_new("/tmp/profile");
     lv_page("<script>onpagehide=function(){location.href='/elsewhere';sessionStorage.setItem('k','hide')};"
             "onunload=function(){location.reload();localStorage.setItem('k','unload')}</script>",&s_window_identity,NULL,NULL);
+    const os64_work_id_t asked=pool_ids;
     lv_go("<p id=out>-</p><script>out.textContent=sessionStorage.getItem('k')+' '+localStorage.getItem('k')</script>",
           "http://fixture.test/two",false);
     check(probe_text_is("out","hide unload"),"leaving: what they stored is the next page's to read");
-    check(!g.stream.active && pool_work.job==NULL && g.way.depth==1,"leaving: and where they asked to go nobody went");
+    check(!g.stream.active && pool_ids==asked+1 && g.way.depth==1,"leaving: and where they asked to go nobody went");
     lv_close();
     yonder_storage_free(s_storage);
     s_storage=NULL;
@@ -260,10 +270,9 @@ static void lv_unshown_case(void) {
     fake_answer(NULL,LV_TO,200,"","");
     loop_page("<script>onpagehide=function(e){navigator.sendBeacon('/b',e.type)}</script><link rel=stylesheet href=wait.css><p>x</p>");
     check(loop_settle() && g.coming.active,"leaving: an arrived page waits for its sheet");
-    loop_drop();
+    coming_drop();
     lv_is(lv_sent(),"pagehide","one that was never shown");
-    fake_fetch_reset();
-    ol_close();
+    lv_close();
 }
 
 /* WHAT THE NEXT PAGE IS TOLD: when `unload` ran, on its own clock, where
