@@ -56,9 +56,14 @@ static const char *s_sandbox_leaving;
 /* The document that opens the window, and its origin's host. */
 static const char *s_window_referrer=WINDOWS_OPENER_ADDRESS, *s_window_initiator="fixture.test";
 
-/* The child's record of each page it landed: the trip's address, Referer
- * and initiator, and the page's `out` as it was when the next trip came. */
-typedef struct { char url[128], referrer[128], initiator[64], said[256]; } WindowsLanded;
+/* The policies its first pages are asked for under, WAY_POLICY_UNSAID for
+ * one not looked at. */
+static way_policy_t s_window_words[2]={WAY_POLICY_UNSAID,WAY_POLICY_UNSAID};
+
+/* The child's record of each page it landed: the trip's address, Referer,
+ * policy and initiator, and the page's `out` as it was when the next trip
+ * came. */
+typedef struct { char url[128], referrer[128], initiator[64], said[256]; way_policy_t policy; } WindowsLanded;
 static WindowsLanded s_landed[4];
 static int s_nlanded;
 static const void *s_landed_trip;
@@ -81,6 +86,7 @@ static bool opened_land(void) {
         WindowsLanded *l=&s_landed[s_nlanded++];
         os64_strcopy(l->url,sizeof(l->url),t->url);
         os64_strcopy(l->referrer,sizeof(l->referrer),t->referrer);
+        l->policy=t->policy;
         os64_strcopy(l->initiator,sizeof(l->initiator),t->metadata.origin.host);
     }
     way_head_t h=stream_head("text/html","",false);
@@ -172,6 +178,15 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
               s_leaving!=NULL && strstr(s_leaving,s_sandbox_leaving)!=NULL,name);
         if (s_nlanded!=s_sandbox_landed || s_leaving==NULL || strstr(s_leaving,s_sandbox_leaving)==NULL)
             fprintf(stderr,"opened window (sandbox): landed %d, leaving %s\n",s_nlanded,s_leaving ? s_leaving : "-");
+        for (int i=0;i<2;i++) {
+            if (s_window_words[i]==WAY_POLICY_UNSAID) continue;
+            const char *got=way_policy_name(s_landed[i].policy), *want=way_policy_name(s_window_words[i]);
+            snprintf(name,sizeof(name),"opened window: its page %d names its opener under %s (got %s)",i+1,want,got);
+            bool named=s_nlanded>i && s_landed[i].policy==s_window_words[i] &&
+                       os64_streq(s_landed[i].referrer,WINDOWS_OPENER_ADDRESS);
+            check(named,name);
+            if (!named) fprintf(stderr,"%s\n",name);
+        }
     } else if (s_window_case==WINDOWS_LOCAL) {
         check(s_nlanded==1 && os64_streq(s_landed[0].url,"http://b.test/two.html") &&
               os64_streq(s_landed[0].referrer,""),
@@ -787,7 +802,10 @@ static void windows_named_case(const char *mode) {
     windows_load(WINDOWS_NAMED);
     s_popups=LINKS_POPUPS_ASK;
     check(frames_js("c.click()") && g.asker==ASK_WINDOW,"named windows: a script's link asks under ask");
-    bool first=strstr(g.qtext,"open a window at b.test.")!=NULL;
+    /* Seen, and so ready for a Yes: other words have to be seen too before
+     * the bar takes one. */
+    yonder_bar_settled(&g.bar);
+    bool first=g.bar.armed && strstr(g.qtext,"open a window at b.test.")!=NULL;
     check(frames_js("c.href='http://c.test/x';c.click()"),"named windows: the link again, to another host");
     snprintf(name,sizeof(name),"named windows (%s): the question names the host the window will go to, the last asked",mode);
     check(first && g.asker==ASK_WINDOW && strstr(g.qtext,"open a window at c.test.")!=NULL && windows_counts().asked==1 &&
@@ -837,6 +855,19 @@ static void windows_named_case(const char *mode) {
     check(windows_counts().opened==1 && windows_counts().found==1,name);
     windows_named_over(name);
     s_window_referrer=WINDOWS_OPENER_ADDRESS;
+
+    /* THE POLICY GOES WITH THE ADDRESS (WINDOW_OPEN.md): the page's own for
+     * the window its link opens, and a link's own word over it for one that
+     * finds the window. */
+    s_window_words[0]=WAY_POLICY_UNSAFE_URL; s_window_words[1]=WAY_POLICY_ORIGIN;
+    windows_named_open("<meta name=referrer content=unsafe-url>" WINDOWS_NAMED,2,"window.close");
+    check(frames_js("c.click()") && windows_until(windows_said_hello),"named windows: a page that says unsafe-url opens one");
+    check(frames_js("c.referrerPolicy='origin';c.href='http://b.test/two.html';c.click()"),
+          "named windows: a link that says origin, to the same name");
+    snprintf(name,sizeof(name),"named windows (%s): the window goes under its page's policy, then under the link's",mode);
+    check(windows_counts().opened==1 && windows_counts().found==1,name);
+    windows_named_over(name);
+    s_window_words[0]=s_window_words[1]=WAY_POLICY_UNSAID;
 
     /* An address no window loads is the document's own to refuse. */
     windows_named_open(WINDOWS_NAMED,0,"-");

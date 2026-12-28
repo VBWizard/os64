@@ -121,6 +121,9 @@ struct Record {
     // What the binding is held to (way/csp.h): the window's until the
     // serving thread is given the record, that thread's until it ends.
     way_csp_list_t *policies;
+    // Its script's response's Referrer-Policy, written with the script,
+    // read by both threads after.
+    way_policy_t policy;
     bool secure;                // the owner's answer at `new Worker`
     // The origin the worker's binding names and takes blob URLs as
     // (os64_dom_blob_origin), written by the serving thread when the
@@ -668,7 +671,7 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
 }
 
 void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, char *source, size_t length,
-                           const char *final_url, way_csp_list_t *policies)
+                           const char *final_url, way_csp_list_t *policies, way_policy_t policy)
 {
     Record *r = w != NULL ? record_find(w, token) : NULL;
     // script_ready first: a record with no script was given no thread, so
@@ -699,6 +702,7 @@ void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, 
         way_csp_release(r->policies);
         r->policies = policies;
     }
+    r->policy = policy;
     r->script_ready = true;
     w->env.ring(w->env.opaque);
 }
@@ -1494,6 +1498,7 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
     options.host_opaque = s;
     options.blobs = r->blobs;
     options.policies = r->policies;
+    options.referrer_policy = r->policy;
     os64_dom_worker_settings_t settings = {&options, r->name, r->name_length, r->token, r->secure};
     os64_js_outcome_t out;
     os64_dom_t *dom = os64_dom_create_worker(runtime, &settings, &out);
@@ -1936,7 +1941,7 @@ static void request_submit(yonder_workers_t *w, Record *r, Request *q)
     Out *o = os64_calloc(1, sizeof(*o));
     uint64_t job = 0;
     if (o != NULL && import && e->import != NULL)
-        job = e->import(e->opaque, r->owner, r->token, q->relay, r->final_url, &r->blob_origin, q->url);
+        job = e->import(e->opaque, r->owner, r->token, q->relay, r->final_url, r->policy, &r->blob_origin, q->url);
     else if (o != NULL && !import && e->request != NULL)
         job = e->request(e->opaque, r->owner, r->token, q->relay, r->final_url, &q->q, q->pipe);
     else

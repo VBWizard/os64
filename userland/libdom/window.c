@@ -88,6 +88,8 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const char *ur
     dom->navigation.kind = kind;
     dom->navigation.blob = blob;
     dom->navigation.delta = delta;
+    os64_strcopy(dom->navigation.from, sizeof(dom->navigation.from), page_url(dom));
+    dom->navigation.referrer_policy = dom->asked_noreferrer ? WAY_POLICY_NO_REFERRER : dom->referrer_policy;
     os64_strcopy(dom->navigation.url, sizeof(dom->navigation.url), url != NULL ? url : "");
 }
 
@@ -132,6 +134,8 @@ void d_follow(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_
     dom->navigation.link = ask.link;
     dom->navigation.form = ask.form;
     dom->navigation.blob = ask.blob;
+    os64_strcopy(dom->navigation.from, sizeof(dom->navigation.from), page_url(dom));
+    dom->navigation.referrer_policy = dom->referrer_policy;
     if (ask.form != NULL && ask.form->invalid != NULL) {
         dom->navigation.node = ask.form->invalid;
         os64_html_hold(dom->document, dom->navigation.node);
@@ -156,6 +160,8 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask)
     ask->link = dom->navigation.link;
     ask->form = dom->navigation.form;
     ask->blob = dom->navigation.blob;
+    os64_strcopy(ask->from, sizeof(ask->from), dom->navigation.from);
+    ask->referrer_policy = dom->navigation.referrer_policy;
     os64_memset(&dom->navigation, 0, sizeof(dom->navigation));
     return true;
 }

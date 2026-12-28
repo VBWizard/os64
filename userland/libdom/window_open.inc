@@ -1032,16 +1032,17 @@ static void features_parse(const char *text, size_t length, os64_dom_window_feat
 /* The context `name` names to the asking window, which is the host's to say
  * (windows.h's `named`); NULL in `found` for none, which one that cannot be
  * navigated is too. The host may admit the frame it finds, so it is asked
- * under no loan. False when the task failed meanwhile (the runtime's
- * budget, as d_frame_ask asks after its hook), so open() throws. */
-static bool context_by_name(os64_dom_t *asker, const char *name, size_t length, DBrowsingContext **found)
+ * under no loan. False with an exception pending when the task failed
+ * meanwhile (the runtime's budget, which the host's answer is made inside),
+ * so open() throws. */
+static bool context_by_name(os64_dom_t *asker, JSContext *ctx, const char *name, size_t length,
+    DBrowsingContext **found)
 {
     *found = NULL;
     if (!asker->windows.named || !asker->browsing_context || asker->browsing_context->cluster->provider_borrows)
         return true;
     DBrowsingContext *at = asker->windows.named(asker->windows.opaque, asker, name, length);
-    os64_js_outcome_t out;
-    if (os64_js_check_budget(asker->runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK) return false;
+    if (!d_work_check(asker, ctx, "Finding the window by its name exceeded the script budget")) return false;
     if (at && !at->discarded && !at->frame_removed && at->active && d_delivery_active(at->active)) *found = at;
     return true;
 }
@@ -1056,9 +1057,11 @@ static bool frameless_named(const os64_dom_t *dom, const char *name, size_t leng
 }
 
 /* An existing context navigated as `<its window>.location.href = address`
- * is: the same door and its permission. `window` is the window a
- * standalone binding opens in, which has no context. */
-static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSContext *ctx, const char *address)
+ * is: the same door and its permission, but for `noreferrer`, whose request
+ * names nobody. `window` is the window a standalone binding opens in, which
+ * has no context. */
+static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSContext *ctx, const char *address,
+                             bool noreferrer)
 {
     os64_dom_t *target = context ? d_browsing_context_target(context, d_browsing_context_generation(context)) : window;
     if (!target) return JS_UNDEFINED;
@@ -1077,7 +1080,10 @@ static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSCo
     }
     JSValue text = JS_NewString(ctx, address);
     if (JS_IsException(text)) return text;
+    /* Nothing asks between the two: converting a string runs no script. */
+    target->asked_noreferrer = noreferrer;
     JSValue result = location_member(target, ctx, target->location->value, text, L_HREF, true);
+    target->asked_noreferrer = false;
     JS_FreeValue(ctx, text);
     return result;
 }
@@ -1139,14 +1145,14 @@ JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     else if (span_is(name, name_length, "_blank")) keyword = false, name_length = 0;
     else if (!frameless_named(dom, name, name_length)) {
         keyword = false;
-        if (!context_by_name(dom, name, name_length, &chosen)) goto done;
+        if (!context_by_name(dom, ctx, name, name_length, &chosen)) goto done;
     }
     if (keyword || chosen) {
         /* An existing window: navigated when an address was given, and
          * returned, except a named frame asked with noopener (other
          * browsers differ: WINDOW_OPEN.md § WO.2, as built). */
         if (address[0]) {
-            JSValue navigated = open_navigate(dom, chosen, ctx, address);
+            JSValue navigated = open_navigate(dom, chosen, ctx, address, asked.noreferrer);
             if (JS_IsException(navigated)) goto done;
             JS_FreeValue(ctx, navigated);
         }

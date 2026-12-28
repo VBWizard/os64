@@ -41,13 +41,16 @@
 typedef struct {
     yonder_fetch_job_t *job;
     way_request_t *r;
-    const char *url;                // this hop's address
     bool preflight;                 // a preflight: no cookies go, none are heard
     // The request's Fetch Metadata, stepped at every hop of its URL list,
     // and the lines the page set of its own (WAY_GIVEN_: Accept-Language,
     // Priority), which the browser's then does not double.
     way_metadata_t metadata;
     unsigned page_given;
+    // Its Referer hop by hop, and the Referrer-Policy the last head said. A
+    // preflight carries the line its request will, and its answer's word is
+    // nobody's: it redirects nothing.
+    way_referer_t referer;
     bool (*cancelled)(void *ctx);
     void *cancel_ctx;
     // Where the cookies a hop left out for want of room are noted: the
@@ -134,17 +137,17 @@ static bool hop_fields(void *ctx, const os64_url_t *to, bool encrypted, char *ou
     out[0] = '\0';
     size_t used = hop_identity(h, to, out, cap);
     used += hop_cookies(h, to, encrypted, out + used, cap - used);
-    char referrer[OS64_FETCH_URL_MAX];
-    if (way_referrer_for(h->r, h->job->referrer, h->url, referrer, sizeof(referrer))) {
-        size_t n = os64_strlen(referrer);
-        if (used + 9 + n + 3 <= cap) {
-            os64_memcpy(out + used, "Referer: ", 9);
-            os64_memcpy(out + used + 9, referrer, n);
-            used += 9 + n;
-            out[used++] = '\r';
-            out[used++] = '\n';
-            out[used] = '\0';
-        }
+    way_origin_t where;
+    way_origin_of_url(to, 0, &where);
+    const char *referer = way_referer_hop(&h->referer, &where);
+    size_t n = os64_strlen(referer);
+    if (n > 0 && used + 9 + n + 3 <= cap) {
+        os64_memcpy(out + used, "Referer: ", 9);
+        os64_memcpy(out + used + 9, referer, n);
+        used += 9 + n;
+        out[used++] = '\r';
+        out[used++] = '\n';
+        out[used] = '\0';
     }
     return true;
 }
@@ -186,6 +189,8 @@ static bool grow_append(Hop *h, char **buf, size_t *len, size_t *cap, const char
 static void hop_header(void *ctx, const char *name, size_t nlen, const char *value, size_t vlen)
 {
     Hop *h = ctx;
+    if (!h->preflight)
+        way_referer_hear(&h->referer, name, nlen, value, vlen);
     if (h->too_long || h->no_memory)
         return;
     if (value == NULL) {
@@ -199,9 +204,8 @@ static void hop_header(void *ctx, const char *name, size_t nlen, const char *val
         grow_append(h, &h->block, &h->len, &h->cap, "\r\n", 2);
 }
 
-static void hop_reset(Hop *h, const char *url, bool preflight)
+static void hop_reset(Hop *h, bool preflight)
 {
-    h->url = url;
     h->preflight = preflight;
     h->len = h->olen = 0;
     if (h->block != NULL)
@@ -575,7 +579,7 @@ static bool preflight(Hop *h, yonder_fetch_job_t *job, way_request_t *r, const c
         network_error(got, "the preflight's headers do not fit");
         return false;
     }
-    hop_reset(h, url, true);
+    hop_reset(h, true);
     os64_fetch_options_t opt;
     opt_base(&opt, h, job, 64 * 1024);
     opt.method_name = "OPTIONS";
@@ -1012,9 +1016,11 @@ static bool cache_confirmed(const yonder_fetch_job_t *job, way_request_t *r, con
                                                 OS64_FETCH_EXTRA_MAX)) != SIZE_MAX;
             b.vary = vary;
         }
-        // The 304 may have said a policy the kept reply had not, and nothing
-        // here read its headers for one (way/cache.h).
+        // The 304 may have said a Content-Security-Policy the kept reply had
+        // not, and nothing here read its headers for one (way/cache.h).
         c->e.no_policy = false;
+        if (h->referer.heard != WAY_POLICY_UNSAID)
+            c->e.referrer_policy = h->referer.heard;
         c->held = keep && way_cache_put(job->cache, &c->e, &b, c->body, c->len);
         if (!c->held)
             way_cache_drop(job->cache, &c->key);
@@ -1053,6 +1059,7 @@ static void cache_store(const yonder_fetch_job_t *job, Cached *c, const way_requ
         e->status = head->status;
         os64_strcopy(e->content_type, sizeof(e->content_type), head->content_type);
         os64_strcopy(e->charset, sizeof(e->charset), head->charset);
+        e->referrer_policy = h->referer.heard;
         way_blocks_t b = {headers, hlen, h->omitted != NULL ? h->omitted : "", h->olen, vary, vlen};
         keep = way_cache_put(job->cache, e, &b, got->body, got->body_len);
         c->held = keep;
@@ -1193,6 +1200,7 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
     way_metadata_request(&h.metadata, &r->origin, destination, r->mode);
     h.metadata.from_worker = job->worker != 0;
     h.page_given = page_sets(r);
+    way_referer_start(&h.referer, job->referrer, r->policy);
     int64_t verdict = 0;
     Cached *cached = NULL;          // the cache's, for the first hop (cache_open)
     // A blob: address is answered from its entry and never reaches a hop:
@@ -1282,7 +1290,7 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
             network_error(got, fields == NULL ? "out of memory" : "the request's headers do not fit");
             break;
         }
-        hop_reset(&h, current, false);
+        hop_reset(&h, false);
         os64_fetch_options_t opt;
         // A body streamed has no cap (fetch_job.h).
         opt_base(&opt, &h, job, job->pipe != NULL && streams(destination) ? 0 : max_body);
@@ -1392,6 +1400,9 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
                 }
                 os64_free(current);
                 current = target;
+                // The redirect's Referrer-Policy is the request's from here
+                // on: its Origin line is judged by it as its Referer is.
+                r->policy = way_policy_or(h.referer.heard, r->policy);
                 continue;
             }
         }

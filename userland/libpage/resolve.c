@@ -620,10 +620,12 @@ os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const 
         read.same_document = read.href.url != NULL && os64_streq(read.href.url, page->document_url);
         read.target = os64_page_target(p_attr(link, "target"), page->base_target);
         read.rel = p_attr(link, "rel");
+        read.referrerpolicy = p_attr(link, "referrerpolicy");
         read.download = p_attr(link, "download");
         // The texts are the scratch page's and the tree's: copied behind the
         // record, and its pointers moved to the copies.
-        const char **texts[] = {&read.href.url, &read.href.fragment, &read.target, &read.rel, &read.download};
+        const char **texts[] = {&read.href.url, &read.href.fragment, &read.target,
+                                &read.rel,      &read.referrerpolicy, &read.download};
         size_t size = sizeof(*ask);
         for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++)
             size += *texts[i] != NULL ? os64_strlen(*texts[i]) + 1 : 0;

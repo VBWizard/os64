@@ -471,21 +471,24 @@ static void ff_attachment(void) {
         {"text/html","attachment; filename=\"said.html\"","said.html"},
         {"text/plain","attachment","d.html"},
         {"image/png","attachment; filename=p.png","p.png"},
+        {"","attachment; filename=p.bin","p.bin"},
         {"text/html","inline; filename=said.html",NULL},
     };
     char what[220], headers[200], says[120];
     for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
         Page *a=nc_frame_page();
         check(a!=NULL,"frame files: a frame to give an attachment");
-        snprintf(headers,sizeof(headers),"Content-Type: %s\r\nContent-Disposition: %s\r\n",rows[i].type,rows[i].line);
+        const char *type=rows[i].type[0]!='\0' ? rows[i].type : "no type";
+        snprintf(headers,sizeof(headers),"%s%s%sContent-Disposition: %s\r\n",rows[i].type[0]!='\0' ? "Content-Type: " : "",
+                 rows[i].type,rows[i].type[0]!='\0' ? "\r\n" : "",rows[i].line);
         fake_answer(NULL,"https://fixture.test/d.html",200,headers,"<p id=x>shown</p>");
         check(frames_js("document.getElementById('a').src='/d.html'"),"frame files: the frame is sent to it");
         ff_settle();
-        snprintf(what,sizeof(what),"frame files: %s sent as [%s] is %s",rows[i].type,rows[i].line,
+        snprintf(what,sizeof(what),"frame files: %s sent as [%s] is %s",type,rows[i].line,
                  rows[i].as!=NULL ? "offered by its name, and the record says how it was sent" : "shown");
         if (rows[i].as!=NULL) {
             snprintf(says,sizeof(says),"frame file https://fixture.test/d.html: %s, sent as an attachment: offered to save",
-                     rows[i].type);
+                     type);
             ff_check(ff_asks("https://fixture.test/d.html",rows[i].as) && frames_record_has(says),what);
             ff_forget();
             ff_check(ff_kept(),"frame files: an attachment leaves the frame its document");

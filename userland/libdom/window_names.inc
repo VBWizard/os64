@@ -114,7 +114,7 @@ static int window_names_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
      * offer that does neither (under a provider loan) leaves the elements. */
     for (const os64_html_node_t *offered = NULL; frame && frame != offered;) {
         offered = frame;
-        if (d_frame_ask(dom, frame) < 0) { result = -1; goto done; }
+        if (d_frame_ask(dom, ctx, frame) < 0) { result = -1; goto done; }
         result = window_names_supplied(dom, ctx, &name, &count, &child, &frame);
         if (result <= 0) goto done;
     }

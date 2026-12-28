@@ -597,6 +597,12 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 | any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`, in Chrome; yonder sends such a POST in place (DEBTS), and it names its page |
 | none (no document asked: wend's or yonder's own request) | no line |
 
+| The policy it was sent under (§ 11a) | `Origin` |
+|---|---|
+| `no-referrer` | `null`, to any host |
+| `same-origin` | its origin to its own origin, `null` to another |
+| the other six | as the first table |
+
 | The hop | `Origin` |
 |---|---|
 | a 301, 302 or 303 makes the POST a GET | no line, as with any GET |
@@ -606,16 +612,98 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 The last row is Chrome's and not § 7's: the standard's redirect-taint, which a
 script's request keeps, still names the page on the FIRST hop away (`near`
 to `far`), and so does Firefox 161. yonder sends Chrome's `null` under every
-agent, the value that says less (DIVERGENCES). A navigation is judged under
-the default referrer policy; what a document's own policy would change is
-booked (DEBTS, "A document's own `Referrer-Policy` header is not read").
-wend's forms go through the same leg: a form on a page names the page's
-origin, and a request no page stands behind names none.
+agent, the value that says less (DIVERGENCES). A redirect's own
+`Referrer-Policy` is the policy of the next hop's `Referer` and not of its
+`Origin`, which stays judged under the policy the form was sent under: a 307
+that says `no-referrer` on the way still leaves the page's name, and one that
+says `unsafe-url` under a `no-referrer` page leaves `null` (Chrome, the kit's
+`workerscope/refpol/rs307`; Fetch judges each hop by its own, and so does
+Firefox 161, `ff307`: DIVERGENCES). wend's
+forms go through the same leg: a form on a page names the page's origin, and a
+request no page stands behind names none.
 
 **`Referer`** goes with each hop by the request's referrer and referrer
-policy; the default policy is `strict-origin-when-cross-origin`, which is
-what `way_referrer` already computes; `Request.referrerPolicy` and
-`referrer: ""` are honoured, `no-referrer` sending none.
+policy (`way_referrer_for`, every policy of W3C Referrer Policy § 8.3);
+the default is `strict-origin-when-cross-origin`; `Request.referrerPolicy`
+and `referrer: ""` are honoured, `no-referrer` sending none. Hop by hop it
+is `way_referer_t`: each hop cuts what the hop before it sent, and a
+redirect's own `Referrer-Policy` is the policy of the hops after it. Whom a
+request names, and whose policy it starts from, is § 11a.
+
+## 11a. Referrer-Policy, as built
+
+*2026-12-27, from Chrome 159's captures (the frames-f3 kit's
+`workerscope/refpol/`: every kind of request and of navigation under every
+policy, and every way a policy arrives). The standard is W3C Referrer
+Policy; the tests are WPT's `referrer-policy/`.*
+
+**What a policy sends** is one function, `way_referrer_for`. An address
+over 4096 bytes goes as its origin, a fragment and a user name never go,
+and a page that is not http or https is never named. A downgrade is a
+request from https to http whatever the host: the standard excuses
+loopback, Chrome does not. What the policy lets a downgrade carry goes:
+libfetch sends a `Referer` made for an http hop as it is given one, and
+strips an https one only from an https request a plain proxy carries, and
+from a line its caller wrote once for every hop.
+
+**A document's policy** is the last word said, of these:
+
+| who says it | how it is read |
+|---|---|
+| its response's `Referrer-Policy` | the last word known, over all its lines; unknown words are passed over (`way_referer_hear`) |
+| for a document made here (about:blank, srcdoc, data:, blob:, a `javascript:` string) | the policy, as it stood at the ask, of the document it is made of, taken with its Content-Security-Policy (yonder's `Policies`) |
+| a `<meta name=referrer>`, anywhere in the document | its whole `content` as one word, the four old words among them (`never`, `default`, `always`, `origin-when-crossorigin`); read when it is put in, or its `name` or `content` set, and taking nothing back when it goes (libdom `meta_policies.c`). An iframe is under the metas before it and not the ones after |
+
+A picture shown as a page, and a page this browser writes for a failed
+load, have the default. While a page has no scripts, and so no binding,
+yonder reads its tree (`page_referrer_policy`).
+
+**A request goes under the element's or the call's own word, else the
+document's** (`way_policy_or`). `WAY_POLICY_UNSAID` is "said nothing", and
+is not the default: an element that writes the default out under a
+`no-referrer` page is obeyed. `referrerpolicy` is read on `a`, `area`,
+`img`, `iframe`, `script` and `link` (a sheet or a preload), as Chrome
+reads it, and not on `video`, `audio` or a form; `never` counts on `img`
+and `iframe` alone. `rel=noreferrer`, and `noreferrer` in `window.open`,
+are the word `no-referrer`, over any `referrerpolicy`; a form's `rel`
+counts only where it opens a window. A worker's requests go under its own
+script's response's word, else the default, never its page's.
+
+**The word is copied when the request is made**, with the address it
+names, so nothing said later reaches a request already asked for. A link's
+click, a `location` and a `reload()` are asked for at the act, however long
+the navigation then waits: a meta, or a `pushState`, later in the same task
+does not reach them (Chrome). The page's own form, sent in place, is asked
+for when that task is over, and both reach it; one aimed at a frame is read
+as it acts, link or form (DEBTS.md: Chrome reads that form after its task
+too). A picture is asked for at the end of the task, so a meta added after
+`img.src` in the same task still reaches it, as in Chrome; one the parser
+has passed by that turn reaches it too, which in Chrome it does not
+(DEBTS.md). A person's Save of a link or a picture goes under what its
+element said as the menu opened.
+
+**Error direction.** Where the policy cannot be known (a job made for no
+document, a zeroed request, a word that does not parse) the request goes
+under the default or less. No path sends a whole address to another origin
+unless the document, the element or the call said a word that allows it.
+
+**Whom a request names**: the document's address as it stands, a
+`pushState`'s included. A srcdoc document names the document that holds
+it. An about:blank one no script has written has no address to name, and
+sends no `Referer`; one a script has written has its writer's. A document
+whose sandbox refuses it an origin names nobody.
+
+**`document.referrer`** is what the document's own request sent, but where
+a redirect loosened the policy it keeps the shorter answer (Chrome). So a
+page that calls `location.reload()` is its own referrer after it, and one a
+person reloads keeps the one it had. An
+about:blank document that nobody asked for reads its holder's whole
+address, whatever the policy; one a script asked for, a srcdoc and a data:
+document read what the policy would send to another origin, and none by the
+default from an https page (`frame_referrer`).
+
+**On the record**: `referrer policy:` (YONDER_DIAGNOSTICS.md). What still
+differs from Chrome is DEBTS.md's.
 
 ## 12. Mixed content
 

@@ -874,6 +874,9 @@ typedef struct {
     PictureState state;
     yonder_picture_kind_t kind;
     unsigned request_key;           // catalog key: 0 display; 1..3 native; 4/5 CORS display
+    // The `referrerpolicy` of the img that first named it (picture_for_img),
+    // whose request every later use shares; WAY_POLICY_UNSAID for none.
+    way_policy_t policy;
     bool metadata_seen, pixels_seen; // metadata probes and successful pixel loans
     bool origin_clean;
     yonder_svg_document_t *svg;
@@ -995,9 +998,71 @@ static void sheet_parse_release(SheetParse *source)
 typedef struct {
     way_mode_t mode;
     way_credentials_t credentials;
-    way_policy_t policy;
+    way_policy_t policy;            // the link's own word, WAY_POLICY_UNSAID for none
     char *integrity;                // compatibility only; link SRI remains unenforced
 } StyleRequest;
+
+// WHOM A REQUEST NAMES: the page its Referer is made of, NULL or "" for
+// none, and the policy that says how much of it goes (way_referrer_for).
+// Both are read as the request is asked for, and travel together, so
+// nothing its document says or becomes afterwards changes the request.
+typedef struct {
+    const char *page;
+    way_policy_t policy;
+} Referrer;
+
+// `r` for a request whose element or call says `word`, WAY_POLICY_UNSAID
+// for none.
+static Referrer referrer_as(Referrer r, way_policy_t word)
+{
+    r.policy = way_policy_or(word, r.policy);
+    return r;
+}
+
+// `now`, whom a document names as it stands, for a navigation it asked for
+// earlier in its task: `asked` is its address and policy at the ask, which
+// is what the request goes out with (Chrome 159). A document that names
+// nobody (page_referrer_address) named nobody then too. libdom holds only
+// the start of an address past OS64_DOM_URL_MAX, which goes as its origin
+// whole or cut (WAY_REFERER_BYTES).
+static Referrer referrer_asked(Referrer now, Referrer asked)
+{
+    if (now.page == NULL || now.page[0] == '\0')
+        asked.page = "";
+    return asked;
+}
+
+// The word of element `n`'s `referrerpolicy`, read as `who` writes one;
+// WAY_POLICY_UNSAID for none, and for a word that is no policy.
+static way_policy_t element_policy(const os64_html_node_t *n, way_policy_writer_t who)
+{
+    const os64_html_attr_t *said = os64_html_attr(n, "referrerpolicy");
+    return said != NULL ? way_policy_written(who, said->value) : WAY_POLICY_UNSAID;
+}
+
+// The policy `link`, read as its click left it (NULL: it could not be),
+// says its own request goes under: `rel=noreferrer` outranks its
+// `referrerpolicy` (HTML's "follow the hyperlink"). WAY_POLICY_UNSAID when
+// neither says one.
+static way_policy_t link_policy(const os64_page_link_ask_t *link)
+{
+    if (link == NULL)
+        return WAY_POLICY_UNSAID;
+    if (admit_door(link->target, link->rel).noreferrer)
+        return WAY_POLICY_NO_REFERRER;
+    return link->referrerpolicy != NULL ? way_policy_written(WAY_POLICY_WRITER_PLAIN, link->referrerpolicy)
+                                        : WAY_POLICY_UNSAID;
+}
+
+// THE POLICIES A DOCUMENT HANDS THE ONE MADE OF IT (HTML's policy
+// container): its Content-Security-Policy list and its referrer policy, as
+// they stood when the new document was asked for. `csp` is a hold or a
+// loan, as whoever hands it over says.
+typedef struct {
+    way_csp_list_t *csp;
+    way_policy_t referrer;
+} Policies;
+static const Policies kNoPolicies = {NULL, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN};
 
 typedef struct Preloads Preloads;
 #define STYLE_PRELOAD_MAX 64
@@ -1340,10 +1405,8 @@ typedef struct Page {
     // does, its address about:srcdoc; a reload of it reads the iframe's
     // `srcdoc` again while it has one (frames_navigation_perform).
     // `frame_memory`: the document shown came from memory (FrameLoad.memory):
-    // a data: or blob: address's, whose referrer is judged against that
-    // address (frame_document_of), or a javascript: address's string, whose
-    // referrer is given (`frame_given_referrer`). Both written at each
-    // commit (frame_commit_facts);
+    // a data: or blob: address's, or a javascript: address's string. Both
+    // written at each commit (frame_commit_facts);
     // a reopened document is neither, its address the opener's
     // (frame_reopen_commit). `frame_picture`: the blob a memory-fed image
     // document shows, held from its commit (frame_load_step) until the
@@ -1373,9 +1436,12 @@ typedef struct Page {
     // the document was born with (NULL for none): its response's, or for a
     // document made of another's the one that document had then. What its
     // `<meta>` elements add is its binding's (page_policies answers both).
-    // `policies_asked`: the window it shows in, which no script has
-    // touched, was its born about:blank's, whose policies required, so the
-    // window asks its default policy still (frame_window_asked).
+    // `referrer_policy`, the referrer policy it was born with, the same way:
+    // its response's word, or that document's policy then
+    // (page_referrer_policy). `policies_asked`: the window it shows in,
+    // which no script has touched, was its born about:blank's, whose
+    // policies required, so the window asks its default policy still
+    // (frame_window_asked).
     // `response_status` is what a violation says of it (TRUSTED_TYPES.md
     // § 5.11, the status): its response's, a file, data: or blob: read
     // counting as a 200, a javascript: address's string taking that of the
@@ -1384,8 +1450,17 @@ typedef struct Page {
     struct FrameLoad *load;
     uint32_t sandbox;
     way_csp_list_t *policies;
+    way_policy_t referrer_policy;
     bool policies_asked;
     uint16_t response_status;
+    // What the `<meta>` elements of a document no script has touched make
+    // of that policy: walked once for each size the tree has had
+    // (page_referrer_policy).
+    struct {
+        const os64_html_document_t *doc;
+        size_t nodes;
+        way_policy_t born, policy;
+    } referrer_said;
     way_origin_t frame_origin, sandbox_origin;
     bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed, frame_srcdoc;
     bool frame_memory, frame_born;
@@ -1393,13 +1468,12 @@ typedef struct Page {
     int32_t frames_count;
     uint32_t frame_number, frames_numbered;
     uint64_t frame_commits;
-    // `frame_asker`: the address of the document whose script's navigation
-    // loaded the document a frame shows (page_navigate), as it was at the
-    // ask, which its document.referrer is judged from while it does not
-    // inherit (frame_document_of; a srcdoc document's referrer is its
-    // parent's origin whoever asked, a reload of one included); NULL when
-    // its parent's attributes loaded it, and for an about:blank document
-    // nobody asked for.
+    // `frame_referrer`: the `document.referrer` of the document a frame
+    // shows, a copy made at its commit from who asked for it and under what
+    // policy (frame_load_referrer), so nothing said or changed since moves
+    // it; empty for none. NULL for the about:blank a frame is born with, or
+    // one its attributes ask for, whose referrer is its parent's address
+    // (frame_referrer_now), and where there was no memory for the copy.
     // AN ABOUT:BLANK A SCRIPT ASKED FOR (`frame_asked`; frame_blank)
     // is the asker's document, as other browsers make it: of its origin as
     // its binding was made with, an opaque one the same identity
@@ -1408,20 +1482,19 @@ typedef struct Page {
     // does), and of its encryption (`encrypted`),
     // its fallback base the asker's document base as it was at the ask
     // (`frame_base`, a copy, which page_base_address answers), its
-    // referrer judged from the asker's address against about:blank, which
-    // is the asker's origin alone, and its cookies of the address its
+    // referrer judged from the asker's address against about:blank (another
+    // origin than any, and a downgrade), and its cookies of the address its
     // parent's are of (the parent's own, or, for a parent that inherits,
     // the address of the document it inherits from), none while its origin
     // is not that address's (the cookie door, script_cookie_address).
     // The Page's, freed with it and replaced at each commit; a reopen
     // (frame_reopen_commit) ends `frame_asked` and `frame_base`, the
     // document's address and base being the opener's from then on.
-    char *frame_asker, *frame_base;
+    char *frame_referrer, *frame_base;
     bool frame_asked;
     // A DOCUMENT A FRAME'S javascript: ADDRESS MADE (§ A frame's
     // javascript: address, frame_js_commit) takes from the document it
-    // replaced, as Chrome gives them: its referrer (`frame_given_referrer`,
-    // the Page's, a copy; NULL for every other document); its fallback
+    // replaced, as Chrome gives them: its referrer; its fallback
     // base, as it was then, in `frame_base` when that was not the
     // document's own address; and, where that was a srcdoc document, or one
     // such an address had made of one, its cookies, of the address its
@@ -1429,7 +1502,6 @@ typedef struct Page {
     // has none, its cookies its own address's. A reopen ends the last two
     // too. Its `response_status` it takes at the commit
     // (frame_commit_facts).
-    char *frame_given_referrer;
     bool frame_holders_cookies;
     // The frame's javascript: address while it is asked (frame_js_asked):
     // `js_kept`, the address, waiting for the frames' turn to give the
@@ -1951,7 +2023,7 @@ static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
 static void window_host_going(const yonder_scripts_t *host);
 static void window_question_raise(void);
-static void windows_aimed(Page *p, const char *address, admit_t door, bool pressed);
+static void windows_aimed(Page *p, const char *address, admit_t door, way_policy_t word, bool pressed);
 static bool windows_finds(Page *p, const char *name);
 
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out)
@@ -4404,6 +4476,8 @@ static struct {
     os64_ui_action_view_t *action_view;
     os64_ui_menu_model_t *context_menus[CONTEXT_MENUS];
     char context_link[OS64_FETCH_URL_MAX], context_picture[OS64_FETCH_URL_MAX];
+    // The referrer policy each one's element says, for a Save of it.
+    way_policy_t context_link_word, context_picture_word;
     char *context_page, context_page_title[512], context_link_title[512];
     // Programs this window spawned and has not collected (children_turn).
     uint32_t children;
@@ -4444,6 +4518,7 @@ static struct {
     bool pending_replays;
     const char *pending_refused;
     char pending_referrer[OS64_FETCH_URL_MAX];
+    way_policy_t pending_policy;    // that Referer's, as it was then too
     // The origin of the document that asked, its request's initiator
     // (trip_send), kept with its address for the same reason.
     way_origin_t pending_initiator;
@@ -4587,14 +4662,15 @@ static struct {
         // started: its scripts' host is handed it when it is made, and
         // hears the milestones after that (stream_mark).
         os64_dom_timing_t timing;
-        // The address of the page it was asked for from, "" for none
-        // (trip_send's: a link followed, a form sent, a script's
-        // navigation): what its Referer was made from, and so its
-        // document.referrer (stream_request_facts).
+        // The address of the page it was asked for from, "" for none, and
+        // the policy it was asked under (trip_send's: a link followed, a
+        // form sent, a script's navigation): what its Referer is made from.
         char referrer[OS64_FETCH_URL_MAX];
-        // A Reload's: the reloaded page's own document.referrer, which
-        // the page that replaces it keeps, as a browser's does, though
-        // the Reload's request names nothing ("" for none).
+        way_policy_t policy;
+        // The browser's Reload's: the reloaded page's own
+        // document.referrer, which the page that replaces it keeps, though
+        // the request names nothing. "" for none, and for a page's own
+        // location.reload(), which is told what its request named.
         char kept_referrer[OS64_DOM_URL_MAX];
         // THE STREAM'S PAGE (DOM_D7.md § D7d): the parse so far as a page
         // with a sheet table, filled as the parse reveals sheets
@@ -5054,12 +5130,10 @@ static void page_child_free(Page *child)
     child->frame_paint_cache = NULL;
     os64_free(child->frame_name);
     child->frame_name = NULL;
-    os64_free(child->frame_asker);
-    child->frame_asker = NULL;
+    os64_free(child->frame_referrer);
+    child->frame_referrer = NULL;
     os64_free(child->frame_base);
     child->frame_base = NULL;
-    os64_free(child->frame_given_referrer);
-    child->frame_given_referrer = NULL;
     page_clear(child);
     os64_free(child);
 }
@@ -5263,9 +5337,10 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // `blob`, the blob: entry taken at the ask for a blob: address
 // (yonder_navigation_t.blob), borrowed: a frame's load holds its own
 // (FrameLoad.blob); NULL for none, or for an ask that took none.
-// `policies`, the asking document's at the ask, borrowed, for the
-// about:blank, data: or blob: document it asks a frame for; for
-// about:srcdoc, those of the document holding the iframe.
+// `policy`, the referrer policy the request goes under: the link's own word,
+// else the asking document's at the ask. `policies`, that document's own at
+// the ask, borrowed, for the about:blank, data: or blob: document it asks a
+// frame for; for about:srcdoc, those of the document holding the iframe.
 // `request`, a link followed or a form sent (Followed), the caller's, what
 // a load wants of it moved out: its method, body and type, and `way`, how
 // libway judges it for a root. NULL is an address alone: a GET, judged as
@@ -5281,13 +5356,14 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // (frame_ask_pressed).
 typedef struct {
     const char *from;
+    way_policy_t policy;
     const way_origin_t *origin;
     bool by_person, replace, replace_asked;
     const char *base;
     bool encrypted;
     uint64_t at_us;
     os64_dom_blob_t *blob;
-    way_csp_list_t *policies;
+    Policies policies;
     os64_page_request_t *request;
     way_ask_t way;
     bool own;
@@ -5295,7 +5371,7 @@ typedef struct {
     bool activated;
 } PageAsk;
 
-static way_csp_list_t *page_policies(Page *p);
+static Policies page_policies(Page *p);
 
 static void frame_navigate(Page *c, uint64_t at_us, bool by_script);
 static void page_origin(Page *p, way_origin_t *out);
@@ -5390,13 +5466,14 @@ static void timing_blank(os64_dom_timing_t *t, uint64_t at_us, bool complete)
         timing_mark_at(t, kAtOnce[i], at_us);
 }
 
-// A hold on the policies `p`'s document had when `element`, an iframe of
-// it, was inserted (`born`), or when its address was last asked for.
-static way_csp_list_t *frame_policies(Page *p, const os64_html_node_t *element, bool born)
+// The policies `p`'s document had when `element`, an iframe of it, was
+// inserted (`born`), or when its address was last asked for, the list a
+// hold.
+static Policies frame_policies(Page *p, const os64_html_node_t *element, bool born)
 {
-    way_csp_list_t *policies;
-    return os64_dom_frame_policies_take(yonder_scripts_binding(page_realm(p)), element, born, &policies)
-        ? policies : page_policies(p);
+    Policies then;
+    return os64_dom_frame_policies_take(yonder_scripts_binding(page_realm(p)), element, born, &then.csp,
+                                        &then.referrer) ? then : page_policies(p);
 }
 
 // A P frame of `p`'s for `element`, a node of `doc`, its about:blank
@@ -5439,7 +5516,9 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     os64_strcopy(child->way.url, sizeof(child->way.url), "about:blank");
     child->frame_seen = true;
     child->sandbox = word;
-    child->policies = frame_policies(p, element, true);
+    const Policies born = frame_policies(p, element, true);
+    child->policies = born.csp;
+    child->referrer_policy = born.referrer;
     page_origin(p, &child->frame_origin);
     if (child->sandbox & WAY_SANDBOX_ORIGIN)
         child->frame_origin = (way_origin_t){.opaque = true};
@@ -5900,7 +5979,7 @@ typedef struct FrameLoad {
     // origin GIVEN (`given`), the one the document it replaces had (a
     // file's, a new one), never its address's; its window a new one
     // (frame_keep keeps none); its `referrer` the replaced document's,
-    // which the commit gives it whole (Page.frame_given_referrer); `base`,
+    // which the commit gives it as it is (Page.frame_referrer); `base`,
     // the fallback base the replaced document had when it was not its own
     // address, a copy the commit takes (Page.frame_base), else NULL; and
     // `holders_cookies`, whether its cookies are of the address its
@@ -5910,14 +5989,14 @@ typedef struct FrameLoad {
     way_origin_t given;
     int32_t slot;                       // its place in s_frame_running from FETCHING on
     char url[OS64_FETCH_URL_MAX];       // asked
-    // Who asked (page_navigate): the asking document's address, the
-    // request's Referer (page_referrer_address: empty from a document
-    // refused an origin), and its origin, the request's initiator; `asker`
-    // when a script's navigation asked it rather than its parent's `src`,
-    // which its commit keeps (Page.frame_asker).
+    // Who asked (page_navigate): the asking document's address
+    // (page_referrer_address: empty from a document refused an origin) and
+    // the policy it is named under, which make the request's Referer and
+    // its document's `document.referrer`, and its origin, the request's
+    // initiator.
     char referrer[OS64_FETCH_URL_MAX];
+    way_policy_t policy;
     way_origin_t initiator;
-    bool asker;
     // Whether a person's own act asked it (PageAsk.by_person), and the form
     // it sends (`posts`: a POST's body and type, the load's until its trip
     // takes them), zeroed for a GET.
@@ -6010,48 +6089,78 @@ static char *page_address(Page *p, size_t *cap)
     return p->way.url;
 }
 
-// THE ADDRESS A NAVIGATION ASKED BY `p`'s DOCUMENT SENDS ITS REFERER FROM:
-// its address (page_address), or none, empty, when its sandbox refuses it
-// an origin, as Fetch's referrer of an opaque origin is none. That empty
-// address is then also its `document.referrer` to the document it brings.
-// Chrome 159 sends neither, for a frame loaded under it and for a
-// navigation of itself, of a frame under it and of its top
-// (chrome_f33b_cold.txt: nested, self, desc, top); with allow-same-origin,
-// its address in both (their _so twins).
+// THE ADDRESS EVERYTHING `p`'s DOCUMENT ASKS FOR NAMES, a navigation or a
+// part of it (Referrer Policy § 8.3): its own (page_address), as history or
+// a fragment left it; a srcdoc document's that of the document holding its
+// iframe; and none, empty, when its sandbox refuses it an origin. An
+// about:blank document's own address is no page, so what it asks for names
+// nobody. Chrome 159 in each case (f33b, f319 and refpol captures). An
+// empty address is then also its `document.referrer` to a document it
+// brings.
 static const char *page_referrer_address(Page *p)
 {
     size_t cap;
+    while (p->parent != NULL && p->frame_srcdoc && !(p->sandbox & WAY_SANDBOX_ORIGIN))
+        p = p->parent;
     return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : page_address(p, &cap);
 }
 
+// THE REFERRER POLICY of the document `p` shows, as it stands now, which its
+// requests go under unless an element or a call says a word of its own: its
+// binding's, or while it has none the one it was born with and what the
+// `<meta>` elements of its tree say (os64_dom_tree_referrer_policy).
+static way_policy_t page_referrer_policy(Page *p)
+{
+    const os64_dom_t *binding = yonder_scripts_binding(page_host(p));
+    if (binding != NULL)
+        return os64_dom_referrer_policy(binding);
+    const os64_html_document_t *doc = frames_doc(p);
+    if (doc == NULL)
+        return way_policy_or(p->referrer_policy, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN);
+    if (p->referrer_said.doc != doc || p->referrer_said.nodes != doc->node_count ||
+        p->referrer_said.born != p->referrer_policy) {
+        p->referrer_said.doc = doc;
+        p->referrer_said.nodes = doc->node_count;
+        p->referrer_said.born = p->referrer_policy;
+        p->referrer_said.policy = os64_dom_tree_referrer_policy(doc, p->referrer_policy);
+    }
+    return p->referrer_said.policy;
+}
+
+// Whom a request of `p`'s document names, as it stands now.
+static Referrer page_referrer(Page *p)
+{
+    return (Referrer){page_referrer_address(p), page_referrer_policy(p)};
+}
+
 // WHO A NAVIGATION THE PAGE ON SCREEN ASKS FOR ITSELF ASKS AS (a link it
-// follows, a form it sends, a refresh it declares): its Referer address
-// (page_referrer_address) is returned, and `*initiator` is NULL, for
+// follows, a form it sends, a refresh it declares): whom it names
+// (page_referrer) is returned, and `*initiator` is NULL, for
 // trip_send's origin of that address, or `storage` holding its opaque
 // origin when its sandbox refuses it one, so the next document is asked
 // with no Referer and as a request of no origin, as Chrome 159 asks one a
 // page its response sandboxes navigates to (f319 t_nav2, t_fpost2).
-static const char *page_navigation_from(way_origin_t *storage, const way_origin_t **initiator)
+static Referrer page_navigation_from(way_origin_t *storage, const way_origin_t **initiator)
 {
     *initiator = NULL;
     if (g.page.sandbox & WAY_SANDBOX_ORIGIN) {
         page_origin(&g.page, storage);
         *initiator = storage;
     }
-    return page_referrer_address(&g.page);
+    return page_referrer(&g.page);
 }
 
 // HOW A DOWNLOAD A PERSON ASKS OF THE PAGE ON SCREEN IS ASKED (a Save, an
 // `<a download>`): as a link of the page that person follows
-// (page_navigation_from), its metadata in `out`; its Referer address is
+// (page_navigation_from), its metadata in `out`; whom it names is
 // returned.
-static const char *page_download_asked(way_metadata_t *out)
+static Referrer page_download_asked(way_metadata_t *out)
 {
     way_origin_t storage, own;
     const way_origin_t *initiator;
-    const char *from = page_navigation_from(&storage, &initiator);
+    Referrer from = page_navigation_from(&storage, &initiator);
     if (initiator == NULL) {
-        way_origin_of(from, 0, &own);
+        way_origin_of(from.page, 0, &own);
         initiator = &own;
     }
     way_metadata_navigation(out, WAY_BY_PERSON, initiator);
@@ -6117,15 +6226,16 @@ static void page_origin(Page *p, way_origin_t *out)
 }
 
 // The policies of the document `p` shows, as they stand now
-// (TRUSTED_TYPES.md § 5.3), a hold of the caller's: its binding's, or while
-// it has none, since only a script adds one unseen, those it was born with
-// and what the `<meta>` elements in its head add.
-static way_csp_list_t *page_policies(Page *p)
+// (TRUSTED_TYPES.md § 5.3), the list a hold of the caller's: its binding's,
+// or while it has none, since only a script adds one unseen, those it was
+// born with and what the `<meta>` elements in its head add; with its
+// referrer policy (page_referrer_policy).
+static Policies page_policies(Page *p)
 {
     const os64_dom_t *binding = yonder_scripts_binding(page_host(p));
-    if (binding != NULL)
-        return way_csp_hold(os64_dom_policies(binding));
-    return os64_dom_head_policies(frames_doc(p), way_csp_hold(p->policies));
+    return (Policies){binding != NULL ? way_csp_hold(os64_dom_policies(binding))
+                                      : os64_dom_head_policies(frames_doc(p), way_csp_hold(p->policies)),
+                      page_referrer_policy(p)};
 }
 
 // Whether `p`'s document arrived encrypted (Page.encrypted), an inheriting
@@ -6137,36 +6247,61 @@ static bool page_encrypted(Page *p)
     return p->encrypted;
 }
 
-// THE REFERRER of a frame's document, in `out` (empty for none): the
-// Referer the request for the document at `to` carries from the document
-// at `from` by the default policy, strict-origin-when-cross-origin. A
-// fetched document's is way_referrer's; an about:blank one's (`inherits`)
-// is `from` whole, the document it inherits from being of its origin; a
-// srcdoc document's (which inherits too), and an about:blank a script
-// asked for, are judged against their own address (`about`:
-// "about:srcdoc" or "about:blank"), an opaque origin that is potentially
-// trustworthy (way_referrer_for): `from`'s origin alone. A data: or blob:
-// document's is judged against its own address too (`about` that address:
-// a data: one's origin is opaque, so `from`'s origin alone; a blob: one of
-// `from`'s origin, `from` whole). So none when `from` is no http or https
-// page. The kept commit's arrival and the member's document both ask here,
-// so the two cannot disagree.
-static void frame_referrer(const char *from, const char *to, bool inherits, const char *about, char *out,
-                           size_t cap)
+// THE `document.referrer` OF A DOCUMENT NO RESPONSE BROUGHT, in `out`
+// (empty for none): what a request to its address `at` (about:srcdoc, an
+// about:blank a script asked for, a data: or blob: address) would name of
+// `from`. The first three are another origin than any, so the policy's
+// answer for one, and none by the default from an https page, whose
+// downgrade they are; a blob: is of its maker's origin, and yet no https
+// address, which every policy but `origin`, `same-origin` and `unsafe-url`
+// holds against it, `origin-when-cross-origin` among them. Chrome 159 in
+// each case (refpol rz1).
+static void frame_referrer(Referrer from, const char *at, char *out, size_t cap)
+{
+    way_origin_t to, asker;
+    way_origin_of(at, 0, &to);
+    way_origin_of(from.page != NULL ? from.page : "", 0, &asker);
+    bool hides = from.policy != WAY_POLICY_ORIGIN && from.policy != WAY_POLICY_SAME_ORIGIN &&
+                 from.policy != WAY_POLICY_UNSAFE_URL;
+    bool hidden = hides && !asker.opaque && os64_streq(asker.scheme, "https") && way_origin_same(&asker, &to);
+    if (hidden || !way_referrer_for(from.policy, from.page, &to, out, cap))
+        out[0] = '\0';
+}
+
+// The same for the document load `l`'s head brings, which its commit keeps
+// (Page.frame_referrer) and a kept window's arrival is told: a javascript:
+// address's document has the referrer of the one it replaces, one made
+// here is judged against its own address (frame_referrer), and a fetched
+// one has what its request named, as its last hop settled it
+// (way_head_t.referrer). A local file's page is never named.
+static void frame_load_referrer(const FrameLoad *l, char *out, size_t cap)
+{
+    if (l->javascript)
+        os64_strcopy(out, cap, l->referrer);
+    else if (l->srcdoc || l->memory)
+        frame_referrer((Referrer){l->referrer, l->policy}, l->srcdoc ? "about:srcdoc" : l->url, out, cap);
+    else
+        os64_strcopy(out, cap, l->head.referrer);
+}
+
+// The `document.referrer` of the document frame `c` shows, in `out` (empty
+// for none): the one it was committed with, or, for the about:blank its
+// iframe's insertion or attributes made of its parent, the parent's address
+// whole, whatever the parent's policy (Chrome 159, refpol ry1); but none
+// for the one a frame inserted with an address was born with.
+static void frame_referrer_now(Page *c, char *out, size_t cap)
 {
     out[0] = '\0';
-    if (about != NULL) {
-        way_request_t request = {0};
-        request.policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-        if (!way_referrer_for(&request, from, about, out, cap))
-            out[0] = '\0';
+    if (c->frame_referrer != NULL) {
+        os64_strcopy(out, cap, c->frame_referrer);
         return;
     }
-    os64_url_t *parsed = os64_malloc(sizeof(*parsed));
-    if (parsed == NULL || os64_url_parse(inherits ? from : to, parsed) != OS64_URL_OK ||
-        !way_referrer(from, parsed, out, cap))
-        out[0] = '\0';
-    os64_free(parsed);
+    if (!c->frame_inherits || c->frame_srcdoc || (!c->frame_navigated && os64_html_iframe_addressed(c->frame)))
+        return;
+    if (c->parent->frame_srcdoc && !(c->parent->sandbox & WAY_SANDBOX_ORIGIN))
+        os64_strcopy(out, cap, "about:srcdoc");
+    else
+        frame_referrer((Referrer){page_referrer_address(c->parent), WAY_POLICY_UNSAFE_URL}, "about:blank", out, cap);
 }
 
 // What frame `c`'s document is to its member host: the Page's serial, its
@@ -6179,13 +6314,7 @@ static void frame_referrer(const char *from, const char *to, bool inherits, cons
 // other browsers' initial about:blank reads "complete", and so does a
 // document a navigation's start aborted (Page.frame_aborted); its navigation
 // timing as far as it has gone (Page.frame_timing, borrowed); and in
-// `text` its referrer (frame_referrer: from its parent, or from the
-// document whose script navigated it, Page.frame_asker, when it does not
-// inherit; none from a document refused an origin, page_referrer_address;
-// a srcdoc, data: or blob: document's judged against its own address; a
-// javascript: address's document's the one it was given,
-// Page.frame_given_referrer; and none for the about:blank a frame inserted
-// with an address was born with, until a commit, as in Chrome), and the
+// `text` its referrer (frame_referrer_now), and the
 // fallback base of a document that takes one, an inheriting one's
 // creator's document base as page_base_address reads it now, an asked
 // about:blank's the asker's at its ask, a javascript: address's document's
@@ -6199,16 +6328,7 @@ static void frame_referrer(const char *from, const char *to, bool inherits, cons
 static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_document_text_t *text)
 {
     char *referrer = text->referrer;
-    const char *parent = page_referrer_address(c->parent);
-    const char *from = c->frame_asker != NULL && !c->frame_inherits ? c->frame_asker : parent;
-    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank"
-                      : c->frame_memory ? c->way.url : NULL;
-    if (c->frame_given_referrer != NULL)
-        os64_strcopy(referrer, sizeof(text->referrer), c->frame_given_referrer);
-    else if (!c->frame_navigated && os64_html_iframe_addressed(c->frame))
-        referrer[0] = '\0';
-    else
-        frame_referrer(from, c->way.url, c->frame_inherits, about, referrer, sizeof(text->referrer));
+    frame_referrer_now(c, referrer, sizeof(text->referrer));
     document->serial = c->serial;
     document->name = c->frame_name;
     document->initial = !c->frame_navigated && c->frame_keepable;
@@ -6223,6 +6343,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, frame_
     document->sandbox = c->sandbox;
     document->policies = c->policies;
     document->policies_asked = c->policies_asked;
+    document->referrer_policy = c->referrer_policy;
     document->response_status = c->response_status;
     document->timing = &c->frame_timing;
 }
@@ -6430,15 +6551,15 @@ static char *text_copy(const char *text)
 // keeps (frame_commit_kept): it is the document of `url`, of `origin`
 // (NULL: its parent's, an about:blank or srcdoc document's), which arrived
 // as `head` says (its encryption, its Last-Modified and its status; NULL
-// for an empty document, none of them), from a srcdoc navigation or not (Page.frame_srcdoc:
-// a load's commit, `head` given, of a srcdoc load), asked for by the
-// load's asker (Page.frame_asker), or, for an about:blank a script asked
-// for (`asked`, frame_blank), by `asked`'s asker, whose encryption
-// and base it takes (Page.frame_asked); a javascript: address's document
-// takes the referrer its load carries (Page.frame_given_referrer), its
-// fallback base (Page.frame_base) and whether its cookies are its
-// holder's (Page.frame_holders_cookies), and keeps the status of the
-// document it replaces; the events
+// for an empty document, none of them), from a srcdoc navigation or not
+// (Page.frame_srcdoc: a load's commit, `head` given, of a srcdoc load), its
+// referrer the load's (frame_load_referrer; Page.frame_referrer), or, for an
+// about:blank a script asked for (`asked`, frame_blank), judged from
+// `asked`'s asker, whose encryption and base it takes (Page.frame_asked);
+// a javascript: address's document takes its load's fallback base
+// (Page.frame_base) and whether its cookies are its holder's
+// (Page.frame_holders_cookies), and keeps the status of the document it
+// replaces; the events
 // the old document was owed go with it (FRAME_OWES_DOCUMENT, its
 // hashchanges, and its abort's readystatechange, heard by nobody), as do
 // its session entries, its load, its wait and its mute flag, and the new
@@ -6453,26 +6574,33 @@ static char *text_copy(const char *text)
 // while a document of NULL `origin` still inherits its creator's base and
 // encryption. Its policies are its load's (`head`'s, which a load from
 // memory carries too: frame_navigate_to, frame_js_commit), or with no load
-// `policies`, a loan: the ones its asker had at the ask, NULL for none. No
-// document's are read here, since what they are by now is not what was asked
-// (TRUSTED_TYPES.md § 5.3).
+// `policies`, a loan: the ones its asker had at the ask, kNoPolicies for
+// none. No document's are read here, since what they are by now is not what
+// was asked (TRUSTED_TYPES.md § 5.3). A picture's document is this
+// browser's own page, so its response's referrer policy is not that
+// document's, as in Chrome 159 (refpol captures).
 static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head,
-                               const PageAsk *asked, way_csp_list_t *policies, uint32_t word)
+                               const PageAsk *asked, Policies policies, uint32_t word)
 {
+    const FrameLoad *load = head != NULL ? c->load : NULL;
     c->frame_commits++;
     c->frame_timing = c->frame_next;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
     c->sandbox = word;
-    policies = way_csp_hold(head != NULL ? head->csp : policies);
+    way_csp_list_t *csp = way_csp_hold(head != NULL ? head->csp : policies.csp);
     way_csp_release(c->policies);
-    c->policies = policies;
+    c->policies = csp;
+    c->referrer_policy = head == NULL ? policies.referrer
+        : head->body == WAY_BODY_IMAGE ? WAY_POLICY_UNSAID : head->referrer_policy;
+    // The next tree can stand where the last one stood, with as many nodes.
+    os64_memset(&c->referrer_said, 0, sizeof(c->referrer_said));
     // A javascript: address's string's document has the status of the one it
     // replaces, whatever that was.
-    if (head == NULL || c->load == NULL || !c->load->javascript)
+    if (load == NULL || !load->javascript)
         c->response_status = head != NULL && head->status > 0 ? (uint16_t)head->status : 0;
     c->frame_inherits = origin == NULL;
-    c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;
-    c->frame_memory = head != NULL && c->load != NULL && c->load->memory;
+    c->frame_srcdoc = load != NULL && load->srcdoc;
+    c->frame_memory = load != NULL && load->memory;
     if (word & WAY_SANDBOX_ORIGIN)
         c->frame_origin = (way_origin_t){.opaque = true};
     else if (origin != NULL)
@@ -6481,25 +6609,25 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
         page_origin(c->parent, &c->frame_origin);
     c->frame_navigated = true;
     c->frame_keepable = false;
-    // Who asked for this document, when a script's navigation did
-    // (FrameLoad.asker, or the asked about:blank's ask): its address is
-    // kept, and an asked about:blank's base; with no memory for the address
-    // the parent's stands in, and for the base the document's own address.
-    os64_free(c->frame_asker);
+    // Its referrer and an asked about:blank's base are copies; with no
+    // memory for the first there is none to read, and for the base the
+    // document's own address stands in.
+    os64_free(c->frame_referrer);
     os64_free(c->frame_base);
-    c->frame_asker = c->frame_base = NULL;
+    c->frame_referrer = c->frame_base = NULL;
     c->frame_asked = asked != NULL;
-    const char *asker = asked != NULL ? asked->from
-        : head != NULL && c->load != NULL && c->load->asker ? c->load->referrer : NULL;
-    if (asker != NULL)
-        c->frame_asker = text_copy(asker);
+    if (asked != NULL || load != NULL) {
+        char referrer[OS64_FETCH_URL_MAX];
+        if (asked != NULL)
+            frame_referrer((Referrer){asked->from, asked->policy}, "about:blank", referrer, sizeof(referrer));
+        else
+            frame_load_referrer(load, referrer, sizeof(referrer));
+        c->frame_referrer = text_copy(referrer);
+    }
     if (asked != NULL && asked->base != NULL)
         c->frame_base = text_copy(asked->base);
-    os64_free(c->frame_given_referrer);
-    c->frame_given_referrer = NULL;
     c->frame_holders_cookies = false;
-    if (head != NULL && c->load != NULL && c->load->javascript) {
-        c->frame_given_referrer = text_copy(c->load->referrer);
+    if (load != NULL && load->javascript) {
         c->frame_holders_cookies = c->load->holders_cookies;
         c->frame_base = c->load->base;
         c->load->base = NULL;
@@ -6541,7 +6669,7 @@ static bool frame_window_asked(Page *c, const way_origin_t *origin, const way_he
 // frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
                          const way_origin_t *origin, const way_head_t *head, const PageAsk *asked,
-                         way_csp_list_t *policies, uint32_t word)
+                         Policies policies, uint32_t word)
 {
     if (!frames_drop(c))
         return false;
@@ -6615,7 +6743,7 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
     frame_document_leave(c);
     os64_page_free(c->way.model);
     c->way.model = NULL;
-    frame_commit_facts(c, url, origin, head, NULL, NULL, word);
+    frame_commit_facts(c, url, origin, head, NULL, kNoPolicies, word);
     yonder_frame_document_t document;
     frame_document_text_t text;
     frame_document_of(c, &document, &text);
@@ -6640,7 +6768,7 @@ static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_
 // that refuses it an origin wins over the asker's (frame_commit_facts), so
 // an asker cannot reach a blank it asked a sandboxed frame for. Its
 // policies are `policies`, a loan: the asking document's at the ask.
-static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked, way_csp_list_t *policies,
+static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *asked, Policies policies,
                         uint32_t word)
 {
     static const way_origin_t fresh = {.opaque = true};
@@ -6671,11 +6799,11 @@ static bool frame_blank(Page *c, const way_origin_t *origin, const PageAsk *aske
 // been: `word`, the navigation's snapshot. One of the parent's origin has
 // `policies`, the ones its navigation was asked under; an error page's has
 // none.
-static void frame_fails(Page *c, const char *why, bool inherit, way_csp_list_t *policies, uint32_t word, bool heard)
+static void frame_fails(Page *c, const char *why, bool inherit, Policies policies, uint32_t word, bool heard)
 {
     static const way_origin_t opaque = {.opaque = true};
     yonder_diag_failed(frames_diag(c), "frame", why);
-    (void)frame_blank(c, inherit ? NULL : &opaque, NULL, inherit ? policies : NULL, word);
+    (void)frame_blank(c, inherit ? NULL : &opaque, NULL, inherit ? policies : kNoPolicies, word);
     c->frame_failed = true;
     if (heard)
         frame_count_leave(c, FRAME_LEAVES_LOADED);
@@ -6925,7 +7053,8 @@ static frame_memory_answer_t frame_memory_take(Page *c, const char *url, bool da
 // whether a person's press is behind the ask at all (FrameLoad.pressed).
 // `length`, the file's size, -1 for one not said.
 typedef struct {
-    const char *url, *type, *disposition, *referrer, *why_not;
+    const char *url, *type, *disposition, *why_not;
+    Referrer referrer;
     const way_origin_t *initiator;
     os64_dom_blob_t *blob;
     int64_t length;
@@ -6937,7 +7066,7 @@ static void frame_line_set(Page *c, const FrameFile *f);
 static void frame_line_drop(Page *c);
 static bool downloadable(const char *url, const os64_dom_blob_t *blob);
 static void status_rest(const char *text);
-static const char *download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
+static const char *download_ask(const char *url, Referrer referrer, const way_metadata_t *asked,
                                 const char *disposition, os64_dom_blob_t *blob);
 static void frame_keeps(Page *c);
 
@@ -7303,7 +7432,9 @@ static bool frame_js_commit(Page *c, char *text, size_t length)
     // again).
     l->sandbox = c->sandbox;
     // Its policies too, as they stand, its `<meta>` elements' among them.
-    l->head.csp = page_policies(c);
+    const Policies policies = page_policies(c);
+    l->head.csp = policies.csp;
+    l->head.referrer_policy = policies.referrer;
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), c->way.url);
     os64_strcopy(l->referrer, sizeof(l->referrer), facts.referrer);
@@ -7431,7 +7562,7 @@ static bool frame_ask_pressed(const PageAsk *ask)
 // behind the ask, is what a file it comes to is judged by
 // (FrameLoad.pressed).
 static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, uint64_t at_us,
-                              way_csp_list_t *policies, bool pressed)
+                              Policies policies, bool pressed)
 {
     if (page_root(c)->frames_departed) {
         frame_load_end(c, true);
@@ -7519,8 +7650,12 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         yonder_diag_failed(frames_diag(c), "frame", line);
         return;
     }
-    // Who asks, where a request or a file says it (FrameLoad.referrer).
-    const char *referrer = ask != NULL && ask->from != NULL ? ask->from : page_referrer_address(c->parent);
+    // Who asks, where a request or a file says it (FrameLoad.referrer): the
+    // iframe's own `referrerpolicy` is its attributes' ask's word, and no
+    // other navigation's.
+    Referrer referrer = ask != NULL && ask->from != NULL ? (Referrer){ask->from, ask->policy}
+        : referrer_as((Referrer){page_referrer_address(c->parent), policies.referrer},
+                      element_policy(c->frame, WAY_POLICY_WRITER_PICTURE));
     way_origin_t initiator;
     if (ask != NULL && ask->from != NULL)
         initiator = *ask->origin;
@@ -7559,7 +7694,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     if (too_long && verdict == WAY_FRAME_ALLOWED) {
         os64_snprintf(line, sizeof(line), "too-long-address: longer than the %lu bytes an address may have here: "
                       "%.64s...", (unsigned long)OS64_URL_REF_MAX - 1, address != NULL ? address : src->value);
-        frame_fails(c, line, false, NULL, word, born);
+        frame_fails(c, line, false, kNoPolicies, word, born);
         return;
     }
     switch (verdict) {
@@ -7584,7 +7719,8 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         if (address != NULL && ask != NULL && ask->from != NULL) {
             frame_owe(c, frame_blank(c, NULL, ask, policies, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
         } else if (!c->frame_navigated &&
-                   (policies == c->policies || yonder_scripts_binding(page_realm(c->parent)) == NULL) &&
+                   ((policies.csp == c->policies && policies.referrer == c->referrer_policy) ||
+                    yonder_scripts_binding(page_realm(c->parent)) == NULL) &&
                    (word == c->sandbox || (resolved && url[before_fragment(url)] == '#'))) {
             // With another word it is no longer the document asked for, and
             // what comes after it (a javascript: address's string) would
@@ -7607,7 +7743,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     case WAY_FRAME_DATA:
     case WAY_FRAME_BLOB:
         if (memory_answer == MEMORY_FAILS) {
-            frame_fails(c, line, false, NULL, word, born);
+            frame_fails(c, line, false, kNoPolicies, word, born);
             return;
         }
         break;
@@ -7639,7 +7775,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
             os64_dom_blob_release(memory.blob);
         }
         os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
-        frame_fails(c, line, false, NULL, word, false);
+        frame_fails(c, line, false, kNoPolicies, word, false);
         return;
     }
     if (bytes != NULL)
@@ -7665,13 +7801,15 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     l->asker_sandbox = ask != NULL ? ask->sandbox : 0;
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), url);
-    os64_strcopy(l->referrer, sizeof(l->referrer), referrer);
+    os64_strcopy(l->referrer, sizeof(l->referrer), referrer.page);
+    l->policy = referrer.policy;
     l->initiator = initiator;
-    l->asker = ask != NULL && ask->from != NULL;
-    // A document made here, a srcdoc, data: or blob: one, takes the list as
-    // its response would have brought one.
-    if (l->srcdoc || l->memory)
-        l->head.csp = way_csp_hold(policies);
+    // A document made here, a srcdoc, data: or blob: one, takes the
+    // policies as its response would have brought them.
+    if (l->srcdoc || l->memory) {
+        l->head.csp = way_csp_hold(policies.csp);
+        l->head.referrer_policy = policies.referrer;
+    }
     l->by_person = ask != NULL && ask->by_person;
     l->pressed = pressed;
     // Only a fetch has a body to send: a form's POST to a document read
@@ -7696,10 +7834,10 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
 // still arriving.
 static void frame_navigate(Page *c, uint64_t at_us, bool by_script)
 {
-    way_csp_list_t *policies = frame_policies(c->parent, c->frame, false);
+    const Policies policies = frame_policies(c->parent, c->frame, false);
     frame_navigate_to(c, NULL, NULL, at_us, policies,
                       by_script && yonder_scripts_activation_transient(page_host(c->parent)));
-    way_csp_release(policies);
+    way_csp_release(policies.csp);
 }
 
 // The load in hand failed with `why`, an address after it: it ends, and
@@ -7710,7 +7848,7 @@ static void frame_load_fails(Page *c, const char *why)
     os64_snprintf(line, sizeof(line), "failed (%s): %s", why, c->load->url);
     uint32_t word = c->load->sandbox;
     frame_load_end(c, true);
-    frame_fails(c, line, false, NULL, word, false);
+    frame_fails(c, line, false, kNoPolicies, word, false);
 }
 
 // The load in hand stops part way with `why`: once its document is the
@@ -7743,14 +7881,13 @@ static void frame_load_stops(Page *c, const char *why)
 // its address written here, its response a file's; any other address is
 // a trip for the pool,
 // with the documents the frame sits in for libway to judge it against, and
-// the document that asked as its initiator and its referrer (one showing
-// about:blank gives none, where other browsers give its creator's
-// address: DEBTS). The fetch starts as the slot is taken (fetchStart); a
-// file's response is its read, which starts then (responseStart, the same
-// instant) and ends when the read has (responseEnd), as a local page's. A
-// srcdoc document fetches nothing, so it has no fetchStart and no
-// responseStart, as about:blank has none, and its responseEnd is here, as
-// other browsers read them.
+// the document that asked as its initiator and whom it names
+// (FrameLoad.referrer, FrameLoad.policy). The fetch starts as the slot is
+// taken (fetchStart); a file's response is its read, which starts then
+// (responseStart, the same instant) and ends when the read has
+// (responseEnd), as a local page's. A srcdoc document fetches nothing, so
+// it has no fetchStart and no responseStart, as about:blank has none, and
+// its responseEnd is here, as other browsers read them.
 static yonder_net_tap_t *net_tap(yonder_diag_t *d, yonder_net_asker_t asker, const char *body);
 
 static void frame_load_start(Page *c)
@@ -7843,6 +7980,7 @@ static void frame_load_start(Page *c)
     os64_strcopy(trip->url, sizeof(trip->url), l->url);
     trip->url[before_fragment(trip->url)] = '\0';
     os64_strcopy(trip->referrer, sizeof(trip->referrer), l->referrer);
+    trip->policy = l->policy;
     trip->frame = frame;
     // Its messages are its root's record's, its document shown to the cap.
     trip->tap = net_tap(frames_diag(c), l->posts ? YONDER_NET_FORM : YONDER_NET_FRAME_DOCUMENT, NULL);
@@ -8051,10 +8189,8 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
         (l->head.body != WAY_BODY_HTML && l->head.body != WAY_BODY_TEXT && l->head.body != WAY_BODY_IMAGE) ||
         !yonder_frame_keeps(c->frame_host, origin))
         return NULL;
-    const char *from = l->asker && !l->srcdoc ? l->referrer : page_referrer_address(c->parent);
     char referrer[OS64_FETCH_URL_MAX];
-    frame_referrer(from, l->head.url, l->srcdoc, l->srcdoc ? "about:srcdoc" : l->memory ? l->head.url : NULL,
-                   referrer, sizeof(referrer));
+    frame_load_referrer(l, referrer, sizeof(referrer));
     int64_t modified;
     if (!way_cookie_date(l->head.last_modified, os64_strlen(l->head.last_modified), &modified) || modified == 0)
         modified = OS64_DOM_NO_DATE;
@@ -8068,6 +8204,8 @@ static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, c
                  os64_page_base_in(parent_doc, fallback, inherited, sizeof(inherited));
     const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified, based ? inherited : NULL,
                                              &c->frame_next, l->sandbox, l->head.csp,
+                                             l->head.body == WAY_BODY_IMAGE ? WAY_POLICY_UNSAID
+                                                                            : l->head.referrer_policy,
                                              l->head.status > 0 ? (uint16_t)l->head.status : 0};
     os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
     int64_t status;
@@ -8137,7 +8275,8 @@ static const char *frame_open(Page *c, const void *first, size_t n)
         os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
         os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
         why = state == NULL ? "no memory to read it"
-            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, NULL, l->sandbox)
+            : !frame_commit(c, doc, state, l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, kNoPolicies,
+                            l->sandbox)
             ? "the frames in its document could not leave"
             : NULL;
         if (why != NULL) {
@@ -8304,7 +8443,7 @@ static void frame_load_filed(Page *c)
     way_origin_t initiator = l->initiator;
     bool again = offer.url[0] != '\0';
     FrameFile file = {.url = again ? offer.url : asked, .type = offer.type, .disposition = offer.disposition,
-                      .referrer = referrer, .why_not = again ? NULL : why_not, .initiator = &initiator,
+                      .referrer = {referrer, l->policy}, .why_not = again ? NULL : why_not, .initiator = &initiator,
                       .length = offer.length, .word = l->sandbox | l->asker_sandbox, .by_person = l->by_person,
                       .pressed = l->pressed, .attachment = offer.attachment};
     frame_keeps(c);
@@ -8328,7 +8467,7 @@ static void frame_load_done(Page *c)
             os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(l->verdict.frame), l->verdict.frame_at);
             uint32_t word = l->sandbox;
             frame_load_end(c, true);
-            frame_fails(c, line, false, NULL, word, false);
+            frame_fails(c, line, false, kNoPolicies, word, false);
         } else if (l->verdict.offer.file) {
             frame_load_filed(c);
         } else {
@@ -8490,7 +8629,7 @@ static int64_t frame_reopen_prepare(void *opaque)
 // an inheriting document's from what it inherited from, an asked
 // about:blank's the asker's, kept at its commit), so a frame inheriting
 // from it reads the same, its `document.referrer` the document's own as
-// before (Page.frame_asker stays), and it is back in its parent's count
+// before (Page.frame_referrer), and it is back in its parent's count
 // when that load has not begun (frame_count_join). A reopen while its
 // iframe hears a load
 // (`muted`, the binding's own end firing it, or the frame's turn,
@@ -8519,6 +8658,11 @@ static void frame_reopen_commit(void *opaque, const char *url, bool muted)
     c->way.model = NULL;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
     c->encrypted = page_encrypted(c);
+    if (c->frame_referrer == NULL) {
+        char referrer[OS64_FETCH_URL_MAX];
+        frame_referrer_now(c, referrer, sizeof(referrer));
+        c->frame_referrer = text_copy(referrer);
+    }
     os64_free(c->frame_base);
     c->frame_base = NULL;
     c->frame_asked = c->frame_holders_cookies = false;
@@ -8768,7 +8912,8 @@ static void frame_load_step(Page *c)
             way_origin_of(l->head.url, 0, &origin);
             uint32_t word = l->sandbox;
             frame_load_end(c, true);
-            frame_owe(c, frame_blank(c, &origin, NULL, NULL, word) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
+            frame_owe(c, frame_blank(c, &origin, NULL, kNoPolicies, word) ? FRAME_OWES_LOAD
+                                                                           : FRAME_OWES_ELEMENT_LOAD);
             return;
         }
         const char *why = l->head.body != WAY_BODY_TEXT ? frame_open(c, NULL, 0) : NULL;
@@ -8912,8 +9057,8 @@ static bool frames_load_bell(bool stepped)
 // - its origin (Sec-Fetch-Site, CORS, mixed content) is the frame
 //   document's (request_origin), which for an about:blank document is the
 //   origin it inherited, not about:blank's opaque one;
-// - its referrer is the frame document's address, and an about:blank
-//   document sends none (libway's strip_referrer);
+// - whom it names, and under what policy, is the frame document's
+//   (page_referrer);
 // - a relative address resolves against the document's base, which for an
 //   about:blank document of its parent's origin is its creator's
 //   (page_base_address, the model's and the sheet scan's fallback);
@@ -13387,10 +13532,23 @@ static void diag_quiet_acts(Page *p)
     yonder_diag_fact(p->diag, "retired acts", v);
 }
 
+// The page's referrer policy as it stands, and who said it. A meta that says
+// the word the response had changes nothing, so the response is named.
+static void diag_referrer_policy(Page *p)
+{
+    way_policy_t now = page_referrer_policy(p);
+    const char *who = now != way_policy_or(p->referrer_policy, WAY_POLICY_UNSAID) ? "a meta said"
+        : p->referrer_policy == WAY_POLICY_UNSAID ? "nothing said" : "its response said";
+    char v[64];
+    os64_snprintf(v, sizeof(v), "%s (%s)", way_policy_name(now), who);
+    yonder_diag_fact(p->diag, "referrer policy", v);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
+    diag_referrer_policy(p);
     diag_frames(p);
     diag_quiet_acts(p);
     diag_transitions(p);
@@ -14091,10 +14249,9 @@ static void css_pictures(Page *p);
 
 // Lays the page out and publishes scroll, controls and paint state. Answers
 // whether the resulting layout is complete. `again` lays it
-// out even at the size it has: a picture's size arrived. Without sheets
-// or positioned boxes only the width moves anything; with sheets the
-// height does too, which is what their media queries and vh units read,
-// and with a positioned box, whose initial containing block is the view.
+// out even at the size it has: a picture's size arrived. The view's height
+// moves a page as its width does: media queries and vh units read it, a
+// `style` attribute's among them, and it is the initial containing block.
 // What a layout is for: the page (said on the standing line), or a frame
 // for an animation — a layout's (motion_tick) or a tick's that was not
 // taken (tick_page) — which is quiet, so the standing line goes on saying
@@ -14106,11 +14263,10 @@ typedef enum { LAID_FOR_PAGE, LAID_FOR_MOTION, LAID_FOR_TICK, LAID_FOR_FINISH } 
 static bool lay_out_shown(bool again, LaidFor laid_for)
 {
     int32_t width = g.view.bounds.w, height = g.view.bounds.h;
-    bool height_matters = g.page.sheets_ready != 0 || flow_npositioned(g.page.tree) > 0;
     if (page_doc(&g.page) == NULL || width <= 0 || height <= 0)
         return false;
     if (!again && g.page.tree != NULL && width == g.page.laid_width &&
-         g.zoom == g.page.laid_zoom && (!height_matters || height == g.page.laid_height))
+         g.zoom == g.page.laid_zoom && height == g.page.laid_height)
         return !flow_incomplete(g.page.tree);
     // A rebuild owed (a covered window's rendering step, or a failed one) is
     // paid first: a layout of the shown Page is refused while its DOM
@@ -14218,7 +14374,7 @@ static bool relayout(bool again)
     return lay_out_shown(again, LAID_FOR_PAGE);
 }
 
-static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask_t ask, const char *from,
+static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask_t ask, Referrer from,
                              const way_origin_t *initiator, way_initiator_t by, yonder_diag_t *record);
 static void buttons_follow(void);
 static void pictures_start(Page *p);
@@ -14240,11 +14396,12 @@ static void script_alert(void *opaque, const char *text, size_t length);
 static void click_back(os64_ui_widget_t *w, void *user);
 static void click_forward(os64_ui_widget_t *w, void *user);
 static void click_reload(os64_ui_widget_t *w, void *user);
-static void reload_as(way_initiator_t by);
-static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by);
+static void reload_as(way_initiator_t by, const Referrer *asked);
+static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by,
+                            Referrer asked);
 static void follow_link(int32_t link);
 static os64_page_link_ask_t *page_link_read(Page *p, const os64_html_node_t *node);
-static void download_ask_page(const char *url, const char *disposition);
+static void download_ask_page(const char *url, way_policy_t word);
 static void download_arrived(os64_work_id_t id, yonder_download_job_t *job);
 static void downloads_follow(void);
 static void downloads_orphaned(void);
@@ -14295,7 +14452,7 @@ static void refresh_if_declared(void)
     case WAY_REFRESH_GO: {
         way_origin_t storage;
         const way_origin_t *initiator;
-        const char *from = page_navigation_from(&storage, &initiator);
+        Referrer from = page_navigation_from(&storage, &initiator);
         request_navigate(&request, NAV_REFRESH, WAY_ASK_GO, from, initiator, WAY_BY_PAGE, g.page.diag);
         break;
     }
@@ -14843,6 +15000,7 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     // nothing, and is sandboxed by nothing.
     coop_commit(&g.stream.head, false);
     stream_take_word(0);
+    g.stream.page.referrer_policy = WAY_POLICY_UNSAID;
     // A file's head is whole here, and nothing is parsed yet.
     diag_cookies(g.stream.diag, g.stream.head.url, g.stream.head.encrypted);
     g.stream.has_verdict = true;
@@ -14942,7 +15100,7 @@ static void bar_ask(Asker asker, uint32_t number, const char *question)
 
 static void start_trip(const char *url, os64_page_request_t *request, const char *referrer, NavKind kind,
                        way_initiator_t by, const way_position_t *crumb);
-static void start_trip_as(const char *url, os64_page_request_t *request, const char *referrer,
+static void start_trip_as(const char *url, os64_page_request_t *request, Referrer referrer,
                           const way_origin_t *initiator, NavKind kind, way_initiator_t by,
                           const way_position_t *crumb);
 
@@ -14960,8 +15118,8 @@ static void bar_answered(bool yes)
     } else if (asker == ASK_REQUEST) {
         if (yes) {
             g.replaying = g.pending_replays ? &g.pending_replay : NULL;
-            start_trip_as(g.pending.url, &g.pending, g.pending_referrer, &g.pending_initiator, g.pending_kind,
-                          g.pending_by, NULL);
+            start_trip_as(g.pending.url, &g.pending, (Referrer){g.pending_referrer, g.pending_policy},
+                          &g.pending_initiator, g.pending_kind, g.pending_by, NULL);
             g.replaying = NULL;
             // Whoever asked, the person said yes: leaving is their choice,
             // and marks nothing (arrive_now, which no trip reaches before
@@ -15239,13 +15397,14 @@ static void place_take(Place *place)
     p->nback = p->nahead = 0;
 }
 
-static void trip_send(const char *url, os64_page_request_t *request, const char *referrer,
+static void trip_send(const char *url, os64_page_request_t *request, Referrer referrer,
                       const way_origin_t *initiator, NavKind kind, way_initiator_t by,
                       const way_position_t *crumb);
 
 // Sends `url` (with `request`'s body, if it is a form: MOVED into the job)
 // to a worker, `referrer` the address of the page that asked for it (NULL
-// for none: an address typed, a traversal, a reload). `by` is who started
+// for none: an address typed, a traversal, a reload), which start_trip_as
+// takes with the policy it is named under. `by` is who started
 // it, and the page that did is `initiator`, its origin as handed down
 // (start_trip_as), else the origin of `referrer` (its Fetch Metadata: a
 // page whose address is not kept reads as cross-site, the answer that
@@ -15259,10 +15418,10 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
 static void start_trip(const char *url, os64_page_request_t *request, const char *referrer, NavKind kind,
                        way_initiator_t by, const way_position_t *crumb)
 {
-    start_trip_as(url, request, referrer, NULL, kind, by, crumb);
+    start_trip_as(url, request, (Referrer){referrer, WAY_POLICY_UNSAID}, NULL, kind, by, crumb);
 }
 
-static void start_trip_as(const char *url, os64_page_request_t *request, const char *referrer,
+static void start_trip_as(const char *url, os64_page_request_t *request, Referrer referrer,
                           const way_origin_t *initiator, NavKind kind, way_initiator_t by,
                           const way_position_t *crumb)
 {
@@ -15308,7 +15467,7 @@ static void start_trip_as(const char *url, os64_page_request_t *request, const c
     g.traversing = traversal;
 }
 
-static void trip_send(const char *url, os64_page_request_t *request, const char *referrer,
+static void trip_send(const char *url, os64_page_request_t *request, Referrer referrer,
                       const way_origin_t *initiator, NavKind kind, way_initiator_t by,
                       const way_position_t *crumb)
 {
@@ -15319,33 +15478,36 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // A navigation carries the cookies another window kept since this one
     // last looked: a sign-in there is this window's at its next page.
     yonder_cookies_look(s_cookies);
-    // What a page asked for names that page in its Referer; a Reload, even
-    // one sending a form again, names nothing. Read now: `referrer` may be
-    // the asking page's own address, which the stop below can let go. The
-    // origin it starts from too, for the same reason: `initiator`, the
-    // asking document's origin as it was handed down, which an address
+    // What a page asked for names that page in its Referer, its own
+    // location.reload() among them (Chrome 159: f319 t_rl3p); the browser's
+    // Reload and a traversal name nothing (DEBTS.md). Read now: `referrer`
+    // may be the asking page's own address, which the stop below can let
+    // go. The origin it starts from too, for the same reason: `initiator`,
+    // the asking document's origin as it was handed down, which an address
     // cannot always rebuild (an about:blank frame's is its parent's, or
     // its asker's when a script asked for it, and an opaque one carries its
-    // binding's identity);
-    // NULL, the origin of `referrer`, for a navigation the page on screen
-    // or the browser asks for whose origin is its address's (a page on
-    // screen its sandbox refuses an origin hands its opaque one down,
-    // page_navigation_from, and a noreferrer link hands down the origin
-    // its hidden address has, link_followed).
+    // binding's identity); NULL, the origin of `referrer`, for a navigation
+    // the page on screen or the browser asks for whose origin is its
+    // address's (a page on screen its sandbox refuses an origin hands its
+    // opaque one down, page_navigation_from).
+    bool own_reload = kind == NAV_RELOAD && by != WAY_BY_BROWSER;
+    bool names = referrer.page != NULL && (own_reload || (request != NULL && kind != NAV_RELOAD));
     char named[OS64_FETCH_URL_MAX];
-    os64_strcopy(named, sizeof(named), request != NULL && kind != NAV_RELOAD && referrer != NULL ? referrer : "");
+    os64_strcopy(named, sizeof(named), names ? referrer.page : "");
     way_origin_t from;
     if (initiator != NULL)
         from = *initiator;
     else
-        way_origin_of(referrer, 0, &from);
+        way_origin_of(referrer.page, 0, &from);
     // How it is asked: the entry's own, when the browser's Reload or Back
     // replays it (g.replaying), else who asks now, from where.
     way_metadata_t asked;
-    if (g.replaying != NULL)
+    if (g.replaying != NULL) {
         asked = *g.replaying;
-    else
+    } else {
         way_metadata_navigation(&asked, by, &from);
+        asked.policy = referrer.policy;
+    }
     // A QUESTION IS ABOUT THE PAGE ON SCREEN, and going anywhere leaves it:
     // whoever asked, it goes (a form's request with it) before this goes.
     // It goes even when the trip, answered 204 or 205, leaves that page on
@@ -15405,12 +15567,15 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     trip->mail_bell = BELL_MAIL;
     os64_strcopy(trip->url, sizeof(trip->url), bare);
     os64_strcopy(trip->referrer, sizeof(trip->referrer), named);
+    trip->policy = asked.policy;
     os64_memset(&g.stream, 0, sizeof(g.stream));
     os64_strcopy(g.stream.referrer, sizeof(g.stream.referrer), named);
-    // A Reload is of the page on screen (reload_as: the button, a form sent
-    // again, and location.reload(), which only the page on screen's asks reach):
-    // its document.referrer goes with it, though its Referer did not.
-    if (kind == NAV_RELOAD)
+    g.stream.policy = asked.policy;
+    // The browser's Reload is of the page on screen (reload_as, a form sent
+    // again): its document.referrer goes with it, though its Referer names
+    // nothing. A page's own location.reload() is told what its request
+    // named, itself (Chrome 159: refpol rc2).
+    if (kind == NAV_RELOAD && !own_reload)
         os64_strcopy(g.stream.kept_referrer, sizeof(g.stream.kept_referrer),
                      yonder_scripts_document_referrer(g.page.scripts));
     timing_start(&g.stream.timing, kind);
@@ -15479,19 +15644,20 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
 
 // A local document's file GET goes to the local reader; other requests are
 // judged by libway: refused, asked about in the bar, or sent. `request` is
-// consumed either way. The page that asked is the one the request names and tells: `from`, its
-// address, is its Referer, `initiator` its origin (trip_send; NULL, the
+// consumed either way. The page that asked is the one the request names and
+// tells: `from`, its address and the policy it is named under, makes its
+// Referer, `initiator` its origin (trip_send; NULL, the
 // origin of `from`), and `record` takes a refusal's line — that
 // page's own wherever it is in its arrival, whichever page is on screen.
 // `by` is whether a person on that page asked or the page itself did.
-static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask_t ask, const char *from,
+static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask_t ask, Referrer from,
                              const way_origin_t *initiator, way_initiator_t by, yonder_diag_t *record)
 {
     // The network scheme policy cannot authorize the local reader. A file
     // document may follow another file, while a network document still goes
     // through libway's refusal. The local reader does not submit POST bodies.
     if (request->method == OS64_PAGE_METHOD_GET && os64_streq(request->scheme, "file") &&
-        from != NULL && os64_strlen(from) >= 7 && os64_memcmp(from, "file://", 7) == 0 &&
+        from.page != NULL && os64_strlen(from.page) >= 7 && os64_memcmp(from.page, "file://", 7) == 0 &&
         request->url != NULL && os64_strlen(request->url) >= 7 &&
         os64_memcmp(request->url, "file://", 7) == 0) {
         start_trip_as(request->url, request, from, initiator, kind, by, NULL);
@@ -15511,11 +15677,12 @@ static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask
         g.pending_by = by;
         g.pending_replays = false;
         g.pending_refused = j.refused;
-        os64_strcopy(g.pending_referrer, sizeof(g.pending_referrer), from != NULL ? from : "");
+        os64_strcopy(g.pending_referrer, sizeof(g.pending_referrer), from.page != NULL ? from.page : "");
+        g.pending_policy = from.policy;
         if (initiator != NULL)
             g.pending_initiator = *initiator;
         else
-            way_origin_of(from, 0, &g.pending_initiator);
+            way_origin_of(from.page, 0, &g.pending_initiator);
     } else {
         start_trip_as(request->url, request, from, initiator, kind, by, NULL);
     }
@@ -15559,10 +15726,10 @@ static bool request_copy(const os64_page_request_t *from, os64_page_request_t *t
 // Reload on the reply to a form: the form sent again, which is asked
 // first, since whatever it did — an order, a post — it does twice. When
 // the form goes out in the clear, libway's own question is the one put:
-// it says that, and a yes to it is a yes to sending. `by` is who asked for
-// the reload, and `replay` what the browser's own Reload replays, NULL for
-// a page's (reload_as).
-static void resend_form(way_initiator_t by, const way_metadata_t *replay)
+// it says that, and a yes to it is a yes to sending. `by` and `asked` are
+// reload_as's, and `replay` what the browser's own Reload replays, NULL for
+// a page's.
+static void resend_form(way_initiator_t by, const Referrer *asked, const way_metadata_t *replay)
 {
     os64_page_request_t again;
     if (!request_copy(&g.page.sent, &again)) {
@@ -15594,14 +15761,16 @@ static void resend_form(way_initiator_t by, const way_metadata_t *replay)
             j.kind == WAY_QUESTION ? j.question
                                    : "This page is the reply to a form. Send the form again?");
     g.pending = again;
-    // The page it is sent from: a Reload names nothing in its Referer
-    // (trip_send), and a page's own reload starts from this origin, or
-    // from its opaque one when its sandbox refuses it one (reload_as).
-    os64_strcopy(g.pending_referrer, sizeof(g.pending_referrer), g.page.way.url);
+    // The page it is sent from (reload_as), which the browser's Reload does
+    // not name (trip_send).
     way_origin_t storage;
     const way_origin_t *initiator = NULL;
-    if (by != WAY_BY_BROWSER)
-        (void)page_navigation_from(&storage, &initiator);
+    Referrer from = by != WAY_BY_BROWSER ? page_navigation_from(&storage, &initiator)
+                                         : (Referrer){g.page.way.url, WAY_POLICY_UNSAID};
+    if (asked != NULL)
+        from = referrer_asked(from, *asked);
+    os64_strcopy(g.pending_referrer, sizeof(g.pending_referrer), from.page);
+    g.pending_policy = from.policy;
     if (initiator != NULL)
         g.pending_initiator = *initiator;
     else
@@ -15729,12 +15898,26 @@ static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
         way_origin_of(p->way.url, document, out);
 }
 
-// What `p`'s own subresources (pictures, fonts, sheets) name as their
-// Referer: its address, or none for a document whose sandbox refuses it an
-// origin, as its scripts' requests name none (yonder_scripts_referrer).
-static const char *request_referrer(const Page *p)
+// Whom a job's requests name (page_referrer's, with an element's own word
+// where it has one): the job keeps its own copy, so what the document says
+// or becomes while the job waits changes nothing of it.
+static void hooks_name(way_hooks_t *hooks, Referrer from)
 {
-    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : p->way.url;
+    os64_strcopy(hooks->referrer, sizeof(hooks->referrer), from.page != NULL ? from.page : "");
+    hooks->policy = from.policy;
+}
+
+// Whom a request of `host`'s document names: its page's (page_referrer),
+// or, for a host no page holds, the address its scripts run at.
+static Page *page_of_host(const yonder_scripts_t *host);
+static Referrer host_referrer(const yonder_scripts_t *host)
+{
+    Page *p = page_of_host(host);
+    if (p != NULL)
+        return page_referrer(p);
+    const os64_dom_t *binding = yonder_scripts_binding(host);
+    return (Referrer){yonder_scripts_referrer(host),
+                      binding != NULL ? os64_dom_referrer_policy(binding) : WAY_POLICY_UNSAID};
 }
 
 // Whether `p` is a page its sandbox gave an opaque origin at an https
@@ -15868,7 +16051,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     }
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), request_referrer(p));
+    hooks_name(&job->hooks, referrer_as(page_referrer(p), pic->policy));
     way_origin_t from;
     request_origin(p, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_IMAGE);
@@ -16038,6 +16221,7 @@ static int32_t picture_for_mode(Page *p, const char *url, unsigned mode)
     pic->url = kept;pic->address=address;
     pic->url_len = len;
     pic->request_key = mode;
+    pic->policy = WAY_POLICY_UNSAID;
     p->picture_url_bytes += bytes;
     pic->state = PIC_QUEUED;
     p->waiting++;
@@ -16045,6 +16229,17 @@ static int32_t picture_for_mode(Page *p, const char *url, unsigned mode)
 }
 
 static int32_t picture_for(Page *p,const char *url) { return picture_for_mode(p,url,0); }
+
+// The picture an `img` names, asked for under its own `referrerpolicy`
+// when it is the first to name it.
+static int32_t picture_for_img(Page *p, const os64_html_node_t *img, const char *url, unsigned mode)
+{
+    int32_t had = p->npics;
+    int32_t k = picture_for_mode(p, url, mode);
+    if (k >= had)
+        p->pics[k].policy = element_policy(img, WAY_POLICY_WRITER_PICTURE);
+    return k;
+}
 
 #include "image_sources.inc"
 
@@ -16652,6 +16847,10 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);
         relayout(true);
         lt_why_end(why_was);
+    } else if (p == &g.page && p->sheets_waiting == 0) {
+        // The last sheet waited for came to nothing, so no layout follows:
+        // the pictures held for its word are asked for now (PictureWalk).
+        css_pictures(p);
     } else if (p->parent != NULL) {
         frame_owes(p);
     }
@@ -16793,13 +16992,16 @@ static bool picture_unasked(Page *p, const char *url, const char *written,
                             os64_page_reason_t refused);
 static const char *written_attr(const os64_html_node_t *node, const char *attr);
 
-// What the walk after a layout carries beside each box: whether the sheets
-// are in, to send for their pictures; and the canvas's owner and the root,
+// What the walk after a layout carries beside each box: whether the pictures
+// its styles name are sent for, which they are once a sheet is in, or none
+// is waited for (Page.sheets_waiting). Before the first sheet, one that is
+// waited for may take back what a `style` attribute says, and what is asked
+// for is not taken back; and the canvas's owner and the root,
 // since the owner's layers are tiled in the ROOT's origin box (the
 // painter's rule, yonder_paint), which is the size they are drawn at.
 typedef struct {
     const flow_box_t *owner, *root;
-    bool sheets;
+    bool styled;
 } PictureWalk;
 
 // One use of picture `k` drawn `w` x `h` device pixels: its need
@@ -16826,7 +17028,7 @@ static void picture_drawn_at(Page *p, int32_t k, int64_t w, int64_t h, bool pixe
 }
 
 // The pictures one box draws: the sizes its `img` picture and its
-// pictures behind it are drawn at, and, once the sheets are in, each
+// pictures behind it are drawn at, and, once the page's styles are in, each
 // picture its layers name sent for once.
 // NOT inlined into the walk below: the address buffer is 16KB, and the
 // walk recurses once per level of box nesting on a 1MB stack — with the
@@ -16857,7 +17059,7 @@ static __attribute__((noinline)) bool css_pictures_of(Page *p, const flow_box_t 
         if (picture_tile(p, &p->pics[p->bg_of[m]], NULL, (os64_gui_rect_t){0, 0, 0, 0}, 0, 0, &tile))
             picture_drawn_at(p, p->bg_of[m], tile.at.w, tile.at.h, b->style->pixelated);
     }
-    if (!walk->sheets)
+    if (!walk->styled)
         return false;
     bool fresh = false;             // a refusal the record had not met
     for (int32_t i = 0; i < picture_layers(b->style); i++) {
@@ -16898,7 +17100,7 @@ static __attribute__((noinline)) bool css_pictures_of(Page *p, const flow_box_t 
     return fresh;
 }
 
-// After a layout: every picture the laid-out boxes' sheets put behind them
+// After a layout: every picture the laid-out boxes' styles put behind them
 // is sent for, once — a resize whose media query brings a new one fetches
 // it then — and every picture's need is found. The frame here must stay
 // small (css_pictures_of says why).
@@ -16993,7 +17195,8 @@ static void css_pictures(Page *p)
     if (p->tree == NULL)
         return;
     const yonder_verbs_t asking = {.backdrop = glass_backdrop};
-    PictureWalk walk = {yonder_canvas_owner(p->tree, &asking), flow_root(p->tree), p->sheets_ready > 0};
+    PictureWalk walk = {yonder_canvas_owner(p->tree, &asking), flow_root(p->tree),
+                        p->sheets_ready > 0 || p->sheets_waiting == 0};
     for (int32_t k = 0; k < p->npics; k++)
         p->pics[k].need_w = p->pics[k].need_h = 0;
     bool fresh = css_pictures_under(p, walk.root, &walk);
@@ -17066,11 +17269,11 @@ static void pictures_start(Page *p)
             if(source) {
                 source->wants_display=true;
                 if(source->url && !source->broken && source->display<0)
-                    source->display=picture_for_mode(p,source->url,source->mode==1?0:source->mode+2);
+                    source->display=picture_for_img(p,img->node,source->url,source->mode==1?0:source->mode+2);
                 k=source->current_display>=0?source->current_display:source->display;
                 unread=source->generation==0;
             } else k=-1;
-        } else k = picture_for(p, img->src.url);
+        } else k = picture_for_img(p, img->node, img->src.url, 0);
         p->pic_of[i] = k;
         if (k < 0 && !unread)
             fresh |= picture_unasked(p, img->src.url, written_attr(img->node, "src"), img->src.refused);
@@ -18430,10 +18633,10 @@ static void webfonts_unheld(Page *p, WebFonts *t, WebFontFile *w)
 }
 
 // The request a font job of table `t` (the page `p`'s) makes. The shown
-// page's carries its address as the referrer and the origin; a frame's
-// carries its document's (request_origin: an about:blank document's is the
-// origin it inherited; request_referrer: no referrer from a document whose
-// sandbox refuses it an origin), so the server's CORS answer is judged for the
+// page's carries its address as the origin; a frame's carries its
+// document's (request_origin: an about:blank document's is the
+// origin it inherited), each naming whom its document names
+// (page_referrer), so the server's CORS answer is judged for the
 // frame and a face the frame may not read fails in the frame's table
 // alone. A blob: address's entry comes from the store of the scripts the
 // page runs.
@@ -18444,7 +18647,7 @@ static void webfonts_request(Page *p, WebFonts *t, yonder_webfont_job_t *job, co
     os64_strcopy(job->url, sizeof(job->url), url);
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), request_referrer(p));
+    hooks_name(&job->hooks, page_referrer(p));
     job->tap = net_tap(t == &s_web ? g.page.diag : frames_diag(p), YONDER_NET_FONT, "a font's bytes are not kept");
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     // A blob: address's entry, taken at the face's first use: later
@@ -22622,7 +22825,7 @@ static void form_refusal_say(Page *p, const os64_page_form_ask_t *ask)
 
 static Page *form_aimed(Page *p, const os64_page_form_ask_t *ask);
 static void frame_followed(Page *c, Page *target, os64_page_request_t *request, admit_t door, bool link,
-                           os64_dom_blob_t *blob, bool by_person);
+                           way_policy_t word, os64_dom_blob_t *blob, bool by_person);
 
 // A FORM OF DOCUMENT `p` AS IT WAS SENT (`ask`, freed here), the root's or a
 // frame's, by a person or by the page's script (`by`): read whole at its
@@ -22634,7 +22837,9 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 // script sends the form before its page has completely loaded
 // (navigation_perform). What libpage refused is said in the document it is
 // of (form_refusal_say), the focus on an invalid control's widget in a frame
-// as at the root.
+// as at the root. The root's own goes under the page's referrer policy as it
+// stands here, after the task that sent it, and not at the ask as a link's
+// does (Chrome 159, refpol v-submit).
 static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
 {
     if (ask == NULL) {
@@ -22650,7 +22855,8 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     os64_memset(&ask->request, 0, sizeof(ask->request));
     if (p->parent != NULL || target != p) {
         // The door's name is the ask's.
-        frame_followed(p, target, &request, admit_door(ask->target, ask->rel), false, NULL, by == WAY_BY_PERSON);
+        frame_followed(p, target, &request, admit_door(ask->target, ask->rel), false, WAY_POLICY_UNSAID, NULL,
+                       by == WAY_BY_PERSON);
         os64_page_form_ask_free(ask);
         return;
     }
@@ -22658,7 +22864,7 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     g.chain = 0;
     way_origin_t storage;
     const way_origin_t *initiator;
-    const char *from = page_navigation_from(&storage, &initiator);
+    const Referrer from = page_navigation_from(&storage, &initiator);
     request_navigate(&request, kind, WAY_ASK_SEND, from, initiator, by, g.page.diag);
 }
 
@@ -27461,15 +27667,15 @@ static yonder_scripts_t *scripts_for_request(uint64_t serial, bool module)
 }
 
 // A `src` script's fetch, asked from the origin its document asks as
-// (script_requester), its Referer the address its page's scripts run
-// at (none when that address was too long to keep whole:
-// yonder_scripts_referrer). A blob: address's entry is taken here, which
+// (script_requester), its Referer naming whom that document names
+// (host_referrer) under the element's own word, `policy`
+// (WAY_POLICY_UNSAID for none). A blob: address's entry is taken here, which
 // is inside the verb that connected the script or the parser's reaching it
 // (BLOB_URLS.md § 1.8). 0, not begun, for a page that is gone, an address
 // that is not http, https or file nor a blob: URL naming an entry, no
 // pool, no memory for the job, or a pool that will not take it.
 static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, const char *url,
-                             const char *fallback)
+                             const char *fallback, way_policy_t policy)
 {
     (void)opaque;
     yonder_scripts_t *host = scripts_for_document(serial);
@@ -27489,8 +27695,7 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     os64_strcopy(job->fallback, sizeof(job->fallback), fallback);
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    const char *referrer = yonder_scripts_referrer(host);
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), referrer != NULL ? referrer : "");
+    hooks_name(&job->hooks, referrer_as(host_referrer(host), policy));
     way_origin_t from;
     (void)script_requester(host, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_SCRIPT);
@@ -27674,19 +27879,12 @@ static bool script_window_word(void *opaque);
 static bool script_commit(void *opaque, const os64_html_node_t *node, bool leaving);
 
 // What the arriving page's document says of its own request: its referrer,
-// the Referer that request carried (way_referrer from the page it was asked
-// for from to the address it arrived from, "" for none) or, for a Reload,
-// the reloaded page's own; and its Last-Modified (0 for none or a date
-// that does not read).
+// what that request named (way_head_t.referrer, "" for none) or, for the
+// browser's Reload, the reloaded page's own; and its Last-Modified (0 for
+// none or a date that does not read).
 static void stream_request_facts(char *referrer, size_t cap, int64_t *modified)
 {
-    os64_url_t to;
-    referrer[0] = '\0';
-    if (g.stream.kept_referrer[0] != '\0')
-        os64_strcopy(referrer, cap, g.stream.kept_referrer);
-    else if (g.stream.referrer[0] == '\0' || os64_url_parse(g.stream.head.url, &to) != OS64_URL_OK ||
-             !way_referrer(g.stream.referrer, &to, referrer, cap))
-        referrer[0] = '\0';
+    os64_strcopy(referrer, cap, g.stream.kept_referrer[0] != '\0' ? g.stream.kept_referrer : g.stream.head.referrer);
     if (!way_cookie_date(g.stream.head.last_modified, os64_strlen(g.stream.head.last_modified), modified))
         *modified = 0;
 }
@@ -27842,8 +28040,10 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
     media_element_name(node, element, sizeof(element));
     yonder_net_tap_t *tap = host != NULL ? net_tap(yonder_scripts_diag(host), YONDER_NET_MEDIA,
                                                    "a sound's or a video's bytes are not kept") : NULL;
+    // Chrome 159 reads no `referrerpolicy` on a media element.
+    Referrer from = host_referrer(host);
     yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),
-                                yonder_scripts_referrer(host), serial, cors, g.way.agent, g.way.identity, blob,
+                                from.page, from.policy, serial, cors, g.way.agent, g.way.identity, blob,
                                 picture, element, picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)), false, tap};
     yonder_media_t *session = yonder_media_open(&r);
     os64_dom_blob_release(blob);
@@ -27929,8 +28129,9 @@ static void *fed_open(void *opaque, const os64_html_node_t *node)
     bool picture = is_video_node(node);
     char element[32];
     media_element_name(node, element, sizeof(element));
+    // Nothing is fetched, so nothing names a page.
     yonder_media_request_t r = {"mediasource:", media_origin(host, serial), media_prohibits_mixed(host),
-                                yonder_scripts_referrer(host), serial, OS64_DOM_MEDIA_NO_CORS, g.way.agent,
+                                NULL, WAY_POLICY_UNSAID, serial, OS64_DOM_MEDIA_NO_CORS, g.way.agent,
                                 g.way.identity, NULL, picture, element, "a MediaSource", true, NULL};
     yonder_media_t *session = yonder_media_open(&r);
     if (session == NULL)
@@ -28164,7 +28365,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .windows = kWindows, .opened = windows_opened, .window_name_take = windows_name_take,
         .retiring = windows_retiring, .workers = kWorkers,
         .keyboard_at = script_keyboard_at, .window_word = script_window_word, .sandbox = p->sandbox,
-        .sandbox_origin = p->sandbox_origin, .policies = p->policies,
+        .sandbox_origin = p->sandbox_origin, .policies = p->policies, .referrer_policy = p->referrer_policy,
         .response_status = p->response_status, .address_string = s_frames_switch ? frame_js_answer : NULL};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
@@ -28205,7 +28406,8 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
             diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                       came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
         yonder_workers_script(s_workers, job->worker, came, came ? got->source : NULL, came ? got->length : 0,
-                              came ? got->url : NULL, came ? got->policies : NULL);
+                              came ? got->url : NULL, came ? got->policies : NULL,
+                              came ? got->policy : WAY_POLICY_UNSAID);
         if (came) {
             got->source = NULL;
             got->policies = NULL;
@@ -28587,15 +28789,18 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     // one is this page's own, named by its serial.
     way_origin_t origin;
     (void)script_requester(host, serial != 0 ? serial : 1, &origin);
-    // The page's own address goes as no referrer when the host names none
-    // (yonder_scripts_referrer: it kept only its start, or the document's
-    // sandbox refuses it an origin), which is the address the binding
-    // names for "about:client". A module's request says which it means
-    // (scripts.c's module_request).
+    // The document's own address, which the binding names for
+    // "about:client", stands for whom the document names (host_referrer: a
+    // srcdoc its holder, one refused an origin nobody). A module of a
+    // document refused an origin still names that address where it is the
+    // importing script's (scripts.c's module_request).
     const char *referrer = q->referrer != NULL ? q->referrer : "";
-    if (q->initiator != OS64_DOM_BY_MODULE && yonder_scripts_referrer(host) == NULL &&
-        os64_streq(referrer, yonder_scripts_url(host)))
-        referrer = "";
+    bool importer = q->initiator == OS64_DOM_BY_MODULE && yonder_scripts_referrer(host) == NULL;
+    if (!importer && os64_streq(referrer, yonder_scripts_url(host))) {
+        referrer = host_referrer(host).page;
+        if (referrer == NULL)
+            referrer = "";
+    }
     return request_job_as(host, serial, token, q, &origin, referrer);
 }
 
@@ -29312,7 +29517,7 @@ static bool blob_follow(const os64_page_link_ask_t *link, os64_dom_blob_t *blob)
     disposition[at++] = '"';
     disposition[at] = '\0';
     way_metadata_t asked;
-    const char *from = page_download_asked(&asked);
+    const Referrer from = referrer_as(page_download_asked(&asked), link_policy(link));
     download_ask(url, from, &asked, link->download[0] != '\0' ? disposition : NULL, blob);
     return true;
 }
@@ -29321,9 +29526,10 @@ static bool blob_follow(const os64_page_link_ask_t *link, os64_dom_blob_t *blob)
 // it, for the page whose host is `host` (the page on screen when `shown`,
 // else the page not yet shown that `host` names). `replace_asked`:
 // location.replace(); `replaces`: the page's entry is replaced as for one
-// not completely loaded (page_navigation_replaces). The asking document's
-// address `from` is what an address's downgrade is judged from and the request's
-// Referer (NULL: none), `initiator` its origin, the request's initiator
+// not completely loaded (page_navigation_replaces). `from`, the asking
+// document's address and the policy it is named under, is what an address's
+// downgrade is judged from and the request's Referer is made of (a NULL
+// page: none), `initiator` its origin, the request's initiator
 // (NULL: the origin of `from`, which is a root page's own), `base` what
 // the address is read against, `by` who asked, and `record` takes a
 // refusal's line. `followed`, a link or a form a frame of the page's sent
@@ -29331,7 +29537,7 @@ static bool blob_follow(const os64_page_link_ask_t *link, os64_dom_blob_t *blob)
 // the caller's where nothing is. NULL makes a GET of `url`, judged as the
 // page's own (WAY_ASK_GO).
 static void page_go_url(const yonder_scripts_t *host, const char *url, bool replace_asked, bool replaces,
-                        bool shown, const char *from, const way_origin_t *initiator, const char *base,
+                        bool shown, Referrer from, const way_origin_t *initiator, const char *base,
                         way_initiator_t by, yonder_diag_t *record, os64_page_request_t *followed, way_ask_t way)
 {
     if (blob_scheme(url)) {
@@ -29399,30 +29605,29 @@ static void page_go_url(const yonder_scripts_t *host, const char *url, bool repl
 static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navigation_t *ask,
                                bool shown)
 {
+    const Referrer asked = {ask->from, ask->referrer_policy};
     switch (ask->kind) {
     case OS64_DOM_NAVIGATE_URL:
     case OS64_DOM_NAVIGATE_REPLACE: {
         // The navigation is the asking page's, wherever that page is: its
-        // address is what a downgrade is judged from and the request's
-        // Referer (none when it was too long to keep whole:
-        // yonder_scripts_referrer), its origin the request's initiator
-        // whether or not its address was kept, and its record takes a
-        // refusal's line. Until it has completely loaded, an address its
-        // script asks for with no activation replaces its entry
-        // (page_navigation_replaces).
+        // address at the ask is what a downgrade is judged from and what the
+        // Referer is made of (referrer_asked), its origin the request's
+        // initiator, and its record takes a refusal's line. Until it has
+        // completely loaded, an address its script asks for with no
+        // activation replaces its entry (page_navigation_replaces).
         Page *p = shown ? &g.page : page_of_host(host);
         way_origin_t origin;
         if (p != NULL)
             page_origin(p, &origin);
         page_go_url(host, ask->url, ask->kind == OS64_DOM_NAVIGATE_REPLACE,
                     page_navigation_replaces(p, yonder_scripts_activation_transient(host)), shown,
-                    yonder_scripts_referrer(host), p != NULL ? &origin : NULL, yonder_scripts_url(host),
-                    WAY_BY_PAGE, yonder_scripts_diag(host), NULL, WAY_ASK_GO);
+                    referrer_asked(host_referrer(host), asked), p != NULL ? &origin : NULL,
+                    yonder_scripts_url(host), WAY_BY_PAGE, yonder_scripts_diag(host), NULL, WAY_ASK_GO);
         return;
     }
     case OS64_DOM_NAVIGATE_RELOAD:
         if (shown)
-            reload_as(WAY_BY_PAGE);
+            reload_as(WAY_BY_PAGE, &asked);
         return;
     case OS64_DOM_NAVIGATE_HISTORY: {
         // A page not yet shown goes through the entries its scripts made;
@@ -29438,7 +29643,7 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
     case OS64_DOM_NAVIGATE_FOLLOW:
         if (shown && (ask->link == NULL || !blob_follow(ask->link, ask->blob)))
             follow_link_ask(ask->link, ask->user_activated ? WAY_ASK_NEVER : WAY_ASK_GO,
-                            ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE);
+                            ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, asked);
         return;
     case OS64_DOM_NAVIGATE_SUBMIT:
         // A form sent before its page has completely loaded replaces the
@@ -29581,14 +29786,16 @@ static void root_navigate(Page *p, const char *url, const PageAsk *ask)
 {
     size_t cap;
     way_origin_t own;
-    const char *from = ask->from;
+    Referrer from = {ask->from, ask->policy};
+    const char *base = ask->from;
     const way_origin_t *origin = ask->origin;
-    if (from == NULL) {
-        from = page_address(p, &cap);
+    if (ask->from == NULL) {
+        from = page_referrer(p);
+        base = page_address(p, &cap);
         page_origin(p, &own);
         origin = &own;
     }
-    page_go_url(page_scripts(p), url, ask->replace_asked, ask->replace, p == &g.page, from, origin, from,
+    page_go_url(page_scripts(p), url, ask->replace_asked, ask->replace, p == &g.page, from, origin, base,
                 ask->by_person ? WAY_BY_PERSON : WAY_BY_PAGE, frames_diag(p), ask->request, ask->way);
 }
 
@@ -29676,9 +29883,11 @@ static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yo
 // begins at the ask (PageAsk.at_us).
 static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
-    PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,
-                   nav->base[0] != '\0' ? nav->base : NULL, nav->encrypted, nav->asked_us, nav->blob, nav->policies,
-                   NULL, WAY_ASK_GO, false, nav->sandbox, nav->activated};
+    PageAsk ask = {.from = nav->from, .policy = nav->request_policy, .origin = &nav->origin,
+                   .replace = nav->replace, .replace_asked = nav->action == OS64_DOM_FRAME_NAV_REPLACE,
+                   .base = nav->base[0] != '\0' ? nav->base : NULL, .encrypted = nav->encrypted,
+                   .at_us = nav->asked_us, .blob = nav->blob, .policies = {nav->policies, nav->referrer_policy},
+                   .way = WAY_ASK_GO, .sandbox = nav->sandbox, .activated = nav->activated};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
         page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
@@ -29702,7 +29911,8 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
     } else if (p == &g.page) {
         // The page's reload; a page not yet shown reloads nothing, as when
         // it asks for its own (navigation_perform).
-        reload_as(WAY_BY_PAGE);
+        const Referrer asked = {ask.from, ask.policy};
+        reload_as(WAY_BY_PAGE, &asked);
     }
 }
 
@@ -35244,6 +35454,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     fresh.sandbox_origin = found->sandbox_origin;
     fresh.policies = found->policies;
     found->policies = NULL;
+    fresh.referrer_policy = found->referrer_policy;
     fresh.response_status = found->response_status;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
@@ -35704,9 +35915,13 @@ static bool stream_turn(void)
         stream_join();
         g.stream.page.encrypted = g.stream.head.encrypted;
         stream_take_word(g.stream.head.sandbox);
-        // The head's policies are the page's from here.
+        // The head's policies are the page's from here, but for the
+        // referrer policy of a picture's, whose document is this browser's
+        // own page (frame_commit_facts).
         g.stream.page.policies = g.stream.head.csp;
         g.stream.head.csp = NULL;
+        g.stream.page.referrer_policy =
+            g.stream.head.body == WAY_BODY_IMAGE ? WAY_POLICY_UNSAID : g.stream.head.referrer_policy;
         g.stream.page.response_status = g.stream.head.status > 0 ? (uint16_t)g.stream.head.status : 0;
         // Before the old page departs or any of the new one's scripts run:
         // the links a policy cuts go now, whatever the body does.
@@ -35875,6 +36090,7 @@ static bool stream_turn(void)
         way_offer_t offer = g.stream.verdict.offer;
         char referrer[OS64_FETCH_URL_MAX];
         os64_strcopy(referrer, sizeof(referrer), g.stream.referrer);
+        way_policy_t policy = g.stream.policy;
         // The download is asked as the trip that found it was: its
         // initiator and origin (a page's link or script, from an opaque
         // origin when the page's sandbox refuses it one), whatever its
@@ -35888,7 +36104,7 @@ static bool stream_turn(void)
                 say_laid_out(g.laid_ms);    // the page's own line again, not the fetch's
             else
                 status_rest("");
-            download_ask(offer.url, referrer, &asked, offer.disposition, NULL);
+            download_ask(offer.url, (Referrer){referrer, policy}, &asked, offer.disposition, NULL);
         } else {
             status_rest(trim(line));
         }
@@ -39262,10 +39478,11 @@ static int32_t link_at(int32_t x, int32_t y)
 // person pressing it is never asked about (WAY_ASK_NEVER); a script's
 // click() is judged as the page's own choice (WAY_ASK_GO), and `by` says
 // which of the two it was. One that goes to a frame or a window was taken
-// before this (link_aimed), so `noreferrer` is all that is left to know of
-// what it was aimed at. What `request` owns goes with it.
-static void link_followed(os64_page_verdict_t verdict, os64_page_request_t request, bool noreferrer, way_ask_t ask,
-                          way_initiator_t by)
+// before this (link_aimed); `asked` is whom the page named at the click
+// (referrer_asked), NULL for as it stands, and `word` the policy the link
+// itself says (link_policy). What `request` owns goes with it.
+static void link_followed(os64_page_verdict_t verdict, os64_page_request_t request, const Referrer *asked,
+                          way_policy_t word, way_ask_t ask, way_initiator_t by)
 {
     bool script = verdict == OS64_PAGE_NAVIGATE && os64_streq(request.scheme, "javascript");
     // A place in this page is a fragment navigation (MODERN_WEB.md § Slice
@@ -39302,19 +39519,13 @@ static void link_followed(os64_page_verdict_t verdict, os64_page_request_t reque
         g.chain = 0;
         way_origin_t storage;
         const way_origin_t *initiator;
-        const char *from = page_navigation_from(&storage, &initiator);
-        // rel=noreferrer hides the page's address and not its origin, which
-        // the request's site is still judged from (Chrome 159). A local
-        // page sends no Referer, and its address is what lets it name
-        // another file (request_navigate).
-        if (noreferrer && !(os64_strlen(from) >= 7 && os64_memcmp(from, "file://", 7) == 0)) {
-            if (initiator == NULL) {
-                way_origin_of(from, 0, &storage);
-                initiator = &storage;
-            }
-            from = "";
-        }
-        request_navigate(&request, NAV_GO, ask, from, initiator, by, g.page.diag);
+        // rel=noreferrer, a word like any other here, hides the page's
+        // address and not its origin, which the request's site is still
+        // judged from (Chrome 159).
+        Referrer from = page_navigation_from(&storage, &initiator);
+        if (asked != NULL)
+            from = referrer_asked(from, *asked);
+        request_navigate(&request, NAV_GO, ask, referrer_as(from, word), initiator, by, g.page.diag);
     } else {
         if (reason_refuses(request.reason))
             say_failed(g.page.diag, "link refused", os64_page_reason_name(request.reason));
@@ -39348,22 +39559,23 @@ static void follow_link(int32_t link)
         os64_page_link_ask_free(read);
         return;
     }
-    const bool noreferrer = read != NULL && admit_door(read->target, read->rel).noreferrer;
+    const way_policy_t word = link_policy(read);
     os64_page_link_ask_free(read);
     os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, link, 0, 0};
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate(page_model(&g.page), what, &request);
-    link_followed(verdict, request, noreferrer, WAY_ASK_NEVER, WAY_BY_PERSON);
+    link_followed(verdict, request, NULL, word, WAY_ASK_NEVER, WAY_BY_PERSON);
 }
 
 // A link whose click libdom made, a person's or a script's, as that click
 // read it; NULL, a click that had no memory to read it, follows nothing and
-// says so.
-static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by)
+// says so. `asked` is the page's address and policy at the click.
+static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by,
+                            Referrer asked)
 {
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate_link_ask(page_model(&g.page), link, &request);
-    link_followed(verdict, request, link != NULL && admit_door(link->target, link->rel).noreferrer, ask, by);
+    link_followed(verdict, request, &asked, link_policy(link), ask, by);
 }
 
 // An `input type=image` is a picture that sends its form: libflow gave it
@@ -39715,6 +39927,7 @@ typedef struct {
     DownloadState state;
     uint32_t serial;            // which download, for a verb picked from its row
     char *url, *referrer;       // os64_malloc'd
+    way_policy_t policy;        // what `referrer` is named under
     way_metadata_t asked;       // how its request is asked (download_ask)
     // A blob: address's entry (BLOB_URLS.md), held while the row waits:
     // its job takes it (downloads_feed), and a row failed or cancelled
@@ -39768,6 +39981,7 @@ static uint64_t s_download_flash_from, s_download_flash_seen;
 // nothing is asked. The dialog opens between turns (downloads_turn).
 static struct {
     char *url, *referrer;       // os64_malloc'd
+    way_policy_t policy;        // what `referrer` is named under
     way_metadata_t asked;
     char dir[OS64_PATH_MAX];
     char name[YONDER_DOWNLOAD_NAME_MAX];
@@ -39794,8 +40008,8 @@ static bool download_taken(void *ctx, const char *name)
     return n < 0 || (size_t)n >= sizeof(path) || os64_stat(path, &entry) == 0;
 }
 
-// Asks where a download of `url` goes, asked from the page at `referrer`
-// ("" for none), named from `disposition` (a Content-Disposition line, NULL
+// Asks where a download of `url` goes, whose request names `referrer`,
+// named from `disposition` (a Content-Disposition line, NULL
 // for none) or the address. A question already up is brought forward
 // instead: one dialog at a time. An address that cannot be saved asks
 // nothing, so it leaves full screen as it is. Its request is asked as
@@ -39803,7 +40017,7 @@ static bool download_taken(void *ctx, const char *name)
 // person's from the page on screen (page_download_asked).
 // `blob` is a blob: address's entry, borrowed: the question holds its own.
 // NULL when it asks, else why it does not, in the record's words.
-static const char *download_ask(const char *url, const char *referrer, const way_metadata_t *asked,
+static const char *download_ask(const char *url, Referrer referrer, const way_metadata_t *asked,
                                 const char *disposition, os64_dom_blob_t *blob)
 {
     if (!downloadable(url, blob)) {
@@ -39833,7 +40047,8 @@ static const char *download_ask(const char *url, const char *referrer, const way
     if (!yonder_download_free_name(proposed, download_taken, s_ask.dir, s_ask.name, sizeof(s_ask.name)))
         os64_strcopy(s_ask.name, sizeof(s_ask.name), proposed);
     s_ask.url = copy_text(url);
-    s_ask.referrer = copy_text(referrer != NULL ? referrer : "");
+    s_ask.referrer = copy_text(referrer.page != NULL ? referrer.page : "");
+    s_ask.policy = referrer.policy;
     s_ask.asked = *asked;
     if (s_ask.url == NULL || s_ask.referrer == NULL) {
         os64_free(s_ask.url);
@@ -39865,13 +40080,14 @@ static bool page_downloadable(const char *url)
 // from its store now, which is the person's moment, as it is the
 // standard's for a link they click. It is asked from the page as a link
 // the person follows on it is (page_download_asked: no Referer and an
-// opaque origin when the page's sandbox refuses it one).
-static void download_ask_page(const char *url, const char *disposition)
+// opaque origin when the page's sandbox refuses it one), under `word`, what
+// the element it was asked of says, WAY_POLICY_UNSAID for none.
+static void download_ask_page(const char *url, way_policy_t word)
 {
     os64_dom_blob_t *blob = yonder_scripts_blob_take(g.page.scripts, url, NULL);
     way_metadata_t asked;
-    const char *from = page_download_asked(&asked);
-    download_ask(url, from, &asked, disposition, blob);
+    Referrer from = page_download_asked(&asked);
+    download_ask(url, referrer_as(from, word), &asked, NULL, blob);
     os64_dom_blob_release(blob);
 }
 
@@ -39930,7 +40146,7 @@ static void downloads_feed(void)
         }
         job->hooks.jar = g.way.jar;
         job->hooks.identity = g.way.identity;
-        os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), d->referrer);
+        hooks_name(&job->hooks, (Referrer){d->referrer, d->policy});
         job->hooks.metadata = d->asked;
         os64_work_t work = {yonder_download_run, yonder_download_release, job, YONDER_DOWNLOAD_RESERVE};
         d->id = os64_work_submit(g.pool, &work);
@@ -39962,10 +40178,10 @@ static void download_forget(int32_t i)
     s_ndownloads--;
 }
 
-// A download the dialog said yes to: `url`, `referrer` and the blob:
-// address's entry `blob` (NULL for none) are taken.
-static void download_start(char *url, char *referrer, const way_metadata_t *asked, const char *path, bool replace,
-                           os64_dom_blob_t *blob)
+// A download the dialog said yes to: `url`, `referrer`, named under
+// `policy`, and the blob: address's entry `blob` (NULL for none) are taken.
+static void download_start(char *url, char *referrer, way_policy_t policy, const way_metadata_t *asked,
+                           const char *path, bool replace, os64_dom_blob_t *blob)
 {
     if (s_ndownloads == DOWNLOADS_MAX) {
         for (int32_t i = 0; i < s_ndownloads; i++)
@@ -39987,6 +40203,7 @@ static void download_start(char *url, char *referrer, const way_metadata_t *aske
     d->serial = ++s_download_serial;
     d->url = url;
     d->referrer = referrer;
+    d->policy = policy;
     d->asked = *asked;
     d->blob = blob;
     d->replace = replace;
@@ -40034,7 +40251,7 @@ static void downloads_turn(void)
     s_ask.url = s_ask.referrer = NULL;
     s_ask.blob = NULL;
     if (accepted && url != NULL) {
-        download_start(url, referrer, &s_ask.asked, path, replace, blob);
+        download_start(url, referrer, s_ask.policy, &s_ask.asked, path, replace, blob);
     } else {
         os64_free(url);
         os64_free(referrer);
@@ -40510,6 +40727,11 @@ static os64_ui_menu_model_t *context_model_at(int32_t x, int32_t y)
         g.context_link[0] = 0;
     if (!picture)
         g.context_picture[0] = 0;
+    // A link that could not be read may say noreferrer.
+    os64_page_link_ask_t *read = has_link ? page_link_read(&g.page, link) : NULL;
+    g.context_link_word = has_link && read == NULL ? WAY_POLICY_NO_REFERRER : link_policy(read);
+    os64_page_link_ask_free(read);
+    g.context_picture_word = picture ? element_policy(boxed, WAY_POLICY_WRITER_PICTURE) : WAY_POLICY_UNSAID;
     os64_free(g.context_page);
     g.context_page = copy_text(g.page.way.url);
     title_of(page_doc(&g.page), g.context_page_title, sizeof(g.context_page_title));
@@ -41088,8 +41310,10 @@ static bool window_question_pressed(links_token_t token)
 // lets them escape it (WAY_SANDBOX_PROPAGATES clear): yonder makes no
 // sandboxed window, so `allow-popups` alone is refused too, where Chrome
 // opens a window that carries the sandbox (DEBTS.md). Refused with a line
-// on the record and the status line, before anything else is asked.
-static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_token_t *token)
+// on the record and the status line, before anything else is asked. `word`
+// is the referrer policy the asking element says, WAY_POLICY_UNSAID for
+// none.
+static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, way_policy_t word, links_token_t *token)
 {
     *token = LINKS_NO_TOKEN;
     if (p->sandbox & (WAY_SANDBOX_AUXILIARY | WAY_SANDBOX_PROPAGATES)) {
@@ -41115,12 +41339,6 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
     windows_origin_text(p, origin, sizeof(origin));
     size_t have;
     const char *document_address = page_address(p, &have);
-    // A page with scripts has its host's referrer (NULL when its address
-    // was cut, or its sandbox refuses it an origin); one without, its
-    // address (none, for that sandbox).
-    const char *referrer = host != NULL                   ? yonder_scripts_referrer(host)
-                         : p->sandbox & WAY_SANDBOX_ORIGIN ? NULL
-                                                           : document_address;
     // The new window's initial blank starts from this window's policy when
     // the asking document is same origin with its top-level one (HTML's
     // creator rule), the two compared as bound (page_bound_origin); a
@@ -41135,7 +41353,12 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
     ask->cookies = (uint8_t)(s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked);
     ask->document_address = document_address;
     ask->document_origin = origin;
-    ask->from = ask->noreferrer || referrer == NULL ? "" : referrer;
+    // Whom the window's load names: noreferrer, a link's, a form's or
+    // window.open's, says nobody, else the element's own word is the policy
+    // (windows_aimed), else the document's.
+    const Referrer from = referrer_as(page_referrer(p), ask->noreferrer ? WAY_POLICY_NO_REFERRER : word);
+    ask->from = ask->noreferrer ? "" : from.page;
+    ask->from_policy = (uint8_t)from.policy;
     ask->activation = ask->pressed || yonder_scripts_activation_transient(host);
     ask->touched = yonder_scripts_activated(top);
     ask->said_no = yonder_scripts_said_no(top);
@@ -41180,8 +41403,8 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, links_tok
 // scripts links a named window all the same, which is what finds it the
 // next time, and none for rel=opener, there being no one to be its opener.
 // `pressed`: the person's own press or submit, never asked about, and shown
-// where it went when that is a window already open.
-static void windows_aimed(Page *p, const char *address, admit_t door, bool pressed)
+// where it went when that is a window already open. `word`: windows_ask's.
+static void windows_aimed(Page *p, const char *address, admit_t door, way_policy_t word, bool pressed)
 {
     const bool named = door.door == ADMIT_NAMED;
     bool linked = door.linked;
@@ -41196,7 +41419,7 @@ static void windows_aimed(Page *p, const char *address, admit_t door, bool press
         .name_length = named ? os64_strlen(door.name) : 0, .width = -1, .height = -1,
         .noopener = !linked, .noreferrer = door.noreferrer, .pressed = pressed};
     links_token_t token;
-    if (windows_ask(p, &ask, &token) == LINKS_FOUND && pressed)
+    if (windows_ask(p, &ask, word, &token) == LINKS_FOUND && pressed)
         (void)links_focus(s_links, token);
 }
 
@@ -41230,7 +41453,7 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
                             .own_only = true, .width = features->width, .height = features->height,
                             .popup = features->popup, .noopener = features->noopener, .noreferrer = features->noreferrer};
     links_token_t token;
-    links_open_answer_t answer = windows_ask(p, &ask, &token);
+    links_open_answer_t answer = windows_ask(p, &ask, WAY_POLICY_UNSAID, &token);
     if (answer == LINKS_REFUSED)
         return OS64_DOM_NO_LINK;
     if (answer == LINKS_UNLINKED || answer == LINKS_ASKED_UNLINKED)
@@ -41252,6 +41475,10 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
     }
     return token;
 }
+
+// owl carries a policy as a number it does not read: every policy is one
+// it takes, and UNSAID, which is none, is not.
+_Static_assert(WAY_POLICY_UNSAID == OWL_REFERRER_POLICIES, "owl's referrer policies are libway's");
 
 // libdom's port records are the links' (links.h says why it has its own).
 _Static_assert(sizeof(os64_dom_port_record_t) == sizeof(links_port_record_t) &&
@@ -41329,8 +41556,8 @@ static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, c
         char initiator[OWL_ORIGIN_MAX + 1] = "null";
         if (p != NULL)
             windows_origin_text(p, initiator, sizeof(initiator));
-        const char *from = yonder_scripts_referrer(host);
-        a = links_navigate(s_links, link, ask->address, ask->replace, from != NULL ? from : "", initiator,
+        const Referrer from = p != NULL ? page_referrer(p) : (Referrer){"", WAY_POLICY_NO_REFERRER};
+        a = links_navigate(s_links, link, ask->address, ask->replace, from.page, (uint8_t)from.policy, initiator,
                            yonder_scripts_activation_transient(host));
         if (a == LINKS_IS_JAVASCRIPT) {
             status_rest("A page asked another window to go to a javascript: address; it was refused.");
@@ -41503,11 +41730,14 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     bool replace = (navigate->bits & OWL_NAVIGATE_REPLACE) != 0;
     // The asker's base and encryption do not cross the pipe: an
     // about:blank it asks a frame here for resolves no relative reference
-    // and reads as in the clear, and its policies do not either, so a
-    // document made of it has none (DEBTS.md). Nor does its sandbox word.
+    // and reads as in the clear, and of its policies the referrer's alone
+    // does, so a document made of it is held to no
+    // Content-Security-Policy (DEBTS.md). Nor does its sandbox word.
     bool activated = (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0;
-    PageAsk ask = {from, &origin, false, replace || page_navigation_replaces(p, activated), replace,
-                   NULL, false, 0, NULL, NULL, NULL, WAY_ASK_GO, false, 0, activated};
+    const way_policy_t policy = (way_policy_t)navigate->referrer_policy;
+    PageAsk ask = {.from = from, .policy = policy, .origin = &origin,
+                   .replace = replace || page_navigation_replaces(p, activated), .replace_asked = replace,
+                   .policies = {NULL, policy}, .way = WAY_ASK_GO, .activated = activated};
     page_navigate(p, address, &ask);
 }
 
@@ -41704,8 +41934,7 @@ static uint64_t workers_fetch(void *opaque, os64_dom_t *owner, os64_dom_link_t t
     os64_strcopy(job->fallback, sizeof(job->fallback), "utf-8");
     job->hooks.jar = credentials == OS64_DOM_CREDENTIALS_OMIT ? NULL : g.way.jar;
     job->hooks.cache = g.cache;
-    const char *referrer = yonder_scripts_referrer(host);
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), referrer != NULL ? referrer : "");
+    hooks_name(&job->hooks, host_referrer(host));
     way_origin_t from;
     (void)script_requester(host, 0, &from);
     job->hooks.identity = g.way.identity;
@@ -41774,12 +42003,14 @@ static void workers_reaped(const yonder_fetch_job_t *job, yonder_fetched_t *got)
 // importScripts' fetch: HTML's classic worker-imported script, a script
 // job as the worker's own script's (workers_fetch), with destination
 // script and mode no-cors, from the worker's origin and with its address
-// as the referrer (the kit's workers/capture11), the cookies sent to any
+// as the referrer (the kit's workers/capture11) under its own `policy`, the
+// cookies sent to any
 // origin, as Chrome sends them (capture14). A blob:
 // address's entry is the owner's store's, taken as the worker's binding
 // takes one (`blob_as`): a data: worker finds only its own.
 static uint64_t workers_import(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
-                               const char *worker_url, const way_origin_t *blob_as, const char *url)
+                               const char *worker_url, way_policy_t policy, const way_origin_t *blob_as,
+                               const char *url)
 {
     (void)opaque;
     yonder_scripts_t *host = workers_host(owner);
@@ -41805,8 +42036,8 @@ static uint64_t workers_import(void *opaque, os64_dom_t *owner, os64_dom_link_t 
     os64_strcopy(job->fallback, sizeof(job->fallback), "utf-8");
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer),
-                 os64_strlen(worker_url) < sizeof(job->hooks.referrer) ? worker_url : "");
+    hooks_name(&job->hooks, (Referrer){os64_strlen(worker_url) < sizeof(job->hooks.referrer) ? worker_url : "",
+                                       policy});
     way_origin_t from;
     way_origin_of(worker_url, 0, &from);
     job->hooks.identity = g.way.identity;
@@ -42267,10 +42498,10 @@ static os64_ui_action_result_t context_invoke(void *app, const os64_ui_action_co
     case ACT_FAVORITE_PAGE: favorite_request(g.context_page, g.context_page_title, NULL); break;
     case ACT_FAVORITE_LINK: favorite_request(g.context_link, g.context_link_title, NULL); break;
     case ACT_OPEN_LINK: context_open(g.context_link); break;
-    case ACT_SAVE_LINK: download_ask_page(g.context_link, NULL); break;
+    case ACT_SAVE_LINK: download_ask_page(g.context_link, g.context_link_word); break;
     case ACT_COPY_LINK: context_copy(g.context_link, "Link address copied."); break;
     case ACT_OPEN_PICTURE: context_open(g.context_picture); break;
-    case ACT_SAVE_PICTURE: download_ask_page(g.context_picture, NULL); break;
+    case ACT_SAVE_PICTURE: download_ask_page(g.context_picture, g.context_picture_word); break;
     case ACT_COPY_PICTURE: context_copy(g.context_picture, "Picture address copied."); break;
     case ACT_DOWNLOAD_CANCEL: download_cancel(download_chosen()); break;
     case ACT_DOWNLOAD_SHOW: download_show(download_chosen()); break;
@@ -42713,10 +42944,12 @@ static bool step_context(os64_ui_widget_t *w, const os64_gui_event_t *ev, void *
 // (Chrome 156 and Firefox 158 both send the entry's own Sec-Fetch-Site
 // and -User again: capture-26-chrome-win-get-clicked and
 // capture-43-firefox-linux-get-clicked), or the page's location.reload(),
-// which starts from the page's own origin and is nobody's: an opaque one
-// when its sandbox refuses it one (page_navigation_from), which Chrome 159
-// asks cross-site (the frames-f3 kit's f319 capture t_rl3).
-static void reload_as(way_initiator_t by)
+// which names the page, starts from its own origin and is nobody's: an
+// opaque one when its sandbox refuses it one (page_navigation_from), which
+// Chrome 159 asks cross-site and with no Referer (the frames-f3 kit's f319
+// captures t_rl3p and t_rl3). `asked` is whom the page named at its ask
+// (referrer_asked); NULL for as it stands, and for the browser's.
+static void reload_as(way_initiator_t by, const Referrer *asked)
 {
     if (g.page.tree == NULL)
         return;
@@ -42727,19 +42960,21 @@ static void reload_as(way_initiator_t by)
     replay.reload = true;
     const way_metadata_t *replays = by == WAY_BY_BROWSER ? &replay : NULL;
     if (g.page.sent.url != NULL) {
-        resend_form(by, replays);
+        resend_form(by, asked, replays);
         return;
     }
     char url[OS64_FETCH_URL_MAX];
     os64_strcopy(url, sizeof(url), g.page.way.url);
     way_origin_t storage;
     const way_origin_t *initiator = NULL;
-    if (by != WAY_BY_BROWSER)
-        (void)page_navigation_from(&storage, &initiator);
-    // The address goes as the page it starts from; a Reload's Referer
-    // names nothing all the same (trip_send).
+    // The browser's goes from the page's address too, and names nothing all
+    // the same (trip_send).
+    Referrer from = by != WAY_BY_BROWSER ? page_navigation_from(&storage, &initiator)
+                                         : (Referrer){url, WAY_POLICY_UNSAID};
+    if (asked != NULL)
+        from = referrer_asked(from, *asked);
     g.replaying = replays;
-    start_trip_as(url, NULL, url, initiator, NAV_RELOAD, by, NULL);
+    start_trip_as(url, NULL, from, initiator, NAV_RELOAD, by, NULL);
     g.replaying = NULL;
     // A reload is the same entry again, its state with it.
     stream_entry(g.page.entry, g.page.entry_state, false);
@@ -42749,7 +42984,7 @@ static void click_reload(os64_ui_widget_t *w, void *user)
 {
     (void)w;
     (void)user;
-    reload_as(WAY_BY_BROWSER);
+    reload_as(WAY_BY_BROWSER, NULL);
 }
 
 // A mode change stops queued execution immediately. Reload re-parses noscript;

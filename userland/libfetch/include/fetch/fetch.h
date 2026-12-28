@@ -343,9 +343,11 @@ typedef struct {
     // POST redirected by 301, 302 or 303 goes on as a GET and asks with
     // this. NULL: `accept` on every hop.
     const char *accept_get;
-    // HTTPS Referer is stripped on an unencrypted connection, from either
-    // header source. Callback cookies use the actual hop URL; static cookies
-    // retain the initial-origin rule below.
+    // An https Referer here is stripped on an unencrypted connection. One
+    // `headers_for` writes is sent as written to an http address, the
+    // callback having judged it for that hop, and stripped where a plain
+    // proxy carries an https one. Callback cookies use the actual hop URL;
+    // static cookies retain the initial-origin rule below.
     // Reserved framing/routing/body headers are rejected (http.h lists them).
     const char *extra_headers;     // "Name: value\r\n" lines, already terminated. Cookie and
                                    // Authorization are sent to the TYPED origin and to hops

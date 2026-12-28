@@ -674,8 +674,9 @@ os64_dom_blob_t *os64_dom_frame_blob_take(os64_dom_t *holder, const os64_html_no
 /* ── A frame's policies (dom/frames.h § A FRAME'S POLICIES) ──────────────
  * The policies in force when an iframe was inserted, or its address asked
  * for, are the document's own until the document's change, so nothing is
- * kept until then: the change gives every connected iframe a row with the
- * list as it was. One the host met long ago gets a row too, which its next
+ * kept until then: the change gives each connected iframe a row with the
+ * list as it was, but for those a <meta> came with and before, which were
+ * inserted under what it says. One the host met long ago gets a row too, which its next
  * ask puts right (frame_policies_asked) and its removal drops, so an iframe
  * put in again is born under the policies of that insertion. The elements
  * are borrowed, on the grounds of the blob rows above, and the rows go
@@ -694,12 +695,16 @@ static void frame_policies_drop_at(os64_dom_t *dom, size_t i)
     dom->frame_policies.at[i] = dom->frame_policies.at[--dom->frame_policies.count];
 }
 
-void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was)
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was, way_policy_t referrer,
+                           const os64_html_node_t *put, const os64_html_node_t *end)
 {
     if (!dom->cluster || !dom->cluster->frame_wanted || os64_html_iframe_count(dom->document) == 0) return;
     const os64_html_node_t *root = dom->document->document;
+    bool after = false;
     for (const os64_html_node_t *node = root; node; node = frame_subtree_next(root, node)) {
-        if (!frame_iframe(node) || frame_policies_row(dom, node) < dom->frame_policies.count) continue;
+        if (node == put) after = true;
+        if (node == end) after = false;
+        if (after || !frame_iframe(node) || frame_policies_row(dom, node) < dom->frame_policies.count) continue;
         if (dom->frame_policies.count == dom->frame_policies.capacity) {
             size_t capacity = dom->frame_policies.capacity ? dom->frame_policies.capacity * 2 : 8;
             DFramePolicies *grown = d_alloc_kind(dom, capacity * sizeof(*grown), OS64_DOM_MEM_COLLECTION);
@@ -711,7 +716,7 @@ void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was)
             dom->frame_policies.capacity = capacity;
         }
         dom->frame_policies.at[dom->frame_policies.count++] =
-            (DFramePolicies){node, way_csp_hold(was), way_csp_hold(was), false};
+            (DFramePolicies){node, way_csp_hold(was), way_csp_hold(was), referrer, referrer, false};
     }
 }
 
@@ -722,6 +727,7 @@ static void frame_policies_asked(os64_dom_t *dom, const os64_html_node_t *elemen
     if (i == dom->frame_policies.count) return;
     way_csp_release(dom->frame_policies.at[i].asked);
     dom->frame_policies.at[i].asked = way_csp_hold(dom->policies);
+    dom->frame_policies.at[i].asked_referrer = dom->referrer_policy;
 }
 
 static void frame_policies_follow(os64_dom_t *dom, const os64_html_change_t *change)
@@ -741,9 +747,10 @@ void d_frame_policies_release(os64_dom_t *dom)
 }
 
 bool os64_dom_frame_policies_take(os64_dom_t *holder, const os64_html_node_t *element, bool born,
-                                  way_csp_list_t **policies)
+                                  way_csp_list_t **policies, way_policy_t *referrer)
 {
     *policies = NULL;
+    *referrer = WAY_POLICY_UNSAID;
     if (!holder || !element || holder->closed) return false;
     size_t i = frame_policies_row(holder, element);
     if (i == holder->frame_policies.count) return false;
@@ -751,11 +758,13 @@ bool os64_dom_frame_policies_take(os64_dom_t *holder, const os64_html_node_t *el
     if (born) {
         if (row->born_taken) return false;
         *policies = row->born;
+        *referrer = row->born_referrer;
         row->born = NULL;
         row->born_taken = true;
         return true;
     }
     *policies = row->asked;
+    *referrer = row->asked_referrer;
     row->asked = NULL;
     frame_policies_drop_at(holder, i);
     return true;
@@ -783,10 +792,11 @@ bool os64_dom_frame_unturned(const os64_dom_t *holder, const os64_html_node_t *e
  * (D_BINDING_FRAME_REFUSED) until it is removed or moved. Nor, unmarked,
  * while a list of connected nodes is turned and the iframe is still owed
  * its birth load: its turn has not come (birth_load.inc), so it has no
- * window yet, and it is asked again once it has. -1 when the task
- * failed meanwhile (the runtime's budget, as context_navigate asks after its
- * policy), so the reader throws; 0 otherwise, whatever the host did. */
-int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
+ * window yet, and it is asked again once it has. -1 with an exception
+ * pending when the task failed meanwhile (the runtime's budget, which the
+ * hook runs inside), so the reader throws; 0 otherwise, whatever the host
+ * did. */
+int d_frame_ask(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *element)
 {
     os64_dom_cluster_t *cluster = holder ? holder->cluster : NULL;
     if (!cluster || !cluster->frame_wanted || cluster->provider_borrows ||
@@ -797,8 +807,7 @@ int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
         !d_delivery_active(holder) || !frame_connected(holder, element))
         return 0;
     cluster->frame_wanted(cluster->frame_wanted_opaque, holder, element);
-    os64_js_outcome_t out;
-    if (os64_js_check_budget(holder->runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK) return -1;
+    if (!d_work_check(holder, ctx, "Making the frame exceeded the script budget")) return -1;
     if (!d_frame_child(parent, element)) {
         os64_html_set_binding(element, (uint8_t)(element->binding | D_BINDING_FRAME_REFUSED));
         holder->frame_refusals++;

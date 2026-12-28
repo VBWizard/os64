@@ -308,8 +308,8 @@ mutants = [
     # abort's: tools/test_frame_abort_mutants.py.)
     # A member's requests ask as its frame's origin (the origin table).
     ('frame-request-origin-table', YONDER,
-     '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);\n    // The page\'s own address goes',
-     '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);\n    // The page\'s own address goes',
+     '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);\n    // The document\'s own address, which',
+     '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);\n    // The document\'s own address, which',
      CASES),
     # ... and not as its root: its requests and its cookies; its storage,
     # keyed by its binding's address.
@@ -473,8 +473,8 @@ mutants = [
      '    if (p->frames_wait_due != 0) {', CASES),
     # THE RECORD: the frames line, and which frames held the wait.
     ('record-no-frames-line', YONDER,
-     '    reading_key_fact(p);\n    diag_frames(p);',
-     '    reading_key_fact(p);', CASES),
+     '    diag_referrer_policy(p);\n    diag_frames(p);',
+     '    diag_referrer_policy(p);', CASES),
     ('record-departure-after-frames-go', YONDER,
      '        yonder_scripts_depart(p->scripts);\n        diag_frames(p);',
      '        yonder_scripts_depart(p->scripts);', CASES),
@@ -551,14 +551,14 @@ mutants = [
     # The request is from the source: its Referer and initiator, kept at
     # the commit for document.referrer.
     ('nav-request-from-source', YONDER,
-     '    const char *referrer = ask != NULL && ask->from != NULL ? ask->from : page_referrer_address(c->parent);',
-     '    const char *referrer = page_referrer_address(c->parent);', NAV),
+     '    Referrer referrer = ask != NULL && ask->from != NULL ? (Referrer){ask->from, ask->policy}\n',
+     '    Referrer referrer = ask != NULL && ask->from != NULL ? page_referrer(c->parent)\n', NAV),
     ('nav-commit-keeps-asker', YONDER,
-     '        : head != NULL && c->load != NULL && c->load->asker ? c->load->referrer : NULL;',
-     '        : head == NULL && c->load != NULL && c->load->asker ? c->load->referrer : NULL;', NAV),
+     '    if (asked != NULL || load != NULL) {\n        char referrer[OS64_FETCH_URL_MAX];\n',
+     '    if (asked != NULL) {\n        char referrer[OS64_FETCH_URL_MAX];\n', NAV),
     ('nav-referrer-from-asker', YONDER,
-     '? c->frame_asker : parent;',
-     '? parent : parent;', NAV),
+     '    if (c->frame_referrer != NULL) {\n        os64_strcopy(out, cap, c->frame_referrer);\n',
+     '    if (c->frame_referrer != NULL) {\n        os64_strcopy(out, cap, page_referrer_address(c->parent));\n', NAV),
     # Activation spares a page not yet loaded its entry.
     ('nav-activation-pushes', YONDER,
      '    return p != NULL && !p->loaded && !activated;',
@@ -589,12 +589,12 @@ mutants = [
      '    page_origin(page_root(p), &out->source_origin);\n', NAV),
     # A frame's replace() of the page's fragment pushes no entry.
     ('nav-fragment-replace-asked', YONDER,
-     'nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE,\n',
-     'nav->replace, false,\n', NAV),
+     'nav->replace, .replace_asked = nav->action == OS64_DOM_FRAME_NAV_REPLACE,\n',
+     'nav->replace, .replace_asked = false,\n', NAV),
     # The initiator is the asker's origin, handed down.
     ('nav-initiator-handed-down', YONDER,
-     '    if (initiator != NULL)\n        from = *initiator;\n    else\n        way_origin_of(referrer, 0, &from);',
-     '    (void)initiator;\n    way_origin_of(referrer, 0, &from);', NAV),
+     '    if (initiator != NULL)\n        from = *initiator;\n    else\n        way_origin_of(referrer.page, 0, &from);',
+     '    (void)initiator;\n    way_origin_of(referrer.page, 0, &from);', NAV),
     # An empty fragment is the top, owed like any other.
     ('nav-empty-fragment-owed', YONDER,
      '                  url + before_fragment(url) + 1);\n    if (c->frame_fragment_owed)\n        frame_targeted(c);',
@@ -704,14 +704,15 @@ mutants = [
      '    if (l->srcdoc || l->local || l->memory) {', '    if (l->local || l->memory) {', SRCDOC),
     ('srcdoc-quirks-not-asked', YONDER, '    opt.srcdoc = l->srcdoc;', '    opt.srcdoc = false;', SRCDOC),
     ('srcdoc-commit-not-inheriting', YONDER,
-     "l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, NULL, l->sandbox)",
-     "l->head.url, &origin, &l->head, NULL, NULL, l->sandbox)", SRCDOC),
+     "l->head.url, l->srcdoc ? NULL : &origin, &l->head, NULL, kNoPolicies,",
+     "l->head.url, &origin, &l->head, NULL, kNoPolicies,", SRCDOC),
     ('srcdoc-commit-facts-forget', YONDER,
-     '    c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;', '    c->frame_srcdoc = false;',
+     '    c->frame_srcdoc = load != NULL && load->srcdoc;', '    c->frame_srcdoc = false;',
      SRCDOC),
     ('srcdoc-referrer-whole', YONDER,
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank"\n',
-     '    const char *about = c->frame_asked ? "about:blank"\n', SRCDOC),
+     '(Referrer){l->referrer, l->policy}, l->srcdoc ? "about:srcdoc" : l->url,',
+     '(Referrer){l->referrer, l->srcdoc ? WAY_POLICY_UNSAFE_URL : l->policy}, l->srcdoc ? "about:srcdoc" : l->url,',
+     SRCDOC),
     ('srcdoc-reload-by-address', YONDER,
      '        if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {',
      '        if (false && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {', SRCDOC),
@@ -752,8 +753,8 @@ mutants = [
      '    bool based = c->frame_inherits || c->frame_asked || c->frame_base != NULL;\n',
      '    bool based = c->frame_inherits;\n', BLANK),
     ('blank-referrer-whole-address', YONDER,
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc" : c->frame_asked ? "about:blank"\n',
-     '    const char *about = c->frame_srcdoc ? "about:srcdoc"\n', BLANK),
+     '(Referrer){asked->from, asked->policy}, "about:blank",',
+     '(Referrer){asked->from, WAY_POLICY_UNSAFE_URL}, "about:blank",', BLANK),
     ('blank-cookies-of-own-address', YONDER,
      '    document->cookies_of_holder = c->frame_asked || c->frame_holders_cookies;\n',
      '    document->cookies_of_holder = false;\n', BLANK),
@@ -795,8 +796,8 @@ mutants = [
      '    return way_sandbox_document(parent->sandbox,',
      '    return way_sandbox_document(((void)parent, 0),', SANDBOX),
     ('sandbox-reread-at-commit', YONDER,
-     '    c->sandbox = word;\n    policies = way_csp_hold(',
-     '    c->sandbox = frame_sandbox_snapshot(c);\n    policies = way_csp_hold(', SANDBOX),
+     '    c->sandbox = word;\n    way_csp_list_t *csp = way_csp_hold(',
+     '    c->sandbox = frame_sandbox_snapshot(c);\n    way_csp_list_t *csp = way_csp_hold(', SANDBOX),
     ('sandbox-commit-keeps-tuple', YONDER,
      '    if (word & WAY_SANDBOX_ORIGIN)\n        c->frame_origin = (way_origin_t){.opaque = true};\n    else if',
      '    if (word & 0)\n        c->frame_origin = (way_origin_t){.opaque = true};\n    else if', SANDBOX),
@@ -828,12 +829,14 @@ mutants = [
     ('sandbox-member-word-dropped', SCRIPTS,
      '    m->options.sandbox = document != NULL ? document->sandbox : 0;\n'
      '    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;\n'
+     '    m->options.referrer_policy = document != NULL ? document->referrer_policy : WAY_POLICY_UNSAID;\n'
      '    m->options.policies_asked = document != NULL && document->policies_asked;\n'
      '    m->options.response_status = document != NULL ? document->response_status : 0;\n'
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
      '    m->readiness = document == NULL',
      '    m->options.sandbox = 0;\n'
      '    m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;\n'
+     '    m->options.referrer_policy = document != NULL ? document->referrer_policy : WAY_POLICY_UNSAID;\n'
      '    m->options.policies_asked = document != NULL && document->policies_asked;\n'
      '    m->options.response_status = document != NULL ? document->response_status : 0;\n'
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
@@ -856,9 +859,6 @@ mutants = [
     ('sandbox-referrer-kept', SCRIPTS,
      '    return s != NULL && !s->url_cut && !(s->options.sandbox & WAY_SANDBOX_ORIGIN) ? s->url : NULL;',
      '    return s != NULL && !s->url_cut ? s->url : NULL;', SANDBOX),
-    ('sandbox-picture-referrer-kept', YONDER,
-     '    return p->sandbox & WAY_SANDBOX_ORIGIN ? "" : p->way.url;',
-     '    return p->way.url;', SANDBOX),
     ('sandbox-autofocus-not-read', YONDER,
      '    if (c->sandbox != 0)\n        return true;\n    way_origin_t own, above;',
      '    way_origin_t own, above;', FOCUS),
