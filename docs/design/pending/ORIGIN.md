@@ -582,6 +582,16 @@ one by the first branch. That is the standard, not a divergence, and this
 design follows it.
 The page can never supply `Origin` itself (forbidden request header).
 
+**An element's `cors` GET to the page's own origin** is the third branch's, no
+`Origin`, under every agent but Chrome's, whose own requests name it
+(`names_origin`, the preset's `element_origin`; the kit's `workerscope/cors`,
+Chrome 159's `c1`, Firefox 161's `f1`): a script's, a module's and what it
+imports, a style sheet's and a picture's. Not a sound's or a video's, nor a
+script's own `fetch()`, which Chrome leaves unnamed too (DIVERGENCES). An
+element is in `cors` mode when it has a `crossorigin` attribute, whatever the
+word: `use-credentials` in any case sends cookies to any host, any other word
+to the page's own alone. A module is in it with no attribute.
+
 **A script's POST outside `cors` mode** (`no-cors`, or `same-origin`, and any
 other method but `GET` and `HEAD`) is the second branch's, with two departures,
 both Chrome 159's (the kit's `workerscope/refpol/rcc`, `rs307` and `rq2`;
@@ -849,8 +859,9 @@ beacon, each with nobody to answer and under the same budget.
   `way_fetch_whole` is never used for any of them: it replaces the caller's hooks with ordinary cookie
   handling, follows redirects by its own rule and keeps no response headers
   (libway/load.c), so a request through it would skip every rule above.
-  Classic `<script src>` keeps its own job (`no-cors`, `include`, as HTML
-  says), unchanged by this slice.
+  Classic `<script src>` keeps its own job: `no-cors`, `include`, as HTML
+  says, unless its element has a `crossorigin` attribute, whose request that
+  job makes with `yonder_fetch_run` (§ 11).
 
 ## 15. Two binding rules carried from Slice 1a's cold read
 

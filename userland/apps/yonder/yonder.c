@@ -16078,8 +16078,9 @@ static bool picture_sized(const Page *p, const os64_html_node_t *node)
 // Who asks for a page's picture, sheet, script or font, and what for: the
 // agent's preset lines, read with the agent, and the request's metadata
 // from a document of origin `page` (request_origin's, so a sandboxed
-// page asks as an opaque one). This display-resource path uses no-cors;
-// Modern image requests use fetch_job's hop and CORS checks separately.
+// page asks as an opaque one). What libway's own fetch sends for one is
+// no-cors; a job that makes a CORS request does it through fetch_job, whose
+// checks go by its own request, and takes the origin alone from here.
 static void hooks_ask_from(way_hooks_t *hooks, const way_origin_t *page, way_dest_t dest)
 {
     hooks->identity = g.way.identity;
@@ -27946,14 +27947,15 @@ static yonder_scripts_t *scripts_for_request(uint64_t serial, bool module)
 
 // A `src` script's fetch, asked from the origin its document asks as
 // (script_requester), its Referer naming whom that document names
-// (host_referrer) under the element's own word, `policy`
-// (WAY_POLICY_UNSAID for none). A blob: address's entry is taken here, which
+// (host_referrer) under the element's own referrerpolicy, and a CORS request
+// when it has a crossorigin attribute (`said`), which yonder_script_run
+// makes. A blob: address's entry is taken here, which
 // is inside the verb that connected the script or the parser's reaching it
 // (BLOB_URLS.md § 1.8). 0, not begun, for a page that is gone, an address
 // that is not http, https or file nor a blob: URL naming an entry, no
 // pool, no memory for the job, or a pool that will not take it.
 static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, const char *url,
-                             const char *fallback, way_policy_t policy)
+                             const char *fallback, const os64_dom_script_options_t *said)
 {
     (void)opaque;
     yonder_scripts_t *host = scripts_for_document(serial);
@@ -27973,10 +27975,13 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     os64_strcopy(job->fallback, sizeof(job->fallback), fallback);
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    hooks_name(&job->hooks, referrer_as(host_referrer(host), policy));
+    hooks_name(&job->hooks, referrer_as(host_referrer(host), said->policy));
     way_origin_t from;
     (void)script_requester(host, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_SCRIPT);
+    job->cors = said->cors;
+    job->credentials = said->credentials;
+    job->prohibits_mixed = request_prohibits_mixed(page_of_host(host));
     char words[160];
     yonder_diag_t *diag = yonder_scripts_diag(host);
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a script", words, sizeof(words)));
@@ -28711,6 +28716,13 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
     bool came = got != NULL && got->ok;
     if (host != NULL)
         diag_cookies_short(yonder_scripts_diag(host), &job->hooks.cookies_short);
+    // A CORS request refused is said as a fetch()'s is (request_record): the
+    // script's own failure line says only that it did not come.
+    if (host != NULL && yonder_scripts_diag(host) != NULL && got != NULL && got->why[0] != '\0') {
+        char line[OS64_FETCH_URL_MAX + 320];
+        os64_snprintf(line, sizeof(line), "GET %s: %s", job->url, got->why);
+        yonder_diag_failed(yonder_scripts_diag(host), "request", line);
+    }
     if (host != NULL)
         diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                   came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
@@ -29095,7 +29107,7 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     job->beacon = q->initiator == OS64_DOM_BY_BEACON;
     if (job->beacon)
         job->max_body = YONDER_OUTLIVE_ANSWER_MAX;
-    job->request.names_origin = job->script && way_identity_script_origin(job->identity);
+    job->request.names_origin = job->script && way_identity_element_origin(job->identity);
     job->request.post_names_origin = way_identity_post_origin(job->identity);
     // The entry the binding took where it parsed the URL (BLOB_URLS.md
     // § 1.3), held for the run.
