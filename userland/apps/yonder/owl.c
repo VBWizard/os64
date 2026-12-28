@@ -152,13 +152,29 @@ size_t owl_put_state(uint8_t *buffer, size_t capacity, const owl_state_t *s)
     return finish(&w, buffer);
 }
 
+// The bits a NAVIGATE may carry together: a downgrade is a POST's to have.
+static bool navigate_bits_hold(uint8_t bits)
+{
+    return !(bits & ~OWL_NAVIGATE_BITS) && (!(bits & OWL_NAVIGATE_DOWNGRADE) || (bits & OWL_NAVIGATE_POST));
+}
+
+// Whether what a NAVIGATE carries is its method's: a GET sends no type and
+// no body.
+static bool navigate_carries_its_own(const owl_navigate_t *n)
+{
+    return (n->bits & OWL_NAVIGATE_POST) || (n->type.length == 0 && n->body.length == 0);
+}
+
 size_t owl_size_navigate(const owl_navigate_t *n)
 {
-    if ((n->bits & ~OWL_NAVIGATE_BITS) || n->opener_policy > OWL_OPENER_POLICIES ||
+    if (!navigate_bits_hold(n->bits) || n->opener_policy > OWL_OPENER_POLICIES ||
         !string_fits(n->address, 1, OWL_ADDRESS_MAX) ||
-        !string_fits(n->from, 0, OWL_ADDRESS_MAX) || !string_fits(n->initiator, 1, OWL_ORIGIN_MAX))
+        !string_fits(n->from, 0, OWL_ADDRESS_MAX) || !string_fits(n->initiator, 1, OWL_ORIGIN_MAX) ||
+        !string_fits(n->type, 0, OWL_CONTENT_TYPE_MAX) || n->body.length > OWL_BODY_MAX ||
+        (n->body.length && !n->body.bytes) || !navigate_carries_its_own(n))
         return 0;
-    return OWL_HEADER_BYTES + 2u + 12u + n->address.length + n->from.length + n->initiator.length;
+    return OWL_HEADER_BYTES + 2u + 20u + n->address.length + n->from.length + n->initiator.length +
+           n->type.length + n->body.length;
 }
 
 size_t owl_put_navigate(uint8_t *buffer, size_t capacity, const owl_navigate_t *n)
@@ -172,6 +188,8 @@ size_t owl_put_navigate(uint8_t *buffer, size_t capacity, const owl_navigate_t *
     put_string(&w, n->address);
     put_string(&w, n->from);
     put_string(&w, n->initiator);
+    put_string(&w, n->type);
+    put_string(&w, n->body);
     return finish(&w, buffer);
 }
 
@@ -423,12 +441,19 @@ owl_rule_t owl_parse_navigate(const uint8_t *payload, uint32_t length, owl_navig
     Parser p = {payload, payload + length, OWL_OK};
     *out = (owl_navigate_t){0};
     out->bits = take_u8(&p);
-    fail(&p, (out->bits & ~OWL_NAVIGATE_BITS) != 0, OWL_BAD_BITS);
+    fail(&p, !navigate_bits_hold(out->bits), OWL_BAD_BITS);
     out->opener_policy = take_u8(&p);
     fail(&p, out->opener_policy > OWL_OPENER_POLICIES, OWL_BAD_VALUE);
     out->address = take_string(&p, 1, OWL_ADDRESS_MAX);
     out->from = take_string(&p, 0, OWL_ADDRESS_MAX);
     out->initiator = take_string(&p, 1, OWL_ORIGIN_MAX);
+    out->type = take_string(&p, 0, OWL_CONTENT_TYPE_MAX);
+    // The body is bytes, NULs and all: its length and bound only.
+    uint32_t body = take_u32(&p);
+    fail(&p, body > OWL_BODY_MAX, OWL_FIELD_LONG);
+    const uint8_t *bytes;
+    if (p.rule == OWL_OK && take_fixed(&p, body, &bytes)) out->body = (owl_span_t){bytes, body};
+    fail(&p, !navigate_carries_its_own(out), OWL_BAD_VALUE);
     return finished(&p);
 }
 

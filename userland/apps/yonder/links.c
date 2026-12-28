@@ -680,14 +680,22 @@ static const char *or_blank(const char *address) { return address && address[0] 
 static const char *or_null(const char *origin) { return origin && origin[0] ? origin : "null"; }
 
 static owl_navigate_t navigate_fields(const char *address, bool replace, const char *from, const char *initiator,
-                                      bool activation)
+                                      bool activation, const links_sent_t *sent)
 {
-    return (owl_navigate_t){
+    owl_navigate_t navigate = {
         .bits = (uint8_t)((replace ? OWL_NAVIGATE_REPLACE : 0) | (activation ? OWL_NAVIGATE_ACTIVATION : 0)),
         .address = text_span(or_blank(address)),
         .from = text_span(from ? from : ""),
         .initiator = text_span(or_null(initiator)),
     };
+    if (sent) {
+        navigate.bits |= (uint8_t)(OWL_NAVIGATE_POST | (sent->downgrade ? OWL_NAVIGATE_DOWNGRADE : 0));
+        navigate.type = text_span(sent->type ? sent->type : "");
+        // A length past 32 bits stays past owl's bound, which refuses it.
+        navigate.body = (owl_span_t){sent->body, sent->body_length > OWL_BODY_MAX ? OWL_BODY_MAX + 1
+                                                                                  : (uint32_t)sent->body_length};
+    }
+    return navigate;
 }
 
 // HELLO, STATE (when linked) and NAVIGATE: what an opener writes into an
@@ -721,7 +729,7 @@ static size_t compose_start(uint8_t *out, const links_open_ask_t *ask, size_t *h
     }
     *navigate_at = at;
     owl_navigate_t navigate = navigate_fields(ask->address, false, ask->noreferrer ? "" : ask->from,
-                                              ask->document_origin, ask->activation);
+                                              ask->document_origin, ask->activation, ask->sent);
     navigate.opener_policy = ask->opener_policy;
     size_t n = owl_put_navigate(out + at, OWL_START_MAX - at, &navigate);
     return n == 0 ? 0 : at + n;
@@ -821,7 +829,7 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
     if (found) {
         if (ask->address[0] &&
             links_navigate(t, token_of(found), ask->address, false, ask->noreferrer ? "" : ask->from,
-                           ask->document_origin, ask->activation) != LINKS_OK) {
+                           ask->document_origin, ask->activation, ask->sent) != LINKS_OK) {
             t->counts.refused_full++;
             return LINKS_REFUSED;
         }
@@ -1659,13 +1667,13 @@ links_answer_t links_focus(links_t *t, links_token_t link)
 }
 
 links_answer_t links_navigate(links_t *t, links_token_t link, const char *address, bool replace, const char *from,
-                              const char *initiator, bool activation)
+                              const char *initiator, bool activation, const links_sent_t *sent)
 {
     LinkSlot *s = slot_of(t, link);
     if (!s || !live(s)) return LINKS_IS_CLOSED;
     // The peer answers a javascript: NAVIGATE by breaking the link.
     if (address && scheme_is_javascript(address)) return LINKS_IS_JAVASCRIPT;
-    owl_navigate_t navigate = navigate_fields(address, replace, from, initiator, activation);
+    owl_navigate_t navigate = navigate_fields(address, replace, from, initiator, activation, sent);
     if (s->state == LINKS_ASKING) {
         // Nothing is written yet: this NAVIGATE is the start's, and keeps
         // the start's policy.

@@ -1625,20 +1625,22 @@ of `modern`'s, the move is not). A page not yet shown performs what is
 aimed at a frame of it, and what a frame aims at it, and not a link or a
 form of its own that goes in place (DEBTS.md). A link or a form aimed at a
 frame and answered with a file offers the file to save (§ A file aimed at a
-frame). Not built, each a DEBTS.md row: a name of a window this one did not
-open, a POST into a window, the reload of a POST's document as a POST, a
-stand-in clicked in a frame.
+frame). A form's POST aimed at a window is sent by the window, and one too
+large to hand to it goes in the frame (WINDOW_OPEN.md § WO.5, as built, A
+form's POST). Not built, each a DEBTS.md row: a name of a window this one did
+not open, the reload of a POST's document as a POST, a stand-in clicked in a
+frame.
 
 Cases: `tools/test_yonder_followed.inc` (the table, both inputs' presses, a
 frame in a frame, windows, scripts off, a page still loading, the policy
 over every word and relation, no memory), `tools/test_yonder_named.inc`
 (names: where each is found and by whom, `window.open` by the same rule,
 what happens between the click and the turn, presses with scripts off and
-on, no memory), `tools/test_yonder_windows.inc` (a name a window has, from
-the page and from a frame), the DOM host's link-ask part (the
-reading) and frames-door part (`follow`, `os64_dom_navigation_leaves`), and
-`tools/test_libpage_host.c`. Page for the eye, served:
-`tools/pages/frames-named.html`.
+on, no memory), `tools/test_yonder_windows.inc` (a name a window has, and a
+form's POST to a window, from the page and from a frame), the DOM host's
+link-ask part (the reading) and frames-door part (`follow`,
+`os64_dom_navigation_leaves`), and `tools/test_libpage_host.c`. Page for the
+eye, served: `tools/pages/frames-named.html`.
 
 **A file aimed at a frame.** A frame's navigation can come to a body
 yonder shows as no document: a zip, a PDF, an `application/octet-stream`

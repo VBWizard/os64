@@ -520,15 +520,16 @@ static void fw_handler(bool modern) {
     }
 }
 
-/* _blank, by whether windows may open; a POST and `popups = off` go in the
+/* _blank, by whether windows may open: under `popups = off` it goes in the
  * frame itself. */
 static void fw_blank(void) {
     static const struct { const char *act, *went, *name; bool off, asks; } rows[]={
         {"l.target='_blank';l.click()","","a _blank link asks for a window",false,true},
         {"f.target='_blank';f.submit()","","a _blank GET form asks for one",false,true},
-        {"f.method='post';f.target='_blank';f.submit()","POST /send [q=one] from /k.html",
-         "a _blank POST goes in the frame (DEBTS.md)",false,false},
+        {"f.method='post';f.target='_blank';f.submit()","","a _blank POST form asks for one",false,true},
         {"l.target='_blank';l.click()","GET /to from /k.html","with popups off a _blank link goes in the frame",true,false},
+        {"f.method='post';f.target='_blank';f.submit()","POST /send [q=one] from /k.html",
+         "with popups off a _blank POST form goes in the frame",true,false},
     };
     links_popups_t popups=s_popups;
     char name[160];

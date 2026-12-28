@@ -222,10 +222,20 @@ links_t *links_make(const links_env_t *env);
 
 // The window's `popups` setting (WINDOW_OPEN.md § 4).
 typedef enum {
-    LINKS_POPUPS_OFF,    // every open refused (yonder follows a link or GET form aimed at a new window in place)
+    LINKS_POPUPS_OFF,    // every open refused (yonder follows a link or form aimed at a new window in place)
     LINKS_POPUPS_ALLOW,  // opened, but a top document not yet used is asked about
     LINKS_POPUPS_ASK,    // each window asked about, but for the person's own press
 } links_popups_t;
+
+// What a form's POST sends with its navigation, borrowed for the call: a
+// NULL one is a GET. `type` within OWL_CONTENT_TYPE_MAX and `body` within
+// OWL_BODY_MAX, or the navigation is refused as one that does not fit.
+typedef struct {
+    const char *type;      // its Content-Type
+    const uint8_t *body;   // `body_length` bytes
+    size_t body_length;
+    bool downgrade;        // the form's document came encrypted and its address is not
+} links_sent_t;
 
 typedef struct {
     const void *context;    // what the link is filed under and never read through: NULL for the window,
@@ -233,6 +243,7 @@ typedef struct {
     const void *cluster;   // what retires a frame-filed link
     links_popups_t popups;
     const char *address;    // absolute, "" for about:blank
+    const links_sent_t *sent;  // a form's POST to `address`, NULL for a GET
     const char *name;       // `name_length` bytes, none for _blank
     size_t name_length;
     bool own_only;          // the name finds a window this context opened and no other: its sandbox may
@@ -309,7 +320,7 @@ bool links_asking(const links_t *t, links_token_t token);
 // without waiting. `ok` false names why this is an ordinary window, and
 // `other_version` says when the why is a HELLO of another OWL_VERSION:
 // another build of yonder opened this window. It is
-// about 46 KiB: the caller gives it static storage, never a stack frame,
+// about 80 KiB: the caller gives it static storage, never a stack frame,
 // since a thread's stack is not sized for it.
 typedef struct {
     bool ok;
@@ -325,6 +336,8 @@ typedef struct {
     // Bytes read past the start, for the parent link's reader.
     uint8_t rest[4096];
     size_t rest_length;
+    // The record being read. NAVIGATE is the last, so its type and body
+    // are left here and not copied.
     uint8_t payload[OWL_NAVIGATE_MAX];
 } links_start_t;
 
@@ -418,8 +431,11 @@ void links_break(links_t *t, links_token_t link, uint32_t rule);
 // deadline (links_wake_us).
 links_answer_t links_close(links_t *t, links_token_t link, uint64_t now_us);
 links_answer_t links_focus(links_t *t, links_token_t link);
+// `sent`: a form's POST, copied into the record; NULL for a GET. For a
+// window not started yet this is its first navigation, in place of the one
+// asked before it, that one's body and all.
 links_answer_t links_navigate(links_t *t, links_token_t link, const char *address, bool replace, const char *from,
-                              const char *initiator, bool activation);
+                              const char *initiator, bool activation, const links_sent_t *sent);
 // window.opener = null: the flag a later document's birth reads.
 void links_disown(links_t *t);
 bool links_disowned(const links_t *t);

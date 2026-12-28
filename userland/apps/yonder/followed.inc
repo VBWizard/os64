@@ -243,13 +243,15 @@ static Page *named_target(Page *asker, const char *name, size_t length)
 // for a window, a new one or the one opened by its name. Decided once, as
 // the link or the form acts: a page's own ask that waits in its binding is
 // not looked up again when it is performed. What is aimed at a window goes
-// in `p` itself where no window can take it (`carried` false: what a
-// window's start holds is a GET's address, WINDOW_OPEN.md § 9, and one it
-// can load, window_loads), and, under
+// in `p` itself where no window can take it (`fit`: an address one cannot
+// load, or a form with more to send than the record to it holds,
+// WINDOW_OPEN.md § 9), and, under
 // `popups = off`, where none of its name is open. With `frames` off a
 // name is not looked up (named_target), so a window opened for it might
 // take what a frame of the page should have, and `p` keeps it.
-static Page *aimed_page(Page *p, admit_t door, bool carried)
+// `*too_large`, set when it is that size which keeps it in `p`.
+typedef enum { WINDOW_FITS, WINDOW_CANNOT_LOAD, WINDOW_TOO_LARGE } window_fit_t;
+static Page *aimed_page(Page *p, admit_t door, window_fit_t fit, bool *too_large)
 {
     switch (door.door) {
     case ADMIT_PARENT:
@@ -269,10 +271,15 @@ static Page *aimed_page(Page *p, admit_t door, bool carried)
     default:
         return p;
     }
-    if (!carried)
+    if (fit == WINDOW_CANNOT_LOAD)
         return p;
-    if (s_popups != LINKS_POPUPS_OFF || (door.door == ADMIT_NAMED && windows_finds(p, door.name)))
-        return NULL;
+    if (s_popups != LINKS_POPUPS_OFF || (door.door == ADMIT_NAMED && windows_finds(p, door.name))) {
+        // A sandbox that refuses the window refuses it at any size
+        // (windows_ask says it): nothing is sent in place of it.
+        if (fit == WINDOW_FITS || (p->sandbox & (WAY_SANDBOX_AUXILIARY | WAY_SANDBOX_PROPAGATES)))
+            return NULL;
+        *too_large = true;
+    }
     s_aimed_in_place++;
     return p;
 }
@@ -284,16 +291,30 @@ static Page *link_aimed(Page *p, const os64_page_link_ask_t *link)
     if (link == NULL)
         return p;
     const char *url = link->href.refused == OS64_PAGE_REASON_OK ? link->href.url : NULL;
-    return aimed_page(p, admit_door(link->target, link->rel), url != NULL && window_loads(url));
+    bool too_large;
+    return aimed_page(p, admit_door(link->target, link->rel),
+                      url != NULL && window_loads(url) ? WINDOW_FITS : WINDOW_CANNOT_LOAD, &too_large);
 }
 
-static Page *form_aimed(Page *p, const os64_page_form_ask_t *ask)
+// What a window can take of a form's request: an address it can load, and
+// of a POST a type and a body the record to the window holds (owl.h).
+static window_fit_t form_fits_window(const os64_page_request_t *request)
+{
+    if (request->url == NULL || !window_loads(request->url))
+        return WINDOW_CANNOT_LOAD;
+    return request->body_len <= OWL_BODY_MAX &&
+                   (request->content_type == NULL || os64_strlen(request->content_type) <= OWL_CONTENT_TYPE_MAX)
+               ? WINDOW_FITS
+               : WINDOW_TOO_LARGE;
+}
+
+// A form kept in its own place by its size carries that word with its
+// request (os64_page_request_t.in_place).
+static Page *form_aimed(Page *p, os64_page_form_ask_t *ask)
 {
     if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE)
         return p;
-    return aimed_page(p, admit_door(ask->target, ask->rel),
-                      ask->request.method == OS64_PAGE_METHOD_GET && ask->request.url != NULL &&
-                          window_loads(ask->request.url));
+    return aimed_page(p, admit_door(ask->target, ask->rel), form_fits_window(&ask->request), &ask->request.in_place);
 }
 
 // `address`, a javascript: address of the document `from` describes, that
@@ -353,8 +374,10 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
         return;
     }
     if (target == NULL) {
+        links_sent_t sent = {.type = request->content_type, .body = request->body, .body_length = request->body_len,
+                             .downgrade = page_encrypted(c) && os64_streq(request->scheme, "http")};
+        windows_aimed(c, address, request->method == OS64_PAGE_METHOD_POST ? &sent : NULL, door, by_person);
         os64_page_request_free(request);
-        windows_aimed(c, address, door, by_person);
         return;
     }
     Followed *f = os64_malloc(sizeof(*f) + os64_strlen(address) + 1);

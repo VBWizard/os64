@@ -110,8 +110,7 @@ static const FnRow kFnRows[]={
      .act="top.document.head.innerHTML='<base target=n>';l.click()",.went="GET /to from /k.html",.lands="a"},
     {.name="a name nobody has: a window",.by_frame=true,.more=FN_N,.act="l.target='w';l.click()",.went="",.asks=true},
     {.name="and a form's",.by_frame=true,.more=FN_N,.act="f.target='w';f.submit()",.went="",.asks=true},
-    {.name="a POST to a name nobody has goes in its own frame (DEBTS.md)",.by_frame=true,.more=FN_N,
-     .act="f.target='w';f.method='post';f.submit()",.went="POST /send [q=one] from /k.html",.lands="a"},
+    {.name="and a form's POST",.by_frame=true,.more=FN_N,.act="f.target='w';f.method='post';f.submit()",.went="",.asks=true},
     {.name="and code runs there (DIVERGENCES.md)",.by_frame=true,.act="l.target='w';l.href='javascript:void L(1)';l.click()",
      .went="",.log="1"},
     {.name="another origin's frame finds one of its own origin",.by_frame=true,.url=FW_OTHER,.more=FN_O,
@@ -276,8 +275,7 @@ static const FnRow kFnRows[]={
      * the page asked of itself alone. */
     {.name="a form's GET to a name nobody has: a window",.act="f.target='w';f.submit()",.went="",.asks=true},
     {.name="#p at a name nobody has: a window",.act="l.target='w';l.href='#p';l.click()",.went="",.asks=true},
-    {.name="a POST to a name nobody has goes in place (DEBTS.md)",.act="f.target='w';f.method='post';f.submit()",
-     .went="page POST /send [q=one] from /page"},
+    {.name="and a form's POST: a window",.act="f.target='w';f.method='post';f.submit()",.went="",.asks=true},
     {.name="and code runs in the page (DIVERGENCES.md)",.act="l.target='w';l.href='javascript:void L(1)';l.click()",.went="",
      .out="1"},
     {.name="a location, then a link to a window: both",.act="location.href='/loc';l.target='w';l.click()",
@@ -447,6 +445,7 @@ static void fn_popups_off(void) {
         {"l.target='_blank';l.href='#out';l.click()","","a _blank link to a place alone moves in the page"},
         {"l.target='w';l.click()","page GET /to from /page","a link to a name nobody has"},
         {"f.target='w';f.submit()","page GET /send?q=one from /page","a form to one"},
+        {"f.target='w';f.method='post';f.submit()","page POST /send [q=one] from /page","a form's POST to one"},
         {"l.target='w';l.href='#out';l.click()","","a link to a place at one moves in the page"},
     };
     char name[200];
@@ -481,7 +480,7 @@ static void fn_pressed(int input) {
         {"<form action=/send target=w><input type=hidden name=q value=one><button>go</button></form>",
          "",NULL,"a form's to a name nobody has, a window unasked",true},
         {"<form action=/send target=w method=post><input type=hidden name=q value=one><button>go</button></form>",
-         "page POST /send [q=one] from /page pressed",NULL,"a POST's to one, in place (DEBTS.md)",false},
+         "",NULL,"a POST's to one, a window unasked",true},
     };
     char name[200], html[2048];
     for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
@@ -623,11 +622,14 @@ static void fn_frames_off(void) {
 
 /* NO MEMORY: each allocation refused in turn, from a frame put in the page
  * by the task to its request, the name looked up between. The form goes
- * whole, to the frame or, one that could not be born having no name, in
- * place, or not at all; nothing waits, and the heap comes back. */
+ * whole, to the frame or, one that could not be born having no name, to a
+ * window, which is asked about, or not at all; nothing waits, and the heap
+ * comes back. */
 static void fn_refusals(void) {
-    unsigned rows=0, framed=0, placed=0, left=0;
+    unsigned rows=0, framed=0, asked=0, left=0;
     char name[200];
+    links_popups_t popups=s_popups;
+    s_popups=LINKS_POPUPS_ASK;
     for (size_t cut=0;cut<=8000;cut+=cut<120 ? 1 : 41) {
         size_t before=live;
         Page *a=fw_open(FW_ORIGIN "/k.html","",FW_KID,FN_PAGE,true);
@@ -640,19 +642,22 @@ static void fn_refusals(void) {
         fi_settle();
         fi_settle();
         const char *was=fw_went();
-        bool in_frame=os64_streq(was,"POST /send [q=one] from /page"), in_place=os64_streq(was,"page POST /send [q=one] from /page");
-        if (in_frame) framed++; else if (in_place) placed++; else left++;
+        bool in_frame=os64_streq(was,"POST /send [q=one] from /page"), a_window=g.asker==ASK_WINDOW;
+        if (in_frame) framed++; else if (a_window) asked++; else left++;
         snprintf(name,sizeof(name),"named refusal %zu: a form goes whole or not at all, and waits nowhere",cut);
-        fw_check((in_frame || in_place || strstr(was,"/send")==NULL) && s_pages_followed==0,name);
+        fw_check((in_frame ? !a_window : strstr(was,"/send")==NULL) && s_pages_followed==0,name);
+        if (a_window) bar_answered(false);
         fw_drop();
+        if (s_links!=NULL) windows_table_free();
         snprintf(name,sizeof(name),"named refusal %zu: the page's drop gives the heap back",cut);
         check(cut==0 || live==before,name);
         if (cut==0) { check(in_frame,"named refusal: uncut, the form goes in the frame"); continue; }
         if (!reached) break;
         rows++;
     }
-    printf("named refusal: %u allocations refused, the first 120 each; the form went to the frame %u times, in place %u, "
-           "%u did not go\n",rows,framed,placed,left);
+    s_popups=popups;
+    printf("named refusal: %u allocations refused, the first 120 each; the form went to the frame %u times, a window was "
+           "asked about %u, %u did not go\n",rows,framed,asked,left);
     check(rows>0 && framed>1 && left>0,"named refusal: the sweep reached the ask's allocations");
 }
 

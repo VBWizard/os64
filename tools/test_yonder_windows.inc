@@ -45,8 +45,23 @@
 /* The opener's address: the fixture's final address (stream_head). */
 #define WINDOWS_OPENER_ADDRESS "http://fixture.test/final"
 enum { WINDOWS_EXCHANGE, WINDOWS_OPENER_GOES, WINDOWS_SEVERED, WINDOWS_JAR, WINDOWS_SUPERSEDE, WINDOWS_LOCAL,
-       WINDOWS_SANDBOX };
+       WINDOWS_SANDBOX, WINDOWS_POST };
 static int s_window_case;
+/* WINDOWS_POST: what the window is to send for the form aimed at it
+ * (windows_post_case), set by the opener before the window is forked. A
+ * multipart form's boundary is drawn as it is sent, so its body is known
+ * by a piece of it. */
+typedef struct {
+    const char *name, *type, *body;
+    size_t length;               /* 0: `body` is a piece of it */
+    const char *referrer, *initiator;
+    int at;                      /* which of the window's pages, from 0 */
+    bool asks, drives;           /* the question first; Reload and Back after */
+    bool unlinked;               /* a window with no opener */
+} WindowsPost;
+static WindowsPost s_window_post;
+/* A form's body is in no record: the cases that look for one send this. */
+#define WINDOWS_POST_PRIVATE "kept-to-itself"
 /* WINDOWS_SANDBOX, the sandbox's cases and the named windows': how many
  * pages the window lands, the first of them, and the words its leaving
  * says, set by the opener before the window is forked. */
@@ -58,8 +73,30 @@ static const char *s_window_referrer=WINDOWS_OPENER_ADDRESS, *s_window_initiator
 
 /* The child's record of each page it landed: the trip's address, Referer
  * and initiator, and the page's `out` as it was when the next trip came. */
-typedef struct { char url[128], referrer[128], initiator[64], said[256]; } WindowsLanded;
+typedef struct {
+    char url[128], referrer[128], initiator[64], said[256];
+    bool posted, matches;        /* a POST; the one s_window_post says */
+} WindowsLanded;
 static WindowsLanded s_landed[4];
+static bool body_holds(const void *body, size_t length, const char *piece) {
+    size_t n=strlen(piece);
+    for (size_t at=0;at+n<=length;at++)
+        if (memcmp((const char *)body+at,piece,n)==0) return true;
+    return false;
+}
+/* Whether the trip sends s_window_post's type and body. */
+static bool opened_post_matches(const yonder_trip_t *t) {
+    const WindowsPost *want=&s_window_post;
+    const os64_page_request_t *r=&t->request;
+    if (!t->has_request || r->method!=OS64_PAGE_METHOD_POST || r->content_type==NULL || want->type==NULL) return false;
+    if (want->length!=0)
+        return os64_streq(r->content_type,want->type) && r->body_len==want->length &&
+               memcmp(r->body,want->body,strlen(want->body))==0;
+    if (want->body[0]=='\0') return os64_streq(r->content_type,want->type) && r->body_len==0;
+    return strncmp(r->content_type,want->type,strlen(want->type))==0 &&
+           r->content_type[strlen(want->type)]!='\0' && body_holds(r->body,r->body_len,want->body) &&
+           body_holds(r->body,r->body_len,r->content_type+strlen(want->type));
+}
 static int s_nlanded;
 static const void *s_landed_trip;
 
@@ -82,8 +119,10 @@ static bool opened_land(void) {
         os64_strcopy(l->url,sizeof(l->url),t->url);
         os64_strcopy(l->referrer,sizeof(l->referrer),t->referrer);
         os64_strcopy(l->initiator,sizeof(l->initiator),t->metadata.origin.host);
+        l->posted=t->has_request && t->request.method==OS64_PAGE_METHOD_POST;
+        l->matches=opened_post_matches(t);
     }
-    way_head_t h=stream_head("text/html","",false);
+    way_head_t h=stream_head("text/html","",t->has_request && t->request.method==OS64_PAGE_METHOD_POST);
     os64_strcopy(h.url,sizeof(h.url),t->url);
     yonder_mail_post_head(g.stream.mail,&h);
     const char *body=windows_body(t->url);
@@ -117,6 +156,59 @@ static links_info_t info_of_parent(void) {
     return info;
 }
 
+/* The window a form's POST goes to, a turn of its driving: the question its
+ * document's downgrade puts is said Yes to; once its page has landed the
+ * window goes, or, where the case drives it, is reloaded, sent on, and
+ * taken back first. */
+static char s_opened_question[WAY_SENTENCE_MAX];
+static int s_opened_driven;
+static void opened_post_drive(void) {
+    static bool again;
+    if (g.asker==ASK_REQUEST) {
+        if (s_opened_driven==1) again=strstr(g.qtext,"Send the form again?")!=NULL;
+        else os64_strcopy(s_opened_question,sizeof(s_opened_question),g.qtext);
+        bar_answered(true);
+        return;
+    }
+    if (g.stream.active || s_nlanded!=s_window_post.at+1+s_opened_driven) return;
+    if (!s_window_post.drives || s_opened_driven==3) {
+        static char record[65536];
+        diag_observe(&g.page,"when asked");
+        yonder_diag_render(g.page.diag,record,sizeof(record));
+        check(strstr(record,WINDOWS_POST_PRIVATE)==NULL && strstr(g.status_rest,WINDOWS_POST_PRIVATE)==NULL,
+              "opened window (post): its record and its status line hold nothing of the body");
+        check(!s_window_post.drives || again,"opened window (post): a Reload asked before it sent the form again");
+        g.running=false; s_leaving="posted";
+        return;
+    }
+    s_opened_driven++;
+    if (s_opened_driven==1) click_reload(NULL,NULL);
+    else if (s_opened_driven==2) open_address("http://b.test/next.html",NAV_GO,NULL,NULL);
+    else session_go(-1,WAY_BY_BROWSER,NULL);
+}
+static void opened_post_checks(void) {
+    const WindowsPost *want=&s_window_post;
+    const WindowsLanded *l=&s_landed[want->at];
+    char name[240];
+    snprintf(name,sizeof(name),"opened window (post, %s): it sends the form, its type and body whole, from the form's "
+             "document",want->name);
+    bool sent=s_nlanded>want->at && l->posted && l->matches && os64_streq(l->url,"http://b.test/post.html") &&
+              os64_streq(l->referrer,want->referrer) && os64_streq(l->initiator,want->initiator);
+    check(sent,name);
+    if (!sent) fprintf(stderr,"%s: %d landed; %s posted %d matches %d from [%s] of [%s]\n",name,s_nlanded,l->url,
+                       l->posted,l->matches,l->referrer,l->initiator);
+    snprintf(name,sizeof(name),"opened window (post, %s): %s",want->name,
+             want->asks ? "asked first, the form going unencrypted from an encrypted page" : "nothing is asked");
+    check((strstr(s_opened_question,"b.test would get this unencrypted - send it?")!=NULL)==want->asks &&
+          (want->asks || s_opened_question[0]=='\0'),name);
+    if (!want->drives) return;
+    check(s_nlanded==4 && s_landed[1].posted && s_landed[1].matches && os64_streq(s_landed[1].url,l->url),
+          "opened window (post): a Reload sends the same form");
+    check(s_nlanded==4 && !s_landed[2].posted && os64_streq(s_landed[2].url,"http://b.test/next.html") &&
+          !s_landed[3].posted && os64_streq(s_landed[3].url,l->url),
+          "opened window (post): Back to it asks for its address alone, as Back to a form's reply does anywhere");
+}
+
 /* THE OPENED WINDOW (the child of the fork): yonder's opened role from the
  * start records on, until it leaves, then its checks and its exit. */
 static void opened_main(int32_t in, int32_t out, int32_t copy) {
@@ -142,7 +234,9 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     links_start_read(in,&s_start);
     check(s_start.ok,"opened window: its start reads whole off its slot 0");
     windows_start(in,out,copy);
-    check(s_links!=NULL && links_parent(s_links)!=LINKS_NO_TOKEN,"opened window: its parent link is made");
+    const bool unlinked=s_window_case==WINDOWS_POST && s_window_post.unlinked;
+    if (unlinked) check(s_links==NULL,"opened window: one with no opener has no link");
+    else check(s_links!=NULL && links_parent(s_links)!=LINKS_NO_TOKEN,"opened window: its parent link is made");
     if (jarred)
         check(s_start_held && fnav_trip()==NULL,
               "opened window (jar): HELLO says its opener's cookies follow, and its first load waits for them");
@@ -157,15 +251,18 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
         bool landed=opened_land();
         windows_pass();
         if (s_window_case==WINDOWS_SEVERED && opened_orphaned()) break;
+        if (s_window_case==WINDOWS_POST) opened_post_drive();
         if (!landed) link_nap();
     }
     if (s_nlanded>0) snprintf(s_landed[s_nlanded-1].said,sizeof(s_landed[0].said),"%s",load_log());
     const char *kind=s_window_case==WINDOWS_EXCHANGE ? "exchange" : s_window_case==WINDOWS_OPENER_GOES ? "opener goes"
                      : s_window_case==WINDOWS_JAR ? "jar" : s_window_case==WINDOWS_SUPERSEDE ? "superseded"
                      : s_window_case==WINDOWS_LOCAL ? "typed" : s_window_case==WINDOWS_SANDBOX ? "sandbox"
-                     : "severed";
+                     : s_window_case==WINDOWS_POST ? "post" : "severed";
     char name[200];
-    if (s_window_case==WINDOWS_SANDBOX) {
+    if (s_window_case==WINDOWS_POST) {
+        opened_post_checks();
+    } else if (s_window_case==WINDOWS_SANDBOX) {
         snprintf(name,sizeof(name),"opened window (sandbox): it lands %d page%s, %s first, and its loop ends "
                  "by %s",s_sandbox_landed,s_sandbox_landed==1 ? "" : "s",s_sandbox_first+14,s_sandbox_leaving);
         check(s_nlanded==s_sandbox_landed && os64_streq(s_landed[0].url,s_sandbox_first) && !g.running &&
@@ -229,7 +326,7 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     } else if (s_window_case==WINDOWS_OPENER_GOES) {
         check(!g.running && s_leaving!=NULL && strstr(s_leaving,"(CLOSE)")!=NULL,
               "opened window (opener goes): its opener's w.close() ends its loop");
-    } else if (s_window_case!=WINDOWS_SANDBOX) {
+    } else if (s_window_case==WINDOWS_SEVERED) {
         check(opened_orphaned(),"opened window (severed): its opener's frame ending severs its link");
     }
     /* The leaving, as main's: the page goes, then the links. */
@@ -1073,6 +1170,280 @@ static void windows_sandbox_case(void) {
     fake_fetch_reset();
 }
 
+/* A FORM'S POST AIMED AT A WINDOW (yonder.c windows_aimed,
+ * windows_request; WINDOW_OPEN.md § WO.5, as built, A form's POST): the
+ * window sends it, with the form's type and body, as the form's document
+ * would. `p` is the form. */
+#define WINDOWS_POST_FORM "<form id=p method=post action=http://b.test/post.html target=kid>" \
+    "<textarea id=t name=q></textarea></form><script>var p=document.getElementById('p');" \
+    "document.getElementById('t').value='" WINDOWS_POST_PRIVATE "'</script>"
+#define WINDOWS_POST_FRAME WINDOWS_POST_FORM "<p id=x>-</p><script>onmessage=function(e){" \
+    "if(e.source===parent)(0,eval)(e.data)}</script>"
+#define WINDOWS_POST_URLENCODED "application/x-www-form-urlencoded"
+/* What a textarea holds so that the body `q=` and it are of `n` bytes. */
+#define WINDOWS_POST_FILL(n) "document.getElementById('t').value='a'.repeat(" #n "-2);"
+
+/* The page a case starts from, plain or encrypted, with `more` in it. */
+static void windows_post_open(const char *more, bool encrypted) {
+    s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
+    s_spawn_refuse=0;
+    s_popups=LINKS_POPUPS_ALLOW;
+    if (encrypted) { loop_asked="https://fixture.test/p"; loop_final="https://fixture.test/final"; loop_encrypted=true; }
+    char html[4096];
+    snprintf(html,sizeof(html),"<p id=out>-</p><script>function say(s){document.getElementById('out').textContent=s}"
+             "</script>%s",more);
+    windows_load(html);
+    loop_asked=loop_final=NULL; loop_encrypted=false;
+}
+/* No link tells the table that a window with no opener has exited, so it is
+ * collected here, as the table does at its limit (links.c reap_now). */
+static bool windows_unlinked_reaped(void) {
+    int64_t pid=os64_reap(NULL);
+    if (pid>0) (void)links_reaped(s_links,pid);
+    return windows_reaped();
+}
+static void windows_post_window_cases(void) {
+    static const struct { WindowsPost want; const char *act; bool frame, encrypted; const char *sandbox; } rows[]={
+        {{"a name",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,WINDOWS_OPENER_ADDRESS,"fixture.test",.drives=true},
+         "p.submit()",false,false,NULL},
+        {{"_blank, multipart","multipart/form-data; boundary=","name=\"q\"\r\n\r\n" WINDOWS_POST_PRIVATE "\r\n",0,
+          WINDOWS_OPENER_ADDRESS,.initiator="fixture.test"},
+         "p.enctype='multipart/form-data';p.target='_blank';p.rel='opener';p.submit()",false,false,NULL},
+        {{"plain text","text/plain","q=" WINDOWS_POST_PRIVATE "\r\n",18,WINDOWS_OPENER_ADDRESS,.initiator="fixture.test"},
+         "p.enctype='text/plain';p.submit()",false,false,NULL},
+        {{"the largest",WINDOWS_POST_URLENCODED,"q=aaaa",32768,WINDOWS_OPENER_ADDRESS,.initiator="fixture.test"},
+         WINDOWS_POST_FILL(32768) "p.submit()",false,false,NULL},
+        {{"nothing to send",WINDOWS_POST_URLENCODED,"",0,WINDOWS_OPENER_ADDRESS,.initiator="fixture.test"},
+         "document.getElementById('t').remove();p.submit()",false,false,NULL},
+        {{"a second form in one task",WINDOWS_POST_URLENCODED,"q=two",5,WINDOWS_OPENER_ADDRESS,.initiator="fixture.test"},
+         "p.submit();document.getElementById('t').value='two';p.submit()",false,false,NULL},
+        {{"a frame",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"http://fixture.test/f.html",
+          .initiator="fixture.test"},"p.submit()",true,false,""},
+        {{"a frame, _blank",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"http://fixture.test/f.html",
+          .initiator="fixture.test"},"p.target='_blank';p.rel='opener';p.submit()",true,false,""},
+        {{"a sandboxed frame",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"",.initiator=""},"p.submit()",true,false,
+         " sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'"},
+        /* A window with no opener is started where it is let open, so these
+         * wait for a Yes: the copy of this process that runs one is then
+         * made outside the page's script. */
+        {{"_blank, with no opener",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,WINDOWS_OPENER_ADDRESS,"fixture.test",
+          .unlinked=true},"p.target='_blank';p.submit()",false,false,NULL},
+        {{"noreferrer, encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","fixture.test",.asks=true,
+          .unlinked=true},"p.rel='noreferrer';p.submit()",false,true,NULL},
+        {{"a sandboxed frame, encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"","",.asks=true},"p.submit()",
+         true,true," sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'"},
+        {{"encrypted",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,"https://fixture.test/final","fixture.test",
+          .asks=true},"p.submit()",false,true,NULL},
+    };
+    char name[240], html[4096];
+    static char record[65536];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        s_window_case=WINDOWS_POST;
+        s_window_post=rows[i].want;
+        if (rows[i].frame) {
+            fake_answer(NULL,rows[i].encrypted ? "https://fixture.test/f.html" : "http://fixture.test/f.html",200,
+                        "Content-Type: text/html\r\n",WINDOWS_POST_FRAME);
+            snprintf(html,sizeof(html),"<iframe id=f%s src=f.html></iframe>",rows[i].sandbox);
+        } else snprintf(html,sizeof(html),"%s",WINDOWS_POST_FORM);
+        windows_post_open(html,rows[i].encrypted);
+        uint64_t in_place=s_aimed_in_place;
+        if (rows[i].want.unlinked) s_popups=LINKS_POPUPS_ASK;
+        if (rows[i].frame) windows_frame_told(rows[i].act);
+        else check(frames_js(rows[i].act),"windows post: the form is sent");
+        if (rows[i].want.unlinked) {
+            check(g.asker==ASK_WINDOW,"windows post: under ask a window with no opener is asked about");
+            bar_answered(true);
+        }
+        snprintf(name,sizeof(name),"windows post (%s): a window opens for it, and the document it is in stays",
+                 rows[i].want.name);
+        check(windows_counts().opened==(rows[i].want.unlinked ? 0u : 1u) &&
+              windows_counts().unlinked==(rows[i].want.unlinked ? 1u : 0u) && fnav_trip()==NULL && nframe_jobs==0 &&
+              s_aimed_in_place==in_place,name);
+        snprintf(name,sizeof(name),"windows post (%s): the window sent it",rows[i].want.name);
+        check(windows_until(rows[i].want.unlinked ? windows_unlinked_reaped : windows_reaped) &&
+              s_reaped_failed==s_failed_before,name);
+        diag_observe(&g.page,"when asked");
+        yonder_diag_render(g.page.diag,record,sizeof(record));
+        snprintf(name,sizeof(name),"windows post (%s): the page's record holds nothing of the body",rows[i].want.name);
+        check(strstr(record,"\nwindows")!=NULL && strstr(record,WINDOWS_POST_PRIVATE)==NULL,name);
+        load_drop(); windows_table_free();
+    }
+}
+/* A window that is open by the name takes it as its next page. */
+static void windows_post_found_case(void) {
+    s_window_case=WINDOWS_POST;
+    s_window_post=(WindowsPost){"a window already open",WINDOWS_POST_URLENCODED,"q=" WINDOWS_POST_PRIVATE,16,
+                                WINDOWS_OPENER_ADDRESS,"fixture.test",.at=1};
+    windows_post_open(WINDOWS_POST_FORM "<a id=c href=http://b.test/child.html target=kid>l</a>",false);
+    check(frames_js("onmessage=null;document.getElementById('c').click()"),"windows post: a link opens the window");
+    s_windows_heard=windows_info(1).in_records;
+    check(windows_until(windows_landed),"windows post: which lands the link's page");
+    check(frames_js("p.submit()") && windows_counts().found==1 && windows_counts().opened==1 && fnav_trip()==NULL,
+          "windows post: the form of the name finds the window");
+    check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,"windows post: which sends it as its next page");
+    load_drop(); windows_table_free();
+}
+/* A window the person says No to sends nothing, and neither does its form's
+ * document; one with no opener is started all the same. */
+static void windows_post_refused_cases(void) {
+    windows_post_open(WINDOWS_POST_FORM,false);
+    s_popups=LINKS_POPUPS_ASK;
+    check(frames_js("p.submit()") && g.asker==ASK_WINDOW && strstr(g.qtext,"open a window at b.test")!=NULL,
+          "windows post: under ask a script's form is asked about");
+    unsigned spawned=s_spawned;
+    bar_answered(false);
+    windows_pass();
+    check(s_spawned==spawned && windows_counts().answered_no==1 && fnav_trip()==NULL,
+          "windows post: a No sends the form nowhere");
+    load_drop(); windows_table_free();
+    windows_post_open(WINDOWS_POST_FORM,false);
+    s_spawn_refuse=1;
+    check(frames_js("p.target='_blank';p.submit()") && windows_counts().spawn_failed==1 && fnav_trip()==NULL,
+          "windows post: a _blank form's window is started with no opener");
+    s_spawn_refuse=0;
+    load_drop(); windows_table_free();
+
+    /* The sandbox: with neither word a frame sends nothing, with
+     * allow-forms alone nothing, and nothing in its own place, whatever
+     * the form's size. */
+    static const struct { const char *words, *act, *name, *line; } rows[]={
+        {"allow-popups allow-popups-to-escape-sandbox","p.submit()","without allow-forms",NULL},
+        {"allow-forms","p.submit()","without allow-popups",
+         "refused: a sandboxed document without allow-popups asked to open a window"},
+        {"allow-forms",WINDOWS_POST_FILL(32769) "p.submit()","without allow-popups, too large for a window",
+         "refused: a sandboxed document without allow-popups asked to open a window"},
+        {"allow-forms allow-popups","p.submit()","whose window would carry the sandbox",
+         "refused: a sandboxed document asked to open a window its sandbox would follow into"},
+    };
+    char name[240], html[512];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        fake_answer(NULL,"http://fixture.test/f.html",200,"Content-Type: text/html\r\n",WINDOWS_POST_FRAME);
+        snprintf(html,sizeof(html),"<iframe id=f sandbox='allow-scripts %s' src=f.html></iframe>",rows[i].words);
+        windows_post_open(html,false);
+        uint64_t in_place=s_aimed_in_place;
+        int asked=nfake_requests;
+        windows_frame_told(rows[i].act);
+        snprintf(name,sizeof(name),"windows post: a sandboxed frame %s opens no window and sends nothing",rows[i].name);
+        check(windows_counts().opened==0 && windows_counts().unlinked==0 && fnav_trip()==NULL && nframe_jobs==0 &&
+              nfake_requests==asked && s_aimed_in_place==in_place &&
+              (rows[i].line==NULL || frames_record_times(rows[i].line)==1),name);
+        load_drop();
+        if (s_links!=NULL) windows_table_free();
+    }
+}
+/* A FORM TOO LARGE for the record to a window goes in the document it is
+ * in, and says so: as it goes, and, for the page's own, on the line of the
+ * page that answers. With no window to go to it is `popups = off`'s, which
+ * says nothing. */
+static void windows_post_large_cases(void) {
+    static const struct { const char *act, *name; bool frame, off, open, said; } rows[]={
+        {"p.submit()","a page's, of a name nobody has",false,false,false,true},
+        {"p.target='_blank';p.submit()","a page's, _blank",false,false,false,true},
+        {"p.submit()","a page's, of a window that is open, with no more allowed",false,true,true,true},
+        {"p.submit()","a page's, with no window allowed",false,true,false,false},
+        {"p.submit()","a frame's",true,false,false,true},
+    };
+    char name[240], act[256];
+    static char record[65536];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        fake_answer(NULL,"http://fixture.test/f.html",200,"Content-Type: text/html\r\n",WINDOWS_POST_FRAME);
+        s_window_case=WINDOWS_SANDBOX; s_sandbox_first="http://b.test/child.html"; s_sandbox_landed=1;
+        s_sandbox_leaving="(CLOSE)";
+        windows_post_open(rows[i].frame ? "<iframe id=f src=f.html></iframe>"
+                                        : WINDOWS_POST_FORM "<a id=c href=http://b.test/child.html target=kid>l</a>",false);
+        if (rows[i].open) {
+            check(frames_js("onmessage=null;document.getElementById('c').click()"),"windows post: a link opens a window");
+            s_windows_heard=windows_info(1).in_records;
+            check(windows_until(windows_landed),"windows post: which lands");
+        }
+        if (rows[i].off) s_popups=LINKS_POPUPS_OFF;
+        uint64_t in_place=s_aimed_in_place;
+        links_counts_t before=windows_counts();
+        int asked=nfake_requests;
+        snprintf(act,sizeof(act),WINDOWS_POST_FILL(32769) "%s",rows[i].act);
+        if (rows[i].frame) windows_frame_told(act);
+        else check(frames_js(act),"windows post: a form of 32769 bytes is sent");
+        links_counts_t after=windows_counts();
+        const yonder_trip_t *t=fnav_trip();
+        bool went=rows[i].frame ? nfake_requests==asked+1 && os64_streq(fake_requests[asked].method,"POST") &&
+                                      fake_requests[asked].body_len==32769
+                                : t!=NULL && t->has_request && t->request.method==OS64_PAGE_METHOD_POST &&
+                                      t->request.body_len==32769;
+        snprintf(name,sizeof(name),"windows post: a form too large for a window, %s, goes in its own place, counted",
+                 rows[i].name);
+        check(went && after.opened==before.opened && after.found==before.found && after.unlinked==before.unlinked &&
+              after.asked==before.asked && s_aimed_in_place==in_place+1,name);
+        snprintf(name,sizeof(name),"windows post: a form too large for a window, %s, %s",rows[i].name,
+                 rows[i].said ? "says so" : "has no window to say it of");
+        /* The page's own start of a load writes its line over it, and the
+         * page that answers says it. */
+        if (!rows[i].frame) {
+            way_head_t h=stream_head("text/html","",true);
+            yonder_mail_post_head(g.stream.mail,&h);
+            stream_post_body((const uint8_t *)"<p id=out>answered</p>",22,YONDER_STREAM_CHUNK);
+            stream_post_verdict(true,OS64_FETCH_OK,"");
+            fload_settle();
+        }
+        bool said=strncmp(g.status_rest,FORM_TOO_LARGE_FOR_WINDOW,strlen(FORM_TOO_LARGE_FOR_WINDOW))==0;
+        check(said==rows[i].said,name);
+        if (said!=rows[i].said) fprintf(stderr,"%s: [%s]\n",name,g.status_rest);
+        diag_observe(&g.page,"when asked");
+        yonder_diag_render(g.page.diag,record,sizeof(record));
+        check(strstr(record,"aaaaaaaa")==NULL && strstr(g.status_text,"aaaaaaaa")==NULL,
+              "windows post: a record of a form sent in place holds nothing of its body");
+        if (rows[i].open) {
+            check(links_close(s_links,windows_info(1).token,yonder_now_us())==LINKS_OK && windows_until(windows_reaped) &&
+                  s_reaped_failed==s_failed_before,"windows post: the window that was open landed its own page alone");
+        }
+        load_drop();
+        if (s_links!=NULL) windows_table_free();
+    }
+    s_popups=LINKS_POPUPS_ALLOW;
+}
+/* THE QUESTION AT THE WINDOW: a POST from an encrypted document to an
+ * address that is not is asked about if the asker's bit says so or the
+ * Referer shows it. A record is the other window's word, so one that says
+ * nothing silences nothing. */
+static void windows_post_downgrade_cases(void) {
+    static const struct { const char *from, *address; uint8_t bits; bool asks; const char *name; } rows[]={
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,true,"the Referer alone"},
+        {"","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,true,"the bit alone"},
+        {"https://a.test/f","http://b.test/s",OWL_NAVIGATE_POST|OWL_NAVIGATE_DOWNGRADE,true,"both"},
+        {"http://a.test/f","http://b.test/s",OWL_NAVIGATE_POST,false,"neither"},
+        {"https://a.test/f","https://b.test/s#x",OWL_NAVIGATE_POST,false,"an encrypted address"},
+    };
+    char name[200];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        windows_load("<p id=out>-</p>");
+        owl_navigate_t n={.bits=rows[i].bits,
+                          .address={(const uint8_t *)rows[i].address,(uint32_t)strlen(rows[i].address)},
+                          .from={(const uint8_t *)rows[i].from,(uint32_t)strlen(rows[i].from)},
+                          .initiator={(const uint8_t *)"https://a.test",14},
+                          .type={(const uint8_t *)"text/plain",10},.body={(const uint8_t *)"q=1",3}};
+        windows_navigate(NULL,LINKS_NO_TOKEN,NULL,&n);
+        bool asked=g.asker==ASK_REQUEST && strstr(g.qtext,"b.test would get this unencrypted - send it?")!=NULL;
+        snprintf(name,sizeof(name),"windows post: the window %s by %s",rows[i].asks ? "asks" : "does not ask",rows[i].name);
+        check(asked==rows[i].asks && (g.asker==ASK_NONE)==!rows[i].asks && (fnav_trip()==NULL)==rows[i].asks,name);
+        if (asked) bar_answered(true);
+        const yonder_trip_t *t=fnav_trip();
+        snprintf(name,sizeof(name),"windows post: asked or not, it is sent, by %s",rows[i].name);
+        check(t!=NULL && t->has_request && t->request.method==OS64_PAGE_METHOD_POST && t->request.body_len==3 &&
+              memcmp(t->request.body,"q=1",3)==0 && os64_streq(t->request.content_type,"text/plain") &&
+              strncmp(t->url,rows[i].address,strcspn(rows[i].address,"#"))==0 &&
+              g.stream.has_fragment==(strchr(rows[i].address,'#')!=NULL),name);
+        fnav_trip_drop();
+        load_drop();
+    }
+}
+static void windows_post_case(void) {
+    windows_post_downgrade_cases();
+    windows_post_window_cases();
+    windows_post_found_case();
+    windows_post_refused_cases();
+    windows_post_large_cases();
+    fake_fetch_reset();
+}
+
 static void windows_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     char name[240];
@@ -1169,6 +1540,7 @@ static void windows_cases(void) {
     if (!s_frames_switch) return;
     windows_named_case(mode);
     windows_named_frame_case();
+    windows_post_case();
     windows_sandbox_case();
     /* A FRAME'S LINK: filed under the frame's context, severed when the
      * frame goes; and when the page goes, its cluster retired whole. */
