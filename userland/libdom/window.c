@@ -541,9 +541,8 @@ static JSValue window_write(os64_dom_t *window, os64_dom_t *caller, JSContext *c
 }
 
 /* document.write and writeln on `window`'s document, called in `dom`'s
- * realm, which joins the arguments. Each argument is a Trusted Types sink
- * of its own (TRUSTED_TYPES.md § 3.1, row 9): a TrustedHTML is its kept
- * text. */
+ * realm, which joins the arguments. A TrustedHTML is its kept text; the
+ * check is the caller's (d_trusted_written). */
 static JSValue document_write(os64_dom_t *dom, os64_dom_t *window, JSContext *ctx, int argc, JSValueConst *argv,
                               bool line)
 {
@@ -553,8 +552,7 @@ static JSValue document_write(os64_dom_t *dom, os64_dom_t *window, JSContext *ct
     int done = 0;
     bool ok = true;
     for (; done < argc && ok; done++) {
-        ok = d_trusted_string(dom, ctx, argv[done], D_TRUSTED_HTML,
-                              line ? "Document writeln" : "Document write", &parts[done]);
+        ok = d_trusted_string(dom, NULL, ctx, argv[done], D_TRUSTED_HTML, NULL, &parts[done]);
         if (ok && parts[done].length > SIZE_MAX - 1 - length) {
             d_string_free(dom, &parts[done]);
             d_error(ctx, "QuotaExceededError", "document.write quota exceeded");
@@ -889,8 +887,7 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (door.is == D_OWNER_THROWN) return JS_EXCEPTION;
         if (door.is == D_OWNER_INERT) {
             for (int i = 0; magic <= W_WRITELN && i < argc; i++) {
-                JSValue given = d_trusted_text(ctx, argv[i], D_TRUSTED_HTML,
-                                               magic == W_WRITELN ? "Document writeln" : "Document write");
+                JSValue given = d_trusted_text(dom, NULL, ctx, argv[i], D_TRUSTED_HTML, NULL);
                 JSValue text = JS_ToString(ctx, given);
                 JS_FreeValue(ctx, given);
                 if (JS_IsException(text)) return text;
@@ -941,9 +938,23 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         /* No standard has defaultStatus: the old web assigns it and expects
          * no complaint, and it reads empty. */
         return set ? JS_UNDEFINED : JS_NewString(ctx, "");
-    case W_WRITE: case W_WRITELN:
-        if (made != NULL) return d_made_write(dom, ctx, made, argc, argv, magic == W_WRITELN);
-        return document_write(dom, window, ctx, argc, argv, magic == W_WRITELN);
+    case W_WRITE: case W_WRITELN: {
+        /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 9), whose
+         * document judges the arguments joined; what it answers is written
+         * in their place. The parser is looked at after. */
+        bool line = magic == W_WRITELN;
+        JSValue judged = d_trusted_written(made != NULL ? d_owner(dom, made) : window, ctx, argc, argv, line);
+        if (JS_IsException(judged)) return judged;
+        JSValueConst whole = judged;
+        if (!JS_IsUndefined(judged)) {
+            argc = 1;
+            argv = &whole;
+        }
+        JSValue result = made != NULL ? d_made_write(dom, ctx, made, argc, argv, line)
+                                      : document_write(dom, window, ctx, argc, argv, line);
+        JS_FreeValue(ctx, judged);
+        return result;
+    }
     case W_OPEN:
         /* With three arguments, open() is the window's window.open, for a
          * document that is fully active (window_fully_active): a document
@@ -2494,8 +2505,8 @@ static bool type_named(const char *value, size_t length, const char *word)
 os64_dom_script_kind_t os64_dom_script_kind(const os64_html_node_t *node)
 {
     if (!html_element(node, OS64_HTML_TAG_SCRIPT)) return OS64_DOM_SCRIPT_NONE;
-    const os64_html_attr_t *type = os64_html_attr(node, "type");
-    const os64_html_attr_t *language = type == NULL ? os64_html_attr(node, "language") : NULL;
+    const os64_html_attr_t *type = os64_html_attr_ns(node, NULL, "type");
+    const os64_html_attr_t *language = type == NULL ? os64_html_attr_ns(node, NULL, "language") : NULL;
     const char *value = type != NULL ? type->value : language != NULL ? language->value : NULL;
     if (value == NULL || value[0] == '\0') return OS64_DOM_SCRIPT_CLASSIC;
     size_t length = os64_strlen(value);
@@ -2533,8 +2544,8 @@ static bool script_marked(const os64_html_node_t *node)
  * (D_BINDING_STARTED), so it survives adoption and goes with the node. */
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node)
 {
-    (void)dom;
     if (script_marked(node)) return 0;
+    if (dom != NULL) d_script_text_started(dom, node);
     os64_html_set_binding(node, (uint8_t)(node->binding | D_BINDING_STARTED));
     return 1;
 }
@@ -2555,7 +2566,7 @@ int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
     if (html_element(node, OS64_HTML_TAG_SCRIPT) && os64_html_node_document(node) != dom->document->document &&
         (owned || (dom->cluster != NULL && d_owner(dom, node) != NULL))) {
         if (os64_dom_script_kind(node) == OS64_DOM_SCRIPT_NONE || !d_connected(node) ||
-            script_empty(node, os64_html_attr(node, "src") != NULL))
+            script_empty(node, os64_html_attr_ns(node, NULL, "src") != NULL))
             return -1;
         (void)d_script_mark(dom, node);
         return 0;
@@ -2630,19 +2641,24 @@ int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os6
 /* What a verb is about to move that may act once connected, in
  * shadow-including tree order: a fragment's children, or the node's own
  * subtree, a host's shadow tree included. With `scripts`, the scripts of a
- * kind that runs (classic, module, import map); with `iframes`, the HTML
+ * kind that runs (classic, module, import map), and of every kind where
+ * `dom`'s document asks about a script's text (TRUSTED_TYPES.md § 5.10),
+ * which is judged before its kind is; with `iframes`, the HTML
  * iframes, for their birth load (d_connected_run). Answers how many there
  * are; at most cap are stored. Whether a script has started, or an iframe
  * is owed its load, is asked once it is connected. */
-size_t d_connect_collect(const os64_html_node_t *node, bool scripts, bool iframes,
+size_t d_connect_collect(const os64_dom_t *dom, const os64_html_node_t *node, bool scripts, bool iframes,
                          const os64_html_node_t **out, size_t cap)
 {
     size_t count = 0;
+    bool every = scripts && d_trusted_asks(dom);
     const os64_html_node_t *first = node->kind == OS64_HTML_FRAGMENT ? node->first_child : node;
     for (const os64_html_node_t *top = first; top != NULL;
          top = node->kind == OS64_HTML_FRAGMENT ? top->next : NULL)
         for (const os64_html_node_t *at = top; at != NULL; at = subtree_next(top, at, WALK_CONNECTS))
-            if ((scripts && os64_dom_script_kind(at) != OS64_DOM_SCRIPT_NONE) || (iframes && d_birth_iframe(at))) {
+            if ((every ? html_element(at, OS64_HTML_TAG_SCRIPT)
+                       : scripts && os64_dom_script_kind(at) != OS64_DOM_SCRIPT_NONE) ||
+                (iframes && d_birth_iframe(at))) {
                 if (count < cap) out[count] = at;
                 count++;
             }
@@ -2664,10 +2680,10 @@ static bool script_empty(const os64_html_node_t *script, bool src)
 bool os64_dom_script_parsed(const os64_html_node_t *node)
 {
     if (!html_element(node, OS64_HTML_TAG_SCRIPT)) return false;
-    if (os64_html_attr(node, "async") == NULL)
+    if (os64_html_attr_ns(node, NULL, "async") == NULL)
         os64_html_set_binding(node, (uint8_t)(node->binding | D_BINDING_FORCE_ASYNC));
     return os64_dom_script_kind(node) != OS64_DOM_SCRIPT_NONE &&
-        !script_empty(node, os64_html_attr(node, "src") != NULL);
+        !script_empty(node, os64_html_attr_ns(node, NULL, "src") != NULL);
 }
 
 /* A script its parser has not handed over: it is still being read, or its
@@ -2739,8 +2755,10 @@ static void inside_told(os64_dom_t *owner, const os64_html_node_t *script, os64_
  * The binding's own state is set back whatever happened to the document:
  * no call into the host or the page is made for that, and the binding is
  * not freed while a call is open (os64_dom_depart_finish asks quiescence).
- * The host hears of the end only while the binding still delivers. */
-static int run_inside(os64_dom_t *owner, const os64_html_node_t *script)
+ * The host hears of the end only while the binding still delivers.
+ * `prepared` is the text a default policy answered for the script, or NULL
+ * for its own. */
+static int run_inside(os64_dom_t *owner, const os64_html_node_t *script, const DScriptPrepared *prepared)
 {
     if (!os64_js_turn_open(owner->runtime)) {
         if (owner->options.broken != NULL && d_provider_enter(owner)) {
@@ -2761,8 +2779,9 @@ static int run_inside(os64_dom_t *owner, const os64_html_node_t *script)
      * document's and counted there, and the host bounded its length before
      * it answered RUN, so a script as long as the host runs is not refused
      * for the binding's own budget. */
-    size_t length = 0;
-    for (const os64_html_node_t *n = script->first_child; n != NULL; n = n->next)
+    const os64_html_node_t *own = prepared == NULL ? script->first_child : NULL;
+    size_t length = prepared != NULL ? prepared->length : 0;
+    for (const os64_html_node_t *n = own; n != NULL; n = n->next)
         if (n->kind == OS64_HTML_TEXT) {
             if (n->text_len > SIZE_MAX - 1 - length) length = SIZE_MAX - 1;
             else length += n->text_len;
@@ -2772,8 +2791,9 @@ static int run_inside(os64_dom_t *owner, const os64_html_node_t *script)
         inside_told(owner, script, OS64_JS_ADMISSION_REFUSED, "no memory for its text");
         return 0;
     }
+    if (prepared != NULL) os64_memcpy(source, prepared->text, length);
     size_t at = 0;
-    for (const os64_html_node_t *n = script->first_child; n != NULL; n = n->next)
+    for (const os64_html_node_t *n = own; n != NULL; n = n->next)
         if (n->kind == OS64_HTML_TEXT) {
             os64_memcpy(source + at, n->text, n->text_len);
             at += n->text_len;
@@ -2841,6 +2861,85 @@ static int run_inside(os64_dom_t *owner, const os64_html_node_t *script)
     return result;
 }
 
+const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *script, size_t *length)
+{
+    const DScriptPrepared *prepared = dom != NULL ? dom->script_prepared : NULL;
+    if (prepared == NULL || prepared->script != script || prepared->text == NULL) return NULL;
+    *length = prepared->length;
+    return prepared->text;
+}
+
+/* script_empty for a script whose text has been judged: the text that would
+ * run, `text` when a policy answered one, is what is empty or not. */
+static bool judged_empty(const os64_html_node_t *script, const char *text, size_t length)
+{
+    bool src = os64_html_attr_ns(script, NULL, "src") != NULL;
+    return text != NULL ? !src && length == 0 : script_empty(script, src);
+}
+
+bool d_script_to_run(const os64_dom_t *dom, const os64_html_node_t *script, const char *text, size_t length)
+{
+    return os64_dom_script_kind(script) != OS64_DOM_SCRIPT_NONE && !judged_empty(script, text, length) &&
+        !dom->closed && os64_html_node_document(script) == dom->document->document && d_connected(script);
+}
+
+/* One connected and unstarted script: judged where its document asks about
+ * its text (TRUSTED_TYPES.md § 5.10), marked started, and in a window's
+ * document handed to the host, and run here when the host answers RUN. A
+ * refused one is left unmarked, so connecting it again asks again; but one
+ * with a `src` runs what that names, whatever its text was answered.
+ *
+ * The check may have run a default policy, so all there is to know of the
+ * script is read after it: one no longer connected, or of no script type by
+ * now, is left alone, one in another document now is prepared in that one,
+ * which is not asked again, and one the policy connected again, which that
+ * connect marked and ran, runs again here; all as in Chrome
+ * (`chrome_hand_during.txt`, `chrome_hand_moves.txt`). What was asked about
+ * once runs once for each answer. */
+static int script_prepare(os64_dom_t *owner, const os64_html_node_t *script)
+{
+    char *text;
+    size_t length = 0;
+    int judged = d_script_judged(owner, script, &text, &length);
+    bool src = os64_html_attr_ns(script, NULL, "src") != NULL;
+    if (judged < 0 || (judged == 0 && !src)) return judged;
+    os64_dom_script_kind_t kind = os64_dom_script_kind(script);
+    owner = d_owner(owner, script);
+    bool passed = kind == OS64_DOM_SCRIPT_NONE || !d_connected(script) || judged_empty(script, text, length);
+    bool windowed = !passed && d_in_window_tree(owner, script), refused = windowed && d_sandboxed(owner, WAY_SANDBOX_SCRIPTS);
+    if (!windowed || refused) {
+        os64_free(text);
+        /* Started and never offered: HTML's "prepare the script element"
+         * returns when scripting is disabled for the document. */
+        if (!passed && d_script_mark(owner, script) == 1 && refused)
+            d_sandbox_refused(owner, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");
+        return 0;
+    }
+    DScriptPrepared prepared = {owner->script_prepared, script, text, length};
+    owner->script_prepared = &prepared;
+    os64_dom_script_answer_t answer = OS64_DOM_SCRIPT_TAKEN;
+    if (owner->options.script_connected != NULL && d_provider_enter(owner)) {
+        (void)d_script_mark(owner, script);
+        answer = owner->options.script_connected(owner->options.host_opaque, script);
+        d_provider_leave(owner);
+    }
+    /* The host has read the text by now: a script the run connects is
+     * prepared with a text of its own. */
+    owner->script_prepared = prepared.before;
+    int result = 0;
+    /* The borrow ends before the run: the inner script is the page's own
+     * code, and storage, fetch and a script's end are refused to a binding
+     * inside one. */
+    if (answer == OS64_DOM_SCRIPT_RUN) {
+        if (kind != OS64_DOM_SCRIPT_CLASSIC || src)
+            inside_told(owner, script, OS64_JS_BAD_ARGUMENT, "only a classic script with no src runs inside a verb");
+        else
+            result = run_inside(owner, script, text != NULL ? &prepared : NULL);
+    }
+    os64_free(text);
+    return result;
+}
+
 /* Connecting an unstarted executable script to an active window document
  * marks it started and notifies the host, which takes it (to fetch,
  * register or queue) or answers RUN for a classic one with no `src`, which
@@ -2849,42 +2948,28 @@ static int run_inside(os64_dom_t *owner, const os64_html_node_t *script)
  * as it stands when its turn comes, so one an earlier script took out of
  * the window's tree is not marked and does not run, and one it moved and
  * ran in its own verb is already marked. Connected to a document with no
- * window, a script is marked started and runs nowhere, then or after it is
- * moved into the page (HTML's "prepare the script element": scripting is
- * disabled for it). A script with no `src` and no text is neither marked
- * nor told (script_empty), nor is one its parser holds (script_held). */
+ * window, a script's text is judged where that document asks, as in Chrome
+ * (`chrome_hand_documents.txt`), and it is marked started and runs nowhere,
+ * then or after it is moved into the page (HTML's "prepare the script
+ * element": scripting is disabled for it). A script with no `src` and no text is neither marked
+ * nor told (script_empty), nor is one its parser holds (script_held), nor
+ * one of no script type, though its text is judged where the document asks
+ * (script_prepare). */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count)
 {
     for (size_t i = 0; i < count; i++) {
         const os64_html_node_t *script = scripts[i];
-        os64_dom_script_kind_t kind = os64_dom_script_kind(script);
-        if (kind == OS64_DOM_SCRIPT_NONE) continue;
-        bool src = os64_html_attr(script, "src") != NULL;
-        if (script_empty(script, src) || script_held(script)) continue;
+        if (!html_element(script, OS64_HTML_TAG_SCRIPT) || script_marked(script) || script_held(script)) continue;
         os64_dom_t *owner = d_owner(dom, script);
+        /* One with no text is asked about too, when it had one no sink took
+         * away, and runs what is answered. */
+        if (!d_trusted_asks(owner) && script_empty(script, os64_html_attr_ns(script, NULL, "src") != NULL)) continue;
+        bool runs = os64_dom_script_kind(script) != OS64_DOM_SCRIPT_NONE;
         if (d_in_window_tree(owner, script) && d_sandboxed(owner, WAY_SANDBOX_SCRIPTS)) {
-            /* Started and never offered: HTML's "prepare the script
-             * element" returns when scripting is disabled for the
-             * document. */
-            if (d_script_mark(owner, script) == 1)
+            if (runs && d_script_mark(owner, script) == 1)
                 d_sandbox_refused(owner, WAY_SANDBOX_SCRIPTS, "a script (the sandbox has no allow-scripts)");
-        } else if (d_in_window_tree(owner, script)) {
-            os64_dom_script_answer_t answer = OS64_DOM_SCRIPT_TAKEN;
-            if (owner->options.script_connected != NULL && d_provider_enter(owner)) {
-                if (d_script_mark(owner, script) == 1)
-                    answer = owner->options.script_connected(owner->options.host_opaque, script);
-                d_provider_leave(owner);
-            }
-            /* The borrow ends before the run: the inner script is the
-             * page's own code, and storage, fetch and a script's end are
-             * refused to a binding inside one. */
-            if (answer != OS64_DOM_SCRIPT_RUN) continue;
-            if (kind != OS64_DOM_SCRIPT_CLASSIC || src)
-                inside_told(owner, script, OS64_JS_BAD_ARGUMENT, "only a classic script with no src runs inside a verb");
-            else if (run_inside(owner, script) < 0)
-                return -1;
-        } else if (d_connected(script)) {
-            (void)d_script_mark(dom, script);
+        } else if (d_connected(script) && (runs || d_trusted_asks(owner)) && script_prepare(owner, script) < 0) {
+            return -1;
         }
     }
     return 0;

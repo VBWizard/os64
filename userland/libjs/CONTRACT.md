@@ -532,8 +532,9 @@ an existing active turn, or an open task between calls. Entry and an optional
 captured incumbent must be published, non-retired members of the same wrapper
 runtime. Private candidate setup, failed/cancelled runtimes, foreign realms,
 invalid ABI and missing arguments refuse before the native body runs. Scope
-nesting is bounded by the engine's `JS_SETTINGS_SCOPE_LIMIT`; overflow is a
-non-sticky ADMISSION_REFUSED. A null incumbent means ordinary script entry;
+nesting is bounded by the engine's stack check and nothing else (patch 0073): a
+recursion through scopes ends at a call inside one, with the exception any
+other recursion gets, and each scope on the way out returns it. A null incumbent means ordinary script entry;
 a non-null incumbent prepares callback suppression and backup selection. The
 host supplies that captured realm explicitly; this API does not capture it.
 

@@ -5,17 +5,19 @@ values and the type lookups (userland/libdom/trusted_types.c), the sinks
 that read a trusted value's kept text, the engine's question for eval and
 Function (libjs patch 0071), SecurityPolicyViolationEvent's constructor
 (event.c) and which of the family's names a worker has (families.c). The
-judge is the DOM host's `tt` part, which holds each to Chrome 159's rows. A
-mutant is CAUGHT when it fails, MISSED when it passes, which means a test
-is missing and gets written. A build failure is neither.
+judge is the DOM host's `tt` part, or for document.write the replay's page
+`said`, which hold each to Chrome 159's rows. A mutant is CAUGHT when its
+judge fails, MISSED when it passes, which means a test is missing and gets
+written. A build failure is neither.
 
 The shape is test_dom_receivers_mutants.py's: each mutant is applied to the
 tree's copy of its file, its suites are run, and the file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 A patch of libjs is pinned by its hash in libjs/manifest.json, so a mutant
 of 0071 writes the manifest's hash for it, and both files are put back.
-Run it through tools/mutants_parallel.py, never beside another harness that
-edits the same tree; the per-mutant logs are in --logs.
+Run it through tools/mutants_parallel.py with `--with kernel --with
+DEBTS.md` (the replay's needs), never beside another harness that edits the
+same tree; the per-mutant logs are in --logs.
 """
 import argparse
 import hashlib
@@ -33,6 +35,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 TT = 'tools/test_dom_host.sh --part tt'
+SAID = 'tools/test_yonder_tt_enforce.sh said'
 TYPES_C = 'userland/libdom/trusted_types.c'
 CONTENT_C = 'userland/libdom/content.c'
 ELEMENTS_C = 'userland/libdom/elements.c'
@@ -53,20 +56,14 @@ MANIFEST = 'userland/libjs/manifest.json'
 
 mutants = [
     ('text-any-kind', TYPES_C,
-     '    if (trusted != NULL && trusted->kind == kind) return JS_DupValue(ctx, trusted->text);\n'
-     '    return JS_DupValue(ctx, value);',
-     '    (void)kind;\n'
-     '    if (trusted != NULL) return JS_DupValue(ctx, trusted->text);\n'
-     '    return JS_DupValue(ctx, value);', (TT,)),
+     '    if (d_trusted_is(value, kind)) return JS_DupValue(ctx, value_of(value)->text);\n    if (sink == NULL',
+     '    if (value_of(value) != NULL) return JS_DupValue(ctx, value_of(value)->text);\n    if (sink == NULL', (TT,)),
     ('text-through-to-string', TYPES_C,
-     '    if (trusted != NULL && trusted->kind == kind) return JS_DupValue(ctx, trusted->text);\n'
-     '    return JS_DupValue(ctx, value);',
-     '    (void)trusted; (void)kind;\n'
-     '    return JS_DupValue(ctx, value);', (TT,)),
+     '    if (d_trusted_is(value, kind)) return JS_DupValue(ctx, value_of(value)->text);\n    if (sink == NULL',
+     '    if (sink == NULL', (TT,)),
     ('attribute-through-to-string', TYPES_C,
-     '    return JS_DupValue(ctx, trusted != NULL ? trusted->text : value);',
-     '    (void)trusted;\n'
-     '    return JS_DupValue(ctx, value);', (TT,)),
+     '    JSValue text = trusted != NULL ? JS_DupValue(ctx, trusted->text) : JS_ToString(ctx, value);',
+     '    JSValue text = JS_ToString(ctx, value);', (TT,)),
     ('eval-any-kind', TYPES_C,
      '    if (trusted != NULL && trusted->kind == D_TRUSTED_SCRIPT) return',
      '    if (trusted != NULL) return', (TT,)),
@@ -83,23 +80,23 @@ mutants = [
      'callbacks[callback], JS_UNDEFINED, count, args);',
      'callbacks[callback], policy->name, count, args);', (TT,)),
     ('create-null-answer-kept', TYPES_C,
-     '    if (JS_IsUndefined(answer) || JS_IsNull(answer)) {',
-     '    if (JS_IsUndefined(answer)) {', (TT,)),
+     'JSValue text = JS_IsUndefined(answer) || JS_IsNull(answer) ? ',
+     'JSValue text = JS_IsUndefined(answer) ? ', (TT,)),
     ('create-input-unconverted', TYPES_C,
      '    JSValue input = JS_ToString(ctx, argv[0]);',
      '    JSValue input = JS_DupValue(ctx, argv[0]);', (TT,)),
     ('script-url-keeps-surrogates', TYPES_C,
-     '    } else if (kind == D_TRUSTED_SCRIPT_URL) {',
-     '    } else if (false) {', (TT,)),
+     '    if (kind != D_TRUSTED_SCRIPT_URL) return JS_ToString(ctx, answer);',
+     '    if (kind != D_TRUSTED_SCRIPT_URL || true) return JS_ToString(ctx, answer);', (TT,)),
     ('parser-options-answer-any-value', TYPES_C,
      '    int converted = parser_options_value(ctx, answer, &run);',
      '    int converted = 0;', (TT,)),
     ('policy-default-by-prefix', TYPES_C,
-     'length == 7 && os64_memcmp(name, "default", 7) == 0',
-     'length >= 7 && os64_memcmp(name, "default", 7) == 0', (TT,)),
+     'length == 7 && os64_memcmp(text, "default", 7) == 0',
+     'length >= 7 && os64_memcmp(text, "default", 7) == 0', (TT,)),
     ('policy-default-twice', TYPES_C,
-     '    if (!failed && is_default && !JS_IsNull(factory->default_policy)) {',
-     '    if (false) {', (TT,)),
+     '    if (verdict == D_NAME_ADMITTED && *is_default && !JS_IsNull(factory->default_policy)) verdict = D_NAME_TAKEN;\n',
+     '', (TT,)),
     ('policy-default-not-kept', TYPES_C,
      '    if (is_default) factory->default_policy = JS_DupValue(ctx, object);\n',
      '', (TT,)),
@@ -193,17 +190,17 @@ mutants = [
      '    if (set && magic == D_TEXT_CONTENT) {\n',
      '    if (set && (magic == D_TEXT_CONTENT || magic == D_NODE_VALUE)) {\n', (TT,)),
     ('text-content-attribute', ATTR_C,
-     'magic == A_TEXT_CONTENT ? d_trusted_string',
-     'false ? d_trusted_string', (TT,)),
+     'magic == A_TEXT_CONTENT\n                        ? d_trusted_string',
+     'false\n                        ? d_trusted_string', (TT,)),
     ('text-content-attribute-value-too', ATTR_C,
-     'magic == A_TEXT_CONTENT ? d_trusted_string',
-     'true ? d_trusted_string', (TT,)),
+     'magic == A_TEXT_CONTENT\n                        ? d_trusted_string',
+     'true\n                        ? d_trusted_string', (TT,)),
     ('nodes-argument-through-to-string', MIXIN_C,
-     '        } else if (!d_trusted_string(dom, ctx, argv[i], D_TRUSTED_SCRIPT, NULL, &(*args)[i].text)) {\n',
+     '        } else if (!d_trusted_string(dom, NULL, ctx, argv[i], D_TRUSTED_SCRIPT, NULL, &(*args)[i].text)) {\n',
      '        } else if (!d_string(dom, ctx, argv[i], &(*args)[i].text)) {\n', (TT,)),
     ('sink-inner-html', CONTENT_C,
-     '    JSValue own = property == D_INNER_HTML\n',
-     '    JSValue own = false\n', (TT,)),
+     '        converted = d_trusted_fragment(dom, node, ctx, sink, value, &options, &string);',
+     '        converted = sink != NULL && d_string(dom, ctx, value, &string);', (TT,)),
     ('sink-inner-text', CONTENT_C,
      '    JSValue given = outer ? JS_DupValue(ctx, value)\n',
      '    JSValue given = true ? JS_DupValue(ctx, value)\n', (TT,)),
@@ -211,8 +208,9 @@ mutants = [
      '    JSValue given = outer ? JS_DupValue(ctx, value)\n',
      '    JSValue given = false ? JS_DupValue(ctx, value)\n', (TT,)),
     ('sink-html-unsafe', CONTENT_C,
-     '    if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, sink, &markup)) return JS_EXCEPTION;',
-     '    if (!d_string(dom, ctx, argv[0], &markup)) return JS_EXCEPTION;', (TT,)),
+     '    if (!d_trusted_markup(dom, node, ctx, &sink, argc, argv, &options, &markup)) return JS_EXCEPTION;',
+     '    if (!d_string(dom, ctx, argv[0], &markup) ||\n'
+     '        d_html_options(ctx, sink.member, sink.interface, argc, argv, &options) < 0) return JS_EXCEPTION;', (TT,)),
     ('options-primitive-taken', CONTENT_C,
      '    if (!JS_IsUndefined(options) && !JS_IsNull(options) && !JS_IsObject(options)) {\n'
      '        bool overloaded',
@@ -222,18 +220,14 @@ mutants = [
      'overloaded && JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8',
      'false && overloaded', (TT,)),
     ('sink-script-text', ELEMENTS_C,
-     '    JSValue given = magic == E_SCRIPT_TEXT ? ',
-     '    JSValue given = false ? ', (TT,)),
+     '    JSValue given = !script ? JS_DupValue(ctx, value)',
+     '    JSValue given = magic != E_SCRIPT_CONTENT ? JS_DupValue(ctx, value)', (TT,)),
     ('sink-set-attribute-ns', ATTR_C,
-     '        if (!d_string(dom, ctx, given, &value)) result = JS_EXCEPTION;',
-     '        if (!d_string(dom, ctx, argv[2], &value)) result = JS_EXCEPTION;', (TT,)),
+     '!d_string(dom, ctx, given, &value)) result = JS_EXCEPTION;',
+     '!d_string(dom, ctx, argv[2], &value)) result = JS_EXCEPTION;', (TT,)),
     ('sink-set-attribute', NODE_C,
-     '        bool converted = d_string(dom, ctx, given, &value);\n'
-     '        JS_FreeValue(ctx, given);\n'
-     '        if (!converted) {',
-     '        bool converted = d_string(dom, ctx, argv[1], &value);\n'
-     '        JS_FreeValue(ctx, given);\n'
-     '        if (!converted) {', (TT,)),
+     '        bool converted = !JS_IsException(given) && d_string(dom, ctx, given, &value);',
+     '        bool converted = !JS_IsException(given) && d_string(dom, ctx, argv[1], &value);', (TT,)),
     ('sink-insert-adjacent-html', MIXIN_C,
      '    } else if (magic == D_ADJACENT_HTML\n'
      '                   /*',
@@ -243,30 +237,31 @@ mutants = [
      '    bool converted = magic == R_URL && is_html(self, OS64_HTML_TAG_SCRIPT)\n',
      '    bool converted = false\n', (TT,)),
     ('sink-contextual-fragment', RANGE_C,
-     '        if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "Range createContextualFragment", &markup))',
-     '        if (!d_string(dom, ctx, argv[0], &markup))', (TT,)),
+     '                               trusted ? argv[0] : given, &options, &markup);',
+     '                               trusted ? JS_UNDEFINED : given, &options, &markup);', (TT,)),
     ('sink-dom-parser', MADE_C,
-     '    if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "DOMParser parseFromString", &text))',
-     '    if (!d_string(dom, ctx, argv[0], &text))', (TT,)),
+     '    JSValue string = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);',
+     '    JSValue string = (trusted = d_trusted_is(argv[0], D_TRUSTED_HTML), JS_ToString(ctx, argv[0]));', (TT,)),
     ('sink-parse-html-unsafe', MADE_C,
-     '    if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "Document parseHTMLUnsafe", &text))',
-     '    if (!d_string(dom, ctx, argv[0], &text))', (TT,)),
+     '    if (!d_trusted_markup(dom, NULL, ctx, D_SINK_OF("Document", "parseHTMLUnsafe", D_SINK_CALL, D_EMPTY_NONE), argc,\n'
+     '                          argv, &options, &text))',
+     '    if (!d_string(dom, ctx, argv[0], &text) ||\n'
+     '        d_html_options(ctx, "parseHTMLUnsafe", "Document", argc, argv, &options) < 0)', (TT,)),
     ('sink-made-document-write', MADE_C,
      '        pieces[made] = JS_ToString(ctx, given);',
      '        pieces[made] = JS_ToString(ctx, argv[made]);', (TT,)),
     ('sink-document-write', WINDOW_C,
-     '        ok = d_trusted_string(dom, ctx, argv[done], D_TRUSTED_HTML,\n'
-     '                              line ? "Document writeln" : "Document write", &parts[done]);',
-     '        ok = d_string(dom, ctx, argv[done], &parts[done]);', (TT,)),
+     '        ok = d_trusted_string(dom, NULL, ctx, argv[done], D_TRUSTED_HTML, NULL, &parts[done]);',
+     '        ok = d_string(dom, ctx, argv[done], &parts[done]);', (SAID,)),
     ('sink-string-timer', TIMER_C,
-     '        !d_trusted_string(dom, ctx, handler, D_TRUSTED_SCRIPT,\n',
-     '        !d_trusted_string(dom, ctx, handler, D_TRUSTED_HTML,\n', (TT,)),
+     '        code = d_trusted_input(ctx, handler, D_TRUSTED_SCRIPT, NULL, &trusted);',
+     '        code = d_trusted_input(ctx, handler, D_TRUSTED_HTML, NULL, &trusted);', (TT,)),
     ('sink-import-scripts', WORKER_C,
-     '        int parsed = d_url_parse(dom, ctx, given, &urls[i]);',
-     '        int parsed = d_url_parse(dom, ctx, argv[i], &urls[i]);', (TT,)),
+     '        int parsed = d_url_parse(dom, ctx, each[i].given, &each[i].url);',
+     '        int parsed = d_url_parse(dom, ctx, argv[i], &each[i].url);', (TT,)),
     ('sink-worker-constructor', WORKER_C,
-     '    bool ok = d_string_text(dom, ctx, given, &url, true);',
-     '    bool ok = d_string_text(dom, ctx, argv[0], &url, true);', (TT,)),
+     'ok = ok && !JS_IsException(given) && d_string_text(dom, ctx, given, &url, true);',
+     'ok = ok && !JS_IsException(given) && d_string_text(dom, ctx, argv[0], &url, true);', (TT,)),
     ('sink-srcdoc', FRAMES_C,
      '        if (magic != F_SRCDOC) return',
      '        if (true) return', (TT,)),

@@ -165,6 +165,8 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
                       int property, JSValueConst value)
 {
     if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return JS_EXCEPTION;
+    bool own = property == D_SCRIPT_CONTENT;
+    if (own) property = D_TEXT_CONTENT;
     if (property == D_OUTER_HTML) return outer_html_set(dom, ctx, node, value);
     if (property == D_DATA && node->kind != OS64_HTML_TEXT && node->kind != OS64_HTML_COMMENT &&
         node->kind != OS64_HTML_PI)
@@ -176,26 +178,24 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
         return JS_ThrowTypeError(ctx, "innerHTML requires an element");
     DString string = {0};
     /* innerHTML is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, rows 1
-     * and 4). textContent's is Node's member's (node.c): this function is
+     * and 4), an HTML document's with parser options to judge. A script's
+     * textContent's is its own member's (elements.c): this function is
      * other members' way to set an element's text too, whose value is a
      * plain string. */
-    JSValue own = property == D_INNER_HTML
-        ? d_trusted_text(ctx, value, D_TRUSTED_HTML, context != node ? "ShadowRoot innerHTML" : "Element innerHTML")
-        : JS_DupValue(ctx, value);
-    value = own;
-    JSValue empty = JS_UNDEFINED;
-    if (JS_IsNull(value) ||
-        (JS_IsUndefined(value) && (property == D_NODE_VALUE || property == D_TEXT_CONTENT))) {
-        empty = JS_NewString(ctx, "");
-        if (JS_IsException(empty)) {
-            JS_FreeValue(ctx, own);
-            return empty;
-        }
-        value = empty;
+    DHtmlOptions options = {0};
+    bool converted;
+    if (property == D_INNER_HTML) {
+        const DTrustedSink *sink = context != node ? D_SINK_OF("ShadowRoot", "innerHTML", D_SINK_SET, D_EMPTY_NULL)
+                                                   : D_SINK_OF("Element", "innerHTML", D_SINK_SET, D_EMPTY_NULL);
+        converted = d_trusted_fragment(dom, node, ctx, sink, value, &options, &string);
+    } else if (JS_IsNull(value) ||
+               (JS_IsUndefined(value) && (property == D_NODE_VALUE || property == D_TEXT_CONTENT))) {
+        JSValue empty = JS_NewString(ctx, "");
+        converted = !JS_IsException(empty) && d_string(dom, ctx, empty, &string);
+        JS_FreeValue(ctx, empty);
+    } else {
+        converted = d_string(dom, ctx, value, &string);
     }
-    bool converted = d_string(dom, ctx, value, &string);
-    JS_FreeValue(ctx, empty);
-    JS_FreeValue(ctx, own);
     if (!converted) return JS_EXCEPTION;
     dom = d_owner(dom, node);
     int64_t status = OS64_HTML_OK;
@@ -209,12 +209,21 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
         os64_html_node_t *fragment = parse_context == NULL ? NULL :
             os64_html_parse_fragment(dom->document, parse_context, string.data,
                                                string.length, d_scripting(dom, context), &status);
-        /* A script innerHTML inserts never runs: it is born started. An
-         * iframe it connects hears its birth load before the setter
+        const os64_html_node_t *into = node->template_contents != NULL ? node->template_contents : node;
+        /* A script innerHTML inserts never runs: it is born started, unless
+         * a default policy's parser options run it, as setHTMLUnsafe's do.
+         * An iframe it connects hears its birth load before the setter
          * returns. */
+        if (fragment != NULL && options.run) {
+            d_string_free(dom, &string);
+            os64_html_hold(dom->document, fragment);
+            d_members_made(fragment);
+            int placed = d_tree_change(dom, ctx, D_REPLACE_CHILDREN, into, fragment, NULL);
+            os64_html_release(dom->document, fragment);
+            return placed == 0 ? JS_UNDEFINED : JS_EXCEPTION;
+        }
         if (fragment != NULL && d_script_mark_tree(dom, fragment, true) < 0) status = OS64_HTML_NO_MEMORY;
-        else if (fragment != NULL) status = d_replace_content(dom, node->template_contents != NULL ?
-                                          node->template_contents : (os64_html_node_t *)node, fragment);
+        else if (fragment != NULL) status = d_replace_content(dom, (os64_html_node_t *)into, fragment);
         if (status >= 0 && fragment != NULL && node->template_contents == NULL && d_births_under(dom, node) < 0) {
             d_string_free(dom, &string);
             return JS_EXCEPTION;
@@ -225,7 +234,10 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
         os64_html_node_t *replacement = NULL;
         if (string.length != 0)
             replacement = os64_html_create_text(dom->document, string.data, string.length, &status);
+        DScriptGiven given;
+        if (own) d_script_give(dom, &given, node, &string);
         if (status == OS64_HTML_OK) status = d_replace_content(dom, (os64_html_node_t *)node, replacement);
+        if (own) d_script_given_end(dom, &given);
     }
     d_string_free(dom, &string);
     if (status < 0) return d_html_error(ctx, status);
@@ -258,10 +270,14 @@ static bool html_refused(void *opaque, const os64_html_node_t *host)
  * dictionary. Any other value is refused in Chrome's words, which for
  * setHTMLUnsafe and parseHTMLUnsafe are its overloads' (Chrome 159: the
  * options page of tools/tt_captures). */
-int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv, bool *run)
+int d_html_options(JSContext *ctx, const char *op, const char *interface, int argc, JSValueConst *argv,
+                   DHtmlOptions *into)
 {
     JSValueConst options = argc > 1 ? argv[1] : JS_UNDEFINED;
-    if (d_trusted_parser_options(options, run)) return 0;
+    if (d_trusted_parser_options(options, &into->run)) {
+        into->from = D_OPTIONS_TRUSTED;
+        return 0;
+    }
     if (!JS_IsUndefined(options) && !JS_IsNull(options) && !JS_IsObject(options)) {
         bool overloaded = os64_streq(op, "setHTMLUnsafe") || os64_streq(op, "parseHTMLUnsafe");
         d_failed_to(ctx, op, interface, overloaded && JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8
@@ -269,7 +285,7 @@ int d_html_options(JSContext *ctx, const char *op, const char *interface, int ar
                     : "The provided value is not of type '(SetHTMLUnsafeOptions or TrustedHTMLParserOptions)'.");
         return -1;
     }
-    return d_html_options_value(ctx, options, run);
+    return d_html_options_value(ctx, options, into->from == D_OPTIONS_READ ? &into->run : NULL);
 }
 
 /* SetHTMLUnsafeOptions: undefined, null or an object, its members read in
@@ -409,14 +425,11 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     bool beside = magic == D_HTML_BEFORE || magic == D_HTML_AFTER || magic == D_HTML_REPLACE_WITH;
     const char *interface = os64_html_shadow_host(node) != NULL ? "ShadowRoot"
                           : node->kind == OS64_HTML_ELEMENT ? "Element" : "CharacterData";
-    char sink[40];
-    os64_snprintf(sink, sizeof(sink), "%s %s", beside ? "Node" : interface, kOps[magic]);
-    if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, sink, &markup)) return JS_EXCEPTION;
-    bool run = false;
-    if (d_html_options(ctx, kOps[magic], interface, argc, argv, &run) < 0) {
-        d_string_free(dom, &markup);
-        return JS_EXCEPTION;
-    }
+    char name[40];
+    os64_snprintf(name, sizeof(name), "%s %s", beside ? "Node" : interface, kOps[magic]);
+    const DTrustedSink sink = {name, interface, kOps[magic], D_SINK_CALL, D_EMPTY_NONE};
+    DHtmlOptions options = {.from = D_OPTIONS_READ};
+    if (!d_trusted_markup(dom, node, ctx, &sink, argc, argv, &options, &markup)) return JS_EXCEPTION;
     const os64_html_node_t *host = os64_html_shadow_host(node);
     const os64_html_node_t *parent = node, *context = host != NULL ? host : node;
     int place = 1;
@@ -432,6 +445,9 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     }
     /* A template's markup is its contents'. */
     if (parent == node && node->template_contents != NULL) parent = node->template_contents;
+    /* The conversion may have moved the node to another document: that
+     * one's from here, but for the string, the converting binding's. */
+    os64_dom_t *converted_by = dom;
     dom = d_owner(dom, node);
     int64_t status = OS64_HTML_OK;
     const os64_html_node_t *parse_context = d_fragment_context(dom, context, &status);
@@ -442,7 +458,7 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
                                                d_scripting(dom, context), &declarative, &status)
         : os64_html_parse_fragment(dom->document, parse_context, markup.data, markup.length,
                                    d_scripting(dom, context), &status);
-    d_string_free(dom, &markup);
+    d_string_free(converted_by, &markup);
     if (fragment == NULL) return d_html_error(ctx, status);
     os64_html_hold(dom->document, fragment);
     int placed = -1;
@@ -450,8 +466,8 @@ JSValue d_html_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
      * root too: it is born started. With it each is as a made one, FORCE
      * ASYNC and all, and waits if the tree it goes into is not the
      * window's. */
-    if (run) d_members_made(fragment);
-    if (!run && d_script_mark_tree(dom, fragment, true) < 0)
+    if (options.run) d_members_made(fragment);
+    if (!options.run && d_script_mark_tree(dom, fragment, true) < 0)
         d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");
     else
         switch (magic) {
@@ -661,7 +677,7 @@ static int replace_joined(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
 
 /* outerHTML's setter (HTML § 8.5): the markup parsed as `node`'s parent's
  * contents, in `node`'s place. Under a fragment, a shadow root included,
- * it parses as a body's. The scripts in it never run, as innerHTML's.
+ * it parses as a body's. The scripts in it are born as innerHTML's.
  * HTML says nothing of the text beside, and Firefox leaves it; Chrome
  * joins it, as outerText does, and so does this (the outer page of
  * tools/tt_captures). */
@@ -670,13 +686,10 @@ static JSValue outer_html_set(os64_dom_t *dom, JSContext *ctx, const os64_html_n
     if (node->kind != OS64_HTML_ELEMENT) return JS_ThrowTypeError(ctx, "outerHTML requires an element");
     /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 2).
      * [LegacyNullToEmptyString]: null is "". */
-    JSValue text = JS_IsNull(value) ? JS_NewString(ctx, "")
-                                    : d_trusted_text(ctx, value, D_TRUSTED_HTML, "Element outerHTML");
-    if (JS_IsException(text)) return text;
+    const DTrustedSink *sink = D_SINK_OF("Element", "outerHTML", D_SINK_SET, D_EMPTY_NULL);
+    DHtmlOptions options = {0};
     DString markup = {0};
-    bool converted = d_string(dom, ctx, text, &markup);
-    JS_FreeValue(ctx, text);
-    if (!converted) return JS_EXCEPTION;
+    if (!d_trusted_fragment(dom, node, ctx, sink, value, &options, &markup)) return JS_EXCEPTION;
     /* The conversion ran the page's script, which may have moved or removed
      * the element: its parent and its owner are read now. The string stays
      * the converting binding's. */
@@ -697,7 +710,8 @@ static JSValue outer_html_set(os64_dom_t *dom, JSContext *ctx, const os64_html_n
     d_string_free(converted_by, &markup);
     if (fragment == NULL) return d_html_error(ctx, status);
     os64_html_hold(dom->document, fragment);
-    int placed = d_script_mark_tree(dom, fragment, true) < 0
+    if (options.run) d_members_made(fragment);
+    int placed = !options.run && d_script_mark_tree(dom, fragment, true) < 0
         ? (d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded"), -1)
         : replace_joined(dom, ctx, parent, fragment, node);
     os64_html_release(dom->document, fragment);
@@ -705,14 +719,16 @@ static JSValue outer_html_set(os64_dom_t *dom, JSContext *ctx, const os64_html_n
 }
 
 static JSValue rendered_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst value,
-                            bool outer)
+                            DRenderedMember member)
 {
-    /* innerText takes a TrustedScript, and a script's is a Trusted Types
-     * sink (TRUSTED_TYPES.md § 3.1, row 15); outerText takes a string.
+    /* innerText takes a TrustedScript, and a script's own is a Trusted
+     * Types sink (TRUSTED_TYPES.md § 3.1, row 15); outerText takes a string.
      * [LegacyNullToEmptyString]: null is "", anything else a string. */
-    bool script = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_SCRIPT;
+    bool outer = member == D_RENDERED_OUTER, script = member == D_RENDERED_SCRIPT;
     JSValue given = outer ? JS_DupValue(ctx, value)
-                          : d_trusted_text(ctx, value, D_TRUSTED_SCRIPT, script ? "HTMLScriptElement innerText" : NULL);
+                          : d_trusted_text(dom, node, ctx, value, D_TRUSTED_SCRIPT, script
+                              ? D_SINK_OF("HTMLScriptElement", "innerText", D_SINK_SET, D_EMPTY_NULL) : NULL);
+    if (JS_IsException(given)) return given;
     JSValue text = JS_IsNull(given) ? JS_NewString(ctx, "") : JS_ToString(ctx, given);
     JS_FreeValue(ctx, given);
     if (JS_IsException(text)) return text;
@@ -733,21 +749,27 @@ static JSValue rendered_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
     }
     os64_html_node_t *fragment = NULL;
     int64_t status = rendered_fragment(dom, string.data, string.length, &fragment);
-    d_string_free(converted_by, &string);
     /* outerText leaves something in the element's place: an empty Text
      * node when the value made none. */
     if (status >= 0 && outer && fragment == NULL) {
         fragment = os64_html_create_text(dom->document, "", 0, &status);
     }
+    if (status >= 0 && !outer) {
+        DScriptGiven script_given;
+        if (script) d_script_give(dom, &script_given, node, &string);
+        int placed = d_tree_change(dom, ctx, D_REPLACE_CHILDREN, node, fragment, NULL);
+        if (script) d_script_given_end(dom, &script_given);
+        d_string_free(converted_by, &string);
+        return placed < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    }
+    d_string_free(converted_by, &string);
     if (status < 0) return d_html_error(ctx, status);
-    if (!outer) return d_tree_change(dom, ctx, D_REPLACE_CHILDREN, node, fragment, NULL) < 0 ? JS_EXCEPTION
-                                                                                             : JS_UNDEFINED;
     return replace_joined(dom, ctx, parent, fragment, node) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
-JSValue d_rendered_text_member(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, bool outer, bool set,
-                               JSValueConst value)
+JSValue d_rendered_text_member(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DRenderedMember member,
+                               bool set, JSValueConst value)
 {
     dom = d_owner(dom, node);
-    return set ? rendered_set(dom, ctx, node, value, outer) : rendered_text(dom, ctx, node);
+    return set ? rendered_set(dom, ctx, node, value, member) : rendered_text(dom, ctx, node);
 }

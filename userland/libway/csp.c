@@ -269,6 +269,11 @@ bool way_csp_at(const way_csp_list_t *list, size_t index, way_csp_policy_t *out)
     return true;
 }
 
+bool way_csp_closed(const way_csp_list_t *list)
+{
+    return list != NULL && list->closed;
+}
+
 bool way_csp_requires(const way_csp_list_t *list)
 {
     if (list == NULL) return false;

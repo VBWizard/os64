@@ -739,7 +739,8 @@ static JSValue stringify(os64_dom_t *dom, JSContext *ctx, const DRange *r)
  * one (d_fragment_context). Its scripts are not marked started (innerHTML's and
  * insertAdjacentHTML's are), so each runs when the fragment is inserted,
  * and each is async as one a script makes is. */
-static JSValue contextual_fragment(os64_dom_t *dom, JSContext *ctx, const DRange *r, const DString *markup)
+static JSValue contextual_fragment(os64_dom_t *dom, JSContext *ctx, const DRange *r, const DString *markup,
+                                   bool run)
 {
     Bounds b = bounds_of(r);
     const os64_html_node_t *node = b.start, *element = NULL;
@@ -765,7 +766,9 @@ static JSValue contextual_fragment(os64_dom_t *dom, JSContext *ctx, const DRange
     os64_html_node_t *fragment = os64_html_parse_fragment(dom->document, element, markup->data, markup->length,
                                                           d_scripting(dom, node), &status);
     if (fragment == NULL) return d_html_error(ctx, status);
-    d_members_made(fragment);
+    if (run) d_members_made(fragment);
+    else if (d_script_mark_tree(dom, fragment, true) < 0)
+        return d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");
     /* Initialize native ownership before exposing or upgrading the fragment. */
     JSValue wrapped = d_wrap_in(dom, ctx, fragment, document);
     if (JS_IsException(wrapped)) return wrapped;
@@ -1112,10 +1115,20 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     if (magic == M_CONTEXTUAL) {
         if (argc < 1) return JS_ThrowTypeError(ctx, "Missing markup argument");
         DString markup = {0};
-        /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 8). */
-        if (!d_trusted_string(dom, ctx, argv[0], D_TRUSTED_HTML, "Range createContextualFragment", &markup))
-            return JS_EXCEPTION;
-        JSValue result = contextual_fragment(dom, ctx, r, &markup);
+        /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 8). Its scripts
+         * run unless a default policy's parser options say otherwise. The
+         * markup is converted first, since that may move the range: the
+         * node it starts in is read after. */
+        DHtmlOptions options = {.run = true};
+        bool trusted;
+        JSValue given = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);
+        bool judged = !JS_IsException(given) &&
+            d_trusted_fragment(dom, bounds_of(r).start, ctx,
+                               D_SINK_OF("Range", "createContextualFragment", D_SINK_CALL, D_EMPTY_NONE),
+                               trusted ? argv[0] : given, &options, &markup);
+        JS_FreeValue(ctx, given);
+        if (!judged) return JS_EXCEPTION;
+        JSValue result = contextual_fragment(dom, ctx, r, &markup, options.run);
         d_string_free(dom, &markup);
         return result;
     }

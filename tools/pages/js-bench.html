@@ -44,6 +44,9 @@
               the same document: names the window has, on its prototype
               chain, past its named properties.
   gdoc:       `document` read bare: a Window member, through the global.
+  sinks:      innerHTML, setAttribute (a plain name and a handler's) and
+              eval, with plain strings: the places Trusted Types may be
+              asked about, on a page with no policy.
   startup:    from the navigation's start to the first script of a page
               of four hundred paragraphs, one sample a run.
 

@@ -19,7 +19,7 @@ host_suffix_table "$work"
 host_sources=(tools/test_yonder_script_job_host.c userland/apps/yonder/script_job.c userland/apps/yonder/data_url.c userland/apps/yonder/bytecode.c
     "${host_suffix_sources[@]}"
     userland/apps/yonder/net_record.c
-    userland/apps/yonder/script_decode.c userland/libway/origin.c userland/libos64/str.c userland/libos64/fmt.c
+    userland/apps/yonder/script_decode.c userland/libway/origin.c userland/libway/csp.c userland/libos64/str.c userland/libos64/fmt.c
     userland/libos64/url.c tools/host_blob_stub.c)
 host_objects "$work"
 cc -fsanitize=address,undefined "${host_objs[@]}" -o "$work/script-job"

@@ -436,6 +436,7 @@ static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_sheet_rules.inc"
 #include "test_dom_script_inside.inc"
 #include "test_dom_gpu.inc"
+#include "test_dom_tt_enforce.inc"
 #include "test_dom_tt.inc"
 #include "test_dom_link_ask.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \

@@ -25,6 +25,10 @@ script under a call (CONTRACT.md § Host tasks). libjs is unchanged.
   Every RUN gets one `script_ran` while the binding still delivers, in the
   order of a stack; RUN for any other kind runs nothing and is told
   `OS64_JS_BAD_ARGUMENT`.
+- **Trusted Types first.** Where the document asks about a script's text,
+  the text is judged before the mark (TRUSTED_TYPES.md § 5.10): a refused
+  script is neither marked nor told, so connecting it again asks again, and
+  what the document's default policy answered is the text that runs.
 - **The realm is the document's.** The script runs in the binding that owns
   the document it is connected to (`d_owner`): a script the page puts into
   its frame's document runs in the frame, and one the frame makes and the

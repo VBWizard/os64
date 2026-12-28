@@ -105,6 +105,9 @@ struct HDoc {
      * says it is, so it stops relying on the stack for what a link needs to
      * be true (tree.c, attach). */
     bool disturbed;
+    /* A parser is telling a change of its own (os64_html_change_t's
+     * `parsed`): set around each telling. */
+    bool parser_tells;
     /* Number of occupied snapshot slots in this arena. */
     uint8_t pinned;
     /* DOM.md, the mutation core. `version` moves whenever a verb changes

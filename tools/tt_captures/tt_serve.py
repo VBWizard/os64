@@ -12,8 +12,9 @@ line came (at most 300 s), which holds the page's load and so Chrome's
 Report-Only one and any "Name: value" line of their own to that one answer
 (the hand pages' grammar and reporting cases). POST /csp_report?c=C appends
 one line to <report>: C, the content type and the body a browser sent for a
-report-uri or report-to."""
-import http.server, os, sys, threading, urllib.parse
+report-uri or report-to. A <!--PAUSE--> in a page cuts it in two: the second
+piece is sent PAUSE seconds after the first, with no Content-Length."""
+import http.server, os, sys, threading, time, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COND = threading.Condition()
@@ -21,6 +22,7 @@ REPORTED = {}
 GIF = bytes.fromhex('47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b')
 KINDS = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript'}
 REPORT = sys.argv[1]
+PAUSE, PAUSED = 0.4, b'<!--PAUSE-->'
 REQ = "require-trusted-types-for 'script'"
 CSP, RO, META = 'Content-Security-Policy', 'Content-Security-Policy-Report-Only', 'meta'
 # mode: a list of (header or META, policy)
@@ -50,12 +52,18 @@ class H(http.server.BaseHTTPRequestHandler):
     def answer(self, status, kind, body, extra=()):
         self.send_response(status)
         self.send_header('Content-Type', kind)
-        self.send_header('Content-Length', str(len(body)))
+        first, cut, rest = body.partition(PAUSED)
+        if not cut:
+            self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(first)
+        if cut:
+            self.wfile.flush()
+            time.sleep(PAUSE)
+            self.wfile.write(rest)
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)

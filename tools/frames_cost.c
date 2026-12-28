@@ -35,6 +35,9 @@
  * the clock CLOCK_MONOTONIC: a host time is a ratio and a place to look,
  * never a time on the P5.
  *
+ * CSP in the environment is the page's Content-Security-Policy line, as its
+ * response would send it (way/csp.h): what a policy costs a part.
+ *
  *   frames_cost MODE PARTS.js PART [ROUNDS]
  *   frames_cost MODE --start PAGE.html [PAGES]   (a page's start, by step)
  */
@@ -42,6 +45,7 @@
 #include <dom/frames.h>
 #include <html/html.h>
 #include <page/page.h>
+#include <way/csp.h>
 #include <way/origin.h>
 #include <os64/js.h>
 #include <os64/js_engine.h>
@@ -268,6 +272,8 @@ static int open_runtime(Page *p, const char *mode)
     o.ranges = true;
     o.now_ms = now_ms;
     o.now_us = now_us;
+    const char *sent = getenv("CSP");
+    if (sent) o.policies = way_csp_hear(NULL, "Content-Security-Policy", 23, sent, strlen(sent));
     uint64_t t4 = t3, t5;
     if (off || jobs) {
         p->dom = os64_dom_create_with_audio_renderer(p->rt, p->doc, p->state, &o, jobs, NULL, NULL, &out);

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt several nodes at once, and a namespaced meta capture</title></head><body>
+<script src="tt_hand_steps.js"></script>
+<script>
+// A script that has a trusted text and then several nodes put into it, or
+// taken out of it, by one call: what its prepare asks about, and what runs.
+// Then a <meta> whose http-equiv or content has a namespace, and a script
+// whose src or type has.
+(function () {
+    var mode = location.pathname.split('/')[1], S = TTS, mark = 0;
+    S.hear(document);
+    var P = trustedTypes.createPolicy('hand', {createScript: function (s) { return s; }});
+    var P2 = trustedTypes.createPolicy('address', {createScriptURL: function (s) { return s; }});
+    trustedTypes.createPolicy('default', S.options());
+    function text() { return "self.__ran+='n" + (++mark) + ",';"; }
+    function node(t) { return document.createTextNode(t); }
+    function fragment() { var f = document.createDocumentFragment(); [].forEach.call(arguments, function (t) { f.append(t); }); return f; }
+    // Each is given the script and its one text node, the trusted text's.
+    var WAYS = {
+        'nothing': function () {},
+        'append of two': function (s) { s.append(text(), text()); },
+        'append of three': function (s) { s.append(text(), text(), text()); },
+        'append of an empty text and one': function (s) { s.append('', text()); },
+        'append of a comment and one': function (s) { s.append(document.createComment('c'), text()); },
+        'append of an element and one': function (s) { s.append(document.createElement('b'), text()); },
+        'append of two, the first taken out': function (s, c) { s.append(text(), text()); c.nextSibling.remove(); },
+        'append of two, the second taken out': function (s) { s.append(text(), text()); s.lastChild.remove(); },
+        'append of two, both taken out': function (s) { s.append(text(), text()); s.lastChild.remove(); s.lastChild.remove(); },
+        'append of its own text and one': function (s, c) { s.append(c, text()); },
+        'append of one and its own text': function (s, c) { s.append(text(), c); },
+        'prepend of two': function (s) { s.prepend(text(), text()); },
+        'prepend of an empty text and one': function (s) { s.prepend('', text()); },
+        'prepend of one and an empty text': function (s) { s.prepend(text(), ''); },
+        'replaceChildren of two': function (s) { s.replaceChildren(text(), text()); },
+        'replaceChildren of an empty text and one': function (s) { s.replaceChildren('', text()); },
+        'replaceChildren of its own text and one': function (s, c) { s.replaceChildren(c, text()); },
+        'replaceChildren of its own text in two': function (s, c) { var t = c.data; s.replaceChildren(t.slice(0, 7), t.slice(7)); },
+        'replaceChildren of nothing': function (s) { s.replaceChildren(); },
+        'appendChild of a fragment of three': function (s) { s.appendChild(fragment(text(), text(), text())); },
+        'insertBefore of a fragment of three': function (s, c) { s.insertBefore(fragment(text(), text(), text()), c); },
+        'insertBefore of a fragment of an empty text and one': function (s, c) { s.insertBefore(fragment('', text()), c); },
+        'replaceChild by a fragment of two': function (s, c) { s.replaceChild(fragment(text(), text()), c); },
+        'replaceChild by a fragment of an empty text and one': function (s, c) { s.replaceChild(fragment('', text()), c); },
+        'before of two on its text': function (s, c) { c.before(text(), text()); },
+        'before of an empty text and one on its text': function (s, c) { c.before('', text()); },
+        'after of two on its text': function (s, c) { c.after(text(), text()); },
+        'after of an empty text and one on its text': function (s, c) { c.after('', text()); },
+        'replaceWith two on its text': function (s, c) { c.replaceWith(text(), text()); },
+        'replaceWith an empty text and one on its text': function (s, c) { c.replaceWith('', text()); },
+        'replaceWith its own text and one on its text': function (s, c) { c.replaceWith(c, text()); },
+        'replaceWith nothing on its text': function (s, c) { c.replaceWith(); },
+        'append of two, normalized': function (s) { s.append(text(), text()); s.normalize(); },
+        'its text split, then an append of two': function (s, c) { c.splitText(7); s.append('', text()); },
+        'a range over it given a fragment of two': function (s, c) { var r = document.createRange(); r.setStart(s, 1); r.insertNode(fragment('', text())); },
+        'a range over it emptied after an append of two': function (s) { s.append(text(), text()); var r = document.createRange(); r.setStart(s, 1); r.setEnd(s, 3); r.deleteContents(); }
+    };
+    ['same', 'null', 'change'].forEach(function (how) {
+        Object.keys(WAYS).forEach(function (way) {
+            S.step('several', way + ', the default policy answering ' + how, function () {
+                S.D.how = how; var s = document.createElement('script'); s.text = P.createScript(text());
+                WAYS[way](s, s.firstChild); S.log('put'); document.body.appendChild(s); return s.textContent;
+            });
+        });
+    });
+    ['append of two', 'append of an empty text and one', 'replaceChildren of two', 'replaceChildren of an empty text and one'].forEach(function (way) {
+        S.step('several', way + ', the script empty and never given a text', function () {
+            S.D.how = 'null'; var s = document.createElement('script');
+            WAYS[way](s, null); document.body.appendChild(s); return s.textContent;
+        });
+        S.step('several', way + ', the script connected and empty', function () {
+            S.D.how = 'same'; var s = document.body.appendChild(document.createElement('script'));
+            WAYS[way](s, null); return s.textContent;
+        });
+    });
+    // A frame with no policy of its own (tt_hand_empty.html in mode none)
+    // gains a meta, made with these attributes: [namespace, name, value].
+    var REQ = "require-trusted-types-for 'script'", CSP = 'Content-Security-Policy', NS = 'urn:x';
+    var METAS = {
+        'both in no namespace': [[null, 'http-equiv', CSP], [null, 'content', REQ]],
+        'http-equiv in a namespace': [[NS, 'http-equiv', CSP], [null, 'content', REQ]],
+        'content in a namespace': [[null, 'http-equiv', CSP], [NS, 'content', REQ]],
+        'both in a namespace': [[NS, 'http-equiv', CSP], [NS, 'content', REQ]],
+        'http-equiv in a namespace with a prefix': [[NS, 'x:http-equiv', CSP], [null, 'content', REQ]],
+        'content in a namespace, then one in none': [[null, 'http-equiv', CSP], [NS, 'content', "trusted-types 'none'"], [null, 'content', REQ]],
+        'http-equiv in a namespace naming another, then one in none': [[NS, 'http-equiv', 'refresh'], [null, 'http-equiv', CSP], [null, 'content', REQ]],
+        'a refresh, both in no namespace': [[null, 'http-equiv', 'refresh'], [null, 'content', '0;url=/none/tt_hand_empty.html?refreshed']],
+        'a refresh, http-equiv in a namespace': [[NS, 'http-equiv', 'refresh'], [null, 'content', '0;url=/none/tt_hand_empty.html?refreshed']],
+        'a refresh, content in a namespace': [[null, 'http-equiv', 'refresh'], [NS, 'content', '0;url=/none/tt_hand_empty.html?refreshed']]
+    };
+    ['set before it is put in the head', 'set after'].forEach(function (when) {
+        Object.keys(METAS).forEach(function (which) {
+            S.step('meta', 'a meta, ' + which + ', ' + when, function () {
+                var f = document.createElement('iframe');
+                f.src = '/none/tt_hand_empty.html';
+                f.onload = function () {
+                    f.onload = null;
+                    var d = f.contentDocument, m = d.createElement('meta');
+                    if (when === 'set after') d.head.appendChild(m);
+                    METAS[which].forEach(function (a) { m.setAttributeNS(a[0], a[1], a[2]); });
+                    if (when !== 'set after') d.head.appendChild(m);
+                    try { d.body.innerHTML = 'x'; S.log('innerHTML set'); } catch (e) { S.log('innerHTML ' + e.name); }
+                    try { f.contentWindow.trustedTypes.createPolicy('one', {}); S.log('one made'); } catch (e) { S.log('one refused'); }
+                    setTimeout(function () { S.log('at ' + (f.contentWindow.location.search || 'the first document')); }, 250);
+                };
+                document.body.appendChild(f);
+            });
+        });
+    });
+    // The attributes of a script, made and connected, as METAS' are.
+    var SRC = 'tt_hand_mark.js';
+    var SCRIPTS = {
+        'src in no namespace': [[null, 'src', SRC]],
+        'a module, src in no namespace': [[null, 'type', 'module'], [null, 'src', SRC]],
+        'src that cannot be read': [[null, 'src', 'http://[']],
+        'an empty src': [[null, 'src', '']],
+        'src in a namespace': [[NS, 'src', SRC]],
+        'src in a namespace with a prefix': [[NS, 'x:src', SRC]],
+        'src in a namespace, then one in none': [[NS, 'src', 'tt_hand_none.js'], [null, 'src', SRC]],
+        'type in a namespace that does not run': [[NS, 'type', 'unknown']],
+        'type in none that does not run, one in a namespace that does': [[NS, 'type', 'text/javascript'], [null, 'type', 'unknown']],
+        'language in a namespace that does not run': [[NS, 'language', 'unknown']],
+        'type module in a namespace': [[NS, 'type', 'module']],
+        'nomodule in a namespace': [[NS, 'nomodule', '']]
+    };
+    ['same', 'null'].forEach(function (how) {
+        Object.keys(SCRIPTS).forEach(function (which) {
+            ['a trusted text', 'a plain text', 'no text'].forEach(function (has) {
+                S.step('load', 'a script with ' + which + ' and ' + has + ', connected, the default policy answering ' + how, function () {
+                    S.D.how = how; var s = document.createElement('script');
+                    SCRIPTS[which].forEach(function (a) { s.setAttributeNS(a[0], a[1], a[2]); });
+                    if (has === 'a trusted text') s.text = P.createScript("self.__ran+='text,';");
+                    if (has === 'a plain text') s.append("self.__ran+='text,';");
+                    s.onload = function () { S.log('load'); }; s.onerror = function () { S.log('error'); };
+                    document.body.appendChild(s); return s.outerHTML;
+                });
+            });
+        });
+        S.step('load', 'a connected empty script given a src in a namespace, the default policy answering ' + how, function () {
+            S.D.how = how; document.body.appendChild(document.createElement('script')).setAttributeNS(NS, 'src', SRC);
+        });
+        S.step('load', 'a connected empty script given an Attr named src in a namespace, the default policy answering ' + how, function () {
+            S.D.how = how; var a = document.createAttributeNS(NS, 'src'); a.value = SRC;
+            document.body.appendChild(document.createElement('script')).setAttributeNodeNS(a);
+        });
+        S.step('load', "a connected script's own Attr src set again, the default policy answering " + how, function () {
+            S.D.how = how; var s = document.createElement('script'); s.type = 'unknown'; s.src = P2.createScriptURL('a');
+            s.setAttributeNode(s.getAttributeNode('src')); return s.getAttribute('src');
+        });
+    });
+    S.step('load', "an element's own Attr set again, the default policy answering change", function () {
+        S.D.how = 'same'; var d = document.createElement('div'); d.setAttribute('onclick', '1'); S.D.how = 'change';
+        var a = d.getAttributeNode('onclick'), r = d.setAttributeNode(a); return d.outerHTML + ' ' + (r === a);
+    });
+    S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

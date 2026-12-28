@@ -11,6 +11,11 @@
 var TTS = (function () {
     var G = self, rows = [], steps = [], realm = 'window';
     var calls = [], heard = [], phase = 'task';
+    // How long a step has, in ms, for what it started to come: by section.
+    var WAITS = {load: 400, jsurl: 400, inherit: 400, meta: 400, during: 400, kept: 400, sinks: 400, scripts: 400,
+                 attributes: 400, addresses: 1000, parsed: 1000, what: 120, compare: 120, door: 120,
+                 markup: 400, write: 400, text: 400, attribute: 400, code: 400,
+                 said: 400, names: 400, gone: 400, first: 400};
     G.__ran = '';
     function clip(s) { s = String(s); return s.length > 300 ? s.slice(0, 300) + '...(' + s.length + ')' : s; }
     function text(s) { return clip(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\|/g, '\\p').replace(/\r/g, '\\r').replace(/\0/g, '\\0'); }
@@ -68,7 +73,7 @@ var TTS = (function () {
                     if (heard.length) row(s[0], s[1], 'events', heard.join(' ; '));
                     if (G.__ran) row(s[0], s[1], 'ran', G.__ran);
                     next();
-                }, s[0] === 'load' || s[0] === 'jsurl' || s[0] === 'inherit' || s[0] === 'meta' || s[0] === 'during' || s[0] === 'kept' ? 400 : s[0] === 'what' || s[0] === 'compare' || s[0] === 'door' ? 120 : 15); }, 0);
+                }, WAITS[s[0]] || 15); }, 0);
             });
         }
         next();

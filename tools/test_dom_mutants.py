@@ -124,7 +124,7 @@ mutants = [
     ('replacement-judged-before-it-moves', 'base', 'mixin', 'if (verdict < 0) { d_html_error(ctx, verdict); return -1; }', '(void)verdict;'),
     ('adjacent-text-is-text', 'base', 'mixin', 'os64_html_node_t *node = os64_html_create_text(dom->document, text->data, text->length, &status);\n    if (node == NULL) return d_html_error(ctx, status);', 'os64_html_node_t *node = os64_html_create_text(dom->document, text->data, 0, &status);\n    if (node == NULL) return d_html_error(ctx, status);'),
     ('replace-with-in-place', 'base', 'mixin', 'placed = self->parent == parent ? d_tree_change', 'placed = false ? d_tree_change'),
-    ('adjacent-html-born-started', 'base', 'mixin', 'int placed = d_script_mark_tree(dom, fragment, true) < 0', 'int placed = false'),
+    ('adjacent-html-born-started', 'base', 'mixin', 'int placed = !run && d_script_mark_tree(dom, fragment, true) < 0', 'int placed = false'),
     ('contains-walks-up', 'base', 'mixin', 'while (other != NULL && other != self) other = other->parent;', 'if (other != NULL && other != self) other = other->parent;'),
     ('toggle-attribute-force', 'base', 'mixin', '} else if (present && force != 1) {', '} else if (present) {'),
     ('tokens-once', 'base', 'mixin', 'if (!seen) (*out)[(*count)++]', 'if (true) (*out)[(*count)++]'),
@@ -147,7 +147,7 @@ mutants = [
     ('document-origin-parsed-per-read', 'base', 'url','*out = dom->binding_origin != NULL ? *dom->binding_origin : dom->address_origin;', 'if (dom->binding_origin != NULL) *out = *dom->binding_origin; else d_address_origin(dom->url, out);'),
     ('impl-reflected-window-only', 'base', 'event', 'return d_window_document(dom, node) ? 1 : -1;', 'return ((void)dom, 1);'),
     ('impl-windowless-handler-compile', 'base', 'event', '!d_window_document(dom, entry->node))\n        return JS_NULL;', 'false)\n        return JS_NULL;'),
-    ('impl-windowless-script-marked', 'base', 'window', '} else if (d_connected(script)) {\n            (void)d_script_mark(dom, script);', '} else if (false) {\n            (void)d_script_mark(dom, script);'),
+    ('impl-windowless-script-marked', 'base', 'window', '        if (!passed && d_script_mark(owner, script) == 1 && refused)', '        if (!passed && refused && d_script_mark(owner, script) == 1)'),
     ('impl-windowless-link', 'base', 'window', 'if (d_window_document(dom, node) && (html_element(node, OS64_HTML_TAG_A) || d_connected(node)))',
      'if (html_element(node, OS64_HTML_TAG_A) || d_connected(node))'),
     ('area-out-of-the-page-followed', 'base', 'window', '(html_element(node, OS64_HTML_TAG_A) || d_connected(node))', 'true'),
@@ -245,7 +245,7 @@ mutants = [
     ('open-asks-the-host', 'events', 'window', '        if (host_write(dom, "", 0) == OS64_HTML_BAD_ARGUMENT)\n            return d_error(ctx, "InvalidStateError", WRITE_ENDED);', '        (void)host_write;'),
     ('no-host-no-insertion-point', 'events', 'window', ': OS64_HTML_BAD_ARGUMENT;\n}', ': OS64_HTML_OK;\n}'),
     ('module-not-classic', 'events', 'window', 'if (i == 6) return OS64_DOM_SCRIPT_MODULE;', 'if (i == 6) return OS64_DOM_SCRIPT_CLASSIC;'),
-    ('connected-once', 'events', 'window', 'if (d_script_mark(owner, script) == 1)\n                    answer = owner->options.script_connected', 'if (d_script_mark(owner, script) >= 0)\n                    answer = owner->options.script_connected'),
+    ('connected-once', 'events', 'window', 'if (!html_element(script, OS64_HTML_TAG_SCRIPT) || script_marked(script) ||', 'if (!html_element(script, OS64_HTML_TAG_SCRIPT) ||'),
     ('innerhtml-born-started', 'events', 'content', 'if (fragment != NULL && d_script_mark_tree(dom, fragment, true) < 0) status = OS64_HTML_NO_MEMORY;\n        else if', 'if (false) status = OS64_HTML_NO_MEMORY;\n        else if'),
     ('clone-carries-started', 'events', 'node', 'if (copy != NULL && d_script_copy_marks(dom, node, copy) >= 0 &&', 'if (copy != NULL &&'),
     ('script-attribute-slot', 'events', 'node', '} else if (d_handler_attribute_set(dom, ctx, node, name.data) < 0) {', '} else if (false) {'),
@@ -553,11 +553,9 @@ mutants = [
      '        os64_html_parser_abandon(parser);\n        d_free(owner, made);\n        return NULL;\n    }\n'),
     # A script's text (elements.c): its own accessor, and its child text.
     ('script-text-installed', 'methods', 'elements',
-     'if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,',
-     'if (false && d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,'),
+     '{"text", E_SCRIPT_TEXT}, {"textContent"', '{"textContent"'),
     ('script-text-is-child-text', 'methods', 'elements',
-     'return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);',
-     'return magic != E_TITLE_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);'),
+     'return magic == E_ANCHOR_TEXT || magic == E_SCRIPT_CONTENT ? d_content_get(', 'return magic != E_TITLE_TEXT ? d_content_get('),
     # The name-only interfaces (name_only.c, svg_geometry.c's tags; LIBDOM.md
     # § The name-only interfaces), held to the SVG capture, and the census
     # that names them.
@@ -895,7 +893,7 @@ mutants = [
     # A script the HTML family inserts is born started (test_dom_events.inc,
     # the script flags): the events probe counts the scripts connected.
     ('members-scripts-unmarked', 'events', 'content',
-     '    if (!run && d_script_mark_tree(dom, fragment, true) < 0)\n        d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");',
+     '    if (!options.run && d_script_mark_tree(dom, fragment, true) < 0)\n        d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");',
      '    if (false)\n        d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");'),
     ('members-attach-declarative-refused', 'members', 'shadow',
      '        if (!os64_html_shadow_declarative(current) || !same)',

@@ -1,0 +1,884 @@
+none|window|member|a script's own members of text|result|ok string text textContent innerText
+none|window|member|HTMLScriptElement.textContent: its shape|result|ok string get textContent 0 set textContent 1 true true
+none|window|member|HTMLScriptElement.textContent read on a div|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.textContent set on a div|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.textContent read on an SVG script|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.textContent set on an SVG script|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.textContent read on a text node|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.textContent set on a text node|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.textContent read on an object|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.textContent set on an object|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.textContent set with no argument|result|ok undefined undefined
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering same, then connected|result|ok string self.__ran+='n1,'
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering same, then connected|ran|n1,
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering same, connected before|result|ok string self.__ran+='n2,'
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering same, connected before|ran|n2,
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n3,'
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering same, then connected|ran|n3,
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering same, connected before|result|ok string self.__ran+='n4,'
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering same, connected before|ran|n4,
+none|window|member|HTMLScriptElement.textContent = null, the default policy answering same, then connected|result|ok string 
+none|window|member|HTMLScriptElement.textContent = null, the default policy answering same, connected before|result|ok string 
+none|window|member|HTMLScriptElement.textContent = undefined, the default policy answering same, then connected|result|ok string 
+none|window|member|HTMLScriptElement.textContent = undefined, the default policy answering same, connected before|result|ok string 
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, then connected|result|ok string self.__ran+='n9,'
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, then connected|calls|toString
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, then connected|ran|n9,
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, connected before|result|ok string self.__ran+='n10,'
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, connected before|calls|toString
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, connected before|ran|n10,
+none|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering same|result|ok string self.__ran+='n11,'
+none|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering same|ran|n11,
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering null, then connected|result|ok string self.__ran+='n12,'
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering null, then connected|ran|n12,
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering null, connected before|result|ok string self.__ran+='n13,'
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering null, connected before|ran|n13,
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n14,'
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering null, then connected|ran|n14,
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering null, connected before|result|ok string self.__ran+='n15,'
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering null, connected before|ran|n15,
+none|window|member|HTMLScriptElement.textContent = null, the default policy answering null, then connected|result|ok string 
+none|window|member|HTMLScriptElement.textContent = null, the default policy answering null, connected before|result|ok string 
+none|window|member|HTMLScriptElement.textContent = undefined, the default policy answering null, then connected|result|ok string 
+none|window|member|HTMLScriptElement.textContent = undefined, the default policy answering null, connected before|result|ok string 
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, then connected|result|ok string self.__ran+='n20,'
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, then connected|calls|toString
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, then connected|ran|n20,
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, connected before|result|ok string self.__ran+='n21,'
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, connected before|calls|toString
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, connected before|ran|n21,
+none|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering null|result|ok string self.__ran+='n22,'
+none|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering null|ran|n22,
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering change, then connected|result|ok string self.__ran+='n23,'
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering change, then connected|ran|n23,
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering change, connected before|result|ok string self.__ran+='n24,'
+none|window|member|HTMLScriptElement.textContent = string, the default policy answering change, connected before|ran|n24,
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering change, then connected|result|ok string self.__ran+='n25,'
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering change, then connected|ran|n25,
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering change, connected before|result|ok string self.__ran+='n26,'
+none|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering change, connected before|ran|n26,
+none|window|member|HTMLScriptElement.textContent = null, the default policy answering change, then connected|result|ok string 
+none|window|member|HTMLScriptElement.textContent = null, the default policy answering change, connected before|result|ok string 
+none|window|member|HTMLScriptElement.textContent = undefined, the default policy answering change, then connected|result|ok string 
+none|window|member|HTMLScriptElement.textContent = undefined, the default policy answering change, connected before|result|ok string 
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, then connected|result|ok string self.__ran+='n31,'
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, then connected|calls|toString
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, then connected|ran|n31,
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, connected before|result|ok string self.__ran+='n32,'
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, connected before|calls|toString
+none|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, connected before|ran|n32,
+none|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering change|result|ok string self.__ran+='n33,'
+none|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering change|ran|n33,
+none|window|member|HTMLScriptElement.innerText: its shape|result|ok string get innerText 0 set innerText 1 true true
+none|window|member|HTMLScriptElement.innerText read on a div|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.innerText set on a div|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.innerText read on an SVG script|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.innerText set on an SVG script|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.innerText read on a text node|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.innerText set on a text node|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.innerText read on an object|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.innerText set on an object|result|throws TypeError: Illegal invocation
+none|window|member|HTMLScriptElement.innerText set with no argument|result|ok undefined undefined
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering same, then connected|result|ok string self.__ran+='n34,'
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering same, then connected|ran|n34,
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering same, connected before|result|ok string self.__ran+='n35,'
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering same, connected before|ran|n35,
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n36,'
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering same, then connected|ran|n36,
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering same, connected before|result|ok string self.__ran+='n37,'
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering same, connected before|ran|n37,
+none|window|member|HTMLScriptElement.innerText = null, the default policy answering same, then connected|result|ok string 
+none|window|member|HTMLScriptElement.innerText = null, the default policy answering same, connected before|result|ok string 
+none|window|member|HTMLScriptElement.innerText = undefined, the default policy answering same, then connected|result|ok string undefined
+none|window|member|HTMLScriptElement.innerText = undefined, the default policy answering same, connected before|result|ok string undefined
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, then connected|result|ok string self.__ran+='n42,'
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, then connected|calls|toString
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, then connected|ran|n42,
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, connected before|result|ok string self.__ran+='n43,'
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, connected before|calls|toString
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, connected before|ran|n43,
+none|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering same|result|ok string self.__ran+='n44,'
+none|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering same|ran|n44,
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering null, then connected|result|ok string self.__ran+='n45,'
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering null, then connected|ran|n45,
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering null, connected before|result|ok string self.__ran+='n46,'
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering null, connected before|ran|n46,
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n47,'
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering null, then connected|ran|n47,
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering null, connected before|result|ok string self.__ran+='n48,'
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering null, connected before|ran|n48,
+none|window|member|HTMLScriptElement.innerText = null, the default policy answering null, then connected|result|ok string 
+none|window|member|HTMLScriptElement.innerText = null, the default policy answering null, connected before|result|ok string 
+none|window|member|HTMLScriptElement.innerText = undefined, the default policy answering null, then connected|result|ok string undefined
+none|window|member|HTMLScriptElement.innerText = undefined, the default policy answering null, connected before|result|ok string undefined
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, then connected|result|ok string self.__ran+='n53,'
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, then connected|calls|toString
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, then connected|ran|n53,
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, connected before|result|ok string self.__ran+='n54,'
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, connected before|calls|toString
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, connected before|ran|n54,
+none|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering null|result|ok string self.__ran+='n55,'
+none|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering null|ran|n55,
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering change, then connected|result|ok string self.__ran+='n56,'
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering change, then connected|ran|n56,
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering change, connected before|result|ok string self.__ran+='n57,'
+none|window|member|HTMLScriptElement.innerText = string, the default policy answering change, connected before|ran|n57,
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering change, then connected|result|ok string self.__ran+='n58,'
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering change, then connected|ran|n58,
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering change, connected before|result|ok string self.__ran+='n59,'
+none|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering change, connected before|ran|n59,
+none|window|member|HTMLScriptElement.innerText = null, the default policy answering change, then connected|result|ok string 
+none|window|member|HTMLScriptElement.innerText = null, the default policy answering change, connected before|result|ok string 
+none|window|member|HTMLScriptElement.innerText = undefined, the default policy answering change, then connected|result|ok string undefined
+none|window|member|HTMLScriptElement.innerText = undefined, the default policy answering change, connected before|result|ok string undefined
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, then connected|result|ok string self.__ran+='n64,'
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, then connected|calls|toString
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, then connected|ran|n64,
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, connected before|result|ok string self.__ran+='n65,'
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, connected before|calls|toString
+none|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, connected before|ran|n65,
+none|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering change|result|ok string self.__ran+='n66,'
+none|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering change|ran|n66,
+none|window|member|Node.textContent: its shape|result|ok string get textContent 0 set textContent 1 true true
+none|window|member|Node.textContent read on a div|result|ok string 
+none|window|member|Node.textContent set on a div|result|ok string x
+none|window|member|Node.textContent read on an SVG script|result|ok string 
+none|window|member|Node.textContent set on an SVG script|result|ok string x
+none|window|member|Node.textContent read on a text node|result|ok string t
+none|window|member|Node.textContent set on a text node|result|ok string x
+none|window|member|Node.textContent read on an object|result|throws TypeError: Illegal invocation
+none|window|member|Node.textContent set on an object|result|throws TypeError: Illegal invocation
+none|window|member|Node.textContent = string, the default policy answering same, then connected|result|ok string self.__ran+='n67,'
+none|window|member|Node.textContent = string, the default policy answering same, then connected|ran|n67,
+none|window|member|Node.textContent = string, the default policy answering same, connected before|result|ok string self.__ran+='n68,'
+none|window|member|Node.textContent = string, the default policy answering same, connected before|ran|n68,
+none|window|member|Node.textContent = TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n69,'
+none|window|member|Node.textContent = TrustedScript, the default policy answering same, then connected|ran|n69,
+none|window|member|Node.textContent = TrustedScript, the default policy answering same, connected before|result|ok string self.__ran+='n70,'
+none|window|member|Node.textContent = TrustedScript, the default policy answering same, connected before|ran|n70,
+none|window|member|Node.textContent = an object, the default policy answering same, then connected|result|ok string self.__ran+='n71,'
+none|window|member|Node.textContent = an object, the default policy answering same, then connected|calls|toString
+none|window|member|Node.textContent = an object, the default policy answering same, then connected|ran|n71,
+none|window|member|Node.textContent = an object, the default policy answering same, connected before|result|ok string self.__ran+='n72,'
+none|window|member|Node.textContent = an object, the default policy answering same, connected before|calls|toString
+none|window|member|Node.textContent = an object, the default policy answering same, connected before|ran|n72,
+none|window|member|Node.textContent = the text a trusted one had, the default policy answering same|result|ok string self.__ran+='n73,'
+none|window|member|Node.textContent = the text a trusted one had, the default policy answering same|ran|n73,
+none|window|member|Node.textContent = string, the default policy answering null, then connected|result|ok string self.__ran+='n74,'
+none|window|member|Node.textContent = string, the default policy answering null, then connected|ran|n74,
+none|window|member|Node.textContent = string, the default policy answering null, connected before|result|ok string self.__ran+='n75,'
+none|window|member|Node.textContent = string, the default policy answering null, connected before|ran|n75,
+none|window|member|Node.textContent = TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n76,'
+none|window|member|Node.textContent = TrustedScript, the default policy answering null, then connected|ran|n76,
+none|window|member|Node.textContent = TrustedScript, the default policy answering null, connected before|result|ok string self.__ran+='n77,'
+none|window|member|Node.textContent = TrustedScript, the default policy answering null, connected before|ran|n77,
+none|window|member|Node.textContent = an object, the default policy answering null, then connected|result|ok string self.__ran+='n78,'
+none|window|member|Node.textContent = an object, the default policy answering null, then connected|calls|toString
+none|window|member|Node.textContent = an object, the default policy answering null, then connected|ran|n78,
+none|window|member|Node.textContent = an object, the default policy answering null, connected before|result|ok string self.__ran+='n79,'
+none|window|member|Node.textContent = an object, the default policy answering null, connected before|calls|toString
+none|window|member|Node.textContent = an object, the default policy answering null, connected before|ran|n79,
+none|window|member|Node.textContent = the text a trusted one had, the default policy answering null|result|ok string self.__ran+='n80,'
+none|window|member|Node.textContent = the text a trusted one had, the default policy answering null|ran|n80,
+none|window|member|Node.textContent = string, the default policy answering change, then connected|result|ok string self.__ran+='n81,'
+none|window|member|Node.textContent = string, the default policy answering change, then connected|ran|n81,
+none|window|member|Node.textContent = string, the default policy answering change, connected before|result|ok string self.__ran+='n82,'
+none|window|member|Node.textContent = string, the default policy answering change, connected before|ran|n82,
+none|window|member|Node.textContent = TrustedScript, the default policy answering change, then connected|result|ok string self.__ran+='n83,'
+none|window|member|Node.textContent = TrustedScript, the default policy answering change, then connected|ran|n83,
+none|window|member|Node.textContent = TrustedScript, the default policy answering change, connected before|result|ok string self.__ran+='n84,'
+none|window|member|Node.textContent = TrustedScript, the default policy answering change, connected before|ran|n84,
+none|window|member|Node.textContent = an object, the default policy answering change, then connected|result|ok string self.__ran+='n85,'
+none|window|member|Node.textContent = an object, the default policy answering change, then connected|calls|toString
+none|window|member|Node.textContent = an object, the default policy answering change, then connected|ran|n85,
+none|window|member|Node.textContent = an object, the default policy answering change, connected before|result|ok string self.__ran+='n86,'
+none|window|member|Node.textContent = an object, the default policy answering change, connected before|calls|toString
+none|window|member|Node.textContent = an object, the default policy answering change, connected before|ran|n86,
+none|window|member|Node.textContent = the text a trusted one had, the default policy answering change|result|ok string self.__ran+='n87,'
+none|window|member|Node.textContent = the text a trusted one had, the default policy answering change|ran|n87,
+none|window|member|HTMLElement.innerText: its shape|result|ok string get innerText 0 set innerText 1 true true
+none|window|member|HTMLElement.innerText read on a div|result|ok string 
+none|window|member|HTMLElement.innerText set on a div|result|ok string x
+none|window|member|HTMLElement.innerText read on an SVG script|result|throws TypeError: Illegal invocation
+none|window|member|HTMLElement.innerText set on an SVG script|result|throws TypeError: Illegal invocation
+none|window|member|HTMLElement.innerText read on a text node|result|throws TypeError: Illegal invocation
+none|window|member|HTMLElement.innerText set on a text node|result|throws TypeError: Illegal invocation
+none|window|member|HTMLElement.innerText read on an object|result|throws TypeError: Illegal invocation
+none|window|member|HTMLElement.innerText set on an object|result|throws TypeError: Illegal invocation
+none|window|member|HTMLElement.innerText set with no argument|result|ok undefined undefined
+none|window|member|HTMLElement.innerText = string, the default policy answering same, then connected|result|ok string self.__ran+='n88,'
+none|window|member|HTMLElement.innerText = string, the default policy answering same, then connected|ran|n88,
+none|window|member|HTMLElement.innerText = string, the default policy answering same, connected before|result|ok string self.__ran+='n89,'
+none|window|member|HTMLElement.innerText = string, the default policy answering same, connected before|ran|n89,
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n90,'
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, then connected|ran|n90,
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, connected before|result|ok string self.__ran+='n91,'
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, connected before|ran|n91,
+none|window|member|HTMLElement.innerText = null, the default policy answering same, then connected|result|ok string 
+none|window|member|HTMLElement.innerText = null, the default policy answering same, connected before|result|ok string 
+none|window|member|HTMLElement.innerText = undefined, the default policy answering same, then connected|result|ok string undefined
+none|window|member|HTMLElement.innerText = undefined, the default policy answering same, connected before|result|ok string undefined
+none|window|member|HTMLElement.innerText = an object, the default policy answering same, then connected|result|ok string self.__ran+='n96,'
+none|window|member|HTMLElement.innerText = an object, the default policy answering same, then connected|calls|toString
+none|window|member|HTMLElement.innerText = an object, the default policy answering same, then connected|ran|n96,
+none|window|member|HTMLElement.innerText = an object, the default policy answering same, connected before|result|ok string self.__ran+='n97,'
+none|window|member|HTMLElement.innerText = an object, the default policy answering same, connected before|calls|toString
+none|window|member|HTMLElement.innerText = an object, the default policy answering same, connected before|ran|n97,
+none|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering same|result|ok string self.__ran+='n98,'
+none|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering same|ran|n98,
+none|window|member|HTMLElement.innerText = string, the default policy answering null, then connected|result|ok string self.__ran+='n99,'
+none|window|member|HTMLElement.innerText = string, the default policy answering null, then connected|ran|n99,
+none|window|member|HTMLElement.innerText = string, the default policy answering null, connected before|result|ok string self.__ran+='n100,'
+none|window|member|HTMLElement.innerText = string, the default policy answering null, connected before|ran|n100,
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n101,'
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, then connected|ran|n101,
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, connected before|result|ok string self.__ran+='n102,'
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, connected before|ran|n102,
+none|window|member|HTMLElement.innerText = null, the default policy answering null, then connected|result|ok string 
+none|window|member|HTMLElement.innerText = null, the default policy answering null, connected before|result|ok string 
+none|window|member|HTMLElement.innerText = undefined, the default policy answering null, then connected|result|ok string undefined
+none|window|member|HTMLElement.innerText = undefined, the default policy answering null, connected before|result|ok string undefined
+none|window|member|HTMLElement.innerText = an object, the default policy answering null, then connected|result|ok string self.__ran+='n107,'
+none|window|member|HTMLElement.innerText = an object, the default policy answering null, then connected|calls|toString
+none|window|member|HTMLElement.innerText = an object, the default policy answering null, then connected|ran|n107,
+none|window|member|HTMLElement.innerText = an object, the default policy answering null, connected before|result|ok string self.__ran+='n108,'
+none|window|member|HTMLElement.innerText = an object, the default policy answering null, connected before|calls|toString
+none|window|member|HTMLElement.innerText = an object, the default policy answering null, connected before|ran|n108,
+none|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering null|result|ok string self.__ran+='n109,'
+none|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering null|ran|n109,
+none|window|member|HTMLElement.innerText = string, the default policy answering change, then connected|result|ok string self.__ran+='n110,'
+none|window|member|HTMLElement.innerText = string, the default policy answering change, then connected|ran|n110,
+none|window|member|HTMLElement.innerText = string, the default policy answering change, connected before|result|ok string self.__ran+='n111,'
+none|window|member|HTMLElement.innerText = string, the default policy answering change, connected before|ran|n111,
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, then connected|result|ok string self.__ran+='n112,'
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, then connected|ran|n112,
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, connected before|result|ok string self.__ran+='n113,'
+none|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, connected before|ran|n113,
+none|window|member|HTMLElement.innerText = null, the default policy answering change, then connected|result|ok string 
+none|window|member|HTMLElement.innerText = null, the default policy answering change, connected before|result|ok string 
+none|window|member|HTMLElement.innerText = undefined, the default policy answering change, then connected|result|ok string undefined
+none|window|member|HTMLElement.innerText = undefined, the default policy answering change, connected before|result|ok string undefined
+none|window|member|HTMLElement.innerText = an object, the default policy answering change, then connected|result|ok string self.__ran+='n118,'
+none|window|member|HTMLElement.innerText = an object, the default policy answering change, then connected|calls|toString
+none|window|member|HTMLElement.innerText = an object, the default policy answering change, then connected|ran|n118,
+none|window|member|HTMLElement.innerText = an object, the default policy answering change, connected before|result|ok string self.__ran+='n119,'
+none|window|member|HTMLElement.innerText = an object, the default policy answering change, connected before|calls|toString
+none|window|member|HTMLElement.innerText = an object, the default policy answering change, connected before|ran|n119,
+none|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering change|result|ok string self.__ran+='n120,'
+none|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering change|ran|n120,
+none|window|empty|a script its parser gave text, taken out, connected, the default policy answering same|result|ok string 
+none|window|empty|a script its parser gave text, taken out, connected, the default policy answering same|calls|connected
+none|window|empty|the same, given its text again by a policy, the default policy answering same|result|ok string self.__ran+='old,'
+none|window|empty|the same, given its text again by a policy, the default policy answering same|calls|connected
+none|window|empty|the same, given its text again by a policy, the default policy answering same|ran|old,
+none|window|empty|the same, with its type still one that does not run, the default policy answering same|result|ok string 
+none|window|empty|a made script connected, the default policy answering same|result|ok undefined undefined
+none|window|empty|a made script connected, the default policy answering same|calls|connected
+none|window|empty|a made script given a trusted text, taken out, connected, the default policy answering same|result|ok undefined undefined
+none|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering same|result|ok undefined undefined
+none|window|empty|a made script given a text node, taken out, connected, the default policy answering same|result|ok undefined undefined
+none|window|empty|a made script given a trusted text, then a trusted empty one, connected, the default policy answering same|result|ok undefined undefined
+none|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering same|result|ok undefined undefined
+none|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering same|calls|typed ; emptied ; moved
+none|window|empty|a script its parser gave text, taken out, connected, the default policy answering empty|result|ok string 
+none|window|empty|a script its parser gave text, taken out, connected, the default policy answering empty|calls|connected
+none|window|empty|the same, given its text again by a policy, the default policy answering empty|result|ok string self.__ran+='old,'
+none|window|empty|the same, given its text again by a policy, the default policy answering empty|calls|connected
+none|window|empty|the same, given its text again by a policy, the default policy answering empty|ran|old,
+none|window|empty|the same, with its type still one that does not run, the default policy answering empty|result|ok string 
+none|window|empty|a made script connected, the default policy answering empty|result|ok undefined undefined
+none|window|empty|a made script connected, the default policy answering empty|calls|connected
+none|window|empty|a made script given a trusted text, taken out, connected, the default policy answering empty|result|ok undefined undefined
+none|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering empty|result|ok undefined undefined
+none|window|empty|a made script given a text node, taken out, connected, the default policy answering empty|result|ok undefined undefined
+none|window|empty|a made script given a trusted text, then a trusted empty one, connected, the default policy answering empty|result|ok undefined undefined
+none|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering empty|result|ok undefined undefined
+none|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering empty|calls|typed ; emptied ; moved
+none|window|empty|a script its parser gave text, taken out, connected, the default policy answering change|result|ok string 
+none|window|empty|a script its parser gave text, taken out, connected, the default policy answering change|calls|connected
+none|window|empty|the same, given its text again by a policy, the default policy answering change|result|ok string self.__ran+='old,'
+none|window|empty|the same, given its text again by a policy, the default policy answering change|calls|connected
+none|window|empty|the same, given its text again by a policy, the default policy answering change|ran|old,
+none|window|empty|the same, with its type still one that does not run, the default policy answering change|result|ok string 
+none|window|empty|a made script connected, the default policy answering change|result|ok undefined undefined
+none|window|empty|a made script connected, the default policy answering change|calls|connected
+none|window|empty|a made script given a trusted text, taken out, connected, the default policy answering change|result|ok undefined undefined
+none|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering change|result|ok undefined undefined
+none|window|empty|a made script given a text node, taken out, connected, the default policy answering change|result|ok undefined undefined
+none|window|empty|a made script given a trusted text, then a trusted empty one, connected, the default policy answering change|result|ok undefined undefined
+none|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering change|result|ok undefined undefined
+none|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering change|calls|typed ; emptied ; moved
+none|window|empty|a script its parser gave text, taken out, connected, the default policy answering null|result|ok string 
+none|window|empty|a script its parser gave text, taken out, connected, the default policy answering null|calls|connected
+none|window|empty|the same, given its text again by a policy, the default policy answering null|result|ok string self.__ran+='old,'
+none|window|empty|the same, given its text again by a policy, the default policy answering null|calls|connected
+none|window|empty|the same, given its text again by a policy, the default policy answering null|ran|old,
+none|window|empty|the same, with its type still one that does not run, the default policy answering null|result|ok string 
+none|window|empty|a made script connected, the default policy answering null|result|ok undefined undefined
+none|window|empty|a made script connected, the default policy answering null|calls|connected
+none|window|empty|a made script given a trusted text, taken out, connected, the default policy answering null|result|ok undefined undefined
+none|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering null|result|ok undefined undefined
+none|window|empty|a made script given a text node, taken out, connected, the default policy answering null|result|ok undefined undefined
+none|window|empty|a made script given a trusted text, then a trusted empty one, connected, the default policy answering null|result|ok undefined undefined
+none|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering null|result|ok undefined undefined
+none|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering null|calls|typed ; emptied ; moved
+none|window|during|nothing while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|nothing while it is read, the default policy answering same|calls|changed so far ; first ; second ; another
+none|window|during|a text appended while it is read, the default policy answering same|result|ok string top.TTS.log('first');/*added*/top.TTS.log('second');
+none|window|during|a text appended while it is read, the default policy answering same|calls|changed so far ; first ; second ; another
+none|window|during|a comment appended while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|a comment appended while it is read, the default policy answering same|calls|changed so far ; first ; second ; another
+none|window|during|its data set while it is read, the default policy answering same|result|ok string top.TTS.log('set')/*top.TTS.log('second');
+none|window|during|its data set while it is read, the default policy answering same|calls|changed so far ; another
+none|window|during|its data set to what it was while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|its data set to what it was while it is read, the default policy answering same|calls|changed so far ; first ; second ; another
+none|window|during|its text given by a policy while it is read, the default policy answering same|result|ok string top.TTS.log('given');top.TTS.log('second');
+none|window|during|its text given by a policy while it is read, the default policy answering same|calls|changed so far ; given ; second ; another
+none|window|during|its text given by a policy, then a text appended while it is read, the default policy answering same|result|ok string top.TTS.log('given');/*added*/top.TTS.log('second');
+none|window|during|its text given by a policy, then a text appended while it is read, the default policy answering same|calls|changed so far ; given ; second ; another
+none|window|during|its text removed while it is read, the default policy answering same|result|ok string top.TTS.log('second');
+none|window|during|its text removed while it is read, the default policy answering same|calls|changed so far ; second ; another
+none|window|during|it was taken out and put back while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|it was taken out and put back while it is read, the default policy answering same|calls|changed so far ; first ; second ; another
+none|window|during|it was taken out while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|it was taken out while it is read, the default policy answering same|calls|changed so far ; another
+none|window|during|nothing while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|nothing while it is read, the default policy answering null|calls|changed so far ; first ; second ; another
+none|window|during|a text appended while it is read, the default policy answering null|result|ok string top.TTS.log('first');/*added*/top.TTS.log('second');
+none|window|during|a text appended while it is read, the default policy answering null|calls|changed so far ; first ; second ; another
+none|window|during|a comment appended while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|a comment appended while it is read, the default policy answering null|calls|changed so far ; first ; second ; another
+none|window|during|its data set while it is read, the default policy answering null|result|ok string top.TTS.log('set')/*top.TTS.log('second');
+none|window|during|its data set while it is read, the default policy answering null|calls|changed so far ; another
+none|window|during|its data set to what it was while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|its data set to what it was while it is read, the default policy answering null|calls|changed so far ; first ; second ; another
+none|window|during|its text given by a policy while it is read, the default policy answering null|result|ok string top.TTS.log('given');top.TTS.log('second');
+none|window|during|its text given by a policy while it is read, the default policy answering null|calls|changed so far ; given ; second ; another
+none|window|during|its text given by a policy, then a text appended while it is read, the default policy answering null|result|ok string top.TTS.log('given');/*added*/top.TTS.log('second');
+none|window|during|its text given by a policy, then a text appended while it is read, the default policy answering null|calls|changed so far ; given ; second ; another
+none|window|during|its text removed while it is read, the default policy answering null|result|ok string top.TTS.log('second');
+none|window|during|its text removed while it is read, the default policy answering null|calls|changed so far ; second ; another
+none|window|during|it was taken out and put back while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|it was taken out and put back while it is read, the default policy answering null|calls|changed so far ; first ; second ; another
+none|window|during|it was taken out while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|it was taken out while it is read, the default policy answering null|calls|changed so far ; another
+none|window|during|nothing while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|nothing while it is read, the default policy answering change|calls|changed so far ; first ; second ; another
+none|window|during|a text appended while it is read, the default policy answering change|result|ok string top.TTS.log('first');/*added*/top.TTS.log('second');
+none|window|during|a text appended while it is read, the default policy answering change|calls|changed so far ; first ; second ; another
+none|window|during|a comment appended while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|a comment appended while it is read, the default policy answering change|calls|changed so far ; first ; second ; another
+none|window|during|its data set while it is read, the default policy answering change|result|ok string top.TTS.log('set')/*top.TTS.log('second');
+none|window|during|its data set while it is read, the default policy answering change|calls|changed so far ; another
+none|window|during|its data set to what it was while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|its data set to what it was while it is read, the default policy answering change|calls|changed so far ; first ; second ; another
+none|window|during|its text given by a policy while it is read, the default policy answering change|result|ok string top.TTS.log('given');top.TTS.log('second');
+none|window|during|its text given by a policy while it is read, the default policy answering change|calls|changed so far ; given ; second ; another
+none|window|during|its text given by a policy, then a text appended while it is read, the default policy answering change|result|ok string top.TTS.log('given');/*added*/top.TTS.log('second');
+none|window|during|its text given by a policy, then a text appended while it is read, the default policy answering change|calls|changed so far ; given ; second ; another
+none|window|during|its text removed while it is read, the default policy answering change|result|ok string top.TTS.log('second');
+none|window|during|its text removed while it is read, the default policy answering change|calls|changed so far ; second ; another
+none|window|during|it was taken out and put back while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|it was taken out and put back while it is read, the default policy answering change|calls|changed so far ; first ; second ; another
+none|window|during|it was taken out while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+none|window|during|it was taken out while it is read, the default policy answering change|calls|changed so far ; another
+req|window|member|a script's own members of text|result|ok string text textContent innerText
+req|window|member|HTMLScriptElement.textContent: its shape|result|ok string get textContent 0 set textContent 1 true true
+req|window|member|HTMLScriptElement.textContent read on a div|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.textContent set on a div|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.textContent read on an SVG script|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.textContent set on an SVG script|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.textContent read on a text node|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.textContent set on a text node|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.textContent read on an object|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.textContent set on an object|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.textContent set with no argument|result|ok undefined undefined
+req|window|member|HTMLScriptElement.textContent set with no argument|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering same, then connected|result|ok string self.__ran+='n1,'
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering same, then connected|calls|script(self.__ran+='n1,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering same, then connected|ran|n1,
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering same, connected before|result|ok string self.__ran+='n2,'
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering same, connected before|calls|script(self.__ran+='n2,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering same, connected before|ran|n2,
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n3,'
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering same, then connected|ran|n3,
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering same, connected before|result|ok string self.__ran+='n4,'
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering same, connected before|ran|n4,
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering same, then connected|result|ok string 
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering same, then connected|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering same, connected before|result|ok string 
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering same, connected before|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering same, then connected|result|ok string 
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering same, then connected|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering same, connected before|result|ok string 
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering same, connected before|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, then connected|result|ok string self.__ran+='n9,'
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, then connected|calls|toString ; script(self.__ran+='n9,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, then connected|ran|n9,
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, connected before|result|ok string self.__ran+='n10,'
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, connected before|calls|toString ; script(self.__ran+='n10,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering same, connected before|ran|n10,
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering same|result|ok string self.__ran+='n11,'
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering same|calls|script(self.__ran+='n11,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering same|ran|n11,
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering null, then connected|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering null, then connected|calls|script(self.__ran+='n12,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\pself.__ran+='n12,' target=#document
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering null, connected before|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering null, connected before|calls|script(self.__ran+='n13,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\pself.__ran+='n13,' target=#document
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n14,'
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering null, then connected|ran|n14,
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering null, connected before|result|ok string self.__ran+='n15,'
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering null, connected before|ran|n15,
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering null, then connected|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering null, then connected|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\p target=#document
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering null, connected before|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering null, connected before|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\p target=#document
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering null, then connected|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering null, then connected|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\p target=#document
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering null, connected before|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering null, connected before|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\p target=#document
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, then connected|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, then connected|calls|toString ; script(self.__ran+='n20,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\pself.__ran+='n20,' target=#document
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, connected before|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, connected before|calls|toString ; script(self.__ran+='n21,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\pself.__ran+='n21,' target=#document
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering null|result|throws TypeError: Failed to set the 'textContent' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering null|calls|script(self.__ran+='n22,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement textContent\pself.__ran+='n22,' target=#document
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering change, then connected|result|ok string self.__ran+='n23,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering change, then connected|calls|script(self.__ran+='n23,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering change, then connected|ran|n23,C,
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering change, connected before|result|ok string self.__ran+='n24,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering change, connected before|calls|script(self.__ran+='n24,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = string, the default policy answering change, connected before|ran|n24,C,
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering change, then connected|result|ok string self.__ran+='n25,'
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering change, then connected|ran|n25,
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering change, connected before|result|ok string self.__ran+='n26,'
+req|window|member|HTMLScriptElement.textContent = TrustedScript, the default policy answering change, connected before|ran|n26,
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering change, then connected|result|ok string ;self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering change, then connected|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering change, then connected|ran|C,
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering change, connected before|result|ok string ;self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering change, connected before|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = null, the default policy answering change, connected before|ran|C,
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering change, then connected|result|ok string ;self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering change, then connected|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering change, then connected|ran|C,
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering change, connected before|result|ok string ;self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering change, connected before|calls|script(, TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = undefined, the default policy answering change, connected before|ran|C,
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, then connected|result|ok string self.__ran+='n31,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, then connected|calls|toString ; script(self.__ran+='n31,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, then connected|ran|n31,C,
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, connected before|result|ok string self.__ran+='n32,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, connected before|calls|toString ; script(self.__ran+='n32,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = an object, the default policy answering change, connected before|ran|n32,C,
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering change|result|ok string self.__ran+='n33,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering change|calls|script(self.__ran+='n33,', TrustedScript, HTMLScriptElement textContent)
+req|window|member|HTMLScriptElement.textContent = the text a trusted one had, the default policy answering change|ran|n33,C,
+req|window|member|HTMLScriptElement.innerText: its shape|result|ok string get innerText 0 set innerText 1 true true
+req|window|member|HTMLScriptElement.innerText read on a div|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.innerText set on a div|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.innerText read on an SVG script|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.innerText set on an SVG script|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.innerText read on a text node|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.innerText set on a text node|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.innerText read on an object|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.innerText set on an object|result|throws TypeError: Illegal invocation
+req|window|member|HTMLScriptElement.innerText set with no argument|result|ok undefined undefined
+req|window|member|HTMLScriptElement.innerText set with no argument|calls|script(undefined, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering same, then connected|result|ok string self.__ran+='n34,'
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering same, then connected|calls|script(self.__ran+='n34,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering same, then connected|ran|n34,
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering same, connected before|result|ok string self.__ran+='n35,'
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering same, connected before|calls|script(self.__ran+='n35,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering same, connected before|ran|n35,
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n36,'
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering same, then connected|ran|n36,
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering same, connected before|result|ok string self.__ran+='n37,'
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering same, connected before|ran|n37,
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering same, then connected|result|ok string 
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering same, then connected|calls|script(, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering same, connected before|result|ok string 
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering same, connected before|calls|script(, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering same, then connected|result|ok string undefined
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering same, then connected|calls|script(undefined, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering same, connected before|result|ok string undefined
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering same, connected before|calls|script(undefined, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, then connected|result|ok string self.__ran+='n42,'
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, then connected|calls|toString ; script(self.__ran+='n42,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, then connected|ran|n42,
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, connected before|result|ok string self.__ran+='n43,'
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, connected before|calls|toString ; script(self.__ran+='n43,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering same, connected before|ran|n43,
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering same|result|ok string self.__ran+='n44,'
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering same|calls|script(self.__ran+='n44,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering same|ran|n44,
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering null, then connected|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering null, then connected|calls|script(self.__ran+='n45,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\pself.__ran+='n45,' target=#document
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering null, connected before|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering null, connected before|calls|script(self.__ran+='n46,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\pself.__ran+='n46,' target=#document
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n47,'
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering null, then connected|ran|n47,
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering null, connected before|result|ok string self.__ran+='n48,'
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering null, connected before|ran|n48,
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering null, then connected|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering null, then connected|calls|script(, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\p target=#document
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering null, connected before|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering null, connected before|calls|script(, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\p target=#document
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering null, then connected|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering null, then connected|calls|script(undefined, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\pundefined target=#document
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering null, connected before|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering null, connected before|calls|script(undefined, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\pundefined target=#document
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, then connected|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, then connected|calls|toString ; script(self.__ran+='n53,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\pself.__ran+='n53,' target=#document
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, connected before|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, connected before|calls|toString ; script(self.__ran+='n54,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\pself.__ran+='n54,' target=#document
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering null|result|throws TypeError: Failed to set the 'innerText' property on 'HTMLScriptElement': This document requires 'TrustedScript' assignment and the 'default' policy failed to execute.
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering null|calls|script(self.__ran+='n55,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement innerText\pself.__ran+='n55,' target=#document
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering change, then connected|result|ok string self.__ran+='n56,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering change, then connected|calls|script(self.__ran+='n56,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering change, then connected|ran|n56,C,
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering change, connected before|result|ok string self.__ran+='n57,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering change, connected before|calls|script(self.__ran+='n57,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = string, the default policy answering change, connected before|ran|n57,C,
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering change, then connected|result|ok string self.__ran+='n58,'
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering change, then connected|ran|n58,
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering change, connected before|result|ok string self.__ran+='n59,'
+req|window|member|HTMLScriptElement.innerText = TrustedScript, the default policy answering change, connected before|ran|n59,
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering change, then connected|result|ok string ;self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering change, then connected|calls|script(, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering change, then connected|ran|C,
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering change, connected before|result|ok string ;self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering change, connected before|calls|script(, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = null, the default policy answering change, connected before|ran|C,
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering change, then connected|result|ok string undefined;self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering change, then connected|calls|script(undefined, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering change, then connected|ran|C,
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering change, connected before|result|ok string undefined;self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering change, connected before|calls|script(undefined, TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = undefined, the default policy answering change, connected before|ran|C,
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, then connected|result|ok string self.__ran+='n64,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, then connected|calls|toString ; script(self.__ran+='n64,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, then connected|ran|n64,C,
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, connected before|result|ok string self.__ran+='n65,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, connected before|calls|toString ; script(self.__ran+='n65,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = an object, the default policy answering change, connected before|ran|n65,C,
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering change|result|ok string self.__ran+='n66,';self.__ran+='C,';void 0
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering change|calls|script(self.__ran+='n66,', TrustedScript, HTMLScriptElement innerText)
+req|window|member|HTMLScriptElement.innerText = the text a trusted one had, the default policy answering change|ran|n66,C,
+req|window|member|Node.textContent: its shape|result|ok string get textContent 0 set textContent 1 true true
+req|window|member|Node.textContent read on a div|result|ok string 
+req|window|member|Node.textContent set on a div|result|ok string x
+req|window|member|Node.textContent read on an SVG script|result|ok string 
+req|window|member|Node.textContent set on an SVG script|result|ok string x
+req|window|member|Node.textContent read on a text node|result|ok string t
+req|window|member|Node.textContent set on a text node|result|ok string x
+req|window|member|Node.textContent read on an object|result|throws TypeError: Illegal invocation
+req|window|member|Node.textContent set on an object|result|throws TypeError: Illegal invocation
+req|window|member|Node.textContent = string, the default policy answering same, then connected|result|ok string self.__ran+='n67,'
+req|window|member|Node.textContent = string, the default policy answering same, then connected|calls|script(self.__ran+='n67,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = string, the default policy answering same, then connected|ran|n67,
+req|window|member|Node.textContent = string, the default policy answering same, connected before|result|ok string self.__ran+='n68,'
+req|window|member|Node.textContent = string, the default policy answering same, connected before|calls|script(self.__ran+='n68,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = string, the default policy answering same, connected before|ran|n68,
+req|window|member|Node.textContent = TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n69,'
+req|window|member|Node.textContent = TrustedScript, the default policy answering same, then connected|calls|script(self.__ran+='n69,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = TrustedScript, the default policy answering same, then connected|ran|n69,
+req|window|member|Node.textContent = TrustedScript, the default policy answering same, connected before|result|ok string self.__ran+='n70,'
+req|window|member|Node.textContent = TrustedScript, the default policy answering same, connected before|calls|script(self.__ran+='n70,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = TrustedScript, the default policy answering same, connected before|ran|n70,
+req|window|member|Node.textContent = an object, the default policy answering same, then connected|result|ok string self.__ran+='n71,'
+req|window|member|Node.textContent = an object, the default policy answering same, then connected|calls|toString ; script(self.__ran+='n71,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = an object, the default policy answering same, then connected|ran|n71,
+req|window|member|Node.textContent = an object, the default policy answering same, connected before|result|ok string self.__ran+='n72,'
+req|window|member|Node.textContent = an object, the default policy answering same, connected before|calls|toString ; script(self.__ran+='n72,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = an object, the default policy answering same, connected before|ran|n72,
+req|window|member|Node.textContent = the text a trusted one had, the default policy answering same|result|ok string self.__ran+='n73,'
+req|window|member|Node.textContent = the text a trusted one had, the default policy answering same|ran|n73,
+req|window|member|Node.textContent = string, the default policy answering null, then connected|result|ok string self.__ran+='n74,'
+req|window|member|Node.textContent = string, the default policy answering null, then connected|calls|script(self.__ran+='n74,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n74,' target=#document
+req|window|member|Node.textContent = string, the default policy answering null, connected before|result|ok string self.__ran+='n75,'
+req|window|member|Node.textContent = string, the default policy answering null, connected before|calls|script(self.__ran+='n75,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = string, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n75,' target=#document
+req|window|member|Node.textContent = TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n76,'
+req|window|member|Node.textContent = TrustedScript, the default policy answering null, then connected|calls|script(self.__ran+='n76,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = TrustedScript, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n76,' target=#document
+req|window|member|Node.textContent = TrustedScript, the default policy answering null, connected before|result|ok string self.__ran+='n77,'
+req|window|member|Node.textContent = TrustedScript, the default policy answering null, connected before|calls|script(self.__ran+='n77,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = TrustedScript, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n77,' target=#document
+req|window|member|Node.textContent = an object, the default policy answering null, then connected|result|ok string self.__ran+='n78,'
+req|window|member|Node.textContent = an object, the default policy answering null, then connected|calls|toString ; script(self.__ran+='n78,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = an object, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n78,' target=#document
+req|window|member|Node.textContent = an object, the default policy answering null, connected before|result|ok string self.__ran+='n79,'
+req|window|member|Node.textContent = an object, the default policy answering null, connected before|calls|toString ; script(self.__ran+='n79,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = an object, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n79,' target=#document
+req|window|member|Node.textContent = the text a trusted one had, the default policy answering null|result|ok string self.__ran+='n80,'
+req|window|member|Node.textContent = the text a trusted one had, the default policy answering null|ran|n80,
+req|window|member|Node.textContent = string, the default policy answering change, then connected|result|ok string self.__ran+='n81,'
+req|window|member|Node.textContent = string, the default policy answering change, then connected|calls|script(self.__ran+='n81,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = string, the default policy answering change, then connected|ran|n81,C,
+req|window|member|Node.textContent = string, the default policy answering change, connected before|result|ok string self.__ran+='n82,'
+req|window|member|Node.textContent = string, the default policy answering change, connected before|calls|script(self.__ran+='n82,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = string, the default policy answering change, connected before|ran|n82,C,
+req|window|member|Node.textContent = TrustedScript, the default policy answering change, then connected|result|ok string self.__ran+='n83,'
+req|window|member|Node.textContent = TrustedScript, the default policy answering change, then connected|calls|script(self.__ran+='n83,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = TrustedScript, the default policy answering change, then connected|ran|n83,C,
+req|window|member|Node.textContent = TrustedScript, the default policy answering change, connected before|result|ok string self.__ran+='n84,'
+req|window|member|Node.textContent = TrustedScript, the default policy answering change, connected before|calls|script(self.__ran+='n84,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = TrustedScript, the default policy answering change, connected before|ran|n84,C,
+req|window|member|Node.textContent = an object, the default policy answering change, then connected|result|ok string self.__ran+='n85,'
+req|window|member|Node.textContent = an object, the default policy answering change, then connected|calls|toString ; script(self.__ran+='n85,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = an object, the default policy answering change, then connected|ran|n85,C,
+req|window|member|Node.textContent = an object, the default policy answering change, connected before|result|ok string self.__ran+='n86,'
+req|window|member|Node.textContent = an object, the default policy answering change, connected before|calls|toString ; script(self.__ran+='n86,', TrustedScript, HTMLScriptElement text)
+req|window|member|Node.textContent = an object, the default policy answering change, connected before|ran|n86,C,
+req|window|member|Node.textContent = the text a trusted one had, the default policy answering change|result|ok string self.__ran+='n87,'
+req|window|member|Node.textContent = the text a trusted one had, the default policy answering change|ran|n87,
+req|window|member|HTMLElement.innerText: its shape|result|ok string get innerText 0 set innerText 1 true true
+req|window|member|HTMLElement.innerText read on a div|result|ok string 
+req|window|member|HTMLElement.innerText set on a div|result|ok string x
+req|window|member|HTMLElement.innerText read on an SVG script|result|throws TypeError: Illegal invocation
+req|window|member|HTMLElement.innerText set on an SVG script|result|throws TypeError: Illegal invocation
+req|window|member|HTMLElement.innerText read on a text node|result|throws TypeError: Illegal invocation
+req|window|member|HTMLElement.innerText set on a text node|result|throws TypeError: Illegal invocation
+req|window|member|HTMLElement.innerText read on an object|result|throws TypeError: Illegal invocation
+req|window|member|HTMLElement.innerText set on an object|result|throws TypeError: Illegal invocation
+req|window|member|HTMLElement.innerText set with no argument|result|ok undefined undefined
+req|window|member|HTMLElement.innerText = string, the default policy answering same, then connected|result|ok string self.__ran+='n88,'
+req|window|member|HTMLElement.innerText = string, the default policy answering same, then connected|calls|script(self.__ran+='n88,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = string, the default policy answering same, then connected|ran|n88,
+req|window|member|HTMLElement.innerText = string, the default policy answering same, connected before|result|ok string self.__ran+='n89,'
+req|window|member|HTMLElement.innerText = string, the default policy answering same, connected before|calls|script(self.__ran+='n89,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = string, the default policy answering same, connected before|ran|n89,
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, then connected|result|ok string self.__ran+='n90,'
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, then connected|calls|script(self.__ran+='n90,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, then connected|ran|n90,
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, connected before|result|ok string self.__ran+='n91,'
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, connected before|calls|script(self.__ran+='n91,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering same, connected before|ran|n91,
+req|window|member|HTMLElement.innerText = null, the default policy answering same, then connected|result|ok string 
+req|window|member|HTMLElement.innerText = null, the default policy answering same, connected before|result|ok string 
+req|window|member|HTMLElement.innerText = undefined, the default policy answering same, then connected|result|ok string undefined
+req|window|member|HTMLElement.innerText = undefined, the default policy answering same, then connected|calls|script(undefined, TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = undefined, the default policy answering same, connected before|result|ok string undefined
+req|window|member|HTMLElement.innerText = undefined, the default policy answering same, connected before|calls|script(undefined, TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = an object, the default policy answering same, then connected|result|ok string self.__ran+='n96,'
+req|window|member|HTMLElement.innerText = an object, the default policy answering same, then connected|calls|toString ; script(self.__ran+='n96,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = an object, the default policy answering same, then connected|ran|n96,
+req|window|member|HTMLElement.innerText = an object, the default policy answering same, connected before|result|ok string self.__ran+='n97,'
+req|window|member|HTMLElement.innerText = an object, the default policy answering same, connected before|calls|toString ; script(self.__ran+='n97,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = an object, the default policy answering same, connected before|ran|n97,
+req|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering same|result|ok string self.__ran+='n98,'
+req|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering same|ran|n98,
+req|window|member|HTMLElement.innerText = string, the default policy answering null, then connected|result|ok string self.__ran+='n99,'
+req|window|member|HTMLElement.innerText = string, the default policy answering null, then connected|calls|script(self.__ran+='n99,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = string, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n99,' target=#document
+req|window|member|HTMLElement.innerText = string, the default policy answering null, connected before|result|ok string self.__ran+='n100,'
+req|window|member|HTMLElement.innerText = string, the default policy answering null, connected before|calls|script(self.__ran+='n100,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = string, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n100,' target=#document
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, then connected|result|ok string self.__ran+='n101,'
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, then connected|calls|script(self.__ran+='n101,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n101,' target=#document
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, connected before|result|ok string self.__ran+='n102,'
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, connected before|calls|script(self.__ran+='n102,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n102,' target=#document
+req|window|member|HTMLElement.innerText = null, the default policy answering null, then connected|result|ok string 
+req|window|member|HTMLElement.innerText = null, the default policy answering null, connected before|result|ok string 
+req|window|member|HTMLElement.innerText = undefined, the default policy answering null, then connected|result|ok string undefined
+req|window|member|HTMLElement.innerText = undefined, the default policy answering null, then connected|calls|script(undefined, TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = undefined, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pundefined target=#document
+req|window|member|HTMLElement.innerText = undefined, the default policy answering null, connected before|result|ok string undefined
+req|window|member|HTMLElement.innerText = undefined, the default policy answering null, connected before|calls|script(undefined, TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = undefined, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pundefined target=#document
+req|window|member|HTMLElement.innerText = an object, the default policy answering null, then connected|result|ok string self.__ran+='n107,'
+req|window|member|HTMLElement.innerText = an object, the default policy answering null, then connected|calls|toString ; script(self.__ran+='n107,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = an object, the default policy answering null, then connected|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n107,' target=#document
+req|window|member|HTMLElement.innerText = an object, the default policy answering null, connected before|result|ok string self.__ran+='n108,'
+req|window|member|HTMLElement.innerText = an object, the default policy answering null, connected before|calls|toString ; script(self.__ran+='n108,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = an object, the default policy answering null, connected before|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\pself.__ran+='n108,' target=#document
+req|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering null|result|ok string self.__ran+='n109,'
+req|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering null|ran|n109,
+req|window|member|HTMLElement.innerText = string, the default policy answering change, then connected|result|ok string self.__ran+='n110,'
+req|window|member|HTMLElement.innerText = string, the default policy answering change, then connected|calls|script(self.__ran+='n110,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = string, the default policy answering change, then connected|ran|n110,C,
+req|window|member|HTMLElement.innerText = string, the default policy answering change, connected before|result|ok string self.__ran+='n111,'
+req|window|member|HTMLElement.innerText = string, the default policy answering change, connected before|calls|script(self.__ran+='n111,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = string, the default policy answering change, connected before|ran|n111,C,
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, then connected|result|ok string self.__ran+='n112,'
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, then connected|calls|script(self.__ran+='n112,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, then connected|ran|n112,C,
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, connected before|result|ok string self.__ran+='n113,'
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, connected before|calls|script(self.__ran+='n113,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = TrustedScript, the default policy answering change, connected before|ran|n113,C,
+req|window|member|HTMLElement.innerText = null, the default policy answering change, then connected|result|ok string 
+req|window|member|HTMLElement.innerText = null, the default policy answering change, connected before|result|ok string 
+req|window|member|HTMLElement.innerText = undefined, the default policy answering change, then connected|result|ok string undefined
+req|window|member|HTMLElement.innerText = undefined, the default policy answering change, then connected|calls|script(undefined, TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = undefined, the default policy answering change, then connected|ran|C,
+req|window|member|HTMLElement.innerText = undefined, the default policy answering change, connected before|result|ok string undefined
+req|window|member|HTMLElement.innerText = undefined, the default policy answering change, connected before|calls|script(undefined, TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = undefined, the default policy answering change, connected before|ran|C,
+req|window|member|HTMLElement.innerText = an object, the default policy answering change, then connected|result|ok string self.__ran+='n118,'
+req|window|member|HTMLElement.innerText = an object, the default policy answering change, then connected|calls|toString ; script(self.__ran+='n118,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = an object, the default policy answering change, then connected|ran|n118,C,
+req|window|member|HTMLElement.innerText = an object, the default policy answering change, connected before|result|ok string self.__ran+='n119,'
+req|window|member|HTMLElement.innerText = an object, the default policy answering change, connected before|calls|toString ; script(self.__ran+='n119,', TrustedScript, HTMLScriptElement text)
+req|window|member|HTMLElement.innerText = an object, the default policy answering change, connected before|ran|n119,C,
+req|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering change|result|ok string self.__ran+='n120,'
+req|window|member|HTMLElement.innerText = the text a trusted one had, the default policy answering change|ran|n120,
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering same|result|ok string 
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering same|calls|script(, TrustedScript, HTMLScriptElement text) ; connected
+req|window|empty|the same, given its text again by a policy, the default policy answering same|result|ok string self.__ran+='old,'
+req|window|empty|the same, given its text again by a policy, the default policy answering same|calls|script(, TrustedScript, HTMLScriptElement text) ; connected
+req|window|empty|the same, given its text again by a policy, the default policy answering same|ran|old,
+req|window|empty|the same, with its type still one that does not run, the default policy answering same|result|ok string 
+req|window|empty|the same, with its type still one that does not run, the default policy answering same|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script connected, the default policy answering same|result|ok undefined undefined
+req|window|empty|a made script connected, the default policy answering same|calls|connected
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering same|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering same|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering same|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering same|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script given a text node, taken out, connected, the default policy answering same|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, then a trusted empty one, connected, the default policy answering same|result|ok undefined undefined
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering same|result|ok undefined undefined
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering same|calls|typed ; emptied ; script(, TrustedScript, HTMLScriptElement text) ; moved
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering empty|result|ok string 
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering empty|calls|script(, TrustedScript, HTMLScriptElement text) ; connected
+req|window|empty|the same, given its text again by a policy, the default policy answering empty|result|ok string self.__ran+='old,'
+req|window|empty|the same, given its text again by a policy, the default policy answering empty|calls|script(, TrustedScript, HTMLScriptElement text) ; connected
+req|window|empty|the same, given its text again by a policy, the default policy answering empty|ran|old,
+req|window|empty|the same, with its type still one that does not run, the default policy answering empty|result|ok string 
+req|window|empty|the same, with its type still one that does not run, the default policy answering empty|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script connected, the default policy answering empty|result|ok undefined undefined
+req|window|empty|a made script connected, the default policy answering empty|calls|connected
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering empty|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering empty|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering empty|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering empty|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script given a text node, taken out, connected, the default policy answering empty|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, then a trusted empty one, connected, the default policy answering empty|result|ok undefined undefined
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering empty|result|ok undefined undefined
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering empty|calls|typed ; emptied ; script(, TrustedScript, HTMLScriptElement text) ; moved
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering change|result|ok string 
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering change|calls|script(, TrustedScript, HTMLScriptElement text) ; connected
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering change|ran|C,
+req|window|empty|the same, given its text again by a policy, the default policy answering change|result|ok string self.__ran+='old,'
+req|window|empty|the same, given its text again by a policy, the default policy answering change|calls|script(, TrustedScript, HTMLScriptElement text) ; connected
+req|window|empty|the same, given its text again by a policy, the default policy answering change|ran|C,
+req|window|empty|the same, with its type still one that does not run, the default policy answering change|result|ok string 
+req|window|empty|the same, with its type still one that does not run, the default policy answering change|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script connected, the default policy answering change|result|ok undefined undefined
+req|window|empty|a made script connected, the default policy answering change|calls|connected
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering change|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering change|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering change|ran|C,
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering change|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering change|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering change|ran|C,
+req|window|empty|a made script given a text node, taken out, connected, the default policy answering change|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, then a trusted empty one, connected, the default policy answering change|result|ok undefined undefined
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering change|result|ok undefined undefined
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering change|calls|typed ; emptied ; script(, TrustedScript, HTMLScriptElement text) ; moved
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering change|ran|C,
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering null|result|ok string 
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering null|calls|script(, TrustedScript, HTMLScriptElement text) ; connected
+req|window|empty|a script its parser gave text, taken out, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p target=#document
+req|window|empty|the same, given its text again by a policy, the default policy answering null|result|ok string self.__ran+='old,'
+req|window|empty|the same, given its text again by a policy, the default policy answering null|calls|script(, TrustedScript, HTMLScriptElement text) ; connected
+req|window|empty|the same, given its text again by a policy, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p target=#document
+req|window|empty|the same, given its text again by a policy, the default policy answering null|ran|old,
+req|window|empty|the same, with its type still one that does not run, the default policy answering null|result|ok string 
+req|window|empty|the same, with its type still one that does not run, the default policy answering null|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|the same, with its type still one that does not run, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p target=#document
+req|window|empty|a made script connected, the default policy answering null|result|ok undefined undefined
+req|window|empty|a made script connected, the default policy answering null|calls|connected
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering null|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering null|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script given a trusted text, taken out, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p target=#document
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering null|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering null|calls|script(, TrustedScript, HTMLScriptElement text)
+req|window|empty|a made script given a trusted text, its data emptied, connected, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p target=#document
+req|window|empty|a made script given a text node, taken out, connected, the default policy answering null|result|ok undefined undefined
+req|window|empty|a made script given a trusted text, then a trusted empty one, connected, the default policy answering null|result|ok undefined undefined
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering null|result|ok undefined undefined
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering null|calls|typed ; emptied ; script(, TrustedScript, HTMLScriptElement text) ; moved
+req|window|empty|a connected made script given a trusted text by textContent, taken out by a move, the default policy answering null|events|task enforce require-trusted-types-for trusted-types-sink sample=HTMLScriptElement text\p target=#document
+req|window|during|nothing while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|nothing while it is read, the default policy answering same|calls|changed so far ; first ; second ; another
+req|window|during|a text appended while it is read, the default policy answering same|result|ok string top.TTS.log('first');/*added*/top.TTS.log('second');
+req|window|during|a text appended while it is read, the default policy answering same|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');/*added*/top.TTS.log('second');) ; first ; second ; another
+req|window|during|a comment appended while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|a comment appended while it is read, the default policy answering same|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');top.TTS.log('second');) ; first ; second ; another
+req|window|during|its data set while it is read, the default policy answering same|result|ok string top.TTS.log('set')/*top.TTS.log('second');
+req|window|during|its data set while it is read, the default policy answering same|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('set')/*top.TTS.log('second');) ; another
+req|window|during|its data set to what it was while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|its data set to what it was while it is read, the default policy answering same|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');top.TTS.log('second');) ; first ; second ; another
+req|window|during|its text given by a policy while it is read, the default policy answering same|result|ok string top.TTS.log('given');top.TTS.log('second');
+req|window|during|its text given by a policy while it is read, the default policy answering same|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('given');top.TTS.log('second');) ; given ; second ; another
+req|window|during|its text given by a policy, then a text appended while it is read, the default policy answering same|result|ok string top.TTS.log('given');/*added*/top.TTS.log('second');
+req|window|during|its text given by a policy, then a text appended while it is read, the default policy answering same|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('given');/*added*/top.TTS.log('second');) ; given ; second ; another
+req|window|during|its text removed while it is read, the default policy answering same|result|ok string top.TTS.log('second');
+req|window|during|its text removed while it is read, the default policy answering same|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('second');) ; second ; another
+req|window|during|it was taken out and put back while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|it was taken out and put back while it is read, the default policy answering same|calls|changed so far ; first ; second ; another
+req|window|during|it was taken out while it is read, the default policy answering same|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|it was taken out while it is read, the default policy answering same|calls|changed so far ; another
+req|window|during|nothing while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|nothing while it is read, the default policy answering null|calls|changed so far ; first ; second ; another
+req|window|during|a text appended while it is read, the default policy answering null|result|ok string top.TTS.log('first');/*added*/top.TTS.log('second');
+req|window|during|a text appended while it is read, the default policy answering null|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');/*added*/top.TTS.log('second');) ; another
+req|window|during|a comment appended while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|a comment appended while it is read, the default policy answering null|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');top.TTS.log('second');) ; another
+req|window|during|its data set while it is read, the default policy answering null|result|ok string top.TTS.log('set')/*top.TTS.log('second');
+req|window|during|its data set while it is read, the default policy answering null|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('set')/*top.TTS.log('second');) ; another
+req|window|during|its data set to what it was while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|its data set to what it was while it is read, the default policy answering null|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');top.TTS.log('second');) ; another
+req|window|during|its text given by a policy while it is read, the default policy answering null|result|ok string top.TTS.log('given');top.TTS.log('second');
+req|window|during|its text given by a policy while it is read, the default policy answering null|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('given');top.TTS.log('second');) ; another
+req|window|during|its text given by a policy, then a text appended while it is read, the default policy answering null|result|ok string top.TTS.log('given');/*added*/top.TTS.log('second');
+req|window|during|its text given by a policy, then a text appended while it is read, the default policy answering null|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('given');/*added*/top.TTS.log('second');) ; another
+req|window|during|its text removed while it is read, the default policy answering null|result|ok string top.TTS.log('second');
+req|window|during|its text removed while it is read, the default policy answering null|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('second');) ; another
+req|window|during|it was taken out and put back while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|it was taken out and put back while it is read, the default policy answering null|calls|changed so far ; first ; second ; another
+req|window|during|it was taken out while it is read, the default policy answering null|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|it was taken out while it is read, the default policy answering null|calls|changed so far ; another
+req|window|during|nothing while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|nothing while it is read, the default policy answering change|calls|changed so far ; first ; second ; another
+req|window|during|a text appended while it is read, the default policy answering change|result|ok string top.TTS.log('first');/*added*/top.TTS.log('second');
+req|window|during|a text appended while it is read, the default policy answering change|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');/*added*/top.TTS.log('second');) ; first ; second ; changed ; another
+req|window|during|a comment appended while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|a comment appended while it is read, the default policy answering change|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');top.TTS.log('second');) ; first ; second ; changed ; another
+req|window|during|its data set while it is read, the default policy answering change|result|ok string top.TTS.log('set')/*top.TTS.log('second');
+req|window|during|its data set while it is read, the default policy answering change|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('set')/*top.TTS.log('second');) ; another
+req|window|during|its data set to what it was while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|its data set to what it was while it is read, the default policy answering change|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('first');top.TTS.log('second');) ; first ; second ; changed ; another
+req|window|during|its text given by a policy while it is read, the default policy answering change|result|ok string top.TTS.log('given');top.TTS.log('second');
+req|window|during|its text given by a policy while it is read, the default policy answering change|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('given');top.TTS.log('second');) ; given ; second ; changed ; another
+req|window|during|its text given by a policy, then a text appended while it is read, the default policy answering change|result|ok string top.TTS.log('given');/*added*/top.TTS.log('second');
+req|window|during|its text given by a policy, then a text appended while it is read, the default policy answering change|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('given');/*added*/top.TTS.log('second');) ; given ; second ; changed ; another
+req|window|during|its text removed while it is read, the default policy answering change|result|ok string top.TTS.log('second');
+req|window|during|its text removed while it is read, the default policy answering change|calls|changed so far ; frame HTMLScriptElement text (top.TTS.log('second');) ; second ; changed ; another
+req|window|during|it was taken out and put back while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|it was taken out and put back while it is read, the default policy answering change|calls|changed so far ; first ; second ; another
+req|window|during|it was taken out while it is read, the default policy answering change|result|ok string top.TTS.log('first');top.TTS.log('second');
+req|window|during|it was taken out while it is read, the default policy answering change|calls|changed so far ; another

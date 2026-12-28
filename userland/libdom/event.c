@@ -1029,7 +1029,12 @@ static int slot_compile_body(os64_dom_t *dom, JSContext *ctx, DValue *entry, DLi
         JS_FreeValue(ctx, parts[1]);
         return -1;
     }
+    /* The body was a Trusted Types sink's when its attribute was set, and
+     * is not judged again (TRUSTED_TYPES.md § 5.9, the rule for row 21).
+     * Nothing of the page's runs in this call. */
+    dom->trusted_handler = true;
     JSValue check = JS_CallConstructor(ctx, dom->function_ctor->value, 2, parts);
+    dom->trusted_handler = false;
     JS_FreeValue(ctx, parts[0]);
     JS_FreeValue(ctx, parts[1]);
     if (JS_IsException(check)) {
@@ -4205,10 +4210,9 @@ JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target,
 
 /* SECURITYPOLICYVIOLATIONEVENT (CSP Level 3 § 5.1): a family's interface
  * (families.c), made with the Trusted Types family, which makes its
- * prototype and calls these for its constructor and its members. Nothing
- * fires one while nothing is enforced (DEBTS.md, "Trusted Types: the API
- * is present and nothing is enforced"); a page may make one. Chrome 159 gives a constructed one
- * bubbles true, cancelable false and composed true whatever its init says
+ * prototype and calls these for its constructor and its members. The
+ * Trusted Types check fires one for each violation (trusted_check.c); a
+ * page may make one too. Chrome 159 gives a constructed one bubbles true, cancelable false and composed true whatever its init says
  * (TRUSTED_TYPES.md § 1.3, D6), and requires none of its init's members:
  * each absent one is "" or 0, and disposition "enforce". */
 
@@ -4342,6 +4346,34 @@ JSValue d_spve_construct(JSContext *ctx, JSValueConst new_target, int argc, JSVa
     event->composed = true;
     JS_FreeValue(ctx, event->detail[0]);
     event->detail[0] = fields;
+    return object;
+}
+
+JSValue d_spve_event_new(os64_dom_t *dom, JSContext *ctx, JSValue fields[D_SPVE_FIELDS])
+{
+    JSValue prototype = d_family_make(dom, ctx, D_FAMILY_TRUSTED_TYPES) < 0 ? JS_EXCEPTION
+        : d_family_prototype(dom, ctx, "SecurityPolicyViolationEvent");
+    JSValue object = JS_IsException(prototype) ? JS_EXCEPTION
+        : d_event_new_proto(dom, ctx, prototype, "securitypolicyviolation", true, false, true);
+    JS_FreeValue(ctx, prototype);
+    JSValue record = JS_IsException(object) ? JS_EXCEPTION : JS_NewObjectProto(ctx, JS_NULL);
+    bool failed = JS_IsException(record);
+    for (int i = 0; i < D_SPVE_FIELDS; i++) {
+        JSValue value = fields[i];
+        if (failed) JS_FreeValue(ctx, value);
+        else failed = JS_IsException(value) ||
+                      JS_DefinePropertyValueUint32(ctx, record, (uint32_t)i, value, JS_PROP_C_W_E) < 0;
+    }
+    if (failed) {
+        JS_FreeValue(ctx, record);
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    DEvent *event = JS_GetOpaque(object, dom->event_class);
+    event->spve_event = true;
+    event->composed = true;
+    JS_FreeValue(ctx, event->detail[0]);
+    event->detail[0] = record;
     return object;
 }
 

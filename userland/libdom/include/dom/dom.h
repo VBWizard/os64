@@ -292,7 +292,8 @@ typedef struct {
      * started and has a `src` or text, which the binding has now marked
      * started (NULL: nothing is marked and nothing is told). HTML returns
      * before that mark for a script with neither, which waits unmarked to
-     * be filled or connected again. The answer is RUN for a classic script
+     * be filled or connected again; so does one whose text the document's
+     * policies refuse (TRUSTED_TYPES.md). The answer is RUN for a classic script
      * with no `src` the host wants run: the binding runs its text in the
      * realm of the document it was connected to, inside the verb, under the open
      * turn's budget, with document.currentScript set to it, and reports
@@ -438,6 +439,18 @@ typedef struct {
      * one that does), and a word with WAY_SANDBOX_ORIGIN set is refused
      * with a tuple origin or none (BAD_ARGUMENT). A worker is made with 0. */
     uint32_t sandbox;
+    /* The policies the document is born with (way/csp.h): its response's,
+     * or the list it inherits (TRUSTED_TYPES.md § 5.3). BORROWED for the
+     * call: the binding takes a hold of its own, and os64_dom_policies
+     * answers what its document has from then on. NULL, the default, for
+     * none. `policies_asked` says the window showed a document before this
+     * one, never bound, whose list required Trusted Types: its default
+     * policy is asked from the start, as a kept window's is. */
+    struct way_csp_list *policies;
+    bool policies_asked;
+    /* The status its response had, which a violation of a policy names; 0,
+     * the default, for a document no response made. */
+    uint16_t response_status;
     /* For a frame's document: whether the document that holds the frame is
      * a secure context (os64_dom_secure_context). Said before the binding
      * is made, since what a secure context has is installed once; read for
@@ -896,6 +909,16 @@ os64_dom_child_t os64_dom_create_child(os64_dom_cluster_t *, os64_html_document_
 void os64_dom_cluster_drain(os64_dom_cluster_t *);
 void os64_dom_cluster_free(os64_dom_cluster_t *);
 os64_dom_cluster_limits_t os64_dom_cluster_bytes(const os64_dom_cluster_t *);
+
+/* The policies of the document this binding shows, as they stand now
+ * (options.policies, then what its `<meta>` elements add): what a document
+ * that inherits its list is given. Borrowed until a task next runs or the
+ * binding goes; NULL for none. */
+struct way_csp_list *os64_dom_policies(const os64_dom_t *);
+/* The same for a document with no binding: `list`, whose hold is consumed,
+ * with the policies of the `<meta>` elements in its head as it stands. The
+ * answer's hold is the caller's; NULL for none. */
+struct way_csp_list *os64_dom_head_policies(const os64_html_document_t *document, struct way_csp_list *list);
 
 /* Owner-thread document departure. Mark is allocation-free and idempotent;
  * it stops new activity, including when called from a native callback, but
@@ -2479,6 +2502,30 @@ int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
  * if a script fills it, or connects it again, later. It needs no
  * binding, so a host that has made none yet asks it too. */
 bool os64_dom_script_parsed(const os64_html_node_t *node);
+/* The text to run `script` with, asked inside options.script_connected:
+ * NULL for its own child text, or the text the document's default policy
+ * answered for it (TRUSTED_TYPES.md § 5.10), `*length` bytes ending in a NUL
+ * and borrowed for the call. */
+const char *os64_dom_script_text(const os64_dom_t *dom, const os64_html_node_t *script, size_t *length);
+/* Whether the document asks about `script`'s text before it runs: asked by a
+ * host whose parser hands a script over, before it is started, since what
+ * changed it while it was read may have been a script. */
+bool os64_dom_script_asks(const os64_dom_t *dom, const os64_html_node_t *script);
+/* Asked before code the host holds as text runs in this document, as one
+ * task: with `script` NULL a `javascript:` address's (`source`, decoded;
+ * TRUSTED_TYPES.md § 5.6), else the text of a script the document's parser
+ * handed over and os64_dom_script_asks was true for. The answer is whether
+ * it runs. Such a script is left unstarted whatever the answer, unless what
+ * the policy did started it; the answer is false as well when it is no
+ * longer connected in this document or no longer of a script type, and the
+ * host reads again its `src` and its kind, then starts it.
+ * `*text` is what runs instead, os64_malloc'd and the caller's, `*length`
+ * bytes ending in a NUL, or NULL for the source as it was. False when the
+ * document's policies refuse it, its default policy throws, or the task
+ * could not run (`outcome` says which); true at once, with no task, for a
+ * document that asks nothing. Owner thread, between tasks. */
+bool os64_dom_source_judged(os64_dom_t *dom, const os64_html_node_t *script, const char *source,
+                            size_t source_length, char **text, size_t *length, os64_js_outcome_t *outcome);
 /* Whether a Content-Type value (`length` bytes) names JavaScript: its
  * essence, before any `;` and without the white space around it, in any
  * case, is one of the same sixteen essences a script's type is judged by.

@@ -24,7 +24,7 @@ cc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
    -I userland/apps/yonder -I userland/libway/include -I userland/libfetch/include \
    -I userland/libhtml/include -I userland/libpage/include -I userland/libgzip/include \
    -I userland/libtls/include -I userland/libos64/include -I abi/include -I userland \
-   tools/test_yonder_stream_host.c userland/apps/yonder/mail.c userland/libos64/str.c \
+   tools/test_yonder_stream_host.c userland/apps/yonder/mail.c userland/libway/csp.c userland/libos64/str.c \
    -o "$work/stream_driver"
 
 "$work/stream_driver" "$@"

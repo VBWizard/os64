@@ -78,7 +78,11 @@ static JSValue frame_member(JSContext *ctx, JSValueConst this_value, int argc, J
         if (!set) return d_reflection_get(owner, ctx, node, &kRows[magic]);
         /* srcdoc is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 11). */
         if (magic != F_SRCDOC) return d_reflection_set(owner, ctx, node, &kRows[magic], value);
-        JSValue given = d_trusted_text(ctx, value, D_TRUSTED_HTML, "HTMLIFrameElement srcdoc");
+        JSValue given = d_trusted_text(dom, node, ctx, value, D_TRUSTED_HTML,
+                                       D_SINK_OF("HTMLIFrameElement", "srcdoc", D_SINK_SET, D_EMPTY_NONE));
+        if (JS_IsException(given)) return given;
+        /* What was asked may have moved the element to another document. */
+        owner = d_owner(dom, node);
         JSValue result = d_reflection_set(owner, ctx, node, &kRows[magic], given);
         JS_FreeValue(ctx, given);
         return result;
@@ -174,8 +178,12 @@ static JSValue embedded_member(JSContext *ctx, JSValueConst this_value, int argc
      * Types sinks (TRUSTED_TYPES.md § 3.1, row 19). */
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
     JSValue given = kEmbeddedRows[magic].kind != K_URL ? JS_DupValue(ctx, value)
-        : d_trusted_text(ctx, value, D_TRUSTED_SCRIPT_URL,
-                         kind == D_PROTO_OBJECT ? "HTMLObjectElement data" : "HTMLEmbedElement src");
+        : d_trusted_text(dom, node, ctx, value, D_TRUSTED_SCRIPT_URL, kind == D_PROTO_OBJECT
+                         ? D_SINK_OF("HTMLObjectElement", "data", D_SINK_SET, D_EMPTY_NONE)
+                         : D_SINK_OF("HTMLEmbedElement", "src", D_SINK_SET, D_EMPTY_NONE));
+    if (JS_IsException(given)) return given;
+    /* What was asked may have moved the element to another document. */
+    owner = d_owner(dom, node);
     JSValue result = d_reflection_set(owner, ctx, node, &kEmbeddedRows[magic], given);
     JS_FreeValue(ctx, given);
     return result;

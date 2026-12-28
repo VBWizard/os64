@@ -204,6 +204,12 @@ static bool push_open(os64_html_parser_t *p, HNode *n)
     }
     return h_nodes_push(p, &p->stack, n);
 }
+static void tell_placed(HDoc *d, HNode *parent, HNode *n, HNode *before, const HSeen *seen)
+{
+    d->parser_tells = true;
+    d_tell_placed(d, parent, n, before, NULL, seen, true);
+    d->parser_tells = false;
+}
 /* A link the parser makes. While the tree is the parser's own work, its
  * stack of open elements is what makes a link sound: nothing is put under
  * its own descendant, and nothing lies deeper than h_depth_limit. A verb that
@@ -261,7 +267,7 @@ static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n
     d_seen(d, parent, n, before, &seen);
     if (!d->disturbed) {
         h_attach(d, parent, before, n);
-        d_tell_placed(d, parent, n, before, NULL, &seen, true);
+        tell_placed(d, parent, n, before, &seen);
         return true;
     }
     if (!born)
@@ -272,7 +278,7 @@ static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n
     if (verdict == OS64_HTML_TOO_DEEP)
         h_refuse(p, verdict);
     if (verdict == OS64_HTML_OK)
-        d_tell_placed(d, parent, n, before, NULL, &seen, true);
+        tell_placed(d, parent, n, before, &seen);
     return verdict == OS64_HTML_OK;
 }
 /* A node the parser takes out. One a verb moved into another member's tree
@@ -295,7 +301,9 @@ static void detach(os64_html_parser_t *p, HNode *n)
         d_unlink(d, n, &steps);
         h_work(p, steps);
     }
+    d->parser_tells = true;
     d_tell_removed(d, parent, n, prev, next, true);
+    d->parser_tells = false;
 }
 /* A node the parser moves from where it sits may end in another tree, once
  * a verb has made more than one for it to sit in. `rooted` is asked before
@@ -582,8 +590,11 @@ static void insert_character(os64_html_parser_t *p, uint32_t c)
     if (owner != p->d)
         d_version_advance(owner);
     size_t had = n->text_len;
-    if (h_text_put(p, owner, n, c))
+    if (h_text_put(p, owner, n, c)) {
+        owner->parser_tells = true;
         d_tell_text(owner, n, n->text, had, true);
+        owner->parser_tells = false;
+    }
 }
 static HNode *clone(os64_html_parser_t *p, HNode *old, bool insert)
 {

@@ -5,12 +5,12 @@ Types policy and the rest (TRUSTED_TYPES.md § 1.2).
     tools/test_yonder_wpt_host.sh trusted-types > run.txt
     python3 -I tools/wpt/tt_policy_split.py .vendor/wpt run.txt
 
-While nothing is enforced, a page that sends a policy runs without it, so
-its passes are no claim; the passes on the other pages are. A page sends a
-policy when the file it comes from (WPT's manifest says which, through
-tools/wpt/pages.py) has a `.headers` sidecar with a Content-Security-Policy
-or Content-Security-Policy-Report-Only header, or a `<meta http-equiv>`
-of either, that names `trusted-types` or `require-trusted-types-for`.
+The pages that send a policy are the ones enforcement answers for; the
+rest are the API's. A page sends a policy when the file it comes from
+(WPT's manifest says which, through tools/wpt/pages.py) has a `.headers`
+sidecar with a Content-Security-Policy or Content-Security-Policy-Report-Only
+header, or a `<meta http-equiv>` of either, that names `trusted-types` or
+`require-trusted-types-for`.
 
 Prints, for each kind, its pages, its tests and its passes, counting the
 runner's PASS, FAIL, TIMEOUT, NOTRUN and PRECONDITION_FAILED lines (a NEW line

@@ -231,6 +231,10 @@ typedef struct {
     int32_t status;
     char content_type[HTTP_TYPE_MAX];
     char charset[HTTP_CHARSET_MAX];
+    // Its response was heard and its policies ask nothing (way/csp.h): what
+    // a worker's own script needs to know before it runs from here. False
+    // for a reply whose keeper did not listen.
+    bool no_policy;
     way_keep_t keep;
 } way_entry_t;
 

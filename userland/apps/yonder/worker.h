@@ -47,6 +47,7 @@
 #include "dom/dom.h"
 #include "dom/workers.h"
 #include "fetch_job.h"
+#include "way/csp.h"
 
 // The bounds (WORKERS.md § Bounds, ruled as constants, each in one place):
 // - the workers of one window alive together, so also the most threads it
@@ -83,6 +84,10 @@ typedef struct {
     uint64_t execution_ms;              // the page's task deadline
     int32_t console;                    // the handle the page's console lines go to
     os64_dom_blob_store_t *blobs;       // the owner's store, held for the record's life; NULL for none
+    // The policies a data: or blob: worker is held to, its owner's as they
+    // stand, copied for its thread; NULL for none, and for a worker whose
+    // own response names them.
+    const way_csp_list_t *policies;
     bool secure;                        // whether the owner is a secure context, and so the worker
 } yonder_worker_spec_t;
 
@@ -150,10 +155,13 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
 
 // The script's fetch answered: `source` (UTF-8, `length` bytes, the
 // record's from now on, NULL when `ok` is false) and the URL it came from
-// after redirects. A refusal ends a WAITING record as a failure, with no
-// thread made for it.
+// after redirects. `policies` is what its response asked for (way/csp.h),
+// NULL for none and for an address with no response; the hold is the
+// record's from now on. A refusal, or a list that is closed, since what the
+// worker is to be held to is then unknown, ends a WAITING record as a
+// failure, with no thread made for it.
 void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, char *source, size_t length,
-                           const char *final_url);
+                           const char *final_url, way_csp_list_t *policies);
 
 // A worker's request's job, reaped: its answer `got`, taken (NULL for a
 // job that made none, a network error). One whose head went down its pipe
