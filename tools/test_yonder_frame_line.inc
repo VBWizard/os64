@@ -83,6 +83,12 @@ static bool fl_press(const Page *c) {
  * script and every document's listeners in the log. */
 #define FL_HEAR "['pointerdown','mousedown','pointerup','mouseup','click','auxclick','contextmenu','keydown','keyup','focusin']" \
     ".forEach(function(t){document.addEventListener(t,function(){L(t)},true)});"
+/* The same of frame `a`'s own document, and the page's own moves: for a
+ * modern page, the classic one having no way to the first and hearing the
+ * pointer move under any drag of the window's. */
+#define FL_HEAR_IN "['pointerdown','mousedown','pointerup','mouseup','click','auxclick','contextmenu'].forEach(function(t){" \
+    "document.getElementById('a').contentDocument.addEventListener(t,function(){L('in '+t)},true)});"
+#define FL_HEAR_MOVES "['pointermove','mousemove'].forEach(function(t){document.addEventListener(t,function(){L(t)},true)});"
 static Page *fl_page(const char *attrs, const char *rest, bool modern) {
     static char html[4096];
     snprintf(html,sizeof(html),FI_PARENT "<iframe id=a %s></iframe>%s",attrs,rest);
@@ -101,7 +107,8 @@ static void fl_pressing(void) {
     for (int modern=1;modern>=0;modern--) {
         const char *m=modern ? "modern" : "classic";
         fake_answer(NULL,"https://fixture.test/report.pdf",200,FL_PDF,"%PDF");
-        Page *a=fl_page("src=/report.pdf","<script>" FL_HEAR "</script>",modern);
+        Page *a=fl_page("src=/report.pdf",modern ? "<script>" FL_HEAR FL_HEAR_IN FL_HEAR_MOVES "</script>"
+                                                 : "<script>" FL_HEAR "</script>",modern);
         snprintf(what,sizeof(what),"frame line (%s): a PDF in a frame is a line saying its name, its kind and its size",m);
         ff_check(fl_shown(a,"report.pdf","PDF document, 1.2 MB","") && g.status_rest[0]!='O' &&
                  frames_record_has("frame file https://fixture.test/report.pdf: application/pdf, not a page: a line in the frame offers it") &&
@@ -121,6 +128,18 @@ static void fl_pressing(void) {
         fl_button(true,save.x+2,save.y+2); fl_button(false,box.x+3,box.y+3); (void)frames_lay_all();
         snprintf(what,sizeof(what),"frame line (%s): a press on Save let go beside it does nothing",m);
         ff_check(fl_shown(a,"report.pdf","PDF document, 1.2 MB",""),what);
+        fl_button_of(OS64_GUI_MOUSE_RIGHT,true,save.x+2,save.y+2); fl_button_of(OS64_GUI_MOUSE_RIGHT,false,save.x+2,save.y+2);
+        fl_button(true,box.x+3,box.y+3); fl_button(false,save.x+2,save.y+2); (void)frames_lay_all();
+        snprintf(what,sizeof(what),"frame line (%s): another button on Save presses nothing, for a later release to find",m);
+        ff_check(fl_shown(a,"report.pdf","PDF document, 1.2 MB",""),what);
+        fl_button(true,save.x+2,save.y+2);
+        os64_gui_event_t off={.type=OS64_GUI_EVENT_MOUSE_MOVE};
+        off.mouse.x=700; off.mouse.y=500; off.mouse.buttons=1;
+        window_event(NULL,&off);
+        inputs_run();
+        fl_button(false,700,500); (void)frames_lay_all();
+        snprintf(what,sizeof(what),"frame line (%s): a press on Save dragged off over the page and let go there is no document's",m);
+        ff_check(fl_shown(a,"report.pdf","PDF document, 1.2 MB","") && fi_out_is(""),what);
         bool pressed=fl_press(a);
         yonder_host_rung=0;
         ff_forget();
@@ -326,6 +345,22 @@ static void fl_activation(void) {
         ff_forget();
         frames_load_drop();
     }
+    /* The same as the page arrives, pressed while its parse waits: the
+     * parser puts the iframe there, and an inline script after it gives it
+     * another src before the window meets it. */
+    fake_answer(NULL,"http://fixture.test/f.zip",200,FF_PLAIN_ZIP,"PK");
+    fake_answer(NULL,"http://fixture.test/other.zip",200,FF_PLAIN_ZIP,"PK");
+    load_open(FLOAD_LOG "<script src=held.js></script><iframe id=b src=/other.zip></iframe>"
+              "<script>document.getElementById('b').src='/f.zip'</script>");
+    check(loop_settle() && g.stream.stopped && g.stream.scripts!=NULL,"frame line: the page's parse waits for a script");
+    yonder_scripts_activate(g.stream.scripts);
+    check(script_land("/held.js",""),"frame line: which comes");
+    fload_settle();
+    fl_settle();
+    ff_check(ff_asks("http://fixture.test/f.zip","f.zip"),
+             "frame line: the page just pressed: the parser's iframe given a src by a script after it has a press behind it");
+    ff_forget();
+    load_drop();
     /* A press in the page: another site's frame in it, whose own script
      * embeds a file, has no press behind it. The same frame, pressed in
      * itself, has. */
@@ -436,6 +471,11 @@ static void fl_hosts(void) {
         Page *n=a!=NULL ? frames_of(a,"n") : NULL;
         snprintf(what,sizeof(what),"frame line: %s: the line says whose, [%s]",rows[i].how,rows[i].host);
         ff_check(n!=NULL && n->line!=NULL && fl_shown(n,n->line->says.name,n->line->says.about,rows[i].host),what);
+        if (n!=NULL && fl_save(n).w>0) {
+            snprintf(what,sizeof(what),"frame line: %s: Save asks as the document that embeds it, not as the page",rows[i].how);
+            ff_check(fl_press(n) && s_ask.url!=NULL && os64_streq(s_ask.asked.origin.host,"other.test"),what);
+            ff_forget();
+        }
         frames_load_drop();
     }
     /* In every box the line shows in, the host drawn is the host, or enough
@@ -489,6 +529,7 @@ static void fl_seen(void) {
     static const struct { const char *how, *hide, *show; } rows[]={
         {"not displayed","e.style.display='none'","e.style.display=''"},
         {"visibility: hidden","e.style.visibility='hidden'","e.style.visibility=''"},
+        {"opacity: 0","e.style.opacity='0'","e.style.opacity=''"},
         {"too small to say it in","e.style.width='6px';e.style.height='6px'","e.style.width='';e.style.height=''"},
         {"something put in the empty document by a script","e.contentDocument.body.appendChild(e.contentDocument.createElement('p'))",
          "e.contentDocument.body.textContent=''"},
@@ -718,6 +759,7 @@ static void fl_cut(void) {
         {"report.pdf",4,100,"report.pdf"},{"report.pdf",4,99,"re....pdf"},{"report.pdf",4,70,"....pdf"},
         {"report.pdf",4,69,"rep..."},{"report.pdf",4,29,""},{"report.pdf",0,60,"rep..."},{"report.pdf",0,30,"..."},{"report.pdf",0,29,""},
         {"files.other.test",YONDER_OFFER_CUT_START,130,"...other.test"},{"files.other.test",YONDER_OFFER_CUT_START,160,"files.other.test"},
+        {"abc\xc3\xa9z",YONDER_OFFER_CUT_START,50,"...z"},{"r\xc3\xa9sum\xc3\xa9.pdf",4,90,"r....pdf"},
         {"r\xc3\xa9sum\xc3\xa9.pdf",4,80,"r....pdf"},{"r\xc3\xa9sum\xc3\xa9.pdf",4,100,"r\xc3\xa9....pdf"},{"",0,0,""}};
     char out[64];
     for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
@@ -740,6 +782,7 @@ static void fl_names(void) {
         {"a path","../../etc/passwd"},{"control bytes and quotes","a\\\"\x01 b.pdf"},
         {"longer than any box","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf"}};
     char what[200], headers[400], want[YONDER_DOWNLOAD_NAME_MAX];
+    int cut=0;
     for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
         snprintf(headers,sizeof(headers),"Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"%s\"\r\n",rows[i].sent);
         fake_answer(NULL,"https://fixture.test/f",200,headers,"%PDF");
@@ -755,6 +798,12 @@ static void fl_names(void) {
             const char *drawn=fw->u.offer.name_fit;
             fits=drawn[0]!='\0' && os64_ui_text_measure(&g.ui,OS64_UI_FONT_APP,drawn,os64_strlen(drawn),&w)==OS64_FONT_OK &&
                  w<=parts.name.w;
+            /* One that was cut still says what the file is. */
+            if (strstr(drawn,"...")!=NULL) {
+                const size_t len=strlen(drawn), end=sizeof("....pdf")-1;
+                fits&=len>=end && os64_streq(drawn+len-end,"....pdf");
+                cut++;
+            }
         }
         snprintf(what,sizeof(what),"frame line: a server's name that is %s: cleaned as the question's is, and cut to its room",rows[i].how);
         ff_check(fl_shown(a,want,"PDF document","") && fits,what);
@@ -762,6 +811,7 @@ static void fl_names(void) {
         ff_forget();
         frames_load_drop();
     }
+    check(cut>0,"frame line: a name too long for its frame was cut");
 }
 
 static void frame_line_cases(void) {

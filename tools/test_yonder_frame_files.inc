@@ -264,6 +264,41 @@ static void ff_sandboxed_asker(void) {
             ff_forget();
             frames_load_drop();
         }
+    /* A file the sandboxed document made is its own ask too. */
+    for (int allowed=0;allowed<2;allowed++) {
+        snprintf(headers,sizeof(headers),"Content-Type: text/html\r\nContent-Security-Policy: sandbox allow-scripts%s\r\n",
+                 allowed ? " allow-downloads" : "");
+        fake_answer(NULL,"https://fixture.test/k.html",200,headers,
+                    "<script>setTimeout(function(){location.href=URL.createObjectURL(new Blob(['abc'],{type:'application/zip'}))},0)"
+                    "</script>");
+        frames_load_page("<iframe id=b src=/k.html></iframe>","https://fixture.test/page",true);
+        ff_settle();
+        ff_check(allowed ? s_ask.url!=NULL && s_ask.blob!=NULL && os64_dom_blob_length(s_ask.blob)==3
+                         : s_ask.url==NULL && frames_record_has("FAILED sandbox: a file (the sandbox has no allow-downloads): blob:"),
+                 allowed ? "frame files: a document its response sandboxes with allow-downloads offers a file it made"
+                         : "frame files: without allow-downloads it offers none, and the record says why");
+        ff_forget();
+        frames_load_drop();
+    }
+}
+
+/* A frame still at the document it was born with, which the page has written
+ * into: that document is the page's, so its file is asked about as one come
+ * over any other document is, with no line over what was written. */
+static void ff_written(void) {
+    fake_answer(NULL,"https://fixture.test/f.zip",200,FF_PLAIN_ZIP,"PK");
+    frames_load_page("<iframe id=b></iframe>","https://fixture.test/page",true);
+    check(frames_js("var d=document.getElementById('b').contentDocument;d.open();d.write('<p id=x>written</p>');d.close()"),
+          "frame files: the page writes into its empty frame");
+    ff_settle();
+    check(frames_js("document.getElementById('b').src='/f.zip'"),"frame files: and sends it to a file");
+    ff_settle();
+    Page *b=frames_of(&g.page,"b");
+    ff_check(b!=NULL && b->line==NULL && ff_asks("https://fixture.test/f.zip","f.zip") &&
+             os64_streq(frames_text_in(b,"x"),"written"),
+             "frame files: a file come to a frame the page wrote into is asked about, and what was written stays");
+    ff_forget();
+    frames_load_drop();
 }
 
 /* Two files a page's frame came to one after the other have a line each. */
@@ -439,6 +474,7 @@ static void frame_file_cases(void) {
     ff_framing();
     ff_inside();
     ff_sandboxed_asker();
+    ff_written();
     ff_lines();
     ff_two();
     ff_leaving();

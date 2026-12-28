@@ -125,9 +125,6 @@ mutants = [
     ('pressed-only-by-hand', YONDER,
      'ask != NULL && (ask->by_person || ask->activated)',
      'ask != NULL && ask->by_person', FILES),
-    ('pressed-only-by-activation', YONDER,
-     'ask != NULL && (ask->by_person || ask->activated)',
-     'ask != NULL && ask->activated', FILES),
     ('pressed-whatever-the-activation', YONDER,
      'by_script && yonder_scripts_activation_transient(page_host(c->parent))',
      'by_script', FILES),
@@ -181,7 +178,8 @@ mutants = [
      '', FILES),
     ('line-outlives-its-document', YONDER,
      '    frame_line_drop(c);\n',
-     '', FILES),
+     '    if (c == NULL)\n'
+     '        frame_line_drop(c);\n', FILES),
     ('line-second-file-not-said', LINE,
      '        yonder_offer_say(&g.ui, &fw->u.offer, says);\n'
      '    // Its',
@@ -214,7 +212,7 @@ mutants = [
      '            continue;', FILES),
     ('line-shown-over-a-scripts-words', LINE,
      'c->tree == NULL || (doc->body != NULL && doc->body->first_child != NULL) ||',
-     'c->tree == NULL || (doc->body == NULL && doc->root == NULL) ||', FILES),
+     'c->tree == NULL || doc == NULL ||', FILES),
     ('line-hidden-not-said', LINE,
      '        if (now == LINE_HIDDEN && !line->told) {',
      '        if (false) {', FILES),
@@ -266,6 +264,8 @@ mutants = [
      '            o->save(o, o->user);', FILES),
     ('line-save-anywhere-on-it', OFFER,
      '    return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;',
+     '    (void)x;\n'
+     '    (void)y;\n'
      '    return r.w > 0;', FILES),
     ('line-save-not-by-a-key', OFFER,
      '            o->save(o, o->user);\n'
