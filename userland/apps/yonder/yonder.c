@@ -5201,6 +5201,17 @@ static uint64_t s_frames_walks;
 static bool s_frames_owed;
 static uint64_t s_frames_gather_walks;
 
+// Whether a page has been left work since the shown page's turn
+// (script_turn) ended: a task ran, and what it left is not known, or one
+// was queued. The pages' turns, which run a page's tasks and ask for its
+// pictures, were too early in the pass to see it, and with nothing else to
+// wake it the loop would sleep on it; so the pass's close rings for
+// another, once (script_followup), and that pass's turns judge what is
+// there. The doors that queue a page's work from outside its scripts set
+// it, whoever calls them and whenever: set before script_turn's end it is
+// dropped there, that turn having looked.
+static bool s_work_left;
+
 // `p`'s document's version, 0 with no document.
 static uint64_t states_version(const Page *p)
 {
@@ -6542,6 +6553,7 @@ static void frame_owe(Page *c, uint8_t bits)
     if ((bits & FRAME_OWES_ELEMENT_LOAD) && c->frame_element_loads < UINT8_MAX)
         c->frame_element_loads++;
     c->frame_events_owed |= bits;
+    s_work_left = true;
     frames_unheard_look(c);
 }
 
@@ -7279,6 +7291,7 @@ static bool frame_js_queue(Page *c, const char *url, uint32_t *token)
         yonder_scripts_t *m = frame_join(c);
         if (m != NULL && yonder_scripts_address_string(m, url, token) == YONDER_ADDRESS_QUEUED) {
             c->js_host = m;
+            s_work_left = true;
             return true;
         }
     }
@@ -12128,6 +12141,9 @@ static struct {
     // one arrive as one (the window's doorbell is a mask) — and the
     // deadlines handed the ticker already past.
     uint64_t bells, past[PAST_COUNT];
+    // The main loop's passes, and those rung for work a step left a page
+    // (s_work_left): close to every pass is a loop that never sleeps.
+    uint64_t passes, passes_left;
     // The biggest part marked, by area, as much of it as the view holds,
     // in page coordinates, and what marked it (mark_part; a part as big as
     // the view is a whole view instead): a canvas the page drew on or a
@@ -16106,6 +16122,7 @@ static void pictures_feed(Page *p)
         if (pic->id == 0) {
             picture_failed(p, pic->url, NULL, why);
             refused = true;
+            s_work_left = true;     // its `error`
             continue;
         }
         pic->state = PIC_WAITING;
@@ -16377,6 +16394,7 @@ static void sheet_owe(Page *p, Sheet *sh, bool failed)
         ? yonder_scripts_owe_guarded(host, sh->node, failed, preload_consumer_valid,
                                      &p->preloads->entries[sh->preload - 1])
         : yonder_scripts_owe(host, sh->node, failed);
+    s_work_left |= sh->told;
 }
 
 // The page's scripts were just made: each sheet that settled before them is
@@ -19249,8 +19267,8 @@ static void diag_face(Page *p, int32_t i, const garb_font_face_t *f, bool shown)
 // last written on asking (the reading chord): how many paints and how much of
 // the view they painted, the ticks, schedules, layouts and script tasks,
 // the biggest part marked and painted and the canvas and control marks,
-// the ticker's bells and the deadlines handed it — every count, painted or
-// not (`t`) — and, when the span has a rate, how busy the loop was and
+// the loop's passes, the ticker's bells and the deadlines handed it — every
+// count, painted or not (`t`) — and, when the span has a rate, how busy the loop was and
 // each stage in milliseconds a paint (a tick, a call, a task, a layout for
 // those) — on average and at most — the counter's rate taken from
 // os64_micros over the same span (`u`). "window" is the render outside the
@@ -19411,6 +19429,9 @@ static bool paint_lines(DiagText *t, DiagText *u)
     char holdings[1024];
     for (uint32_t i = 0; yonder_media_holdings(i, holdings, sizeof(holdings)); i++)
         dt_put(t, "; media %u holds %s", (unsigned)i, holdings);
+
+    dt_put(t, "; %lu passes of the loop, %lu rung for work a step left", (unsigned long)s_cost.passes,
+           (unsigned long)s_cost.passes_left);
 
     // The bells the loop took, then the ticker's own counts: its rings —
     // more than the bells when rings were made before the loop took one —
@@ -28524,13 +28545,6 @@ static int64_t s_task_began_us;
 // root, and clears it. task_begin clears it too, which is why it is set
 // after the fire and not before.
 static yonder_scripts_t *s_task_realm;
-// Whether a task ran since the shown page's turn (script_turn) ended, a
-// step of a streamed answer (bodies_turn) or a media key's, say. What it
-// left to do, for any page, the pages' turns of this pass were too early
-// to see: a picture its script made is asked for, and a message it posted
-// runs, when a page's turn looks. The bell rings for another
-// (script_followup).
-static bool s_task_late;
 
 // A task is about to run: the layouts it forces are counted from zero
 // (DOM.md § Geometry), and the audit's clock starts, and the paint counts',
@@ -28585,7 +28599,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     uint64_t said_from = tr_now();
     yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
     s_task_realm = NULL;
-    s_task_late = true;
+    s_work_left = true;
     task_cost(what);
     // Freeze both clocks before a final procfs read or report formatting.
     bool measure = yonder_slow_marker() != NULL;
@@ -29090,15 +29104,6 @@ static bool body_piece(Streamed *e)
     return going;
 }
 
-// Each streamed request's news handed to its page: the head when it came,
-// a piece when the page asked (or its job was reaped) and one is there,
-// the end once every byte was taken; one step a request a turn, except
-// that pieces go on while their bytes that turn stay under BODIES_TURN_BYTES
-// (a piece is at most YONDER_FETCH_PIPE_CHUNK_MAX, so a megabyte is not
-// sixteen turns), all within BODIES_TURN_US. True when a step was left owed, which also rings the
-// loop for the next turn. A step can run a task that cancels any request,
-// so the walk starts over after each one. A turn of the loop's; a
-// writer's bell (BELL_BODY) is what wakes the loop for it.
 // The media turn (AUDIO_YONDER.md § How events reach the page): the closed
 // sessions whose threads have ended are freed, and the shown page's media
 // elements brought up to date with their sound. Web Audio completions are
@@ -29111,6 +29116,16 @@ static bool media_turn(void)
     return g.page.scripts != NULL && yonder_scripts_media_turn(g.page.scripts);
 }
 
+// Each streamed request's news handed to its page: the head when it came,
+// a piece when the page asked (or its job was reaped) and one is there,
+// the end once every byte was taken; one step a request a turn, except
+// that pieces go on while their bytes that turn stay under BODIES_TURN_BYTES
+// (a piece is at most YONDER_FETCH_PIPE_CHUNK_MAX, so a megabyte is not
+// sixteen turns), all within BODIES_TURN_US. True when a step was left
+// owed, which rings the loop for the next turn, as a step that ran a task
+// does (s_work_left). A step can run a task that cancels any request, so
+// the walk starts over after each one. A turn of the loop's; a writer's
+// bell (BELL_BODY) is what wakes the loop for it.
 static bool bodies_turn(void)
 {
     s_bodies_asked = false;
@@ -31554,6 +31569,7 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
         return;
     }
     p->events[p->nevents++] = e;
+    s_work_left = true;
 }
 
 // A root's `load` is owed: the frames its wait counted have all left it
@@ -33560,11 +33576,13 @@ static bool script_turn_steps(void)
     return rendered;
 }
 
-// The shown page's turn (script_turn_steps), its own tasks no late ones.
+// The shown page's turn (script_turn_steps). What it and the steps before
+// it left is asked for by its own answer and theirs, so the mark counts
+// from here.
 static bool script_turn(void)
 {
     bool ran = script_turn_steps();
-    s_task_late = false;
+    s_work_left = false;
     return ran;
 }
 
@@ -33577,13 +33595,14 @@ static bool script_turn(void)
 // the bell now. It is asked only after a turn that ran (`scripts_ready`)
 // or a painted frame; a pass with neither reads no clock. A turn that
 // stopped asking a document's sources with some left (s_queued_left) has
-// another whatever it ran, and so has a pass that ran a task after the
-// turn (s_task_late), once a pass: that task's page may not be the shown
-// one, and nothing here asks what another page owes.
+// another whatever it ran, and so has a pass whose steps after the turn
+// left a page work (s_work_left), once a pass: that page may not be the
+// shown one, and nothing here asks what another page owes.
 static bool script_followup(bool scripts_ready, bool painted_frame)
 {
-    if (s_queued_left || s_task_late) {
-        s_queued_left = s_task_late = false;
+    if (s_queued_left || s_work_left) {
+        s_cost.passes_left += s_work_left;
+        s_queued_left = s_work_left = false;
         return true;
     }
     bool idle_ready = scripts_ready || (painted_frame && g.scripts_on &&
@@ -36003,6 +36022,17 @@ static void stream_no_content(void)
         status_rest("");
 }
 
+// Whether the parse, just stopped at a script, has work for the turn that
+// comes straight back: that script, its source in hand; one a verb
+// connected; or a task of the page's, left by the script before this one,
+// which runs while this one's `src` is out.
+static bool stream_stop_owes(void)
+{
+    yonder_scripts_t *host = g.stream.scripts;
+    return yonder_scripts_blocking_ready(host) || yonder_scripts_connected_pending(host) ||
+           (yonder_scripts_alive(host) && scripts_owed(host));
+}
+
 // ONE TURN OF THE ARRIVING PAGE (DOM_D7.md § The stream's turn): a script
 // a verb connected with no `src` that libdom did not run inside the verb
 // (stream_connected), else
@@ -36112,8 +36142,7 @@ static bool stream_turn(void)
         // end of the parse.
         if (r == OS64_HTML_OK && g.stream.ending)
             stream_parse_over();
-        return !g.stream.stopped || yonder_scripts_blocking_ready(host) ||
-               yonder_scripts_connected_pending(g.stream.scripts);
+        return !g.stream.stopped || stream_stop_owes();
     }
     size_t fed = 0;
     int64_t began = s_script_audit ? os64_micros() : 0;
@@ -36167,8 +36196,7 @@ static bool stream_turn(void)
     if (fed != 0 && !g.stream.stopped)
         stream_sheets();
     if (g.stream.stopped)
-        return yonder_scripts_blocking_ready(g.stream.scripts) ||
-               yonder_scripts_connected_pending(g.stream.scripts);
+        return stream_stop_owes();
     // A slice that fed something was this turn's work; a task waits for a
     // turn that finds the parse with nothing to do.
     host = g.stream.scripts;            // the slice may have made it
@@ -36239,8 +36267,7 @@ static bool stream_turn(void)
             lt_parse(g.stream.parser, "the input's end", 0, lt_from);
         int64_t r = stream_parsed(ended);
         if (r == OS64_HTML_SCRIPT)
-            return yonder_scripts_blocking_ready(g.stream.scripts) ||
-                   yonder_scripts_connected_pending(g.stream.scripts);
+            return stream_stop_owes();
         if (r != OS64_HTML_OK) {
             stream_cut_short();
             return false;
@@ -43432,8 +43459,10 @@ static void fs_leave(bool notify)
         (void)os64_gui_window_set_full_screen(g.win, false);
     s_fs.ours = false;
     fs_relayout();
-    if (notify)
+    if (notify) {
         yonder_scripts_fullscreen_exit(g.page.scripts);
+        s_work_left = true;     // its event's task
+    }
 }
 
 // The page on screen is going (a navigation, or yonder quitting): the
@@ -43482,6 +43511,7 @@ static void fs_turn(void)
             s_fs.ours = true;
         }
         yonder_scripts_fullscreen_settled(host, ok);
+        s_work_left = true;         // the event's task, whichever answer
         if (ok) {
             s_fs.active = true;
             fs_relayout();
@@ -43493,6 +43523,7 @@ static void fs_turn(void)
             fs_leave(true);
         else
             yonder_scripts_fullscreen_exit(host);
+        s_work_left = true;         // the event's task, or its promise's
     }
 }
 
@@ -44755,6 +44786,16 @@ int main(int argc, char **argv)
     }
     int64_t woke = 1;               // the wait's or the turn's last answer, said as yonder leaves
     bool looking = false;           // a disarmed bar: is anything waiting?
+    // THE RULE OF A PASS: A STEP THAT LEAVES WORK RINGS ONCE. The loop
+    // sleeps until something rings, and a pass's steps run in one order, so
+    // a step may leave work for one that has had its turn: a task run after
+    // the pages' turns leaves a picture to ask for, a message or an idle
+    // callback; a link followed after them leaves a frame its hashchange.
+    // Such a step has the pass's close ring for one more, by its own answer
+    // or a mark (s_work_left for a page's work), and work with a time has
+    // the ticker told of it (pictures_schedule). The ring is spent at the
+    // close, so a pass that leaves nothing sleeps, and a page with nothing
+    // to do costs no pass.
     while (g.running && !g.ui.quit) {
         // No sleep when a lookahead the last batch holds is waiting already,
         // or (the dispatcher's own rule, can_create false) while the queues
@@ -44778,6 +44819,7 @@ int main(int argc, char **argv)
                 break;
             }
         }
+        s_cost.passes++;
         g.batch.consumed = 0;
         g.batch.drained = false;
         lt_step(YONDER_LT_INPUT);

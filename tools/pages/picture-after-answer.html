@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A picture asked for by an answer</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#5c7080;font-size:13px;letter-spacing:3px}
+#rows{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
+.row{width:150px;height:150px;box-sizing:border-box;padding:8px;background:#f7fafb;text-align:center}
+.row img{display:block;margin:0 auto 8px;width:96px;height:96px}
+.good{background:#cfe8cf}.bad{background:#f0c8c4}
+#said{padding:8px 12px;background:#f7fafb}
+</style>
+<main>
+<p class="eyebrow">YONDER / PICTURES / AFTER AN ANSWER</p>
+<h1>A picture asked for by an answer</h1>
+<p>This page asks its server a question and does nothing until the answer
+comes. The answer's handler makes a picture, and the page measures how long
+the picture takes to arrive. It should come at once, though nothing else
+happens on the page to wake the browser.</p>
+<p>It needs <code>tools/pages_serve.py</code>, which holds each answer back a
+moment, and scripts on.</p>
+
+<h2>What to do</h2>
+<p>Take your hand off the mouse and the keyboard as soon as the page opens,
+since moving the pointer wakes the browser too, and count slowly to ten. Six
+pictures appear below, one after another. Each box should be green with a
+number of milliseconds under 1000 in it, and the line under them should say
+<i>6 of 6 pictures came at once</i>. A box that waits several seconds and
+turns red is the fault this page is for.</p>
+<div id="rows"></div>
+<p id="said">Hands off: asking...</p>
+</main>
+<script>
+// ?rounds=N asks N times, for a test that drives this page.
+var rounds = +new URLSearchParams(location.search).get('rounds') || 6;
+var at_once = 0, slowest = 0;
+function next(n) {
+  if (n === rounds) return;
+  var row = document.createElement('div');
+  row.className = 'row';
+  document.getElementById('rows').appendChild(row);
+  var ask = new XMLHttpRequest();
+  ask.open('GET', location.pathname + '?delay=' + (500 + n % 6 * 70) + '&round=' + n);
+  ask.onload = function () {
+    var asked = performance.now(), over = false, picture = new Image();
+    function end(came) {
+      if (over) return;
+      over = true;
+      var took = Math.round(performance.now() - asked), good = came && took < 1000;
+      row.className = 'row ' + (good ? 'good' : 'bad');
+      row.append(came ? took + ' ms' : 'nothing in ' + took + ' ms');
+      if (good) at_once++;
+      slowest = Math.max(slowest, took);
+      document.getElementById('said').textContent = at_once + ' of ' + (n + 1) +
+        ' pictures came at once, the slowest after ' + slowest + ' ms' + (n + 1 < rounds ? '; asking...' : '. Done.');
+      next(n + 1);
+    }
+    picture.onload = function () { row.prepend(picture); end(true); };
+    picture.onerror = function () { end(false); };
+    setTimeout(function () { end(false); }, 8000);
+    picture.src = 'poster-red.png?round=' + n;
+  };
+  ask.onerror = function () { document.getElementById('said').textContent = 'No answer: is tools/pages_serve.py the server?'; };
+  ask.send();
+}
+next(0);
+</script>

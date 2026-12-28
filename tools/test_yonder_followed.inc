@@ -528,6 +528,45 @@ static void fw_handler(bool modern) {
     }
 }
 
+/* A link pressed in a frame is followed in the frames' turn, which comes
+ * after the pages' in a pass, so that pass rings for the one that runs what
+ * the link left, with nothing else on the page to do it: passes run while
+ * they ring, and the last does not. */
+static bool fw_pass(void) {
+    bool more=frames_load_turn();
+    bool ready=script_turn();
+    frames_turn();
+    bool rang=frames_load_bell(more);
+    return script_followup(ready,false) || rang;
+}
+static void fw_rings(void) {
+    static const struct { const char *link, *says, *name; } rows[]={
+        {"href='#here'","#here","a place in the frame: its hashchange"},
+        {"href='/page#out' target=_top","page #out","a place in the page: the page's hashchange"},
+        {"href='javascript:void parent.say(`ran`)'","ran","a javascript: address: its run"},
+        {"href='about:blank'","loaded","an empty document: its iframe's load"}};
+    char kid[512], name[200];
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        snprintf(kid,sizeof(kid),"<style>html,body{margin:0}a{display:block;width:100px;height:25px}</style>"
+                 "<body onhashchange='parent.say(location.hash)'><a %s>l</a>",rows[i].link);
+        Page *a=fw_open(FW_ORIGIN "/k.html","",kid,"<script>function say(t){"
+            "document.getElementById('out').textContent=t}onhashchange=()=>say('page '+location.hash)</script>",true);
+        int before=0, n=0;
+        while (before<50 && fw_pass()) before++;
+        bool still=a!=NULL && frames_js("document.getElementById('a').onload=()=>say('loaded')");
+        while (before<50 && fw_pass()) before++;
+        still=still && before<50 && !fw_pass() && probe_text_of("out")[0]=='\0';
+        fi_ui_click(110,60);
+        while (n<50 && fw_pass()) n++;
+        script_rebuild();
+        snprintf(name,sizeof(name),"followed: a pressed link rings the loop for what it leaves, and no more: %s",rows[i].name);
+        bool good=still && n>0 && n<50 && probe_text_is("out",rows[i].says);
+        fw_check(good,name);
+        if (!good) fprintf(stderr,"followed: still %d (%d passes), %d passes, said %s\n",still,before,n,probe_text_of("out"));
+        fw_drop();
+    }
+}
+
 /* _blank, by whether windows may open: under `popups = off` it goes in the
  * frame itself. */
 static void fw_blank(void) {
@@ -808,6 +847,7 @@ static void frames_followed_cases(void) {
             fw_handler(modern);
             fw_opaque(modern);
         }
+        fw_rings();
         fw_answers();
         fw_posts_origin();
         fw_blank();

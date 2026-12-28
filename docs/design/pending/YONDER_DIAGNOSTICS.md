@@ -597,7 +597,8 @@ was shown, or since its record was last written on asking:
   example: the layouts, how many of them were for the animations alone,
   and how many of those repainted only what they changed (YONDER_PERF.md §
   perf-4), how late frames were, the loop's longest wait, the
-  script tasks by kind, the ticker's bells and its own counts, the
+  script tasks by kind, the loop's passes and how many were rung for work
+  a step left, the ticker's bells and its own counts, the
   deadlines already past when handed to it, by source (YONDER_PERF.md §
   Measure first), and the paint cache's counts: the blocks it found and
   made, what it let go for room, how often a picture was worked out

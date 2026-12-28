@@ -536,10 +536,11 @@ static void request_stream_case(void) {
     request_drop();
 }
 
-/* WHAT AN ANSWER'S TASK LEAVES (s_task_late): a streamed answer reaches
- * its page after the pages' turns of the pass, so what its handler left to
- * do waits for another pass, which the loop must ring itself: with nothing
- * else on the page to wake it, it sleeps. Each case runs passes in the
+/* WHAT A STEP LEAVES (s_work_left; the rule at yonder's loop): a streamed
+ * answer reaches its page after the pages' turns of the pass, so what its
+ * handler left to do waits for another pass, which the loop must ring
+ * itself: with nothing else on the page to wake it, it sleeps. So does what
+ * any other step after those turns leaves. Each case runs passes in the
  * loop's order while they ring, and stops at the first that does not. */
 static bool late_pass(void) {
     bool stream=stream_turn();
@@ -567,6 +568,7 @@ static os64_work_id_t late_submit(const os64_work_t *work) {
     pool_submit_hook=late_submit;
     return id;
 }
+static os64_work_id_t late_refuse(const os64_work_t *work) { (void)work; return 0; }
 static void request_late_case(void) {
     static const struct { const char *left, *what; } left[]={
         {"var i=new Image();i.onload=()=>say('done');i.src='data:image/png,SIZED%2080x40'","a picture it made is asked for"},
@@ -603,8 +605,9 @@ static void request_late_case(void) {
     fake_answer("GET","http://fixture.test/n",200,"Content-Type: text/plain\r\n","");
     loop_page("<p id=out>-</p><script>var x=new XMLHttpRequest();x.open('GET','/n');x.onload=()=>{};x.send()</script>");
     check(loop_settle() && late_passes()<50 && request_land("/n"),"late: an answer whose handler leaves nothing");
-    for(int i=0;i<50 && s_streamed!=NULL;i++) (void)late_pass();
-    check(!late_pass() && !late_pass(),"late: the loop then sleeps");
+    bool rang=false;
+    for(int i=0;i<50 && s_streamed!=NULL;i++) rang=late_pass();
+    check(rang && !late_pass() && !late_pass(),"late: the loop goes round once more, then sleeps");
     request_drop();
 
     /* A page still arriving, its parse stopped at a script on the wire: its
@@ -620,6 +623,59 @@ static void request_late_case(void) {
           "late: the message an arriving page's answer left runs before its script comes");
     check(script_land("/blocking.js",""),"late: the script comes");
     check(loop_settle(),"late: the page arrives");
+    request_drop();
+
+    /* What an arriving page's inline script left runs too while the parse
+     * waits for the next script's source, whether the parse that went on
+     * after it stops there or a later slice of the body does. */
+    static char far[2*STREAM_SLICE_BYTES];
+    for(int apart=0;apart<=1;apart++) {
+        fake_fetch_reset();
+        char *rest=far;
+        rest+=sprintf(rest,"<script>onmessage=()=>fetch('/told');postMessage(0,'*')</script>");
+        if(apart) rest+=sprintf(rest,"<!-- %0*d -->",(int)STREAM_SLICE_BYTES,0);
+        sprintf(rest,"<script src=blocking.js></script><p>");
+        loop_page(far);
+        snprintf(name,sizeof(name),"late: a message an inline script posted runs before the next script comes%s",
+                 apart ? ", a slice further on" : "");
+        check(late_passes()<50 && g.stream.stopped && nscript_jobs==1 && nrequest_jobs==1 &&
+              strcmp(request_jobs[0].job->url,"http://fixture.test/told")==0,name);
+        check(script_land("/blocking.js","") && loop_settle(),"late: that page arrives");
+        request_drop();
+    }
+
+    /* What a step that runs no script leaves a page, each done after the
+     * page's turn: the window's answers about full screen, and what a layout
+     * made then finds, a sheet and a picture the pool will not take. */
+    loop_page("<p id=out>-</p><div id=d>d</div><img id=i><script>var said=[],i=document.getElementById('i');"
+        "function say(t){said.push(t);document.getElementById('out').textContent=said.join()}"
+        "document.onfullscreenerror=()=>say('refused');document.onfullscreenchange=()=>say('changed');"
+        "document.addEventListener('load',e=>say(e.target.localName),true);i.onerror=()=>say('no picture')</script>");
+    check(loop_settle() && late_passes()<50 && probe_text_is("out","-"),"late: a page with nothing to do, asleep");
+    static const char *const steps[]={"a refused full screen","an entered full screen","a full screen left","a late sheet",
+                                      "a late picture refused"};
+    static const char *const says[]={"refused","refused,changed","refused,changed,changed",
+                                     "refused,changed,changed,style","refused,changed,changed,style,no picture"};
+    for(int k=0;k<5;k++) {
+        os64_js_outcome_t asked;
+        if(k<2) (void)yonder_scripts_fullscreen_request(g.page.scripts,probe_id("d"),&asked);
+        (void)script_turn();
+        g.bar.up=k==0;
+        host_window_placed=k==1;    /* the person's chord put the window there: no ask of it */
+        host_window_state_now=(os64_gui_window_state_t){.flags=OS64_GUI_WINDOW_FULL_SCREEN};
+        pool_submit_hook=k==4 ? late_refuse : NULL;
+        if(k<2) fs_turn();
+        else if(k==2) fs_leave(true);
+        else if(k==3) damage_insert("d","style","p{color:red}",NULL);
+        else os64_html_set_attr(g.page.way.doc,probe_id("i"),"src","http://fixture.test/i.png",25);
+        if(k>2) (void)relayout(true);
+        pool_submit_hook=NULL;
+        g.bar.up=host_window_placed=false;
+        bool rang=script_followup(false,false);
+        snprintf(name,sizeof(name),"late: %s: its event runs in the pass the loop rings itself, and then it sleeps",steps[k]);
+        check(rang && late_passes()<50 && !late_pass() && script_rebuild() && probe_text_is("out",says[k]),name);
+        if(!probe_text_is("out",says[k])) fprintf(stderr,"late: said %s\n",probe_text_of("out"));
+    }
     request_drop();
 }
 
