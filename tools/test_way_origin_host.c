@@ -1131,6 +1131,17 @@ static void origin_headers(void)
                                             "http://127.0.0.1/"), "https://a.test");
     expect_text("145 cors mode ignores the policy", origin_header("https://a.test/", WAY_MODE_CORS, WAY_POLICY_NO_REFERRER,
                                                                   "POST", "https://a.test/x"), "https://a.test");
+    // The agent that names a script's origin to its own host (names_origin):
+    // a cors request's alone, and a redirect that tainted it still says null.
+    req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "https://a.test/m");
+    q.r.names_origin = true;
+    hop(&q, "https://a.test/m", &why);
+    expect("a script names its origin to its own host", way_origin_header(&q.r, "https://a.test/m", out, sizeof(out)) &&
+           strcmp(out, "https://a.test") == 0, out);
+    req(&q, "https://a.test/", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "https://a.test/m");
+    q.r.names_origin = true;
+    hop(&q, "https://a.test/m", &why);
+    expect("no-cors names none", !way_origin_header(&q.r, "https://a.test/m", out, sizeof(out)), NULL);
     // 146: the preflight sends way_origin_header for its cors request, the
     // same call; proved on the wire by the scripted-page host.
 }
@@ -2100,8 +2111,32 @@ static void sweep(void)
     }
 }
 
+// Referrer-Policy as a response sends it (Referrer Policy § 8.1).
+static void policy_headers(void)
+{
+    static const struct { const char *block; int32_t want; } k[] = {
+        {"Content-Type: text/javascript\r\n", -1},
+        {"Referrer-Policy: no-referrer\r\n", WAY_POLICY_NO_REFERRER},
+        {"referrer-policy: Unsafe-URL\r\n", WAY_POLICY_UNSAFE_URL},
+        {"Referrer-Policy: \r\n", -1},
+        {"Referrer-Policy: never\r\n", -1},
+        {"Referrer-Policy: origin, same-origin ,made-up\r\n", WAY_POLICY_SAME_ORIGIN},
+        {"Referrer-Policy: origin\r\nX: y\r\nReferrer-Policy: strict-origin\r\n", WAY_POLICY_STRICT_ORIGIN},
+        {"Referrer-Policy: origin no-referrer\r\n", -1},
+        {"Referrer-Policy: strict-origin-when-cross-origin\r\n", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN},
+        {"Referrer-Policy: no-referrer-when-downgrade,,\r\n", WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE},
+        {"Referrer-Policy: origin-when-cross-origin\r\n", WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN},
+    };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        way_policy_t got = (way_policy_t)99;
+        bool named = way_policy_of_headers(k[i].block, strlen(k[i].block), &got);
+        expect("a Referrer-Policy header", named == (k[i].want >= 0) && (int32_t)got == (named ? k[i].want : 99), k[i].block);
+    }
+}
+
 int main(void)
 {
+    policy_headers();
     origins();
     methods_and_headers();
     mime();

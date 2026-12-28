@@ -192,6 +192,8 @@ override HEADER_DEPS := $(patsubst src/%,obj/%,$(SRC_CFILES:.c=.c.d) $(ASFILES:.
 # of the kernel keeps -O0. Pure and integer only, so nothing else about it
 # changes; tools/test_plane_compose_host.sh proves it at its own flags.
 obj/gui/plane_compose.c.o: override CFLAGS += -O2
+# Gallery samples each front buffer while holding the GUI lock.
+obj/gui/switcher.c.o: override CFLAGS += -O2
 
 include ports/sbc/sbc.mk
 override OBJ += $(SBC_OBJ)

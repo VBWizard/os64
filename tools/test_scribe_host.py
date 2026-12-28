@@ -21,7 +21,9 @@ for n,source in enumerate(upstream+port):
 # CHECK) and scribe.c (whose statics are under test); scribe_buf.c is linked
 # as the program links it. The libui sources are the suite's own list.
 sources=['shared/damage.c','tools/test_menu_apps_host.c' if a.menus else 'tools/test_scribe_host.c','userland/apps/scribe/scribe_buf.c']
-if a.menus: sources.append('userland/libos64/menu.c')
+if a.menus:
+    sources+=['userland/libos64/menu.c','userland/libos64/app_icon.c','userland/libos64/conf.c']
+    flags+=['-Wl,--wrap=os64_conf_find','-Wl,--wrap=os64_conf_find_bytes']
 sources+=['userland/libos64/'+name+'.c' for name in
           ['directory','ui_menu','ui_menu_widget','ui_dispatcher','ui_icon','ui_icon_button','ui_toolbar','ui_action','ui_status','ui_font','ui','ui_controls','ui_list','ui_text','font_provider','font_adopt','text',
            'text_cache','text_decode','text_bitmap','text_draw','draw','str']]

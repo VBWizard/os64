@@ -4,6 +4,7 @@
 #include "os64/draw.h"
 #include "os64/decoration_prepare.h"
 #include "os64/font_config.h"
+#include "os64/switcher_settings.h"
 
 static unsigned failures;
 static unsigned composition=1,close_requests,client_down,client_up;
@@ -65,6 +66,28 @@ static void refused_staging(uint64_t expected)
         os64_close(fd);
         CHECK(os64_decor_generation(&actual)==0 && actual==expected);
     }
+}
+
+// Exercise the sysfs routing and the userland packet writer. Reapply the
+// same flags so the test leaves the user's selected view and artwork intact.
+static void switcher_writes(const void *bundle,size_t length)
+{
+    os64_switcher_status_t before,after;
+    CHECK(os64_switcher_read(&before)==0);
+    if (failures) return;
+    os64_switcher_status_t invalid=before;
+    invalid.flags|=0x80000000u;
+    CHECK(os64_switcher_apply(&invalid)<0);
+    CHECK(os64_switcher_apply(&before)==0);
+    CHECK(os64_switcher_apply(&before)<0);
+    os64_switcher_icons_t table={.version=OS64_SWITCHER_VERSION};
+    uint64_t stale=before.assets_generation ? before.assets_generation-1 : UINT64_MAX;
+    CHECK(os64_switcher_publish(&table,sizeof(table),bundle,length,stale)<0);
+    table.count=1;
+    CHECK(os64_switcher_publish(&table,sizeof(table),bundle,length,before.assets_generation)<0);
+    CHECK(os64_switcher_read(&after)==0 && after.flags==before.flags &&
+          after.settings_generation==before.settings_generation+1 &&
+          after.assets_generation==before.assets_generation);
 }
 
 static void *prepare(uint32_t size, size_t *length)
@@ -138,6 +161,7 @@ int main(int argc,char **argv)
     void *bundle=prepare(size,&length);
     CHECK(bundle!=NULL);
     if (!bundle) goto done;
+    switcher_writes(bundle,length);
     uint64_t generation,installed;
     /* Publish real V4/V5 layouts to exercise compatibility at the WM boundary. */
     for(unsigned version=4;version<=5;++version){

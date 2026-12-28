@@ -280,9 +280,9 @@ object. The peeks do not tell a payload job apart: a callback reached
 inside any job is a borrowed callback, watched by the call the drain runs
 in (CONTRACT.md § Fast queries), so no host needs to know. Every public
 structure keeps the layout it had before patch 0050, and the identifier
-is os64-js/8 all the same, because an identifier is never reused (os64-js/7
-named the `JSJobInfo` that told payload jobs apart). Covered by the runtime
-host suite's job-payload cases (a payload runs and is finalized once;
+went to os64-js/8 all the same, because an identifier is never reused
+(os64-js/7 named the `JSJobInfo` that told payload jobs apart). Covered by
+the runtime host suite's job-payload cases (a payload runs and is finalized once;
 teardown, failed code and a retired realm each finalize a queued one once,
 its body never run) and the DOM host suite's scheduled-settings cases
 (teardown with a payload job queued, and each enqueue allocation refused).
@@ -708,3 +708,23 @@ What bounds them is upstream's stack check in `JS_CallInternal` and
 that skips that check would leave a recursion through scopes unbounded.
 Covered by `userland/libjs/tests/settings_scopes.h`'s callback that calls
 itself, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0074 keeps, for a host's module loader, which import() call it is
+being asked for: `JSRuntime.import_calls`, `import_call` and
+`import_name`, read through `JS_GetImportCall`. It rests on three things
+of upstream's, to be re-read at every engine update:
+- `js_dynamic_import` does its work in a job, so the call's number, taken
+  at the call, is the job's seventh argument. A tag of float64 is made by
+  hand (`__JS_NewFloat64`) so the job reads one tag whatever the count.
+- `JS_LoadModuleInternal` asks the loader for the call's module and then,
+  in `js_resolve_module`, for what is left of that module's imports, and
+  nothing it calls after that asks the loader again. The call is published
+  around those two calls only.
+- Every name a loader is asked for passes `js_host_resolve_imported_module`,
+  the call's own first, before a loader that compiles it has its imports
+  asked for from inside; the name is kept there.
+The runtime copies the loader struct a host hands it, and that struct grew
+with this patch's user (`baseless`), so the ABI identifier is os64-js/9.
+Covered by the runtime host suite's import-call cases (the address a call
+named, from a module two imports down; calls made together and one made
+after) and pinned by `tools/test_js_prepare.py`.

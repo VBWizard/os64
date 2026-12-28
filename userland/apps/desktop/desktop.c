@@ -41,6 +41,8 @@
 #include "os64/thread.h"
 #include "os64/decoration_startup.h"
 #include "os64/mouse_settings.h"
+#include "os64/switcher_settings.h"
+#include "switcher.h"
 
 #define DESKTOP_PATH_MAX   192
 #define DESKTOP_APPS_MAX   16
@@ -454,6 +456,12 @@ int main(int argc, char **argv)
     }
     paint(&ctx, &cfg, &img);
 
+    // Subscribe by creating the desktop window before reading Workshop.
+    if (os64_switcher_startup()<0)
+        os64_complain("desktop: task switcher preferences could not be restored\n");
+    if (desktop_switcher_refresh()<0)
+        os64_complain("desktop: task switcher kept its existing appearance\n");
+
     // ── gui.conf: what starts with the desktop ──────────────────────────────
     startup_list_t list;
     os64_memset(&list, 0, sizeof(list));
@@ -537,6 +545,10 @@ int main(int argc, char **argv)
             break;   // the window died, or we are being killed
 
         switch (ev.type) {
+        case OS64_GUI_EVENT_APPEARANCE:
+            if (desktop_switcher_refresh()<0)
+                os64_complain("desktop: task switcher kept its existing appearance\n");
+            break;
         case OS64_GUI_EVENT_WINDOW_RESIZE:
             paint(&ctx, &cfg, &img);
             break;

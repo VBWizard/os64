@@ -147,6 +147,20 @@ static void tcp_abort(tcp_conn_t* c)
 	tcp_listener_disown(c); // a death before accept releases the backlog slot
 }
 
+void tcp_disconnect_device(net_device_t *dev)
+{
+	uint64_t flags = spinlock_acquire_irqsave(&kTcpListLock);
+	for (tcp_conn_t *c = kTcpConnList; c != NULL; c = c->next) {
+		if (c->dev != dev)
+			continue;
+		spinlock_acquire(&c->lock);
+		if (c->state != TCP_CLOSED)
+			tcp_abort(c);
+		spinlock_release(&c->lock);
+	}
+	spinlock_release_irqrestore(&kTcpListLock, flags);
+}
+
 // The initial sequence number. RFC 793 specified a clock-based ISN, and
 // Robert Morris showed in 1985 that a PREDICTABLE ISN lets an attacker
 // forge a connection blind (the technique behind the 1994 Mitnick attack);
@@ -226,10 +240,10 @@ static uint32_t tcp_window(tcp_conn_t* c)
 }
 
 // The address this end speaks from (tcp.h, local_ip): a loopback
-// conversation's 127/8 address, or the machine's address as it stands now.
+// conversation's 127/8 address, or its interface address.
 static uint32_t tcp_local_ip(const tcp_conn_t* c)
 {
-	return c->local_ip != 0 ? c->local_ip : kNetIPv4Address;
+	return c->local_ip != 0 ? c->local_ip : ipv4_device_config(c->dev).address;
 }
 
 // Build and transmit one segment. `syn_options` adds the MSS and window
@@ -1145,7 +1159,7 @@ void tcp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 	// without a conn (an RST, a passive open). ipv4_input has already made
 	// 127/8 mean "arrived on lo" and nothing else; on a card dst_ip may be a
 	// broadcast, which is never a source, so the machine's address answers.
-	uint32_t our_ip = net_ip_is_loopback(dst_ip) ? dst_ip : kNetIPv4Address;
+	uint32_t our_ip = net_ip_is_loopback(dst_ip) ? dst_ip : ipv4_device_config(dev).address;
 
 	uint16_t src_port = net_read16(p + 0);
 	uint16_t dst_port = net_read16(p + 2);
@@ -1163,7 +1177,7 @@ void tcp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 	// our port) — which is what lets two programs on this machine talk to the
 	// same server, and the same program talk to two servers, without
 	// confusion. Our address is the conn's local_ip, where zero stands for the
-	// machine's own and so matches any segment that did not arrive on lo.
+	// address assigned to that connection's interface.
 	// A tombstone is not a party to anything: its port is back in the
 	// draw, so the tuple it shows may belong to a live dial, and the
 	// answer to a segment aimed at its dead conversation is "nobody
@@ -1181,9 +1195,9 @@ void tcp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 	tcp_conn_t* c = NULL;
 	uint64_t irqflags = spinlock_acquire_irqsave(&kTcpListLock);
 	for (tcp_conn_t* t = kTcpConnList; t != NULL; t = t->next)
-		if (!t->tombstone &&
+		if (!t->tombstone && t->dev == dev &&
 		    t->local_port == dst_port && t->peer_port == src_port && t->peer_ip == src_ip &&
-		    (t->local_ip != 0 ? t->local_ip == dst_ip : !net_ip_is_loopback(dst_ip)))
+		    tcp_local_ip(t) == dst_ip)
 		{
 			c = t;
 			spinlock_acquire(&c->lock);
@@ -2046,8 +2060,8 @@ static tcp_conn_t* tcp_passive_open_locked(net_device_t* dev, tcp_listener_t* l,
 	c->snd_buf = tcp_heap_alloc_locked(TCP_SND_BUF);
 	c->dev = dev;
 	c->peer_ip = peer_ip;
-	// Zero for the machine's address, which stays live (tcp.h local_ip).
-	c->local_ip = net_ip_is_loopback(local_ip) ? local_ip : 0;
+	// A passive connection replies from the address the peer contacted.
+	c->local_ip = local_ip;
 	c->peer_port = peer_port;
 	c->local_port = l->port;
 	c->passive = true;
@@ -2460,7 +2474,7 @@ tcp_conn_t* tcp_conn_dial(net_device_t* dev, uint32_t peer_ip, uint16_t peer_por
 	c->dev = dev;
 	c->peer_ip = peer_ip;
 	// A dial to 127/8 speaks from 127.0.0.1 (the syscall layer routed it to
-	// lo); any other speaks from the machine's address, live (tcp.h local_ip).
+	// lo); any other speaks from the selected interface address, live (tcp.h local_ip).
 	c->local_ip = net_ip_is_loopback(peer_ip) ? NET_LOOPBACK_ADDR : 0;
 	c->peer_port = peer_port;
 	c->local_port = local_port;
