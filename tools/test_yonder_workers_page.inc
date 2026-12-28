@@ -491,7 +491,160 @@ static void workers_port_case(void) {
     workers_page_drop();
 }
 
+/* `code` run in the page, no turn taken; and then the page's worker come to
+ * rest with all it sends on its inbox. */
+static bool workers_order_js(const char *code) {
+    char address[512];
+    snprintf(address,sizeof(address),"javascript:void(function(){%s}())",code);
+    os64_js_outcome_t out;
+    return yonder_scripts_address(g.page.scripts,address,NULL) && yonder_scripts_step(g.page.scripts,&out);
+}
+static bool workers_order_asked(const char *code) {
+    if(!workers_order_js(code)) return false;
+    uint64_t number=UINT64_MAX;
+    for(int i=0;i<20000;i++) {
+        (void)yonder_workers_next(s_workers,yonder_scripts_binding(g.page.scripts),&number);
+        if(number!=UINT64_MAX && yonder_workers_state(s_workers,now_ms)!=YONDER_WORKERS_RUNNING) return true;
+        link_nap();
+    }
+    return false;
+}
+
+/* THE ORDER OF QUEUED TASKS in a worker, and between a worker's messages and
+ * its page's timers. */
+static void workers_order_case(void) {
+    /* Chrome 159's rows (tools/tt_captures/chrome_hand_order.txt), each begun
+     * in a port's task: T a timer, P a port's message, busy the clock moved.
+     * Then a port that posts to itself without end, which its timers stop. */
+    workers_page("<p id=out>before</p><script>var w=new Worker('order.js');"
+        "w.onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    check(script_land("/order.js",
+        "var log=[],said=[],n=0;function T(m,ms){setTimeout(function(){log.push(m)},ms)}"
+        "function P(m){task(function(){log.push(m)})}"
+        "function task(f){var c=new MessageChannel();c.port1.onmessage=f;c.port2.postMessage(0)}"
+        "function busy(){var s=performance.now();while(performance.now()-s<6);}"
+        "var rows=[function(){T('t',0);P('m')},function(){P('m');T('t',0)},function(){T('t',0);busy();P('m')},"
+        "function(){T('one',1);busy();P('m')},function(){T('one',1);busy();T('t',0)},"
+        "function(){T('four',4);T('one',1)}];"
+        "function next(){if(!rows.length)return endless();rows.shift()();"
+        "setTimeout(function(){said.push(log.join(''));log=[];task(next)},60)}"
+        "function endless(){var c=new MessageChannel(),on=true;"
+        "c.port1.onmessage=function(){n++;if(on&&n<20000)c.port2.postMessage(0)};c.port2.postMessage(0);"
+        "setTimeout(function(){log.push('t')},0);"
+        "setTimeout(function(){on=false;said.push(log.join(''),n<20000&&n>1?'stopped':'n '+n);"
+        "postMessage(said.join())},4)}"
+        "task(next)"),"workers order: the worker's script is landed");
+    /* The worker rests until its next timer: the clock is moved past it. */
+    bool rest=true;
+    for(int i=0;i<20 && rest && probe_text_is("out","before");i++) {
+        rest=workers_settle();
+        __atomic_fetch_add(&now_ms,70,__ATOMIC_RELAXED);
+    }
+    check(rest && workers_settle(),"workers order: the worker comes to rest");
+    if(!probe_text_is("out","tm,mt,tm,mone,tone,onefour,t,stopped")) fprintf(stderr,"workers order: the page says %s\n",window_text("out"));
+    check(probe_text_is("out","tm,mt,tm,mone,tone,onefour,t,stopped"),
+        "workers order: its messages and timers run as they were queued, and messages without end hold no timer");
+    workers_page_drop();
+
+    /* A worker posting as fast as it can from its own thread while the page
+     * sets a timer in each one's task: the messages in the order sent, the
+     * timers in the order set. */
+    workers_page("<p id=out>before</p><script>var heard=[],ran=[],w=new Worker('flood.js'),order=true;"
+        "function say(){if(heard.length==400&&ran.length==400)document.getElementById('out').textContent="
+        "order?'in order':'out of order'}"
+        "w.onmessage=function(e){order=order&&e.data===heard.length;heard.push(e.data);var i=heard.length-1;"
+        "setTimeout(function(){order=order&&i===ran.length;ran.push(i);say()},0);say()};"
+        "w.postMessage('go')</script>");
+    check(script_land("/flood.js","onmessage=function(){for(var i=0;i<400;i++)postMessage(i)}"),
+        "workers order: the flooding script is landed");
+    check(workers_settle(),"workers order: the flood comes to rest");
+    check(probe_text_is("out","in order"),
+        "workers order: a worker's messages and the timers each one sets run in the order they were queued");
+    workers_page_drop();
+
+    /* What a worker sent first runs before a zero timer the page sets
+     * after, in the clock's same reading; and the timer set first before
+     * what it sends after. The page waits, with no turn, for the worker. */
+    workers_page("<p id=out>before</p><script>var log=[],w=new Worker('one.js');"
+        "function note(n){log.push(n);document.getElementById('out').textContent=log.join('|')}"
+        "w.onmessage=function(e){note(e.data)};w.postMessage(1)</script>");
+    check(script_land("/one.js","onmessage=function(e){postMessage('w'+e.data)}"),"workers order: the answering script is landed");
+    uint64_t number=UINT64_MAX;
+    for(int i=0;i<20000 && number==UINT64_MAX;i++) {
+        workers_turn();
+        (void)yonder_workers_next(s_workers,yonder_scripts_binding(g.page.scripts),&number);
+        link_nap();
+    }
+    check(number!=UINT64_MAX && yonder_scripts_address(g.page.scripts,"javascript:void(setTimeout(function(){note('t1')},0))",NULL) &&
+          yonder_scripts_step(g.page.scripts,&(os64_js_outcome_t){0}),"workers order: a timer set once the worker's message is there");
+    check(workers_settle() && probe_text_is("out","w1|t1"),"workers order: the message first, then the timer");
+    check(yonder_scripts_address(g.page.scripts,"javascript:void(setTimeout(function(){note('t2')},0),w.postMessage(2))",NULL) &&
+          yonder_scripts_step(g.page.scripts,&(os64_js_outcome_t){0}),"workers order: a timer set before the worker is asked");
+    number=UINT64_MAX;
+    for(int i=0;i<20000 && number==UINT64_MAX;i++) {
+        (void)yonder_workers_next(s_workers,yonder_scripts_binding(g.page.scripts),&number);
+        link_nap();
+    }
+    check(workers_settle() && probe_text_is("out","w1|t1|t2|w2"),"workers order: the timer first, then the message");
+    workers_page_drop();
+
+    /* A record on a port's lane is no task: the message sent behind it is
+     * judged by its own number still, and is not left behind when the turn
+     * ends. `all` waits, with no turn, for everything the worker sends. */
+    workers_page("<p id=out>before</p><script>var log=[],w=new Worker('lane.js'),c=new MessageChannel();"
+        "function note(n){log.push(n);document.getElementById('out').textContent=log.join('|')}"
+        "c.port1.onmessage=function(e){note(e.data)};w.onmessage=function(e){note(e.data)};"
+        "w.postMessage('port',[c.port2])</script>");
+    check(script_land("/lane.js","var p;onmessage=function(e){if(e.ports.length)p=e.ports[0];"
+        "else if(e.data=='both'){p.postMessage('p1');postMessage('m1')}"
+        "else if(e.data=='plain')postMessage('m2');"
+        "else if(e.data=='many')for(var i=0;i<40;i++)postMessage(i);"
+        "else{p.close();postMessage('m3')}}") && workers_settle(),"workers order: the worker has its port");
+    check(workers_order_asked("w.postMessage('both')") && workers_order_js("setTimeout(function(){note('t')},0)"),
+          "workers order: a record and a message are there, then a timer is set");
+    check(workers_settle() && probe_text_is("out","m1|t|p1"),"workers order: the message before the timer, though a record was before it");
+    /* Its own message that no origin matches, the worker's, then one on a
+     * port of its own. */
+    check(workers_order_asked("postMessage('x','http://other.test');w.postMessage('plain')") &&
+          workers_order_js("var o=new MessageChannel();o.port1.onmessage=function(){note('own')};o.port2.postMessage(0)"),
+          "workers order: a message nobody hears, the worker's, then a port's");
+    check(workers_settle() && probe_text_is("out","m1|t|p1|m2|own"),
+          "workers order: past the one nobody hears, the worker's is first");
+    /* More than a turn asks for, and nobody to hear: the loop is told to
+     * come back while some are left, and not after. */
+    check(workers_order_asked("w.onmessage=null;w.postMessage('many')"),"workers order: messages nobody hears are there");
+    int passes=0;
+    while(passes<8 && script_followup(script_turn(),false)) passes++;
+    check(passes==40/QUEUED_ASKS,"workers order: a turn that stops asking has the loop come back for the rest");
+    uint64_t left;
+    (void)yonder_workers_next(s_workers,yonder_scripts_binding(g.page.scripts),&left);
+    check(left==UINT64_MAX && workers_order_js("w.onmessage=function(e){note(e.data)}"),"workers order: and none is left");
+    check(workers_order_asked("w.postMessage('close')"),"workers order: a port's close and a message are there");
+    (void)script_turn();
+    check(probe_text_is("out","m1|t|p1|m2|own|m3"),"workers order: the turn that takes the close runs the message behind it");
+    check(workers_settle(),"workers order: the lanes come to rest");
+    workers_page_drop();
+
+    /* In the worker: a message for a port closed since, which runs no task,
+     * then what the page sends while an import holds the worker, then the
+     * worker's zero timer. */
+    workers_page("<p id=out>before</p><script>var log=[],w=new Worker('gone.js');"
+        "w.onmessage=function(e){log.push(e.data);document.getElementById('out').textContent=log.join('|')};"
+        "w.postMessage('go')</script>");
+    check(script_land("/gone.js","onmessage=function(e){if(e.data!='go')return postMessage(e.data);"
+        "var c=new MessageChannel();c.port1.onmessage=function(){postMessage('closed')};c.port2.postMessage(0);c.port1.close();"
+        "importScripts('held.js');setTimeout(function(){postMessage('timer')},0)}"),"workers order: the holding script is landed");
+    bool held=false;
+    for(int i=0;i<200000 && !held;i++) { windows_turn(); workers_turn(); held=nscript_jobs!=0; link_nap(); }
+    check(held && workers_order_js("w.postMessage('page')") && workers_import_land("/held.js","0"),
+          "workers order: the page's message is sent while the import holds the worker");
+    check(workers_settle() && probe_text_is("out","page|timer"),
+          "workers order: past a closed port's message, the page's is before the timer set after it");
+    workers_page_drop();
+}
+
 static void worker_page_cases(void) {
+    workers_order_case();
     workers_close_case();
     workers_echo_case();
     workers_error_case();

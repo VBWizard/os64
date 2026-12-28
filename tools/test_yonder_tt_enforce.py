@@ -32,6 +32,7 @@ PAGES = {
     'converted': ('none',),
     'queued': ('none',),
     'said': ('none',),
+    'order': ('req',),
 }
 # A page whose rows need more windows than yonder gives one page (DEBTS.md,
 # "A frame that was touched keeps its window's slot"), visited a part at a
@@ -47,7 +48,10 @@ PARTS = {'reuse': {w: lambda row, w=w: row.split('|')[3].startswith('the %s docu
          'moves': {w: third(w) for w in ('sinks', 'attributes', 'scripts', 'addresses')},
          'converted': {w: third(w) for w in ('markup', 'write', 'text', 'attribute', 'code', 'moved')},
          'queued': {w: third(w) for w in ('src', 'location', 'own', 'string', 'followed', 'aimed', 'named', 'reload')},
-         'said': {w: third(w) for w in ('said', 'names', 'kept', 'gone', 'first', 'range')}}
+         'said': {w: third(w) for w in ('said', 'names', 'kept', 'gone', 'first', 'range')},
+         'order': {w: third(w) for w in ('queue', 'beside', 'timers', 'endless', 'frame-queue', 'frame-beside',
+                                         'frame-timers', 'worker-queue', 'worker-beside', 'worker-timers',
+                                         'worker-endless', 'parsed')}}
 # The words Blink puts before a DOM error's message, taken once from the front
 # of the message of a value that is an error (DEBTS.md, "A DOM error's message
 # lacks the words other browsers put first").
@@ -153,7 +157,8 @@ def absent(ours, theirs):
 
 
 def named():
-    """yonder_enforce.txt's rows: {page/mode: Counter of (key, value)}."""
+    """yonder_enforce.txt's rows: {page/mode: Counter of (key, value)}, a
+    value `*` being any (free)."""
     with open(os.path.join(os.path.dirname(HERE), '..', 'DEBTS.md'), encoding='utf-8') as f:
         open_rows = [l for l in f if l.startswith('| **')]
     with open(NAMED, encoding='utf-8') as f:
@@ -174,6 +179,16 @@ def named():
     return found
 
 
+def free(theirs, ours, left):
+    """Both sides without the rows excused whatever their value, and how many
+    those were. Each is still to be in both."""
+    keys = [key for key, value in left if value == '*']
+    freed = [k for k in keys if all(k in [split(r)[0] for r in side] for side in (theirs, ours))]
+    for k in freed:
+        del left[(k, '*')]
+    return [[r for r in side if split(r)[0] not in freed] for side in (theirs, ours)] + [len(freed)]
+
+
 def main():
     host, wanted = sys.argv[1], sys.argv[2:]
     table, meta = modes()
@@ -191,8 +206,10 @@ def main():
         done = pool.map(lambda r: visit(host, headers, *r), runs)
         for (page, mode), (code, ours, err) in zip(runs, done):
             name, theirs = '%s/%s' % (page, mode), captured(page, mode)
-            gone, left = absent(ours, theirs), allowed[name]
-            here = collections.Counter(match=sum((collections.Counter(theirs) & collections.Counter(ours)).values()))
+            whole, gone, left = len(theirs), absent(ours, theirs), allowed[name]
+            theirs, ours, freed = free(theirs, ours, left)
+            here = collections.Counter(match=sum((collections.Counter(theirs) & collections.Counter(ours)).values()),
+                                       named=freed)
             if code != 0 or err:
                 count['broken'] += 1
                 print('FAILED %s: exit %d\n%s' % (name, code, err[-6000:]))
@@ -212,9 +229,9 @@ def main():
                 if n > 0:
                     here['unseen'] += n
                     print('NOT SEEN %s\n  %s\n  %s' % (name, key, value))
-            print('%s: %d captured, %d match' % (name, len(theirs), here['match']))
+            print('%s: %d captured, %d match' % (name, whole, here['match']))
             count += here
-            count['captured'] += len(theirs)
+            count['captured'] += whole
     print('tt enforce: %d captured rows' % count['captured'])
     for word, what in (('match', 'match'), ('prefix', 'equal but for the prefix'), ('absent', 'absent member'),
                        ('named', 'excused by name'), ('differ', 'DIFFER'), ('unseen', 'named and NOT SEEN')):

@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a refusal while the page is parsed</title></head>
+<body><script>
+// tt_hand_order.html's frame: a script that refuses while its document is
+// parsed, and sets a timer.
+var got = [];
+function say(word) { got.push(word); }
+document.addEventListener('securitypolicyviolation', function () { say('refusal'); });
+document.addEventListener('DOMContentLoaded', function () { say('DOMContentLoaded'); });
+addEventListener('load', function () { say('load'); setTimeout(function () { parent.postMessage(got.join(', '), '*'); }, 50); });
+try { document.createElement('div').innerHTML = 'x'; } catch (e) {}
+setTimeout(function () { say('timer'); }, 0);
+</script><p>x</p></body></html>
