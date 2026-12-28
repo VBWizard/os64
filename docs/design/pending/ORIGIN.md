@@ -601,7 +601,10 @@ Policy; the tests are WPT's `referrer-policy/`.*
 over 4096 bytes goes as its origin, a fragment and a user name never go,
 and a page that is not http or https is never named. A downgrade is a
 request from https to http whatever the host: the standard excuses
-loopback, Chrome does not.
+loopback, Chrome does not. What the policy lets a downgrade carry goes:
+libfetch sends a `Referer` made for an http hop as it is given one, and
+strips an https one only from an https request a plain proxy carries, and
+from a line its caller wrote once for every hop.
 
 **A document's policy** is the last word said, of these:
 
@@ -609,7 +612,7 @@ loopback, Chrome does not.
 |---|---|
 | its response's `Referrer-Policy` | the last word known, over all its lines; unknown words are passed over (`way_referer_hear`) |
 | for a document made here (about:blank, srcdoc, data:, blob:, a `javascript:` string) | the policy, as it stood at the ask, of the document it is made of, taken with its Content-Security-Policy (yonder's `Policies`) |
-| a `<meta name=referrer>`, anywhere in the document | its whole `content` as one word, the four old words among them (`never`, `default`, `always`, `origin-when-crossorigin`); read when it is put in, or its `name` or `content` set, and taking nothing back when it goes (libdom `referrer_policy.c`) |
+| a `<meta name=referrer>`, anywhere in the document | its whole `content` as one word, the four old words among them (`never`, `default`, `always`, `origin-when-crossorigin`); read when it is put in, or its `name` or `content` set, and taking nothing back when it goes (libdom `meta_policies.c`). An iframe is under the metas before it and not the ones after |
 
 A picture shown as a page, and a page this browser writes for a failed
 load, have the default. While a page has no scripts, and so no binding,
@@ -627,14 +630,17 @@ counts only where it opens a window. A worker's requests go under its own
 script's response's word, else the default, never its page's.
 
 **The word is copied when the request is made**, with the address it
-names, so nothing said later reaches a request already asked for, a
-navigation that waits its turn included. A picture is asked for at the end
-of the task, so a meta added after `img.src` in the same task still
-reaches it, as in Chrome. So is the page's own form, sent in place: a
-meta said after its `submit()` in the same task reaches it, where a
-link's click and a `location` are asked for at once (Chrome). One aimed
-at a frame is read as it acts, link or form (DEBTS.md: Chrome reads that
-form after its task too).
+names, so nothing said later reaches a request already asked for. A link's
+click, a `location` and a `reload()` are asked for at the act, however long
+the navigation then waits: a meta, or a `pushState`, later in the same task
+does not reach them (Chrome). The page's own form, sent in place, is asked
+for when that task is over, and both reach it; one aimed at a frame is read
+as it acts, link or form (DEBTS.md: Chrome reads that form after its task
+too). A picture is asked for at the end of the task, so a meta added after
+`img.src` in the same task still reaches it, as in Chrome; one the parser
+has passed by that turn reaches it too, which in Chrome it does not
+(DEBTS.md). A person's Save of a link or a picture goes under what its
+element said as the menu opened.
 
 **Error direction.** Where the policy cannot be known (a job made for no
 document, a zeroed request, a word that does not parse) the request goes

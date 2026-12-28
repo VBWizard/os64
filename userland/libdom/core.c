@@ -1743,7 +1743,6 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
         d_mutation_register(dom, &dom->focus_mutations, d_focus_changed);
         d_mutation_start(dom);
         d_metas_first(dom);
-        d_referrer_metas_first(dom);
         d_focus_gather(dom);
     }
     if (selected.url != NULL) {

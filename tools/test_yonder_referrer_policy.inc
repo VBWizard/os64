@@ -220,9 +220,11 @@ static void rp_meta_case(void) {
 
 /* A NAVIGATION keeps the word that stood when it was asked: a link's own
  * over its page's, noreferrer over both, and a meta said after the ask, in
- * the same task, not reaching it. A form's word is the one that stands once
- * that task is over. */
+ * the same task, not reaching it. So it does its page's address, whatever a
+ * pushState makes of it after. A form's word and its page's address are
+ * those that stand once that task is over. */
 #define RP_LATE "var m=document.createElement('meta');m.name='referrer';m.content='no-referrer';document.head.append(m);"
+#define RP_PUSH "history.pushState(0,'','/pushed')"
 static void rp_go_case(void) {
 #define RP_LINK(attrs) "<a id=x " attrs " href=https://b.test/to>x</a>"
     static const struct { const char *rule, *html, *act; way_policy_t head; const char *want; } kRows[]={
@@ -244,19 +246,30 @@ static void rp_go_case(void) {
          WAY_POLICY_UNSAFE_URL,"-"},
         {"location after such an open","<p>x</p>","open('https://b.test/no','_self','noreferrer');"
          "location.href='https://b.test/to'",WAY_POLICY_UNSAFE_URL,RP_PAGE},
+        {"location, a pushState after it in the same task","<p>x</p>","location.href='https://b.test/to';" RP_PUSH,
+         WAY_POLICY_UNSAFE_URL,RP_PAGE},
+        {"a link, a pushState after its click in the same task",RP_LINK(""),"x.click();" RP_PUSH,WAY_POLICY_UNSAFE_URL,
+         RP_PAGE},
+        {"a form, which goes from the address a pushState after its submit() made",
+         "<form id=x action=https://b.test/to></form>","x.submit();" RP_PUSH,WAY_POLICY_UNSAFE_URL,RP_HOME "pushed"},
+        {"a reload, a meta after it in the same task","<p>x</p>","location.reload();" RP_LATE,WAY_POLICY_UNSAID,RP_PAGE},
+        {"a reload a frame asks of the page, a meta after it in the same task",
+         "<iframe id=k></iframe>","k.contentWindow.eval('top.location.reload()');" RP_LATE,WAY_POLICY_UNSAID,RP_PAGE},
     };
     for (size_t i=0;i<sizeof(kRows)/sizeof(kRows[0]);i++) {
+        if (strstr(kRows[i].html,"iframe")!=NULL && !s_frames_switch) continue;
+        const char *to=strstr(kRows[i].act,"reload")!=NULL ? RP_PAGE : "https://b.test/to";
         rp_open(kRows[i].head,kRows[i].html);
         for (int n=0;n<4;n++) rp_turn();
         check(g.page.tree!=NULL && frames_js(kRows[i].act),"referrer policy: the page acts");
         const yonder_trip_t *t=trip_now();
         for (int n=0;n<8 && t==NULL;n++) { rp_turn(); t=trip_now(); }
-        const char *got=t!=NULL && strncmp(t->url,"https://b.test/to",17)==0
-            ? rp_line("https://b.test/to",t->referrer,t->policy) : "no such trip";
+        const char *got=t!=NULL && strncmp(t->url,to,strlen(to))==0 ? rp_line(to,t->referrer,t->policy) : "no such trip";
         rp_check(os64_streq(got,kRows[i].want),got,kRows[i].want,kRows[i].rule);
         rp_drop();
     }
 #undef RP_LINK
+#undef RP_PUSH
 }
 
 /* THE PAGE NAVIGATES ITS FRAME: under the page's word at the ask, or a
@@ -330,6 +343,31 @@ static void rp_made_case(void) {
     }
 #undef RP_KID
 #undef RP_WRITTEN
+}
+
+/* IFRAMES THAT CAME WITH A META, all at once: each is under the metas before
+ * it and not the ones after. In a frame's document they stand in the tree
+ * before its first script makes the binding that hears them; in the page a
+ * script puts them in together. */
+static void rp_run_case(void) {
+    if (!s_frames_switch) return;
+#define RP_RUN "<iframe src=https://b.test/u/x></iframe><meta name=referrer content=no-referrer>" \
+    "<iframe src=https://b.test/t/x></iframe>"
+    static const struct { const char *rule, *html; } kRows[]={
+        {"a frame's document's","<iframe srcdoc='" RP_RUN "<script>1</script>'></iframe>"},
+        {"a run a script put in","<div id=d></div><script>d.innerHTML='" RP_RUN "'</script>"},
+    };
+    for (size_t i=0;i<sizeof(kRows)/sizeof(kRows[0]);i++) {
+        char rule[200];
+        rp_open(WAY_POLICY_UNSAID,kRows[i].html);
+        rp_until("https://b.test/t/x");
+        snprintf(rule,sizeof(rule),"%s iframe after the meta",kRows[i].rule);
+        rp_sent("https://b.test/t/x","-",rule);
+        snprintf(rule,sizeof(rule),"%s iframe before the meta",kRows[i].rule);
+        rp_sent("https://b.test/u/x",RP_HOME,rule);
+        rp_drop();
+    }
+#undef RP_RUN
 }
 
 /* `document.referrer` OF A DOCUMENT MADE HERE, from an https holder and an
@@ -421,6 +459,7 @@ static void referrer_policy_cases(void) {
     rp_go_case();
     rp_into_frame_case();
     rp_made_case();
+    rp_run_case();
     rp_referrer_case();
     rp_no_scripts_case();
 }

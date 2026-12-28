@@ -61,6 +61,7 @@ SAID = (REPLAY, 'said')
 SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 
 CHECK_C = 'userland/libdom/trusted_check.c'
+METAS_C = 'userland/libdom/meta_policies.c'
 TYPES_C = 'userland/libdom/trusted_types.c'
 WINDOW_C = 'userland/libdom/window.c'
 REPORT_C = 'userland/libdom/report.c'
@@ -155,7 +156,7 @@ mutants = [
     # <meta>.
     ('meta-anywhere', CHECK_C, '        if (node->tag == OS64_HTML_TAG_BODY) return NULL;\n',
      '        if (node->tag == OS64_HTML_TAG_BODY) return node;\n', (POLICIES,)),
-    ('meta-attribute-set-unheard', CHECK_C, '        metas_heard(dom, target);\n        return;', '        return;', (POLICIES,)),
+    ('meta-attribute-set-unheard', METAS_C, '            d_csp_meta_heard(dom, change->target, NULL, NULL);', '            {}', (POLICIES,)),
     ('meta-report-only-heard', CHECK_C, 'os64_streq_nocase(equiv->value, "Content-Security-Policy")',
      '(os64_streq_nocase(equiv->value, "Content-Security-Policy") ||\n'
      '                             os64_streq_nocase(equiv->value, "Content-Security-Policy-Report-Only"))', (POLICIES,)),

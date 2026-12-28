@@ -28,7 +28,8 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 ORIGIN = 'userland/libway/origin.c'
-METAS = 'userland/libdom/referrer_policy.c'
+METAS = 'userland/libdom/meta_policies.c'
+CONTEXT = 'userland/libdom/browsing_context.inc'
 WINDOW = 'userland/libdom/window.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 FOLLOWED = 'userland/apps/yonder/followed.inc'
@@ -38,6 +39,8 @@ WAY = 'bash tools/test_way_origin_host.sh'
 JOB = 'bash tools/test_yonder_fetch_job_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=policy bash tools/test_yonder_scripts_host.sh'
 WINDOWS = 'YONDER_FRAMES=on YONDER_WINDOWS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+LIBFETCH = 'userland/libfetch/fetch.c'
+FETCH_HOST = 'bash tools/test_fetch_host.sh'
 
 # (name, file, old, new, harness)
 mutants = [
@@ -69,16 +72,29 @@ mutants = [
      '        policy = way_policy_or(meta_word(at), policy);',
      '        if (policy == WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN) policy = way_policy_or(meta_word(at), policy);',
      CASES),
-    ('meta-put-in-unheard', METAS,
-     '            if (word != WAY_POLICY_UNSAID) policy = word;', '            (void)word;', CASES),
-    ('meta-changed-unheard', METAS,
-     '            heard(dom, way_policy_or(meta_word(change->target), dom->referrer_policy));',
-     '            (void)meta_word;', CASES),
+    ('meta-put-in-unheard', METAS, '            word_heard(dom, at, at, end);\n', '', CASES),
+    ('meta-changed-unheard', METAS, ' word_heard(dom, change->target, NULL, NULL);', ' {}', CASES),
+    ('metas-iframe-under-the-word-before', CONTEXT, '        if (node == put) after = true;\n',
+     '        (void)put;\n', CASES),
+    ('iframe-past-the-run-under-the-metas-word', CONTEXT, '        if (node == end) after = false;\n',
+     '        (void)end;\n', CASES),
     # 3. the policy as it stood at the ask
     ('location-under-the-policy-now', YONDER,
      '    r.policy = way_policy_or(word, r.policy);', '    (void)word;', CASES),
     ('kept-link-under-the-policy-now', YONDER,
-     'way_policy_or(link_policy(link), document), ask, by);', 'link_policy(link), ask, by);', CASES),
+     '    link_followed(verdict, request, &asked, link_policy(link), ask, by);',
+     '    (void)asked;\n    link_followed(verdict, request, NULL, link_policy(link), ask, by);', CASES),
+    ('navigation-from-the-address-now', YONDER,
+     '    if (now.page == NULL || now.page[0] == \'\\0\')\n        asked.page = "";\n    return asked;\n',
+     '    asked.page = now.page;\n    return asked;\n', CASES),
+    ('reload-as-the-page-stands', YONDER,
+     '            reload_as(WAY_BY_PAGE, &asked);', '            reload_as(WAY_BY_PAGE, NULL);', CASES),
+    ('downgrade-the-policy-allows-stripped', LIBFETCH,
+     "    const bool judged = encrypted || !os64_streq(f->current.scheme, \"https\");\n",
+     '    const bool judged = encrypted;\n', FETCH_HOST),
+    ('proxied-https-referer-in-the-clear', LIBFETCH,
+     "    const bool judged = encrypted || !os64_streq(f->current.scheme, \"https\");\n",
+     '    const bool judged = true;\n', FETCH_HOST),
     ('kept-link-unmarked', WINDOW,
      '    dom->navigation.referrer_policy = dom->referrer_policy;\n', '', CASES),
     ('opens-noreferrer-forgotten', WINDOW,

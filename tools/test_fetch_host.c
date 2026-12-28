@@ -1580,7 +1580,9 @@ static void case_cookies(void)
         CHECK(strncmp(block + cookie_at - 8, "Cookie: c", 9) == 0);
         os64_fetch_close(f);
     }
-    // Both sources, secure/direct vs unencrypted HTTP and HTTPS-via-proxy.
+    // Both sources over HTTP, HTTPS and HTTPS through a plain proxy: an
+    // https Referer the callback writes for an http hop is the caller's to
+    // judge and goes, a static one does not, and neither goes to a proxy.
     for (int dynamic = 0; dynamic < 2; dynamic++) {
         for (int transport = 0; transport < 3; transport++) {
             reset();
@@ -1593,7 +1595,8 @@ static void case_cookies(void)
             else opt.extra_headers = t.output;
             os64_fetch_t *f = os64_fetch_open(transport ? "https://a.test/" : "http://a.test/", &opt);
             CHECK(os64_fetch_status(f) == OS64_FETCH_OK);
-            CHECK((strstr(request_n(0), "HtTpS://from.test/private") != NULL) == (transport == 1));
+            CHECK((strstr(request_n(0), "HtTpS://from.test/private") != NULL) ==
+                  (transport == 1 || (dynamic && transport == 0)));
             if (dynamic) CHECK(t.encrypted == (transport == 1));
             os64_fetch_close(f);
         }

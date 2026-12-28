@@ -157,8 +157,11 @@ mutants = [
      '        initiator = &own;\n    }\n    way_origin_of(g.page.way.url, 0, &own);\n'
      '    way_metadata_navigation(out, WAY_BY_PERSON, &own);\n', CSP),
     ('download-save-names-page', YONDER,
-     '    download_ask(url, from, &asked, disposition, blob);\n',
-     '    download_ask(url, (Referrer){g.page.way.url, from.policy}, &asked, disposition, blob);\n', CSP),
+     '    download_ask(url, referrer_as(from, word), &asked, NULL, blob);\n',
+     '    from.page = g.page.way.url;\n    download_ask(url, referrer_as(from, word), &asked, NULL, blob);\n', CSP),
+    ('download-save-forgets-its-word', YONDER,
+     '    download_ask(url, referrer_as(from, word), &asked, NULL, blob);\n',
+     '    (void)word;\n    download_ask(url, from, &asked, NULL, blob);\n', CSP),
     ('attachment-asked-from-referrer', YONDER,
      '        way_metadata_t asked = g.stream.page.asked;\n',
      '        way_metadata_t asked;\n        way_origin_t asked_from;\n'

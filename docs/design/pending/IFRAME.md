@@ -963,7 +963,7 @@ to meet (`webfonts_sets_make`). A frame's source is asked for as its
 document: its origin (`request_origin`), its blob entries
 (`yonder_scripts_blob_take`, as the frame's document, through its member,
 `page_host`, since a restage gives the frame's Page a serial its member
-does not have; a frame's pictures and sheets take theirs the same way), its own address as the referrer (`hooks_ask_from`).
+does not have; a frame's pictures and sheets take theirs the same way), its own address as the referrer (`hooks_name`).
 `page_host` is the one door from a Page to its host: a sheet's and a
 preload's `load` and `error` are owed through it (`sheet_owe`,
 `preloads_tell`), and its adoptions are read through it (`sheets_adopted`,

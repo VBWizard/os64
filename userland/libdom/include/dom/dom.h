@@ -574,11 +574,12 @@ typedef struct os64_dom_follow {
  * `url` is the address assigned, and `blob` its entry when it is a blob:
  * one, taken inside the call as the standard parses it, so a page that
  * assigns and revokes on the next line still navigates; empty for a FOLLOW
- * and a SUBMIT. `referrer_policy` is what the request goes under: the
- * document's as it stood at the ask, or no-referrer for open()'s
- * `noreferrer`; a FOLLOW's `link` may name another, which outranks it, and a
- * SUBMIT goes under the document's as it stands when the form is sent on its
- * way, which is after the task that asked (Chrome 159). */
+ * and a SUBMIT. `from` is the document's address and `referrer_policy` what
+ * the request goes under, both as they stood at the ask: the policy is the
+ * document's, or no-referrer for open()'s `noreferrer`, and a FOLLOW's
+ * `link` may name another, which outranks it. A SUBMIT goes from the
+ * document as it stands when the form is sent on its way, which is after the
+ * task that asked (Chrome 159). */
 typedef struct {
     os64_dom_navigation_kind_t kind;
     const os64_html_node_t *node;
@@ -588,6 +589,7 @@ typedef struct {
     os64_page_link_ask_t *link;
     os64_page_form_ask_t *form;
     struct os64_dom_blob *blob;
+    char from[OS64_DOM_URL_MAX];
     way_policy_t referrer_policy;
 } os64_dom_navigation_t;
 

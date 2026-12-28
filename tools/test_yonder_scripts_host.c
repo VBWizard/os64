@@ -5757,7 +5757,7 @@ static void stream_keeps_the_form(void) {
     /* The page's own location.reload() of it asks first, then sends it
      * again as the page's: its origin, nobody's activation. */
     os64_strcopy(g.page.sent.scheme,sizeof(g.page.sent.scheme),"http");   /* as libpage spells a sent form's */
-    reload_as(WAY_BY_PAGE);
+    reload_as(WAY_BY_PAGE,NULL);
     check(g.asker==ASK_REQUEST,"who: a page's reload of a form's reply asks first");
     bar_answered(true);
     const yonder_trip_t *again=pool_work.job;

@@ -655,7 +655,8 @@ typedef struct {
     os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link and .form, owned */
     os64_page_form_ask_t *form;
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
-    way_policy_t referrer_policy;   /* os64_dom_navigation_t's */
+    char from[OS64_DOM_URL_MAX];    /* os64_dom_navigation_t's, as the policy is */
+    way_policy_t referrer_policy;
 } DNavigation;
 /* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was
  * written on, foot first, each held, so a move or a loss clears the chain
@@ -1960,8 +1961,12 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
 void d_frame_blobs_release(os64_dom_t *dom);
 /* `dom`'s document's policies, or its referrer policy, are no longer `was`,
  * borrowed, and `referrer`: each connected iframe with no row gets one that
- * remembers them. */
-void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was, way_policy_t referrer);
+ * remembers them. Where the change is a meta put in the tree, `put` is the
+ * meta, and `end` the first node after all that came with it, NULL for
+ * none: an iframe between the two was inserted after the meta, under the
+ * policies of now, and gets no row. `put` is NULL for any other change. */
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was, way_policy_t referrer,
+                           const os64_html_node_t *put, const os64_html_node_t *end);
 void d_frame_policies_release(os64_dom_t *dom);
 /* A frame's `src` or `srcdoc` set and not yet followed is unmarked: libhtml's
  * navigate mark cleared, and the blob entry its holder kept for that `src`
@@ -4055,13 +4060,16 @@ typedef enum { D_NAME_ADMITTED, D_NAME_TAKEN, D_NAME_REFUSED } DTrustedName;
 DTrustedName d_trusted_name(os64_dom_t *dom, JSContext *ctx, const char *name, size_t length, bool taken);
 const char *d_trusted_kind_name(DTrustedKind kind);
 /* A change to the document, heard by its one listener (mutation.c): the
- * policies its metas add, and the scripts whose text changed. */
+ * scripts whose text changed. */
 void d_trusted_changed(os64_dom_t *dom, const os64_html_change_t *change);
-/* The policies of the metas the document had before its binding listened. */
+/* The policies `meta`, in the document, adds if it is under the head and one
+ * of Content-Security-Policy. `put` and `end` are d_frame_policies_note's. */
+void d_csp_meta_heard(os64_dom_t *dom, const os64_html_node_t *meta, const os64_html_node_t *put,
+                      const os64_html_node_t *end);
+/* What the document's metas say of its policies (meta_policies.c): those it
+ * had before its binding listened, and what a change says. */
 void d_metas_first(os64_dom_t *dom);
-/* The same two for the document's referrer policy (referrer_policy.c). */
-void d_referrer_changed(os64_dom_t *dom, const os64_html_change_t *change);
-void d_referrer_metas_first(os64_dom_t *dom);
+void d_metas_changed(os64_dom_t *dom, const os64_html_change_t *change);
 /* The scripts of a tree a script made or cloned: d_members_made's mark, and
  * no text any sink gave them. */
 void d_script_made(os64_dom_t *dom, const os64_html_node_t *made);

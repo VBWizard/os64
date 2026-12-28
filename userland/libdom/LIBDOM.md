@@ -1806,10 +1806,12 @@ means it is still one to run there: the host reads what kind it is by then.
 
 ### The document's referrer policy
 
-`referrer_policy.c` keeps it (ORIGIN.md § 11a): the word the document was
+`meta_policies.c` keeps it (ORIGIN.md § 11a): the word the document was
 born with (`os64_dom_options_t.referrer_policy`), then the last a
 `<meta name=referrer>` anywhere in it said, read before the verb that put
-it there returns. `os64_dom_referrer_policy` answers it. `fetch` and XHR go
+it there returns. It hears every meta for this and for the list above, one
+at a time in document order, so an iframe is under the metas before it and
+not the ones after, however many nodes came at once. `os64_dom_referrer_policy` answers it. `fetch` and XHR go
 under it unless the call says a word, and an iframe or a navigation asked
 for before it changed keeps the word it was asked under, beside the other
 policies (`os64_dom_frame_policies_take`, `os64_dom_frame_nav_request_t`).

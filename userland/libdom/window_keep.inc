@@ -300,7 +300,6 @@ static void keep_settle(os64_dom_keep_t *keep, const os64_html_node_t *left)
     d_media_elements_leave(dom, left);
     /* Nor of the metas the arrival's parse put in before it was promoted. */
     d_metas_first(dom);
-    d_referrer_metas_first(dom);
     size_t used = 0;
     d_requests_cut(dom, keep->failures, keep->failure_count, &used);
     /* The nodes posted are the queue's now; the rest go with the record. */

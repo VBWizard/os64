@@ -512,6 +512,20 @@ static void frames_local_cases(void) {
         frames_load_drop();
     }
 
+    /* A srcdoc iframe that stands after a <meta> in a frame's document
+     * before its first script makes the binding: it was inserted under the
+     * meta's policy, which the binding hears only then. (None stands before
+     * one: a policy's meta counts in the head alone.) */
+    frames_load_page("<iframe id=o srcdoc=\"<meta http-equiv=Content-Security-Policy "
+                     "content=&quot;require-trusted-types-for 'script'&quot;><iframe id=v srcdoc=y></iframe>"
+                     "<script>1</script>\"></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *outer=frames_of(&g.page,"o");
+    Page *asked=outer!=NULL?frames_of(outer,"v"):NULL;
+    check(asked!=NULL && way_csp_requires(asked->policies),
+          "frames local: an iframe after its frame's <meta> policy is born under it");
+    frames_load_drop();
+
     /* B6gif's picture is the entry its navigation took: revoked in the
      * same script, and in a sandbox whose image document has an opaque
      * origin no take could answer, its picture is still served. */

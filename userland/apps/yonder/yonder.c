@@ -1015,6 +1015,17 @@ static Referrer referrer_as(Referrer r, way_policy_t word)
     return r;
 }
 
+// `now`, whom a document names as it stands, for a navigation it asked for
+// earlier in its task: `asked` is its address and policy at the ask, which
+// is what the request goes out with (Chrome 159). A document that names
+// nobody (page_referrer_address) named nobody then too.
+static Referrer referrer_asked(Referrer now, Referrer asked)
+{
+    if (now.page == NULL || now.page[0] == '\0')
+        asked.page = "";
+    return asked;
+}
+
 // The word of element `n`'s `referrerpolicy`, read as `who` writes one;
 // WAY_POLICY_UNSAID for none, and for a word that is no policy.
 static way_policy_t element_policy(const os64_html_node_t *n, way_policy_writer_t who)
@@ -4455,6 +4466,8 @@ static struct {
     os64_ui_action_view_t *action_view;
     os64_ui_menu_model_t *context_menus[CONTEXT_MENUS];
     char context_link[OS64_FETCH_URL_MAX], context_picture[OS64_FETCH_URL_MAX];
+    // The referrer policy each one's element says, for a Save of it.
+    way_policy_t context_link_word, context_picture_word;
     char *context_page, context_page_title[512], context_link_title[512];
     // Programs this window spawned and has not collected (children_turn).
     uint32_t children;
@@ -14368,12 +14381,12 @@ static void script_alert(void *opaque, const char *text, size_t length);
 static void click_back(os64_ui_widget_t *w, void *user);
 static void click_forward(os64_ui_widget_t *w, void *user);
 static void click_reload(os64_ui_widget_t *w, void *user);
-static void reload_as(way_initiator_t by);
+static void reload_as(way_initiator_t by, const Referrer *asked);
 static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by,
-                            way_policy_t document);
+                            Referrer asked);
 static void follow_link(int32_t link);
 static os64_page_link_ask_t *page_link_read(Page *p, const os64_html_node_t *node);
-static void download_ask_page(const char *url, const char *disposition);
+static void download_ask_page(const char *url, way_policy_t word);
 static void download_arrived(os64_work_id_t id, yonder_download_job_t *job);
 static void downloads_follow(void);
 static void downloads_orphaned(void);
@@ -15695,10 +15708,10 @@ static bool request_copy(const os64_page_request_t *from, os64_page_request_t *t
 // Reload on the reply to a form: the form sent again, which is asked
 // first, since whatever it did — an order, a post — it does twice. When
 // the form goes out in the clear, libway's own question is the one put:
-// it says that, and a yes to it is a yes to sending. `by` is who asked for
-// the reload, and `replay` what the browser's own Reload replays, NULL for
-// a page's (reload_as).
-static void resend_form(way_initiator_t by, const way_metadata_t *replay)
+// it says that, and a yes to it is a yes to sending. `by` and `asked` are
+// reload_as's, and `replay` what the browser's own Reload replays, NULL for
+// a page's.
+static void resend_form(way_initiator_t by, const Referrer *asked, const way_metadata_t *replay)
 {
     os64_page_request_t again;
     if (!request_copy(&g.page.sent, &again)) {
@@ -15736,6 +15749,8 @@ static void resend_form(way_initiator_t by, const way_metadata_t *replay)
     const way_origin_t *initiator = NULL;
     Referrer from = by != WAY_BY_BROWSER ? page_navigation_from(&storage, &initiator)
                                          : (Referrer){g.page.way.url, WAY_POLICY_UNSAID};
+    if (asked != NULL)
+        from = referrer_asked(from, *asked);
     os64_strcopy(g.pending_referrer, sizeof(g.pending_referrer), from.page);
     g.pending_policy = from.policy;
     if (initiator != NULL)
@@ -29552,14 +29567,15 @@ static void page_go_url(const yonder_scripts_t *host, const char *url, bool repl
 static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navigation_t *ask,
                                bool shown)
 {
+    const Referrer asked = {ask->from, ask->referrer_policy};
     switch (ask->kind) {
     case OS64_DOM_NAVIGATE_URL:
     case OS64_DOM_NAVIGATE_REPLACE: {
         // The navigation is the asking page's, wherever that page is: its
-        // address is what a downgrade is judged from and what the Referer
-        // is made of (host_referrer), under the ask's policy, its origin the
-        // request's initiator, and its record takes a refusal's line. Until
-        // it has completely loaded, an address its script asks for with no
+        // address at the ask is what a downgrade is judged from and what the
+        // Referer is made of (referrer_asked), its origin the request's
+        // initiator, and its record takes a refusal's line. Until it has
+        // completely loaded, an address its script asks for with no
         // activation replaces its entry (page_navigation_replaces).
         Page *p = shown ? &g.page : page_of_host(host);
         way_origin_t origin;
@@ -29567,13 +29583,13 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
             page_origin(p, &origin);
         page_go_url(host, ask->url, ask->kind == OS64_DOM_NAVIGATE_REPLACE,
                     page_navigation_replaces(p, yonder_scripts_activation_transient(host)), shown,
-                    (Referrer){host_referrer(host).page, ask->referrer_policy}, p != NULL ? &origin : NULL,
+                    referrer_asked(host_referrer(host), asked), p != NULL ? &origin : NULL,
                     yonder_scripts_url(host), WAY_BY_PAGE, yonder_scripts_diag(host), NULL, WAY_ASK_GO);
         return;
     }
     case OS64_DOM_NAVIGATE_RELOAD:
         if (shown)
-            reload_as(WAY_BY_PAGE);
+            reload_as(WAY_BY_PAGE, &asked);
         return;
     case OS64_DOM_NAVIGATE_HISTORY: {
         // A page not yet shown goes through the entries its scripts made;
@@ -29589,7 +29605,7 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
     case OS64_DOM_NAVIGATE_FOLLOW:
         if (shown && (ask->link == NULL || !blob_follow(ask->link, ask->blob)))
             follow_link_ask(ask->link, ask->user_activated ? WAY_ASK_NEVER : WAY_ASK_GO,
-                            ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, ask->referrer_policy);
+                            ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, asked);
         return;
     case OS64_DOM_NAVIGATE_SUBMIT:
         // A form sent before its page has completely loaded replaces the
@@ -29857,7 +29873,8 @@ static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
     } else if (p == &g.page) {
         // The page's reload; a page not yet shown reloads nothing, as when
         // it asks for its own (navigation_perform).
-        reload_as(WAY_BY_PAGE);
+        const Referrer asked = {ask.from, ask.policy};
+        reload_as(WAY_BY_PAGE, &asked);
     }
 }
 
@@ -39419,10 +39436,11 @@ static int32_t link_at(int32_t x, int32_t y)
 // person pressing it is never asked about (WAY_ASK_NEVER); a script's
 // click() is judged as the page's own choice (WAY_ASK_GO), and `by` says
 // which of the two it was. One that goes to a frame or a window was taken
-// before this (link_aimed); `word` is the policy the link itself says
-// (link_policy). What `request` owns goes with it.
-static void link_followed(os64_page_verdict_t verdict, os64_page_request_t request, way_policy_t word, way_ask_t ask,
-                          way_initiator_t by)
+// before this (link_aimed); `asked` is whom the page named at the click
+// (referrer_asked), NULL for as it stands, and `word` the policy the link
+// itself says (link_policy). What `request` owns goes with it.
+static void link_followed(os64_page_verdict_t verdict, os64_page_request_t request, const Referrer *asked,
+                          way_policy_t word, way_ask_t ask, way_initiator_t by)
 {
     bool script = verdict == OS64_PAGE_NAVIGATE && os64_streq(request.scheme, "javascript");
     // A place in this page is a fragment navigation (MODERN_WEB.md § Slice
@@ -39462,8 +39480,10 @@ static void link_followed(os64_page_verdict_t verdict, os64_page_request_t reque
         // rel=noreferrer, a word like any other here, hides the page's
         // address and not its origin, which the request's site is still
         // judged from (Chrome 159).
-        const Referrer from = referrer_as(page_navigation_from(&storage, &initiator), word);
-        request_navigate(&request, NAV_GO, ask, from, initiator, by, g.page.diag);
+        Referrer from = page_navigation_from(&storage, &initiator);
+        if (asked != NULL)
+            from = referrer_asked(from, *asked);
+        request_navigate(&request, NAV_GO, ask, referrer_as(from, word), initiator, by, g.page.diag);
     } else {
         if (reason_refuses(request.reason))
             say_failed(g.page.diag, "link refused", os64_page_reason_name(request.reason));
@@ -39502,18 +39522,18 @@ static void follow_link(int32_t link)
     os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, link, 0, 0};
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate(page_model(&g.page), what, &request);
-    link_followed(verdict, request, word, WAY_ASK_NEVER, WAY_BY_PERSON);
+    link_followed(verdict, request, NULL, word, WAY_ASK_NEVER, WAY_BY_PERSON);
 }
 
 // A link whose click libdom made, a person's or a script's, as that click
 // read it; NULL, a click that had no memory to read it, follows nothing and
-// says so. `document` is the page's referrer policy as it stood at the click.
+// says so. `asked` is the page's address and policy at the click.
 static void follow_link_ask(const os64_page_link_ask_t *link, way_ask_t ask, way_initiator_t by,
-                            way_policy_t document)
+                            Referrer asked)
 {
     os64_page_request_t request;
     os64_page_verdict_t verdict = os64_page_activate_link_ask(page_model(&g.page), link, &request);
-    link_followed(verdict, request, way_policy_or(link_policy(link), document), ask, by);
+    link_followed(verdict, request, &asked, link_policy(link), ask, by);
 }
 
 // An `input type=image` is a picture that sends its form: libflow gave it
@@ -40018,13 +40038,14 @@ static bool page_downloadable(const char *url)
 // from its store now, which is the person's moment, as it is the
 // standard's for a link they click. It is asked from the page as a link
 // the person follows on it is (page_download_asked: no Referer and an
-// opaque origin when the page's sandbox refuses it one).
-static void download_ask_page(const char *url, const char *disposition)
+// opaque origin when the page's sandbox refuses it one), under `word`, what
+// the element it was asked of says, WAY_POLICY_UNSAID for none.
+static void download_ask_page(const char *url, way_policy_t word)
 {
     os64_dom_blob_t *blob = yonder_scripts_blob_take(g.page.scripts, url, NULL);
     way_metadata_t asked;
     Referrer from = page_download_asked(&asked);
-    download_ask(url, from, &asked, disposition, blob);
+    download_ask(url, referrer_as(from, word), &asked, NULL, blob);
     os64_dom_blob_release(blob);
 }
 
@@ -40664,6 +40685,11 @@ static os64_ui_menu_model_t *context_model_at(int32_t x, int32_t y)
         g.context_link[0] = 0;
     if (!picture)
         g.context_picture[0] = 0;
+    // A link that could not be read may say noreferrer.
+    os64_page_link_ask_t *read = has_link ? page_link_read(&g.page, link) : NULL;
+    g.context_link_word = has_link && read == NULL ? WAY_POLICY_NO_REFERRER : link_policy(read);
+    os64_page_link_ask_free(read);
+    g.context_picture_word = picture ? element_policy(boxed, WAY_POLICY_WRITER_PICTURE) : WAY_POLICY_UNSAID;
     os64_free(g.context_page);
     g.context_page = copy_text(g.page.way.url);
     title_of(page_doc(&g.page), g.context_page_title, sizeof(g.context_page_title));
@@ -42416,10 +42442,10 @@ static os64_ui_action_result_t context_invoke(void *app, const os64_ui_action_co
     case ACT_FAVORITE_PAGE: favorite_request(g.context_page, g.context_page_title, NULL); break;
     case ACT_FAVORITE_LINK: favorite_request(g.context_link, g.context_link_title, NULL); break;
     case ACT_OPEN_LINK: context_open(g.context_link); break;
-    case ACT_SAVE_LINK: download_ask_page(g.context_link, NULL); break;
+    case ACT_SAVE_LINK: download_ask_page(g.context_link, g.context_link_word); break;
     case ACT_COPY_LINK: context_copy(g.context_link, "Link address copied."); break;
     case ACT_OPEN_PICTURE: context_open(g.context_picture); break;
-    case ACT_SAVE_PICTURE: download_ask_page(g.context_picture, NULL); break;
+    case ACT_SAVE_PICTURE: download_ask_page(g.context_picture, g.context_picture_word); break;
     case ACT_COPY_PICTURE: context_copy(g.context_picture, "Picture address copied."); break;
     case ACT_DOWNLOAD_CANCEL: download_cancel(download_chosen()); break;
     case ACT_DOWNLOAD_SHOW: download_show(download_chosen()); break;
@@ -42865,8 +42891,9 @@ static bool step_context(os64_ui_widget_t *w, const os64_gui_event_t *ev, void *
 // which names the page, starts from its own origin and is nobody's: an
 // opaque one when its sandbox refuses it one (page_navigation_from), which
 // Chrome 159 asks cross-site and with no Referer (the frames-f3 kit's f319
-// captures t_rl3p and t_rl3).
-static void reload_as(way_initiator_t by)
+// captures t_rl3p and t_rl3). `asked` is whom the page named at its ask
+// (referrer_asked); NULL for as it stands, and for the browser's.
+static void reload_as(way_initiator_t by, const Referrer *asked)
 {
     if (g.page.tree == NULL)
         return;
@@ -42877,7 +42904,7 @@ static void reload_as(way_initiator_t by)
     replay.reload = true;
     const way_metadata_t *replays = by == WAY_BY_BROWSER ? &replay : NULL;
     if (g.page.sent.url != NULL) {
-        resend_form(by, replays);
+        resend_form(by, asked, replays);
         return;
     }
     char url[OS64_FETCH_URL_MAX];
@@ -42888,6 +42915,8 @@ static void reload_as(way_initiator_t by)
     // the same (trip_send).
     Referrer from = by != WAY_BY_BROWSER ? page_navigation_from(&storage, &initiator)
                                          : (Referrer){url, WAY_POLICY_UNSAID};
+    if (asked != NULL)
+        from = referrer_asked(from, *asked);
     g.replaying = replays;
     start_trip_as(url, NULL, from, initiator, NAV_RELOAD, by, NULL);
     g.replaying = NULL;
@@ -42899,7 +42928,7 @@ static void click_reload(os64_ui_widget_t *w, void *user)
 {
     (void)w;
     (void)user;
-    reload_as(WAY_BY_BROWSER);
+    reload_as(WAY_BY_BROWSER, NULL);
 }
 
 // A mode change stops queued execution immediately. Reload re-parses noscript;

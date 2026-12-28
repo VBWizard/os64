@@ -674,8 +674,9 @@ os64_dom_blob_t *os64_dom_frame_blob_take(os64_dom_t *holder, const os64_html_no
 /* ── A frame's policies (dom/frames.h § A FRAME'S POLICIES) ──────────────
  * The policies in force when an iframe was inserted, or its address asked
  * for, are the document's own until the document's change, so nothing is
- * kept until then: the change gives every connected iframe a row with the
- * list as it was. One the host met long ago gets a row too, which its next
+ * kept until then: the change gives each connected iframe a row with the
+ * list as it was, but for those a <meta> came with and before, which were
+ * inserted under what it says. One the host met long ago gets a row too, which its next
  * ask puts right (frame_policies_asked) and its removal drops, so an iframe
  * put in again is born under the policies of that insertion. The elements
  * are borrowed, on the grounds of the blob rows above, and the rows go
@@ -694,12 +695,16 @@ static void frame_policies_drop_at(os64_dom_t *dom, size_t i)
     dom->frame_policies.at[i] = dom->frame_policies.at[--dom->frame_policies.count];
 }
 
-void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was, way_policy_t referrer)
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was, way_policy_t referrer,
+                           const os64_html_node_t *put, const os64_html_node_t *end)
 {
     if (!dom->cluster || !dom->cluster->frame_wanted || os64_html_iframe_count(dom->document) == 0) return;
     const os64_html_node_t *root = dom->document->document;
+    bool after = false;
     for (const os64_html_node_t *node = root; node; node = frame_subtree_next(root, node)) {
-        if (!frame_iframe(node) || frame_policies_row(dom, node) < dom->frame_policies.count) continue;
+        if (node == put) after = true;
+        if (node == end) after = false;
+        if (after || !frame_iframe(node) || frame_policies_row(dom, node) < dom->frame_policies.count) continue;
         if (dom->frame_policies.count == dom->frame_policies.capacity) {
             size_t capacity = dom->frame_policies.capacity ? dom->frame_policies.capacity * 2 : 8;
             DFramePolicies *grown = d_alloc_kind(dom, capacity * sizeof(*grown), OS64_DOM_MEM_COLLECTION);

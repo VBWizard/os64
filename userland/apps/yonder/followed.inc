@@ -118,7 +118,7 @@ static bool followed_leaves(const Page *p)
 // The policies a document that `asker`'s link or form to `url` makes in
 // `target` takes, as they stand now, held (TRUSTED_TYPES.md § 5.3): the
 // asker's, but for about:srcdoc, whose document is made of the one holding
-// the iframe, whoever asks (libdom's navigation_policies, for a location).
+// the iframe, whoever asks (libdom's navigation_policies_of, for a location).
 static Policies followed_policies(Page *asker, Page *target, const char *url)
 {
     static const char kSrcdoc[] = "about:srcdoc";

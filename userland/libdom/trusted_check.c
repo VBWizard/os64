@@ -356,63 +356,30 @@ static const os64_html_node_t *enclosing_head(const os64_html_node_t *node)
     return NULL;
 }
 
-/* `list`, consumed, with the policies of every such meta under `root`. */
-static way_csp_list_t *metas_under(const os64_html_node_t *root, way_csp_list_t *list)
+way_csp_list_t *os64_dom_head_policies(const os64_html_document_t *document, way_csp_list_t *list)
 {
-    for (const os64_html_node_t *at = root; at != NULL; at = d_walk_next(root, at)) {
+    const os64_html_node_t *head = document != NULL ? d_document_part(document->document, false) : NULL;
+    for (const os64_html_node_t *at = head; at != NULL; at = d_walk_next(head, at)) {
         const os64_html_attr_t *content = meta_policy(at);
         if (content != NULL) list = way_csp_meta(list, content->value, os64_strlen(content->value));
     }
     return list;
 }
 
-way_csp_list_t *os64_dom_head_policies(const os64_html_document_t *document, way_csp_list_t *list)
-{
-    const os64_html_node_t *head = document != NULL ? d_document_part(document->document, false) : NULL;
-    return head != NULL ? metas_under(head, list) : list;
-}
-
-/* Policies are only ever added to a document: `heard`'s are taken as its
+/* Policies are only ever added to a document: `meta`'s are taken into its
  * list, which any list handed out before stays apart from. */
-static void metas_heard(os64_dom_t *dom, const os64_html_node_t *under)
+void d_csp_meta_heard(os64_dom_t *dom, const os64_html_node_t *meta, const os64_html_node_t *put,
+                      const os64_html_node_t *end)
 {
+    const os64_html_attr_t *content = meta_policy(meta);
+    if (content == NULL || enclosing_head(meta) == NULL) return;
     way_csp_list_t *held = dom->policies, *was = way_csp_hold(held);
     dom->policies = NULL;
-    d_policies_take(dom, metas_under(under, held));
+    d_policies_take(dom, way_csp_meta(held, content->value, os64_strlen(content->value)));
     /* A list somebody else holds is never added to in place, so a new
      * pointer is a new policy. */
-    if (dom->policies != was) d_frame_policies_note(dom, was, dom->referrer_policy);
+    if (dom->policies != was) d_frame_policies_note(dom, was, dom->referrer_policy, put, end);
     way_csp_release(was);
-}
-
-void d_metas_first(os64_dom_t *dom)
-{
-    const os64_html_node_t *head = d_document_part(dom->document->document, false);
-    if (head != NULL) metas_heard(dom, head);
-}
-
-/* What a change says of the document's policies (TRUSTED_TYPES.md § 5.3): a
- * meta put under its head, by a verb or by its parser, and one there whose
- * `content` or `http-equiv` is set, is read before the verb returns. A meta
- * gone takes nothing back, and one put in again is read again. */
-static void metas_changed(os64_dom_t *dom, const os64_html_change_t *change)
-{
-    const os64_html_node_t *target = change->target;
-    if (change->kind == OS64_HTML_CHANGE_ATTR) {
-        if (target->tag != OS64_HTML_TAG_META || change->attr_ns != NULL || meta_policy(target) == NULL ||
-            !(os64_streq(change->attr_name, "content") || os64_streq(change->attr_name, "http-equiv")) ||
-            enclosing_head(target) == NULL || !d_in_window_tree(dom, target)) return;
-        metas_heard(dom, target);
-        return;
-    }
-    const os64_html_node_t *at = change->added;
-    for (size_t i = 0; i < change->nadded && at != NULL; i++, at = at->next) {
-        if (at->kind != OS64_HTML_ELEMENT || (at->tag != OS64_HTML_TAG_META && at->first_child == NULL)) continue;
-        /* A head, or the root that holds one, brings its own. */
-        const os64_html_node_t *under = target->kind == OS64_HTML_DOCUMENT ? d_document_part(target, false)
-            : at->tag == OS64_HTML_TAG_HEAD || enclosing_head(target) != NULL ? at : NULL;
-        if (under != NULL && d_in_window_tree(dom, target)) metas_heard(dom, under);
-    }
 }
 
 /* ── A script's text (TRUSTED_TYPES.md § 5.10) ─────────────────────── */
@@ -588,7 +555,6 @@ void d_trusted_changed(os64_dom_t *dom, const os64_html_change_t *change)
 {
     if (change->kind == OS64_HTML_CHANGE_CHILDREN || change->kind == OS64_HTML_CHANGE_TEXT)
         script_text_changed(dom, change);
-    if (change->kind != OS64_HTML_CHANGE_TEXT) metas_changed(dom, change);
 }
 
 void d_script_give(os64_dom_t *dom, DScriptGiven *given, const os64_html_node_t *node, const DString *text)

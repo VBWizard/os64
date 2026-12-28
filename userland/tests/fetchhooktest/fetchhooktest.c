@@ -69,9 +69,10 @@ int main(int argc, char **argv)
         .on_hop = hop, .ctx = &state, .no_proxy = argc == 2, .idle_ms = 3000 };
     fetch(argv[1], "/set-cookie", &opt, 200, "cookie accepted\n");
     CHECK(state.asked == 2 && state.received == 2 && state.hops == 1);
-    // The two source forms of Referer are both stripped on this plain wire.
+    // On this plain wire an https Referer the callback writes for the hop
+    // goes, and a static one is stripped.
     opt.on_set_cookie = NULL; opt.on_hop = NULL;
-    fetch(argv[1], "/referer", &opt, 200, "\n");
+    fetch(argv[1], "/referer", &opt, 200, "https://private.test/account\n");
     opt.headers_for = NULL;
     opt.extra_headers = "Referer: https://private.test/account\r\n";
     fetch(argv[1], "/referer", &opt, 200, "\n");
