@@ -91,6 +91,8 @@ mutants = [
     ('a-seek-may-use-the-cache', MEDIA, 'job->range_whole = from == 0;', 'job->range_whole = true;', THREADS),
     ('a-video-asks-as-a-sound', MEDIA, '    job->video = m->picture;\n', '', THREADS),
     ('the-first-parts-version-is-forgotten', MEDIA, "        if (m->validator[0] == '\\0')\n", '        if (false)\n', THREADS),
+    ('a-first-part-is-the-whole', MEDIA, 'bool short_part = m->ranges && m->size >= 0 && end < (uint64_t)m->size;',
+     'bool short_part = m->ranges && end > UINT64_MAX - 1;', THREADS),
     ('its-whole-uses-no-cache', FETCH, 'while (!range && !job->range_whole && way_header_next(',
      'while (!range && way_header_next(', FETCHES),
     ('a-part-is-kept-as-the-whole', FETCH, 'first == 0 && total >= 0 && (uint64_t)total == got->body_len', 'true', FETCHES),

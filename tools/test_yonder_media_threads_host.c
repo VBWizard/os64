@@ -206,7 +206,9 @@ void yonder_fetch_release(void *raw, void *product)
     free(job->headers);
     free(job);
 }
-void yonder_fetch_pipe_look(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_state_t *out) { (void)pipe; memset(out, 0, sizeof(*out)); }
+/* What the pipe says it holds: nothing, except in part_end_case. */
+static yonder_fetch_pipe_state_t s_pipe_state;
+void yonder_fetch_pipe_look(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_state_t *out) { (void)pipe; *out = s_pipe_state; }
 const yonder_fetched_t *yonder_fetch_pipe_headed(yonder_fetch_pipe_t *pipe) { (void)pipe; return NULL; }
 void yonder_fetch_pipe_ask(yonder_fetch_pipe_t *pipe) { (void)pipe; }
 const uint8_t *yonder_fetch_pipe_borrow(yonder_fetch_pipe_t *pipe, size_t max, size_t *length)
@@ -438,6 +440,34 @@ static void first_head_case(void)
           "later head: another version from the start again as well");
     check(head_says(&m, 100, 200, "content-length: 1000\r\n") && !m.ranges,
           "later head: a part answered whole is a server with no ranges");
+}
+
+// The end of an answer that brought bytes 0 to 99: whether it was all of the
+// resource, a part whose rest is asked for when the reader gets there
+// (`held`), or a failure.
+static void part_end_case(void)
+{
+    static const struct { const char *name, *headers; int32_t status; bool ok; uint64_t have; bool arrived, held, failed; } rows[] = {
+        {"all of it, in one part", "content-range: bytes 0-99/100\r\n", 206, true, 100, true, false, false},
+        {"a part of it", "content-range: bytes 0-99/1000\r\n", 206, true, 100, false, true, false},
+        {"a part cut short", "content-range: bytes 0-999/1000\r\n", 206, false, 100, false, true, false},
+        {"a part that brought nothing", "content-range: bytes 0-99/1000\r\n", 206, true, 0, false, false, true},
+        {"a whole answer", "content-length: 100\r\n", 200, true, 100, true, false, false},
+        {"a whole answer cut short, no ranges", "content-length: 1000\r\n", 200, false, 100, false, false, true},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        yonder_media_t m = {.size = -1, .file = -1, .pipe = (yonder_fetch_pipe_t *)&s_dummy_pipe};
+        char what[160];
+        snprintf(what, sizeof(what), "part's end, %s: its head is taken", rows[i].name);
+        check(head_says(&m, 0, rows[i].status, rows[i].headers), what);
+        m.headed = true;
+        m.window.have = rows[i].have;
+        s_pipe_state = (yonder_fetch_pipe_state_t){.headed = true, .ended = true, .ok = rows[i].ok};
+        check(pump(&m), "part's end: the end is news");
+        s_pipe_state = (yonder_fetch_pipe_state_t){0};
+        snprintf(what, sizeof(what), "part's end, %s", rows[i].name);
+        check(m.arrived == rows[i].arrived && m.held == rows[i].held && m.failed == rows[i].failed, what);
+    }
 }
 
 // A zero-rate source stays scheduled across disconnect. The mixer reports
@@ -693,6 +723,7 @@ int main(void)
     request_origin_case(true);
     request_range_case();
     first_head_case();
+    part_end_case();
     disconnected_source();
     repeated_notes();
     int16_t steady[QUANTUM*2], late[QUANTUM*2];

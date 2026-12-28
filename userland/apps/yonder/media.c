@@ -100,9 +100,9 @@
 #define STOP_POLL_MS 10u
 
 // What the bytes' reader has heard of the last request, for a failure's
-// record (yonder_media_failure_take): where it began (0: the first, else a
-// Range request), its answer's status and Content-Type (0 and "" before
-// its head), the bytes it brought, and the first of them, which say what
+// record (yonder_media_failure_take): the byte it asked from (0: the start,
+// as the first request does), its answer's status and Content-Type (0 and ""
+// before its head), the bytes it brought, and the first of them, which say what
 // the answer is when libmedia could not read it. Each request begins them
 // again (loader_start).
 typedef struct {
@@ -440,6 +440,8 @@ static bool pump_ahead(yonder_media_t *m, uint64_t ahead)
                 uint64_t end = m->window.base + m->window.have;
                 // A part a server bounded (206 for less than asked) ends
                 // whole before the resource does: the rest is asked for.
+                // One whose resource has no length told is taken for all
+                // of it (DEBTS.md).
                 bool short_part = m->ranges && m->size >= 0 && end < (uint64_t)m->size;
                 if (state.ok && !short_part) {
                     m->arrived = true;
@@ -580,9 +582,9 @@ static bool fetch_stop(yonder_media_t *m)
     return true;
 }
 
-// The fetch begun again at `from` (a Range request past 0): a resume when
-// the window ends there, else a new window there. False when it could not
-// begin (`why` says why) or the session stopped.
+// The fetch begun again at `from`: a resume when the window ends there,
+// else a new window there. False when it could not begin (`why` says why)
+// or the session stopped.
 static bool fetch_restart(yonder_media_t *m, uint64_t from)
 {
     if (!fetch_stop(m))

@@ -698,11 +698,12 @@ above:
   the server answers ranges is its first answer's `Accept-Ranges: bytes`
   (or any 206); a 206 whose `Content-Range` starts elsewhere, or that has
   none, fails the load, and a request from past 0 answered whole (200) is
-  a server that has no
-  ranges after all: the window starts again at 0, and seeks past what has
-  come wait from then on, as they do on a server that never said it had
-  them. A part that ends before the resource does (a server that answers
-  ranges in pieces) is followed by a request for the rest. Every 206 must
+  a server that has no ranges after all: the window starts again at 0, and
+  seeks past what has come wait from then on, as they do on a server that
+  never said it had them. A part that ends before the resource does (a
+  server that answers ranges in pieces) is followed by a request for the
+  rest; one whose server does not say how long the resource is
+  (`bytes 0-99/*`) is taken for all of it (DEBTS). Every 206 must
   be the same resource the kept bytes are: the first answer's ETag (else
   its Last-Modified) and length are kept, and an answer that differs fails
   the load ("The sound changed on the server") rather than splicing two
