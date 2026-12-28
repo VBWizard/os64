@@ -49,7 +49,7 @@ static void link_ask_went_cases(void) {
         const yonder_trip_t *t=trip_now();
         bool right=os64_streq(link_ask_went(),rows[i].to) &&
             (t==NULL || (t->metadata.site==WAY_SITE_SAME_ORIGIN && !t->metadata.activation &&
-                         os64_streq(t->referrer,g.page.way.url)));
+                         os64_streq(t->referrer,"http://fixture.test/final")));
         if(!right) fprintf(stderr,"%s: went '%s' from '%s'\n",name,link_ask_went(),t!=NULL ? t->referrer : "");
         check(right,name);
         load_drop();

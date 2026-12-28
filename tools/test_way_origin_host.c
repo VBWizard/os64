@@ -1846,6 +1846,24 @@ static void referrers(void)
     way_referer_t r;
     way_referer_start(&r, from, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN);
     expect_text("and a fetch's too", way_referer_hop(&r, &home), "https://a.test/");
+    /* A page past OS64_URL_REF_MAX, which no os64_url_t holds, still has an
+     * origin, and the policy is judged by it: none goes on a downgrade. */
+    char far[OS64_URL_REF_MAX + 1024];
+    n = snprintf(far, sizeof(far), "https://a.test:8443?q=");
+    memset(far + n, 'p', sizeof(far) - 1 - (size_t)n);
+    far[sizeof(far) - 1] = '\0';
+    way_origin_t clear, own;
+    way_origin_of("http://a.test/x", 0, &clear);
+    way_origin_of("https://a.test:8443/x", 0, &own);
+    expect("referrer past what a URL holds is its origin", way_referrer_for(WAY_POLICY_SAME_ORIGIN, far, &own, out, sizeof(out)) &&
+           strcmp(out, "https://a.test:8443/") == 0, out);
+    expect("and names nothing on a downgrade",
+           !way_referrer_for(WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, far, &clear, out, sizeof(out)), out);
+    /* Room for the origin and not its last byte is no room. */
+    char tight[sizeof("https://a.test/")];
+    expect("an origin that just fits", way_referrer_for(WAY_POLICY_ORIGIN, "https://a.test/p", &home, tight, sizeof(tight)) &&
+           strcmp(tight, "https://a.test/") == 0, NULL);
+    expect("one that does not", !way_referrer_for(WAY_POLICY_ORIGIN, "https://a.test/p", &home, tight, sizeof(tight) - 1), NULL);
 }
 
 // Each policy by where the request goes: the page itself's origin, another,

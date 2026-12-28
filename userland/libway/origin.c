@@ -1160,21 +1160,40 @@ way_policy_t way_policy_or(way_policy_t word, way_policy_t document)
     return (unsigned)document < WAY_POLICY_UNSAID ? document : WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
 }
 
-// Referrer Policy § 8.4 "strip url for use as a referrer": the address
-// without its fragment (os64's URL never holds userinfo), or its origin
-// alone as a URL ("https://a.test/"). Only http(s) pages are referrers
-// here; the standard lets file: be one, and Chrome does not.
-static bool strip_referrer(const char *referrer, bool origin_only, char *out, size_t cap)
+// The origin of the page at `page`, false when it can be no referrer: only
+// an http(s) page is one here (the standard lets file: be one, and Chrome
+// does not). Read from the address up to its path, since a page may stand at
+// one longer than OS64_URL_REF_MAX, which os64_url_parse refuses whole.
+static bool referrer_origin(const char *page, way_origin_t *out)
 {
-    if (!http_scheme(referrer))
+    if (!http_scheme(page))
         return false;
+    char start[OS64_URL_SCHEME_MAX + OS64_URL_HOST_MAX + sizeof("://:65535")];
+    const char *host = page;
+    while (*host != ':')
+        host++;
+    host++;
+    while (*host == '/')
+        host++;
+    size_t n = (size_t)(host - page);
+    while (page[n] != '\0' && page[n] != '/' && page[n] != '?' && page[n] != '#')
+        n++;
+    if (n >= sizeof(start))
+        return false;
+    os64_memcpy(start, page, n);
+    start[n] = '\0';
+    way_origin_of(start, 0, out);
+    return !out->opaque;
+}
+
+// Referrer Policy § 8.4 "strip url for use as a referrer": the address
+// without its fragment (os64's URL never holds userinfo).
+static bool strip_referrer(const char *referrer, char *out, size_t cap)
+{
     os64_url_t *u = os64_malloc(sizeof(*u));
     if (u == NULL)
         return false;
-    bool ok = os64_url_parse(referrer, u) == OS64_URL_OK;
-    if (ok && origin_only)
-        os64_strcopy(u->path, sizeof(u->path), "/");
-    ok = ok && os64_url_spell(u, out, cap);
+    bool ok = os64_url_parse(referrer, u) == OS64_URL_OK && os64_url_spell(u, out, cap);
     os64_free(u);
     return ok;
 }
@@ -1295,9 +1314,10 @@ bool way_referrer_for(way_policy_t policy, const char *page, const way_origin_t 
     if (page == NULL || page[0] == '\0' || policy == WAY_POLICY_NO_REFERRER)
         return false;
     way_origin_t from;
-    way_origin_of(page, 0, &from);
+    if (!referrer_origin(page, &from))
+        return false;
     bool same = way_origin_same(&from, to);
-    bool downgrade = !from.opaque && os64_streq(from.scheme, "https") && (to->opaque || !os64_streq(to->scheme, "https"));
+    bool downgrade = os64_streq(from.scheme, "https") && (to->opaque || !os64_streq(to->scheme, "https"));
     bool whole;
     switch (policy) {
     case WAY_POLICY_ORIGIN: whole = false; break;
@@ -1330,9 +1350,14 @@ bool way_referrer_for(way_policy_t policy, const char *page, const way_origin_t 
     }
     // § 8.3 step 7: an address longer than WAY_REFERER_BYTES goes as its
     // origin, and so does one longer than the caller has room for.
-    if (whole && strip_referrer(page, false, out, cap) && os64_strlen(out) <= WAY_REFERER_BYTES)
+    if (whole && strip_referrer(page, out, cap) && os64_strlen(out) <= WAY_REFERER_BYTES)
         return true;
-    return strip_referrer(page, true, out, cap);
+    if (cap < 2 || !way_origin_serialize(&from, out, cap - 1))
+        return false;
+    size_t n = os64_strlen(out);
+    out[n] = '/';
+    out[n + 1] = '\0';
+    return true;
 }
 
 // ── Who is asking, and for what ─────────────────────────────────────────

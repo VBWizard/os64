@@ -63,6 +63,12 @@ mutants = [
     ('hop-cuts-from-the-whole-address', ORIGIN,
      '    os64_strcopy(r->from, sizeof(r->from), sent);\n    return r->from;',
      '    static char hop[sizeof(r->from)];\n    os64_strcopy(hop, sizeof(hop), sent);\n    return hop;', WAY),
+    ('a-page-past-a-urls-room-has-no-origin', ORIGIN,
+     "    while (page[n] != '\\0' && page[n] != '/' && page[n] != '?' && page[n] != '#')\n",
+     "    while (page[n] != '\\0')\n", WAY),
+    ('origins-last-byte-past-the-room', ORIGIN,
+     '    if (cap < 2 || !way_origin_serialize(&from, out, cap - 1))',
+     '    if (cap < 2 || !way_origin_serialize(&from, out, cap))', WAY),
     ('preflights-word-heard', FETCH,
      '    if (!h->preflight)\n        way_referer_hear(', '        way_referer_hear(', JOB),
     # 2. the document's own

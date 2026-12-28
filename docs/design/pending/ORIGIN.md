@@ -654,7 +654,9 @@ sends no `Referer`; one a script has written has its writer's. A document
 whose sandbox refuses it an origin names nobody.
 
 **`document.referrer`** is what the document's own request sent, but where
-a redirect loosened the policy it keeps the shorter answer (Chrome). An
+a redirect loosened the policy it keeps the shorter answer (Chrome). So a
+page that calls `location.reload()` is its own referrer after it, and one a
+person reloads keeps the one it had. An
 about:blank document that nobody asked for reads its holder's whole
 address, whatever the policy; one a script asked for, a srcdoc and a data:
 document read what the policy would send to another origin, and none by the

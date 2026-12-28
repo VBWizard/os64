@@ -78,8 +78,10 @@ static void document_referrer_case(void) {
         check(loop_settle() && script_rebuild() && document_out_is(kTrips[i].want),kTrips[i].what);
         loop_drop();
     }
-    /* A Reload, by the button or by location.reload(), keeps the page's own
-     * referrer, though its request names nothing. */
+    /* The Reload button keeps the page's own referrer, though its request
+     * names nothing. location.reload() is the page's asking: it names the
+     * page, which is what document.referrer says after (Chrome 159, the
+     * frames-f3 kit's workerscope/refpol rows x-reload and u-reload). */
     for(int how=0;how<2;how++) {
         loop_page("<script>location.href='next.html'</script>");
         loop_settle();
@@ -91,12 +93,15 @@ static void document_referrer_case(void) {
         if(how==0) click_reload(NULL,NULL);
         else { now_ms=200; script_turn(); }
         yonder_trip_t *trip=pool_work.job;
-        check(g.stream.active && trip!=NULL && trip->referrer[0]=='\0',"document: a Reload's request names nothing");
+        check(g.stream.active && trip!=NULL && os64_streq(trip_line(trip),how==0 ? "" : "http://other.test/next"),
+            how==0 ? "document: the Reload button's request names nothing"
+                   : "document: location.reload()'s request names the page");
         document_answer("http://other.test/next",
             "<p id=out>x</p><script>document.getElementById('out').textContent='['+document.referrer+']'</script>");
-        check(loop_settle() && script_rebuild() && document_out_is("[http://fixture.test/]"),
+        check(loop_settle() && script_rebuild() &&
+              document_out_is(how==0 ? "[http://fixture.test/]" : "[http://other.test/next]"),
             how==0 ? "document: the Reload button keeps the page's referrer"
-                   : "document: location.reload() keeps the page's referrer");
+                   : "document: location.reload() makes the page its own referrer");
         loop_drop();
     }
 }
