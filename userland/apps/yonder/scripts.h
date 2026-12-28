@@ -743,9 +743,10 @@ void yonder_frame_free(yonder_frame_t *frame);
 // for a blob: address (`blob`, frames.h's request.blob), a hold of this
 // copy's own that its taker releases (NULL for none), the asking
 // document's policies then (`policies`, held as the blob is, and
-// `referrer_policy`, which the request goes under too), which a document
-// made of the asker's takes, and the source's sandbox word
-// (`sandbox`, the request's `restrictions`). It names no window
+// `referrer_policy`), which a document made of the asker's takes, the
+// referrer policy the request itself goes under (`request_policy`), and
+// the source's sandbox word (`sandbox`, the request's `restrictions`). It
+// names no window
 // of the source's: a request outlives its source (frames.h § NAVIGATION),
 // which may have been removed, replaced or navigated since.
 typedef struct {
@@ -758,7 +759,7 @@ typedef struct {
     uint64_t asked_us;
     os64_dom_blob_t *blob;
     struct way_csp_list *policies;
-    way_policy_t referrer_policy;
+    way_policy_t referrer_policy, request_policy;
     uint32_t sandbox;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was

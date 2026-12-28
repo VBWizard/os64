@@ -324,9 +324,9 @@ static void dom_classic_method_cases(void)
         "assert(ln.relList.supports('modulepreload')&&ln.relList.supports('StyleSheet')&&!ln.relList.supports('icon')&&!ln.relList.supports(''),'supports');"
         "throws('TypeError',()=>ln.relList.supports());"
         "assert(!('relList' in one)&&!('rel' in one),'relList on the links alone');"
-        /* a hyperlink's relList: noopener is the one of its types yonder keeps */
+        /* a hyperlink's relList: its three types, and none of a link's */
         "a.rel='noopener NoReferrer';assert(a.relList.length===2&&a.relList.contains('NoReferrer')&&a.relList===a.relList,'an anchor\\'s relList');"
-        "assert(a.relList.supports('NOOPENER')&&!a.relList.supports('noreferrer')&&!a.relList.supports('opener')&&!a.relList.supports('stylesheet'),'a hyperlink\\'s tokens');"
+        "assert(a.relList.supports('NOOPENER')&&a.relList.supports('noreferrer')&&a.relList.supports('opener')&&!a.relList.supports('stylesheet'),'a hyperlink\\'s tokens');"
         "const ar=document.createElement('area');ar.relList.add('noopener');assert(ar.rel==='noopener'&&ar.relList.supports('noopener'),'an area\\'s');"
         "assert(!ln.relList.supports('noopener'),'a link\\'s are its own');"
         /* the anchor's other members: reflections, and its text */

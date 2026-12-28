@@ -88,6 +88,7 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const char *ur
     dom->navigation.kind = kind;
     dom->navigation.blob = blob;
     dom->navigation.delta = delta;
+    dom->navigation.referrer_policy = dom->asked_noreferrer ? WAY_POLICY_NO_REFERRER : dom->referrer_policy;
     os64_strcopy(dom->navigation.url, sizeof(dom->navigation.url), url != NULL ? url : "");
 }
 
@@ -156,6 +157,7 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask)
     ask->link = dom->navigation.link;
     ask->form = dom->navigation.form;
     ask->blob = dom->navigation.blob;
+    ask->referrer_policy = dom->navigation.referrer_policy;
     os64_memset(&dom->navigation, 0, sizeof(dom->navigation));
     return true;
 }

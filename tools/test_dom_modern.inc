@@ -903,7 +903,7 @@ static void dom_modern_cases(void)
         "F.acceptCharset='utf-8';F.noValidate=true;"
         "assert(F.getAttribute('accept-charset')==='utf-8'&&F.hasAttribute('novalidate'),'set');"
         "F.rel='noopener nofollow';assert(F.relList.length===2&&F.relList.contains('noopener')&&"
-        "F.relList.supports('noopener')===false,'rel and relList');"
+        "F.relList.supports('noopener')&&F.relList.supports('opener')&&!F.relList.supports('nofollow'),'rel and relList');"
         /* elements: listed elements, an image button left out */
         "F.innerHTML='<input name=a><fieldset name=fs><output name=o>x</output></fieldset>"
         "<input type=image name=img><input type=radio name=r value=1><input type=radio name=r value=2>"

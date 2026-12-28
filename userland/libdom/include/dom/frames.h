@@ -544,8 +544,10 @@ typedef struct {
  * document's as it stood then (os64_dom_policies; NULL for none), held and
  * lent as `blob` is; for an about:srcdoc address, a srcdoc document's
  * reload among them, those of the document holding the iframe.
- * `referrer_policy` is that same document's at the ask, which the request
- * goes under and a local document of the source's is born with. */
+ * `referrer_policy` is that same document's at the ask, which a local
+ * document of the source's is born with, and `request_policy` what the
+ * request goes under: the source's own then, or no-referrer for open()'s
+ * `noreferrer`. */
 typedef struct {
     os64_dom_t *source, *entry, *target;
     os64_dom_context_t *source_context, *entry_context, *target_context;
@@ -557,7 +559,7 @@ typedef struct {
     uint64_t asked_us;
     os64_dom_blob_t *blob;
     struct way_csp_list *policies;
-    way_policy_t referrer_policy;
+    way_policy_t referrer_policy, request_policy;
 } os64_dom_frame_nav_request_t;
 /* `snapshot` fills the activation, the policy inputs and the source's record
  * for an ask; `allow` answers it at enqueue and again at dispatch, when the

@@ -9024,8 +9024,8 @@ static bool frames_load_bell(bool stepped)
 // - its origin (Sec-Fetch-Site, CORS, mixed content) is the frame
 //   document's (request_origin), which for an about:blank document is the
 //   origin it inherited, not about:blank's opaque one;
-// - its referrer is the frame document's address, and an about:blank
-//   document sends none (libway's strip_referrer);
+// - whom it names, and under what policy, is the frame document's
+//   (page_referrer);
 // - a relative address resolves against the document's base, which for an
 //   about:blank document of its parent's origin is its creator's
 //   (page_base_address, the model's and the sheet scan's fallback);
@@ -13499,10 +13499,23 @@ static void diag_quiet_acts(Page *p)
     yonder_diag_fact(p->diag, "retired acts", v);
 }
 
+// The page's referrer policy as it stands, and who said it. A meta that says
+// the word the response had changes nothing, so the response is named.
+static void diag_referrer_policy(Page *p)
+{
+    way_policy_t now = page_referrer_policy(p);
+    const char *who = now != way_policy_or(p->referrer_policy, WAY_POLICY_UNSAID) ? "a meta said"
+        : p->referrer_policy == WAY_POLICY_UNSAID ? "nothing said" : "its response said";
+    char v[64];
+    os64_snprintf(v, sizeof(v), "%s (%s)", way_policy_name(now), who);
+    yonder_diag_fact(p->diag, "referrer policy", v);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
+    diag_referrer_policy(p);
     diag_frames(p);
     diag_quiet_acts(p);
     diag_transitions(p);
@@ -14954,6 +14967,7 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     // nothing, and is sandboxed by nothing.
     coop_commit(&g.stream.head, false);
     stream_take_word(0);
+    g.stream.page.referrer_policy = WAY_POLICY_UNSAID;
     // A file's head is whole here, and nothing is parsed yet.
     diag_cookies(g.stream.diag, g.stream.head.url, g.stream.head.encrypted);
     g.stream.has_verdict = true;
@@ -29537,19 +29551,18 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
     case OS64_DOM_NAVIGATE_REPLACE: {
         // The navigation is the asking page's, wherever that page is: its
         // address is what a downgrade is judged from and what the Referer
-        // is made of (host_referrer), under its policy, its origin the
-        // request's initiator, and its record takes a
-        // refusal's line. Until it has completely loaded, an address its
-        // script asks for with no activation replaces its entry
-        // (page_navigation_replaces).
+        // is made of (host_referrer), under the ask's policy, its origin the
+        // request's initiator, and its record takes a refusal's line. Until
+        // it has completely loaded, an address its script asks for with no
+        // activation replaces its entry (page_navigation_replaces).
         Page *p = shown ? &g.page : page_of_host(host);
         way_origin_t origin;
         if (p != NULL)
             page_origin(p, &origin);
         page_go_url(host, ask->url, ask->kind == OS64_DOM_NAVIGATE_REPLACE,
                     page_navigation_replaces(p, yonder_scripts_activation_transient(host)), shown,
-                    host_referrer(host), p != NULL ? &origin : NULL, yonder_scripts_url(host),
-                    WAY_BY_PAGE, yonder_scripts_diag(host), NULL, WAY_ASK_GO);
+                    (Referrer){host_referrer(host).page, ask->referrer_policy}, p != NULL ? &origin : NULL,
+                    yonder_scripts_url(host), WAY_BY_PAGE, yonder_scripts_diag(host), NULL, WAY_ASK_GO);
         return;
     }
     case OS64_DOM_NAVIGATE_RELOAD:
@@ -29810,7 +29823,7 @@ static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yo
 // begins at the ask (PageAsk.at_us).
 static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
-    PageAsk ask = {.from = nav->from, .policy = nav->referrer_policy, .origin = &nav->origin,
+    PageAsk ask = {.from = nav->from, .policy = nav->request_policy, .origin = &nav->origin,
                    .replace = nav->replace, .replace_asked = nav->action == OS64_DOM_FRAME_NAV_REPLACE,
                    .base = nav->base[0] != '\0' ? nav->base : NULL, .encrypted = nav->encrypted,
                    .at_us = nav->asked_us, .blob = nav->blob, .policies = {nav->policies, nav->referrer_policy},

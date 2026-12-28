@@ -440,8 +440,7 @@ connect runs and a moved control keeps its form:
   the link types yonder acts on, without ASCII case: a link's `stylesheet`,
   and `modulepreload` and `preload` with the Modern Web surface, which runs modules (a
   module loader asks before it preloads: Vite's first statement does); an
-  anchor's and an area's `noopener` alone, since no page yonder opens has
-  an opener and a navigation sends its Referer whatever `rel` says.
+  anchor's, an area's and a form's `noopener`, `noreferrer` and `opener`.
 - An anchor's address in parts (HTMLHyperlinkElementUtils, HTML § 4.6.3:
   `origin`, `protocol`, `username`, `password`, `host`, `hostname`,
   `port`, `pathname`, `search`, `hash`, `toString`), and an area's with
@@ -1804,6 +1803,18 @@ means it is still one to run there: the host reads what kind it is by then.
   first read, `createPolicy`, a value's making and `emptyHTML`.
   `tools/test_tt_types.py` holds `tt_types.inc` to the capture and the
   srcdoc realm's rows to the frame's.
+
+### The document's referrer policy
+
+`referrer_policy.c` keeps it (ORIGIN.md § 11a): the word the document was
+born with (`os64_dom_options_t.referrer_policy`), then the last a
+`<meta name=referrer>` anywhere in it said, read before the verb that put
+it there returns. `os64_dom_referrer_policy` answers it. `fetch` and XHR go
+under it unless the call says a word, and an iframe or a navigation asked
+for before it changed keeps the word it was asked under, beside the other
+policies (`os64_dom_frame_policies_take`, `os64_dom_frame_nav_request_t`).
+`os64_dom_tree_referrer_policy` is the same answer for a document with no
+binding.
 
 ### The name-only interfaces
 

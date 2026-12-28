@@ -203,6 +203,7 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     const os64_dom_t *policies = navigation_policies_of(&request);
     request.policies = way_csp_hold(policies->policies);
     request.referrer_policy = policies->referrer_policy;
+    request.request_policy = target->asked_noreferrer ? WAY_POLICY_NO_REFERRER : source->referrer_policy;
     way_csp_release(context->navigation->policies);
     *context->navigation = request;
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door

@@ -2384,6 +2384,7 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     out->blob = os64_dom_blob_hold(r->blob);
     out->policies = way_csp_hold(r->policies);
     out->referrer_policy = r->referrer_policy;
+    out->request_policy = r->request_policy;
     take->taken = true;
 }
 

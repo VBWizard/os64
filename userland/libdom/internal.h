@@ -655,6 +655,7 @@ typedef struct {
     os64_page_link_ask_t *link;     /* os64_dom_navigation_t.link and .form, owned */
     os64_page_form_ask_t *form;
     os64_dom_blob_t *blob;          /* os64_dom_navigation_t.blob, held */
+    way_policy_t referrer_policy;   /* os64_dom_navigation_t's */
 } DNavigation;
 /* THE RECORD OF A STATE BIT'S CHAIN (state_chain.c): every node `bit` was
  * written on, foot first, each held, so a move or a loss clears the chain
@@ -917,6 +918,9 @@ struct os64_dom {
     /* The document's referrer policy now (os64_dom_referrer_policy), never
      * WAY_POLICY_UNSAID. */
     way_policy_t referrer_policy;
+    /* While open() navigates this window for a caller that said
+     * `noreferrer` (open_navigate): the ask made then names nobody. */
+    bool asked_noreferrer;
     /* The window's: some document it showed had a policy that required, so
      * its sinks ask its default policy (TRUSTED_TYPES.md § 5.3, the kept
      * window). And which of its documents a violation is of. */
