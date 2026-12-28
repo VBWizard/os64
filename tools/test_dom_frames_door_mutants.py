@@ -11,7 +11,8 @@ finish; and each refusal a child's creation keeps with script on the stack
 (browsing_context.inc § A CHILD'S CREATION INSIDE A TASK), with the door's
 own refusals of a cluster without the settings, an origin-less member, a
 departed parent, an element outside the parent's tree and an element that
-already holds a context; the discard of a record whose window identity
+already holds a context; the exception thrown when the host's frame hook or
+navigation policy spends the script's time; the discard of a record whose window identity
 failed; a root binding's refusal that would write an outcome an
 enclosing call is using; and the keep (window_keep.inc, dom/frames.h § THE
 KEEP): the refusals of its prepare and of its commit a host can reach, the
@@ -446,7 +447,7 @@ mutants = [
      '    if (!d_work_check(holder, ctx, "Making the frame exceeded the script budget")) return -1;\n', '    (void)ctx;\n'),
     ('navigation-policy-past-the-scripts-time', AUTHORITY,
      '    if (!d_work_check(target, ctx, "Judging the navigation exceeded the script budget")) return JS_EXCEPTION;\n', ''),
-    ('sandbox-restrictions-from-snapshot', AUTHORITY,'    request.snapshot.restrictions = source->options.sandbox;\n', ''),
+    ('sandbox-restrictions-from-snapshot', AUTHORITY, '    request.snapshot.restrictions = source->options.sandbox;\n', ''),
     ('sandbox-keep-handlers-remembered', KEEP, '    d_window_handlers_forget(dom);\n', ''),
     ('sandbox-keep-compiled-handler-kept', EVENT,
      '            (slot->handler == D_SLOT_FUNCTION && slot->compiled)) {\n', '            false) {\n'),

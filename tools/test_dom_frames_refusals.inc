@@ -5,7 +5,7 @@
  * private record for one attempt and put back, so the case proves that
  * check and no other. Beside them, the third result state (consumed, no
  * context), which only the host suite's native allocation cut can provoke,
- * and a host whose hook spends the script's time, which ends the script.
+ * and a host whose hook spends the script's time, where the read throws.
  * The door's own case (test_dom_frames_door.c) proves the rest through
  * exported names. */
 #include <dom/frames.h>
@@ -220,8 +220,8 @@ static void dom_frames_admission_case(void)
 
 /* A HOST THAT ANSWERS PAST THE SCRIPT'S TIME: the hook that makes a frame
  * and the policy that judges a navigation run inside the script's own
- * budget, so one that spends it ends the script at the read or the
- * navigation that asked, and nothing after it runs. */
+ * budget, so one that spends it throws at the read or the navigation that
+ * asked, and the script ends out of time whatever its own catch does. */
 static unsigned frames_late_asked;
 static void frames_late(void)
 {
@@ -299,9 +299,12 @@ static void dom_frames_late_case(void)
             frames_admission_noted[0] = 0;
             frames_late_asked = 0;
             char source[256];
-            snprintf(source, sizeof(source), "try{%s;note('went on')}catch(e){note('caught '+e.name)}", rows[i].act);
+            snprintf(source, sizeof(source), "try{%s;note('went on')}catch(e){note(e?'thrown':'nothing thrown')}", rows[i].act);
             os64_js_status_t ran = os64_js_realm_run(realm, source, strlen(source), "frames late", &out);
-            bool ended = ran == OS64_JS_LIMIT && frames_late_asked == 1 && frames_admission_noted[0] == 0;
+            bool ended = ran == OS64_JS_LIMIT && frames_late_asked == 1 &&
+                strstr(frames_admission_noted, "went on") == NULL &&
+                strstr(frames_admission_noted, "nothing thrown") == NULL &&
+                strstr(frames_admission_noted, "thrown") != NULL;
             if (!ended) fprintf(stderr, "frames late: %s: status %d, asked %u, heard [%s]\n", rows[i].act, ran,
                 frames_late_asked, frames_admission_noted);
             check(ended, rows[i].asked);

@@ -2041,8 +2041,9 @@ static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking
  *   declaration's walk. It is not measured; it only has to be small next
  *   to the threshold and more than nothing, so a loop of such calls still
  *   reaches a check.
- * - A call that made a layout or a restyle checks at once (d_work_check):
- *   its work has no bound worth counting. */
+ * - A call that made a layout or a restyle, or that waited on a host's
+ *   answer (a frame made, a window found, a navigation judged), checks at
+ *   once (d_work_check): its work has no bound worth counting. */
 #define D_WORK_CHECK ((uint32_t)16384)
 #define D_WORK_ANSWERED ((uint32_t)64)
 /* `units` charged to `dom`, then the budget checked if the count reached
