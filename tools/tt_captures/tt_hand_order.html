@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt which of two queued tasks runs first capture</title></head>
+<body>
+<script src="tt_hand_order.js"></script>
+<script>
+// Which of two things one task queues runs first (tt_hand_order.js has the
+// cases): a violation's event, a port's message, the window's own, a file's
+// read, a storage event and a worker's message, against timers and each
+// other (queue); against microtasks and animation frames (beside); timers
+// with a delay, nested ones, and two of them (timers); each in the page, in
+// a frame (frame-...) and in a worker (worker-...); something that queues
+// itself again without end beside a timer (endless); and a script that
+// refuses while its document is parsed (parsed). Run in mode req.
+(function () {
+    var mode = location.pathname.split('/')[1], which = new URLSearchParams(location.search).get('which');
+    var rows = [], todo = [];
+    var P = trustedTypes.createPolicy('w', {createScriptURL: function (s) { return s; }, createScript: function (s) { return s; }});
+    function section(name, f) { if (!which || which === name) todo.push([name, f]); }
+    function add(name) { return function (label, said) { rows.push([mode, 'window', name, label, 'orders', said].join('|')); }; }
+    function frame(src) { var f = document.createElement('iframe'); if (src) f.src = src; document.body.appendChild(f); return f; }
+    function worker() { return new Worker(P.createScriptURL('tt_hand_order_w.js')); }
+    // A storage event in this window from a frame's write, and a worker's
+    // message, sent and arrived by the time the word returns.
+    function outside() {
+        var f = frame(), w = worker(), n = 0;
+        return {
+            'storage event': function (say) { addEventListener('storage', say); return function () { f.contentWindow.localStorage.setItem('tt_order', ++n); }; },
+            'worker message': function (say) { w.onmessage = say; return function () { w.postMessage('say'); ORDER.busy(self, 15); }; }
+        };
+    }
+    section('queue', function (then) { ORDER.pairs(self, 'queue', outside(), add('queue'), then); });
+    ['beside', 'timers'].forEach(function (k) { section(k, function (then) { ORDER.pairs(self, k, null, add(k), then); }); });
+    section('endless', function (then) { ORDER.endless(self, add('endless'), then); });
+    ['queue', 'beside', 'timers'].forEach(function (k) {
+        section('frame-' + k, function (then) { ORDER.pairs(frame().contentWindow, k, null, add('frame-' + k), then); });
+    });
+    ['queue', 'beside', 'timers', 'endless'].forEach(function (k) {
+        section('worker-' + k, function (then) {
+            var w = worker();
+            w.onmessage = function (e) { if (e.data === 'done') then(); else add('worker-' + k)(e.data[0], e.data[1]); };
+            w.postMessage(k);
+        });
+    });
+    section('parsed', function (then) {
+        var n = 0, seen = {};
+        (function one() {
+            if (n++ === ORDER.ROUNDS) { add('parsed')('a refusal and a timer 0 while the document is parsed', ORDER.counted(seen)); return then(); }
+            var f = frame('tt_hand_order_parsed.html');
+            addEventListener('message', function hear(e) {
+                removeEventListener('message', hear);
+                seen[e.data] = (seen[e.data] || 0) + 1;
+                f.remove();
+                one();
+            });
+        })();
+    });
+    function next() {
+        var s = todo.shift();
+        if (s) return s[1](next);
+        fetch('/report?c=' + mode, {method: 'POST', body: rows.join('\n') + '\nDONE\n'});
+    }
+    setTimeout(next, 100);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>
