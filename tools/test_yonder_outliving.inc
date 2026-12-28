@@ -3,8 +3,8 @@
  * from a page's script to the wire. Whose lane they take, the lines each
  * goes out with by its body and its page, the budget and whose it is, and
  * what becomes of one whose page has gone. The lane is the real one with
- * the real fetch job on threads of the host's (test_yonder_windows_os.inc),
- * held at its start until a case lets it go; the call's own rules are
+ * the real fetch job (test_yonder_scripts_host.c, `ol_begin`), held at its
+ * start until a case lets it go; the call's own rules are
  * libdom's (test_dom_fetch.inc) and the lane's are test_outlive_host.c's.
  * Each expected line is Chrome 159's, read off a server's log for a page of
  * ours (the frames-f3 kit's workerscope/beacon). Included by
@@ -14,34 +14,13 @@
 #define OL_TO "https://fixture.test/b"
 #define OL_FAR "https://b.test/b"
 
-/* The lane's `run`: waits while the case holds the wire, then runs the job,
- * one at a time, since the fake wire is one thread's. */
-static bool s_ol_held;
-static pthread_mutex_t s_ol_wire=PTHREAD_MUTEX_INITIALIZER;
-static int64_t ol_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out) {
-    while (__atomic_load_n(&s_ol_held,__ATOMIC_ACQUIRE) && !cancelled(ctx)) link_nap();
-    pthread_mutex_lock(&s_ol_wire);
-    int64_t verdict=yonder_fetch_run(job,cancelled,ctx,out);
-    pthread_mutex_unlock(&s_ol_wire);
-    return verdict;
-}
-static const yonder_outlive_ops_t kOlOps={ol_run,yonder_fetch_release,NULL};
-
 static void ol_open(void) {
-    __atomic_store_n(&s_ol_held,true,__ATOMIC_RELEASE);
-    s_outlive=yonder_outlive_new(&kOlOps);
+    ol_begin();
     check(s_outlive!=NULL,"outliving: the lane is made");
 }
-/* The wire let go until nothing is out, each answer the page's as the
- * loop's bell would have it, then held again. */
 static void ol_land(void) {
-    __atomic_store_n(&s_ol_held,false,__ATOMIC_RELEASE);
-    for (int i=0;i<20000 && yonder_outlive_out(s_outlive)!=0;i++) {
-        link_nap();
-        on_doorbell(NULL,&(os64_gui_event_t){.type=OS64_GUI_EVENT_DOORBELL,.doorbell.mask=BELL_OUTLIVING});
-    }
+    (void)ol_turn();
     check(yonder_outlive_out(s_outlive)==0,"outliving: every request out ended");
-    __atomic_store_n(&s_ol_held,true,__ATOMIC_RELEASE);
 }
 static void ol_close(void) {
     __atomic_store_n(&s_ol_held,false,__ATOMIC_RELEASE);

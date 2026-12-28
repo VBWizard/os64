@@ -1416,8 +1416,8 @@ many messages were kept and where.
 
 **What a message is.** Each request libfetch makes for the page, its
 frames and their scripts: a document's and a frame document's (a form's
-when it carries a body), a `fetch()`, an XHR, a module, a classic script,
-a sheet, a picture, a font, and a sound's or a video's bytes. Each hop of
+when it carries a body), a `fetch()`, an XHR, a beacon, a module, a classic
+script, a sheet, a picture, a font, and a sound's or a video's bytes. Each hop of
 a redirect is a message, and so is each CORS preflight; a request sent
 again on a fresh connection, because the one it was sent on had closed,
 is the same message, and its file says `twice`. An answer from the HTTP
