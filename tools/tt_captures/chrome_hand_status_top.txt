@@ -1,0 +1,3 @@
+req|window|top|blob|said|status 200, document blob
+req|window|top|javascript|said|status 200, document /req/tt_hand_status.html
+req|window|top|open|said|status 200, document /req/tt_hand_status.html
