@@ -1540,7 +1540,7 @@ now worth trusting.
   Many Requests`; web.archive.org's rate-limit page read clean.
 - **A picture in a format yonder does not decode is `MISSING image
   <format>`**, named by its first bytes (`yonder_diag_image_format`:
-  `svg`, past an XML prolog, `webp`, `avif`, `ico`, `tiff`, or
+  `svg`, past an XML prolog, `webp`, `avif`, `tiff`, or
   `unknown`), with its address on a plain line. A picture that failed
   any other way is `FAILED picture-fetch` when its fetch decided it, and
   `FAILED picture` when it was never fetched (Batch 3; § The page kept).

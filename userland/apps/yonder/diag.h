@@ -388,8 +388,7 @@ size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap);
 bool yonder_diag_file_name(const yonder_diag_t *d, char *out, size_t cap);
 
 // A picture's format libimage does not decode, named by its first bytes
-// for a `MISSING image` line: "svg", "webp", "avif", "ico", "tiff", or
-// "unknown".
+// for a `MISSING image` line: "svg", "webp", "avif", "tiff", or "unknown".
 const char *yonder_diag_image_format(const uint8_t *bytes, size_t len);
 
 // The sequence a run starts from in `dir`: one past the highest a file

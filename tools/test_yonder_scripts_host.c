@@ -10427,12 +10427,11 @@ static void diag_tokens_exclusive(void) {
 static void diag_picture_case(void) {
     static const uint8_t webp[]={'R','I','F','F',0,0,0,0,'W','E','B','P'};
     static const uint8_t avif[]={0,0,0,0x1c,'f','t','y','p','a','v','i','f'};
-    static const uint8_t tiff[]={'M','M',0,'*'}, ico[]={0,0,1,0};
+    static const uint8_t tiff[]={'M','M',0,'*'};
     const char *svg="<?xml version=\"1.0\"?>\n<!-- a logo -->\n<svg xmlns=\"http://www.w3.org/2000/svg\">";
     check(os64_streq(yonder_diag_image_format(webp,sizeof(webp)),"webp") &&
         os64_streq(yonder_diag_image_format(avif,sizeof(avif)),"avif") &&
         os64_streq(yonder_diag_image_format(tiff,sizeof(tiff)),"tiff") &&
-        os64_streq(yonder_diag_image_format(ico,sizeof(ico)),"ico") &&
         os64_streq(yonder_diag_image_format((const uint8_t *)svg,strlen(svg)),"svg") &&
         os64_streq(yonder_diag_image_format((const uint8_t *)"MM",2),"unknown"),
         "diag: an undecoded picture is named by its first bytes, an SVG past its prolog");
