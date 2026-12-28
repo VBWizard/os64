@@ -105,6 +105,7 @@ static HNode *pack_node(os64_html_parser_t *p, const HNode *from, bool root)
         return n;
     n->ns = from->ns;
     n->tag = from->tag;
+    n->binding = from->binding; /* what the parse set: OS64_HTML_BINDING_CUT */
     HAttr *records = (HAttr *)(h_meta(n) + 1);
     char *at = (char *)(records + attrs);
     n->name = pack_string(&at, from->name);

@@ -1,0 +1,42 @@
+none|hand|births|appended, then the meta, then touched||given
+none|hand|births|the meta, then appended, then touched||refused
+none|hand|births|by innerHTML, then the meta, then touched||given
+none|hand|births|in a div appended, then the meta, then touched||given
+none|hand|births|the parser's, then the meta, then touched||given
+none|hand|births|the parser's with an address, then the meta, then touched||given
+none|hand|births|with src about:blank, then the meta, then touched||given
+none|hand|births|with an address, then the meta, then touched||given
+none|hand|births|its src set, then the meta, then touched||given
+none|hand|births|appended, the meta, src set, then touched||given
+none|hand|births|appended, the meta, src set to about:blank, touched at its load||refused
+none|hand|births|appended, the meta, appended again, then touched||refused
+none|hand|births|a frame in the frame, then the meta in the page, then touched||given
+none|hand|births|appended, the meta, then a frame in the frame||given
+none|hand|births|a data: address, then the meta||inside allowed
+none|hand|births|the meta, then a data: address||inside refused
+none|hand|births|src set to a data: address, then the meta||inside allowed
+none|hand|births|a blob: address, then the meta||inside allowed
+none|hand|births|a blob: address made, the meta, then the frame||inside refused
+none|hand|births|the meta, then a srcdoc||inside refused
+none|hand|births|appended, the meta, src set to a data: address||inside refused
+none|hand|births|appended, the meta, a srcdoc set||inside refused
+none|hand|births|a srcdoc, then the meta||inside allowed
+none|hand|births|srcdoc set, then the meta||inside allowed
+none|hand|births|a javascript: address, then the meta||ran
+none|hand|births|the meta, then a javascript: address||
+none|hand|births|appended, the meta, then src set to a javascript: address||ran
+none|hand|window|the meta, then the frame||changed (asked)
+none|hand|window|the meta, then the frame, touched, then its load||refused; changed (asked)
+none|hand|window|the frame, then the meta||given
+none|hand|window|the frame, then the meta, touched, then its load||given; given
+none|hand|window|the meta, then the frame, and its next document||changed (asked); given
+none|hand|window|the meta, then the frame, its src set again at once||changed (asked)
+none|hand|window|the meta, the frame with no address, src set at once||given
+none|hand|window|the meta, the frame with no address, src set a task later||given
+none|hand|window|the meta, the frame of about:blank, src set at once||given
+none|hand|window|the meta, the frame of about:blank, src set a task later||given
+none|hand|window|the meta, the frame by innerHTML||changed (asked)
+none|hand|window|the parser's meta, then the parser's frame||changed (asked)
+none|hand|window|the parser's frame, then the meta||given
+none|hand|window|the meta, then a frame sandboxed with its origin||changed (asked)
+none|hand|window|the meta, then a frame with a srcdoc set to an address||given

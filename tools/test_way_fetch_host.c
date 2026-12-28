@@ -691,6 +691,107 @@ static void same_origin_redirects(void)
     free(w.bytes);
 }
 
+// A request for a script, a worker's own (WAY_DEST_WORKER) or a page's.
+static bool script_asked(const char *url, bool worker, way_whole_t *w)
+{
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    way_origin_t page;
+    way_origin_of("http://page.test/", 0, &page);
+    way_metadata_request(&hooks.metadata, &page, worker ? WAY_DEST_WORKER : WAY_DEST_SCRIPT,
+                         worker ? WAY_MODE_SAME_ORIGIN : WAY_MODE_NO_CORS);
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    return way_fetch_whole(&hooks, url, &opt, 1 << 20, w);
+}
+
+// A worker is held to what its own response asks for (TRUSTED_TYPES.md
+// § 5.3), so its script's request answers the final response's policies,
+// and is served from the cache only a reply known to have named none.
+static void worker_policies(void)
+{
+#define REQUIRES "Content-Security-Policy: require-trusted-types-for 'script'\r\n"
+#define KEPT_OK "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=600\r\n"
+    way_whole_t w;
+    fresh();
+    script("page.test", KEPT_OK REQUIRES "\r\nok");
+    script("page.test", KEPT_OK REQUIRES "\r\nre");
+    expect("policies: a page's script answers none", script_asked("http://page.test/w.js", false, &w) && w.kept &&
+                                                         w.policies == NULL, NULL);
+    free(w.bytes);
+    int before = s_dials;
+    expect("policies: a worker's is not served the kept reply that named one, and answers the network's",
+           script_asked("http://page.test/w.js", true, &w) && w.served == WAY_SERVED_NETWORK &&
+               s_dials == before + 1 && body_is(&w, "re") && way_csp_requires(w.policies), NULL);
+    way_csp_release(w.policies);
+    free(w.bytes);
+    before = s_dials;
+    expect("policies: a page's script still is", script_asked("http://page.test/w.js", false, &w) &&
+                                                     w.served == WAY_SERVED_KEPT && s_dials == before, NULL);
+    free(w.bytes);
+
+    fresh();
+    script("page.test", KEPT_OK "\r\nok");
+    expect("no policy: a worker's script is kept", script_asked("http://page.test/w.js", true, &w) && w.kept &&
+                                                       w.policies == NULL, NULL);
+    free(w.bytes);
+    before = s_dials;
+    expect("no policy: and served to the next", script_asked("http://page.test/w.js", true, &w) &&
+                                                    w.served == WAY_SERVED_KEPT && s_dials == before &&
+                                                    w.policies == NULL, NULL);
+    free(w.bytes);
+
+    // Kept by a request that did not listen: what it named is not known.
+    fresh();
+    script("page.test", KEPT_OK "\r\nok");
+    script("page.test", KEPT_OK "\r\nre");
+    (void)script_asked("http://page.test/w.js", true, &w);
+    free(w.bytes);
+    const way_cache_key_t key = {"http page.test", true, "http://page.test/w.js"};
+    way_entry_t e;
+    uint8_t *body = NULL;
+    size_t len = 0;
+    bool found = way_cache_find(s_cache, &key, &e, &body, &len, NULL, 1 << 20);
+    expect("unheard: the entry says its response was heard, and is kept again saying it was not",
+           found && e.no_policy && (e.no_policy = false, way_cache_put(s_cache, &e, NULL, body, len)), NULL);
+    free(body);
+    before = s_dials;
+    expect("unheard: a worker's request asks the network", script_asked("http://page.test/w.js", true, &w) &&
+                                                               w.served == WAY_SERVED_NETWORK && s_dials == before + 1,
+           NULL);
+    free(w.bytes);
+
+    // A redirect's policies are not the script's, and a 304's are.
+    fresh();
+    script("page.test", "HTTP/1.1 302 Found\r\nLocation: http://page.test/b.js\r\n" REQUIRES
+                        "Content-Length: 0\r\n\r\n");
+    script("page.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    expect("policies: a redirect's are let go", script_asked("http://page.test/a.js", true, &w) &&
+                                                    body_is(&w, "ok") && w.policies == NULL, NULL);
+    free(w.bytes);
+    fresh();
+    script("page.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nETag: \"1\"\r\nCache-Control: no-cache\r\n\r\nok");
+    script("page.test", "HTTP/1.1 304 Not Modified\r\nETag: \"1\"\r\n" REQUIRES "\r\n");
+    script("page.test", KEPT_OK "\r\nre");
+    (void)script_asked("http://page.test/w.js", true, &w);
+    free(w.bytes);
+    expect("policies: a 304's are the answer's", script_asked("http://page.test/w.js", true, &w) &&
+                                                     w.served == WAY_SERVED_CONFIRMED && way_csp_requires(w.policies),
+           NULL);
+    way_csp_release(w.policies);
+    free(w.bytes);
+    before = s_dials;
+    expect("policies: and the entry is a worker's no more", script_asked("http://page.test/w.js", true, &w) &&
+                                                                w.served == WAY_SERVED_NETWORK && w.policies == NULL,
+           NULL);
+    free(w.bytes);
+#undef REQUIRES
+#undef KEPT_OK
+}
+
 static void redirect_restrictions(void)
 {
     fresh();
@@ -1779,6 +1880,26 @@ static void frames_judged(void)
                strcmp(leg.offer.url, "http://b.test/f") == 0 && strcmp(leg.offer.type, "application/zip") == 0 &&
                strstr(leg.status, "that is application/zip, not a page") != NULL, leg.status);
     }
+    // A 204 or 205 is no file, whatever type it names: a frame may be refused
+    // by its framing lines, and with none of those there is nothing to save.
+    static const struct { const char *name, *reply; int32_t status; } empties[] = {
+        {"a 204", "HTTP/1.1 204 No Content\r\nContent-Type: application/zip\r\n\r\n", 204},
+        {"a 205", "HTTP/1.1 205 Reset Content\r\nContent-Type: application/zip\r\nContent-Length: 0\r\n\r\n", 205},
+        {"a 204 that forbids framing",
+         "HTTP/1.1 204 No Content\r\nContent-Type: application/zip\r\nX-Frame-Options: DENY\r\n\r\n", 0},
+        {"a 205 that forbids framing", "HTTP/1.1 205 Reset Content\r\nContent-Type: application/zip\r\n"
+         "X-Frame-Options: DENY\r\nContent-Length: 0\r\n\r\n", 0},
+    };
+    for (size_t i = 0; i < sizeof(empties) / sizeof(empties[0]); i++) {
+        fresh();
+        script("b.test", empties[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        char name[120];
+        snprintf(name, sizeof(name), "frame: %s of a file's type is no file", empties[i].name);
+        expect(name, !frame_open(&leg, "http://b.test/f") && leg.no_content == empties[i].status &&
+               leg.offer.url[0] == '\0' && leg.offer.type[0] == '\0' &&
+               s_frame.verdict == (empties[i].status != 0 ? WAY_FRAME_ALLOWED : WAY_FRAME_XFO_DENY), leg.status);
+    }
     // The offer's size is the file's own, as the final head gives it: not
     // that of a body sent under a coding, nor one made up when none is said.
     static const struct { const char *name, *reply; int64_t length; } sizes[] = {
@@ -2050,8 +2171,120 @@ static uint32_t opened_sandbox(way_leg_t *leg, const char *url, bool *opened)
     if (!*opened)
         return 0xffffffffu;
     uint32_t word = o.head.sandbox;
+    way_csp_release(o.head.csp);
     os64_fetch_close(o.fetch);
     return word;
+}
+
+// THE HEAD'S POLICIES (way_head_t.csp): the ones Trusted Types reads, from
+// the same head as the sandbox word, in the order of its lines. Written
+// here as one string: "e" or "r" for the disposition, the text, "|".
+static const char *opened_policies(way_leg_t *leg, const char *url)
+{
+    static char out[512];
+    way_opening_t o;
+    os64_fetch_status_t why;
+    snprintf(out, sizeof(out), "not opened");
+    if (!way_open(leg, url, NULL, &o, &why))
+        return out;
+    out[0] = '\0';
+    way_csp_policy_t p;
+    for (size_t i = 0; way_csp_at(o.head.csp, i, &p); i++) {
+        size_t at = strlen(out);
+        snprintf(out + at, sizeof(out) - at, "%c %.*s|", p.enforce ? 'e' : 'r', (int)p.text_len,
+                 p.text != NULL ? p.text : "");
+    }
+    way_csp_release(o.head.csp);
+    os64_fetch_close(o.fetch);
+    return out;
+}
+
+static void policy_heads(void)
+{
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    way_leg_t leg;
+#define TT "require-trusted-types-for 'script'"
+#define POLICIES(what, want)                                                                         \
+    do {                                                                                             \
+        const char *got = opened_policies(&leg, "http://tt.test/");                                  \
+        expect("policies: " what, strcmp(got, want) == 0, got);                                      \
+    } while (0)
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: img-src *\r\n"));
+    leg = way_leg(&session);
+    POLICIES("a head naming neither directive has none", "");
+    // Chrome 159 hears a response's enforced policies before its report-only
+    // ones, whatever order the lines were sent in: chrome_hand_policies.txt,
+    // "a report-only require sent before an enforced one" 3 and 4 (the
+    // enforced one's event is the first of the two), and "report-only and
+    // enforced lines in turn" 3 to 14.
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: " TT "\r\n"
+                                 "Content-Security-Policy-Report-Only: trusted-types a\r\n"
+                                 "Content-Security-Policy: img-src *, trusted-types b\r\n"));
+    leg = way_leg(&session);
+    POLICIES("every line, both names, the enforced ones first", "e " TT "|e trusted-types b|r trusted-types a|");
+
+    // A followed redirect's are not the page's; a redirect shown lends its own.
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nLocation: http://tt2.test/\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 0\r\n\r\n");
+    script("tt2.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    POLICIES("a redirect followed is not read", "");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nLocation: http://tt2.test/\r\n"
+                      "Content-Security-Policy: trusted-types a\r\nContent-Length: 0\r\n\r\n");
+    script("tt2.test", "HTTP/1.1 302 Found\r\nLocation: http://tt3.test/\r\n"
+                       "Content-Security-Policy: trusted-types b\r\nContent-Length: 0\r\n\r\n");
+    script("tt3.test", PAGE_REPLY("Content-Security-Policy: trusted-types c\r\n"));
+    leg = way_leg(&session);
+    POLICIES("the final head's alone after two hops", "e trusted-types c|");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    leg = way_leg(&session);
+    POLICIES("a redirect shown is read", "e " TT "|");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    POLICIES("a frame's redirect shown is read", "e " TT "|");
+
+    // Every way a load ends without a page lets its lists go (the sanitizer
+    // is the check), and the leg's next load starts with none.
+    fresh();
+    script("tt.test", "HTTP/1.1 204 No Content\r\nContent-Security-Policy: " TT "\r\n\r\n");
+    script("tt.test", "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    script("tt.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    POLICIES("no content is no page", "not opened");
+    POLICIES("a file to save is no page", "not opened");
+    POLICIES("the leg's next load starts with none", "");
+
+    // The whole-page load, whose page asks no policy.
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: " TT "\r\n"));
+    leg = way_leg(&session);
+    way_page_t page;
+    memset(&page, 0, sizeof(page));
+    os64_fetch_status_t why;
+    expect("policies: the whole-page load reads the page and keeps no list",
+           way_load(&leg, "http://tt.test/", NULL, &page, &why) && page.doc != NULL, leg.status);
+    way_page_clear(&page);
+
+    // A line too long to read closes the list: one more enforced policy.
+    static char long_line[12000], value[9000];
+    memset(value, 'x', sizeof(value) - 1);
+    value[sizeof(value) - 1] = '\0';
+    snprintf(long_line, sizeof(long_line), PAGE_REPLY("Content-Security-Policy: %s\r\n"), value);
+    fresh();
+    script("tt.test", long_line);
+    leg = way_leg(&session);
+    POLICIES("a line too long to read closes the list", "e |");
+#undef POLICIES
+#undef TT
 }
 
 static void sandbox_heads(void)
@@ -2304,6 +2537,7 @@ int main(void)
     varied_entries();
     redirect_restrictions();
     same_origin_redirects();
+    worker_policies();
     field_too_long();
     who_is_asking();
     how_it_asks();
@@ -2312,6 +2546,7 @@ int main(void)
     frames_redirects_and_guards();
     no_content_heads();
     sandbox_heads();
+    policy_heads();
     fetch_pool_drain();
     way_cache_close(s_cache);
     way_jar_free(s_jar);

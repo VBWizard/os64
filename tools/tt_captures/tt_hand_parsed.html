@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt a parser's script its own check moves capture</title></head>
+<body>
+<script src="tt_hand_steps.js"></script>
+<script>
+// A script changed between two pieces of its own arrival is asked about when
+// its parser reaches its end, and here the policy that is asked changes it
+// (mode req). A frame a case (tt_hand_parsed_f.html, sent in two pieces),
+// whose last script connects it once more.
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1];
+    document.where = 'the page';
+    ['left', 'removed', 'moved', 'fresh', 'freshback', 'page', 'pageback', 'type', 'src', 'text', 'emptied', 'open', 'frame', 'again'].forEach(function (act) {
+        ['', 'null'].forEach(function (how) {
+            S.step('parsed', act + (how ? ', null answered' : ''), function () {
+                var f = document.createElement('iframe');
+                f.src = 'tt_hand_parsed_f.html?' + act + (how ? '&' + how : '');
+                document.body.appendChild(f);
+            });
+        });
+    });
+    S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

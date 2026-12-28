@@ -20,7 +20,10 @@ operations come from E. Prepared implementation frames preserve A's provenance
 at conversion. Invocation prepares B and captured A around the callback and its
 return conversion; executable eligibility still follows the actual callable.
 Retiring A, B or C refuses invocation. Retiring D alone does not invalidate a
-retained stream's data or an eligible callback. The
+retained stream's data or an eligible callback. That refusal is yonder's and
+not Chrome's: Chrome 159 runs a stream's callback with its window or its
+giver's gone (DEBTS.md, "A stream's callbacks are refused once their window, or
+the window whose code handed them over, has gone"). The
 [private capability lifetime policy](IFRAME_F4_HOST_PROMISE_LIFETIME.md) permits
 native Promise adoption and forwarding to complete after D departs. Author
 replacement `then` jobs retain ordinary retirement discard without settlement.

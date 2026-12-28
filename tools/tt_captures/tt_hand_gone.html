@@ -1,0 +1,25 @@
+<!DOCTYPE html><body><script>
+var out = [];
+function t(n, f) { var line; try { line = n + ' = ' + String(f()); } catch (e) { line = n + ' throws ' + e.name + ': ' + e.message; } out.push(line); }
+var get = Object.getOwnPropertyDescriptor(window, 'trustedTypes').get, f = document.createElement('iframe');
+document.body.appendChild(f);
+var w = f.contentWindow;
+// A frame's factory, its default policy and a value, all made before the
+// frame is removed.
+var k = w.trustedTypes, p = k.createPolicy('default', {createHTML: function (s) { return s + '!'; }}), v = p.createHTML('<i>v</i>');
+f.remove();
+t('trustedTypes is the one read before', function () { return w.trustedTypes === k; });
+t('by this window\'s getter', function () { return get.call(w) === k; });
+t('createPolicy', function () { return k.createPolicy('x', {}).name; });
+t('createPolicy, nothing given', function () { return k.createPolicy().name; });
+t('createPolicy, options 5', function () { return k.createPolicy('x', 5).name; });
+t('createPolicy, createHTML 5', function () { return k.createPolicy('x', {createHTML: 5}).name; });
+t('createPolicy, a second default', function () { return k.createPolicy('default', {}).name; });
+t('its policy\'s createHTML', function () { return p.createHTML('q'); });
+t('isHTML', function () { return k.isHTML(v); });
+t('emptyHTML', function () { return JSON.stringify(String(k.emptyHTML)); });
+t('defaultPolicy', function () { return k.defaultPolicy === p; });
+t('getAttributeType', function () { return k.getAttributeType('script', 'src'); });
+t('its value at this window\'s innerHTML', function () { var d = document.createElement('div'); d.innerHTML = v; return d.innerHTML; });
+document.body.textContent = out.join('\n');
+</script></body>

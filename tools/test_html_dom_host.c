@@ -3084,6 +3084,27 @@ static void t_iframe_addressed(void)
     os64_html_document_t *moved = parse("<b><p><iframe id=m src=x.html></iframe></b>y</p>");
     check(moved && os64_html_iframe_parsed(id_in(moved, "m")), "iframe parsed: one the parser moved is the parser's");
     os64_html_document_free(moved);
+    // A script that changed the tree while the parse waited for it: what the
+    // parser links afterwards is the parser's, what the script put is not.
+    os64_html_options_t waits = os64_html_options_default();
+    waits.charset = "utf-8";
+    waits.scripting = true;
+    os64_html_parser_t *stopped = os64_html_parser_new(&waits);
+    static const char around[] = "<body><script>s</script><iframe id=after src=x.html></iframe>";
+    char held[1200];
+    memset(held, ' ', 1024);
+    strcpy(held + 1024, around);
+    check(stopped && os64_html_parser_feed(stopped, held, strlen(held)) == OS64_HTML_SCRIPT,
+          "iframe parsed: the parse stops at a script");
+    os64_html_document_t *changed = os64_html_parser_document(stopped);
+    HNode *put = os64_html_create_element(changed, OS64_HTML_NS_HTML, "iframe", &why);
+    check(put && !os64_html_insert(changed, changed->body, put, changed->body->first_child),
+          "iframe parsed: the script puts an iframe there");
+    check(os64_html_parser_resume(stopped) == OS64_HTML_OK, "iframe parsed: the parse goes on");
+    changed = os64_html_parser_finish(stopped);
+    check(changed && os64_html_iframe_parsed(id_in(changed, "after")) && !os64_html_iframe_parsed(put),
+          "iframe parsed: one the parser links in a document a script changed is the parser's, the script's is not");
+    os64_html_document_free(changed);
     os64_html_release(doc, fr);
     os64_html_release(doc, a);
     os64_html_release(doc, b);

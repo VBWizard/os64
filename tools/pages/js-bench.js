@@ -16,7 +16,7 @@
 // goes to the next part's page. The last part says `RESULT done`.
 var ROUNDS = 10, BUDGET_MS = 1500;
 var ORDER = ['plain', 'window', 'dom', 'callbacks', 'timers', 'misses-dot', 'misses-typeof',
-             'misses-in', 'protoread', 'gdoc', 'startup'];
+             'misses-in', 'protoread', 'gdoc', 'sinks', 'startup'];
 var out = document.getElementById('out');
 function say(line) {
   out.textContent += line + '\n';
@@ -125,9 +125,20 @@ function protoreadRound() {
 }
 function gdocRound() { var f; for (var i = 0; i < 100000; i++) f = document; return f; }
 
+// sinks: the members Trusted Types may be asked about, on a page that asks
+// for nothing: what the question costs a page that never meets a policy.
+function sinksRound() {
+  var i, n = 0, el = document.createElement('div');
+  for (i = 0; i < 2000; i++) el.innerHTML = 'item';
+  for (i = 0; i < 5000; i++) el.setAttribute('title', 'item');
+  for (i = 0; i < 2000; i++) el.setAttribute('onclick', '1');
+  for (i = 0; i < 2000; i++) n += (0, eval)('1');
+  return n;
+}
+
 var SYNC = {plain: plainRound, window: windowRound, dom: domRound, 'misses-dot': missDotRound,
             'misses-typeof': missTypeofRound, 'misses-in': missInRound, protoread: protoreadRound,
-            gdoc: gdocRound};
+            gdoc: gdocRound, sinks: sinksRound};
 var ASYNC = {callbacks: callbacksRound, timers: timersRound};
 // The timers' chain rides the clock, so one run says all it can.
 var ONCE = {timers: 1};

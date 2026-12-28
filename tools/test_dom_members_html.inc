@@ -16,7 +16,6 @@
 #define HTML_RECORDS "a replace all is several mutation records, not one (DEBTS.md)"
 #define HTML_UPGRADE "a defined custom element a fragment parse makes is upgraded only when connected (DEBTS.md)"
 static const struct { const char *test, *reason; } kHtmlDiffer[] = {
-    {"F6 outerHTML set", "outerHTML has no setter (MEMBERS.md difference 9)"},
     {"I1 records", HTML_RECORDS},
     {"U7 records for template setHTMLUnsafe", HTML_RECORDS},
     {"W1 records when attachShadow empties a declarative root", HTML_RECORDS},

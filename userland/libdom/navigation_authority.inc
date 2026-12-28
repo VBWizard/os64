@@ -92,6 +92,19 @@ static bool javascript_address(const char *url)
     return true;
 }
 
+/* The policies a document made of its asker's takes, as they stand
+ * (TRUSTED_TYPES.md § 5.3): the source's, but for about:srcdoc, whose
+ * document is made of the one holding the iframe, whoever asked. A srcdoc
+ * document's reload asks for that address. */
+static way_csp_list_t *navigation_policies(const DNavigationRequest *request)
+{
+    static const char kSrcdoc[] = "about:srcdoc";
+    const DBrowsingContext *parent = request->target_context->parent;
+    bool srcdoc = before_fragment(request->url) == sizeof(kSrcdoc) - 1 &&
+        os64_memcmp(request->url, kSrcdoc, sizeof(kSrcdoc) - 1) == 0;
+    return srcdoc && parent != NULL && parent->active != NULL ? parent->active->policies : request->source->policies;
+}
+
 /* A navigation of `context` asked now lets go of the one waiting at the
  * context's other door: a root's binding's queue, or a frame's `src` or
  * `srcdoc` set and not yet followed. */
@@ -187,6 +200,8 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
      * fragment's navigation loads nothing and takes nothing. */
     request.blob = action != D_NAV_HASH ? d_blob_url_take(source, request.url) : NULL;
     os64_dom_blob_release(context->navigation->blob);
+    request.policies = way_csp_hold(navigation_policies(&request));
+    way_csp_release(context->navigation->policies);
     *context->navigation = request;
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
      * it came through (dom/frames.h § NAVIGATION). HTML starts a navigation
@@ -200,13 +215,15 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     return JS_UNDEFINED;
 }
 
-/* A request's entry is held exactly while it waits (kind not NONE): each way
+/* A request's entry, and its source's policies, are held exactly while it waits (kind not NONE): each way
  * it stops waiting lets it go. */
 static void navigation_forget(DNavigationRequest *request)
 {
     request->kind = OS64_DOM_NAVIGATE_NONE;
     os64_dom_blob_release(request->blob);
     request->blob = NULL;
+    way_csp_release(request->policies);
+    request->policies = NULL;
 }
 
 void d_navigation_cancel(DBrowsingContext *context)
@@ -252,11 +269,13 @@ bool d_navigation_dispatch(DBrowsingContext *context,
     if (!consume) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
     if (!context->navigation || context->navigation->kind==OS64_DOM_NAVIGATE_NONE) return false;
     DNavigationRequest request = *context->navigation;
-    /* The entry's hold passes to this copy, let go on every way out. */
+    /* The holds pass to this copy, let go on every way out. */
     context->navigation->kind = OS64_DOM_NAVIGATE_NONE;
     context->navigation->blob = NULL;
+    context->navigation->policies = NULL;
     bool consumed = navigation_consume(cluster, &request, consume, opaque, outcome);
     os64_dom_blob_release(request.blob);
+    way_csp_release(request.policies);
     return consumed;
 }
 

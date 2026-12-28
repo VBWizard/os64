@@ -1083,9 +1083,14 @@ static void open_text_checks(void)
     check(open != NULL && open == find_named(os64_html_parser_document(p)->document, "style") &&
               open->first_child != NULL && !strcmp(open->first_child->text, "p{col"),
           "open text: the style is open, with the text that has come");
+    check(os64_html_text_unfinished(open) && !os64_html_text_unfinished(open->parent) &&
+              !os64_html_text_unfinished(open->first_child) && !os64_html_text_unfinished(NULL),
+          "open text: it is the one node whose text is unfinished");
     check(feed_text(p, "or:red}</style><title>ti") == OS64_HTML_OK &&
               os64_html_parser_open_text(p) == find_named(os64_html_parser_document(p)->document, "title"),
           "open text: the style closes and a title cut mid-text is open");
+    check(!os64_html_text_unfinished(open) && os64_html_text_unfinished(os64_html_parser_open_text(p)),
+          "open text: the style's text is finished and the title's is not");
     check(feed_text(p, "</title><p>x<textarea>ab") == OS64_HTML_OK &&
               os64_html_parser_open_text(p) != NULL && os64_html_parser_open_text(p)->first_child != NULL,
           "open text: a textarea cut mid-text is open");
