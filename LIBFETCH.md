@@ -413,12 +413,13 @@ For each request, including the first:
 
 `headers_for` writes at most one line of each name it may write, as
 `Name: value\r\n`, with a NUL within the supplied capacity
-(`OS64_FETCH_HOP_FIELDS_MAX`, 12816 bytes: 8 KiB of it a Cookie line's,
-4 KiB a Referer's, half a kilobyte the rest's): `Cookie` and `Referer`, and the
-lines that say who is asking, most of which change with where a hop goes
+(`OS64_FETCH_HOP_FIELDS_MAX`, 13136 bytes: 8 KiB of it a Cookie line's,
+4 KiB a Referer's, 320 bytes an `Origin`'s, half a kilobyte the rest's):
+`Cookie`, `Referer` and `Origin` (a form's POST has one), and the lines
+that say who is asking, most of which change with where a hop goes
 (`Accept-Language`, `Sec-CH-UA`, `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform`,
 `Sec-Fetch-Dest`, `Sec-Fetch-Mode`, `Sec-Fetch-Site`, `Sec-Fetch-User`,
-`Upgrade-Insecure-Requests`, `Priority`, and a Reload's `Cache-Control`).
+`Upgrade-Insecure-Requests`, `Priority` and `Cache-Control`).
 They go after the static fields, in the order written. No other names are
 accepted. None is a credential, which keeps the callback from bypassing
 the static Authorization/Proxy-Authorization rules or overriding framing.

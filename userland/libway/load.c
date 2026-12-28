@@ -36,13 +36,14 @@ static int64_t now_utc(void)
     return os64_time(&t) == 0 ? t.epoch : 0;
 }
 
-_Static_assert(OS64_FETCH_HOP_FIELDS_MAX >= WAY_IDENTITY_MAX + WAY_COOKIE_LINE_MAX + WAY_REFERER_LINE_MAX,
-               "a hop's Cookie line and Referer keep their room beside who is asking");
+_Static_assert(OS64_FETCH_HOP_FIELDS_MAX >=
+                   WAY_IDENTITY_MAX + WAY_ORIGIN_LINE_MAX + WAY_COOKIE_LINE_MAX + WAY_REFERER_LINE_MAX,
+               "a hop's Origin, Cookie and Referer lines keep their room beside who is asking");
 
 // A hop's lines that say who is asking (way_identity_lines), with `m`
 // stepped to the hop first, within WAY_IDENTITY_MAX of `cap`: the rest is
-// the cookies' and the Referer's. The length written: 0 when they do not
-// fit, which sends the hop without them rather than refusing it.
+// the Origin's, the cookies' and the Referer's. The length written: 0 when
+// they do not fit, which sends the hop without them rather than refusing it.
 static size_t hop_identity(const way_identity_t *id, way_metadata_t *m, const os64_url_t *hop,
                            char *out, size_t cap)
 {
@@ -54,12 +55,26 @@ static size_t hop_identity(const way_identity_t *id, way_metadata_t *m, const os
     return os64_strlen(out);
 }
 
-// Each hop's lines: who is asking, then its Cookie and Referer, from the
-// browser's jar and the page the load was asked for from.
+// A hop that sends the form's body names the document that asked
+// (way_navigation_origin). The length written, 0 for a hop that names none.
+static size_t leg_origin(const way_leg_t *s, const os64_url_t *hop, char *out, size_t cap)
+{
+    char origin[WAY_ORIGIN_TEXT_MAX];
+    way_origin_t to;
+    way_origin_of_url(hop, 0, &to);
+    if (!s->posting || !way_navigation_origin(&s->metadata, s->left_at != 0, &to, origin, sizeof(origin)))
+        return 0;
+    size_t n = os64_snprintf(out, cap, "Origin: %s\r\n", origin);
+    return n < cap ? n : 0;
+}
+
+// Each hop's lines: who is asking, a POST's Origin, then its Cookie and
+// Referer, from the browser's jar and the page the load was asked for from.
 static bool leg_headers(void *ctx, const os64_url_t *hop, bool encrypted, char *out, size_t cap)
 {
     way_leg_t *s = ctx;
     size_t used = hop_identity(s->identity, &s->metadata, hop, out, cap);
+    used += leg_origin(s, hop, out + used, cap - used);
     int32_t left = way_hop_headers(s->session->jar, s->referrer, hop, encrypted, now_utc(), out + used,
                                    cap - used);
     way_cookies_short_note(&s->cookies_short, hop, left);
@@ -480,6 +495,7 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
         policies_aside(s);
         return OS64_FETCH_HOP_STOP;
     }
+    s->posting = hop->to_method == OS64_FETCH_METHOD_POST;
     // The redirect's own, heard before this: an attachment is a final
     // head's to say, which one with no Location is for a page's load too.
     if (hop->kind != OS64_FETCH_HOP_NONE) {
@@ -641,6 +657,7 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     opt.on_header = leg_header;
     opt.ctx = s;
     opt.tap = s->tap;
+    s->posting = s->metadata.posted = posting;
     if (posting) {
         opt.method = OS64_FETCH_METHOD_POST;
         opt.body = request->body;
