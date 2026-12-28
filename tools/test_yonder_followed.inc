@@ -53,7 +53,7 @@ static const char *fw_went(void) {
         bool post=t->has_request && t->request.method==OS64_PAGE_METHOD_POST;
         n+=(size_t)snprintf(out+n,sizeof(out)-n,"%spage %s %s",n ? ", " : "",post ? "POST" : "GET",fw_short(t->url));
         if (post) n+=(size_t)snprintf(out+n,sizeof(out)-n," [%.*s]",(int)t->request.body_len,(const char *)t->request.body);
-        snprintf(out+n,sizeof(out)-n," from %s%s",fw_short(t->referrer),t->metadata.activation ? " pressed" : "");
+        snprintf(out+n,sizeof(out)-n," from %s%s",fw_short(trip_line(t)),t->metadata.activation ? " pressed" : "");
     }
     return out;
 }

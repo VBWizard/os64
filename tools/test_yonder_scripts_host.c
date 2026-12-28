@@ -21517,8 +21517,9 @@ static void frames_navigation_cases(void) {
     frames_scripts_settle();
     b=frames_of(&g.page,"b");
     check(b!=NULL && b->frame_referrer!=NULL &&
-          os64_streq(b->frame_referrer,"https://fixture.test/c.html"),
-          "frame navigation: the document b shows keeps who asked for it, for its document.referrer");
+          os64_streq(b->frame_referrer,"https://fixture.test/"),
+          "frame navigation: the document b shows keeps what its request named, the asker's origin alone from "
+          "another one, for its document.referrer");
 
     /* b MAY NOT NAVIGATE THE PAGE without the person's activation. */
     check(frames_js("frames[1].postMessage('top','*')"),"frame navigation: b is asked to navigate the page");
