@@ -163,6 +163,7 @@ typedef struct {
     way_cache_mode_t cache_mode;        // how the request uses http_cache
     bool module;                        // a module script's fetch
     bool script;                        // any module's: the request is for a script
+    bool classic;                       // a classic script's CORS request
     bool beacon;                        // navigator.sendBeacon's
     bool worker;                        // a worker's script asks (the job's token)
     bool style;                         // native stylesheet response, never script delivery
@@ -215,6 +216,7 @@ static yonder_fetch_job_t *job_of(const Ask *a)
     j->cache_mode = a->cache_mode;
     j->module = a->module;
     j->script = a->script;
+    j->classic = a->classic;
     j->beacon = a->beacon;
     j->worker = a->worker ? 5 : 0;
     return j;
@@ -1303,7 +1305,15 @@ static void module_bytecode_cases(const char *page)
            g != NULL && g->served == WAY_SERVED_KEPT && blob_is(g, "compiled"), g ? g->why : NULL);
     yonder_fetched_free(g);
     g = run(&(Ask){page, "https://cdn.test/bc.js"});
-    expect("bytecode: a fetch that is not a module's brings none", g != NULL && g->ok && g->bytecode == NULL, NULL);
+    expect("bytecode: a fetch that is no script's brings none", g != NULL && g->ok && g->bytecode == NULL, NULL);
+    yonder_fetched_free(g);
+    // A classic script's says where the entry is, its tag and blob left for
+    // its own job, which has the decoded text.
+    g = run(&(Ask){page, "https://cdn.test/bc.js", .script = true, .classic = true});
+    expect("bytecode: a classic script's names the entry, and no tag or blob",
+           g != NULL && g->served == WAY_SERVED_KEPT && g->bytecode != NULL && g->bytecode->blob == NULL &&
+               g->bytecode->tag[0] == '\0' && !strcmp(g->bytecode->partition, "https a.test") &&
+               !strcmp(g->bytecode->url, "https://cdn.test/bc.js"), g ? g->why : NULL);
     yonder_fetched_free(g);
     g = run(&(Ask){page, "https://cdn.test/bc.js", .module = true, .cache_mode = WAY_CACHE_NO_STORE});
     expect("bytecode: nor does an answer the cache is not asked about", g != NULL && g->ok && g->bytecode == NULL,

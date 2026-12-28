@@ -59,8 +59,8 @@ typedef struct {
     // response's, after its redirects (yonder_scripts_fetched): where the
     // script came from is what HTML mutes it by and names it by.
     char *address;
-    // What its element said when it was prepared of how what it imports is
-    // asked for (HTML's script fetch options).
+    // What its element said when it was prepared of how it and what it
+    // imports are asked for (HTML's script fetch options).
     os64_dom_script_options_t options;
     // HTML's "from an external file": prepared with a `src` attribute,
     // fetchable or not. Such a script fires `load` at its element after it
@@ -3384,12 +3384,13 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
     it->address = keep(url);
     const os64_html_attr_t *charset = os64_html_attr_ns(it->node, NULL, "charset");
     const char *fallback = charset != NULL ? charset->value : s->doc->charset;
-    os64_dom_script_options_t said;
-    os64_dom_script_options(it->node, &said);
+    // What the element says now is what it is fetched with, and what its
+    // errors and its imports are judged by when it runs.
+    os64_dom_script_options(it->node, &it->options);
     it->state = STATE_FETCHING;
     it->job = s->options.fetch != NULL
         ? s->options.fetch(s->options.opaque, s->options.serial, (uint32_t)(it - s->items) + 1, url,
-                           fallback != NULL ? fallback : "", said.policy)
+                           fallback != NULL ? fallback : "", &it->options)
         : 0;
     if (it->job == 0) {
         it->state = STATE_READY;

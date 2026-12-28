@@ -87,9 +87,13 @@ typedef struct {
     // A module script's fetch for a graph: its compiled form is read beside
     // the entry that holds its body (BYTECODE_CACHE.md § 9).
     bool module;
-    // Any module's, a dynamic import()'s among them: yonder_fetch_run's
-    // request is for a script, not a page's fetch().
+    // Any module's, a dynamic import()'s among them, and a classic
+    // script's: yonder_fetch_run's request is for a script, not a page's
+    // fetch().
     bool script;
+    // A classic script's CORS request (script_job.h): its answer says where
+    // a compiled form of it is kept, for the script's job to read.
+    bool classic;
     // navigator.sendBeacon's: nobody takes its answer, whose body is read,
     // to `max_body`, only so that its connection may serve another request.
     bool beacon;
@@ -157,9 +161,9 @@ typedef struct {
     // Where the answer came from: the network, or the cache, fresh or
     // after a 304 (way_served_t; the page record says which).
     way_served_t served;
-    // A module's compiled form, when the cache holds the body it answered
-    // with: the blob kept for that body (NULL for none) and where a compile
-    // of it is kept. NULL for any other answer.
+    // A script's compiled form, when the cache holds the body it answered
+    // with: where a compile of it is kept, and for a module the blob kept
+    // for that body (NULL for none). NULL for any other answer.
     yonder_bytecode_t *bytecode;
 } yonder_fetched_t;
 
@@ -168,7 +172,8 @@ typedef struct {
  * delivery. type still carries the origin-clean verdict (opaque taints). */
 int64_t yonder_fetch_image_run(void *job,bool (*cancelled)(void *),void *ctx,void **out);
 // A page's fetch() or XMLHttpRequest, filtered for script-response delivery,
-// or a module's source (the job's `script`), delivered to its map alone.
+// or a script's source (the job's `script`), a module's delivered to its map
+// alone and a classic one's to its job (script_job.c).
 int64_t yonder_fetch_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);
 // Native stylesheet consumer: retains bytes, MIME headers and final URL for
 // parsing while preserving the response type and enforcing hop/CORS checks.

@@ -201,10 +201,9 @@ typedef struct {
     void (*alert)(void *opaque, const char *utf8, size_t length);
     // A `src` script's fetch: the host submits it and answers its job id, 0
     // when it could not; the source comes back through yonder_scripts_fetched.
-    // `policy` is the element's own `referrerpolicy`, WAY_POLICY_UNSAID for
-    // none.
+    // `said` is what the element's crossorigin and referrerpolicy say.
     uint64_t (*fetch)(void *opaque, uint64_t serial, uint32_t token, const char *url,
-                      const char *fallback, way_policy_t policy);
+                      const char *fallback, const os64_dom_script_options_t *said);
     void (*cancel)(void *opaque, uint64_t job);
     // A `src` script or a module compiled from its source, whose body the
     // cache holds: its blob (libjs's, taken) to be kept where `where` says

@@ -14,6 +14,7 @@
 #include "fetch/fetch.h"
 #include "jobs.h"
 #include "way/cache.h"
+#include "way/origin.h"
 #include "way/way.h"
 
 // A job's peak: the body, and the decoded text (up to three bytes a byte
@@ -44,6 +45,12 @@ typedef struct {
     // classic script").
     char fallback[32];
     way_hooks_t hooks;              // the page's cookies, its Referer, who asks, the cache
+    // Its element has a crossorigin attribute: from the network it is a CORS
+    // request, sent with `credentials`, which a server that does not let the
+    // page's origin read it refuses. `prohibits_mixed` is way_request_t's.
+    bool cors;
+    way_credentials_t credentials;
+    bool prohibits_mixed;
     // A blob: address's entry (BLOB_URLS.md), held: the source is read
     // from its bytes in place, and yonder_script_release lets it go.
     struct os64_dom_blob *blob;

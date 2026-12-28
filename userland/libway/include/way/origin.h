@@ -180,6 +180,10 @@ bool way_mime_quoted_byte(unsigned char c);
 // result's essence and charset ("" for none, as way_mime_parse gives it).
 // False when no part is a MIME type.
 bool way_mime_extract(const char *value, size_t len, char *essence, size_t ecap, char *charset, size_t ccap);
+// way_mime_extract over a header block's Content-Type lines; both are "" for
+// a block with none, or none that is a MIME type. False only when there was
+// no memory to join them.
+bool way_mime_of_headers(const char *headers, size_t len, char *essence, size_t ecap, char *charset, size_t ccap);
 // The same algorithm's MIME type serialized whole (way_mime_serialize's
 // rules), every parameter of the part it chose kept, a carried charset
 // added: what blob() types a Blob and where formData() finds a boundary.
@@ -244,9 +248,9 @@ typedef struct {
                                             //   one made for an https document,
                                             //   which the caller knows
     bool names_origin;                      // a cors GET to the page's own host carries
-                                            //   Origin too: a script element's, as the
+                                            //   Origin too: an element's, as the
                                             //   agent sends it (way_identity_t's
-                                            //   script_origin)
+                                            //   element_origin)
     bool post_names_origin;                 // a POST outside cors mode names the page's
                                             //   origin whatever `policy` says, as the agent
                                             //   sends it (way_identity_t's post_origin)
@@ -582,10 +586,11 @@ typedef struct {
     const char *h2_priority[WAY_DESTS];
     // The client never spoke HTTP/2: every request offers HTTP/1.1 alone.
     bool http1;
-    // A script element's CORS request, and what it imports, name the page's
-    // origin to the page's own host (way_request_t's names_origin), where
-    // the Fetch standard names it to another host alone.
-    bool script_origin;
+    // An element's CORS request (a script, a style sheet, a picture), and
+    // what a module imports, name the page's origin to the page's own host
+    // (way_request_t's names_origin), where the Fetch standard names it to
+    // another host alone. A script's fetch() and a media element's do not.
+    bool element_origin;
     // A script's POST outside cors mode names the page's origin whatever
     // the referrer policy says (way_request_t's post_names_origin), where
     // the standard says `null` under one that hides it.
@@ -598,9 +603,9 @@ const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m
 // The preset's Accept for a request of `dest`, NULL for none (`id` may be
 // NULL).
 const char *way_identity_accept(const way_identity_t *id, way_dest_t dest);
-// Whether the preset's script elements name their origin to their own host
-// (false for a NULL `id`).
-bool way_identity_script_origin(const way_identity_t *id);
+// Whether the preset's elements name their page's origin to its own host in a
+// CORS request (false for a NULL `id`).
+bool way_identity_element_origin(const way_identity_t *id);
 // Whether the preset's scripts name their page's origin in a POST outside
 // cors mode whatever the referrer policy (false for a NULL `id`).
 bool way_identity_post_origin(const way_identity_t *id);

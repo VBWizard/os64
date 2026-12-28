@@ -27690,14 +27690,15 @@ static yonder_scripts_t *scripts_for_request(uint64_t serial, bool module)
 
 // A `src` script's fetch, asked from the origin its document asks as
 // (script_requester), its Referer naming whom that document names
-// (host_referrer) under the element's own word, `policy`
-// (WAY_POLICY_UNSAID for none). A blob: address's entry is taken here, which
+// (host_referrer) under the element's own referrerpolicy, and a CORS request
+// when it has a crossorigin attribute (`said`), which yonder_script_run
+// makes. A blob: address's entry is taken here, which
 // is inside the verb that connected the script or the parser's reaching it
 // (BLOB_URLS.md § 1.8). 0, not begun, for a page that is gone, an address
 // that is not http, https or file nor a blob: URL naming an entry, no
 // pool, no memory for the job, or a pool that will not take it.
 static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, const char *url,
-                             const char *fallback, way_policy_t policy)
+                             const char *fallback, const os64_dom_script_options_t *said)
 {
     (void)opaque;
     yonder_scripts_t *host = scripts_for_document(serial);
@@ -27717,10 +27718,13 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     os64_strcopy(job->fallback, sizeof(job->fallback), fallback);
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    hooks_name(&job->hooks, referrer_as(host_referrer(host), policy));
+    hooks_name(&job->hooks, referrer_as(host_referrer(host), said->policy));
     way_origin_t from;
     (void)script_requester(host, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_SCRIPT);
+    job->cors = said->cors;
+    job->credentials = said->credentials;
+    job->prohibits_mixed = request_prohibits_mixed(page_of_host(host));
     char words[160];
     yonder_diag_t *diag = yonder_scripts_diag(host);
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a script", words, sizeof(words)));
@@ -28821,7 +28825,7 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     job->beacon = q->initiator == OS64_DOM_BY_BEACON;
     if (job->beacon)
         job->max_body = BEACON_ANSWER_MAX;
-    job->request.names_origin = job->script && way_identity_script_origin(job->identity);
+    job->request.names_origin = job->script && way_identity_element_origin(job->identity);
     job->request.post_names_origin = way_identity_post_origin(job->identity);
     // The entry the binding took where it parsed the URL (BLOB_URLS.md
     // § 1.3), held for the run.

@@ -738,15 +738,18 @@ void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_op
  * record serves every inline script that says nothing of its imports. With
  * no room for a record, one that says something takes the timer's: its
  * imports name no referrer and carry nobody's cookies to another site,
- * where the page's record would name a page the script asked to keep quiet. */
+ * where the page's record would name a page the script asked to keep quiet.
+ * Another site's is muted unless it was fetched with CORS, where its server
+ * let the page read it; with no room for a record it is muted either way,
+ * the shared record standing for no address its errors could name. */
 static uint32_t script_number(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options)
 {
     bool says = options != NULL && (options->credentials != WAY_CREDENTIALS_SAME_ORIGIN ||
                                     options->policy != WAY_POLICY_UNSAID);
     if (address == NULL && !says) return D_SCRIPT_PAGE;
-    bool muted = address != NULL && foreign(dom, address);
-    uint32_t script = script_record(dom, address, muted, options);
-    return script != D_NO_SCRIPT ? script : muted ? D_SCRIPT_FOREIGN : says ? D_SCRIPT_TIMER : D_SCRIPT_PAGE;
+    bool far = address != NULL && foreign(dom, address);
+    uint32_t script = script_record(dom, address, far && !(options != NULL && options->cors), options);
+    return script != D_NO_SCRIPT ? script : far ? D_SCRIPT_FOREIGN : says ? D_SCRIPT_TIMER : D_SCRIPT_PAGE;
 }
 
 bool os64_dom_script_name_as(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options,
@@ -786,7 +789,7 @@ os64_dom_imports_t os64_dom_script_imports(const os64_dom_t *dom, const char *na
     if (script == D_NO_SCRIPT) return OS64_DOM_IMPORT_DOCUMENT;
     const struct DScriptName *record = &dom->script_names[script];
     *options = record->options;
-    if (record->muted && !(record->options.cors && record->address != NULL)) return OS64_DOM_IMPORT_NONE;
+    if (record->muted) return OS64_DOM_IMPORT_NONE;
     if (record->address == NULL) return script == D_SCRIPT_TIMER ? OS64_DOM_IMPORT_TIMER : OS64_DOM_IMPORT_DOCUMENT;
     *address = record->address;
     return OS64_DOM_IMPORT_ADDRESS;
