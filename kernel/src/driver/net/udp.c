@@ -217,6 +217,6 @@ int32_t udp_send_from(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 int32_t udp_send(net_device_t* dev, uint32_t dst_ip, uint16_t src_port,
                  uint16_t dst_port, const void* payload, uint16_t length)
 {
-	return udp_send_from(dev, kNetIPv4Address, dst_ip, src_port, dst_port,
+	return udp_send_from(dev, ipv4_device_config(dev).address, dst_ip, src_port, dst_port,
 	                     payload, length);
 }

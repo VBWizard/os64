@@ -63,12 +63,10 @@ void arp_input(net_device_t* dev, const void* pkt, uint16_t length);
 // Cache-only lookup: true and mac_out filled if `ip` is cached and fresh.
 // Never touches the wire — pair with arp_send_request and re-ask, which is
 // exactly what ipv4_send does (see the first-packet note in ipv4.c).
-bool arp_lookup(uint32_t ip, uint8_t mac_out[NET_MAC_LEN]);
+bool arp_lookup(net_device_t *dev, uint32_t ip, uint8_t mac_out[NET_MAC_LEN]);
 
-// Empty the whole cache — every next send starts from a cold neighbor
-// table. What the tests use to make "the 60s TTL just expired" happen on
-// demand instead of once a minute; the future netstat-alike's flush verb.
-void arp_cache_flush(void);
+// Forget neighbors learned on this link.
+void arp_cache_flush(net_device_t *dev);
 
 // Broadcast a who-has for `target_ip`. The answer arrives asynchronously
 // through arp_input into the cache; there is deliberately no blocking

@@ -167,7 +167,7 @@ LAUNCH_OBJS := $(patsubst %,$(OBJ)/%.o,$(LAUNCH_SRCS))
 # the same day: a shared object's relocations resolve against itself and its
 # own dependencies (never against the executable that loaded it), so the
 # library has to carry every symbol the library uses.
-LIBOS64_SRCS := libos64/init.c libos64/url.c libos64/io.c libos64/bell.c libos64/linereader.c libos64/proc.c libos64/procfs.c libos64/monitor.c libos64/monitor_io.c libos64/proc_command.c libos64/fmt.c libos64/args.c libos64/mem.c libos64/heap.c libos64/arena.c libos64/decoration_prepare.c libos64/decoration_session.c libos64/decoration_startup.c libos64/env.c libos64/str.c libos64/bidi.c libos64/walk.c libos64/date.c libos64/klog.c libos64/thread.c libos64/work.c libos64/net.c libos64/crc32.c libos64/draw.c libos64/ui.c libos64/ui_window.c libos64/window_placement.c libos64/ui_theme.c libos64/ui_session.c libos64/ui_settings.c libos64/ui_envelope.c libos64/ui_saved.c libos64/ui_list.c libos64/ui_data.c libos64/ui_dataview.c libos64/directory.c libos64/browser.c libos64/ui_browser.c libos64/ui_file_dialog.c libos64/ui_palette.c libos64/ui_color.c libos64/ui_controls.c libos64/ui_menu.c libos64/ui_menu_widget.c libos64/ui_dropdown.c libos64/ui_dispatcher.c libos64/ui_icon.c libos64/ui_icon_button.c libos64/ui_toolbar.c libos64/ui_action.c libos64/ui_status.c libos64/ui_text.c libos64/ui_font.c libos64/ui_font_settings.c libos64/clip.c libos64/mouse_settings.c libos64/conf.c libos64/resolve.c libos64/slurp.c libos64/menu.c libos64/launch.c libos64/thread_trampoline.S \
+LIBOS64_SRCS := libos64/init.c libos64/url.c libos64/io.c libos64/bell.c libos64/linereader.c libos64/proc.c libos64/procfs.c libos64/monitor.c libos64/monitor_io.c libos64/proc_command.c libos64/fmt.c libos64/args.c libos64/mem.c libos64/heap.c libos64/arena.c libos64/decoration_prepare.c libos64/decoration_session.c libos64/switcher_settings.c libos64/app_icon.c libos64/decoration_startup.c libos64/env.c libos64/str.c libos64/bidi.c libos64/walk.c libos64/date.c libos64/klog.c libos64/thread.c libos64/work.c libos64/net.c libos64/crc32.c libos64/draw.c libos64/ui.c libos64/ui_window.c libos64/window_placement.c libos64/ui_theme.c libos64/ui_session.c libos64/ui_settings.c libos64/ui_envelope.c libos64/ui_saved.c libos64/ui_list.c libos64/ui_data.c libos64/ui_dataview.c libos64/directory.c libos64/browser.c libos64/ui_browser.c libos64/ui_file_dialog.c libos64/ui_palette.c libos64/ui_color.c libos64/ui_controls.c libos64/ui_menu.c libos64/ui_menu_widget.c libos64/ui_dropdown.c libos64/ui_dispatcher.c libos64/ui_icon.c libos64/ui_icon_button.c libos64/ui_toolbar.c libos64/ui_action.c libos64/ui_status.c libos64/ui_text.c libos64/ui_font.c libos64/ui_font_settings.c libos64/clip.c libos64/mouse_settings.c libos64/conf.c libos64/resolve.c libos64/slurp.c libos64/menu.c libos64/launch.c libos64/thread_trampoline.S \
     libos64/text.c libos64/text_cache.c libos64/text_decode.c libos64/text_bitmap.c libos64/text_draw.c libos64/font_provider.c libos64/font_family.c libos64/font_adopt.c libos64/font_config.c libos64/font_discovery.c libos64/font_install.c libos64/font_psf2.c
 # PIC objects live under obj/pic/ — a separate tree, because these are
 # compiled with different flags than everything else and an object built for
@@ -533,6 +533,7 @@ APP_EXTRA_OBJS_$(1) := $(if $(filter $(1),$(PAGER_APPS)),$(PAGER_OBJ)) \
                        $(if $(filter $(1),$(TAR_FORMAT_PROGRAMS)),$(TAR_FORMAT_OBJ)) \
                        $(if $(filter $(1),$(TELNET_ENGINE_PROGRAMS)),$(TELNET_ENGINE_OBJ)) \
                        $(if $(filter $(1),bearssltest),$(BEARSSL_TEST_OBJ)) \
+                       $(if $(filter $(1),wifid),$(OBJ)/common/wpa2.c.o) \
                        $(if $(filter $(1),sshtest),$(addprefix $(OBJ)/apps/sshd/,ssh_codec.c.o ssh_keys.c.o ssh_transport.c.o ssh_connection.c.o)) \
                        $(if $(filter $(1),pulsedialtest),$(addprefix $(OBJ)/apps/pulse/,pulse_instruments.c.o pulse_data.c.o)) \
                        $(if $(filter $(1),pulsebench),$(addprefix $(OBJ)/apps/pulse/,pulse_instruments.c.o pulse_data.c.o pulse_placement.c.o pulse_overlay.c.o pulse_details.c.o)) \
@@ -547,7 +548,7 @@ APP_EXTRA_LIBS_$(1) := $(if $(filter $(1),yonder),$(LIBSVG_SO) $(LIBDRAW2D_SO)) 
                        $(if $(filter $(1),$(LIBWAY_PROGRAMS)),$(LIBWAY_SO)) \
                        $(if $(filter $(1),$(LIBGARB_PROGRAMS)),$(LIBGARB_SO)) \
                        $(if $(filter $(1),$(LIBPAGE_PROGRAMS)),$(LIBPAGE_SO)) \
-                       $(if $(filter $(1),gview desktop jpegtest webptest giftest yonder scribe scribefonttest grootmenu actiongallery roam),$(LIBIMAGE_SO)) \
+                       $(if $(filter $(1),gview desktop taskswitcher jpegtest webptest giftest yonder scribe scribefonttest grootmenu actiongallery roam),$(LIBIMAGE_SO)) \
                        $(if $(filter $(1),jpegtest),$(LIBJPEG_SO)) \
                        $(if $(filter $(1),webptest),$(LIBWEBP_SO)) \
                        $(if $(filter $(1),fonttest texttest flowdump yonder pulse pulsedialtest pulsebench),$(LIBFREETYPE_SO)) \
@@ -560,7 +561,7 @@ APP_EXTRA_LIBS_$(1) := $(if $(filter $(1),yonder),$(LIBSVG_SO) $(LIBDRAW2D_SO)) 
                        $(if $(filter $(1),$(LIBPNG_PROGRAMS)),$(LIBPNG_SO)) \
                        $(if $(filter $(1),$(LIBFETCH_PROGRAMS)),$(LIBFETCH_SO)) \
                        $(if $(filter $(1),$(LIBTLS_PROGRAMS)),$(LIBTLS_SO)) \
-                       $(if $(filter $(1),bearssltest tlstrusttest tlsinputtest sshd sshtest porter),$(BEARSSL_ARCHIVE))
+                       $(if $(filter $(1),bearssltest tlstrusttest tlsinputtest sshd sshtest porter wifid),$(BEARSSL_ARCHIVE))
 APP_BASE_STAMP_$(1) := $(OBJ)/$(2)/$(1)/.base-$(APP_BASE_$(1))-$(APP_ROOM_$(1))
 $$(APP_BASE_STAMP_$(1)):
 	@mkdir -p "$$(dir $$@)"
@@ -630,7 +631,7 @@ $(BIN)/app_bases.gdb: $(LIBDRAW2D_SO) $(LIBCANVAS_SO) $(LIBSVG_SO) $(LIBXML_SO) 
 # comment block memorializes, sneaking back through a side door.
 HEADER_DEPS := $(LAUNCH_OBJS:.o=.d) $(LIBOS64_OBJS:.o=.d) $(LIBGZIP_OBJS:.o=.d) $(LIBPNG_OBJS:.o=.d) $(LIBFETCH_OBJS:.o=.d) \
                $(patsubst %.c,$(OBJ)/%.c.d,$(wildcard apps/*/*.c tests/*/*.c)) \
-               $(PAGER_OBJ:.o=.d) $(HEX_BUFFER_OBJ:.o=.d)
+               $(PAGER_OBJ:.o=.d) $(HEX_BUFFER_OBJ:.o=.d) $(OBJ)/common/wpa2.c.d
 -include $(HEADER_DEPS)
 
 # The PIC rules come FIRST: make picks the pattern rule with the shortest
@@ -670,6 +671,9 @@ OPTIMIZED_APPS   := fpu_demo vncd yonder coreprobe gmandel
 OPTIMIZED_CFLAGS := -O2
 $(foreach a,$(OPTIMIZED_APPS),\
   $(eval $(OBJ)/$(if $(filter $(a),$(TESTS)),tests,apps)/$(a)/%.c.o: CFLAGS += $(OPTIMIZED_CFLAGS)))
+
+# The station service links the WPA2 engine and BearSSL primitives privately.
+$(OBJ)/common/wpa2.c.o: CFLAGS += -O2 -I$(CURDIR)/libtls/port/include -I$(CURDIR)/libtls/upstream/inc
 
 # SSH uses private BearSSL primitives without widening libtls.so ABI.
 SSH_CFLAGS := -O2 -I$(CURDIR)/libtls/port/include

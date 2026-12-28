@@ -160,6 +160,12 @@ void os64_decor_capture_begin(os64_decor_capture_t *, uint32_t window, uint32_t 
 uint32_t os64_decor_capture_step(os64_decor_capture_t *, uint32_t event, uint32_t button,
     uint32_t hit_window, uint32_t hit_action);
 
+/* Measure with a NULL surface, or paint a left-aligned, vertically centred
+ * label clipped and ellipsized within its box. Requires a validated view.
+ * Integer scale 1 or 2 preserves bitmap cell boundaries. */
+int32_t os64_decor_label(const os64_decor_view_t *, os64_decor_surface_t *,
+    os64_decor_rect_t box, const char *, size_t, bool legacy, uint32_t color, int scale);
+
 /* A validated view is required. Paint is allocation-free and clips to both
  * surface and damage. Clipping does not change frame-relative text placement.
  * legacy_title selects Latin-1 bytes; false selects the shared W1 profile. */

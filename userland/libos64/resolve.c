@@ -254,8 +254,11 @@ static int64_t dns_query(uint32_t server, const char *name, uint32_t *ip)
 
 	int64_t rc = OS64_NET_ERR_TIMEOUT;
 	for (int attempt = 0; attempt < DNS_TRIES && rc == OS64_NET_ERR_TIMEOUT; attempt++) {
-		if (os64_write((int32_t)h, q, n) != (int64_t)n) {
-			rc = OS64_NET_ERR_NO_RESOURCES;
+		int64_t written = os64_write((int32_t)h, q, n);
+		if (written == OS64_ERR_TIMEOUT)
+			continue;
+		if (written != (int64_t)n) {
+			rc = OS64_NET_ERR_DNS_SEND;
 			break;
 		}
 		uint8_t a[DNS_MAX_PACKET];
