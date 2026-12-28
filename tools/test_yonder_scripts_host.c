@@ -12682,7 +12682,7 @@ static void paint_cost_cases(void) {
     diag_paint(&g.page);
     yonder_diag_render(g.page.diag,rec,sizeof(rec));
     check(strstr(rec,"\npaint: 2 paints in 1000.0 s (1 whole views), 3.0 Mpx of the view; 4 ticks, 5 schedules; "
-                     "the main loop busy 75%; 3 layouts, 2 of them for animations, 1 of those repainting only what they changed, 0 of them frames'; frames late at most 0 ms, 0 more than 30 ms; the display's frames: 0 asked for, 0 answered, 0 refreshes skipped; the longest wait 0 ms; no paint cache; no kept drawings; 0 script tasks: 0 scripts, 0 timers, 0 events; 0 canvas marks, 0 form control marks; 0 bells taken; the ticker not running; deadlines already past when handed to it: settle 0, "
+                     "the main loop busy 75%; 3 layouts, 2 of them for animations, 1 of those repainting only what they changed, 0 of them frames'; frames late at most 0 ms, 0 more than 30 ms; the display's frames: 0 asked for, 0 answered, 0 refreshes skipped; the longest wait 0 ms; no paint cache; no kept drawings; 0 script tasks: 0 scripts, 0 timers, 0 events; 0 canvas marks, 0 form control marks; 0 passes of the loop, 0 rung for work a step left; 0 bells taken; the ticker not running; deadlines already past when handed to it: settle 0, "
                      "arrival 0, stream 0, timers 0, pictures 0, frames 0, downloads 0\n")!=NULL &&
           strstr(rec,", schedule (a call) 1.0 (0.0)")!=NULL &&
           strstr(rec,"paint stages: ms a paint (most): render 12.0 (13.0), view 10.0 (0.0)")!=NULL &&
@@ -12778,10 +12778,12 @@ static void paint_cost_cases(void) {
     s_cost.mark_most=(os64_gui_rect_t){1,2,30,40}; s_cost.paint_most=(os64_gui_rect_t){0,0,800,600};
     os64_strcopy(s_cost.mark_who,sizeof(s_cost.mark_who),"the control button.go");
     s_cost.canvas_marks=3; s_cost.control_marks=4;
+    s_cost.passes=9; s_cost.passes_left=2;
     diag_paint(&g.page);
     yonder_diag_render(g.page.diag,rec,sizeof(rec));
     check(strstr(rec,"0 events; the biggest part marked 30x40 at 1,2 by the control button.go, the biggest painted "
-                     "800x600; 3 canvas marks, 4 form control marks; 0 bells taken")!=NULL,
+                     "800x600; 3 canvas marks, 4 form control marks; 9 passes of the loop, 2 rung for work a step left; "
+                     "0 bells taken")!=NULL,
           "paint counts: the biggest part marked, by what, and the marks by source");
     /* The paint cache's counts beside them (YONDER_PERF.md § perf-2), which
      * start again with the paint counts while what it holds stays. */
@@ -16316,7 +16318,10 @@ static void style_preload_cases(void)
         check(style_worker_land("/s.css", true), "style preload: real fetch completes");
         check(g.page.nsheets == 0 && g.page.preloads->bytes == strlen(css),
               "style preload: retained no-store response has not applied CSS");
+        check(s_work_left, "style preload: its load event is work the loop goes round for");
         script_turn();
+        check(script_followup(false, false) && !script_followup(false, false),
+              "style preload: which the pass's close rings for, once");
         check(g.page.nsheets == 1 && g.page.sheets[0]->waiting && nsheet_jobs == 1 && nfake_requests == 1,
               "style preload: onload activation queues parsing without another fetch");
         check(style_worker_land("/s.css", false), "style preload: activation worker consumes retained bytes");

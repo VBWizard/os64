@@ -1367,11 +1367,14 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view);
  * false when nothing was owed, the binding has no view, or modern is off.
  * Owner thread, between tasks: the host calls it until it answers false. */
 bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
-/* Whether a view step is owed whatever the view does: a scrollIntoView
- * promise waits on it. A host that steps only when its view moved offers
- * a step while this is true, so an otherwise idle page still settles.
- * Owner thread. */
-bool os64_dom_view_owed(const os64_dom_t *dom);
+/* Whether a view step has something to tell now: a view that moved since
+ * the last step where something hears it, a media list to judge again, a
+ * scrollIntoView promise, or a fullscreen event or promise. A host that
+ * steps at a cadence, one event a step, offers the next step while this is
+ * true, so what the last one left is told on an otherwise idle page. Reads
+ * the view unless nothing on the page would hear it. Owner thread, between
+ * tasks. */
+bool os64_dom_view_owed(os64_dom_t *dom);
 
 /* GETCOMPUTEDSTYLE (CSSOM § getComputedStyle): the provider writes an
  * element's resolved style, one text per property of libgarb's table

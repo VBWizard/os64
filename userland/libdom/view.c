@@ -1529,11 +1529,6 @@ JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     return promise;
 }
 
-bool os64_dom_view_owed(const os64_dom_t *dom)
-{
-    return dom != NULL && dom->reveals_owed != 0 && dom->view.read != NULL;
-}
-
 // The view step's scrollIntoView task: every promise kept since the last
 // step resolved, in call order, with a fresh ScrollResult each (rejected
 // when memory runs out making one). The array
@@ -2014,6 +2009,35 @@ static bool hears_change(const DValue *entry)
     for (const DListener *l = entry != NULL ? entry->listeners : NULL; l != NULL; l = l->next)
         if (!l->removed && os64_strcmp(l->type, "change") == 0 &&
             (l->handler == D_LISTENER || l->handler == D_SLOT_FUNCTION || l->handler == D_SLOT_UNCOMPILED))
+            return true;
+    return false;
+}
+
+/* The questions os64_dom_view_step asks, telling nothing: a condition
+ * added to one belongs in the other. */
+bool os64_dom_view_owed(os64_dom_t *dom)
+{
+    if (dom == NULL || !d_delivery_active(dom) || !dom->options.modern || dom->view.read == NULL)
+        return false;
+    if (dom->reveals_owed != 0 || d_fullscreen_owed(dom))
+        return true;
+    bool resizes = os64_dom_listens(dom, "resize"), scrolls = os64_dom_listens(dom, "scroll");
+    if (!resizes && !scrolls && dom->media == NULL)
+        return false;
+    os64_dom_view_t now = d_view_now(dom);
+    if (!d_delivery_active(dom))
+        return false;
+    const os64_dom_view_t *seen = &dom->view_seen, *judged = &dom->media_judged;
+    if (resizes && ((seen->width >= 0 && now.width != seen->width) ||
+                    (seen->height >= 0 && now.height != seen->height)))
+        return true;
+    if (scrolls && (now.scroll_x != seen->scroll_x || now.scroll_y != seen->scroll_y))
+        return true;
+    if (dom->media != NULL && (now.width != judged->width || now.height != judged->height ||
+                               now.dark != judged->dark || now.reduced_motion != judged->reduced_motion))
+        return true;
+    for (const DMedia *m = dom->media; m != NULL; m = m->next)
+        if (m->owed)
             return true;
     return false;
 }

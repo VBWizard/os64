@@ -5201,16 +5201,23 @@ static uint64_t s_frames_walks;
 static bool s_frames_owed;
 static uint64_t s_frames_gather_walks;
 
-// Whether a page has been left work since the shown page's turn
-// (script_turn) ended: a task ran, and what it left is not known, or one
-// was queued. The pages' turns, which run a page's tasks and ask for its
-// pictures, were too early in the pass to see it, and with nothing else to
-// wake it the loop would sleep on it; so the pass's close rings for
-// another, once (script_followup), and that pass's turns judge what is
-// there. The doors that queue a page's work from outside its scripts set
-// it, whoever calls them and whenever: set before script_turn's end it is
-// dropped there, that turn having looked.
-static bool s_work_left;
+// The pass's two marks for work a page's turn may not have seen (main's
+// loop says the rule): with nothing else to wake it the loop would sleep on
+// it, so the pass's close rings for another, once, and that pass's turns
+// judge what is there (script_followup, which spends both).
+// `s_task_ran`: a task ran, and what it left is not known. Dropped where
+// the shown page's turn ends (script_turn): that turn's answer has the
+// close ask the page itself.
+// `s_work_left`: work was queued for a page or a frame by a door outside
+// its scripts (work_left), whoever called it and whenever. It stands until
+// the close, whatever turn it was set in: a turn that ran no task answers
+// that it did nothing, though a step of it queued some.
+static bool s_task_ran, s_work_left;
+
+static void work_left(void)
+{
+    s_work_left = true;
+}
 
 // `p`'s document's version, 0 with no document.
 static uint64_t states_version(const Page *p)
@@ -6553,7 +6560,7 @@ static void frame_owe(Page *c, uint8_t bits)
     if ((bits & FRAME_OWES_ELEMENT_LOAD) && c->frame_element_loads < UINT8_MAX)
         c->frame_element_loads++;
     c->frame_events_owed |= bits;
-    s_work_left = true;
+    work_left();
     frames_unheard_look(c);
 }
 
@@ -7291,7 +7298,7 @@ static bool frame_js_queue(Page *c, const char *url, uint32_t *token)
         yonder_scripts_t *m = frame_join(c);
         if (m != NULL && yonder_scripts_address_string(m, url, token) == YONDER_ADDRESS_QUEUED) {
             c->js_host = m;
-            s_work_left = true;
+            work_left();
             return true;
         }
     }
@@ -12142,7 +12149,8 @@ static struct {
     // deadlines handed the ticker already past.
     uint64_t bells, past[PAST_COUNT];
     // The main loop's passes, and those rung for work a step left a page
-    // (s_work_left): close to every pass is a loop that never sleeps.
+    // (s_task_ran, s_work_left) with nothing else ringing: close to every
+    // pass is a loop that never sleeps.
     uint64_t passes, passes_left;
     // The biggest part marked, by area, as much of it as the view holds,
     // in page coordinates, and what marked it (mark_part; a part as big as
@@ -16122,7 +16130,7 @@ static void pictures_feed(Page *p)
         if (pic->id == 0) {
             picture_failed(p, pic->url, NULL, why);
             refused = true;
-            s_work_left = true;     // its `error`
+            work_left();            // its `error`
             continue;
         }
         pic->state = PIC_WAITING;
@@ -16394,7 +16402,8 @@ static void sheet_owe(Page *p, Sheet *sh, bool failed)
         ? yonder_scripts_owe_guarded(host, sh->node, failed, preload_consumer_valid,
                                      &p->preloads->entries[sh->preload - 1])
         : yonder_scripts_owe(host, sh->node, failed);
-    s_work_left |= sh->told;
+    if (sh->told)
+        work_left();
 }
 
 // The page's scripts were just made: each sheet that settled before them is
@@ -21269,9 +21278,11 @@ static void pictures_schedule(void)
     // delay runs out, whether or not anything moves (intersections_turn).
     if (!g.covered)
         deadline_offer(&d, yonder_scripts_intersections_next(g.page.scripts), PAST_FRAMES);
-    // The root's view step when one is owed whatever the view does (a
-    // scrollIntoView promise), which the script turn takes once it is due.
-    if (yonder_scripts_view_owed(g.page.scripts))
+    // The root's view step while it has something to tell, which the script
+    // turn takes once its cadence allows: what a layout or a scroll late in
+    // the pass moved, the next of several events, a scrollIntoView promise,
+    // a full screen event.
+    if (g.scripts_on && yonder_scripts_view_owed(g.page.scripts))
         deadline_offer(&d, yonder_scripts_view_due_at(g.page.scripts), PAST_FRAMES);
     if (g.coming.active)
         deadline_offer(&d, g.coming.due, PAST_ARRIVAL);
@@ -28599,7 +28610,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     uint64_t said_from = tr_now();
     yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
     s_task_realm = NULL;
-    s_work_left = true;
+    s_task_ran = true;
     task_cost(what);
     // Freeze both clocks before a final procfs read or report formatting.
     bool measure = yonder_slow_marker() != NULL;
@@ -29123,7 +29134,7 @@ static bool media_turn(void)
 // (a piece is at most YONDER_FETCH_PIPE_CHUNK_MAX, so a megabyte is not
 // sixteen turns), all within BODIES_TURN_US. True when a step was left
 // owed, which rings the loop for the next turn, as a step that ran a task
-// does (s_work_left). A step can run a task that cancels any request, so
+// does (s_task_ran). A step can run a task that cancels any request, so
 // the walk starts over after each one. A turn of the loop's; a writer's
 // bell (BELL_BODY) is what wakes the loop for it.
 static bool bodies_turn(void)
@@ -30715,7 +30726,9 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out);
 // the walk may have passed already: frame_count_leave rings for it
 // (s_frames_look). At most five steps a turn: that cap, not the owed bits,
 // bounds it, since a step whose deferred scripts are still to run goes on
-// owing the same bit.
+// owing the same bit. A frame the cap stops with a step still due leaves it
+// for the next pass (work_left): the turn ran no script, so its answer
+// asks for none.
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
     yonder_scripts_t *realm = NULL;
@@ -30743,6 +30756,8 @@ static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char *
                            frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
         if (!owed)
             break;
+        if (!ran && step == 4 && frame_owed_due(frame, pass_ms(clock)))
+            work_left();
     }
     if (!ran)
         return false;
@@ -31569,7 +31584,7 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
         return;
     }
     p->events[p->nevents++] = e;
-    s_work_left = true;
+    work_left();
 }
 
 // A root's `load` is owed: the frames its wait counted have all left it
@@ -33576,13 +33591,14 @@ static bool script_turn_steps(void)
     return rendered;
 }
 
-// The shown page's turn (script_turn_steps). What it and the steps before
-// it left is asked for by its own answer and theirs, so the mark counts
-// from here.
+// The shown page's turn (script_turn_steps). What a task before it or in it
+// left is asked for by its own answer and those steps', so that mark counts
+// from here; work queued meanwhile keeps its own (s_work_left), since the
+// answer of a turn that ran no task asks nothing.
 static bool script_turn(void)
 {
     bool ran = script_turn_steps();
-    s_work_left = false;
+    s_task_ran = false;
     return ran;
 }
 
@@ -33595,14 +33611,14 @@ static bool script_turn(void)
 // the bell now. It is asked only after a turn that ran (`scripts_ready`)
 // or a painted frame; a pass with neither reads no clock. A turn that
 // stopped asking a document's sources with some left (s_queued_left) has
-// another whatever it ran, and so has a pass whose steps after the turn
-// left a page work (s_work_left), once a pass: that page may not be the
-// shown one, and nothing here asks what another page owes.
+// another whatever it ran, and so has a pass that left a page work
+// (s_task_ran, s_work_left), once a pass: that page may not be the shown
+// one, and nothing here asks what another page owes.
 static bool script_followup(bool scripts_ready, bool painted_frame)
 {
-    if (s_queued_left || s_work_left) {
-        s_cost.passes_left += s_work_left;
-        s_queued_left = s_work_left = false;
+    if (s_queued_left || s_task_ran || s_work_left) {
+        s_cost.passes_left += s_task_ran || s_work_left;
+        s_queued_left = s_task_ran = s_work_left = false;
         return true;
     }
     bool idle_ready = scripts_ready || (painted_frame && g.scripts_on &&
@@ -43436,11 +43452,13 @@ static bool fs_layer(void)
     return s_fs.active && s_fs.top != NULL;
 }
 
-// The rows go or come back, and the page is laid out for its new view.
+// The rows go or come back, and the page is laid out for its new view by
+// the next pass, which is rung for: the window need not have moved.
 static void fs_rows(void)
 {
     layout();
     g.relayout_due = true;
+    (void)os64_gui_event_ring(g.win, BELL_SCRIPTS);
     mark_whole(WHOLE_WINDOW, true);
 }
 
@@ -43459,10 +43477,8 @@ static void fs_leave(bool notify)
         (void)os64_gui_window_set_full_screen(g.win, false);
     s_fs.ours = false;
     fs_relayout();
-    if (notify) {
+    if (notify)
         yonder_scripts_fullscreen_exit(g.page.scripts);
-        s_work_left = true;     // its event's task
-    }
 }
 
 // The page on screen is going (a navigation, or yonder quitting): the
@@ -43511,7 +43527,6 @@ static void fs_turn(void)
             s_fs.ours = true;
         }
         yonder_scripts_fullscreen_settled(host, ok);
-        s_work_left = true;         // the event's task, whichever answer
         if (ok) {
             s_fs.active = true;
             fs_relayout();
@@ -43523,7 +43538,6 @@ static void fs_turn(void)
             fs_leave(true);
         else
             yonder_scripts_fullscreen_exit(host);
-        s_work_left = true;         // the event's task, or its promise's
     }
 }
 
@@ -44792,10 +44806,14 @@ int main(int argc, char **argv)
     // the pages' turns leaves a picture to ask for, a message or an idle
     // callback; a link followed after them leaves a frame its hashchange.
     // Such a step has the pass's close ring for one more, by its own answer
-    // or a mark (s_work_left for a page's work), and work with a time has
-    // the ticker told of it (pictures_schedule). The ring is spent at the
-    // close, so a pass that leaves nothing sleeps, and a page with nothing
-    // to do costs no pass.
+    // or by one of two marks, and work with a time has the ticker told of it
+    // (pictures_schedule), the view's step among it.
+    // `s_task_ran` is a task's: what it left is not known, so one after the
+    // pages' turns costs a pass more even when it left nothing.
+    // `s_work_left` is a door's that queued work (work_left), and stands
+    // whatever turn it was set in.
+    // The ring they cause spends both, so the loop sleeps once a pass has
+    // marked nothing, and a page with nothing to do costs no pass.
     while (g.running && !g.ui.quit) {
         // No sleep when a lookahead the last batch holds is waiting already,
         // or (the dispatcher's own rule, can_create false) while the queues

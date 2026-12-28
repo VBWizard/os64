@@ -3240,6 +3240,9 @@ void d_media_elements_drain(os64_dom_t *dom);
 int d_fullscreen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 bool d_fullscreen_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_fullscreen_drain(os64_dom_t *dom);
+/* Whether that turn has work, a task queued or a removal to look at, which
+ * owes the binding a view step (os64_dom_view_owed). */
+bool d_fullscreen_owed(const os64_dom_t *dom);
 /* Whether an element is fullscreen, is asked to be, or a fullscreen task
  * is queued. */
 bool d_fullscreen_held(const os64_dom_t *dom);

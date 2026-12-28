@@ -536,12 +536,13 @@ static void request_stream_case(void) {
     request_drop();
 }
 
-/* WHAT A STEP LEAVES (s_work_left; the rule at yonder's loop): a streamed
+/* WHAT A STEP LEAVES (work_left; the rule at yonder's loop): a streamed
  * answer reaches its page after the pages' turns of the pass, so what its
  * handler left to do waits for another pass, which the loop must ring
  * itself: with nothing else on the page to wake it, it sleeps. So does what
- * any other step after those turns leaves. Each case runs passes in the
- * loop's order while they ring, and stops at the first that does not. */
+ * any other step after those turns leaves. Each case runs passes of its
+ * own, the steps it needs in the loop's order, while they ring, and stops
+ * at the first that does not. */
 static bool late_pass(void) {
     bool stream=stream_turn();
     bool coming=coming_turn();
@@ -606,8 +607,11 @@ static void request_late_case(void) {
     loop_page("<p id=out>-</p><script>var x=new XMLHttpRequest();x.open('GET','/n');x.onload=()=>{};x.send()</script>");
     check(loop_settle() && late_passes()<50 && request_land("/n"),"late: an answer whose handler leaves nothing");
     bool rang=false;
+    uint64_t counted=s_cost.passes_left;
     for(int i=0;i<50 && s_streamed!=NULL;i++) rang=late_pass();
+    uint64_t told=s_cost.passes_left;
     check(rang && !late_pass() && !late_pass(),"late: the loop goes round once more, then sleeps");
+    check(told>counted && s_cost.passes_left==told,"late: the record counts the passes rung for, and none once it sleeps");
     request_drop();
 
     /* A page still arriving, its parse stopped at a script on the wire: its
@@ -645,36 +649,54 @@ static void request_late_case(void) {
     }
 
     /* What a step that runs no script leaves a page, each done after the
-     * page's turn: the window's answers about full screen, and what a layout
-     * made then finds, a sheet and a picture the pool will not take. */
-    loop_page("<p id=out>-</p><div id=d>d</div><img id=i><script>var said=[],i=document.getElementById('i');"
+     * page's turn: the window's answers about full screen, a scroll, and
+     * what a layout made then finds, a sheet and a picture the pool will not
+     * take. The events of the first four are the view step's, which has a
+     * cadence, so the ticker is told of it; the rest ring. */
+    loop_page("<p id=out>-</p><div id=d>d</div><img id=i><div style='height:5000px'></div>"
+        "<script>var said=[],i=document.getElementById('i');"
         "function say(t){said.push(t);document.getElementById('out').textContent=said.join()}"
         "document.onfullscreenerror=()=>say('refused');document.onfullscreenchange=()=>say('changed');"
+        "document.addEventListener('scroll',()=>say('scrolled'));"
         "document.addEventListener('load',e=>say(e.target.localName),true);i.onerror=()=>say('no picture')</script>");
     check(loop_settle() && late_passes()<50 && probe_text_is("out","-"),"late: a page with nothing to do, asleep");
-    static const char *const steps[]={"a refused full screen","an entered full screen","a full screen left","a late sheet",
-                                      "a late picture refused"};
+    static const char *const steps[]={"a refused full screen","an entered full screen","a full screen left","a scroll",
+                                      "a late sheet","a late picture refused"};
     static const char *const says[]={"refused","refused,changed","refused,changed,changed",
-                                     "refused,changed,changed,style","refused,changed,changed,style,no picture"};
-    for(int k=0;k<5;k++) {
+                                     "refused,changed,changed,scrolled","refused,changed,changed,scrolled,style",
+                                     "refused,changed,changed,scrolled,style,no picture"};
+    for(int k=0;k<6;k++) {
         os64_js_outcome_t asked;
         if(k<2) (void)yonder_scripts_fullscreen_request(g.page.scripts,probe_id("d"),&asked);
         (void)script_turn();
         g.bar.up=k==0;
         host_window_placed=k==1;    /* the person's chord put the window there: no ask of it */
         host_window_state_now=(os64_gui_window_state_t){.flags=OS64_GUI_WINDOW_FULL_SCREEN};
-        pool_submit_hook=k==4 ? late_refuse : NULL;
+        pool_submit_hook=k==5 ? late_refuse : NULL;
+        yonder_host_rung=0;
         if(k<2) fs_turn();
         else if(k==2) fs_leave(true);
-        else if(k==3) damage_insert("d","style","p{color:red}",NULL);
+        else if(k==3) scroll_to(0,40);
+        else if(k==4) damage_insert("d","style","p{color:red}",NULL);
         else os64_html_set_attr(g.page.way.doc,probe_id("i"),"src","http://fixture.test/i.png",25);
-        if(k>2) (void)relayout(true);
+        if(k>3) (void)relayout(true);
         pool_submit_hook=NULL;
         g.bar.up=host_window_placed=false;
+        if(k==1 || k==2) {
+            snprintf(name,sizeof(name),"late: %s: the layout it owes is rung for",steps[k]);
+            check((yonder_host_rung&BELL_SCRIPTS)!=0 && g.relayout_due,name);
+        }
         bool rang=script_followup(false,false);
-        snprintf(name,sizeof(name),"late: %s: its event runs in the pass the loop rings itself, and then it sleeps",steps[k]);
-        check(rang && late_passes()<50 && !late_pass() && script_rebuild() && probe_text_is("out",says[k]),name);
+        pictures_schedule();
+        bool timed=ticker_due<=now_ms+YONDER_SCRIPTS_VIEW_CADENCE_MS;
+        if(timed && ticker_due>now_ms) now_ms=ticker_due;
+        snprintf(name,sizeof(name),"late: %s: its event runs in the pass the loop has itself woken for",steps[k]);
+        check((k<4 ? timed : rang) && late_passes()<50 && script_rebuild() && probe_text_is("out",says[k]),name);
         if(!probe_text_is("out",says[k])) fprintf(stderr,"late: said %s\n",probe_text_of("out"));
+        snprintf(name,sizeof(name),"late: %s: and then the loop sleeps",steps[k]);
+        rang=late_pass();
+        pictures_schedule();
+        check(!rang && ticker_due>now_ms+YONDER_SCRIPTS_VIEW_CADENCE_MS,name);
     }
     request_drop();
 }

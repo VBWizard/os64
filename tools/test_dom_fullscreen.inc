@@ -72,7 +72,7 @@ static int fs_script(DomFixture *f, const char *body, const char *name)
 static void fs_steps(DomFixture *f, const char *what)
 {
     os64_js_outcome_t out;
-    for (int i = 0; i < 32 && os64_dom_view_step(f->binding, &out); i++) {
+    for (int i = 0; i < 32 && step_as_owed(f->binding, &out, what); i++) {
         if (out.status != OS64_JS_OK) fprintf(stderr, "%s: %s\n", what, out.message);
         check(out.status == OS64_JS_OK, what);
     }
