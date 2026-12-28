@@ -108,11 +108,11 @@ mutants = [
     # d_script_connected asks both again, so without them the answer is the
     # same and only the walk to it is longer.
     ('fill-a-script-being-read', WINDOW,
-     '    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script);',
-     '    return (script->binding & OS64_HTML_BINDING_CUT) != 0;', PAGES),
+     '    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script) ||',
+     '    return (script->binding & OS64_HTML_BINDING_CUT) != 0 ||', PAGES),
     ('cut-script-prepared', WINDOW,
-     '    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script);',
-     '    return os64_html_text_unfinished(script);', PAGES),
+     '    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script) ||',
+     '    return os64_html_text_unfinished(script) ||', PAGES),
     ('held-script-connected', WINDOW,
      '        if (!html_element(script, OS64_HTML_TAG_SCRIPT) || script_marked(script) || script_held(script)) continue;',
      '        if (!html_element(script, OS64_HTML_TAG_SCRIPT) || script_marked(script)) continue;', PAGES),

@@ -1843,6 +1843,30 @@ bool os64_html_text_unfinished(const os64_html_node_t *node)
     const HDoc *d = node != NULL ? h_meta(node)->allocation_owner : NULL;
     return d != NULL && (os64_html_parser_open_text(d->parser) == node || os64_html_parser_open_text(d->arrival) == node);
 }
+static bool stopped_at(const os64_html_parser_t *p, const os64_html_node_t *node)
+{
+    return p != NULL && ((p->script == node && p->script_held) || (p->running == node && p->running_held));
+}
+bool os64_html_script_stopped(const os64_html_node_t *node)
+{
+    const HDoc *d = node != NULL ? h_meta(node)->allocation_owner : NULL;
+    return d != NULL && (stopped_at(d->parser, node) || stopped_at(d->arrival, node));
+}
+static void take_from(os64_html_parser_t *p, const os64_html_node_t *node)
+{
+    if (p != NULL && p->script == node)
+        p->script_held = false;
+    if (p != NULL && p->running == node)
+        p->running_held = false;
+}
+void os64_html_script_taken(const os64_html_node_t *node)
+{
+    HDoc *d = node != NULL ? h_meta(node)->allocation_owner : NULL;
+    if (d == NULL)
+        return;
+    take_from(d->parser, node);
+    take_from(d->arrival, node);
+}
 /* `n` bytes of a write, at the insertion point, which moves past them. False,
  * and the parse refused, when the heap has no room. */
 static bool written_insert(os64_html_parser_t *p, const char *s, size_t n)
@@ -1892,6 +1916,7 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
      * character, which is where the cursor is. */
     if (!p->running) {
         h_ref_set(p, &p->running, p->script);
+        p->running_held = p->script_held;
         p->insertion = p->written_at;
     }
     /* Written bytes are input, and `max_bytes` bounds them as it bounds fed

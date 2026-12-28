@@ -402,6 +402,7 @@ static int written_settle(os64_dom_t *window, int64_t status, os64_dom_written_t
 {
     while (status != OS64_HTML_BAD_ARGUMENT && w->inside != NULL) {
         const os64_html_node_t *script = w->inside;
+        os64_html_script_taken(script);
         if (d_births_nested(window) < 0 || d_script_connected(window, &script, 1) < 0) return -1;
         status = reopen_call(window, REOPEN_RESUME, NULL, 0, w);
     }
@@ -2686,18 +2687,23 @@ static bool script_empty(const os64_html_node_t *script, bool src)
 bool os64_dom_script_parsed(const os64_html_node_t *node)
 {
     if (!html_element(node, OS64_HTML_TAG_SCRIPT)) return false;
+    os64_html_script_taken(node);
     if (os64_html_attr_ns(node, NULL, "async") == NULL)
         os64_html_set_binding(node, (uint8_t)(node->binding | D_BINDING_FORCE_ASYNC));
     return os64_dom_script_kind(node) != OS64_DOM_SCRIPT_NONE &&
         !script_empty(node, os64_html_attr_ns(node, NULL, "src") != NULL);
 }
 
-/* A script its parser has not handed over: it is still being read, or its
- * parse ended inside it (OS64_HTML_BINDING_CUT). HTML has nothing but the
- * parser prepare such a script, so being moved or filled runs nothing. */
+/* A script its parser has not handed over: it is still being read, its
+ * parse ended inside it (OS64_HTML_BINDING_CUT), or the parse is stopped at
+ * it and the host has not begun to prepare it (os64_dom_script_parsed),
+ * which is when the callbacks of the checkpoint before that run. HTML has
+ * nothing but the parser prepare such a script, so being moved, filled or
+ * given a `src` runs nothing. */
 static bool script_held(const os64_html_node_t *script)
 {
-    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script);
+    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script) ||
+        os64_html_script_stopped(script);
 }
 
 bool d_script_waiting(const os64_html_node_t *node)

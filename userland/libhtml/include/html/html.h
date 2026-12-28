@@ -333,6 +333,14 @@ os64_html_node_t *os64_html_parser_open_text(const os64_html_parser_t *p);
 /* Whether `node` is that element for a parse of its own arena's documents
  * still going on: the page's parser, or an arrival's or a reopen's. */
 bool os64_html_text_unfinished(const os64_html_node_t *node);
+/* Whether a parse of `node`'s own arena's documents, of the same kinds, is
+ * stopped at it and still holds it: its text is whole, and the host has
+ * neither taken it nor told the parse to go on. `taken` is the host's word
+ * that it is preparing the script now, and does nothing for a script no
+ * parse holds. A write before that word moves the stop to a script it
+ * wrote, and the parse then holds both. */
+bool os64_html_script_stopped(const os64_html_node_t *node);
+void os64_html_script_taken(const os64_html_node_t *node);
 int64_t os64_html_parser_resume(os64_html_parser_t *p);
 int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t len);
 int64_t os64_html_parser_end(os64_html_parser_t *p);

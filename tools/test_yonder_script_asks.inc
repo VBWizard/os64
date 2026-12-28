@@ -177,9 +177,137 @@ static void script_ask_lifetime_cases(void) {
     }
 }
 
+/* THE CHECKPOINT BEFORE A PARSER'S SCRIPT IS PREPARED (yonder.c
+ * stream_checkpoint): a MutationObserver hears of the script at its end
+ * tag, before anything has read what the script is, and what its callback
+ * did to it is what is prepared. Each kind against each act; the answers
+ * are Chrome 159's, "<" on what ran before the parse reached the end. */
+#define SCRIPT_HEARD_PAGE "<!DOCTYPE html><body><p id=out>-</p><script>var got=[];" \
+    "function say(w){got.push(w+(document.getElementById('z')?'':'<'));document.getElementById('out').textContent=got.join(' ')}" \
+    "['load','error'].forEach(function(t){document.addEventListener(t,function(e){if(e.target.id=='x')say(t)},true)});" \
+    "new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){" \
+    "if(n.id=='x'&&!n.seen){n.seen=1;say('mo');%s}})})}).observe(document.documentElement,{childList:true,subtree:true})</script>" \
+    "<div>%s</div><script>say('next')</script><p id=z>x</p>"
+
+static const struct { const char *name, *markup; } kHeardKinds[]={
+    {"an inline script","<script id=x>say('ran')</script>"},
+    {"an empty script","<script id=x></script>"},
+    {"a script of no script type","<script id=x type=text/plain>say('ran')</script>"},
+    {"a script the parse waits for","<script id=x src=\"/ran.js\"></script>"},
+    {"an async script","<script id=x async src=\"/ran.js\"></script>"},
+    {"a deferred script","<script id=x defer src=\"/ran.js\"></script>"},
+    {"an inline module","<script id=x type=module>say('ran')</script>"},
+    {"a module","<script id=x type=module src=\"/ran.js\"></script>"},
+};
+#define HEARD_KINDS (sizeof(kHeardKinds)/sizeof(*kHeardKinds))
+
+static const struct { const char *name, *code, *want[HEARD_KINDS]; } kHeardActs[]={
+    {"left alone","",
+     {"mo< ran< next<","mo< next<","mo< next<","mo< ran< load< next<","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran","mo< next< ran load"}},
+    {"given a type that is no script","n.setAttribute('type','text/plain')",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+    {"that type taken off again by a timer","n.setAttribute('type','text/plain');setTimeout(function(){n.removeAttribute('type')},0)",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+    {"taken out","n.remove()",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+    {"taken out and put back by a timer","n.remove();setTimeout(function(){document.body.appendChild(n)},0)",
+     {"mo< next< ran","mo< next<","mo< next<","mo< next< ran load","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran","mo< next< ran load"}},
+    {"moved within the page","document.head.appendChild(n)",
+     {"mo< ran< next<","mo< next<","mo< next<","mo< ran< load< next<","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran","mo< next< ran load"}},
+    {"moved to another document","document.implementation.createHTMLDocument('').body.appendChild(n)",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+    {"given other text","n.textContent=\"say('new text')\"",
+     {"mo< new text< next<","mo< new text< next<","mo< next<","mo< ran< load< next<","mo< next< ran load",
+      "mo< next< ran load","mo< next< new text","mo< next< ran load"}},
+    {"emptied","n.textContent=''",
+     {"mo< next<","mo< next<","mo< next<","mo< ran< load< next<","mo< next< ran load","mo< next< ran load",
+      "mo< next<","mo< next< ran load"}},
+    {"its src taken off","n.removeAttribute('src')",
+     {"mo< ran< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next< ran",
+      "mo< next<"}},
+    {"given another src","n.setAttribute('src','/new.js')",
+     {"mo< new< load< next<","mo< new< load< next<","mo< next<","mo< new< load< next<","mo< next< new load",
+      "mo< next< new load","mo< next< new load","mo< next< new load"}},
+    {"made async","n.async=true",
+     {"mo< ran< next<","mo< next<","mo< next<","mo< next< ran load","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran","mo< next< ran load"}},
+    {"made a module","n.type='module'",
+     {"mo< next< ran","mo< next<","mo< next< ran","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran load","mo< next< ran","mo< next< ran load"}},
+    {"made classic","n.type=''",
+     {"mo< ran< next<","mo< next<","mo< ran< next<","mo< ran< load< next<","mo< next< ran load",
+      "mo< next< ran load","mo< ran< next<","mo< ran< load< next<"}},
+    {"marked nomodule","n.noModule=true",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next< ran",
+      "mo< next< ran load"}},
+    {"the callback throwing","say('throwing');throw 1",
+     {"mo< throwing< ran< next<","mo< throwing< next<","mo< throwing< next<","mo< throwing< ran< load< next<",
+      "mo< throwing< next< ran load","mo< throwing< next< ran load","mo< throwing< next< ran",
+      "mo< throwing< next< ran load"}},
+    {"its parent taken out","n.parentNode.remove()",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+};
+
+/* A callback of that checkpoint that writes a script. Other browsers
+ * replace the page with what it wrote; yonder's parser takes it at the
+ * script it is stopped at (DEBTS.md), and then neither script is lost or
+ * run twice: the page's own, then the one written. */
+static void script_heard_write_cases(void) {
+    static const struct { const char *name, *markup, *want; } rows[]={
+        {"an inline script","<script id=x>say('ran')</script>","mo< ran< ws< next<"},
+        {"a script of no script type","<script id=x type=text/plain>say('ran')</script>","mo< ws< next<"},
+        {"an empty script, which it then fills","<script id=x></script>","mo< filled< ws< next<"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char html[4096], name[256];
+        snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,
+                 i==2 ? "document.write('<script>say(\"ws\")<\\/script>');n.textContent=\"say('filled')\""
+                      : "document.write('<script>say(\"ws\")<\\/script>')",rows[i].markup);
+        load_open(html);
+        bool settled=script_ask_settle();
+        snprintf(name,sizeof(name),"script heard: %s, the callback writing a script: %s",rows[i].name,rows[i].want);
+        bool right=settled && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+        check(right,name);
+        load_drop();
+    }
+}
+
+static void script_heard_cases(void) {
+    script_heard_write_cases();
+    for(size_t a=0;a<sizeof(kHeardActs)/sizeof(*kHeardActs);a++)
+        for(size_t k=0;k<HEARD_KINDS;k++) {
+            char html[4096], name[256];
+            const char *want=kHeardActs[a].want[k];
+            fake_fetch_reset();
+            fake_answer("GET","http://fixture.test/ran.js",200,MODULE_JS,"say('ran')");
+            fake_answer("GET","http://fixture.test/new.js",200,MODULE_JS,"say('new')");
+            snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,kHeardActs[a].code,kHeardKinds[k].markup);
+            load_open(html);
+            bool settled=true;
+            for(int i=0;i<4;i++) {
+                settled=script_ask_settle() && settled;
+                now_ms+=20; clock_us=(int64_t)now_ms*1000;
+                (void)script_land("/ran.js","say('ran')");
+                (void)script_land("/new.js","say('new')");
+                (void)request_land("/ran.js");
+                (void)request_land("/new.js");
+            }
+            snprintf(name,sizeof(name),"script heard: %s, %s: %s",kHeardKinds[k].name,kHeardActs[a].name,want);
+            bool right=settled && probe_text_is("out",want);
+            if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+            check(right,name);
+            load_drop();
+        }
+}
+
 static void script_ask_cases(void) {
     script_ask_made_cases();
     script_ask_parsed_cases();
     script_ask_map_cases();
     script_ask_lifetime_cases();
+    script_heard_cases();
 }

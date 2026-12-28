@@ -33,6 +33,7 @@ SELECT_C = 'userland/libgarb/select.c'
 CASCADE_C = 'userland/libgarb/cascade.c'
 COLLECTION_C = 'userland/libdom/collection.c'
 YONDER_C = 'userland/apps/yonder/yonder.c'
+SCRIPTS_C = 'userland/apps/yonder/scripts.c'
 CUSTOM_C = 'userland/libdom/custom.c'
 OBSERVER_C = 'userland/libdom/observer.c'
 NODE_C = 'userland/libdom/node.c'
@@ -262,8 +263,28 @@ mutants = [
     ('ce-node-kind-failed', 'userland/libdom/node.c', ' && node->ce != OS64_HTML_CE_FAILED', '', [DOMC]),
     ('ce-drain-takes-listener', CUSTOM_C, '    if (dom->custom != NULL) os64_html_observe(dom->document, NULL, NULL);',
      '    (void)dom;', [DOMC]),
-    ('ce-stream-checkpoint', YONDER_C, '            stream_sheets();\n            stream_reactions();\n            return r;',
-     '            stream_sheets();\n            return r;', [WINDOW]),
+    ('ce-stream-checkpoint', YONDER_C, '    stream_sheets();\n    stream_births();\n    stream_reactions();\n}',
+     '    stream_sheets();\n    stream_births();\n}', [WINDOW]),
+    # An observer's callback is heard before the script is prepared, and one
+    # it took out of the tree is not prepared.
+    ('ce-stream-checkpoint-late', YONDER_C,
+     '        stream_checkpoint();\n        if (stream_stop(script) != YONDER_STOP_RESUME) {\n',
+     '        if (stream_stop(script) != YONDER_STOP_RESUME) {\n            stream_checkpoint();\n',
+     [WINDOW]),
+    # The stop is the script the parse was stopped at before a callback
+    # wrote another.
+    ('ce-stream-stop-read-late', YONDER_C, '        if (stream_stop(script) != YONDER_STOP_RESUME) {\n',
+     '        if (stream_stop(os64_html_parser_script(g.stream.parser)) != YONDER_STOP_RESUME) {\n', [WINDOW]),
+    ('ce-stop-script-not-held', 'userland/libdom/window.c',
+     '        os64_html_script_stopped(script);\n', '        false;\n', [WINDOW]),
+    ('ce-stop-held-until-a-write', 'userland/libhtml/core.c', ' || (p->running == node && p->running_held)',
+     '', [WINDOW]),
+    # Handed over as the host begins to prepare it: a policy that moves the
+    # script it is asked about prepares it again.
+    ('ce-stop-held-while-prepared', 'userland/libdom/window.c', '    os64_html_script_taken(node);\n', '', [WINDOW]),
+    ('ce-stop-out-of-the-tree', SCRIPTS_C,
+     '    if (os64_html_shadow_including_root(script)->kind != OS64_HTML_DOCUMENT)\n        return YONDER_STOP_RESUME;\n',
+     '', [WINDOW]),
     ('ce-census-message', YONDER_C,
      '        else if (yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {',
      '        else if (false && yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {', [WINDOW]),

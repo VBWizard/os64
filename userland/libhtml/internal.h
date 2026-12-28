@@ -508,6 +508,10 @@ struct os64_html_parser {
      * it may write again. The written text is input, the heap's and not the
      * arena's, as the hold is. */
     HNode *running;
+    /* Whether `script` and `running` are still the parser's own: stopped
+     * at, and the host has not said it is taking them (html.h,
+     * os64_html_script_taken). A write in between makes the two differ. */
+    bool script_held, running_held;
     char *written;
     size_t written_len, written_cap, written_at, insertion;
     /* `ended`: the host said the input is over. `cut`: it ran past
