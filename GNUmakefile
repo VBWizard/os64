@@ -560,7 +560,7 @@ ICON_MANIFEST := $(ICON_ASSET_DIR)/theme.conf
 ICON_METADATA := $(ICON_MANIFEST) $(ICON_ASSET_DIR)/provenance.json $(ICON_ASSET_DIR)/LICENSE
 
 SYSTEM_CONFIG := $(addprefix etc/,husk.rc logd.conf os64get.conf hosts crontab \
-                 net.conf desktop.conf gclock.conf gterm.conf os64.conf gui.conf menu.conf \
+                 net.conf desktop.conf gclock.conf gterm.conf os64.conf gui.conf menu.conf appicon.conf \
                  mouse.conf icons.conf roam.conf file-associations.conf bootenv.conf \
                  sshd.conf vncd.conf fonts.conf porter.conf)
 BOOT_MODULES := $(wildcard external/*)
@@ -770,6 +770,7 @@ $(DISK_IMAGE): $(SYSTEM_LICENSE_SOURCES) $(DEPLOY_ELFS) $(FONT_FIXTURES) $(FONT_
 	mcopy -o -i $(DISK_IMAGE)@@$(DISK_OFFSET) etc/gui.conf ::/etc/gui.conf
 	# menu.conf rides with gui.conf: the launcher gui.conf names reads it.
 	mcopy -o -i $(DISK_IMAGE)@@$(DISK_OFFSET) etc/menu.conf ::/etc/menu.conf
+	@mcopy -o -i $(DISK_IMAGE)@@$(DISK_OFFSET) etc/appicon.conf ::/etc/appicon.conf
 	mcopy -o -i $(DISK_IMAGE)@@$(DISK_OFFSET) etc/mouse.conf ::/etc/mouse.conf
 	# ── The HD-boot payload (2026-08-21) ─────────────────────────────────
 	# Kernel + boot modules + the HD-boot menu ride the FAT partition at

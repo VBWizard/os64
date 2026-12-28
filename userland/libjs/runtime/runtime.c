@@ -5354,8 +5354,12 @@ static int module_meta(JSContext *context, JSModuleDef *m, const char *name)
     return defined < 0 ? -1 : 0;
 }
 
+#include "words.inc"
+
 /* The engine's normaliser: the host's resolve, its answer moved into the
- * engine's allocator, which frees it. */
+ * engine's allocator, which frees it. A specifier that names nothing
+ * throws the words of who asked: an import()'s own specifier, or an import
+ * written in a module, however that module was reached. */
 static char *module_normalize(JSContext *context, const char *base, const char *specifier, void *opaque)
 {
     os64_js_runtime_t *runtime = opaque;
@@ -5373,7 +5377,13 @@ static char *module_normalize(JSContext *context, const char *base, const char *
         return NULL;
     }
     if (name == NULL) {
-        JS_ThrowTypeError(context, "cannot resolve module specifier '%s'", specifier);
+        JSImportCall call;
+        bool own = JS_GetImportCall(runtime->engine, &call) && call.module == JS_ATOM_NULL;
+        words_throw(context,
+                    !own ? OS64_JS_WORDS_STATIC_SPECIFIER
+                    : realm->loader.baseless != NULL && realm->loader.baseless(realm->loader.opaque, base)
+                        ? OS64_JS_WORDS_IMPORT_NO_BASE : OS64_JS_WORDS_IMPORT_SPECIFIER,
+                    specifier);
         return NULL;
     }
     size_t length = os64_strlen(name);
@@ -5406,7 +5416,13 @@ static JSModuleDef *module_load(JSContext *context, const char *name, void *opaq
         return NULL;
     }
     if (!loaded || (bytes == NULL && length != 0)) {
-        JS_ThrowReferenceError(context, "could not load module '%s'", name);
+        /* An import() fails with the address it named, whichever module of
+         * its graph could not be had. */
+        JSImportCall call;
+        const char *named = JS_GetImportCall(runtime->engine, &call) && call.module != JS_ATOM_NULL
+            ? JS_AtomToCString(context, call.module) : NULL;
+        words_throw(context, OS64_JS_WORDS_IMPORT_FETCH, named != NULL ? named : name);
+        JS_FreeCString(context, named);
         return NULL;
     }
     if (length > runtime->limits.source_bytes) {
@@ -5427,6 +5443,13 @@ static JSModuleDef *module_load(JSContext *context, const char *name, void *opaq
     int meta = module_meta(context, m, name);
     JS_FreeValue(context, value);
     return meta < 0 ? NULL : m;
+}
+
+JS_PUBLIC void os64_js_realm_import_call(const os64_js_realm_t *realm, os64_js_import_call_t *call)
+{
+    JSImportCall engine = {0};
+    if (realm != NULL) JS_GetImportCall(realm->runtime->engine, &engine);
+    *call = (os64_js_import_call_t){engine.call, engine.calls, engine.call != 0 && engine.module == JS_ATOM_NULL};
 }
 
 JS_PUBLIC os64_js_status_t os64_js_realm_set_module_loader(os64_js_realm_t *realm, const char *caller_abi,
@@ -5680,10 +5703,20 @@ JS_PUBLIC os64_js_status_t os64_js_realm_module_run(os64_js_realm_t *realm, cons
         return refuse(runtime, outcome, realm->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED, "realm has retired");
     if (realm->staged)
         return refuse(runtime, outcome, OS64_JS_REALM_INSTALLING, "realm is installing");
-    if (!module_owned(realm, module) || module->run)
-        return refuse(runtime, outcome, OS64_JS_BAD_ARGUMENT, "a module is run once");
+    if (!module_owned(realm, module) ||
+        (module->run && os64_js_realm_module_state(realm, module, NULL) != OS64_JS_MODULE_REJECTED))
+        return refuse(runtime, outcome, OS64_JS_BAD_ARGUMENT, "a module is run once, and again only when it failed");
     if (observe(runtime)) return leave(runtime, outcome);
+    if (module->run && JS_VALUE_GET_TAG(module->promise) == JS_TAG_OBJECT) {
+        /* It was evaluated, and evaluates once: its failure is thrown again. */
+        JSValue reason = JS_PromiseResult(realm->context, module->promise);
+        caught(runtime, realm->context, reason);
+        JS_FreeValue(realm->context, reason);
+        (void)os64_js_realm_module_state(realm, module, outcome);
+        return leave(runtime, outcome);
+    }
     module->run = true;
+    module->rejected = false;
     realm->evaluated = true;
     marker_phase(runtime, false);
     /* The realm is the run's backup incumbent. A classic script needs none:

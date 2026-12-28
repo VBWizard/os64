@@ -37,8 +37,9 @@ script under a call (CONTRACT.md § Host tasks). libjs is unchanged.
 - **No task of its own.** No deadline, no microtask checkpoint, no turn:
   the outer script's budget bounds it, and the jobs it queues wait for the
   outer's checkpoint, after the jobs queued before the verb.
-- **The page's name.** It is compiled under the page's script name
-  (`d_script_page_name`), so its errors carry the page's address and line 1
+- **The page's name.** It is compiled as an inline script of the page's
+  (`d_script_inline`), under a name of its own when its element says how its
+  imports are asked for, so its errors carry the page's address and line 1
   counts from the script, and `import()` resolves as an inline script's.
 - **currentScript** is the script while it runs and what it was before
   afterwards, put back on every way out; a previous script that left the

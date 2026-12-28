@@ -438,6 +438,15 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(source.count('if (js_function_concat_arg(ctx, b, argv['), 2)
         self.assertIn('    if (JS_IsObject(v) && ctx->rt->host_code_for_eval) {\n', source)
         self.assertIn('        JS_FreeValue(ctx, code);\n    }\n    return string_buffer_concat_value(b, v);\n}\n', source)
+        # 0074: an import() call is numbered where its job is enqueued, its
+        # own name is the first resolved for it, and both are published only
+        # while its imports are asked for.
+        self.assertIn('    args[6] = __JS_NewFloat64(ctx, (double)++ctx->rt->import_calls);\n', source)
+        self.assertIn('                       7, args, FALSE,', source)
+        self.assertIn('    if (rt->import_call && rt->import_name == JS_ATOM_NULL)\n'
+                      '        rt->import_name = JS_DupAtom(ctx, module_name);\n', source)
+        self.assertIn('    resolved = m ? js_resolve_module(ctx, m) : 0;\n    rt->import_call = 0;\n'
+                      '    JS_FreeAtom(ctx, rt->import_name);\n    rt->import_name = JS_ATOM_NULL;\n', source)
         # Both toLocaleStrings hand each element the locales and the options.
         self.assertEqual(source.count('el = JS_ToLocaleStringFree(ctx, el, argc, argv);'), 2)
         self.assertIn('    args[0] = argc > 0 ? argv[0] : JS_UNDEFINED;\n    args[1] = argc > 1 ? argv[1] : JS_UNDEFINED;\n',
