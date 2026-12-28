@@ -2802,7 +2802,10 @@ static void agent_identity_cases(void)
         expect("identity: only Chrome's elements name their origin past the standard",
                way_identity_element_origin(&p->identity) == (p == chrome) &&
                    way_identity_post_origin(&p->identity) == (p == chrome), p->name);
+        expect("identity: only Chrome's documents ask their policy for unload",
+               way_identity_unload_asks(&p->identity) == (p == chrome), p->name);
     }
+    expect("identity: no identity asks for unload", !way_identity_unload_asks(NULL), NULL);
     expect("identity: yonder's own and Safari send no hints",
            own->identity.hints == NULL && safari->identity.hints == NULL, NULL);
     expect("identity: Netscape and Lynx claim nothing beyond their strings", costumes, NULL);

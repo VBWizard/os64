@@ -35,7 +35,8 @@ answer, so a page can show what another server lets it read, and
 `?cookies=1` answers a script that says it ran (`window.itRan`) and what
 cookies came with the request for it (`window.cookiesHeard`).
 
-`?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer.
+`?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer, and
+`?permissions=VALUE` a `Permissions-Policy: VALUE` one.
 `?heard=NAME` remembers, under NAME, the request's `Referer` and `Origin`
 lines, and the request is then answered as it would have been without it.
 `?keep=NAME` remembers a POST's first 80 bytes the same way, and answers with
@@ -185,7 +186,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             came = html.escape(self.headers.get('Referer') or 'no page it would name')
             origin = html.escape(self.headers.get('Origin') or 'not sent')
             body = ('<!doctype html><meta charset="utf-8"><title>echo</title>'
-                    '<body style="margin:0;padding:10px;background:#f3d3dc;color:#2f2b25;font:17px sans-serif">'
+                    '<body style="margin:0;padding:10px;background:#d9dde1;color:#2f2b25;font:17px sans-serif">'
                     f'<p style="margin:0 0 8px">Asked by <b>{self.command}</b>. The body held: <b>{shown}</b></p>'
                     f'<p style="margin:0 0 8px">It came from <b>{came}</b>. Its Origin: <b>{origin}</b>.</p>'
                     f'<a href="{back}">Back to the start</a>\n').encode()
@@ -244,6 +245,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('Content-Security-Policy-Report-Only', value)
         for value in asks.get('referrer', []):
             self.send_header('Referrer-Policy', value)
+        for value in asks.get('permissions', []):
+            self.send_header('Permissions-Policy', value)
         for value in asks.get('disposition', []):
             self.send_header('Content-Disposition', value)
         if chunked:

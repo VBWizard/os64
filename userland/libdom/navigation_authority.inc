@@ -165,6 +165,8 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
     if ((action == D_NAV_HREF || action == D_NAV_REPLACE) && javascript_address(request.url) &&
         !way_origin_same(source->binding_origin, target->binding_origin))
         return navigation_denied(ctx);
+    /* A document being left goes nowhere else (d_navigate). */
+    if (target->leaving) return JS_UNDEFINED;
     authority->busy = true;
     navigation_hold(&request);
     bool permitted = authority->policy.snapshot(authority->policy.opaque, source, target, &request.snapshot);

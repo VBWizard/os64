@@ -818,13 +818,16 @@ Chrome 159 and Firefox 161: the frames-f3 kit's `workerscope/beacon`.)
   frame has one beside its page's, and the next document starts afresh with
   the left one's still out, as in Chrome 159.
 - **After the window has closed** the program stays for these alone, until
-  none is out or 2 s from the close (DIVERGENCES.md: the number is ours). It
+  none is out or 2 s from the close, less what the pages' last events took
+  (DIVERGENCES.md: the number is ours). It
   has no window then, takes no input, and has given up its sound and its
   media keys; it holds the lane's threads and sockets, the cookie jar and
   the caches they write.
 
-yonder raises no `pagehide`, `visibilitychange` or `unload` as a page is
-left (DEBTS.md), so a beacon a page sends from those is not sent.
+**What a page asks for as it is told that it is left** (`pagehide`,
+`visibilitychange`, `unload`: LEAVING.md) goes on the lane whatever its kind:
+an ordinary `fetch`, an asynchronous XMLHttpRequest and a picture beside a
+beacon, each with nobody to answer and under the same budget.
 
 ## 14. Where the code lives, and one code path for every caller
 

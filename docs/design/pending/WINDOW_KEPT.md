@@ -208,8 +208,7 @@ Each is a line in `DIVERGENCES.md` too.
   document's times**, where other browsers' keeps its own.
 
 No `pagehide` fires at the commit, where Chrome fires one: yonder fires
-`pagehide` for no document, which is a feature of its own and not this
-slice's difference.
+it for a top document alone (LEAVING.md; frames are its LV.2).
 
 ## Debts
 

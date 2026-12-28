@@ -197,7 +197,7 @@ static void dom_worker_cases(void)
         "typeof navigator.platform==='string'&&navigator.onLine===true&&navigator.hardwareConcurrency>0&&"
         "navigator.languages[0]===navigator.language&&navigator.languages===navigator.languages);"
         "assert(!('cookieEnabled' in navigator)&&!('plugins' in navigator)&&!('javaEnabled' in navigator)&&"
-        "!('doNotTrack' in navigator),'WorkerNavigator has only what Chrome\\'s has');"
+        "!('doNotTrack' in navigator)&&!('sendBeacon' in navigator),'WorkerNavigator has only what Chrome\\'s has');"
         "assert(typeof close==='function'&&close.length===0&&globalThis.hasOwnProperty('close'));"
         "assert(typeof fetch==='function'&&typeof XMLHttpRequest==='function'&&typeof FileReader==='function',"
         "'a worker\\'s requests are its own (the relay)');"

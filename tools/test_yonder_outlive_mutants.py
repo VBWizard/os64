@@ -37,7 +37,7 @@ LANES = 'bash tools/test_outlive_host.sh'
 WAY = 'bash tools/test_way_origin_host.sh'
 JOBS = 'bash tools/test_yonder_fetch_job_host.sh'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=outliving bash tools/test_yonder_scripts_host.sh'
-FETCHES = 'python3 tools/test_dom_host_parallel.py --only fetch'
+FETCHES = 'bash tools/test_dom_host.sh --fetch'
 YONDERS = 'bash tools/test_yonder_host.sh'
 
 # (name, file, old, new, harness)
@@ -47,7 +47,7 @@ mutants = [
      '    if (lane == NULL || bytes > OS64_DOM_OUTLIVING_MAX)\n        return 0;',
      '    if (lane == NULL)\n        return 0;\n    bytes = bytes > OS64_DOM_OUTLIVING_MAX ? 0 : bytes;', LANES),
     ('budget-is-everybodys', LANE,
-     '        if (list->owner == owner && !list->cancelled)', '        if (!list->cancelled)', LANES),
+     '        if (list->owner == owner && !list->cancelled)', '        if ((void)owner, !list->cancelled)', LANES),
     ('cancelled-bytes-still-counted', LANE,
      '        if (list->owner == owner && !list->cancelled)', '        if (list->owner == owner)', LANES),
     ('running-bytes-not-counted', LANE,
@@ -69,21 +69,21 @@ mutants = [
     ('cancelled-job-run', LANE,
      '        if (!is_cancelled(o))\n', '', LANES),
     ('finish-waits-for-nothing', LANE,
-     '    while (finish_step(lane) && os64_micros() < until_us)', '    while (false)', LANES),
+     '    while (finish_step(lane) && os64_micros() < until_us)', '    (void)until_us;\n    while (false)', LANES),
     ('finish-past-its-time', LANE,
-     '    while (finish_step(lane) && os64_micros() < until_us)', '    while (finish_step(lane))', LANES),
+     '    while (finish_step(lane) && os64_micros() < until_us)', '    (void)until_us;\n    while (finish_step(lane))', LANES),
     ('finish-cancels-nothing', LANE,
      '    cancel_in(lane->running, 0);\n    os64_lock_release(&lane->lock);\n    // A seat',
      '    os64_lock_release(&lane->lock);\n    // A seat', LANES),
     # 2. libdom: the call, and whose request goes on
     ('departing-page-cancels-all', DOM,
-     '    if (departing && r->outlives && r->network.leave != NULL)', '    if (false)', FETCHES),
+     '    if (departing && r->outlives && r->network.leave != NULL)', '    if (departing && false)', FETCHES),
     ('departing-page-cancels-none', DOM,
      '    if (departing && r->outlives && r->network.leave != NULL)',
      '    if (departing && r->network.leave != NULL)', FETCHES),
     ('an-abort-leaves-it-out', DOM,
      '    if (departing && r->outlives && r->network.leave != NULL)',
-     '    if (r->outlives && r->network.leave != NULL)', FETCHES),
+     '    if ((departing || true) && r->outlives && r->network.leave != NULL)', FETCHES),
     ('keepalive-not-said', DOM,
      '.initiator = OS64_DOM_BY_FETCH, .outlives = q->keepalive,', '.initiator = OS64_DOM_BY_FETCH,', FETCHES),
     ('beacon-to-any-scheme', DOM,
@@ -101,8 +101,6 @@ mutants = [
     ('beacon-always-true', DOM,
      '    answer = owner.is == D_OWNER_LIVE ? JS_NewBool(ctx, taken)',
      '    answer = owner.is == D_OWNER_LIVE ? JS_NewBool(ctx, taken || true)', FETCHES),
-    ('worker-has-a-beacon', DOM,
-     '    if (!d_is_worker(dom) && dom->navigator != NULL) {', '    if (dom->navigator != NULL) {', FETCHES),
     # 3. the lines
     ('beacons-preflight-says-beacon', ORIGIN,
      '    way_dest_t row = m->preflight ? WAY_DEST_EMPTY : m->dest;', '    way_dest_t row = m->dest;', WAY),
@@ -112,7 +110,7 @@ mutants = [
     ('beacons-long-answer-fails', JOB,
      ' && destination != WAY_DEST_BEACON) {', ') {', JOBS),
     ('chromes-beacon-line', AGENT, '[WAY_DEST_BEACON] = "u=4, i"', '[WAY_DEST_BEACON] = "u=1, i"', YONDERS),
-    ('firefoxs-beacon-line', AGENT, '[WAY_DEST_BEACON] = "u=6"', '[WAY_DEST_BEACON] = "u=4"', JOBS),
+    ('firefoxs-beacon-line', AGENT, '[WAY_DEST_BEACON] = "u=6"', '[WAY_DEST_BEACON] = "u=4"', YONDERS),
     # 4. yonder
     ('beacon-on-the-pool', YONDER,
      '    uint64_t id = q->outlives ? yonder_outlive_submit(', '    uint64_t id = false ? yonder_outlive_submit(', CASES),

@@ -1509,6 +1509,11 @@ bool way_identity_post_origin(const way_identity_t *id)
     return id != NULL && id->post_origin;
 }
 
+bool way_identity_unload_asks(const way_identity_t *id)
+{
+    return id != NULL && id->unload_asks;
+}
+
 bool way_identity_keep_alive(const way_identity_t *id)
 {
     return id != NULL && id->keep_alive;

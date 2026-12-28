@@ -32,11 +32,15 @@ scripts on.</p>
 In a few seconds the table fills. Every box should be green. A box says what
 the server heard; the small line under it says what other browsers send.</li>
 <li>Now by hand: <a id="link">follow this link to the other server</a>. The
-page that opens should say you came from this server's name and a slash, with
-nothing after it. Then press Back.</li>
+grey page that opens is right when it reads, to the letter:<br>
+<i>Asked by GET. The body held: nothing<br>
+It came from <span class="here"></span>/. Its Origin: not sent.</i><br>
+It is wrong if a file's name follows that slash. Then press Back.</li>
 <li><form id="form" method="post"><button>Send this form to the other server</button></form>
-The page that opens should say the same, and its <code>Origin</code> should be
-this server's name with no slash. Then press Back.</li>
+The grey page is right when it reads:<br>
+<i>Asked by POST. The body held: nothing<br>
+It came from <span class="here"></span>/. Its Origin: <span class="here"></span>.</i><br>
+Then press Back.</li>
 </ol>
 <table id="table"><tr><th>The page's policy<th>To<th>A link<th>A form<th>A picture</tr></table>
 </main>
@@ -45,6 +49,7 @@ var here = location.origin, there = location.protocol + '//' + location.hostname
 var press = there + '/referrer-policy.html?echo=1';
 document.getElementById('link').href = press;
 document.getElementById('form').action = press;
+document.querySelectorAll('.here').forEach(function (s) { s.textContent = here; });
 
 // What each policy tells: another server, then the page's own. 'whole' is
 // the page's address, 'name' its server's name, 'nothing' no line.

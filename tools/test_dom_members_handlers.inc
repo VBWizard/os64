@@ -214,7 +214,7 @@ static void members_uncounted_cases(void)
         "assert(L.join()==='1'&&typeof window.onstorage==='function','a body\\'s onstorage attribute is window\\'s');"
         "b.removeAttribute('onstorage');"
         "L=[];b.setAttribute('onunload','L.push(1)');window.dispatchEvent(new Event('unload'));"
-        "assert(L.length===0&&window.onunload===null,'unload: no content attribute, as Chrome');"
+        "assert(L.join()==='1'&&typeof window.onunload==='function','a body\\'s onunload attribute is window\\'s');"
         "b.removeAttribute('onunload');",
         "members: the body's handlers are window's");
     /* A WindowEventHandlers name that is no GlobalEventHandlers one is a

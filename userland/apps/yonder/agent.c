@@ -154,6 +154,7 @@ static const yonder_agent_preset_t kPresets[] = {
       .language = "en-US,en;q=0.9", .fresh_cache_control = "max-age=0", .keep_alive = true,
       .element_origin = true,   // Chrome 159, captured: scripts, modules, sheets, pictures; not media or fetch()
       .post_origin = true,      // Chrome 159, captured: under no-referrer, and from https to loopback http
+      .unload_asks = true,      // Chrome 159, captured: no header, and no unload
       // capture-01 (a navigation), -02 (style), -03 (script), -04 (image),
       // -05 (fetch); a worker's script, workers/capture3.
       .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
