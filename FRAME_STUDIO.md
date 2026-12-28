@@ -166,8 +166,8 @@ the bundle into kernel-owned staging and transfers ownership on commit.
   stay screen-sized; Apply refuses a violated minimum. Restore rectangles are
   converted through the old content rectangle. The bare-frame toggle uses the
   same geometry rules. Desktop and popup windows remain undecorated.
-- Alt+Tab accepts its own palette and font through `/sys/switcher`. Without
-  prepared assets it uses the built-in palette and boot font.
+- Alt+Tab has its own prepared assets. Its menu palette and Interface font
+  come from Appearance Workshop, independently of the installed window frame.
 
 `/tests/decorationtest --hold` is an interactive integration fixture, not the
 Frame Studio application. It prepares a 24px DejaVu title face, checks retained
@@ -371,7 +371,7 @@ Inspection found these concrete integration points:
 | --- | --- |
 | `kernel/include/gui/window.h` | Fixed 20px titlebar and 1px border; geometry helpers take flags and assume a top titlebar. Replace assumptions with explicit four-sided insets and layout. |
 | `kernel/src/gui/window.c` | `composite_one` draws fixed 8x16 title text; content placement, resizing, maximize/restore, and occlusion use frame geometry. |
-| `kernel/src/gui/compositor.c` | Existing move, resize, minimize, maximize, Alt+Tab and close behavior; add button capture and share action helpers rather than reproduce state transitions. The switcher has a separate palette and font. |
+| `kernel/src/gui/compositor.c` | Existing move, resize, minimize, maximize, Alt+Tab and close behavior; add button capture and share action helpers rather than reproduce state transitions. The switcher uses the Workshop menu colors and Interface font. |
 | `abi/include/os64/gui.h` and `kernel/src/gui/gui_client.c` | Creation accepts outer frame dimensions; inline content-to-frame arithmetic uses compiled constants. Dynamic decorations need a race-free content-size creation contract. |
 | `userland/libos64/font_config.c`, `font_discovery.c`, and `include/os64/font_backend.h` | Userland already loads fonts and exposes grayscale glyph masks/metrics. Font decoding does not need to move into ring 0. |
 | `kernel/src/appearance.c` | Generation-checked opaque widget/font publication. Decorations must not turn this into a kernel theme parser. |

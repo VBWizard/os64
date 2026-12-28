@@ -10,6 +10,7 @@
 #include "os64/fmt.h"
 #include "os64/str.h"
 #include "image/icon_theme.h"
+#include "os64/app_icon.h"
 
 #define ARGV_MAX 16
 static os64_menu_t gMenu;
@@ -29,12 +30,7 @@ static const char *command_icon(const char *command)
     char buf[OS64_MENU_COMMAND_MAX];
     char *argv[ARGV_MAX];
     int64_t argc = os64_menu_argv(command, buf, sizeof(buf), argv, ARGV_MAX);
-    if (argc <= 0) return "app";
-    if (os64_streq(argv[0], "/bin/scribe")) return "file";
-    if (os64_streq(argv[0], "/bin/controlcenter") ||
-        os64_streq(argv[0], "/bin/appearance") ||
-        os64_streq(argv[0], "/bin/mousesettings")) return "settings";
-    return "app";
+    return argc > 0 ? os64_app_icon_key(os64_app_icon(argv[0])) : "app";
 }
 
 static void launch(const os64_menu_node_t *node)
