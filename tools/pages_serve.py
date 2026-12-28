@@ -25,16 +25,18 @@ line, so one page can be served sandboxed by its response
 A POST is answered as a GET of the same address would be, its request body
 read and dropped (its length is logged), as a media player's POST that asks
 for bytes is answered. `?echo=1` answers a small page that says how it was
-asked and shows the request body's first 4096 bytes, with a link back to the
-file the address names, so a page can show a person that a form's body
-arrived.
+asked (by which method, from what `Referer`, with what `Origin`) and shows the
+request body's first 4096 bytes, with a link back to the file the address
+names, so a page can show a person that a form's body arrived.
 
-Two more let a page show what reached the server after the page that sent it
-had gone. `?keep=NAME` remembers, under NAME, a POST's first 80 bytes, and
-answers with nothing; `?kept=NAME` answers a JSON list of what NAME holds,
-and `&forget=1` empties it as it does. `?hop=MS` waits MS milliseconds and
-sends the request on to the same address without it (a 307), so what is kept
-is only a request still alive then.
+`?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer.
+`?heard=NAME` remembers, under NAME, the request's `Referer` and `Origin`
+lines, and the request is then answered as it would have been without it.
+`?keep=NAME` remembers a POST's first 80 bytes the same way, and answers with
+nothing. `?kept=NAME` answers what NAME holds as a JSON list, to a page of any
+origin, and `&forget=1` empties it as it does. `?hop=MS` waits MS milliseconds
+and sends the request on to the same address without it (a 307), so a page can
+show that a request was still alive after the page that sent it had gone.
 
 --rate sends every body at most that fast, so a seek in a sound can land past
 what has arrived; --no-ranges answers every request whole and says nothing of
@@ -63,8 +65,15 @@ import time
 import urllib.parse
 
 ARGS = None
-KEPT = {}           # ?keep's: a name's bodies, in the order they came, 32 at most
+KEPT = {}           # what each name holds, in the order it came, 32 at most
 KEPT_LOCK = threading.Lock()
+
+
+def keep(name, what):
+    with KEPT_LOCK:
+        held = KEPT.setdefault(name, [])
+        held.append(what)
+        del held[:-32]
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -119,20 +128,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             print(f'{said} {self.path} -> 307', flush=True)
             return
         if 'keep' in asks and self.command == 'POST':
-            with KEPT_LOCK:
-                held = KEPT.setdefault(asks['keep'][0], [])
-                held.append(self.body_head[:80].decode('utf-8', 'replace'))
-                del held[:-32]
+            keep(asks['keep'][0], self.body_head[:80].decode('utf-8', 'replace'))
             self.send_response(204)
             self.end_headers()
             print(f'{said} {self.path} -> 204 (kept)', flush=True)
             return
+        if 'heard' in asks:
+            keep(asks['heard'][0], {'referer': self.headers.get('Referer'), 'origin': self.headers.get('Origin')})
         if 'kept' in asks:
             with KEPT_LOCK:
-                held = KEPT.pop(asks['kept'][0], []) if 'forget' in asks else list(KEPT.get(asks['kept'][0], []))
+                name = asks['kept'][0]
+                held = KEPT.pop(name, []) if 'forget' in asks else list(KEPT.get(name, []))
             body = json.dumps(held).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
+            self.send_header('Access-Control-Allow-Origin', '*')
             self.send_header('Cache-Control', 'no-store')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
@@ -160,9 +170,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if 'echo' in asks:
             shown = html.escape(getattr(self, 'body_head', b'').decode('utf-8', 'replace')) or 'nothing'
             back = html.escape(urllib.parse.urlsplit(self.path).path)
+            came = html.escape(self.headers.get('Referer') or 'no page it would name')
+            origin = html.escape(self.headers.get('Origin') or 'not sent')
             body = ('<!doctype html><meta charset="utf-8"><title>echo</title>'
                     '<body style="margin:0;padding:10px;background:#f3d3dc;color:#2f2b25;font:17px sans-serif">'
                     f'<p style="margin:0 0 8px">Asked by <b>{self.command}</b>. The body held: <b>{shown}</b></p>'
+                    f'<p style="margin:0 0 8px">It came from <b>{came}</b>. Its Origin: <b>{origin}</b>.</p>'
                     f'<a href="{back}">Back to the start</a>\n').encode()
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -204,6 +217,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('Content-Security-Policy', value)
         for value in asks.get('cspro', []):
             self.send_header('Content-Security-Policy-Report-Only', value)
+        for value in asks.get('referrer', []):
+            self.send_header('Referrer-Policy', value)
         for value in asks.get('disposition', []):
             self.send_header('Content-Disposition', value)
         if chunked:
