@@ -694,7 +694,7 @@ static void frame_policies_drop_at(os64_dom_t *dom, size_t i)
     dom->frame_policies.at[i] = dom->frame_policies.at[--dom->frame_policies.count];
 }
 
-void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was)
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was, way_policy_t referrer)
 {
     if (!dom->cluster || !dom->cluster->frame_wanted || os64_html_iframe_count(dom->document) == 0) return;
     const os64_html_node_t *root = dom->document->document;
@@ -711,7 +711,7 @@ void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was)
             dom->frame_policies.capacity = capacity;
         }
         dom->frame_policies.at[dom->frame_policies.count++] =
-            (DFramePolicies){node, way_csp_hold(was), way_csp_hold(was), false};
+            (DFramePolicies){node, way_csp_hold(was), way_csp_hold(was), referrer, referrer, false};
     }
 }
 
@@ -722,6 +722,7 @@ static void frame_policies_asked(os64_dom_t *dom, const os64_html_node_t *elemen
     if (i == dom->frame_policies.count) return;
     way_csp_release(dom->frame_policies.at[i].asked);
     dom->frame_policies.at[i].asked = way_csp_hold(dom->policies);
+    dom->frame_policies.at[i].asked_referrer = dom->referrer_policy;
 }
 
 static void frame_policies_follow(os64_dom_t *dom, const os64_html_change_t *change)
@@ -741,9 +742,10 @@ void d_frame_policies_release(os64_dom_t *dom)
 }
 
 bool os64_dom_frame_policies_take(os64_dom_t *holder, const os64_html_node_t *element, bool born,
-                                  way_csp_list_t **policies)
+                                  way_csp_list_t **policies, way_policy_t *referrer)
 {
     *policies = NULL;
+    *referrer = WAY_POLICY_UNSAID;
     if (!holder || !element || holder->closed) return false;
     size_t i = frame_policies_row(holder, element);
     if (i == holder->frame_policies.count) return false;
@@ -751,11 +753,13 @@ bool os64_dom_frame_policies_take(os64_dom_t *holder, const os64_html_node_t *el
     if (born) {
         if (row->born_taken) return false;
         *policies = row->born;
+        *referrer = row->born_referrer;
         row->born = NULL;
         row->born_taken = true;
         return true;
     }
     *policies = row->asked;
+    *referrer = row->asked_referrer;
     row->asked = NULL;
     frame_policies_drop_at(holder, i);
     return true;

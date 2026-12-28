@@ -451,6 +451,10 @@ typedef struct {
      * policy is asked from the start, as a kept window's is. */
     struct way_csp_list *policies;
     bool policies_asked;
+    /* The referrer policy it is born with: its response's word, or the one
+     * it inherits; the default policy for 0 and for WAY_POLICY_UNSAID. What
+     * it is from then on is os64_dom_referrer_policy's answer. */
+    way_policy_t referrer_policy;
     /* The status its response had, which a violation of a policy names; 0,
      * the default, for a document no response made. */
     uint16_t response_status;
@@ -922,6 +926,15 @@ struct way_csp_list *os64_dom_policies(const os64_dom_t *);
  * with the policies of the `<meta>` elements in its head as it stands. The
  * answer's hold is the caller's; NULL for none. */
 struct way_csp_list *os64_dom_head_policies(const os64_html_document_t *document, struct way_csp_list *list);
+
+/* The referrer policy of the document this binding shows, as it stands now:
+ * options.referrer_policy, then the last word a `<meta name=referrer>` in
+ * it said. Its requests go under it unless the element or the call says a
+ * word of its own; WAY_POLICY_UNSAID for no binding, and never otherwise. */
+way_policy_t os64_dom_referrer_policy(const os64_dom_t *);
+/* The same for a document with no binding, born with the policy `born`: a
+ * walk of the whole document. The default policy at the least. */
+way_policy_t os64_dom_tree_referrer_policy(const os64_html_document_t *document, way_policy_t born);
 
 /* Owner-thread document departure. Mark is allocation-free and idempotent;
  * it stops new activity, including when called from a native callback, but
@@ -2427,15 +2440,17 @@ bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_
  * imports are asked for: their credentials mode and referrer policy.
  * `cors` says its element has a crossorigin attribute, HTML's CORS
  * request, whose script's address is its imports' to resolve against and
- * to name; without it another site's script has neither. Zeroed is a script
- * that says nothing. */
+ * to name; without it another site's script has neither. `policy` is
+ * WAY_POLICY_UNSAID for a script that says none: its imports go under the
+ * document's. */
 typedef struct {
     way_credentials_t credentials;
     way_policy_t policy;
     bool cors;
 } os64_dom_script_options_t;
+#define OS64_DOM_SCRIPT_SAYS_NOTHING ((os64_dom_script_options_t){.policy = WAY_POLICY_UNSAID})
 /* What an element's crossorigin and referrerpolicy attributes say, a
- * script's or a link's; an unknown referrerpolicy is none. */
+ * script's or a link's; an unknown referrerpolicy says none. */
 void os64_dom_script_options(const os64_html_node_t *element, os64_dom_script_options_t *options);
 /* os64_dom_script_name for a script with options of its own (NULL: none). */
 bool os64_dom_script_name_as(os64_dom_t *dom, const char *address, const os64_dom_script_options_t *options,

@@ -2513,6 +2513,121 @@ static void no_content_heads(void)
     way_jar_free(jar);
 }
 
+// THE REFERER ON THE WIRE, HOP BY HOP, and the words a load answers with:
+// a whole body's (way_whole_t.referrer_policy), kept beside its cache entry,
+// and a document's (way_head_t.referrer_policy, .referrer). The rules are
+// origin.c's own tests; this is that each fetch asks them.
+#define HOP302(to, lines) "HTTP/1.1 302 Found\r\nLocation: " to "\r\n" lines "Content-Length: 0\r\n\r\n"
+#define KEPT_FOR(lines) "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=600\r\n" lines "\r\nok"
+#define NO_WORD WAY_POLICY_UNSAID
+
+static bool referred(const char *url, way_policy_t policy, way_whole_t *w)
+{
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    snprintf(hooks.referrer, sizeof(hooks.referrer), "http://page.test/p?q#f");
+    hooks.policy = policy;
+    way_origin_t page;
+    way_origin_of("http://page.test/", 0, &page);
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    bool got = way_fetch_whole(&hooks, url, &opt, 1 << 20, w);
+    free(w->bytes);
+    w->bytes = NULL;
+    return got;
+}
+
+static void referrers_on_the_wire(void)
+{
+    way_whole_t w;
+    fresh();
+    script("a.test", HOP302("http://page.test/x.js", ""));
+    script("page.test", KEPT_FOR(""));
+    expect("referrer: a page's request", referred("http://a.test/x.js", 0, &w) &&
+               has(s_last_request[0], "\r\nReferer: http://page.test/\r\n"), s_last_request[0]);
+    expect("referrer: home again under what the far hop was sent",
+           has(s_last_request[1], "\r\nReferer: http://page.test/\r\n"), s_last_request[1]);
+    expect("referrer: a reply with no word says none", w.referrer_policy == NO_WORD, NULL);
+
+    fresh();
+    script("page.test", HOP302("http://a.test/x.js", "Referrer-Policy: unsafe-url\r\n"));
+    script("a.test", HOP302("http://b.test/x.js", "Referrer-Policy: no-referrer\r\n"));
+    script("b.test", KEPT_FOR("Referrer-Policy: origin\r\n"));
+    expect("referrer: a redirect's word is the next hop's", referred("http://page.test/x.js", 0, &w) &&
+               has(s_last_request[1], "\r\nReferer: http://page.test/p?q\r\n"), s_last_request[1]);
+    expect("referrer: and the next redirect's the one after", !has(s_last_request[2], "Referer:"), s_last_request[2]);
+    expect("referrer: the reply's own word is the last head's", w.referrer_policy == WAY_POLICY_ORIGIN, NULL);
+
+    fresh();
+    script("a.test", KEPT_FOR(""));
+    expect("referrer: the request's own policy", referred("http://a.test/x.js", WAY_POLICY_NO_REFERRER, &w) &&
+               !has(s_last_request[0], "Referer:"), s_last_request[0]);
+
+    // Kept with the entry, and a 304's word is the entry's from then on.
+    fresh();
+    script("a.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nETag: \"1\"\r\nCache-Control: no-cache\r\n"
+                     "Referrer-Policy: origin\r\n\r\nok");
+    script("a.test", "HTTP/1.1 304 Not Modified\r\nETag: \"1\"\r\nCache-Control: no-cache\r\n\r\n");
+    script("a.test", "HTTP/1.1 304 Not Modified\r\nETag: \"1\"\r\nCache-Control: max-age=600\r\n"
+                     "Referrer-Policy: same-origin\r\n\r\n");
+    expect("referrer: a kept reply's word", referred("http://a.test/x.js", 0, &w) && w.kept, NULL);
+    expect("referrer: a 304 with none leaves it", referred("http://a.test/x.js", 0, &w) &&
+               w.served == WAY_SERVED_CONFIRMED && w.referrer_policy == WAY_POLICY_ORIGIN, NULL);
+    expect("referrer: a 304's word replaces it", referred("http://a.test/x.js", 0, &w) &&
+               w.served == WAY_SERVED_CONFIRMED && w.referrer_policy == WAY_POLICY_SAME_ORIGIN, NULL);
+    expect("referrer: and is served from disk", referred("http://a.test/x.js", 0, &w) &&
+               w.served == WAY_SERVED_KEPT && w.referrer_policy == WAY_POLICY_SAME_ORIGIN, NULL);
+
+    // A document's: its own policy, and what its script reads as the page
+    // that sent the person here.
+    static const struct { const char *name, *line, *referrer; way_policy_t policy, word; } kPages[] = {
+        {"no line", "", "http://a.test/", 0, NO_WORD},
+        {"a line", "Referrer-Policy: no-referrer\r\n", "http://a.test/", 0, WAY_POLICY_NO_REFERRER},
+        {"two lines", "Referrer-Policy: origin\r\nReferrer-Policy: unsafe-url, what\r\n", "http://a.test/p", WAY_POLICY_UNSAFE_URL,
+         WAY_POLICY_UNSAFE_URL},
+        {"asked under no-referrer", "", "", WAY_POLICY_NO_REFERRER, NO_WORD},
+    };
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    for (size_t i = 0; i < sizeof(kPages) / sizeof(kPages[0]); i++) {
+        static char reply[512];
+        snprintf(reply, sizeof(reply), PAGE_REPLY("%s"), kPages[i].line);
+        fresh();
+        script("rp.test", reply);
+        way_leg_t leg = way_leg(&session);
+        snprintf(leg.referrer, sizeof(leg.referrer), "http://a.test/p");
+        leg.policy = kPages[i].policy;
+        way_opening_t o;
+        os64_fetch_status_t why;
+        bool opened = way_open(&leg, "http://rp.test/", NULL, &o, &why);
+        expect(kPages[i].name, opened && o.head.referrer_policy == kPages[i].word &&
+                                   strcmp(o.head.referrer, kPages[i].referrer) == 0, opened ? o.head.referrer : leg.status);
+        if (opened) {
+            way_csp_release(o.head.csp);
+            os64_fetch_close(o.fetch);
+        }
+    }
+    // A redirect that loosens the policy goes on the wire and not to script.
+    fresh();
+    script("a.test", HOP302("http://rp.test/", "Referrer-Policy: unsafe-url\r\n"));
+    script("rp.test", PAGE_REPLY(""));
+    way_leg_t leg = way_leg(&session);
+    snprintf(leg.referrer, sizeof(leg.referrer), "http://a.test/p");
+    way_opening_t o;
+    os64_fetch_status_t why;
+    bool opened = way_open(&leg, "http://a.test/", NULL, &o, &why);
+    expect("referrer: a loosened word on the wire alone", opened && o.head.referrer_policy == NO_WORD &&
+               has(s_last_request[1], "\r\nReferer: http://a.test/p\r\n") && strcmp(o.head.referrer, "http://a.test/") == 0,
+           s_last_request[1]);
+    if (opened) {
+        way_csp_release(o.head.csp);
+        os64_fetch_close(o.fetch);
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -2547,6 +2662,7 @@ int main(void)
     no_content_heads();
     sandbox_heads();
     policy_heads();
+    referrers_on_the_wire();
     fetch_pool_drain();
     way_cache_close(s_cache);
     way_jar_free(s_jar);

@@ -1,4 +1,4 @@
-// jar.c — the cookie jar and the Referer policy (way/jar.h).
+// jar.c — the cookie jar, and a hop's lines (way/jar.h).
 //
 // RFC 6265's sections are cited where their rule is applied; where the
 // 6265bis draft differs, the browsers ship the draft, and so does this.
@@ -2202,7 +2202,7 @@ void way_jar_told(way_jar_t *jar, uint64_t oldest)
 
 // ── A hop's lines ───────────────────────────────────────────────────────
 
-int32_t way_hop_headers(way_jar_t *jar, const char *referrer, const os64_url_t *to,
+int32_t way_hop_headers(way_jar_t *jar, const char *referer, const os64_url_t *to,
                         bool encrypted, int64_t now, char *out, size_t cap)
 {
     static const char kCookie[] = "Cookie: ", kReferer[] = "Referer: ";
@@ -2225,13 +2225,12 @@ int32_t way_hop_headers(way_jar_t *jar, const char *referrer, const os64_url_t *
         }
         out[used] = '\0';
     }
-    char ref[OS64_URL_REF_MAX];
-    if (referrer != NULL && referrer[0] != '\0' && way_referrer(referrer, to, ref, sizeof(ref))) {
-        size_t rn = os64_strlen(ref);
+    if (referer != NULL && referer[0] != '\0') {
+        size_t rn = os64_strlen(referer);
         if (used + sizeof(kReferer) - 1 + rn + 2 < cap) {
             os64_memcpy(out + used, kReferer, sizeof(kReferer) - 1);
             used += sizeof(kReferer) - 1;
-            os64_memcpy(out + used, ref, rn);
+            os64_memcpy(out + used, referer, rn);
             used += rn;
             out[used++] = '\r';
             out[used++] = '\n';
@@ -2247,26 +2246,4 @@ void way_cookies_short_note(way_cookies_short_t *s, const os64_url_t *to, int32_
         return;
     s->left = left;
     os64_strcopy(s->host, sizeof(s->host), to->host);
-}
-
-// ── Referer ─────────────────────────────────────────────────────────────
-
-static uint16_t port_of(const os64_url_t *u)
-{
-    return u->port != 0 ? u->port : os64_streq(u->scheme, "https") ? 443 : 80;
-}
-
-bool way_referrer(const char *from, const os64_url_t *to, char *out, size_t cap)
-{
-    os64_url_t page;
-    if (from == NULL || to == NULL || os64_url_parse(from, &page) != OS64_URL_OK)
-        return false;
-    bool web = os64_streq(page.scheme, "http") || os64_streq(page.scheme, "https");
-    if (!web || (os64_streq(page.scheme, "https") && !os64_streq(to->scheme, "https")))
-        return false;
-    if (os64_streq(page.scheme, to->scheme) && os64_streq(page.host, to->host) &&
-        port_of(&page) == port_of(to))
-        return os64_url_spell(&page, out, cap);
-    os64_strcopy(page.path, sizeof(page.path), "/");
-    return os64_url_spell(&page, out, cap);
 }

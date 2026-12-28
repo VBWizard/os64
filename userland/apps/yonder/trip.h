@@ -35,7 +35,10 @@ typedef struct {
     // job's end.)
     os64_page_request_t request;
     bool has_request;
-    char referrer[OS64_FETCH_URL_MAX];      // the page it was asked for from, or ""
+    // The page it was asked for from, or "", and the referrer policy it was
+    // asked under, which say each hop's Referer (way_leg_t).
+    char referrer[OS64_FETCH_URL_MAX];
+    way_policy_t policy;
     // The page that arrives can play a sound (scripts and Modern Web on, as
     // its stream captures them), so a sound asked for by itself is a page
     // (way_leg_t.sounds); otherwise it is a file to save, as before.

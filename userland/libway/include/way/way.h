@@ -278,9 +278,14 @@ typedef struct {
     const char *sounds;
     char status[WAY_SENTENCE_MAX];
     // The page this load was asked for from — a link followed, a form sent,
-    // a refresh — which its Referer names (way_referrer). Empty for an
-    // address typed, Back, Forward and Reload.
+    // a refresh — and the policy it is asked under, that page's or the
+    // element's own, which decide its Referer (way_referrer_for). Empty for
+    // an address typed, Back, Forward and Reload.
     char referrer[OS64_FETCH_URL_MAX];
+    way_policy_t policy;
+    // way_open's own: that Referer hop by hop, and the Referrer-Policy of
+    // the head last heard.
+    way_referer_t referer;
     // way_open's own, for way_head_t.redirects: the origin of the address
     // asked for (origin.h's, opaque and equal to nothing for an address
     // with no tuple origin), and the number of the first hop that left it
@@ -451,6 +456,13 @@ typedef struct {
     // it (way_csp_release), or moves it to the document made from the head.
     // A copy of the head is no second hold.
     way_csp_list_t *csp;
+    // The word of the same head's Referrer-Policy, WAY_POLICY_UNSAID for
+    // none: the document's own policy until a meta says another. And the
+    // document's `document.referrer`, "" for none (way_referer_told). Both
+    // are way_open's: a head made any other way holds the default policy (0)
+    // and no referrer.
+    way_policy_t referrer_policy;
+    char referrer[WAY_REFERER_BYTES + 1];
 } way_head_t;
 
 // A fetch open with its head read and judged a page. The fetch is the
@@ -518,7 +530,7 @@ bool way_load(way_leg_t *leg, const char *url, const os64_page_request_t *reques
 // For a fetch a face makes itself — a picture a page names — the same
 // cookies and Referer a page's own fetch carries, the lines that say who is
 // asking, and the browser's cache. way_fetch_hooks takes over `opt`'s
-// headers_for, on_set_cookie, cancelled and ctx, sets its order and
+// headers_for, on_header, on_set_cookie, cancelled and ctx, sets its order and
 // keep_alive from the preset (way_identity_order, way_identity_keep_alive),
 // and its accept when the preset names one for the hooks' destination
 // (way_identity_accept), and its tap from the hooks' `tap`: the caller's own
@@ -530,7 +542,11 @@ typedef struct {
     // credentials are omitted).
     way_jar_t *jar;
     way_cache_t *cache;                     // NULL keeps nothing
-    char referrer[OS64_FETCH_URL_MAX];      // "" for none
+    // The page that asked, "" for none, and the policy the request goes
+    // under, which decide its Referer (way_referrer_for).
+    char referrer[OS64_FETCH_URL_MAX];
+    way_policy_t policy;
+    way_referer_t referer;                  // that Referer hop by hop, way_fetch_hooks' to start
     const way_identity_t *identity;         // the agent's preset lines, NULL for none
     // What the fetch is for and the page that asked (way_metadata_request),
     // stepped hop by hop.
@@ -542,8 +558,11 @@ typedef struct {
     // asked for; and what the permanent ones said about keeping them.
     bool passing_hop;
     way_chain_t chain;
-    // The policies the head just heard gave (csp.h), a redirect's let go.
+    // The policies the head just heard gave (csp.h), a redirect's let go,
+    // and whether this fetch listens for them, which way_fetch_whole's does:
+    // it is what lets go of them.
     way_csp_list_t *policies;
+    bool hears_policies;
     // The cookies the fetch's hops left out for want of room (jar.h), for
     // the face's record of the page that asked.
     way_cookies_short_t cookies_short;
@@ -574,6 +593,9 @@ typedef struct {
     // policies, the caller's to release (way_csp_release): NULL for none,
     // and for every other body.
     way_csp_list_t *policies;
+    // The reply's own Referrer-Policy, WAY_POLICY_UNSAID for none: what the
+    // requests a worker's script makes go under.
+    way_policy_t referrer_policy;
 } way_whole_t;
 
 // A GET of `url` read whole, of at most `cap` bytes, through the hooks'
@@ -582,12 +604,12 @@ typedef struct {
 // redirects), kept when the reply allows. A request whose metadata is mode
 // same-origin follows no redirect off its origin: that 3xx is the answer
 // (Fetch § 4.1). `opt` carries the rest of the request — agent, accept,
-// extra headers — and is the caller's; the hooks are set on it here, its
-// on_header among them. A worker's own script is served from the cache only
-// when the kept reply is known to have named no policy (way_entry_t). True
-// when there is a body whole, whatever its status: a 404's page is a
-// body. False with `out->fetch` saying why when there is none, or when it
-// was longer than `cap`; `out` holds no bytes then.
+// extra headers — and is the caller's; the hooks are set on it here. A
+// worker's own script is served from the cache only when the kept reply is
+// known to have named no Content-Security-Policy (way_entry_t). True when
+// there is a body whole, whatever its status: a 404's page is a body. False
+// with `out->fetch` saying why when there is none, or when it was longer
+// than `cap`; `out` holds no bytes then.
 bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *opt,
                      size_t cap, way_whole_t *out);
 

@@ -19,6 +19,7 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
     if (s == NULL)
         return -1;
     *out = s;
+    s->policy = WAY_POLICY_UNSAID;
     os64_strcopy(s->url, sizeof(s->url), j->url);
     // A blob: address's script is its entry's bytes, read in place, its
     // label the Blob type's charset as a response's is its Content-Type's,
@@ -71,6 +72,7 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
     bool usable = body.status >= 200 && body.status < 300 &&
                   (!j->import || os64_dom_javascript_mime(body.content_type, os64_strlen(body.content_type)));
     s->policies = body.policies;
+    s->policy = body.referrer_policy;
     if (!usable || cancelled(ctx)) {
         os64_free(body.bytes);
         return 0;

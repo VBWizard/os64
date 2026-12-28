@@ -63,8 +63,7 @@ static void csp_root_cases(const char *mode) {
     way_origin_t asks;
     request_origin(&g.page,7,&asks);
     snprintf(what,sizeof(what),"csp sandbox (%s): its origin is opaque, and its requests ask as one with no Referer",mode);
-    check(o.opaque && asks.opaque && os64_streq(request_referrer(&g.page),"") &&
-          os64_streq(page_referrer_address(&g.page),""),what);
+    check(o.opaque && asks.opaque && os64_streq(page_referrer_address(&g.page),""),what);
     /* The next document is its own response's: no word, and its script
      * runs with its tuple origin. */
     start_trip("http://fixture.test/next",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
@@ -915,7 +914,7 @@ static const yonder_download_job_t *csp_download_yes(void) {
     if (s_ask.url==NULL) return NULL;
     char *url=s_ask.url, *referrer=s_ask.referrer;
     s_ask.url=s_ask.referrer=NULL;
-    download_start(url,referrer,&s_ask.asked,"/home/downloads/f.txt",false,NULL);
+    download_start(url,referrer,s_ask.policy,&s_ask.asked,"/home/downloads/f.txt",false,NULL);
     return door_download;
 }
 

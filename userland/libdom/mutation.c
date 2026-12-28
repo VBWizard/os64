@@ -11,6 +11,7 @@ static void changed(void *opaque, const os64_html_change_t *record)
     d_frame_act(dom, record);
     d_custom_changed(dom, record);
     d_trusted_changed(dom, record);
+    d_referrer_changed(dom, record);
     for (DMutationConsumer *c = dom->mutation_consumers; c; c = c->next)
         c->changed(dom, record);
     d_ranges_follow(dom);

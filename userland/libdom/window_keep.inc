@@ -36,6 +36,7 @@ struct os64_dom_keep {
     int64_t last_modified;
     uint32_t sandbox;
     way_csp_list_t *policies; /* a hold */
+    way_policy_t referrer_policy;
     uint16_t response_status;
     DValue *selection, *holder, *entry;
     /* An arrival on a time origin not the window's: its origin, which an
@@ -167,6 +168,7 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
     *keep = (os64_dom_keep_t){.context = context, .binding = binding, .expected = expected,
                               .last_modified = arrival->last_modified, .sandbox = arrival->sandbox,
                               .policies = way_csp_hold(arrival->policies),
+                              .referrer_policy = way_policy_or(arrival->referrer_policy, WAY_POLICY_UNSAID),
                               .response_status = arrival->response_status};
     keep->timed = arrival->timing != NULL;
     if (keep->timed) keep->timing = *arrival->timing;
@@ -224,6 +226,9 @@ static void keep_swap(os64_dom_keep_t *keep)
     way_csp_list_t *policies = dom->policies;
     d_policies_take(dom, keep->policies);
     keep->policies = policies;
+    way_policy_t referrer_policy = dom->referrer_policy;
+    dom->referrer_policy = keep->referrer_policy;
+    keep->referrer_policy = referrer_policy;
     dom->trusted_epoch++;
     dom->options.response_status = keep->response_status;
     dom->sandbox_told = 0;
@@ -295,6 +300,7 @@ static void keep_settle(os64_dom_keep_t *keep, const os64_html_node_t *left)
     d_media_elements_leave(dom, left);
     /* Nor of the metas the arrival's parse put in before it was promoted. */
     d_metas_first(dom);
+    d_referrer_metas_first(dom);
     size_t used = 0;
     d_requests_cut(dom, keep->failures, keep->failure_count, &used);
     /* The nodes posted are the queue's now; the rest go with the record. */

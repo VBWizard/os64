@@ -1743,6 +1743,7 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
         d_mutation_register(dom, &dom->focus_mutations, d_focus_changed);
         d_mutation_start(dom);
         d_metas_first(dom);
+        d_referrer_metas_first(dom);
         d_focus_gather(dom);
     }
     if (selected.url != NULL) {
@@ -1856,6 +1857,7 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
     d_policies_take(dom, way_csp_hold(selected.policies));
     dom->trusted_asks = dom->trusted_asks || selected.policies_asked;
     dom->options.policies = NULL;
+    dom->referrer_policy = way_policy_or(selected.referrer_policy, WAY_POLICY_UNSAID);
     return dom;
 }
 

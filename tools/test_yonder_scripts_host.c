@@ -16008,7 +16008,7 @@ static void blob_download_case(void)
     way_origin_of("http://fixture.test/p", 0, &from);
     way_metadata_t asked;
     way_metadata_navigation(&asked, WAY_BY_PERSON, &from);
-    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), &asked,
+    download_start(copy_text(probe_text_of("u")), copy_text("http://fixture.test/p"), WAY_POLICY_UNSAID, &asked,
                    "/home/downloads/abc.txt", false, os64_dom_blob_hold(blob));
     check(s_ndownloads == row + 1 && door_download != NULL && door_download->blob == blob &&
           s_downloads[row].blob == NULL && s_downloads[row].state == DL_RUNNING,
@@ -21492,7 +21492,8 @@ static void frames_navigation_cases(void) {
           "frame navigation: a frame navigates its sibling under a document of its origin, its own address the Referer");
     frames_scripts_settle();
     b=frames_of(&g.page,"b");
-    check(b!=NULL && b->frame_asker!=NULL && os64_streq(b->frame_asker,"https://fixture.test/c.html"),
+    check(b!=NULL && b->frame_referrer!=NULL &&
+          os64_streq(b->frame_referrer,"https://fixture.test/c.html"),
           "frame navigation: the document b shows keeps who asked for it, for its document.referrer");
 
     /* b MAY NOT NAVIGATE THE PAGE without the person's activation. */

@@ -54,14 +54,22 @@ static size_t hop_identity(const way_identity_t *id, way_metadata_t *m, const os
     return os64_strlen(out);
 }
 
+// A hop's Referer, "" for none.
+static const char *hop_referer(way_referer_t *r, const os64_url_t *hop)
+{
+    way_origin_t to;
+    way_origin_of_url(hop, 0, &to);
+    return way_referer_hop(r, &to);
+}
+
 // Each hop's lines: who is asking, then its Cookie and Referer, from the
 // browser's jar and the page the load was asked for from.
 static bool leg_headers(void *ctx, const os64_url_t *hop, bool encrypted, char *out, size_t cap)
 {
     way_leg_t *s = ctx;
     size_t used = hop_identity(s->identity, &s->metadata, hop, out, cap);
-    int32_t left = way_hop_headers(s->session->jar, s->referrer, hop, encrypted, now_utc(), out + used,
-                                   cap - used);
+    int32_t left = way_hop_headers(s->session->jar, hop_referer(&s->referer, hop), hop, encrypted, now_utc(),
+                                   out + used, cap - used);
     way_cookies_short_note(&s->cookies_short, hop, left);
     return true;
 }
@@ -122,12 +130,14 @@ static void frame_line(way_frame_load_t *f, const char *canonical, const char *n
 }
 
 // Each head's Content-Disposition, for way_leg_t.offer, its opener policy
-// lines, its sandbox and policies, and a frame's framing lines: a redirect's are heard
-// too, and the hop that follows it empties them (hop_ask), so what is left
-// when the last head is in is the final head's.
+// lines, its sandbox and policies, its Referrer-Policy and a frame's framing
+// lines: a redirect's are heard too, and the hop that follows it empties them
+// (hop_ask, and way_referer_hop its own), so what is left when the last head
+// is in is the final head's.
 static void leg_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
 {
     way_leg_t *s = ctx;
+    way_referer_hear(&s->referer, name, name_len, value, value_len);
     way_coop_hear(&s->coop, name, name_len, value, value_len);
     s->sandbox = way_csp_sandbox_hear(s->sandbox, name, name_len, value, value_len);
     s->csp = way_csp_hear(s->csp, name, name_len, value, value_len);
@@ -160,7 +170,8 @@ static bool hooks_headers(void *ctx, const os64_url_t *hop, bool encrypted, char
 {
     way_hooks_t *h = ctx;
     size_t used = hop_identity(h->identity, &h->metadata, hop, out, cap);
-    int32_t left = way_hop_headers(h->jar, h->referrer, hop, encrypted, now_utc(), out + used, cap - used);
+    int32_t left = way_hop_headers(h->jar, hop_referer(&h->referer, hop), hop, encrypted, now_utc(), out + used,
+                                   cap - used);
     way_cookies_short_note(&h->cookies_short, hop, left);
     return true;
 }
@@ -172,9 +183,22 @@ static void hooks_cookie(void *ctx, const os64_url_t *from, bool encrypted, cons
     way_jar_hear(h->jar, from, encrypted, value, len, now_utc());
 }
 
+// Each head's Referrer-Policy, which a redirect's changes the next hop's
+// Referer by, and its policies (way_hooks_t.policies).
+static void hooks_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
+{
+    way_hooks_t *h = ctx;
+    way_referer_hear(&h->referer, name, name_len, value, value_len);
+    if (h->hears_policies)
+        h->policies = way_csp_hear(h->policies, name, name_len, value, value_len);
+}
+
 void way_fetch_hooks(way_hooks_t *hooks, os64_fetch_options_t *opt)
 {
+    way_referer_start(&hooks->referer, hooks->referrer, hooks->policy);
+    hooks->hears_policies = false;
     opt->headers_for = hooks_headers;
+    opt->on_header = hooks_header;
     opt->on_set_cookie = hooks_cookie;
     opt->cancelled = hooks_cancelled;
     opt->ctx = hooks;
@@ -209,13 +233,6 @@ static os64_fetch_verdict_t hooks_hop(void *ctx, const os64_fetch_hop_t *hop)
         h->passing_hop = true;
     way_chain_hop(&h->chain, &hop->keep, now_utc());
     return OS64_FETCH_HOP_DEFAULT;
-}
-
-// way_fetch_whole's ear for each head's policies (way_hooks_t.policies).
-static void hooks_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
-{
-    way_hooks_t *h = ctx;
-    h->policies = way_csp_hear(h->policies, name, name_len, value, value_len);
 }
 
 // The body, whole, up to `cap` bytes. NULL on no memory, when the fetch
@@ -286,6 +303,7 @@ static bool serve(way_whole_t *out, const way_entry_t *e, uint8_t *body, size_t 
     os64_strcopy(out->content_type, sizeof(out->content_type), e->content_type);
     os64_strcopy(out->charset, sizeof(out->charset), e->charset);
     os64_strcopy(out->url, sizeof(out->url), e->final);
+    out->referrer_policy = e->referrer_policy;
     out->served = how;
     out->fetch = OS64_FETCH_OK;
     return true;
@@ -295,11 +313,12 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
                      size_t cap, way_whole_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
+    out->referrer_policy = WAY_POLICY_UNSAID;
     way_fetch_hooks(hooks, opt);
     opt->on_hop = hooks_hop;
-    opt->on_header = hooks_header;
     opt->max_body = cap;
     hooks->passing_hop = false;
+    hooks->hears_policies = true;
     hooks->policies = NULL;
     way_chain_start(&hooks->chain);
     // The request as the caller described it, before any hop: a request
@@ -361,6 +380,7 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
         hooks->policies = NULL;
         way_chain_start(&hooks->chain);
         hooks->metadata = asked_for;
+        way_referer_start(&hooks->referer, hooks->referrer, hooks->policy);
         ask.extra_headers = opt->extra_headers;
         asked = false;
         f = os64_fetch_open(url, &ask);
@@ -389,6 +409,7 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
                     way_chain_apply(&hooks->chain, &e->keep, now_utc());
         // A 304's own policies are the reply's from now on.
         e->no_policy = e->no_policy && hooks->policies == NULL;
+        e->referrer_policy = hooks->referer.heard != WAY_POLICY_UNSAID ? hooks->referer.heard : e->referrer_policy;
         if (keep)
             (void)way_cache_put(cache, e, NULL, kept, kept_len);
         else
@@ -414,6 +435,7 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
             os64_strcopy(out->content_type, sizeof(out->content_type), head->content_type);
             os64_strcopy(out->charset, sizeof(out->charset), head->charset);
             os64_strcopy(out->url, sizeof(out->url), head->url_text);
+            out->referrer_policy = hooks->referer.heard;
             served = true;
             // Kept when it is a whole 200 reached directly or by permanent
             // redirects, and it and they say it may be (way_keep_read,
@@ -429,6 +451,7 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
                 os64_strcopy(e->content_type, sizeof(e->content_type), head->content_type);
                 os64_strcopy(e->charset, sizeof(e->charset), head->charset);
                 e->no_policy = hooks->policies == NULL;
+                e->referrer_policy = hooks->referer.heard;
                 out->kept = way_cache_put(cache, e, NULL, bytes, len);
             } else if (have) {
                 // A new answer that is not kept is still newer than the
@@ -571,6 +594,7 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     leg_say(s, " fetching %s", url);
     show(s);
     way_origin_of(url, 0, &s->asked_origin);
+    way_referer_start(&s->referer, s->referrer, s->policy);
     s->left_at = 0;
     os64_memset(&s->coop, 0, sizeof(s->coop));
     os64_memset(&s->coop_hop, 0, sizeof(s->coop_hop));
@@ -769,6 +793,13 @@ static bool open_page(way_leg_t *s, const char *url, const os64_page_request_t *
     way_csp_list_t **csp = stopped ? &s->csp_hop : &s->csp;
     out->head.csp = *csp;
     *csp = NULL;
+    // No hop follows a stopped load's last head either, so the word heard is
+    // the shown head's whichever it was.
+    out->head.referrer_policy = s->referer.heard;
+    way_origin_t from;
+    way_origin_of(head->url_text, 0, &from);
+    if (!way_referer_told(&s->referer, &from, out->head.referrer, sizeof(out->head.referrer)))
+        out->head.referrer[0] = '\0';
     const os64_fetch_detail_t *detail = os64_fetch_detail(f);
     out->head.tls_version = detail->tls_version;
     out->head.tls_fallback = detail->tls_fallback;

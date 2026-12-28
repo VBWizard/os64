@@ -92,17 +92,17 @@ static bool javascript_address(const char *url)
     return true;
 }
 
-/* The policies a document made of its asker's takes, as they stand
- * (TRUSTED_TYPES.md § 5.3): the source's, but for about:srcdoc, whose
- * document is made of the one holding the iframe, whoever asked. A srcdoc
- * document's reload asks for that address. */
-static way_csp_list_t *navigation_policies(const DNavigationRequest *request)
+/* The document whose policies, its referrer policy among them, a document
+ * made of its asker's takes (TRUSTED_TYPES.md § 5.3): the source, but for
+ * about:srcdoc, whose document is made of the one holding the iframe,
+ * whoever asked. A srcdoc document's reload asks for that address. */
+static const os64_dom_t *navigation_policies_of(const DNavigationRequest *request)
 {
     static const char kSrcdoc[] = "about:srcdoc";
     const DBrowsingContext *parent = request->target_context->parent;
     bool srcdoc = before_fragment(request->url) == sizeof(kSrcdoc) - 1 &&
         os64_memcmp(request->url, kSrcdoc, sizeof(kSrcdoc) - 1) == 0;
-    return srcdoc && parent != NULL && parent->active != NULL ? parent->active->policies : request->source->policies;
+    return srcdoc && parent != NULL && parent->active != NULL ? parent->active : request->source;
 }
 
 /* A navigation of `context` asked now lets go of the one waiting at the
@@ -200,7 +200,9 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
      * fragment's navigation loads nothing and takes nothing. */
     request.blob = action != D_NAV_HASH ? d_blob_url_take(source, request.url) : NULL;
     os64_dom_blob_release(context->navigation->blob);
-    request.policies = way_csp_hold(navigation_policies(&request));
+    const os64_dom_t *policies = navigation_policies_of(&request);
+    request.policies = way_csp_hold(policies->policies);
+    request.referrer_policy = policies->referrer_policy;
     way_csp_release(context->navigation->policies);
     *context->navigation = request;
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door

@@ -86,10 +86,11 @@ typedef struct {
  * it (os64_dom_t.frame_policies), the element borrowed as a blob row's is:
  * the policies as they were when it was inserted, for its born document,
  * and as they were when its address was last asked for, each until the
- * host takes it. */
+ * host takes it. The document's referrer policy is one of them. */
 typedef struct {
     const os64_html_node_t *element;
     way_csp_list_t *born, *asked;
+    way_policy_t born_referrer, asked_referrer;
     bool born_taken;
 } DFramePolicies;
 int64_t d_non_negative(const char *);
@@ -913,6 +914,9 @@ struct os64_dom {
     /* The document's policies now (os64_dom_policies): a hold, moved to a
      * new list by each policy a `<meta>` adds, NULL for none. */
     way_csp_list_t *policies;
+    /* The document's referrer policy now (os64_dom_referrer_policy), never
+     * WAY_POLICY_UNSAID. */
+    way_policy_t referrer_policy;
     /* The window's: some document it showed had a policy that required, so
      * its sinks ask its default policy (TRUSTED_TYPES.md § 5.3, the kept
      * window). And which of its documents a violation is of. */
@@ -1950,9 +1954,10 @@ void d_frame_act(os64_dom_t *dom, const os64_html_change_t *change);
 /* Lets go of every row of the binding's held frame blob entries
  * (os64_dom_t.frame_blobs) and the block that held them. */
 void d_frame_blobs_release(os64_dom_t *dom);
-/* `dom`'s document's policies are no longer `was`, borrowed: each connected
- * iframe with no row gets one that remembers it. */
-void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was);
+/* `dom`'s document's policies, or its referrer policy, are no longer `was`,
+ * borrowed, and `referrer`: each connected iframe with no row gets one that
+ * remembers them. */
+void d_frame_policies_note(os64_dom_t *dom, way_csp_list_t *was, way_policy_t referrer);
 void d_frame_policies_release(os64_dom_t *dom);
 /* A frame's `src` or `srcdoc` set and not yet followed is unmarked: libhtml's
  * navigate mark cleared, and the blob entry its holder kept for that `src`
@@ -4050,6 +4055,9 @@ const char *d_trusted_kind_name(DTrustedKind kind);
 void d_trusted_changed(os64_dom_t *dom, const os64_html_change_t *change);
 /* The policies of the metas the document had before its binding listened. */
 void d_metas_first(os64_dom_t *dom);
+/* The same two for the document's referrer policy (referrer_policy.c). */
+void d_referrer_changed(os64_dom_t *dom, const os64_html_change_t *change);
+void d_referrer_metas_first(os64_dom_t *dom);
 /* The scripts of a tree a script made or cloned: d_members_made's mark, and
  * no text any sink gave them. */
 void d_script_made(os64_dom_t *dom, const os64_html_node_t *made);

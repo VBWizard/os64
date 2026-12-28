@@ -381,7 +381,7 @@ static void metas_heard(os64_dom_t *dom, const os64_html_node_t *under)
     d_policies_take(dom, metas_under(under, held));
     /* A list somebody else holds is never added to in place, so a new
      * pointer is a new policy. */
-    if (dom->policies != was) d_frame_policies_note(dom, was);
+    if (dom->policies != was) d_frame_policies_note(dom, was, dom->referrer_policy);
     way_csp_release(was);
 }
 

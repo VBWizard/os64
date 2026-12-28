@@ -1273,17 +1273,33 @@ static uint64_t door_act(DoorPage *page, const char *id)
 static bool door_policies(DoorPage *page, const char *id, bool born, const struct way_csp_list *want)
 {
     struct way_csp_list *got = NULL;
-    bool kept = os64_dom_frame_policies_take(page->binding, door_find(page->document->document, id), born, &got);
-    bool right = kept && got == want;
+    way_policy_t referrer = WAY_POLICY_UNSAID;
+    bool kept = os64_dom_frame_policies_take(page->binding, door_find(page->document->document, id), born, &got,
+                                             &referrer);
+    bool right = kept && got == want && referrer == WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
     way_csp_release(got);
     return right;
+}
+
+/* The referrer policy remembered for an iframe, UNSAID for none; one no
+ * case asks for where the answer and the policy disagree. */
+static way_policy_t door_referrer(DoorPage *page, const char *id, bool born)
+{
+    struct way_csp_list *got = NULL;
+    way_policy_t referrer = WAY_POLICY_ORIGIN;
+    bool kept = os64_dom_frame_policies_take(page->binding, door_find(page->document->document, id), born, &got,
+                                             &referrer);
+    way_csp_release(got);
+    return kept == (referrer != WAY_POLICY_UNSAID) ? referrer : WAY_POLICY_UNSAFE_URL;
 }
 
 static bool door_policies_none(DoorPage *page, const char *id, bool born)
 {
     struct way_csp_list *got = NULL;
-    return !os64_dom_frame_policies_take(page->binding, door_find(page->document->document, id), born, &got) &&
-           got == NULL;
+    way_policy_t referrer = WAY_POLICY_ORIGIN;
+    return !os64_dom_frame_policies_take(page->binding, door_find(page->document->document, id), born, &got,
+                                         &referrer) &&
+           got == NULL && referrer == WAY_POLICY_UNSAID;
 }
 
 static void door_policies_cases(door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
@@ -1324,13 +1340,28 @@ static void door_policies_cases(door_settled_fn settled, door_cut_fn cut, door_c
     door_run(page.realm, "meta('trusted-types three');left.remove();",
         "frames door policies: an iframe remembered, then removed");
     struct way_csp_list *got = first;
-    door_check(left != NULL && !os64_dom_frame_policies_take(page.binding, left, true, &got) && got == NULL,
+    way_policy_t referrer;
+    door_check(left != NULL && !os64_dom_frame_policies_take(page.binding, left, true, &got, &referrer) && got == NULL,
         "frames door policies: nothing is remembered of one that is out");
     door_run(page.realm, "document.body.appendChild(left);", "frames door policies: and put in again");
     door_check(door_policies_none(&page, "left", true), "frames door policies: a removal forgets");
     got = first;
-    door_check(!os64_dom_frame_policies_take(NULL, door_find(page.document->document, "left"), true, &got) && got == NULL,
-        "frames door policies: NULL answers false");
+    door_check(!os64_dom_frame_policies_take(NULL, door_find(page.document->document, "left"), true, &got, &referrer) &&
+        got == NULL, "frames door policies: NULL answers false");
+    /* The document's referrer policy is one of them: a word a meta says is
+     * remembered as a changed list is, and one said again changes nothing. */
+    door_run(page.realm, "globalThis.word=function(text){const m=document.createElement('meta');m.name='referrer';"
+        "m.content=text;document.head.appendChild(m);};put('before');word('origin');put('after');word('origin');",
+        "frames door policies: an iframe, a referrer word, an iframe, the same word");
+    door_check(door_referrer(&page, "before", true) == WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN &&
+        door_policies_none(&page, "after", true) && os64_dom_referrer_policy(page.binding) == WAY_POLICY_ORIGIN,
+        "frames door policies: the iframe there first keeps the policy it was put in under");
+    door_run(page.realm, "word('no-referrer');document.getElementById('before').src='https://a.test/n';word('same-origin');",
+        "frames door policies: another word, an address asked for, a third");
+    door_check(door_referrer(&page, "after", true) == WAY_POLICY_ORIGIN &&
+        door_referrer(&page, "before", false) == WAY_POLICY_NO_REFERRER &&
+        os64_dom_referrer_policy(page.binding) == WAY_POLICY_SAME_ORIGIN,
+        "frames door policies: an ask keeps the policy it was made under");
     /* With no memory to remember it by, an iframe reads as unchanged. */
     size_t remembered = 0, unremembered = 0, wrong = 0;
     for (size_t at = 1; at < 200; at++) {
@@ -1346,7 +1377,7 @@ static void door_policies_cases(door_settled_fn settled, door_cut_fn cut, door_c
         if (os64_dom_policies(page.binding) != was) {
             struct way_csp_list *had = NULL;
             bool kept = os64_dom_frame_policies_take(page.binding,
-                door_find(page.document->document, "swept8"), true, &had);
+                door_find(page.document->document, "swept8"), true, &had, &referrer);
             if (kept ? had != was : had != NULL) wrong++;
             remembered += kept;
             unremembered += !kept;

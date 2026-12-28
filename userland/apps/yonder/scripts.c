@@ -1645,6 +1645,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->sandbox_refused = sandbox_refused;
     options->sandbox = s->options.sandbox;
     options->policies = s->options.policies;
+    options->referrer_policy = s->options.referrer_policy;
     options->policies_asked = s->options.policies_asked;
     options->response_status = s->options.response_status;
     options->failed = failed;
@@ -2382,6 +2383,7 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
     // The request's are lent for this call only.
     out->blob = os64_dom_blob_hold(r->blob);
     out->policies = way_csp_hold(r->policies);
+    out->referrer_policy = r->referrer_policy;
     take->taken = true;
 }
 
@@ -2539,6 +2541,7 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->options.encrypted = document != NULL && document->encrypted;
     m->options.sandbox = document != NULL ? document->sandbox : 0;
     m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;
+    m->options.referrer_policy = document != NULL ? document->referrer_policy : WAY_POLICY_UNSAID;
     m->options.policies_asked = document != NULL && document->policies_asked;
     m->options.response_status = document != NULL ? document->response_status : 0;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
@@ -2858,6 +2861,7 @@ static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, co
     m->options.sandbox = document != NULL ? document->sandbox : 0;
     way_csp_release(m->options.policies);
     m->options.policies = document != NULL ? way_csp_hold(document->policies) : NULL;
+    m->options.referrer_policy = document != NULL ? document->referrer_policy : WAY_POLICY_UNSAID;
     m->options.policies_asked = document != NULL && document->policies_asked;
     m->options.response_status = document != NULL ? document->response_status : 0;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
@@ -3367,10 +3371,12 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
     it->address = keep(url);
     const os64_html_attr_t *charset = os64_html_attr_ns(it->node, NULL, "charset");
     const char *fallback = charset != NULL ? charset->value : s->doc->charset;
+    os64_dom_script_options_t said;
+    os64_dom_script_options(it->node, &said);
     it->state = STATE_FETCHING;
     it->job = s->options.fetch != NULL
         ? s->options.fetch(s->options.opaque, s->options.serial, (uint32_t)(it - s->items) + 1, url,
-                           fallback != NULL ? fallback : "")
+                           fallback != NULL ? fallback : "", said.policy)
         : 0;
     if (it->job == 0) {
         it->state = STATE_READY;
@@ -3392,7 +3398,8 @@ static void module_request(yonder_scripts_t *s, const yonder_module_ask_t *ask, 
         referrer = "";
     *q = (os64_dom_request_t){.url = ask->url, .method = "GET", .headers = "", .mode = WAY_MODE_CORS,
                               .credentials = ask->options.credentials, .redirect = WAY_REDIRECT_FOLLOW,
-                              .policy = ask->options.policy, .referrer = referrer,
+                              .policy = way_policy_or(ask->options.policy, os64_dom_referrer_policy(s->dom)),
+                              .referrer = referrer,
                               .initiator = OS64_DOM_BY_MODULE};
 }
 
