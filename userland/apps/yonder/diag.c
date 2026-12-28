@@ -1006,8 +1006,6 @@ const char *yonder_diag_image_format(const uint8_t *bytes, size_t len)
         return "webp";
     if (begins(bytes, len, 4, "ftypavif") || begins(bytes, len, 4, "ftypavis"))
         return "avif";
-    if (len >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0)
-        return "ico";
     if (len >= 4 && ((bytes[0] == 'I' && bytes[1] == 'I' && bytes[2] == '*' && bytes[3] == 0) ||
                      (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0 && bytes[3] == '*')))
         return "tiff";

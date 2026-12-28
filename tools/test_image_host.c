@@ -782,6 +782,8 @@ static void test_accept(void)
         {"image/gif", {'G', 'I', 'F', '8', '9', 'a'}, 6},
         {"image/bmp", {'B', 'M'}, 2},
         {"image/x-ms-bmp", {'B', 'M'}, 2},
+        {"image/x-icon", {0, 0, 1, 0}, 4},
+        {"image/vnd.microsoft.icon", {0, 0, 1, 0}, 4},
         {"image/x-portable-pixmap", {'P', '6'}, 2},
     };
     printf("accept (the list is what the front door decodes)\n");
