@@ -29,6 +29,12 @@ asked (by which method, from what `Referer`, with what `Origin`) and shows the
 request body's first 4096 bytes, with a link back to the file the address
 names, so a page can show a person that a form's body arrived.
 
+`?cors=ORIGIN` adds an `Access-Control-Allow-Origin: ORIGIN` line to a file's
+answer, so a page can show what another server lets it read, and
+`&credentials=1` an `Access-Control-Allow-Credentials: true` line beside it.
+`?cookies=1` answers a script that says it ran (`window.itRan`) and what
+cookies came with the request for it (`window.cookiesHeard`).
+
 `?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer.
 `?heard=NAME` remembers, under NAME, the request's `Referer` and `Origin`
 lines, and the request is then answered as it would have been without it.
@@ -79,6 +85,12 @@ def keep(name, what):
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
+
+    def cors_lines(self, asks):
+        for value in asks.get('cors', []):
+            self.send_header('Access-Control-Allow-Origin', value)
+        if 'credentials' in asks:
+            self.send_header('Access-Control-Allow-Credentials', 'true')
 
     def do_POST(self):
         # The request body read and dropped but for what ?echo=1 shows: by
@@ -184,6 +196,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(body)
             print(f'{said} {self.path} -> 200 (echo)', flush=True)
             return
+        if 'cookies' in asks:
+            heard = json.dumps(self.headers.get('Cookie') or '')
+            body = f'window.itRan = true;\nwindow.cookiesHeard = {heard};\n'.encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript')
+            self.cors_lines(asks)
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            print(f'{said} {self.path} -> 200 (cookies)', flush=True)
+            return
         path = self.translate_path(self.path)
         if not os.path.isfile(path):
             return super().do_GET()
@@ -213,6 +237,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.close_connection = True
         self.send_response(status)
         self.send_header('Content-Type', self.guess_type(path))
+        self.cors_lines(asks)
         for value in asks.get('csp', []):
             self.send_header('Content-Security-Policy', value)
         for value in asks.get('cspro', []):
