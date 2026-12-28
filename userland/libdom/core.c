@@ -1038,11 +1038,12 @@ static JSValue dialog(JSContext *ctx, JSValueConst self, int argc,
         d_string_free(dom, &initial);
     }
     /* HTML's simple dialogs return at once, showing nothing, in a document
-     * whose sandbox refuses it modals, and in one that is not fully active
-     * (a retired window's): confirm answers false, prompt null. */
+     * whose sandbox refuses it modals, in one that is being left, and in
+     * one that is not fully active (a retired window's): confirm answers
+     * false, prompt null. */
     if (d_sandboxed(dom, WAY_SANDBOX_MODALS))
         d_sandbox_refused(dom, WAY_SANDBOX_MODALS, "a modal dialog (the sandbox has no allow-modals)");
-    else if (magic == 0 && dom->options.alert != NULL) {
+    else if (magic == 0 && !dom->leaving && dom->options.alert != NULL) {
         d_owner_t owner = d_owner_borrow(dom, ctx);
         if (owner.is == D_OWNER_THROWN) {
             d_string_free(dom, &message);
@@ -1273,6 +1274,7 @@ static os64_dom_options_t worker_options(const os64_dom_options_t *page)
      * script_allowed), and the worker takes that origin. */
     selected.sandbox = 0;
     selected.sandbox_refused = NULL;
+    selected.unload_refused = NULL;
     return selected;
 }
 
@@ -2059,6 +2061,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.broken = NULL;
     dom->options.refused = NULL;
     dom->options.sandbox_refused = NULL;
+    dom->options.unload_refused = NULL;
     dom->options.failed = NULL;
     dom->options.entropy = NULL;
     dom->options.focus = NULL;

@@ -53,6 +53,12 @@ typedef enum {
     OS64_DOM_TIMING_DOM_COMPLETE,
     OS64_DOM_TIMING_LOAD_START,
     OS64_DOM_TIMING_LOAD_END,
+    /* The page before's `unload` event, for a page that may be told of it
+     * (HTML's "unload a document"): not yet, for good, when that page had
+     * no listener for it, was of another origin, or was left for a page
+     * its redirects reached by another. */
+    OS64_DOM_TIMING_UNLOAD_START,
+    OS64_DOM_TIMING_UNLOAD_END,
     OS64_DOM_TIMING_COUNT
 } os64_dom_milestone_t;
 typedef enum {
@@ -373,6 +379,13 @@ typedef struct {
      * re-entrant (BUSY); a retired binding tells nothing. NULL: the refusal
      * is all anyone is told. */
     void (*sandbox_refused)(void *opaque, const char *sentence);
+    /* Not NULL for a document that may not hear `unload` (its
+     * Permissions-Policy does not allow it, under an agent that asks):
+     * called at each `unload` listener and handler the page gives its
+     * window, which is when Chrome 159 says so on its console. The host is
+     * what dispatches the event, so the host is what does not. On the owner
+     * thread, inside a script's task; it must not enter JS. */
+    void (*unload_refused)(void *opaque);
     /* A failure of the task being run past the one its outcome carries: an
      * unhandled rejection (`message` begins "unhandled rejection: "), or
      * an error the binding caught and reported itself (a listener's), of a
@@ -482,7 +495,9 @@ static inline os64_dom_options_t os64_dom_default_options(void)
 
 /* Which interface a host event is, with the Modern Web switch on: an
  * Event, a MouseEvent, a KeyboardEvent, a FocusEvent, an InputEvent (a
- * person's edit of a text control), a SubmitEvent or a PointerEvent. With it off every one is
+ * person's edit of a text control), a SubmitEvent, a PointerEvent or a
+ * PageTransitionEvent (pageshow's and pagehide's, `persisted` false: no
+ * page is kept to be shown again). With it off every one is
  * an Event, MOUSE and KEY carrying their fields as data properties. */
 typedef enum {
     OS64_DOM_EVENT_PLAIN = 0,
@@ -491,7 +506,8 @@ typedef enum {
     OS64_DOM_EVENT_FOCUS,
     OS64_DOM_EVENT_INPUT,
     OS64_DOM_EVENT_SUBMIT,
-    OS64_DOM_EVENT_POINTER
+    OS64_DOM_EVENT_POINTER,
+    OS64_DOM_EVENT_PAGE
 } os64_dom_event_kind_t;
 
 /* An event the host dispatches. Strings are borrowed for the call. Mouse
@@ -1885,6 +1901,24 @@ os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os
  * state, since the readiness is the document's: a departed binding moves
  * too. Owner thread, outside JS callbacks. */
 bool os64_dom_abort(os64_dom_t *dom);
+/* THE WINDOW'S DOCUMENT IS BEING LEFT (HTML § 7.4.6.4, "unload a document"):
+ * from this call to its retirement its listeners hear pagehide,
+ * visibilitychange and unload, which the host dispatches, and what HTML's
+ * unload counter closes is closed (Chrome 159, the frames-f3 kit's
+ * workerscope/leave/c1.txt): alert, confirm and prompt answer at once and
+ * show nothing; window.open answers null; a synchronous XMLHttpRequest is a
+ * NetworkError, not sent; document.open, write and close, and every ask for
+ * a navigation of this window (location, history, a link, a form) do
+ * nothing; pushState and replaceState change this document alone, the
+ * session having gone on. A request that does start outlives its page
+ * (os64_dom_request_t.outlives), whatever its kind: the page has no other
+ * way to send anything from here. Owner thread, outside JS callbacks. */
+void os64_dom_leaving(os64_dom_t *dom);
+/* What document.visibilityState ("visible" or "hidden") and hidden answer
+ * from now on, for the window's document. Fires nothing: visibilitychange,
+ * at the document, is the host's to dispatch. Owner thread, outside JS
+ * callbacks. */
+void os64_dom_set_hidden(os64_dom_t *dom, bool hidden);
 /* document.currentScript (HTML § Document.currentScript): the classic script
  * element the host is about to run, set before it runs and set back to
  * NULL after it and the microtask checkpoint that ends its run. A script
@@ -2791,7 +2825,8 @@ typedef struct {
     // host's own for a module script, which
     // goes out as a script's request and names the referrer it is given.
     uint8_t initiator;
-    // A beacon, or a fetch() that said `keepalive`: it goes on when its
+    // A beacon, a fetch() that said `keepalive`, or any request made while
+    // its document is being left (os64_dom_leaving): it goes on when its
     // page has gone (the network's `leave`), and its body is counted
     // against OS64_DOM_OUTLIVING_MAX.
     bool outlives;

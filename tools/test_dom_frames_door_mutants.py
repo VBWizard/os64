@@ -772,9 +772,9 @@ mutants = [
     # A retired window's own document refused by its host, where Chrome
     # answers.
     ('retired-document-refused', WINDOW,
-     '        if (door.is == D_OWNER_INERT) {\n'
+     '        if (door.is == D_OWNER_INERT || window->leaving) {\n'
      '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {',
-     '        if (false) {\n'
+     '        if (window->leaving) {\n'
      '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {',
      RETIREMENT),
     # A write whose conversion retired the window handed to the host.

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to libway's opener policy
 (userland/libway/opener_policy.c: the header's parse as a structured
-field's item, the secure-context rule, two lines and an unread one, the
-first document's policy, and HTML's two switch checks), against
+field's item, whose grammar is userland/libway/structured.inc, shared with
+the permissions policy, the secure-context rule, two lines and an unread
+one, the first document's policy, and HTML's two switch checks), against
 tools/test_opener_policy_host.sh, and to the head's policy as way_open
 hears it (userland/libway/load.c), against tools/test_way_fetch_host.sh:
 a mutant is CAUGHT when its suite fails, MISSED when it passes, which
@@ -38,9 +39,11 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 POLICY = 'userland/libway/opener_policy.c'
+ITEMS = 'userland/libway/structured.inc'
 LOAD = 'userland/libway/load.c'
 CASES = {
     POLICY: 'bash tools/test_opener_policy_host.sh 3000',
+    ITEMS: 'bash tools/test_opener_policy_host.sh 3000',
     LOAD: 'bash tools/test_way_fetch_host.sh',
 }
 
@@ -72,53 +75,53 @@ mutants = [
      '    if ((more(&in) && peek(&in) == \';\') || !parse_parameters(&in))\n        return false;\n    skip_sp(&in);'),
     ('trailing-space-refused', POLICY, '    skip_sp(&in);\n    return !more(&in);', '    return !more(&in);'),
     ('item-a-list', POLICY, '    skip_sp(&in);\n    return !more(&in);', '    skip_sp(&in);\n    return true;'),
-    ('space-after-semicolon-refused', POLICY, '        in->at++;\n        skip_sp(in);\n        if (!parse_key(in))',
+    ('space-after-semicolon-refused', ITEMS, '        in->at++;\n        skip_sp(in);\n        if (!parse_key(in))',
      '        in->at++;\n        if (!parse_key(in))'),
-    ('tab-is-a-space', POLICY, "    while (more(in) && peek(in) == ' ')",
+    ('tab-is-a-space', ITEMS, "    while (more(in) && peek(in) == ' ')",
      "    while (more(in) && (peek(in) == ' ' || peek(in) == '\\t'))"),
-    ('key-uppercase-taken', POLICY,
+    ('key-uppercase-taken', ITEMS,
      "    if (!more(in) || (!is_lcalpha(peek(in)) && peek(in) != '*'))\n        return false;\n    in->at++;",
      "    if (!more(in) || (!is_alpha(peek(in)) && peek(in) != '*'))\n        return false;\n    in->at++;"),
-    ('key-from-a-digit', POLICY,
+    ('key-from-a-digit', ITEMS,
      "    if (!more(in) || (!is_lcalpha(peek(in)) && peek(in) != '*'))\n        return false;\n    in->at++;",
      "    if (!more(in) || (!is_lcalpha(peek(in)) && !is_digit(peek(in)) && peek(in) != '*'))\n        return false;\n    in->at++;"),
-    ('key-empty-taken', POLICY,
+    ('key-empty-taken', ITEMS,
      "    if (!more(in) || (!is_lcalpha(peek(in)) && peek(in) != '*'))\n        return false;\n    in->at++;",
      "    if (!more(in))\n        return true;\n    if (!is_lcalpha(peek(in)) && peek(in) != '*')\n        return false;\n    in->at++;"),
-    ('key-characters-cut', POLICY,
+    ('key-characters-cut', ITEMS,
      "        if (!is_lcalpha(c) && !is_digit(c) && c != '_' && c != '-' && c != '.' && c != '*')",
      "        if (!is_lcalpha(c) && !is_digit(c))"),
-    ('token-colon-slash-end-it', POLICY,
+    ('token-colon-slash-end-it', ITEMS,
      "    while (more(in) && (is_tchar(peek(in)) || peek(in) == ':' || peek(in) == '/'))",
      "    while (more(in) && is_tchar(peek(in)))"),
     # Bare items.
-    ('string-not-read', POLICY, "    if (c == '\"')\n        return parse_string(in);", "    if (c == '\"')\n        return false && parse_string(in);"),
-    ('string-bad-escape-taken', POLICY, "            if (next != '\"' && next != '\\\\')\n                return false;\n", '            (void)next;\n'),
-    ('string-open-taken', POLICY, '    return false;                               // no closing quote',
+    ('string-not-read', ITEMS, "    if (c == '\"')\n        return parse_string(in);", "    if (c == '\"')\n        return false && parse_string(in);"),
+    ('string-bad-escape-taken', ITEMS, "            if (next != '\"' && next != '\\\\')\n                return false;\n", '            (void)next;\n'),
+    ('string-open-taken', ITEMS, '    return false;                               // no closing quote',
      '    return true;                                // no closing quote'),
-    ('string-takes-high-bytes', POLICY, '        } else if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e) {',
+    ('string-takes-high-bytes', ITEMS, '        } else if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e) {',
      '        } else if ((unsigned char)c < 0x20) {'),
-    ('bytes-not-read', POLICY, "    if (c == ':')\n        return parse_bytes(in);", "    if (c == ':')\n        return false && parse_bytes(in);"),
-    ('bytes-take-any', POLICY,
+    ('bytes-not-read', ITEMS, "    if (c == ':')\n        return parse_bytes(in);", "    if (c == ':')\n        return false && parse_bytes(in);"),
+    ('bytes-take-any', ITEMS,
      "        if (!is_alpha(c) && !is_digit(c) && c != '+' && c != '/' && c != '=')\n            return false;\n", ''),
-    ('bytes-open-taken', POLICY, '    return false;\n}\n\n// § 4.2.8: a Boolean.', '    return true;\n}\n\n// § 4.2.8: a Boolean.'),
-    ('boolean-takes-any-digit', POLICY, "    if (!more(in) || (peek(in) != '0' && peek(in) != '1'))",
+    ('bytes-open-taken', ITEMS, '    return false;\n}\n\n// § 4.2.8: a Boolean.', '    return true;\n}\n\n// § 4.2.8: a Boolean.'),
+    ('boolean-takes-any-digit', ITEMS, "    if (!more(in) || (peek(in) != '0' && peek(in) != '1'))",
      "    if (!more(in) || !is_digit(peek(in)))"),
-    ('date-not-read', POLICY, "    if (c == '@')\n        return parse_date(in);", "    if (c == '@')\n        return false && parse_date(in);"),
-    ('date-takes-a-decimal', POLICY,
+    ('date-not-read', ITEMS, "    if (c == '@')\n        return parse_date(in);", "    if (c == '@')\n        return false && parse_date(in);"),
+    ('date-takes-a-decimal', ITEMS,
      "    for (size_t i = start; i < in->at; i++)\n        if (in->s[i] == '.')\n            return false;                       // a Decimal is no Date\n", '    (void)start;\n'),
-    ('display-not-read', POLICY, "    if (c == '%')\n        return parse_display(in);", "    if (c == '%')\n        return false && parse_display(in);"),
-    ('display-takes-uppercase-hex', POLICY, "    return is_digit(c) || (c >= 'a' && c <= 'f');",
+    ('display-not-read', ITEMS, "    if (c == '%')\n        return parse_display(in);", "    if (c == '%')\n        return false && parse_display(in);"),
+    ('display-takes-uppercase-hex', ITEMS, "    return is_digit(c) || (c >= 'a' && c <= 'f');",
      "    return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');"),
-    ('display-escapes-unchecked', POLICY,
+    ('display-escapes-unchecked', ITEMS,
      '            if (in->len - in->at < 2 || !is_lchex(in->s[in->at]) || !is_lchex(in->s[in->at + 1]))\n                return false;\n            in->at += 2;',
      '            if (in->len - in->at < 2 || (false && is_lchex(in->s[in->at])))\n                return false;\n            in->at += 2;'),
-    ('integer-sixteen-digits', POLICY, '        if ((!decimal && digits > 15) || (decimal && digits + 1 > 16))',
+    ('integer-sixteen-digits', ITEMS, '        if ((!decimal && digits > 15) || (decimal && digits + 1 > 16))',
      '        if ((!decimal && digits > 16) || (decimal && digits + 1 > 16))'),
-    ('decimal-four-places', POLICY, '    return fraction >= 1 && fraction <= 3;', '    return fraction >= 1 && fraction <= 4;'),
-    ('decimal-no-places', POLICY, '    return fraction >= 1 && fraction <= 3;', '    return fraction <= 3;'),
-    ('decimal-thirteen-digits', POLICY, '            if (digits > 12)\n                return false;', '            if (digits > 13)\n                return false;'),
-    ('lone-minus-taken', POLICY, '    if (!more(in) || !is_digit(peek(in)))\n        return false;\n    size_t digits',
+    ('decimal-four-places', ITEMS, '    return fraction >= 1 && fraction <= 3;', '    return fraction >= 1 && fraction <= 4;'),
+    ('decimal-no-places', ITEMS, '    return fraction >= 1 && fraction <= 3;', '    return fraction <= 3;'),
+    ('decimal-thirteen-digits', ITEMS, '            if (digits > 12)\n                return false;', '            if (digits > 13)\n                return false;'),
+    ('lone-minus-taken', ITEMS, '    if (!more(in) || !is_digit(peek(in)))\n        return false;\n    size_t digits',
      '    if (!more(in) || !is_digit(peek(in)))\n        return true;\n    size_t digits'),
     # The first document's policy.
     ('initial-ignores-the-origins', POLICY, '    return way_origin_same(creator, top_origin) ? top : WAY_COOP_UNSAFE_NONE;',

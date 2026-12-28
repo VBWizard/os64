@@ -492,8 +492,10 @@ script asks for is recorded and performed when its task has ended):
    of its pin, then the control state.
 7. The document, which checks that no pin is left.
 
-No `unload` handler runs. A page being left must not be able to keep a
-person there, and teardown must be bounded.
+Before step 1 the page is told that it is being left (LEAVING.md):
+`pagehide`, `visibilitychange` and `unload`, under one limit of time. A
+page being left must not be able to keep a person there, and teardown must
+be bounded.
 
 ## Where script runs, and how a page arrives
 
@@ -2739,7 +2741,7 @@ task ends `wrote N bytes`.
 | An id index kept by the verbs | `getElementById` as a walk is right and linear | a profile that shows it |
 | An empty document; a root that is not `html` | libflow's root and `doc->html`'s promise | a page that needs one |
 | `document.write` after the parse has ended | it replaces the document | a page that needs it |
-| `unload` and `beforeunload` | teardown must be bounded | a ruling that a page may delay leaving |
+| `beforeunload` | it asks the person a question from inside the call that navigates (LEAVING.md, LV.3) | that slice |
 | Namespaced attribute verbs | no caller until SVG is scripted | that |
 | A modal `alert`, `confirm` and `prompt` | each needs a loop nested inside a script; the first cut answers without waiting | a page that cannot be used without a real `confirm` |
 | A process per page | a different browser | tabs |
