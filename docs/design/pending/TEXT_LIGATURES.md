@@ -61,10 +61,18 @@ trace at resolution if needed. Keep account data and private URLs out of
 fixtures. If the menu uses a different table profile, revisit these bounds
 before widening the supported profile.
 
-In a live capture, the profile frame declared 86 faces and held zero
-font files. A retained run requested `Google Symbols` and drew in
-`DejaVu Sans`. That fallback explains visible names. An earlier frame's
-skipped WOFF2 rules do not identify the source for this one.
+**Live menu, 2026-12-29, build `02799663c`.** The profile frame declared
+86 faces and held zero font files. Its first reported source was face 76,
+`Google Symbols`, skipped for `format(woff2)`. The next 23 source lines
+covered other faces, so the report had room to show a second source for
+that rule. A retained run requested `Google Symbols` and drew in
+`DejaVu Sans`. That fallback explains the visible names. The format check
+runs before fetch, so the skipped source produces no fetch error.
+
+[PILE3 S9b](PILE3.md#web-fonts-slice-s9) is a loading prerequisite for
+this rule. After WOFF2 support, verify that the face opens, supplies the
+glyphs and joins the names. This capture cannot establish the font's
+table profile or whether its substitutions work.
 
 Yonder's `webfont.c` accepts plain SFNT and unwraps WOFF 1.
 `yonder.c` skips advertised WOFF2 and `make_sfnt` rejects a sniffed WOFF2.
@@ -345,8 +353,8 @@ page and open it with frames and diagnostics enabled. In QEMU both rows
 rendered as icons. After closing the window the record still paired
 `SymbolsTT` and `SymbolsW` with `Material Icons (joined ASCII)` in frame
 1 and reported open SFNT and WOFF files. The local page exercises known
-fonts. The live menu needs a separate check of what its frame requested
-and which face supplied its glyphs.
+fonts. The live menu uses a different family, as the frame capture above
+shows.
 
 The scripted browser fixture uses a synthetic face whose `fi` replacement
 is wider than its source. It checks arrival, emergency wrapping and
@@ -381,8 +389,8 @@ same worktree.
 | L3.3 Test host integration and build native binaries | Verified locally | — |
 | L4 Product proof | In progress | — |
 | L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | — |
-| L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu still shows names | — |
+| L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu blocked on S9b | — |
 | L4.3 Measure full layout before and after with real fonts. ADDED 2026-12-29 for review of heavy-page cost | Verified locally | — |
-| L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Live fallback confirmed, source pending | — |
+| L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Verified on hardware, WOFF2 skipped and DejaVu Sans used | — |
 | L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | — |
 | L4.6 Prioritize sources for sampled families across frames. ADDED 2026-12-29 because 73 faces in an earlier frame exhausted the source report before the menu | Passed on host and in QEMU | — |
