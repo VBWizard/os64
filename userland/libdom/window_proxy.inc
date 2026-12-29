@@ -186,8 +186,26 @@ static int window_frame_at(JSContext *ctx, DBrowsingContext *context, uint32_t i
     return *child || !(element->binding & D_BINDING_FRAME_REFUSED);
 }
 
-/* THE FRAME A NAME NAMES while the cluster has a hook (HTML's document-tree
- * child navigable target name property set): the first iframe of the
+/* WHETHER ITS NAME GIVES A CHILD, asked of the first child of `parent`
+ * called the name, whoever asks: a child whose document is same-origin with
+ * the parent's, by whatever name it is called; one of another origin while
+ * the name it is called is the one its iframe's name attribute reads, which
+ * the parent's own document wrote. A name such a child took for itself is
+ * its own and gives nothing. Chrome 159's rule; HTML's document-tree child
+ * navigable target name property set holds same-origin children alone
+ * (DIVERGENCES.md, "A cross-origin frame is found by the name its iframe
+ * gives it"). */
+static bool window_child_given(const DBrowsingContext *parent, const DBrowsingContext *child)
+{
+    const os64_dom_t *own = parent->window, *its = child->window;
+    if (own->binding_origin && its->binding_origin && way_origin_same(own->binding_origin, its->binding_origin))
+        return true;
+    const os64_html_attr_t *name = child->frame_element ? os64_html_attr_ns(child->frame_element, NULL, "name") : NULL;
+    return name && name->value && os64_strlen(name->value) == child->name_length &&
+        !os64_memcmp(name->value, child->name, child->name_length);
+}
+
+/* THE FRAME A NAME NAMES while the cluster has a hook: the first iframe of the
  * document tree, in tree order, whose frame is called `name`. A frame a
  * context holds is called by the context's name; a frame none holds yet by
  * its iframe's name attribute as it reads now; a frame the hook refused is
@@ -247,8 +265,8 @@ static int window_frame_named(JSContext *ctx, DBrowsingContext *context, const c
 }
 
 /* The frame a cross-origin reader reaches by name while the cluster has a
- * hook (window_frame_named), whether it may be reached depending on the
- * origin its context takes. */
+ * hook (window_frame_named); whether the name gives it is
+ * window_child_given's to say of the context it takes. */
 static int window_cross_frame(JSContext *ctx, DBrowsingContext *context, JSAtom key, bool make,
     DBrowsingContext **child)
 {
@@ -405,7 +423,8 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
     if (same) return JS_GetOwnProperty(ctx, desc, proxy->context->window->window->value, key);
     for (unsigned i = 0; i < 13; ++i)
         if (proxy->keys[i] == key) return window_cross_descriptor(proxy, ctx, source, i, desc);
-    /* A disallowed first duplicate suppresses later same-origin children.
+    /* The first child called the name decides (window_child_given): one it
+     * does not give hides a later child of the name, same-origin or not.
      * This compares target names only, never document IDs or arbitrary nodes.
      * While the cluster has a hook the children are the document tree's
      * frames (window_cross_frame); without one, the child contexts. */
@@ -416,7 +435,7 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
         /* A has-check of a frame no context holds makes nothing, and
          * answers as the same-origin path does for one (window_names.inc). */
         if (found && !child) return 1;
-        if (found && way_origin_same(child->window->binding_origin, proxy->context->window->binding_origin))
+        if (found && window_child_given(proxy->context, child))
             return window_child_descriptor(ctx, desc, child, false);
     } else for (DBrowsingContext *child = proxy->context->first_child; child; child = child->next_sibling) {
         if (!child->name_length) continue;
@@ -425,7 +444,7 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
         bool match = name == key;
         JS_FreeAtom(ctx, name);
         if (!match) continue;
-        if (way_origin_same(child->window->binding_origin, proxy->context->window->binding_origin))
+        if (window_child_given(proxy->context, child))
             return window_child_descriptor(ctx, desc, child, false);
         break;
     }

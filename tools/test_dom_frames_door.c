@@ -2857,6 +2857,113 @@ static void door_reader_name_cases(door_settled_fn settled)
     door_check(settled(), "frames door readers, names: teardown returns every allocation");
 }
 
+/* WHICH CHILD A NAME GIVES (window_child_given), a row a frame: `near` its
+ * document is the parent's origin, `named` its iframe's name attribute, NULL
+ * for none, `taken` a name its document gives itself, `asked` the name the
+ * two askers look up, `found` whether it gives this frame. Chrome 159 says
+ * the same of each, asked by the parent of itself and by a cross-origin
+ * child of its parent. */
+static const struct { bool near; const char *named, *taken, *asked; bool found; const char *what; } door_given[]={
+    {true, "near", NULL, "near", true, "a same-origin child"},
+    {false, "far", NULL, "far", true, "a cross-origin child"},
+    {false, NULL, "own", "own", false, "a cross-origin child with no name attribute, called what it calls itself"},
+    {true, NULL, "mine", "mine", true, "a same-origin child with no name attribute, called what it calls itself"},
+    {false, "left", "went", "left", false, "a cross-origin child that took another name, by its attribute"},
+    {false, "stayed", "came", "came", false, "a cross-origin child that took another name, by that name"},
+    {false, "first", "twice", "twice", false, "two cross-origin children of a name, the first by its own taking"},
+    {false, "twice", NULL, "twice", false, "and the second is hidden"},
+    {false, "pair", NULL, "pair", true, "two children of a name, the first cross-origin"},
+    {true, "pair", NULL, "pair", false, "and a same-origin second is hidden"},
+    {false, "both", NULL, "both", true, "a cross-origin child and an element of its name"},
+};
+#define DOOR_GIVEN (sizeof(door_given)/sizeof(door_given[0]))
+
+static void door_reader_given_cases(door_settled_fn settled, bool hooked)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    char html[2048] = "<!doctype html><html><head><title>given</title></head><body><img id=pic name=both><img name=hers>", text[512];
+    for (size_t i = 0; i < DOOR_GIVEN; i++) {
+        snprintf(text, sizeof(text), door_given[i].named ? "<iframe id=k%zu name=%s></iframe>" : "<iframe id=k%zu></iframe>",
+            i, door_given[i].named);
+        strcat(html, text);
+    }
+    strcat(html, "<iframe id=alert name=alert></iframe><iframe id=top name=top></iframe><iframe id=asker></iframe></body></html>");
+    door_check(door_open_showing(&page, true, true, html) && door_root(&page), "frames door names given: parent");
+    os64_js_realm_t *asker = NULL, *far = NULL;
+    static const char *const more[] = {"alert", "top", "asker"};
+    for (size_t i = 0; i < DOOR_GIVEN + 3; i++) {
+        bool row = i < DOOR_GIVEN, near = row && door_given[i].near;
+        char id[8];
+        snprintf(id, sizeof(id), "k%zu", i);
+        const char *named = row ? door_given[i].named : i == DOOR_GIVEN + 2 ? NULL : more[i - DOOR_GIVEN];
+        os64_dom_child_t child = door_child(&page, near ? &page.a : &page.b,
+            near ? "https://a.test/child" : "https://b.test/child");
+        door_check(child.state == OS64_DOM_CHILD_ACTIVE && os64_dom_context_create(page.cluster, page.context,
+            child.binding, door_find(page.document->document, row ? id : more[i - DOOR_GIVEN]),
+            named ? named : "", &out).context != NULL, "frames door names given: a child");
+        asker = child.realm;
+        if (i == 1) far = child.realm;
+        if (row && door_given[i].taken) {
+            snprintf(text, sizeof(text), "window.name='%s';", door_given[i].taken);
+            door_run(child.realm, text, "frames door names given: a child names itself");
+        }
+    }
+    DoorReader r = {.page = &page, .refuse = true};
+    if (hooked)
+        door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+            "frames door names given: the hook");
+    for (size_t i = 0; i < DOOR_GIVEN; i++) {
+        const char *n = door_given[i].asked;
+        char name[256];
+        snprintf(name, sizeof(name), "frames door names given%s: %s", hooked ? ", a hook" : "", door_given[i].what);
+        /* The own window: a miss is undefined. */
+        snprintf(text, sizeof(text), "assert((window['%s']===window[%zu])===%s&&(frames['%s']===window[%zu])===%s);",
+            n, i, door_given[i].found ? "true" : "false", n, i, door_given[i].found ? "true" : "false");
+        door_run(page.realm, text, name);
+        bool any = false;
+        for (size_t k = 0; k < DOOR_GIVEN; k++) any |= door_given[k].found && !strcmp(door_given[k].asked, n);
+        if (any)
+            snprintf(text, sizeof(text), "const p=parent;assert((p['%s']===p[%zu])===%s&&(p.frames['%s']===p[%zu])===%s);"
+                "assert(Reflect.has(p,'%s'));const d=Object.getOwnPropertyDescriptor(p,'%s');"
+                "assert(d.value===p['%s']&&d.configurable&&!d.enumerable&&!d.writable&&!Reflect.ownKeys(p).includes('%s'));"
+                "denied(()=>{p['%s']=1});denied(()=>delete p['%s']);",
+                n, i, door_given[i].found ? "true" : "false", n, i, door_given[i].found ? "true" : "false", n, n, n, n, n, n);
+        else
+            snprintf(text, sizeof(text), "const p=parent;denied(()=>p['%s']);denied(()=>Reflect.has(p,'%s'));"
+                "denied(()=>Object.getOwnPropertyDescriptor(p,'%s'));", n, n, n);
+        door_run(asker, text, name);
+        if (!any) {
+            snprintf(text, sizeof(text), "assert(window['%s']===undefined&&!('%s' in window))", n, n);
+            door_run(page.realm, text, name);
+        }
+    }
+    door_run(page.realm, "assert(typeof alert==='function'&&top===window&&window.length===14);",
+        "frames door names given: a Window's own names come before a child's");
+    door_run(asker, "assert(parent.alert===parent[11]&&parent.top===parent&&parent.length===14);denied(()=>parent.pic);",
+        "frames door names given: another origin is given a child called alert, its members before a child called top, no id");
+    /* The attribute changed: the frame is called what it was, which is no
+     * longer what the attribute reads. */
+    door_run(page.realm, "const k=document.getElementById('k1');k.setAttribute('name','elsewhere');"
+        "assert(window.far===undefined&&window.elsewhere===undefined);k.removeAttribute('name');assert(window.far===undefined)",
+        "frames door names given: the attribute changed or taken away under a cross-origin child");
+    door_run(asker, "denied(()=>parent.far);denied(()=>parent.elsewhere)",
+        "frames door names given: and asked from another origin");
+    door_run(page.realm, "document.getElementById('k1').setAttribute('name','far');assert(window.far===window[1]);"
+        "const k=document.getElementById('k0');k.setAttribute('name','elsewhere');"
+        "assert(window.near===window[0]&&window.elsewhere===undefined)",
+        "frames door names given: the attribute put back; a same-origin child is given by the name it is called");
+    door_run(far, "window.name='hers'", "frames door names given: a cross-origin child takes an element's name");
+    door_run(page.realm, "assert(window.hers===document.querySelector('[name=hers]')&&window.far===undefined)",
+        "frames door names given: and the name goes on giving the element");
+    door_run(asker, "denied(()=>parent.hers)", "frames door names given: which another origin is not given");
+    door_run(far, "window.name='far'", "frames door names given: the child takes its attribute's name back");
+    door_run(asker, "assert(parent.far===parent[1])", "frames door names given: and is given by it again");
+    door_check(r.calls == 0, "frames door names given: every frame had its context");
+    door_close(&page);
+    door_check(settled(), "frames door names given: teardown returns every allocation");
+}
+
 static const char door_reader_html[] =
     "<!doctype html><html><head><title>readers</title></head><body>"
     "<iframe id=one name=first></iframe><iframe id=two name=second></iframe><div id=host></div></body></html>";
@@ -7735,6 +7842,8 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_navigation_cases(settled);
     door_follow_cases(settled);
     door_reader_name_cases(settled);
+    door_reader_given_cases(settled, false);
+    door_reader_given_cases(settled, true);
     door_reader_removal_cases(settled);
     door_reader_nested_cases(settled);
     door_reader_move_cases(settled);

@@ -341,6 +341,29 @@ page's script can see them.
   and says which in one FAILED line on the page's record (`frame: not
   admitted: ...`; yonder.c § Frames, IFRAME.md F.7.4 as built). Other
   browsers keep making frames past any such count.
+- **A cross-origin frame is found by the name its iframe gives it.** HTML's
+  set of names a window answers for its frames holds the children whose
+  document is same-origin with the window's own, so by the standard
+  `window["name"]` misses a cross-origin child and `parent["name"]` throws.
+  Chrome 159 and Firefox 161 both give the child, to the window itself and
+  to a frame of any origin asking its parent, and neither passes WPT's
+  `cross-origin-named-access.sub.html` (at a699fb16, served to each: Chrome
+  fails its first two tests and passes the third; Firefox fails all three).
+  libdom gives it as Chrome does: a child is given by its name when it is
+  same-origin with its parent, or while the name it is called is the one its
+  iframe's `name` attribute reads. The two browsers part after a rename: a
+  name a cross-origin child gave itself is given by Firefox to a
+  cross-origin asker and by Chrome to nobody, and a same-origin child whose
+  attribute changed keeps its old name in Chrome and takes the new one in
+  Firefox. Of two children called one name the first decides, given or not.
+  It lets nobody reach a window they could not: the same child is
+  `parent[0]`, and a name the child chose for itself stays unread. The
+  frames-f3 kit's `sibname/` holds the captures (window_proxy.inc
+  `window_child_given`; IFRAME_F4_WINDOW_PROXY.md).
+- **`"name" in parent` answers across origins.** For a parent of another
+  origin with a frame of that name, the has-check answers true, as Firefox
+  161 does and as HTML's algorithm reads (its own-property step finds the
+  frame); Chrome 159 throws SecurityError there.
 - **A frame runs its timers, messages, animation frames and animations'
   update step, and nothing else of its loop.** With `frames = on` a
   frame's window takes turns with the page's in yonder's loop, one task a
