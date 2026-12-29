@@ -24863,6 +24863,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
 #include "test_yonder_stopped.inc"
+#include "test_yonder_sheet_failed.inc"
 #include "test_yonder_sheet_rules.inc"
 #include "test_yonder_sheet_disabled.inc"
 #include "test_yonder_workers_page.inc"
@@ -25194,8 +25195,11 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_SHEET_RULES_ONLY")) {
-        /* A `style`'s sheet following its rules, and a sheet turned off,
-         * alone (test_yonder_sheet_rules.inc, test_yonder_sheet_disabled.inc). */
+        /* The page's sheets alone: one that failed, on the record
+         * (test_yonder_sheet_failed.inc), a `style`'s sheet following its
+         * rules (test_yonder_sheet_rules.inc), and a sheet turned off
+         * (test_yonder_sheet_disabled.inc). */
+        sheet_failed_cases();
         sheet_rules_cases();
         sheet_disabled_cases();
         os64_text_font_release(probe_font);
@@ -25511,6 +25515,7 @@ int main(void)
     shadow_style_cases();
     adopted_style_cases();
     adopted_refused_join_cases();
+    sheet_failed_cases();
     sheet_rules_cases();
     sheet_disabled_cases();
     worker_page_cases();

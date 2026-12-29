@@ -205,6 +205,11 @@ class TallyCases(unittest.TestCase):
         self.assertIn('https://a.test/', lines[3])
         self.assertRegex(out, r'\n +2 +1 +2  picture: HTTP 404\n')
 
+    def test_a_failed_sheet_is_ranked_by_its_reason(self):
+        self.assertEqual(tally.failure_key('sheet', 'https://a.test/a.css: HTTP 404'), ('sheet', 'HTTP 404'))
+        self.assertEqual(tally.failure_key('sheet', 'http://a.test/b.css: refused: mixed content'),
+                         ('sheet', 'refused: mixed content'))
+
 
 if __name__ == '__main__':
     unittest.main()

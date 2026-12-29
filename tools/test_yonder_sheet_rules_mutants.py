@@ -4,10 +4,11 @@ sheet (docs/design/pending/SHEET_RULES.md § 6): the door that asks libdom,
 the pair the entry keeps, the parse shared by the pair or the text, the
 copy of the joined text, `told` carried by the sheet, the imports of a
 changed sheet, a NULL text left out, and sheets_stale at arrival and at a
-frame's first gathering; and to a sheet turned off and a link enabled
-(§ 8) — against the scripted host's sheet_rules_cases and
-sheet_disabled_cases (tools/test_yonder_sheet_rules.inc and
-test_yonder_sheet_disabled.inc), frames off and on. A mutant is CAUGHT
+frame's first gathering; to a sheet turned off and a link enabled (§ 8);
+and to a failed sheet's line on the record — against the scripted host's
+sheet_rules_cases, sheet_disabled_cases and sheet_failed_cases
+(tools/test_yonder_sheet_rules.inc, test_yonder_sheet_disabled.inc and
+test_yonder_sheet_failed.inc), frames off and on. A mutant is CAUGHT
 when they fail, MISSED when they pass, which means a test is missing and
 gets written. A build failure is neither.
 
@@ -26,6 +27,8 @@ import sys
 
 YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
+SHEET = 'userland/apps/yonder/sheet.c'
+PRELOAD = 'userland/apps/yonder/style_preload.inc'
 CASES = 'bash tools/test_yonder_scripts_host.sh'
 TIMEOUT = 1800
 
@@ -89,6 +92,37 @@ mutants = [
     ('frame-first-gather-never-restages', YONDER,
      '        bool stale = sheets_stale(c);',
      '        bool stale = false;'),
+    # A failed sheet's line.
+    ('failed-sheet-keeps-its-query', YONDER,
+     "(shown == name || (shown[n] != '?' && shown[n] != '#'))",
+     "(shown == name || shown[n] != '#')"),
+    ('failed-sheet-owes-every-time', YONDER,
+     '    if (diag == g.page.diag && yonder_diag_failed_lines(diag) != lines)\n        g.page.record_owed = true;',
+     '    if (diag == g.page.diag && lines != UINT32_MAX)\n        g.page.record_owed = true;'),
+    ('failed-sheet-owes-on-the-stage', YONDER,
+     '    if (diag == g.page.diag && yonder_diag_failed_lines(diag) != lines)\n        g.page.record_owed = true;',
+     '    if (diag == g.page.diag && yonder_diag_failed_lines(diag) != lines)\n        page_root(p)->record_owed = true;'),
+    ('failed-preload-said-twice', YONDER,
+     '(preload->failure_said || !preload_consumer_valid(preload))', '(!preload_consumer_valid(preload))'),
+    ('changed-link-said-as-failed', YONDER,
+     '(preload->failure_said || !preload_consumer_valid(preload))', '(preload->failure_said)'),
+    ('older-request-said-as-failed', YONDER,
+     '    if (!link_asked_again(p, link))\n        sheet_failed_note(p, url, why);', '    sheet_failed_note(p, url, why);'),
+    ('older-requests-import-said-as-failed', YONDER,
+     '    while (link->importer >= 0)\n        link = p->sheets[link->importer];\n', ''),
+    ('changed-preload-said-as-failed', PRELOAD,
+     'if (!entry->failure_said && preload_event_valid(entry)) {', 'if (!entry->failure_said) {'),
+    ('changed-preloads-failure-is-lost', PRELOAD,
+     ' : "no memory to fetch it");\n            entry->failure_said = true;\n        }\n',
+     ' : "no memory to fetch it");\n        }\n        entry->failure_said = true;\n'),
+    ('refused-file-said-as-a-sheet', YONDER,
+     '        if (!way_file_refused(&job->hooks.metadata.origin, job->url))\n            sheet_failed_said(',
+     '        if (true)\n            sheet_failed_said('),
+    ('a-status-is-no-reason', SHEET, '        if (!answered)\n', '        if (false)\n'),
+    ('a-preloads-reason-is-lost', PRELOAD,
+     '        os64_strcopy(job->input_why, sizeof(job->input_why), response->why);\n', ''),
+    ('a-preload-that-came-is-said', PRELOAD,
+     '    if (!entry->fetched) {\n        entry->failure_said', '    if (true) {\n        entry->failure_said'),
     # A sheet turned off (§ 8; tools/test_yonder_sheet_disabled.inc).
     ('off-still-applies', YONDER,
      '        if (yonder_scripts_sheet_disabled(scripts, one->node)) {', '        if (false) {'),
