@@ -1712,7 +1712,11 @@ each was a page dying on something that browsers have had since the 2000s.
   says that. A failed sheet is asked for again at each rebuild, so the
   count is the times it failed. A preload has a line when its element is
   told `error`; one that came and is no CSS is told `load`, and the line
-  is the sheet's that uses it. A file the page may not read has its
+  is the sheet's that uses it. What became of a request the page itself
+  gave up is no failure and has no line: its preload or link changed or
+  removed before the answer, or the link disabled and enabled, which asks
+  for it again; nor has one cancelled by a rebuild or a departure, whose
+  answer never comes back. A file the page may not read has its
   `FAILED file` line alone. A frame's sheet is on its page's record, as
   its pictures are, without the frame's name.
 

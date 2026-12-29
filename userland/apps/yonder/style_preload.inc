@@ -251,12 +251,14 @@ static void preloads_start(Page *p)
             entry->settled = true;
             preload_refused(p, "style preload: request could not be submitted");
             sheet_failed_note(p, resolved, "no memory to ask for it, or no worker");
+            entry->failure_said = true;
         }
     }
     preloads_tell(p);
 }
 
 static void sheet_owe(Page *p, Sheet *sh, bool failed);
+static void sheet_failed_said(Page *p, const Sheet *sh, const char *url, const char *why);
 
 static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
 {
@@ -286,9 +288,7 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
 refused:
     sh->waiting = false;
     if (sh->holds) p->sheets_waiting--;
-    // A preload that did not come has had its line.
-    if (entry->fetched)
-        sheet_failed_note(p, entry->url, "no memory to read it, or no worker");
+    sheet_failed_said(p, sh, entry->url, "no memory to read it, or no worker");
     sheet_owe(p, sh, true);
 }
 
@@ -352,10 +352,18 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     entry->id = 0;
     entry->settled = true;
     entry->fetched = got != NULL && got->fetched;
-    // Its element is told `error`. One that came and is no CSS is told
-    // `load`, and is the failure of the sheet that uses it, if one does.
-    if (!entry->fetched && !way_file_refused(&job->hooks.metadata.origin, job->url))
-        sheet_failed_note(p, job->url, got != NULL ? got->why : "no memory to fetch it");
+    // A failure is said here as its element is told `error`. One whose
+    // element was changed or removed since is told nothing, and the failure
+    // is the sheet's that uses it, if one does (sheet_failed_said), as it is
+    // for one that came and is no CSS, which is told `load`. A refused file
+    // has its own line.
+    if (!entry->fetched) {
+        entry->failure_said = way_file_refused(&job->hooks.metadata.origin, job->url);
+        if (!entry->failure_said && preload_event_valid(entry)) {
+            sheet_failed_note(p, job->url, got != NULL ? got->why : "no memory to fetch it");
+            entry->failure_said = true;
+        }
+    }
     if (got != NULL) {
         entry->response = os64_malloc(sizeof(*entry->response));
         if (entry->response != NULL) {

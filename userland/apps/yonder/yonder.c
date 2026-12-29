@@ -1080,6 +1080,7 @@ typedef struct {
     uint64_t version, consumer_version;
     os64_work_id_t id;
     bool active, consumer_active, settled, told, consumed, body_dropped, fetched;
+    bool failure_said;              // its failure is on the record: the sheet that uses it adds none
     yonder_sheet_t *response;
 } StylePreload;
 struct Preloads {
@@ -16950,6 +16951,23 @@ static bool link_asked_again(const Page *p, const Sheet *sh)
            yonder_scripts_link_enabled(page_host(p), sh->node) > sh->asked_at;
 }
 
+// The line for an entry whose request ended with no CSS (sheet_failed_note),
+// unless there is no failure to tell of: the page changed or removed the
+// link its preload was for, or asked for the link, or the link that imports
+// it, again since, and what became of the older request is nothing to it; or
+// the preload has said it.
+static void sheet_failed_said(Page *p, const Sheet *sh, const char *url, const char *why)
+{
+    StylePreload *preload = sh->preload > 0 && p->preloads != NULL ? &p->preloads->entries[sh->preload - 1] : NULL;
+    if (preload != NULL && (preload->failure_said || !preload_consumer_valid(preload)))
+        return;
+    const Sheet *link = sh;
+    while (link->importer >= 0)
+        link = p->sheets[link->importer];
+    if (!link_asked_again(p, link))
+        sheet_failed_note(p, url, why);
+}
+
 // A sheet's verdict owed to its element as `load`, or `error` when it will
 // not be in the cascade, once, by the scripts serving its page
 // (LOAD_EVENTS.md § 3.2). An `@import`'s or a constructed sheet names no
@@ -17468,10 +17486,8 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     Sheet *sh = p->sheets[job->index];
     if (!sh->waiting)
         return;
-    bool link_changed = sh->preload > 0 && p->preloads != NULL &&
-                        !preload_consumer_valid(&p->preloads->entries[sh->preload - 1]);
-    if (link_changed)
-        got = NULL;
+    if (sh->preload > 0 && p->preloads != NULL &&
+        !preload_consumer_valid(&p->preloads->entries[sh->preload - 1])) got = NULL;
     preload_consumed(p, sh);
     // Kept as the page received it, a sheet that failed as a failure,
     // beside the record of the page it is for: the stream's page has none
@@ -17491,16 +17507,15 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     if (sh->holds)
         p->sheets_waiting--;
     if (got == NULL || !got->ok) {
-        // A file this page may not read has its own line, and a preload that
-        // did not come has had one (preload_arrived).
-        if (!(job->input_present && !job->input_fetched) && !way_file_refused(&job->hooks.metadata.origin, job->url))
-            sheet_failed_note(p, sh->asked != NULL ? sh->asked : job->url, got != NULL ? got->why
-                              : link_changed ? "its link changed before it was read" : "no memory to fetch it");
+        // A file this page may not read has its own line.
+        if (!way_file_refused(&job->hooks.metadata.origin, job->url))
+            sheet_failed_said(p, sh, sh->asked != NULL ? sh->asked : job->url,
+                              got != NULL ? got->why : "no memory to fetch it");
         sheet_owe(p, sh, true);
     } else {
         sh->source = sheet_parse_new();
         if (!sh->source) {
-            sheet_failed_note(p, sh->asked != NULL ? sh->asked : job->url, "no memory to read it");
+            sheet_failed_said(p, sh, sh->asked != NULL ? sh->asked : job->url, "no memory to read it");
             sheet_owe(p, sh, true);
             return;
         }
