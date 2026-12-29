@@ -19385,8 +19385,9 @@ static uint64_t frames_view_waits(void) {
  * out no settle moves the clock to a wait. */
 static const char *s_frames_slow_url;
 /* The frames' turns, their loads and the root's turn, until a round runs
- * nothing and leaves nothing (script_followup); a frame's view step owed but not yet due is waited for as the
- * loop waits, the clock moved on to it. */
+ * nothing and leaves nothing (script_followup); a frame's view step owed
+ * but not yet due is waited for as the loop waits, the clock moved on to
+ * it. */
 static bool frames_offered_first;   /* each pass's task offered the frames before the page */
 static void frames_scripts_settle(void) {
     for (int round=0;round<400;round++) {
