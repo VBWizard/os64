@@ -5078,6 +5078,11 @@ bool yonder_scripts_births(yonder_scripts_t *s, os64_js_outcome_t *out)
     return true;
 }
 
+bool yonder_frame_reactions_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_reactions_run(f->own, out);
+}
+
 bool yonder_frame_births_fire(yonder_frame_t *f, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_births(f->own, out);
