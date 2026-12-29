@@ -2716,13 +2716,14 @@ serve nothing else, draw their faces — S9b's page uses the preset.
 
 | S9b task | Status | PR |
 |---|---|---|
-| S9b WOFF2 static web fonts | In review | #1091 |
+| S9b WOFF2 static web fonts | Done | #1091 |
 | S9b.1 Pin Brotli, review and port the FreeType reader | Done | #1091 |
 | S9b.1a Backport dd5a2c3. ADDED 2026-12-29 because upstream corrected reconstructed glyph lengths after the pin | Done | #1091 |
 | S9b.2 Add the optional backend operation and bound scratch memory | Done | #1091 |
 | S9b.3 Select and decode sources in Yonder and its frames | Done | #1091 |
 | S9b.4 Verify licensed fixtures, allocation recovery and native build | Done | #1091 |
 | S9b.5 Check the guest gallery and live pages on hardware | Passed | #1091 |
+| S9b.6 Test transformed `hmtx` reconstruction. ADDED 2026-12-29 because the four fixtures use untransformed metrics ([review](https://github.com/VBWizard/os64/pull/1091#discussion_r5090710110)). Check advances and side bearings for flags 1, 2 and 3, and rejection of flags 0 and a truncated array. | Deferred to variable WOFF2 | — |
 
 The S9b guest checks use the Chrome on Windows preset. Open
 `tools/pages/ligatures.html` with the [three Material Icons copies](TEXT_LIGATURES.md#guest-page).
@@ -2731,6 +2732,11 @@ in the guest or serve it over HTTP with `tools/pages_serve.py`. Both routes
 loaded Material Icons (128,352 bytes) and Inconsolata (17,664 bytes)
 as WOFF2 from Google Fonts in the December 29 QEMU run. The stylesheet's
 unsupported `direction` property was reported separately.
+
+On 2026-12-29 one QEMU guest stopped responding after closing the
+kudakurage.com WOFF 1 page. Yonder had exited with status 0. A fresh
+guest repeated the visit, exit and sync, then passed `fonttest` and
+`texttest`. The cause remains unknown.
 
 The hardware check on build `9c27f9eef` passed the local WOFF2 icon row,
 the live Google Fonts page, the [Materialize gallery](https://materializecss.com/icons.html)
