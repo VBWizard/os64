@@ -3826,7 +3826,9 @@ static void argument_limit_cases(void)
     }
 }
 
-/* A recursion passing ten values by apply, ten thousand calls deep. */
+/* A recursion passing ten values by apply, ten thousand calls deep, on a
+ * stack that has room for it. yonder's own stack ends one near 930 calls
+ * (measured on a host build), so there the bound is never what stops it. */
 enum { WRAPPER_STACK_BYTES = 400 << 20 };
 static void *wrapper_recursion_thread(void *unused)
 {
