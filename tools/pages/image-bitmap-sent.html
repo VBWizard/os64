@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pictures a script sends</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
+main{max-width:900px;margin:12px auto;padding:0 16px}
+h1{font-size:25px;margin:0 0 6px}p{margin:8px 0}
+.row{display:flex;align-items:center;gap:14px;margin:8px 0;padding:8px 12px;background:#f7fafb}
+.row p{flex:1;margin:0}
+canvas{display:block;background:#fff}
+.box{width:170px;padding:15px 10px;box-sizing:border-box;background:#f0c8c4;font-size:15px}
+.box.right{background:#cfe8cf}
+#said{padding:8px 12px;background:#f7fafb;font-weight:bold}
+</style>
+<main>
+<h1>Pictures a script sends</h1>
+<p>Each line has two pictures. The left one is drawn the ordinary way. The
+right one was copied, or sent to a worker (a script that runs beside the page)
+and back, before it was drawn.</p>
+<p><b>What to do</b>, with scripts on: nothing to press. Look along each line.
+<b>The two pictures must look the same</b>, and the box at the end turns green.
+A browser that cannot do it leaves the right one empty and the box red.</p>
+<div class="row"><p><b>1.</b> A copy, drawn after the picture it was copied from
+was thrown away.</p></div>
+<div class="row"><p><b>2.</b> A copy sent to a worker, which turned it upside
+down and sent it back.</p></div>
+<div class="row"><p><b>3.</b> The picture itself handed to a worker, which cut the
+house out. The page has it no more.</p></div>
+<div class="row"><p><b>4.</b> Made by a worker, from the bytes of a PNG file.</p></div>
+<p id="said">0 of 4 are right</p>
+</main>
+<script>
+var right = 0;
+function canvas(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+function picture() {
+  var c = canvas(120, 80), x = c.getContext('2d');
+  function box(colour, l, t, w, h) { x.fillStyle = colour; x.fillRect(l, t, w, h); }
+  box('#9cc9ee', 0, 0, 120, 55); box('#6fae5c', 0, 55, 120, 25);
+  box('#f5c518', 92, 6, 18, 18); box('#f58f18', 97, 11, 8, 8);
+  box('#b5483a', 20, 25, 40, 12); box('#efe3c8', 24, 37, 32, 28);
+  box('#5b3a24', 42, 47, 9, 18); box('#3d6d9c', 28, 43, 9, 9);
+  return c;
+}
+function row(number, w, h, plain, held) {
+  var line = document.querySelectorAll('.row')[number - 1], a = canvas(w, h), b = canvas(w, h);
+  var box = document.createElement('div');
+  box.className = 'box';
+  box.textContent = 'waiting';
+  line.append(a, b, box);
+  plain(a.getContext('2d'));
+  function end(good, words) {
+    box.textContent = words;
+    if (!good) return;
+    box.className = 'box right';
+    document.getElementById('said').textContent = ++right + ' of 4 are right';
+  }
+  if (!window.createImageBitmap) { end(false, 'this browser has no such thing'); return; }
+  held().then(function (bitmap) {
+    b.getContext('2d').drawImage(bitmap, 0, 0);
+    var one = a.getContext('2d').getImageData(0, 0, w, h).data, other = b.getContext('2d').getImageData(0, 0, w, h).data;
+    var same = one.every(function (v, i) { return v === other[i]; });
+    end(same, same ? 'the same' : 'not the same');
+  }).catch(function (e) { end(false, e.name + ': ' + e.message); });
+}
+var whole = picture();
+var worker = new Worker(URL.createObjectURL(new Blob(['(' + function () {
+  onmessage = function (e) {
+    var ask = e.data;
+    new Promise(function (go) {
+      go(ask.cut ? createImageBitmap(ask.from, 16, 23, 48, 44) :
+         createImageBitmap(ask.from, {imageOrientation: ask.over ? 'flipY' : 'from-image'}));
+    }).then(function (made) { postMessage({id: ask.id, made: made}, [made]); },
+            function (e) { postMessage({id: ask.id, refused: e.name + ': ' + e.message}); });
+  };
+} + ')()'])));
+var asked = {};
+worker.onmessage = function (e) {
+  if (e.data.made) asked[e.data.id].go(e.data.made);
+  else asked[e.data.id].no({name: 'in the worker', message: e.data.refused});
+};
+function ask(message, hand) {
+  return new Promise(function (go, no) {
+    asked[message.id] = {go: go, no: no};
+    worker.postMessage(message, hand || []);
+  });
+}
+row(1, 120, 80, function (x) { x.drawImage(whole, 0, 0); }, function () {
+  return createImageBitmap(whole).then(function (first) {
+    var copy = structuredClone(first);
+    first.close();
+    return copy;
+  });
+});
+row(2, 120, 80, function (x) { x.translate(0, 80); x.scale(1, -1); x.drawImage(whole, 0, 0); }, function () {
+  return createImageBitmap(whole).then(function (first) { return ask({id: 2, from: first, over: true}); });
+});
+row(3, 48, 44, function (x) { x.drawImage(whole, 16, 23, 48, 44, 0, 0, 48, 44); }, function () {
+  return createImageBitmap(whole).then(function (first) {
+    var answer = ask({id: 3, from: first, cut: true}, [first]);
+    if (first.width !== 0) throw {name: 'not handed over', message: 'the page still has it'};
+    return answer;
+  });
+});
+row(4, 120, 80, function (x) { x.drawImage(whole, 0, 0); }, function () {
+  var file = atob(whole.toDataURL().split(',')[1]);
+  return ask({id: 4, from: new Blob([Uint8Array.from(file, function (c) { return c.charCodeAt(0); })])});
+});
+</script>
