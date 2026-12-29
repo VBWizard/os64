@@ -10,7 +10,7 @@ appends the body to <report>; GET /hold?c=C answers a gif once C's DONE
 line came (at most 300 s), which holds the page's load and so Chrome's
 --dump-dom. A query's csp=, ro= and h= add an enforced policy line, a
 Report-Only one and any "Name: value" line of their own to that one answer
-(the hand pages' grammar and reporting cases). POST /csp_report?c=C appends
+(the hand pages' grammar and reporting cases); status= is its status. POST /csp_report?c=C appends
 one line to <report>: C, the content type and the body a browser sent for a
 report-uri or report-to. A <!--PAUSE--> in a page cuts it in two: the second
 piece is sent PAUSE seconds after the first, with no Content-Length."""
@@ -93,7 +93,7 @@ class H(http.server.BaseHTTPRequestHandler):
                        for h, p in MODES[parts[0]] if h == META)
         if ext == '.html':
             body = body.replace(b'<!--META-->', meta.encode())
-        self.answer(200, KINDS.get(ext, 'application/octet-stream'), body, headers)
+        self.answer(int(q.get('status', 200)), KINDS.get(ext, 'application/octet-stream'), body, headers)
 
     def do_POST(self):
         url = urllib.parse.urlsplit(self.path)

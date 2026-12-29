@@ -62,6 +62,13 @@ static const char *const kChromeNavigate =
     "Connection, Content-Length, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
     "Upgrade-Insecure-Requests, Content-Type, User-Agent, Origin, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, "
     "Sec-Fetch-User, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
+// One the browser itself starts (WAY_ORDER_BROWSER): a POST's Content-Type
+// after its Origin, over HTTP/1.1 and HTTP/2 alike (the kit's
+// frames-f3/named chrome_swap and chrome_swap_more; Chrome 159).
+static const char *const kChromeBrowser =
+    "Connection, Content-Length, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
+    "Upgrade-Insecure-Requests, User-Agent, Origin, Content-Type, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, "
+    "Sec-Fetch-User, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language";
 // A page's own requests, no-cors and cors alike (capture-02..06, -08),
 // and a worker's, which carry no hints and keep the rest in these places
 // (WORKERS.md § Fetch).
@@ -145,30 +152,37 @@ static const yonder_agent_preset_t kPresets[] = {
      "Chrome/" YONDER_NUMBER(YONDER_CHROME_MAJOR) ".0.0.0 Safari/537.36",
      {.hints = s_chrome_hints,
       .language = "en-US,en;q=0.9", .fresh_cache_control = "max-age=0", .keep_alive = true,
-      .script_origin = true,    // Chrome 159, captured: every module of a page, whoever asks for it
+      .element_origin = true,   // Chrome 159, captured: scripts, modules, sheets, pictures; not media or fetch()
+      .post_origin = true,      // Chrome 159, captured: under no-referrer, and from https to loopback http
+      .unload_asks = true,      // Chrome 159, captured: no header, and no unload
       // capture-01 (a navigation), -02 (style), -03 (script), -04 (image),
       // -05 (fetch); a worker's script, workers/capture3.
       .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
                  [WAY_DEST_STYLE] = "text/css,*/*;q=0.1", [WAY_DEST_SCRIPT] = "*/*",
                  [WAY_DEST_IMAGE] = "image/*,*/*;q=0.8", [WAY_DEST_EMPTY] = "*/*", [WAY_DEST_WORKER] = "*/*",
                  [WAY_DEST_ICON] = "image/*,*/*;q=0.8"},
-      .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_NO_CORS] = kChromeRequest,
+      .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_BROWSER] = kChromeBrowser,
+                [WAY_ORDER_NO_CORS] = kChromeRequest,
                 [WAY_ORDER_CORS] = kChromeRequest, [WAY_ORDER_PREFLIGHT] = kChromePreflight,
                 [WAY_ORDER_WORKER] = kChromeWorker},
       .h2 = &kChromeH2,
       .h2_weight = {[WAY_DEST_DOCUMENT] = 256, [WAY_DEST_STYLE] = 256, [WAY_DEST_SCRIPT] = 220,
                     [WAY_DEST_IMAGE] = 183, [WAY_DEST_EMPTY] = 220, [WAY_DEST_IFRAME] = 220,
-                    [WAY_DEST_ICON] = 220},
-      // A page's icon: a picture's lines with a fetch's priority
-      // (PAGE_ICON.md § The request).
+                    [WAY_DEST_BEACON] = 110, [WAY_DEST_ICON] = 220},
+      // A beacon's line is Chrome 159's, captured; its weight is the one
+      // Chrome's own steps give u=4 (256, 220, 183 for u=0, 1, 2). A page's
+      // icon is a picture's lines with a fetch's priority (PAGE_ICON.md
+      // § The request).
       .h2_priority = {[WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=0", [WAY_DEST_SCRIPT] = "u=1",
                       [WAY_DEST_IMAGE] = "u=2, i", [WAY_DEST_EMPTY] = "u=1, i",
-                      [WAY_DEST_IFRAME] = "u=1, i", [WAY_DEST_ICON] = "u=1, i"}}},
+                      [WAY_DEST_IFRAME] = "u=1, i", [WAY_DEST_BEACON] = "u=4, i",
+                      [WAY_DEST_ICON] = "u=1, i"}}},
     {"Firefox on Windows",
      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0",
      {.language = "en-US,en;q=0.9", .keep_alive = true,
       .priority = {[WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
                    [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
+                   [WAY_DEST_BEACON] = "u=6",       // Firefox 161, captured
                    [WAY_DEST_ICON] = "u=6"},
       // run1-overwritten/capture-09 (a navigation), -02 (style), -03
       // (script), -04 (image), -05 (fetch).

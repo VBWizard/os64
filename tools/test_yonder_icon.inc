@@ -284,6 +284,8 @@ static void ic_pages_case(void) {
     ic_asks("file:///i.png","another file among them");
     ic_page(IC_SITE "/p","<link rel=icon href=file:///i.png>");
     ic_asks("","and a site's page asks for no file");
+    const char *fact=yonder_diag_fact_value(g.page.diag,"icon");
+    check(fact!=NULL && strstr(fact,YONDER_LOCAL_REFUSED_WHY)!=NULL,"icon: and its record says why");
     ic_drop();
 
     fake_fetch_reset();

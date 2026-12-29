@@ -252,7 +252,8 @@ rectangle. The call returns `Promise<ScrollResult>` and the promise
 resolves with `{interrupted: false}` at the binding's next view step
 (the view provider's `step_owed` tells the host one is owed for each
 promise kept, whatever moved and whatever the target, and
-`os64_dom_view_owed` answers a host that asks).
+`os64_dom_view_owed`, which says whether the step has anything to tell,
+counts it for a host that asks).
 `scrollIntoViewIfNeeded` (slice 5) is planned on the same verb, with a test
 of its own for whether the rectangle is wholly inside each container.
 
@@ -1543,10 +1544,11 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
 - **Where Chrome and Firefox differ, Chrome's answer** (the kit's
   `members/reports/hattr-chrome.txt` and `hattr-firefox.txt`, one page,
   `members/pages/hattr.html`, in both): Chrome compiles no `onbeforematch`
-  content attribute and no body `onunload` one, and none for the media
-  four; Firefox compiles all of those. Neither compiles the body's gamepad
-  pair, and Pointer Lock's two and window's four have no content attribute
-  in either.
+  content attribute, and none for the media four; Firefox compiles all of
+  those. Chrome compiles a body's `onunload` only where the page may hear
+  `unload` (LEAVING.md), which that page's response did not allow. Neither
+  compiles the body's gamepad pair, and Pointer Lock's two and window's four
+  have no content attribute in either.
 - **The modern table** gains a row with no installer listing window's new
   names (event.c installs them under the switch), and the selection row
   lists `onselect`, the one new type a feature of yonder's raises.

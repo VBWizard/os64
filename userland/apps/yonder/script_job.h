@@ -14,6 +14,7 @@
 #include "fetch/fetch.h"
 #include "jobs.h"
 #include "way/cache.h"
+#include "way/origin.h"
 #include "way/way.h"
 
 // A job's peak: the body, and the decoded text (up to three bytes a byte
@@ -44,6 +45,12 @@ typedef struct {
     // classic script").
     char fallback[32];
     way_hooks_t hooks;              // the page's cookies, its Referer, who asks, the cache
+    // Its element has a crossorigin attribute: from the network it is a CORS
+    // request, sent with `credentials`, which a server that does not let the
+    // page's origin read it refuses. `prohibits_mixed` is way_request_t's.
+    bool cors;
+    way_credentials_t credentials;
+    bool prohibits_mixed;
     // A blob: address's entry (BLOB_URLS.md), held: the source is read
     // from its bytes in place, and yonder_script_release lets it go.
     struct os64_dom_blob *blob;
@@ -66,9 +73,12 @@ typedef struct {
     // A worker's own script's: its response's policies (way/csp.h), held;
     // NULL for none, and for every other script.
     way_csp_list_t *policies;
-    // Its response's Referrer-Policy, WAY_POLICY_UNSAID for none and for a
-    // body no response brought.
+    // Its response's Referrer-Policy, which is a worker's own: UNSAID for
+    // none, for a body no response brought, and for a CORS request's.
     way_policy_t policy;
+    // Why a CORS request's answer was refused or did not come, for the
+    // page's record (yonder_fetched_t.why); "" for anything else.
+    char why[256];
 } yonder_script_t;
 
 int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);

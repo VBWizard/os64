@@ -2754,6 +2754,7 @@ static void agent_identity_cases(void)
     static const char *const firefox_rows[WAY_DESTS] = {
         [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
         [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
+        [WAY_DEST_BEACON] = "u=6",      // Firefox 161's, off a server's log for a page of ours
         [WAY_DEST_ICON] = "u=6",
     };
     // A page's icon is a picture to the server but for its priority, by
@@ -2790,6 +2791,9 @@ static void agent_identity_cases(void)
            chrome->identity.h2_weight[WAY_DEST_IFRAME] == 220 &&
                strcmp(chrome->identity.h2_priority[WAY_DEST_IFRAME], "u=1, i") == 0 &&
                firefox->identity.h2_weight[WAY_DEST_IFRAME] == 22, NULL);
+    expect_text("identity: Chrome's line for a beacon over HTTP/2, captured",
+                chrome->identity.h2_priority[WAY_DEST_BEACON], "u=4, i");
+    expect("identity: and the weight that goes with it", chrome->identity.h2_weight[WAY_DEST_BEACON] == 110, NULL);
     expect("identity: Safari sends no client hints", safari->identity.hints == NULL, NULL);
     expect_text("identity: Safari's language, cited", safari->identity.language, "en-US,en;q=0.9");
     const yonder_agent_preset_t *own = yonder_agent_preset(0);
@@ -2805,6 +2809,17 @@ static void agent_identity_cases(void)
                p->name);
     }
     expect("identity: only Firefox sends a Priority (Chrome sends none over HTTP/1.1)", no_priority, NULL);
+    // What a preset's elements say of their page's origin beyond the
+    // standard: Chrome's alone, as captured.
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const yonder_agent_preset_t *p = yonder_agent_preset(i);
+        expect("identity: only Chrome's elements name their origin past the standard",
+               way_identity_element_origin(&p->identity) == (p == chrome) &&
+                   way_identity_post_origin(&p->identity) == (p == chrome), p->name);
+        expect("identity: only Chrome's documents ask their policy for unload",
+               way_identity_unload_asks(&p->identity) == (p == chrome), p->name);
+    }
+    expect("identity: no identity asks for unload", !way_identity_unload_asks(NULL), NULL);
     expect("identity: yonder's own and Safari send no hints",
            own->identity.hints == NULL && safari->identity.hints == NULL, NULL);
     expect("identity: Netscape and Lynx claim nothing beyond their strings", costumes, NULL);
@@ -3277,6 +3292,20 @@ static void wire_table_cases(void)
                cors == firefox->identity.order[WAY_ORDER_CORS] &&
                preflight == firefox->identity.order[WAY_ORDER_PREFLIGHT] && nav && nocors && cors && preflight &&
                nocors != cors && cors != preflight, NULL);
+    // What the browser itself starts: its Reload, and a window with no opener.
+    const char *chromes = chrome->identity.order[WAY_ORDER_BROWSER];
+    const char *origin = strstr(chromes, "Origin, "), *type = strstr(chromes, "Content-Type, ");
+    for (int own_start = 0; own_start < 2; own_start++) {
+        way_metadata_navigation(&m, WAY_BY_PAGE, &from);
+        *(own_start ? &m.unopened : &m.reload) = true;
+        expect(own_start ? "wire: a POST that starts a window with no opener has the browser's order"
+                         : "wire: the browser's Reload has the browser's order",
+               way_identity_order(&chrome->identity, &m) == chromes && chromes != nav && origin && type && origin < type &&
+                   strlen(chromes) == strlen(nav), NULL);
+        expect("wire: which for Firefox is a navigation's",
+               way_identity_order(&firefox->identity, &m) == firefox->identity.order[WAY_ORDER_NAVIGATE], NULL);
+    }
+    way_metadata_request(&m, &from, WAY_DEST_EMPTY, WAY_MODE_SAME_ORIGIN);
     expect("wire: yonder's own, Safari and the costumes keep libfetch's order",
            way_identity_order(&own->identity, &m) == NULL && way_identity_order(&safari->identity, &m) == NULL &&
                way_identity_order(NULL, &m) == NULL, NULL);

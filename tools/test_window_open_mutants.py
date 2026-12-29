@@ -254,11 +254,11 @@ mutants = [
      '            if (made != NULL || !window_fully_active(dom))\n',
      '            if (made != NULL || !d_delivery_active(dom))\n'),
     ('a-removed-frame-asks-the-host', OPEN,
-     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {\n',
-     '    if (!entry || !d_delivery_active(entry) || !d_delivery_active(dom)) {\n'),
+     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom) || dom->leaving) {\n',
+     '    if (!entry || !d_delivery_active(entry) || !d_delivery_active(dom) || dom->leaving) {\n'),
     ('an-inactive-window-throws', OPEN,
-     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {\n        result = JS_NULL;\n',
-     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {\n'
+     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom) || dom->leaving) {\n        result = JS_NULL;\n',
+     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom) || dom->leaving) {\n'
      '        d_error(ctx, "InvalidStateError", "The document that called open is inactive");\n'),
 
     # A port across a link (WINDOW_OPEN.md § WO.6): its lane reserved and

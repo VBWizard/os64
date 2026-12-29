@@ -205,7 +205,11 @@ static const char *icon_submit(Page *p, const char *address)
     request_origin(p, 0, &from);
     bool data = data_address(address, os64_strlen(address)), blob = os64_memcmp(address, "blob:", 5) == 0;
     bool file = os64_memcmp(address, "file:", 5) == 0;
-    if (file ? image_file_refused(p, address) : !data && !blob && os64_memcmp(address, "http", 4) != 0)
+    // The pool's reader asks this again of the job's own asker
+    // (yonder_local_read).
+    if (file && way_file_refused(&from, address))
+        return YONDER_LOCAL_REFUSED_WHY;
+    if (!file && !data && !blob && os64_memcmp(address, "http", 4) != 0)
         return "an address yonder does not ask for";
     // An https page's http icon is not asked for, where its picture is asked
     // for over https (Chrome 159).
@@ -238,7 +242,7 @@ static const char *icon_submit(Page *p, const char *address)
     j->tap = net_tap(frames_diag(p), YONDER_NET_ICON, "a picture's bytes are not kept");
     j->hooks.tap = yonder_net_tap_calls(j->tap);
     os64_work_t work = {yonder_icon_run, yonder_icon_release, job, PICTURE_RESERVE};
-    p->icon->id = os64_work_submit(g.pool, &work);
+    p->icon->id = pool_give(&work, frames_diag(p));
     if (p->icon->id == 0) {
         yonder_icon_release(job, NULL);
         return "the workers would not take it";

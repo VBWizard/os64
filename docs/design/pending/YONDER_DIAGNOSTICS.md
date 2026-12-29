@@ -605,7 +605,8 @@ was shown, or since its record was last written on asking:
   example: the layouts, how many of them were for the animations alone,
   and how many of those repainted only what they changed (YONDER_PERF.md §
   perf-4), how late frames were, the loop's longest wait, the
-  script tasks by kind, the ticker's bells and its own counts, the
+  script tasks by kind, the loop's passes and how many were rung for work
+  a step left, the ticker's bells and its own counts, the
   deadlines already past when handed to it, by source (YONDER_PERF.md §
   Measure first), and the paint cache's counts: the blocks it found and
   made, what it let go for room, how often a picture was worked out
@@ -1424,8 +1425,9 @@ many messages were kept and where.
 
 **What a message is.** Each request libfetch makes for the page, its
 frames and their scripts: a document's and a frame document's (a form's
-when it carries a body), a `fetch()`, an XHR, a module, a classic script,
-a sheet, a picture, the page's icon, a font, and a sound's or a video's bytes. Each hop of
+when it carries a body), a `fetch()`, an XHR, a beacon, a module, a classic
+script, a sheet, a picture, the page's icon, a font, and a sound's or a
+video's bytes. Each hop of
 a redirect is a message, and so is each CORS preflight; a request sent
 again on a fresh connection, because the one it was sent on had closed,
 is the same message, and its file says `twice`. An answer from the HTTP
@@ -1652,11 +1654,30 @@ each was a page dying on something that browsers have had since the 2000s.
   The names are `png`, `jpeg`, `gif`, `webp`, `bmp`, `ppm`, `ico`, `cur`,
   `tiff`, `avif`, `heif`, `jxl`, `svg`, `html`, `markup` (any other text
   that opens with a tag) and `unknown`; the bytes themselves are never in
-  the record. One never handed to a worker is
-  `FAILED picture` too (`no worker to fetch it`, `no memory to ask for
-  it`, `the workers would not take it`), and one past the memory a page's
-  pictures may keep is named on a plain line, since that is a limit kept
-  and not a failure. A body yonder had no memory to hold reads `did not
+  the record. **A PNG says what is wrong with it**, in a file of its own or
+  inside an ICO: the decoder's word, then what the picture's header says it
+  is, when that was read. One that is shown with rows missing has a plain
+  line of its own, since its page is told that it loaded (PNG_FORMS.md):
+
+  ```
+  FAILED picture-fetch: https://b.test/x.png: would not decode (malformed image: chunk order, 16 x 16, 8-bit RGB): type image/png, 5120 bytes, begins as png (1)
+  picture https://b.test/y.png: shown, not whole (truncated after 7 of 16 rows, 16 x 16, 8-bit RGB interlaced)
+  ```
+
+  Refused: `header`, `crc`, `chunk order` (also a picture with no pixels at
+  all), `palette`, `unknown chunk`, `truncated`, `size`, `memory`,
+  `animation` (an animation's frame that is not the picture's own).
+  Not whole: `truncated` (the file ends), `deflate` (the compressed stream
+  is broken), `zlib truncated` (its chunks end before it does), `crc`,
+  `filter` (a row's first byte is none of the five filters), `too few rows`
+  (the stream ends early). An interlaced picture's rows are counted through
+  every pass. The line goes when another about the same picture (the memory
+  kept) takes its place.
+
+  One never handed to a worker is `FAILED picture` too (`no worker to
+  fetch it`, `no memory to ask for it`, `the workers would not take it`),
+  and one past the memory a page's pictures may keep is named on a plain
+  line, since that is a limit kept and not a failure. A body yonder had no memory to hold reads `did not
   fetch (no-memory)`, never `(ok)`. A picture the page or its sheets name
   that never reaches the table is on the record too, ONCE however often a
   rebuild or a layout meets it (a set of them, `unasked_first`): one in a

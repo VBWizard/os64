@@ -53,6 +53,12 @@ typedef enum {
     OS64_DOM_TIMING_DOM_COMPLETE,
     OS64_DOM_TIMING_LOAD_START,
     OS64_DOM_TIMING_LOAD_END,
+    /* The page before's `unload` event, for a page that may be told of it
+     * (HTML's "unload a document"): not yet, for good, when that page had
+     * no listener for it, was of another origin, or was left for a page
+     * its redirects reached by another. */
+    OS64_DOM_TIMING_UNLOAD_START,
+    OS64_DOM_TIMING_UNLOAD_END,
     OS64_DOM_TIMING_COUNT
 } os64_dom_milestone_t;
 typedef enum {
@@ -373,6 +379,13 @@ typedef struct {
      * re-entrant (BUSY); a retired binding tells nothing. NULL: the refusal
      * is all anyone is told. */
     void (*sandbox_refused)(void *opaque, const char *sentence);
+    /* Not NULL for a document that may not hear `unload` (its
+     * Permissions-Policy does not allow it, under an agent that asks):
+     * called at each `unload` listener and handler the page gives its
+     * window, which is when Chrome 159 says so on its console. The host is
+     * what dispatches the event, so the host is what does not. On the owner
+     * thread, inside a script's task; it must not enter JS. */
+    void (*unload_refused)(void *opaque);
     /* A failure of the task being run past the one its outcome carries: an
      * unhandled rejection (`message` begins "unhandled rejection: "), or
      * an error the binding caught and reported itself (a listener's), of a
@@ -455,8 +468,9 @@ typedef struct {
      * it inherits; the default policy for 0 and for WAY_POLICY_UNSAID. What
      * it is from then on is os64_dom_referrer_policy's answer. */
     way_policy_t referrer_policy;
-    /* The status its response had, which a violation of a policy names; 0,
-     * the default, for a document no response made. */
+    /* The status a violation of a policy says the document came with: its
+     * response's, or whatever else the host gives a document that had none;
+     * 0, the default, for no status. */
     uint16_t response_status;
     /* For a frame's document: whether the document that holds the frame is
      * a secure context (os64_dom_secure_context). Said before the binding
@@ -481,7 +495,9 @@ static inline os64_dom_options_t os64_dom_default_options(void)
 
 /* Which interface a host event is, with the Modern Web switch on: an
  * Event, a MouseEvent, a KeyboardEvent, a FocusEvent, an InputEvent (a
- * person's edit of a text control), a SubmitEvent or a PointerEvent. With it off every one is
+ * person's edit of a text control), a SubmitEvent, a PointerEvent or a
+ * PageTransitionEvent (pageshow's and pagehide's, `persisted` false: no
+ * page is kept to be shown again). With it off every one is
  * an Event, MOUSE and KEY carrying their fields as data properties. */
 typedef enum {
     OS64_DOM_EVENT_PLAIN = 0,
@@ -490,7 +506,8 @@ typedef enum {
     OS64_DOM_EVENT_FOCUS,
     OS64_DOM_EVENT_INPUT,
     OS64_DOM_EVENT_SUBMIT,
-    OS64_DOM_EVENT_POINTER
+    OS64_DOM_EVENT_POINTER,
+    OS64_DOM_EVENT_PAGE
 } os64_dom_event_kind_t;
 
 /* An event the host dispatches. Strings are borrowed for the call. Mouse
@@ -1314,10 +1331,11 @@ typedef struct {
      * axis it never read is taken by the step with no event. Once the step
      * has run, it compares with its own last run and a read records
      * nothing, so a read never swallows a `resize`. Such a view is not
-     * read by os64_dom_set_view, only by a script's read or a step, so its
-     * `read` may lay out to answer. A frame's host sets it, since a
-     * frame's first answers may come before its box is known, and its
-     * view is its box in its parent's current layout. */
+     * read by os64_dom_set_view, only by a script's read, a step or
+     * os64_dom_view_owed, so its `read` may lay out to answer. A
+     * frame's host sets it, since a frame's first answers may come before
+     * its box is known, and its view is its box in its parent's current
+     * layout. */
     bool told_by_reads;
     /* Where the window is on the display: its frame's corner, in the
      * device pixels outerWidth is in, which screenX and screenY (and
@@ -1343,9 +1361,11 @@ typedef struct {
                    os64_dom_geometry_stats_t *cost);
     /* A view step is owed whatever the view does: a scrollIntoView promise
      * was kept, whatever its target (one outside the window's tree asks
-     * `reveal` nothing). Called while the script that made it runs; the
-     * host offers os64_dom_view_step for this binding after it, and does
-     * not enter JS here. NULL: the host asks os64_dom_view_owed. */
+     * `reveal` nothing), or a fullscreen event or promise was queued.
+     * Called while the script that made it runs, or from the host's own
+     * call that did (dom/fullscreen.h); the host offers os64_dom_view_step
+     * for this binding after it, and does not enter JS here. NULL: the
+     * host asks os64_dom_view_owed. */
     void (*step_owed)(void *opaque);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
@@ -1366,11 +1386,15 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view);
  * false when nothing was owed, the binding has no view, or modern is off.
  * Owner thread, between tasks: the host calls it until it answers false. */
 bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
-/* Whether a view step is owed whatever the view does: a scrollIntoView
- * promise waits on it. A host that steps only when its view moved offers
- * a step while this is true, so an otherwise idle page still settles.
- * Owner thread. */
-bool os64_dom_view_owed(const os64_dom_t *dom);
+/* Whether a view step has something to tell now: a view that moved since
+ * the last step where something hears it, a media list to judge again, a
+ * scrollIntoView promise, or a fullscreen event or promise. A host that
+ * steps at a cadence, one event a step, offers the next step while this is
+ * true, so what the last one left is told on an otherwise idle page. Reads
+ * the view unless nothing on the page would hear it. Owner thread; it runs
+ * no script and moves nothing the page is told by, so a host may ask while
+ * a script runs, for an answer that script may still change. */
+bool os64_dom_view_owed(os64_dom_t *dom);
 
 /* GETCOMPUTEDSTYLE (CSSOM § getComputedStyle): the provider writes an
  * element's resolved style, one text per property of libgarb's table
@@ -1884,6 +1908,24 @@ os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os
  * state, since the readiness is the document's: a departed binding moves
  * too. Owner thread, outside JS callbacks. */
 bool os64_dom_abort(os64_dom_t *dom);
+/* THE WINDOW'S DOCUMENT IS BEING LEFT (HTML § 7.4.6.4, "unload a document"):
+ * from this call to its retirement its listeners hear pagehide,
+ * visibilitychange and unload, which the host dispatches, and what HTML's
+ * unload counter closes is closed (Chrome 159, the frames-f3 kit's
+ * workerscope/leave/c1.txt): alert, confirm and prompt answer at once and
+ * show nothing; window.open answers null; a synchronous XMLHttpRequest is a
+ * NetworkError, not sent; document.open, write and close, and every ask for
+ * a navigation of this window (location, history, a link, a form) do
+ * nothing; pushState and replaceState change this document alone, the
+ * session having gone on. A request that does start outlives its page
+ * (os64_dom_request_t.outlives), whatever its kind: the page has no other
+ * way to send anything from here. Owner thread, outside JS callbacks. */
+void os64_dom_leaving(os64_dom_t *dom);
+/* What document.visibilityState ("visible" or "hidden") and hidden answer
+ * from now on, for the window's document. Fires nothing: visibilitychange,
+ * at the document, is the host's to dispatch. Owner thread, outside JS
+ * callbacks. */
+void os64_dom_set_hidden(os64_dom_t *dom, bool hidden);
 /* document.currentScript (HTML § Document.currentScript): the classic script
  * element the host is about to run, set before it runs and set back to
  * NULL after it and the microtask checkpoint that ends its run. A script
@@ -1987,11 +2029,13 @@ void os64_dom_timer_counts(const os64_dom_t *dom, os64_dom_timer_counts_t *out);
  * no microtask checkpoint coming to deliver them. They are OWED until the
  * host runs them: os64_dom_reactions_run runs both, the reactions first, as
  * one task named "custom element reactions" and answers whether it ran one
- * (outcome filled), false when none were owed. The host calls it after every parser call and before a
- * parser-blocking script runs, so a classic script sees the elements above
- * it upgraded. While any are owed, os64_dom_timer_next answers 0 and
- * os64_dom_timer_fire runs them as its task: the backstop for a change no
- * parser call made. Owner thread, between tasks. */
+ * (outcome filled), false when none were owed. The host calls it after
+ * every parser call and, at a script's end tag, before the script is
+ * prepared (HTML's checkpoint there), so a script sees the elements above
+ * it upgraded and an observer can change what the script is. While any are
+ * owed, os64_dom_timer_next answers 0 and os64_dom_timer_fire runs them as
+ * its task: the backstop for a change no parser call made. Owner thread,
+ * between tasks. */
 bool os64_dom_reactions_owed(const os64_dom_t *dom);
 bool os64_dom_reactions_run(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* The first failure of the constructor `name` defines (its exception's
@@ -2462,18 +2506,21 @@ bool os64_dom_take_report(os64_dom_t *dom, os64_js_outcome_t *outcome);
  * how HTML's muted errors are decided: a script from another origin than
  * the page's tells the page "Script error." for anything it throws or
  * reports, and its rejections fire no event, not even rejectionhandled
- * when a handler reaches one later. The record keeps them whole. False
+ * when a handler reaches one later. The record keeps them whole. One whose
+ * options say it was fetched with CORS (os64_dom_script_name_as) tells the
+ * page everything, its server having let the page read it. False
  * for a missing argument, a drained binding, or `cap` too small. */
 bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_t cap);
 /* What a host puts between a document's address and a number to name an
  * inline module, which the engine finds by name and so needs one of its
  * own. An error made in a file so named is said to be in the document's. */
 #define OS64_DOM_INLINE_MARK "#inline-"
-/* HTML's script fetch options, what a script says of how the modules it
- * imports are asked for: their credentials mode and referrer policy.
- * `cors` says its element has a crossorigin attribute, HTML's CORS
- * request, whose script's address is its imports' to resolve against and
- * to name; without it another site's script has neither. `policy` is
+/* HTML's script fetch options, what a script says of how it and the modules
+ * it imports are asked for: their credentials mode and referrer policy.
+ * `cors` says its element has a crossorigin attribute, so a classic script
+ * is HTML's CORS request: its errors are the page's to read, and its
+ * address its imports' to resolve against and to name; without it another
+ * site's script has none of the three. `policy` is
  * WAY_POLICY_UNSAID for a script that says none: its imports go under the
  * document's. */
 typedef struct {
@@ -2584,13 +2631,23 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
 os64_dom_script_kind_t os64_dom_script_kind(const os64_html_node_t *node);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
 /* The first of HTML's prepare steps for a script a page's parser has read
- * to its end, asked by the host before it does anything else with one:
- * with no `async` attribute its `async` reads true from here, as in other
+ * to its end, asked by the host before it does anything else with one, but
+ * after the reactions the parse left owed (os64_dom_reactions_run): the
+ * parser holds the script no longer (os64_html_script_taken), and with no
+ * `async` attribute its `async` reads true from here, as in other
  * browsers. False when it has no `src` and no text, or is of no script
  * type: the host then does nothing with it and never marks it, and it runs
  * if a script fills it, or connects it again, later. It needs no
  * binding, so a host that has made none yet asks it too. */
 bool os64_dom_script_parsed(const os64_html_node_t *node);
+/* The same step for a script a write read to its end, asked while the
+ * writer still runs, so before any reaction that write left owed. True
+ * when it has something to run and is connected: it is left as it is, for
+ * the host to ask about when its turn comes. False otherwise: it has been
+ * through os64_dom_script_parsed, as HTML prepares it inside the write, and
+ * the host passes it by there (os64_html_parser_pass), so that filled or
+ * connected next it runs as any script a script fills or connects. */
+bool os64_dom_script_written(const os64_html_node_t *node);
 /* The text to run `script` with, asked inside options.script_connected:
  * NULL for its own child text, or the text the document's default policy
  * answered for it (TRUSTED_TYPES.md § 5.10), `*length` bytes ending in a NUL
@@ -2742,8 +2799,15 @@ os64_dom_blob_usage_t os64_dom_blob_store_usage(os64_dom_blob_store_t *store);
  * (way/origin.h), its body bytes (NULL for none), its mode, credentials
  * mode, redirect mode and referrer policy, whether an upload listener asks
  * for a preflight, the address its Referer names ("" for none), its cache
- * mode, and which API made it. */
-typedef enum { OS64_DOM_BY_FETCH = 0, OS64_DOM_BY_XHR, OS64_DOM_BY_MODULE } os64_dom_initiator_t;
+ * mode, which API made it, and whether it outlives the page. */
+typedef enum {
+    OS64_DOM_BY_FETCH = 0, OS64_DOM_BY_XHR, OS64_DOM_BY_MODULE,
+    OS64_DOM_BY_BEACON  /* navigator.sendBeacon's, whose answer nobody takes */
+} os64_dom_initiator_t;
+/* The body bytes a document may have out in requests that outlive it, all
+ * of them together (Fetch's 64 KiB): the host counts them, from a request's
+ * start to its end, and refuses to start one that does not fit. */
+#define OS64_DOM_OUTLIVING_MAX ((size_t)64 * 1024)
 typedef struct {
     const char *url;
     const char *method;
@@ -2767,9 +2831,15 @@ typedef struct {
     // address, and for a blob: URL that named nothing then.
     os64_dom_blob_t *blob;
     // fetch() or XMLHttpRequest, for the host's record of what the page
-    // asked, which run alike; or the host's own for a module script, which
+    // asked, which run alike; a beacon, asked for with token 0; or the
+    // host's own for a module script, which
     // goes out as a script's request and names the referrer it is given.
     uint8_t initiator;
+    // A beacon, a fetch() that said `keepalive`, or any request made while
+    // its document is being left (os64_dom_leaving): it goes on when its
+    // page has gone (the network's `leave`), and its body is counted
+    // against OS64_DOM_OUTLIVING_MAX.
+    bool outlives;
 } os64_dom_request_t;
 /* The answer, borrowed for the call: `ok` false is a network error, which
  * carries nothing else (Fetch: a network error tells the page nothing; the
@@ -2794,11 +2864,15 @@ typedef struct {
  * start: begin `request` for the binding's request `token`, answering an id
  * for cancel, or 0 when it could not be begun (the request fails as a
  * network error); its answer comes back through os64_dom_fetched, or in
- * pieces (os64_dom_fetch_head, below).
+ * pieces (os64_dom_fetch_head, below). Token 0 is a beacon's: the id says it
+ * will be sent, and the binding never hears of it again.
  * cancel: the id's answer is no longer wanted (a fetch aborted, an XHR's
  * abort(), a body's stream cancelled, a page leaving); a cancelled request
  * should stop producing answers, including the rest of a body. Late payloads
  * already in flight remain the host's to release; they cannot revive a token.
+ * leave: the page is leaving and the id's request `outlives` it: its answer
+ * is no longer wanted, as after a cancel, and the request goes on. NULL
+ * cancels it.
  * run: a synchronous XMLHttpRequest's request, run to its end before this
  * returns, filling `*response`, which stays the host's until `release`;
  * false when it could not be run, which the page sees as a network error.
@@ -2825,6 +2899,7 @@ typedef struct {
     void (*release)(void *opaque, os64_dom_response_t *response);
     void *opaque;
     void (*more)(void *opaque, uint64_t id);
+    void (*leave)(void *opaque, uint64_t id);
 } os64_dom_network_t;
 void os64_dom_set_network(os64_dom_t *dom, const os64_dom_network_t *network);
 /* The answer to request `token`, as ONE TASK: the bytes are copied into the

@@ -15,6 +15,8 @@ static yonder_picture_job_t *picture_svg_job(const char *url)
     job->kind=YONDER_JOB_PICTURE; job->svg_enabled=true;
     job->generation=g.page.identity; job->index=0;
     os64_strcopy(job->url,sizeof(job->url),url);
+    /* A page beside the picture asks: a file is for a file: page alone. */
+    way_origin_of(url,1,&job->hooks.metadata.origin);
     return job;
 }
 static void picture_svg_worker_cases(void)

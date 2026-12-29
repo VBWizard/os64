@@ -451,7 +451,40 @@ static void rp_media_case(void) {
     }
 }
 
+/* A SCRIPT'S no-cors POST from a no-referrer page (rcc, p1-*; ffp1): it
+ * names the page where the window's agent does, and is `null` where it does
+ * not, to the page's own host and to another; its Referer is none by both.
+ * A frame's document asks as the page does. */
+static void rp_post_case(void) {
+#define RP_POST "<script>for (var h of ['fixture','b']) fetch('https://'+h+'.test/post'," \
+    "{mode:'no-cors',method:'POST',body:'x'}).catch(function(){})</script>"
+    static const char *const kTo[]={"https://fixture.test/post","https://b.test/post"};
+    for (int naming=0;naming<2;naming++)
+        for (int frame=0;frame<=(s_frames_switch ? 1 : 0);frame++) {
+            char rule[200];
+            rp_open(WAY_POLICY_NO_REFERRER,frame ? "<iframe srcdoc=\"" RP_POST "\"></iframe>" : RP_POST);
+            g.way.identity=naming ? &s_naming_identity : &s_window_identity;
+            rp_until(kTo[1]);
+            for (size_t t=0;t<2;t++) {
+                char said[WAY_ORIGIN_TEXT_MAX]="not asked for";
+                for (int i=0;i<nrequest_jobs;i++)
+                    if (os64_streq(request_jobs[i].job->url,kTo[t]) &&
+                        !way_origin_header(&request_jobs[i].job->request,kTo[t],said,sizeof(said)))
+                        strcpy(said,"-");
+                snprintf(rule,sizeof(rule),"a %s's no-cors POST to %s, by an agent that %s",frame ? "frame" : "page",
+                         kTo[t],naming ? "names it" : "does not");
+                rp_check(os64_streq(said,naming ? "https://fixture.test" : "null"),said,
+                         naming ? "https://fixture.test" : "null",rule);
+                rp_sent(kTo[t],"-",rule);
+            }
+            rp_drop();
+        }
+    g.way.identity=&s_window_identity;
+#undef RP_POST
+}
+
 static void referrer_policy_cases(void) {
+    rp_post_case();
     rp_media_case();
     rp_kinds_case();
     rp_words_case();

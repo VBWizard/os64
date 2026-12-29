@@ -282,7 +282,7 @@ mutants = [
      '            if (!r->cut) oldest = r;\n', '            if (!r->cut && oldest == NULL) oldest = r;\n'),
     ('cut-unmarked', FETCH, '        oldest->cut = true;\n', ''),
     ('cut-not-cancelled', FETCH,
-     '        if (oldest->network.cancel != NULL) oldest->network.cancel(oldest->network.opaque, oldest->id);\n', ''),
+     '        request_give_up(oldest, true);\n', ''),
     ('cut-answer-taken', FETCH,
      '    if (request == NULL || request->cut != cut || request->headed != body ||',
      '    (void)cut;\n    if (request == NULL || request->headed != body ||'),
@@ -772,9 +772,9 @@ mutants = [
     # A retired window's own document refused by its host, where Chrome
     # answers.
     ('retired-document-refused', WINDOW,
-     '        if (door.is == D_OWNER_INERT) {\n'
+     '        if (door.is == D_OWNER_INERT || window->leaving) {\n'
      '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {',
-     '        if (false) {\n'
+     '        if (window->leaving) {\n'
      '            for (int i = 0; magic <= W_WRITELN && i < argc; i++) {',
      RETIREMENT),
     # A write whose conversion retired the window handed to the host.

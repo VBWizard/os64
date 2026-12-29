@@ -136,6 +136,8 @@ struct os64_dom {
     uint32_t owed;                  // a lane whose close it owes, 0 for none
     bool revoked;                   // its blob URLs revoked (os64_dom_blob_revoke_own)
     uint64_t timer;                 // an "order" worker's queued timer, by its number; 0 for none
+    bool deaf;                      // a "deaf" worker's: a message nobody hears is queued at each news
+    uint64_t unheard;               // that message, by its number; 0 for none
 };
 
 // How far case_order's page has come, for its worker to wait on.
@@ -344,6 +346,9 @@ os64_js_status_t os64_js_run(os64_js_runtime_t *runtime, const void *source, siz
     else if (strcmp(word, "order") == 0) {
         fetch_start(dom);
         dom->mode = RUN_ORDER;
+    } else if (strcmp(word, "deaf") == 0) {
+        fetch_start(dom);
+        dom->deaf = true;
     } else if (strcmp(word, "sync") == 0)
         fetch_sync(dom);
     else if (strcmp(word, "import") == 0)
@@ -406,6 +411,8 @@ os64_js_status_t os64_dom_fetch_head(os64_dom_t *dom, uint32_t token, const os64
 {
     memset(outcome, 0, sizeof(*outcome));
     tell_page(dom, "H%u:%d:%s", token, (int)head->status, head->url);
+    if (dom->deaf)
+        dom->unheard = os64_dom_task_number();
     dom->network.more(dom->network.opaque, dom->ids[token]);
     return OS64_JS_OK;
 }
@@ -415,6 +422,8 @@ os64_js_status_t os64_dom_fetch_body(os64_dom_t *dom, uint32_t token, const void
 {
     memset(outcome, 0, sizeof(*outcome));
     tell_page(dom, "P%u:%.*s", token, (int)length, (const char *)bytes);
+    if (dom->deaf)
+        dom->unheard = os64_dom_task_number();
     dom->network.more(dom->network.opaque, dom->ids[token]);
     return OS64_JS_OK;
 }
@@ -594,12 +603,11 @@ os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t work
 
 uint64_t os64_dom_message_next(const os64_dom_t *dom)
 {
-    (void)dom;
-    return UINT64_MAX;
+    return dom->unheard != 0 ? 0 : UINT64_MAX;
 }
 bool os64_dom_message_fire_until(os64_dom_t *dom, uint64_t before, os64_js_outcome_t *outcome)
 {
-    (void)dom;
+    dom->unheard = 0;
     (void)before;
     (void)outcome;
     return false;
@@ -621,7 +629,9 @@ bool os64_dom_timer_fire(os64_dom_t *dom, uint64_t now, os64_js_outcome_t *outco
 os64_dom_task_t os64_dom_task_due(os64_dom_t *dom, uint64_t now, uint64_t *number)
 {
     (void)now;
-    *number = dom->timer != 0 ? dom->timer : UINT64_MAX;
+    *number = dom->unheard != 0 ? dom->unheard : dom->timer != 0 ? dom->timer : UINT64_MAX;
+    if (dom->unheard != 0)
+        return OS64_DOM_TASK_MESSAGE;
     return dom->timer != 0 ? OS64_DOM_TASK_TIMER : OS64_DOM_TASK_NONE;
 }
 bool os64_dom_worker_closed(const os64_dom_t *dom) { return dom->closed; }
@@ -1408,13 +1418,54 @@ static void case_order(yonder_workers_t *w)
     check(reads <= 2 * N,
           "a worker with no timer set reads the clock for the answer it sends, and not to take a message");
     check(rising, "numbers taken on three threads at once rise on each and along each inbox");
+    uint64_t before = os64_dom_task_number(), number = UINT64_MAX;
     for (int i = 0; i < 2; i++)
         yonder_workers_terminate(w, both[i]);
+    deadline = now_us() + 10u * 1000000u;
+    while (yonder_workers_next(w, kOwner, &number) == UINT64_MAX && now_us() < deadline) {
+        (void)yonder_workers_turn(w);
+        usleep(200);
+    }
+    check(number > before && number != UINT64_MAX, "a worker's end is queued behind what was queued before it ended");
     expect_end(w, both[0], false, "the first echoing worker ends");
     yonder_worker_item_t item;
     check(next_item(w, kOther, &item) && item.kind == YONDER_WORKER_ITEM_END && item.token == both[1],
           "and the second");
     yonder_workers_item_free(&item);
+}
+
+// News that waited for the worker's own queue, whose one message nobody
+// hears: with that dropped and no task run, the thread looks for the news
+// again. The whole body is in the pipe before the thread takes the head: the
+// bell its writer rang is one wait's to end, and it takes the head, the body
+// and the end, with a dropped message after each of the first two.
+static void case_news_passed(yonder_workers_t *w)
+{
+    s_nasked = 0;
+    os64_dom_link_t t = start(w, kOwner, "http://test/deaf.js");
+    give_script(w, t, "deaf");
+    check(wait_asked(w, FETCHES), "a deaf worker's requests reach the window");
+    __atomic_store_n(&s_hold, HOLD_TASK, __ATOMIC_RELEASE);
+    check(post(w, t, pack_of(1), 4) == OS64_DOM_LINK_OK, "it is woken");
+    uint64_t deadline = now_us() + 10u * 1000000u;
+    while (__atomic_load_n(&s_held, __ATOMIC_ACQUIRE) != 1 && now_us() < deadline)
+        usleep(200);
+    check(__atomic_load_n(&s_held, __ATOMIC_ACQUIRE) == 1, "and kept before a task");
+    stream(s_asked[1].pipe, "http://test/r2", "abc", true);
+    __atomic_store_n(&s_hold, HOLD_NOWHERE, __ATOMIC_RELEASE);
+    check(hear(w, kOwner, "H2:200:http://test/r2"), "the head is its first news");
+    check(hear(w, kOwner, "P2:abc") && hear(w, kOwner, "E2:1"),
+          "and the rest comes though its queue ran nothing in between");
+    yonder_workers_reaped(w, t, s_asked[1].relay, true, NULL);
+    for (unsigned i = 0; i < FETCHES; i += 2) {
+        yonder_fetch_pipe_release(s_asked[i].pipe);
+        yonder_workers_reaped(w, t, s_asked[i].relay, false, fetched(200, s_asked[i].url, "a"));
+        char want[16];
+        snprintf(want, sizeof(want), "W%u:1:200:a", i + 1);
+        check(hear(w, kOwner, want), "the others are answered whole");
+    }
+    yonder_workers_terminate(w, t);
+    expect_end(w, t, false, "the deaf worker ends");
 }
 
 // A synchronous request: the worker waits inside its task for the answer;
@@ -1813,6 +1864,7 @@ int main(void)
     case_owner_gone(w);
     case_fetch(w);
     case_order(w);
+    case_news_passed(w);
     case_sync(w);
     case_import(w);
     case_orphaned(w);

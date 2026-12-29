@@ -934,6 +934,14 @@ typedef struct {
     // that failed so a face can put the cursor on it. -1 when none.
     os64_page_reason_t reason;
     int32_t control;
+    // THE FACE'S WORD, false from libpage: the form was aimed at another
+    // window, which could not take it, and its answer comes in its own
+    // place. It goes with the request so that the page the answer makes can
+    // say so, however long the request waits.
+    bool in_place;
+    // THE FACE'S WORD too, false from libpage: the form starts a window
+    // that has no opener.
+    bool unopened;
 } os64_page_request_t;
 
 // EVERYTHING IN LIBPAGE'S RULES RUNS HERE AND NOWHERE ELSE: form ownership,

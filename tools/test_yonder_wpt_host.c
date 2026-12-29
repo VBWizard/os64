@@ -709,6 +709,8 @@ static char *wpt_any_worker_js(const char *src, const char *path);
  * address's bytes and its response's lines after its type, both malloc'd,
  * NULL for one it does not know. */
 static char *(*wpt_serve_own)(const char *url, size_t *len, char **headers);
+/* The status of what it answered last; it says it at every answer. */
+static int32_t wpt_own_status;
 /* The rest of what a runner of its own pages sets: who hears each request a
  * page's scripts send, and the page's script heap in bytes (0: libjs's own
  * size). */
@@ -924,8 +926,8 @@ static bool wpt_fetch_resolve(const char *method, const char *url, fake_answer_t
     free(head); free(bytes); free(path);
     memset(out,0,sizeof(*out));
     out->url=url;
-    out->status=bytes!=NULL ? 200 : 404;
-    out->reason=bytes!=NULL ? "OK" : "Not Found";
+    out->status=bytes==NULL ? 404 : wpt_serve_own!=NULL ? wpt_own_status : 200;
+    out->reason=out->status==200 ? "OK" : "Not Found";
     out->headers=block;
     out->body=bytes!=NULL ? block+n+1 : "";
     out->body_len=bytes!=NULL ? len : 0;
@@ -1032,6 +1034,9 @@ static bool wpt_answer(void) {
         reaped(id,job,got);
         any=true;
     }
+    /* One that outlives its page (a beacon, a keepalive fetch): the same
+     * job on the window's lane. */
+    any|=ol_turn();
     while(nfont_jobs>0) {
         os64_work_id_t id=font_jobs[0].id; yonder_webfont_job_t *job=font_jobs[0].job;
         font_jobs[0]=font_jobs[--nfont_jobs];
@@ -1280,6 +1285,7 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     stream_window();
     if(wpt_script_memory!=0) g.script_memory=wpt_script_memory;
     pool_submit_hook=wpt_submit;pool_cancel_hook=wpt_cancel_image;
+    ol_begin();
     g.scripts_on=true; g.script_ms=5000; now_ms=100; clock_step=1000;
     now_us_read_ms=WPT_READ_MS;
     /* Each page's frames start from none: the clock starts again, and a
@@ -1289,7 +1295,8 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     g.modern=!wpt_modern_off;
     s_web_audio = !strncmp(wpt_dir, "webaudio/", 9);
     if (s_web_audio) yonder_audio_graph_init(offline_ready);
-    s_frames_switch = wpt_frames || !strcmp(wpt_dir, "trusted-types");
+    /* Directories whose cases are asked in frames, as yonder runs. */
+    s_frames_switch = wpt_frames || !strcmp(wpt_dir, "trusted-types") || !strcmp(wpt_dir, "beacon");
     s_ranges=true;
     s_shadow_dom=true;
     wpt_navigated=false;
@@ -1301,14 +1308,20 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     if(pool_work.job==NULL || !g.stream.active) {
         out->unjudged=true;
         out->why="the window did not start the navigation";
-        workers_leave(); stream_window_drop(); clock_step=0; now_us_read_ms=0;
+        workers_leave(); stream_window_drop(); ol_end(); clock_step=0; now_us_read_ms=0;
         return NULL;
     }
     way_head_t h=stream_head("text/html","",false);
     os64_strcopy(h.url,sizeof(h.url),url);
     /* What a document is given from its head's lines: Last-Modified
-     * (document.lastModified), its sandbox word and its policies. */
+     * (document.lastModified), its sandbox word and its policies; and its
+     * status, where a runner of its own pages answers one. */
     h.csp=wpt_policies(lines,&h.sandbox);
+    if(wpt_serve_own!=NULL) {
+        size_t again=0;
+        free(wpt_serve(url,&again));
+        h.status=wpt_own_status;
+    }
     for(const char *at=lines;at!=NULL && *at;at+=strcspn(at,"\r\n"),at+=strspn(at,"\r\n"))
         if(strncasecmp(at,"Last-Modified:",14)==0) {
             const char *v=at+14+strspn(at+14," \t");
@@ -1345,6 +1358,7 @@ static char *wpt_visit(const char *url, const char *html, size_t len, const char
     while(wpt_answer()) {}
     workers_leave();
     stream_window_drop();
+    ol_end();
     pool_submit_hook=NULL;pool_cancel_hook=NULL;
     check(wpt_nimages==0,"wpt: image jobs released");
     check(nscript_jobs==0,"wpt: every script fetch was answered or cancelled");

@@ -4,12 +4,13 @@
 #include "diag.h"
 #include "dom/dom.h"
 #include "fetch_job.h"
+#include "local_read.h"
 #include "net_record.h"
+#include "outlive.h"
 #include "scale.h"
 #include "os64/fmt.h"
 #include "os64/mem.h"
 #include "os64/proc.h"
-#include "os64/slurp.h"
 #include "os64/str.h"
 
 yonder_picture_backing_t *yonder_picture_backing_new(void)
@@ -140,6 +141,24 @@ static os64_image_status_t unknown_format(const char *name, yonder_picture_t *p)
     return OS64_IMAGE_UNKNOWN_FORMAT;
 }
 
+// What the decoder says of a refused picture or of one that is not whole,
+// for the page's record: its word, the rows that came where some did not,
+// and what the picture's own header says it is. The bytes are never in the
+// record, so this is what tells two faults apart. Empty when it says nothing.
+static void say_told(const os64_image_told_t *told, bool shown, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (told->why == NULL)
+        return;
+    char rows[48] = "", header[72] = "";
+    if (shown)
+        os64_snprintf(rows, sizeof(rows), " after %u of %u rows", (unsigned)told->rows_shown, (unsigned)told->rows);
+    if (told->colour != NULL)
+        os64_snprintf(header, sizeof(header), ", %u x %u, %u-bit %s%s", (unsigned)told->width, (unsigned)told->height,
+                      (unsigned)told->bit_depth, told->colour, told->interlaced ? " interlaced" : "");
+    os64_snprintf(out, cap, "%s%s%s", told->why, rows, header);
+}
+
 // A display GIF keeps its sequence; a Canvas source decodes its default
 // frame at full resolution. SVG keeps a tree rather than fixed-size pixels.
 // Raster formats retain libimage's signature-based decoding contract.
@@ -188,7 +207,8 @@ static os64_image_status_t decode(const uint8_t *bytes, size_t len, const char *
         }
         os64_image_sequence_free(seq);
     }
-    os64_image_status_t st = os64_image_decode(bytes, len, &p->image);
+    os64_image_told_t told;
+    os64_image_status_t st = os64_image_decode_told(bytes, len, 0, &p->image, &told);
     p->width = p->image.width;
     p->height = p->image.height;
     if (st == OS64_IMAGE_OK && !job->canvas_request)
@@ -202,8 +222,14 @@ static os64_image_status_t decode(const uint8_t *bytes, size_t len, const char *
     if (st == OS64_IMAGE_UNSUPPORTED && p->format && os64_strcmp(p->format, "webp") == 0 &&
         len >= 30 && os64_memcmp(bytes + 12, "VP8X", 4) == 0 && (bytes[20] & 2))
         os64_strcopy(p->why, sizeof(p->why), "animated");
-    else if (st != OS64_IMAGE_OK)
-        os64_snprintf(p->why, sizeof(p->why), "would not decode (%s)", os64_image_status_name(st));
+    else if (st != OS64_IMAGE_OK) {
+        char said[YONDER_PICTURE_TOLD];
+        say_told(&told, false, said, sizeof(said));
+        os64_snprintf(p->why, sizeof(p->why), "would not decode (%s%s%s)", os64_image_status_name(st),
+                      said[0] != '\0' ? ": " : "", said);
+    } else {
+        say_told(&told, true, p->not_whole, sizeof(p->not_whole));
+    }
     return st;
 }
 
@@ -343,25 +369,28 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
         return p->status == OS64_IMAGE_OK ? 1 : 0;
     }
     // A picture on a page read from disk is a file beside it.
-    if (os64_strlen(j->url) > 7 && os64_memcmp(j->url, "file://", 7) == 0) {
-        size_t len = 0;
-        uint8_t *bytes = NULL;
+    uint8_t *file = NULL;
+    size_t file_len = 0;
+    yonder_local_t local = yonder_local_read(&j->hooks, j->url, OS64_IMAGE_CAP_DEFAULT, &file, &file_len);
+    if (local != YONDER_LOCAL_NONE) {
         p->status = OS64_IMAGE_IO_ERROR;
-        if (os64_slurp(j->url + 7, OS64_IMAGE_CAP_DEFAULT, &bytes, &len) == OS64_SLURP_OK) {
-            p->status = decode_observed(bytes, len, NULL, j, cancelled, ctx, p);
-            /* Local pages may sample local fixtures; a network page may not
-             * acquire file pixels through this worker's Canvas request. */
+        if (local == YONDER_LOCAL_READ) {
+            p->status = decode_observed(file, file_len, NULL, j, cancelled, ctx, p);
+            // A canvas may sample a file's pixels only for a document whose
+            // Referer source is itself a file.
             p->origin_clean=(os64_strlen(j->hooks.referrer)>=7&&!os64_memcmp(j->hooks.referrer,"file://",7));
-            preserve_body(j,p,&bytes,len);
-            os64_free(bytes);
+            preserve_body(j,p,&file,file_len);
+            os64_free(file);
         } else {
-            os64_strcopy(p->why, sizeof(p->why), "could not be read");
+            os64_strcopy(p->why, sizeof(p->why),
+                         local == YONDER_LOCAL_REFUSED ? YONDER_LOCAL_REFUSED_WHY : "could not be read");
         }
         return p->status == OS64_IMAGE_OK ? 1 : 0;
     }
     if(j->recoverable || j->canvas_request || j->display_cors) {
         yonder_fetch_job_t request={.agent=j->agent,.identity=j->hooks.identity,.url=j->url,
-            .jar=j->hooks.jar,.cache=j->hooks.cache,.max_body=OS64_IMAGE_CAP_DEFAULT,.tap=j->tap,
+            .jar=j->hooks.jar,.cache=j->hooks.cache,.tap=j->tap,
+            .max_body=j->outlives?YONDER_OUTLIVE_ANSWER_MAX:OS64_IMAGE_CAP_DEFAULT,
             .default_accept=j->svg_enabled?PICTURE_ACCEPT:OS64_IMAGE_ACCEPT ", */*;q=0.5"};
         unsigned mode=j->canvas_request?j->canvas_request:j->display_cors?j->display_cors:1;
         request.request.mode=mode==1?WAY_MODE_NO_CORS:WAY_MODE_CORS;
@@ -373,6 +402,7 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
          * document is of the origin it inherited, which its address, the
          * referrer, does not say. */
         request.request.origin=j->hooks.metadata.origin;
+        request.request.names_origin=way_identity_element_origin(j->hooks.identity);
         request.request.prohibits_mixed=j->prohibits_mixed;
         os64_strcopy(request.request.method,sizeof(request.request.method),"GET");
         os64_strcopy(request.referrer,sizeof(request.referrer),j->hooks.referrer);
@@ -385,7 +415,8 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
         }
         if(got&&got->ok)p->http_status=got->status;
         p->status=OS64_IMAGE_IO_ERROR;
-        if(got&&got->ok&&got->status>=200&&got->status<300&&got->has_body) {
+        if(j->outlives) os64_strcopy(p->why,sizeof(p->why),"asked for as its page was left");
+        else if(got&&got->ok&&got->status>=200&&got->status<300&&got->has_body) {
             char type[WAY_MIME_SERIALIZED_MAX]={0};
             size_t at=0;way_header_t header;
             while(way_header_next(got->headers,got->headers_len,&at,&header))

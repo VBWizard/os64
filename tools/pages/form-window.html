@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A form that opens its answer in a window</title>
+<!--
+  A form's POST aimed at a window, `_blank` or a name (WINDOW_OPEN.md § WO.5,
+  as built, A form's POST), judged by eye. tools/pages_serve.py's ?echo=1 is
+  the answer: a grey page that says how it was asked and shows what it was
+  sent. Its "Back to the start" goes to the green page the forms name.
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:860px;margin:20px auto;padding:0 24px}
+h1{font-size:28px;margin:6px 0 8px}
+li{margin:12px 0}
+form{display:inline}
+iframe{display:block;width:620px;height:120px;border:2px solid #7a6f5c;margin:8px 0}
+#file{display:none;background:#ffe2b8;padding:8px 12px}
+</style>
+<main>
+<h1>A form that opens its answer in a window</h1>
+<p id="file"><b>This page was opened as a file.</b> It needs the page
+server: the forms below have nobody to answer them here.</p>
+<p>Do the steps in order. This page should stay put until step 6. No question
+should be asked before step 3.</p>
+<ol>
+<li>Type a word here and press Post:
+<form method="post" action="frames-named-green.html?echo=1" target="answer"><input name="word" autocomplete="off" size="12">
+<button>Post</button></form>. A <b>second window</b> opens, grey. It says
+<i>Asked by POST</i> and shows <i>word=</i> and your word.</li>
+<li>Leave that window open and drag it aside. Type another word in the same
+field above and press Post again. The <b>same</b> window comes to the front
+and shows the new word. No third window opens.</li>
+<li>In the grey window, press the browser's <b>Reload</b>. It asks whether to
+send the form again. Answer <b>Yes</b>: it is grey again, with the same
+word. Close it.</li>
+<li>Press <form method="post" action="frames-named-green.html?echo=1" target="_blank"><input type="hidden" name="from" value="step four">
+<button>Post to a new window</button></form>. A window opens, grey, and shows
+<i>from=step+four</i>. Close it.</li>
+<li>In the box below, press <b>Post from the box</b>. A window opens, grey,
+and shows <i>from=the+box</i>, and the box stays as it is. Close the
+window.
+<iframe srcdoc="&lt;body style='font:17px sans-serif;background:#cfdde8'&gt;&lt;form method=post action='frames-named-green.html?echo=1' target=boxed&gt;&lt;input type=hidden name=from value='the box'&gt;&lt;button&gt;Post from the box&lt;/button&gt;&lt;/form&gt;"></iframe></li>
+<li>Last, a form too large to hand to another window. (This step needs
+scripts on.) Press
+<form id="large" method="post" action="frames-named-green.html?echo=1" target="_blank"><input type="hidden" name="much" id="much">
+<button onclick="document.getElementById('much').value = 'x'.repeat(40000)">Post a lot</button></form>.
+<b>No window opens.</b> The grey page fills this window, full of the letter
+x, and the row at the bottom begins <i>That form is too large to send to
+another window; its answer opened here.</i> Press the browser's <b>Back</b>:
+this page returns.</li>
+</ol>
+<p>It is <b>wrong</b> if a window opens empty or green, if a grey page says
+<i>Asked by GET</i> or shows nothing, or if this page goes away before step
+6.</p>
+</main>
+<script>
+if (location.protocol === 'file:') document.getElementById('file').style.display = 'block';
+</script>

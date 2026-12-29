@@ -747,6 +747,13 @@ os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work)
         return icon_jobs[nicon_jobs++].id;
     }
     if(!pool_open) { check(false,"unexpected background submission"); return 0; }
+    /* Whatever a case is about, a job its page hands over says whose it is. */
+    const char *asks_url; const way_origin_t *asker;
+    const char *asks=job_asks(work->job,&asks_url,&asker);
+    if(asks!=NULL && !way_origin_named(asker)) {
+        fprintf(stderr,"%s names no document as its asker: %s\n",asks,asks_url);
+        check(false,"a job handed to the pool names its asker");
+    }
     if(pool_submit_hook!=NULL) return pool_submit_hook(work);
     if(*(const uint32_t *)work->job==YONDER_JOB_SCRIPT) {
         if(nscript_jobs==32) return 0;
@@ -922,7 +929,7 @@ static bool script_land_from(const char *tail, const char *source, const char *f
         if(source) {
             got->ok=true; got->length=strlen(source);
             got->source=os64_malloc(got->length+1); memcpy(got->source,source,got->length+1);
-        }
+        } else if(job->cors) os64_strcopy(got->why,sizeof(got->why),"CORS: not this page's");
         os64_strcopy(got->url,sizeof(got->url),final!=NULL ? final : url);
         if(source && script_land_kept) {
             /* The cache holds the body: its compiled form, when the case
@@ -978,12 +985,17 @@ void os64_fetch_forget_idle(void) {}
 /* libfetch's counters, as a case sets them. */
 static os64_fetch_counts_t fake_counts;
 void os64_fetch_counts(os64_fetch_counts_t *out) { *out = fake_counts; }
-os64_image_status_t os64_image_decode(const uint8_t *bytes,size_t len,os64_image_t *out) {
+os64_image_status_t os64_image_decode_told(const uint8_t *bytes,size_t len,uint32_t want,
+                                           os64_image_t *out,os64_image_told_t *told) {
+    os64_image_told_t unread; if(!told)told=&unread;
+    (void)want; memset(told,0,sizeof(*told));
     ++picture_raster_decodes; memset(out,0,sizeof(*out));
     if(len>=6 && !memcmp(bytes,"GIF8",4))return image_decode_gif(bytes,len,out);
     if(len>=8&&bytes[0]==137&&!memcmp(bytes+1,"PNG",3)) {
-        os64_png_image_t png;
-        os64_png_status_t status=os64_png_decode(bytes,len,0,&png);
+        os64_png_image_t png; os64_png_told_t t;
+        os64_png_status_t status=os64_png_decode_told(bytes,len,0,&png,&t);
+        told->why=t.why;told->colour=t.header?"RGBA":NULL;told->width=t.width;told->height=t.height;
+        told->bit_depth=t.bit_depth;told->interlaced=t.interlaced;told->rows_shown=t.rows_shown;told->rows=t.rows;
         if(status!=OS64_PNG_OK)return OS64_IMAGE_MALFORMED;
         out->width=png.width;out->height=png.height;out->pixels=png.pixels;return OS64_IMAGE_OK;
     }
@@ -1019,6 +1031,11 @@ os64_image_status_t os64_image_decode_near(const uint8_t *bytes,size_t len,uint3
     for(uint32_t i=0;i<side*side;i++) out->pixels[i]=0xff000000u|side;     /* its blue says which */
     out->width=out->height=side;
     return OS64_IMAGE_OK;
+}
+/* A program's own door, which libimage's sequences link and yonder does not
+ * come through: a page's picture asks what the decoder says of it. */
+os64_image_status_t os64_image_decode(const uint8_t *bytes,size_t len,os64_image_t *out) {
+    (void)bytes;(void)len;(void)out; abort();
 }
 os64_image_status_t os64_image_sequence_decode(const uint8_t *bytes,size_t len,
                                                os64_image_sequence_t **out) {
@@ -1066,7 +1083,9 @@ static const char *slurp_path, *slurp_bytes;
 static size_t slurp_length;
 static int64_t slurp_us;
 static bool fake_slurp_fail;
+static int slurps;      /* the files asked for under /doors/, there or not */
 os64_slurp_status_t os64_slurp(const char *path, size_t cap, uint8_t **bytes, size_t *length) {
+    if(strncmp(path,"/doors/",7)==0) slurps++;
     *bytes=NULL; *length=0;
     int f=fake_file(path);
     if(f>=0) {
@@ -1673,6 +1692,15 @@ static void scripted_face_budget(void) {
                 "refused retry keeps rebuild owed, queue pending and stale controls hidden");
             check(!lay_out_page(&g.page,800,600) && g.page.tree==NULL,
                 "ordinary relayout cannot bypass owed DOM rebuild after reclaim");
+            // A turn whose rebuild fails asks the page nothing, so what a
+            // task before it left is still rung for, once.
+            budget_refuse_retry=true;
+            s_task_ran=true;
+            bool turned=script_turn();
+            check(!turned && budget_retry_refusals==2 && g.page.tree==NULL && s_task_ran,
+                "a turn whose rebuild fails keeps a task's mark");
+            bool rang=script_followup(turned,false);
+            check(rang && !script_followup(false,false),"and the pass rings for it once");
             // The discarded layout started the fade the script's class
             // names; never shown, it took its timeline with it, so the
             // fade starts at the layout that recovers, five seconds on,
@@ -5785,7 +5813,11 @@ static void stream_keeps_the_form(void) {
     check(os64_streq(g.page.way.url,"http://fixture.test/final#done") && g.page.sent.fragment==NULL,
         "stream: the reply's address has the action's fragment, which the kept form does not");
     /* The page's own location.reload() of it asks first, then sends it
-     * again as the page's: its origin, nobody's activation. */
+     * again as the page's: its origin, which it names, and nobody's
+     * activation. */
+    way_origin_t from, to;
+    char sender[WAY_ORIGIN_TEXT_MAX];
+    way_origin_of("http://fixture.test/send",0,&to);
     os64_strcopy(g.page.sent.scheme,sizeof(g.page.sent.scheme),"http");   /* as libpage spells a sent form's */
     reload_as(WAY_BY_PAGE,NULL);
     check(g.asker==ASK_REQUEST,"who: a page's reload of a form's reply asks first");
@@ -5794,6 +5826,9 @@ static void stream_keeps_the_form(void) {
     check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && !again->metadata.activation &&
           again->metadata.site==WAY_SITE_SAME_ORIGIN && os64_streq(again->metadata.origin.host,"fixture.test"),
         "who: a page's reload of a form's reply resends as the page's");
+    check(again!=NULL && way_navigation_origin(&again->metadata,again->policy,false,&to,sender,sizeof(sender)) &&
+          os64_streq(sender,"http://fixture.test"),
+        "who: and names the page");
     check(g.stream.joins && os64_streq(g.stream.join,"done") && !g.stream.has_fragment,
         "stream: a form sent again arrives at the reply's address with its fragment, and is not scrolled to it");
     /* The browser's Reload of it replays the entry's own asking (here an
@@ -5807,14 +5842,11 @@ static void stream_keeps_the_form(void) {
         "who: the browser's reload of a form's reply replays its entry, as a reload");
     /* Of one a page's form asked for, the document that sent the form: its
      * POST names it, and not the reply's own (ORIGIN.md § 11). */
-    way_origin_t from, to;
-    char sender[WAY_ORIGIN_TEXT_MAX];
     way_origin_of("http://sender.test/p",0,&from);
     way_metadata_navigation(&g.page.asked,WAY_BY_PAGE,&from);
     click_reload(NULL,NULL);
     bar_answered(true);
     again=pool_work.job;
-    way_origin_of("http://fixture.test/send",0,&to);
     check(again!=NULL && again->kind==YONDER_JOB_TRIP && again->has_request && again->metadata.reload &&
           way_navigation_origin(&again->metadata,again->policy,false,&to,sender,sizeof(sender)) &&
           os64_streq(sender,"http://sender.test"),
@@ -6051,6 +6083,11 @@ static void loop_limit(void) {
     loop_drop();
 }
 #include "test_yonder_focus_load.inc"
+/* A file that requires Trusted Types and shows its violation's status. */
+static const char kFileStatus[]="<meta http-equiv=Content-Security-Policy content=\"require-trusted-types-for 'script'\">"
+    "<p id=out>-</p><script>document.addEventListener('securitypolicyviolation',function(e){"
+    "document.getElementById('out').textContent='status '+e.statusCode});"
+    "try{document.createElement('div').innerHTML='x'}catch(e){}</script>";
 static void loop_local_file(void) {
     stream_window();
     g.scripts_on=true; g.script_ms=5000;
@@ -6061,6 +6098,15 @@ static void loop_local_file(void) {
     check(loop_settle() && !g.stream.active && probe_text_is("out","ran from disk") &&
         os64_streq(g.page.way.url,"file:///pages/local.html") && g.page.way.note[0]=='\0',
         "loop: a page from disk runs its scripts as it is parsed and arrives with no standing line");
+    loop_drop();
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000;
+    slurp_bytes=kFileStatus;
+    open_address("/pages/local.html",NAV_GO,NULL,NULL);
+    check(loop_settle(),"loop: a page from disk that requires Trusted Types settles");
+    for(int i=0;i<4 && !probe_text_is("out","status 200");i++) script_turn();
+    check(probe_text_is("out","status 200"),
+        "loop: a violation in a page from disk says status 200 (chrome_hand_status_file.txt)");
     slurp_path=NULL;
     loop_drop();
 }
@@ -12684,7 +12730,7 @@ static void paint_cost_cases(void) {
     diag_paint(&g.page);
     yonder_diag_render(g.page.diag,rec,sizeof(rec));
     check(strstr(rec,"\npaint: 2 paints in 1000.0 s (1 whole views), 3.0 Mpx of the view; 4 ticks, 5 schedules; "
-                     "the main loop busy 75%; 3 layouts, 2 of them for animations, 1 of those repainting only what they changed, 0 of them frames'; frames late at most 0 ms, 0 more than 30 ms; the display's frames: 0 asked for, 0 answered, 0 refreshes skipped; the longest wait 0 ms; no paint cache; no kept drawings; 0 script tasks: 0 scripts, 0 timers, 0 events; 0 canvas marks, 0 form control marks; 0 bells taken; the ticker not running; deadlines already past when handed to it: settle 0, "
+                     "the main loop busy 75%; 3 layouts, 2 of them for animations, 1 of those repainting only what they changed, 0 of them frames'; frames late at most 0 ms, 0 more than 30 ms; the display's frames: 0 asked for, 0 answered, 0 refreshes skipped; the longest wait 0 ms; no paint cache; no kept drawings; 0 script tasks: 0 scripts, 0 timers, 0 events; 0 canvas marks, 0 form control marks; 0 passes of the loop, 0 rung for work a step left; 0 bells taken; the ticker not running; deadlines already past when handed to it: settle 0, "
                      "arrival 0, stream 0, timers 0, pictures 0, frames 0, downloads 0\n")!=NULL &&
           strstr(rec,", schedule (a call) 1.0 (0.0)")!=NULL &&
           strstr(rec,"paint stages: ms a paint (most): render 12.0 (13.0), view 10.0 (0.0)")!=NULL &&
@@ -12780,10 +12826,12 @@ static void paint_cost_cases(void) {
     s_cost.mark_most=(os64_gui_rect_t){1,2,30,40}; s_cost.paint_most=(os64_gui_rect_t){0,0,800,600};
     os64_strcopy(s_cost.mark_who,sizeof(s_cost.mark_who),"the control button.go");
     s_cost.canvas_marks=3; s_cost.control_marks=4;
+    s_cost.passes=9; s_cost.passes_left=2;
     diag_paint(&g.page);
     yonder_diag_render(g.page.diag,rec,sizeof(rec));
     check(strstr(rec,"0 events; the biggest part marked 30x40 at 1,2 by the control button.go, the biggest painted "
-                     "800x600; 3 canvas marks, 4 form control marks; 0 bells taken")!=NULL,
+                     "800x600; 3 canvas marks, 4 form control marks; 9 passes of the loop, 2 rung for work a step left; "
+                     "0 bells taken")!=NULL,
           "paint counts: the biggest part marked, by what, and the marks by source");
     /* The paint cache's counts beside them (YONDER_PERF.md § perf-2), which
      * start again with the paint counts while what it holds stays. */
@@ -16318,7 +16366,10 @@ static void style_preload_cases(void)
         check(style_worker_land("/s.css", true), "style preload: real fetch completes");
         check(g.page.nsheets == 0 && g.page.preloads->bytes == strlen(css),
               "style preload: retained no-store response has not applied CSS");
+        check(s_work_left, "style preload: its load event is work the loop goes round for");
         script_turn();
+        check(script_followup(false, false) && !script_followup(false, false),
+              "style preload: which the pass's close rings for, once");
         check(g.page.nsheets == 1 && g.page.sheets[0]->waiting && nsheet_jobs == 1 && nfake_requests == 1,
               "style preload: onload activation queues parsing without another fetch");
         check(style_worker_land("/s.css", false), "style preload: activation worker consumes retained bytes");
@@ -16587,7 +16638,8 @@ static void sheet_worker_cases(void)
         if (!j) continue;
         os64_strcopy(j->url, sizeof(j->url), scenario == 5 ? "https://a.test/same.css"
                       : (scenario == 6 || scenario == 9) ? "file:///test.css" : "https://a.test/start.css");
-        way_origin_of("https://a.test/page", 1, &j->request.origin);
+        way_origin_of(scenario == 6 ? "file:///page.html" : "https://a.test/page", 1, &j->request.origin);
+        j->hooks.metadata.origin = j->request.origin;
         j->request.mode = scenario == 7 ? WAY_MODE_CORS : WAY_MODE_NO_CORS;
         j->request.credentials = WAY_CREDENTIALS_INCLUDE;
         os64_strcopy(j->request.method, sizeof(j->request.method), "GET");
@@ -16625,6 +16677,46 @@ static void sheet_worker_cases(void)
 }
 
 #include "test_yonder_pointer.inc"
+
+/* THE WINDOW'S LANE FOR REQUESTS THAT OUTLIVE THEIR PAGE (outlive.h): the
+ * real one, on threads of the host's (test_yonder_windows_os.inc), each job
+ * the real one of its kind, a request's or a picture's. Its wire is held
+ * until something lets it go, and carries one job at a time, since the fake
+ * one is one thread's. */
+static bool s_ol_held;
+static pthread_mutex_t s_ol_wire=PTHREAD_MUTEX_INITIALIZER;
+static int64_t ol_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out) {
+    while (__atomic_load_n(&s_ol_held,__ATOMIC_ACQUIRE) && !cancelled(ctx)) link_nap();
+    pthread_mutex_lock(&s_ol_wire);
+    int64_t verdict=outliving_run(job,cancelled,ctx,out);
+    pthread_mutex_unlock(&s_ol_wire);
+    return verdict;
+}
+static const yonder_outlive_ops_t kOlOps={ol_run,outliving_release,NULL};
+/* Each is unused in a unit whose window has no lane, or never lets its
+ * wire go. */
+__attribute__((unused)) static void ol_begin(void) {
+    __atomic_store_n(&s_ol_held,true,__ATOMIC_RELEASE);
+    s_outlive=yonder_outlive_new(&kOlOps);
+}
+/* The wire let go until nothing is out, the window standing still, each
+ * answer the page's as the loop's bell would have it, then held again:
+ * whether anything was out. */
+__attribute__((unused)) static bool ol_turn(void) {
+    if (yonder_outlive_out(s_outlive)==0) return false;
+    __atomic_store_n(&s_ol_held,false,__ATOMIC_RELEASE);
+    for (int i=0;i<20000 && yonder_outlive_out(s_outlive)!=0;i++) {
+        link_nap();
+        on_doorbell(NULL,&(os64_gui_event_t){.type=OS64_GUI_EVENT_DOORBELL,.doorbell.mask=BELL_OUTLIVING});
+    }
+    __atomic_store_n(&s_ol_held,true,__ATOMIC_RELEASE);
+    return true;
+}
+/* The lane gone, what is out cancelled. */
+__attribute__((unused)) static void ol_end(void) {
+    yonder_outlive_finish(s_outlive,0);
+    s_outlive=NULL;
+}
 
 /* A unit that includes this file for the window and its fakes alone (the
  * WPT runner, the replay runner) defines YONDER_HOST_FAKES_ONLY and brings
@@ -18900,6 +18992,13 @@ static void frames_load_cases(void) {
     (void)frames_load_settle(NULL);
     check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"caf\xc3\xa9"),
           "frames load: a UTF-8 file in a frame reads as UTF-8, as a local page does");
+    frames_load_drop();
+    slurp_bytes=kFileStatus;
+    frames_load_page("<p id=out>-</p><iframe id=a src=frame.html></iframe>","file:///pages/root.html",true);
+    (void)frames_load_settle(NULL);
+    for(int i=0;i<4 && !os64_streq(frames_text_in(frames_of(&g.page,"a"),"out"),"status 200");i++) script_turn();
+    check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"out"),"status 200"),
+          "frames load: a violation in a file in a frame says status 200 (chrome_hand_status_file.txt)");
     frames_load_drop();
     slurp_bytes="<p id=x>local</p>";
     frames_load_page("<p id=out>-</p><iframe id=a src=file:///pages/frame.html></iframe>","https://fixture.test/page",true);
@@ -24027,7 +24126,7 @@ static size_t frames_member_failures(void) {
         n=frames_of(&g.page,"n");
         m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
         check(!yonder_scripts_alive(g.page.scripts) && (m==NULL || !yonder_scripts_alive(m)) &&
-              frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: execution stopped after 0 s "
+              frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: execution stopped after 50 ms "
                                        "(this page runs without script)"),
               "member: retires the page's scripts, its member with them, the record naming the frame's address");
         frames_load_drop();
@@ -24701,6 +24800,8 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_script_asks.inc"
 #include "test_yonder_followed.inc"
 #include "test_yonder_frames_blob.inc"
+#include "test_yonder_outliving.inc"
+#include "test_yonder_leaving.inc"
 #include "test_yonder_frame_files.inc"
 #include "test_yonder_frame_line.inc"
 #include "test_yonder_frames_local.inc"
@@ -24709,6 +24810,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
 #include "test_yonder_frames_javascript.inc"
+#include "test_yonder_file_door.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -24753,6 +24855,7 @@ int main(void)
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
+         * =filedoor who may read a file of this machine and by which door,
          * =files a file aimed at a frame,
          * =policy the referrer policy each kind of request goes under,
          * =pictures what a frame's scripts are told of its pictures,
@@ -24803,6 +24906,8 @@ int main(void)
             frames_blob_cases();
         } else if (os64_streq(only,"local")) {
             frames_local_cases();
+        } else if (os64_streq(only,"filedoor")) {
+            file_door_cases();
         } else if (os64_streq(only,"pictures")) {
             frames_pictures_cases();
         } else if (os64_streq(only,"svg")) {
@@ -24825,6 +24930,10 @@ int main(void)
             referrer_policy_cases();
         } else if (os64_streq(only,"icon")) {
             icon_cases();
+        } else if (os64_streq(only,"outliving")) {
+            outliving_cases();
+        } else if (os64_streq(only,"leaving")) {
+            leaving_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25429,8 +25538,11 @@ int main(void)
     csp_sandbox_cases();
     referrer_policy_cases();
     icon_cases();
+    outliving_cases();
+    leaving_cases();
     frames_blob_cases();
     frames_local_cases();
+    file_door_cases();
     frame_file_cases();
     frames_pictures_cases();
     frames_svg_measure_cases();

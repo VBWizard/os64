@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "file_askers.h"
 #include "way/origin.h"
 
 // ── Allocation, and failing it on purpose ───────────────────────────────
@@ -200,6 +201,33 @@ static void origins(void)
     expect("11 nor a blob: of a file", q.opaque && !q.file, NULL);
     way_origin_of("http://a.test/", 0, &q);
     expect("11 nor a tuple", !q.opaque && !q.file, NULL);
+    // Who may read a file of this machine, by each spelling of its address;
+    // what is no file is nobody's here to refuse.
+    static const char *const files[] = {"file:///etc/hosts", "FILE:///etc/hosts", "File:/etc/hosts",
+                                        "file://localhost/etc/hosts", "file:///../etc/hosts", "file:"};
+    static const char *const others[] = {"https://a.test/", "http://a.test/file:///x", "data:text/html,file:///x",
+                                         "blob:file:///x", "about:blank", "files:///x", "/etc/hosts", ""};
+    for (size_t i = 0; i < FILE_ASKERS; i++) {
+        way_origin_of(kFileAskers[i].url, 9, &q);
+        for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); f++)
+            expect("11c who may read a file", way_file_refused(&q, files[f]) == !kFileAskers[i].may,
+                   kFileAskers[i].who);
+        for (size_t f = 0; f < sizeof(others) / sizeof(others[0]); f++)
+            expect("11c what is no file is not refused", !way_file_refused(&q, others[f]), others[f]);
+    }
+    expect("11c nobody known asks for no file", way_file_refused(NULL, "file:///x"), NULL);
+    memset(&q, 0, sizeof(q));
+    expect("11c an origin never filled in reads none", way_file_refused(&q, "file:///x"), NULL);
+    expect("11d and is nobody's", !way_origin_named(&q), NULL);
+    static const char *const somebody[] = {"https://a.test/p", "http://a.test/p", "file:///x", "data:text/html,x",
+                                           "about:blank", "blob:null/1", "", NULL};
+    for (size_t i = 0; i < sizeof(somebody) / sizeof(somebody[0]); i++) {
+        way_origin_t made;
+        way_origin_of(somebody[i], 0, &made);
+        expect("11d one made of any address is somebody's", way_origin_named(&made), somebody[i]);
+    }
+    q.file = true;
+    expect("11c the mark alone is not enough", way_file_refused(&q, "file:///x"), NULL);
     expect("11b an address with no tuple origin is an answer",
            way_origin_of("http://a b/", 0, &q) && way_origin_of("data:,x", 0, &q) &&
            way_origin_of("file:///x", 0, &q) && way_origin_of(NULL, 0, &q), NULL);
@@ -400,6 +428,25 @@ static void mime(void)
                ok && strcmp(e, kExtract[i].essence) == 0 && strcmp(c, kExtract[i].charset) == 0, kExtract[i].in);
     }
     expect("mime: nothing to extract", !way_mime_extract("bogus, */*", 10, e, sizeof(e), c, sizeof(c)), NULL);
+    // The same over a response's lines, its Content-Type ones joined, in any
+    // case, and no other line read.
+    static const struct { const char *in, *essence, *charset; } kLines[] = {
+        {"Content-Type: text/css;charset=gbk\r\n", "text/css", "gbk"},
+        {"ETag: \"a\"\r\ncontent-TYPE: text/html;charset=gbk\r\nX: text/x\r\nContent-Type: text/html;x=y\r\n", "text/html",
+         "gbk"},
+        {"Content-Type: text/css\r\nContent-Type: text/plain;charset=utf-8\r\n", "text/plain", "utf-8"},
+        {"Content-Types: text/css\r\nX-Content-Type: text/css\r\n", "", ""},
+        {"Content-Type: bogus\r\n", "", ""},
+        {"Content-Type:\r\n", "", ""},
+        {"", "", ""},
+    };
+    for (size_t i = 0; i < sizeof(kLines) / sizeof(kLines[0]); i++) {
+        strcpy(e, "left");
+        strcpy(c, "left");
+        expect("mime: read from a header block",
+               way_mime_of_headers(kLines[i].in, strlen(kLines[i].in), e, sizeof(e), c, sizeof(c)) &&
+                   strcmp(e, kLines[i].essence) == 0 && strcmp(c, kLines[i].charset) == 0, kLines[i].in);
+    }
     // The same, serialized whole: the chosen part's parameters kept, a
     // carried charset added (quoted when it is not a token).
     static const struct { const char *in, *out; } kExtracted[] = {
@@ -1131,7 +1178,7 @@ static void origin_headers(void)
                                             "http://127.0.0.1/"), "https://a.test");
     expect_text("145 cors mode ignores the policy", origin_header("https://a.test/", WAY_MODE_CORS, WAY_POLICY_NO_REFERRER,
                                                                   "POST", "https://a.test/x"), "https://a.test");
-    // The agent that names a script's origin to its own host (names_origin):
+    // The agent that names an element's origin to its own host (names_origin):
     // a cors request's alone, and a redirect that tainted it still says null.
     req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", "https://a.test/m");
     q.r.names_origin = true;
@@ -1142,6 +1189,80 @@ static void origin_headers(void)
     q.r.names_origin = true;
     hop(&q, "https://a.test/m", &why);
     expect("no-cors names none", !way_origin_header(&q.r, "https://a.test/m", out, sizeof(out)), NULL);
+
+    // A page's no-cors POST through 307s, by an agent that names the page
+    // whatever the policy says (post_names_origin, Chrome 159's rows in the
+    // kit's rcc and rs307) and by one that does not: `null` from the first
+    // hop off the origin asked, and at every hop after it, by both.
+    static const struct {
+        const char *name;
+        way_policy_t policy;
+        const char *hops[3], *named, *standard;
+    } posts[] = {
+        {"to its own host", 0, {"https://a.test/x"}, "https://a.test", "https://a.test"},
+        {"to another", 0, {"https://b.test/x"}, "https://a.test", "https://a.test"},
+        {"under no-referrer, its own host", WAY_POLICY_NO_REFERRER, {"https://a.test/x"}, "https://a.test", "null"},
+        {"under no-referrer, another", WAY_POLICY_NO_REFERRER, {"https://b.test/x"}, "https://a.test", "null"},
+        {"under same-origin, another", WAY_POLICY_SAME_ORIGIN, {"https://b.test/x"}, "https://a.test", "null"},
+        {"on the origin asked", 0, {"https://b.test/x", "https://b.test/y"}, "https://a.test", "https://a.test"},
+        {"on the origin asked, under no-referrer", WAY_POLICY_NO_REFERRER,
+         {"https://a.test/x", "https://a.test/y"}, "https://a.test", "null"},
+        {"off its own host", 0, {"https://a.test/x", "https://b.test/y"}, "null", "null"},
+        {"off another, to its own", 0, {"https://b.test/x", "https://a.test/y"}, "null", "null"},
+        {"away and back", WAY_POLICY_UNSAFE_URL, {"https://a.test/x", "https://b.test/y", "https://a.test/z"},
+         "null", "null"},
+        {"away, and on where it went", 0, {"https://a.test/x", "https://b.test/y", "https://b.test/z"}, "null", "null"},
+    };
+    for (size_t i = 0; i < sizeof(posts) / sizeof(posts[0]); i++)
+        for (int names = 0; names < 2; names++) {
+            req(&q, "https://a.test/", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", posts[i].hops[0]);
+            q.r.policy = posts[i].policy;
+            q.r.post_names_origin = names;
+            const char *at = posts[i].hops[0];
+            hop(&q, at, &why);
+            for (int h = 1; h < 3 && posts[i].hops[h] != NULL; h++) {
+                if (way_redirect_follow(&q.r, 307, at, posts[i].hops[h], &drop) != WAY_FOLLOW_GO)
+                    expect("a no-cors POST follows its 307", false, posts[i].name);
+                at = posts[i].hops[h];
+                hop(&q, at, &why);
+            }
+            char name[96];
+            snprintf(name, sizeof(name), "a no-cors POST %s, %s", posts[i].name, names ? "named" : "the standard's");
+            strcpy(out, "<none>");
+            (void)way_origin_header(&q.r, at, out, sizeof(out));
+            expect_text(name, out, names ? posts[i].named : posts[i].standard);
+        }
+    // From https to loopback http, the downgrade the default policy hides,
+    // and mode same-origin, which is judged as no-cors is (the kit's rq2 and
+    // ffq2).
+    for (int names = 0; names < 2; names++) {
+        req(&q, "https://a.test/", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "http://127.0.0.1/x");
+        q.r.post_names_origin = names;
+        hop(&q, "http://127.0.0.1/x", &why);
+        strcpy(out, "<none>");
+        (void)way_origin_header(&q.r, "http://127.0.0.1/x", out, sizeof(out));
+        expect_text("a no-cors POST from https to loopback http", out, names ? "https://a.test" : "null");
+        req(&q, "https://a.test/", WAY_MODE_SAME_ORIGIN, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "https://a.test/x");
+        q.r.policy = WAY_POLICY_NO_REFERRER;
+        q.r.post_names_origin = names;
+        hop(&q, "https://a.test/x", &why);
+        strcpy(out, "<none>");
+        (void)way_origin_header(&q.r, "https://a.test/x", out, sizeof(out));
+        expect_text("a same-origin POST under no-referrer", out, names ? "https://a.test" : "null");
+    }
+    // An opaque page has no name to give whatever the agent, and a cors
+    // request's is the standard's.
+    req(&q, "data:text/html,", WAY_MODE_NO_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "https://b.test/x");
+    q.r.post_names_origin = true;
+    hop(&q, "https://b.test/x", &why);
+    expect("an opaque page's no-cors POST", way_origin_header(&q.r, "https://b.test/x", out, sizeof(out)) &&
+           strcmp(out, "null") == 0, out);
+    req(&q, "https://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "POST", "", "https://a.test/x");
+    hop(&q, "https://a.test/x", &why);
+    way_redirect_follow(&q.r, 307, "https://a.test/x", "https://b.test/y", &drop);
+    hop(&q, "https://b.test/y", &why);
+    expect("a cors POST off its own host is still the standard's", way_origin_header(&q.r, "https://b.test/y", out, sizeof(out)) &&
+           strcmp(out, "https://a.test") == 0, out);
     // 146: the preflight sends way_origin_header for its cors request, the
     // same call; proved on the wire by the scripted-page host.
 }
@@ -1387,7 +1508,7 @@ static void metadata(void)
         {WAY_DEST_EMPTY, "empty"}, {WAY_DEST_DOCUMENT, "document"}, {WAY_DEST_SCRIPT, "script"},
         {WAY_DEST_STYLE, "style"}, {WAY_DEST_IMAGE, "image"}, {WAY_DEST_FONT, "font"},
         {WAY_DEST_AUDIO, "audio"}, {WAY_DEST_IFRAME, "iframe"}, {WAY_DEST_WORKER, "worker"},
-        {WAY_DEST_ICON, "image"},
+        {WAY_DEST_BEACON, "empty"}, {WAY_DEST_ICON, "image"},
     };
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
         m = request_from("https://a.test/p", dests[i].dest, WAY_MODE_NO_CORS);
@@ -1522,9 +1643,10 @@ static void metadata(void)
         .language = "en",
         .priority = {[WAY_DEST_EMPTY] = "u=4", [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_SCRIPT] = "u=2",
                      [WAY_DEST_STYLE] = "u=3", [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_IFRAME] = "u=1, i",
-                     [WAY_DEST_ICON] = "u=6"}};
+                     [WAY_DEST_BEACON] = "u=6", [WAY_DEST_ICON] = "u=6"}};
     static const char *const rows[] = {"u=4",      "u=0, i",   "u=2",    "u=3",      "u=5, i",
-                                       "<absent>", "<absent>", "u=1, i", "<absent>", "u=6"};
+                                       "<absent>", "<absent>", "u=1, i", "<absent>", "u=6",
+                                       "u=6"};
     _Static_assert(sizeof(rows) / sizeof(rows[0]) == WAY_DESTS, "a row's answer for each destination");
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
         m = dests[i].dest == WAY_DEST_DOCUMENT ? navigation_from(WAY_BY_PERSON, "https://a.test/p")
@@ -1541,6 +1663,15 @@ static void metadata(void)
     pre = way_metadata_preflight(&m);
     expect_text("priority: a preflight's is the empty destination's",
                 line_value(hop_lines(&pre, &prioritised, "https://b.test/s.js", false), "Priority"), "u=4");
+    m = request_from("https://a.test/p", WAY_DEST_BEACON, WAY_MODE_CORS);
+    pre = way_metadata_preflight(&m);
+    expect_text("priority: a beacon's preflight's too",
+                line_value(hop_lines(&pre, &prioritised, "https://b.test/s", false), "Priority"), "u=4");
+    expect_text("dest: a beacon's preflight's is empty",
+                line_value(hop_lines(&pre, &prioritised, "https://b.test/s", false), "Sec-Fetch-Dest"), "empty");
+    expect("order: a beacon's preflight is a preflight", way_order_of(&pre) == WAY_ORDER_PREFLIGHT, NULL);
+    // Over HTTP/2 it is asked for by the request's own row (Chrome's).
+    expect("priority: the preflight of a beacon is still a beacon's to HTTP/2", pre.dest == WAY_DEST_BEACON, NULL);
     m = request_from("https://a.test/p", WAY_DEST_EMPTY, WAY_MODE_CORS);
     expect_text("priority: a page's own is not doubled, and the language still goes",
                 hop_lines(&m, &prioritised, "http://a.test/api", WAY_GIVEN_PRIORITY), "Accept-Language: en\r\n");
@@ -1682,6 +1813,11 @@ static void metadata(void)
             snprintf(said, sizeof(said), "-");
         snprintf(name, sizeof(name), "a navigation's origin: %s", names[i].name);
         expect_text(name, said, names[i].want);
+        // One that hides its page names nobody, wherever it goes.
+        if (!way_navigation_origin(&m, WAY_POLICY_NO_REFERRER, names[i].left, &to, said, sizeof(said)))
+            snprintf(said, sizeof(said), "-");
+        snprintf(name, sizeof(name), "a navigation's origin, hidden: %s", names[i].name);
+        expect_text(name, said, names[i].want[0] == '-' ? "-" : "null");
     }
     // And by the policy it goes under, from https://a.test/p (the kit's
     // co1-origin; the last row is the default's, said by nobody).

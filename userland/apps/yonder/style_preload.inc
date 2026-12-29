@@ -136,9 +136,12 @@ static void preloads_tell(Page *p)
     yonder_scripts_t *host = page_host(p);
     for (int32_t i = 0; i < p->preloads->count; i++) {
         StylePreload *entry = &p->preloads->entries[i];
-        if (entry->active && entry->settled && !entry->told)
+        if (entry->active && entry->settled && !entry->told) {
             entry->told = yonder_scripts_owe_guarded(host, entry->node,
                            !entry->fetched, preload_event_valid, entry);
+            if (entry->told)
+                work_left();
+        }
     }
 }
 
@@ -241,7 +244,7 @@ static void preloads_start(Page *p)
             job->page = map->document;
             job->index = index;
             os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
-            entry->id = os64_work_submit(g.pool, &work);
+            entry->id = pool_give(&work, frames_diag(p));
             if (entry->id == 0) yonder_sheet_release(job, NULL);
         }
         if (entry->id == 0) {
@@ -275,7 +278,7 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
         os64_memcpy(job->input, response->kept, job->input_len);
     }
     os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
-    sh->id = os64_work_submit(g.pool, &work);
+    sh->id = pool_give(&work, frames_diag(p));
     if (sh->id != 0) return;
     yonder_sheet_release(job, NULL);
 refused:
@@ -336,6 +339,7 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     // stylesheet that consumes the preload is fed these bytes and fetches
     // nothing, so its arrival keeps nothing more (sheet_arrived).
     bool came = got != NULL && got->fetched && got->usable;
+    local_refused_note(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks, job->url, "a preloaded style sheet");
     diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
               yonder_diag_sheet_identity(job->index, true), job->url, came ? got->url : job->url,
               came ? got->label : "",

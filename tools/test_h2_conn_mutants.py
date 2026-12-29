@@ -207,6 +207,7 @@ mutants = [
     ('head-limit-not-kept', CONN_C,
      '    if (c->head_count == FIELDS_MOST || need > H2_HEAD_MOST - c->head_len) {',
      '    if (c->head_count == FIELDS_MOST) {', CONN),
+    ('values-not-trimmed', CONN_C, '    h2_head_trim(c->head_fields, c->head_count);\n', '', CONN),
     ('head-rules-not-judged', CONN_C,
      '    } else if (h2_head_check(c->head_fields, c->head_count, H2_HEAD_RESPONSE, NULL) != H2_HEAD_OK)',
      '    } else if (false)', CONN),

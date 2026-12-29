@@ -476,6 +476,14 @@ static void dom_message_cases(void)
     check(os64_dom_timer_fire(f.binding, p2b_ms, &outcome) &&
           os64_dom_task_due(f.binding, p2b_ms, &number) == OS64_DOM_TASK_NONE && number == UINT64_MAX,
           "message: then the timer, and nothing more");
+    /* The next time asked for is the first to come due, which a timer set
+     * later with no delay does not hide. */
+    dom_script(&f, "setTimeout(()=>{},5);", "message: a timer of 5 ms");
+    p2b_ms = 130;
+    dom_script(&f, "setTimeout(()=>{},0);", "message: a zero timer, once the other fell due and nothing has looked");
+    check(os64_dom_timer_next(f.binding) == 125, "message: the next timer's time is the one that fell due first");
+    check(os64_dom_timer_fire(f.binding, p2b_ms, &outcome) && os64_dom_timer_fire(f.binding, p2b_ms, &outcome) &&
+          os64_dom_timer_next(f.binding) == UINT64_MAX, "message: both run");
     /* What the host itself holds, by its number, as the timer: the first is
      * dropped whatever it is, a later one only from before it. */
     dom_script(&f, "postMessage(1,'*');", "message: one nobody hears");

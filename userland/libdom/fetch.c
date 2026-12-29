@@ -148,6 +148,15 @@ DRequest *d_request_find(os64_dom_t *dom, uint32_t token)
     return NULL;
 }
 
+/* The host told that a request's answer is not wanted: cancelled, or, where
+ * the page's end is why (`departing`) and it outlives the page, left there
+ * to go on. */
+static void request_give_up(const DRequest *r, bool departing)
+{
+    if (departing && r->outlives && r->network.leave != NULL) r->network.leave(r->network.opaque, r->id);
+    else if (r->network.cancel != NULL) r->network.cancel(r->network.opaque, r->id);
+}
+
 d_owner_t d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer,
                           DRequest **started)
 {
@@ -170,16 +179,21 @@ d_owner_t d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_reques
     r->network = dom->network;
     r->depart = NULL;
     r->headed = r->asked = r->cut = false;
+    /* A request made while the document is being left has no page to come
+     * back to, and is what the page had left to say: it goes as one that
+     * outlives it. */
+    os64_dom_request_t asked = *request;
+    asked.outlives = r->outlives = request->outlives || dom->leaving;
     for (int i = 0; i < 3; i++) r->held[i] = JS_UNDEFINED;
     if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
         d_free(dom, r);
         return owner;
     }
-    r->id = r->network.start(r->network.opaque, request, r->token);
+    r->id = r->network.start(r->network.opaque, &asked, r->token);
     if (!d_delivery_active(dom)) {
         /* The producer may have accepted work before marking retirement.
-         * Cancel that unlinked request under the original provider loan. */
-        if (r->id != 0 && r->network.cancel != NULL) r->network.cancel(r->network.opaque, r->id);
+         * Give up that unlinked request under the original provider loan. */
+        if (r->id != 0) request_give_up(r, true);
         d_provider_leave(dom);
         d_free(dom, r);
         return d_owner_live(dom, ctx);
@@ -221,9 +235,8 @@ static void request_dispose(os64_dom_t *dom, DRequest *request, bool cancel, boo
      * binding; reentrant delivery cannot rediscover the token. */
     d_provider_hold(dom);
     if (departing && request->depart != NULL) request->depart(dom, request);
-    /* A cut request was cancelled with its producer when it was cut. */
-    if (cancel && !request->cut && request->network.cancel != NULL)
-        request->network.cancel(request->network.opaque, request->id);
+    /* A cut request was given up with its producer when it was cut. */
+    if (cancel && !request->cut) request_give_up(request, departing);
     for (int i = 0; i < 3; i++) request_hold(dom, request, i, JS_UNDEFINED);
     d_free(dom, request);
     d_provider_leave(dom);
@@ -2699,7 +2712,7 @@ static void host_request(const DReq *q, const char *headers, size_t headers_leng
         .mode = q->mode, .credentials = q->credentials, .redirect = q->redirect,
         .policy = way_policy_or(q->policy, document),
         .preflight = false, .referrer = referrer, .cache = (uint8_t)q->cache, .blob = q->blob,
-        .initiator = OS64_DOM_BY_FETCH,
+        .initiator = OS64_DOM_BY_FETCH, .outlives = q->keepalive,
     };
 }
 
@@ -2738,7 +2751,9 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
         JS_FreeValue(ctx, request);
         return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Failed to fetch: integrity metadata is not supported"));
     }
-    if (q->keepalive && q->body.has && q->body.length > 64 * 1024) {
+    /* One body past what the whole document may have out never fits. The
+     * host refuses one that does not fit beside those out now. */
+    if (q->keepalive && q->body.has && q->body.length > OS64_DOM_OUTLIVING_MAX) {
         JS_FreeValue(ctx, request);
         return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Failed to fetch: a keepalive body is past 64 KiB"));
     }
@@ -2790,6 +2805,103 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
     }
     JS_FreeValue(ctx, request);
     return promise;
+}
+
+/* ── navigator.sendBeacon (Beacon § 4) ───────────────────────────────────
+ *
+ * A POST nobody waits for: everything it carries is the host's by the time
+ * the call returns, and it goes on when its page has gone. The answer says
+ * whether it was taken, which is false when its body does not fit beside
+ * the document's others out (OS64_DOM_OUTLIVING_MAX) or the host refuses it. */
+
+/* Gives the host the request, under the document's policy and address:
+ * whether it was taken. `*owner` is the door's answer, and one that is not
+ * LIVE sent nothing. */
+static bool beacon_start(os64_dom_t *dom, JSContext *ctx, const char *url, const DBytes *body, const char *headers,
+                         size_t headers_length, way_mode_t mode, d_owner_t *owner)
+{
+    os64_dom_request_t request = {
+        .url = url, .method = "POST", .headers = headers, .headers_length = headers_length,
+        .body = body->bytes, .body_length = body->length,
+        .mode = mode, .credentials = WAY_CREDENTIALS_INCLUDE, .redirect = WAY_REDIRECT_FOLLOW,
+        .policy = dom->referrer_policy, .referrer = dom->url != NULL ? dom->url : "",
+        .initiator = OS64_DOM_BY_BEACON, .outlives = true,
+    };
+    if ((*owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE || dom->network.start == NULL) return false;
+    if ((*owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) return false;
+    bool taken = dom->network.start(dom->network.opaque, &request, 0) != 0;
+    d_provider_leave(dom);
+    return taken;
+}
+
+static JSValue send_beacon(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom != NULL) dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (argc < 1) return d_failed_to(ctx, "sendBeacon", "Navigator", "1 argument required, but only 0 present.");
+    /* The conversions come first, the address's and then the body's, and a
+     * page's code may run in either; then what the two say is judged. */
+    JSValue address = JS_ToString(ctx, argv[0]);
+    if (JS_IsException(address)) return JS_EXCEPTION;
+    DBytes body = {0};
+    bool has_type = false;
+    bool has_body = argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]);
+    int streamed = has_body ? d_stream_is(dom, ctx, argv[1]) : 0;
+    if (streamed < 0 || (has_body && !streamed && d_body_extract(dom, ctx, argv[1], &body, &has_type) < 0)) {
+        JS_FreeValue(ctx, address);
+        return JS_EXCEPTION;
+    }
+    JSValue answer = JS_FALSE;
+    char *url = NULL, *headers = NULL;
+    size_t headers_length = 0;
+    d_owner_t owner = d_owner_live(dom, ctx);
+    int parsed = owner.is == D_OWNER_LIVE ? d_url_parse(dom, ctx, address, &url) : 0;
+    JS_FreeValue(ctx, address);
+    if (owner.is != D_OWNER_LIVE) {
+        answer = d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_SENDBEACON);
+        goto out;
+    }
+    if (parsed <= 0) {
+        answer = parsed < 0 ? JS_EXCEPTION
+                            : d_failed_to(ctx, "sendBeacon", "Navigator", "The URL argument is ill-formed or unsupported.");
+        goto out;
+    }
+    const char *colon = os64_strchr(url, ':');
+    size_t scheme = colon != NULL ? (size_t)(colon - url) : 0;
+    if (!(scheme == 4 && os64_memcmp(url, "http", 4) == 0) && !(scheme == 5 && os64_memcmp(url, "https", 5) == 0)) {
+        answer = d_failed_to(ctx, "sendBeacon", "Navigator", "Beacons are only supported over HTTP(S).");
+        goto out;
+    }
+    if (streamed) {
+        answer = d_failed_to(ctx, "sendBeacon", "Navigator", "sendBeacon cannot have a ReadableStream body.");
+        goto out;
+    }
+    if (body.length > OS64_DOM_OUTLIVING_MAX) goto out;
+    /* A body whose type a no-cors request may not carry is sent as a cors
+     * one, which another origin is asked about first. */
+    way_mode_t mode = WAY_MODE_NO_CORS;
+    if (has_type) {
+        static const char kName[] = "Content-Type";
+        size_t type_length = os64_strlen(body.type);
+        if (!way_header_no_cors_safelisted(kName, sizeof(kName) - 1, body.type, type_length)) mode = WAY_MODE_CORS;
+        size_t room = sizeof(kName) + type_length + 4;
+        headers = js_malloc(ctx, room);
+        if (headers == NULL) {
+            answer = JS_EXCEPTION;
+            goto out;
+        }
+        headers_length = (size_t)os64_snprintf(headers, room, "%s: %s\r\n", kName, body.type);
+    }
+    bool taken = beacon_start(dom, ctx, url, &body, headers, headers_length, mode, &owner);
+    answer = owner.is == D_OWNER_LIVE ? JS_NewBool(ctx, taken)
+                                      : d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_SENDBEACON);
+out:
+    js_free(ctx, headers);
+    d_free(dom, url);
+    d_bytes_free(ctx, &body);
+    return answer;
 }
 
 /* The host's answers, each one task: a whole answer, a streamed one's
@@ -2904,7 +3016,7 @@ bool d_requests_cut(os64_dom_t *dom, DMessage **reserved, size_t count, size_t *
             if (!r->cut) oldest = r;
         if (oldest == NULL) break;
         oldest->cut = true;
-        if (oldest->network.cancel != NULL) oldest->network.cancel(oldest->network.opaque, oldest->id);
+        request_give_up(oldest, true);
         d_message_reserved_post(dom, reserved[(*used)++], "networking", request_cut_task, oldest->token);
     }
     d_provider_leave(dom);
@@ -3037,5 +3149,15 @@ int d_fetch_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                    d_method(dom, ctx, response_interface, "json", response_member, 1, R_JSON_STATIC) >= 0;
     JS_FreeValue(ctx, response_interface);
     if (!statics) return -1;
+    /* navigator.sendBeacon, a member of Navigator.prototype, which the
+     * window objects' row made navigator's own prototype level. A worker's
+     * navigator has none. */
+    if (!d_is_worker(dom) && dom->navigator != NULL) {
+        JSValue navigator_prototype = JS_GetPrototype(ctx, dom->navigator->value);
+        if (JS_IsException(navigator_prototype)) return -1;
+        int added = d_method(dom, ctx, navigator_prototype, "sendBeacon", send_beacon, 1, 0);
+        JS_FreeValue(ctx, navigator_prototype);
+        if (added < 0) return -1;
+    }
     return d_method(dom, ctx, global, "fetch", fetch_function, 1, 0);
 }

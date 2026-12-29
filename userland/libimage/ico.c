@@ -11,9 +11,10 @@
 //                       picture tried.
 //   ICO_TRIES     8     How many pictures are tried when the ones preferred
 //                       do not decode. A refused picture can cost as much as
-//                       one that decodes (a PNG wrong in its last byte), so a
-//                       file made for it costs eight decodes, one after the
-//                       other, with one picture's memory held at a time.
+//                       one that decodes (a PNG wrong in its last byte, by a
+//                       program's door), so a file made for it costs eight
+//                       decodes, one after the other, with one picture's
+//                       memory held at a time.
 //   ICO_SIDE      1024  A side of a BMP picture. An entry can say at most
 //                       256; what is inside may be larger. A one-bit raster
 //                       grows 32 times when decoded, so the file's length
@@ -26,7 +27,7 @@
 // PNG's from what its header says, before it has read the rows.
 #include "os64/os64.h"
 #include "os64/mem.h"
-#include "png/png.h"
+#include "png_door.h"
 #include "ico.h"
 
 #define ICO_HEADER  6u
@@ -190,30 +191,26 @@ static os64_image_status_t decode_dib(const uint8_t *d, size_t len, os64_image_t
     return OS64_IMAGE_OK;
 }
 
-static os64_image_status_t decode_entry(const uint8_t *d, size_t len, const Entry *e, os64_image_t *out)
+static os64_image_status_t decode_entry(const uint8_t *d, size_t len, const Entry *e, os64_image_t *out,
+                                        os64_image_told_t *told)
 {
+    if (told != NULL)
+        *told = (os64_image_told_t){0};
     if (e->at > len || e->size > len - e->at)
         return OS64_IMAGE_MALFORMED;
     const uint8_t *p = d + e->at;
     size_t left = len - e->at;
     if (left < 8 || le32(p) != 0x474e5089u || le32(p + 4) != 0x0a1a0a0du)
         return decode_dib(p, left, out);
-    os64_png_image_t image;
-    switch (os64_png_decode(p, left, ICO_PIXELS, &image)) {
-    case OS64_PNG_OK:
-        *out = (os64_image_t){image.width, image.height, image.pixels};
-        return OS64_IMAGE_OK;
-    case OS64_PNG_UNSUPPORTED: return OS64_IMAGE_UNSUPPORTED;
-    case OS64_PNG_LIMIT: return OS64_IMAGE_LIMIT;
-    case OS64_PNG_NO_MEMORY: return OS64_IMAGE_NO_MEMORY;
-    default: return OS64_IMAGE_MALFORMED;
-    }
+    return image_decode_png(p, left, ICO_PIXELS, out, told);
 }
 
 // The pictures are tried from the best on, and the first refusal is the
-// answer when none decodes. The picture's own size is the image's: a
-// directory that says another is wrong about it.
-os64_image_status_t image_decode_ico(const uint8_t *d, size_t len, uint32_t want, os64_image_t *out)
+// answer when none decodes. With `told` a PNG whose pixels break off is one
+// that decodes, so nothing after it is tried. The picture's own size is the
+// image's: a directory that says another is wrong about it.
+os64_image_status_t image_decode_ico(const uint8_t *d, size_t len, uint32_t want, os64_image_t *out,
+                                     os64_image_told_t *told)
 {
     if (len < ICO_HEADER)
         return OS64_IMAGE_MALFORMED;
@@ -224,6 +221,7 @@ os64_image_status_t image_decode_ico(const uint8_t *d, size_t len, uint32_t want
         return OS64_IMAGE_LIMIT;
     uint64_t tried[ICO_ENTRIES / 64] = {0};
     os64_image_status_t first = OS64_IMAGE_OK;
+    os64_image_told_t first_told = {0};
     for (int n = 0; n < ICO_TRIES; n++) {
         Entry best = {0};
         uint32_t chosen = count;
@@ -239,11 +237,16 @@ os64_image_status_t image_decode_ico(const uint8_t *d, size_t len, uint32_t want
         if (chosen == count)
             break;
         tried[chosen / 64] |= (uint64_t)1 << (chosen % 64);
-        os64_image_status_t status = decode_entry(d, len, &best, out);
+        os64_image_status_t status = decode_entry(d, len, &best, out, told);
         if (status == OS64_IMAGE_OK || status == OS64_IMAGE_NO_MEMORY)
             return status;
-        if (first == OS64_IMAGE_OK)
+        if (first == OS64_IMAGE_OK) {
             first = status;
+            if (told != NULL)
+                first_told = *told;
+        }
     }
+    if (told != NULL)
+        *told = first_told;
     return first;
 }

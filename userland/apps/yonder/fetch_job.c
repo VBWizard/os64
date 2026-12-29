@@ -659,7 +659,9 @@ static bool finish(yonder_fetched_t *got, way_request_t *r, const char *current,
             return false;
     } else if (got->has_body && f != NULL) {
         bool limit;
-        if (!read_body(f, max_body, &got->body, &got->body_len, &limit)) {
+        // A beacon asks only that the server answered, which it has.
+        got->body_lost = !read_body(f, max_body, &got->body, &got->body_len, &limit);
+        if (got->body_lost && destination != WAY_DEST_BEACON) {
             char text[256];
             os64_snprintf(text, sizeof(text), "%s", limit ? "the body is past its cap" : os64_fetch_reason(f));
             return network_error(got, text), false;
@@ -1071,11 +1073,13 @@ static void cache_store(const yonder_fetch_job_t *job, Cached *c, const way_requ
     os64_free(e);
 }
 
-// A module's compiled form (BYTECODE_CACHE.md § 9), for an answer whose
-// body the entry holds: where a compile of it is kept, and the blob kept
-// for this very body, read beside the entry. Without memory for the
-// record, or an address too long for it, the module is compiled as source.
-static void module_bytecode(const yonder_fetch_job_t *job, const Cached *c, yonder_fetched_t *got)
+// A script's compiled form (BYTECODE_CACHE.md § 9), for an answer whose
+// body the entry holds: where a compile of it is kept, and for a module the
+// blob kept for this very body, read beside the entry. A classic script's
+// tag is of its text, which its own job decodes, so that job names the tag
+// and reads the blob. Without memory for the record, or an address too long
+// for it, the script is compiled as source.
+static void script_bytecode(const yonder_fetch_job_t *job, const Cached *c, yonder_fetched_t *got)
 {
     yonder_bytecode_t *bc = os64_calloc(1, sizeof(*bc));
     if (bc == NULL)
@@ -1086,10 +1090,12 @@ static void module_bytecode(const yonder_fetch_job_t *job, const Cached *c, yond
         os64_free(bc);
         return;
     }
+    got->bytecode = bc;
+    if (job->classic)
+        return;
     yonder_module_bytecode_tag(got->has_body ? got->body : NULL, got->has_body ? got->body_len : 0, bc->tag,
                                sizeof(bc->tag));
     (void)way_cache_companion_get(job->cache, &c->key, bc->tag, &bc->blob, &bc->length, SCRIPT_BYTECODE_MAX);
-    got->bytecode = bc;
 }
 
 // A non-error response to an unsafe hop invalidates its target (RFC 9111
@@ -1401,7 +1407,8 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
                 os64_free(current);
                 current = target;
                 // The redirect's Referrer-Policy is the request's from here
-                // on: its Origin line is judged by it as its Referer is.
+                // on, for its Referer and for an Origin line a policy
+                // decides (way_origin_header).
                 r->policy = way_policy_or(h.referer.heard, r->policy);
                 continue;
             }
@@ -1420,8 +1427,9 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
     }
     got->hops = r->urls > 0 ? r->urls - 1 : 0;
     branches_clear(&branches, job, r, !got->ok);
-    if (job->module && got->ok && cached != NULL && cached->held && !(cancelled != NULL && cancelled(ctx)))
-        module_bytecode(job, cached, got);
+    if ((job->module || job->classic) && got->ok && cached != NULL && cached->held &&
+        !(cancelled != NULL && cancelled(ctx)))
+        script_bytecode(job, cached, got);
     cached_free(cached);
     os64_free(current);
     os64_free(h.block);
@@ -1430,7 +1438,11 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
 }
 
 int64_t yonder_fetch_run(void *job,bool (*cancelled)(void *),void *ctx,void **out)
-{ return fetch_timed(job,cancelled,ctx,out,((yonder_fetch_job_t *)job)->script?WAY_DEST_SCRIPT:WAY_DEST_EMPTY); }
+{
+    const yonder_fetch_job_t *j = job;
+    return fetch_timed(job, cancelled, ctx, out,
+                       j->script ? WAY_DEST_SCRIPT : j->beacon ? WAY_DEST_BEACON : WAY_DEST_EMPTY);
+}
 int64_t yonder_fetch_image_run(void *job,bool (*cancelled)(void *),void *ctx,void **out)
 { return fetch_timed(job,cancelled,ctx,out,((yonder_fetch_job_t *)job)->icon?WAY_DEST_ICON:WAY_DEST_IMAGE); }
 

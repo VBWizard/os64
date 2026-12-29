@@ -1141,16 +1141,25 @@ static void stop_checks(void)
           "at a stop the tree ends with the script");
     version = os64_html_version(doc);
     size_t bytes = doc->input_bytes;
+    check(os64_html_script_stopped(one) && !os64_html_script_stopped(one->parent) &&
+              !os64_html_script_stopped(one->first_child) && !os64_html_script_stopped(NULL),
+          "stopped at: the script the parse stopped at, and no other node");
     check(feed_text(p, "<p>later") == OS64_HTML_SCRIPT && os64_html_parser_script(p) == one &&
               os64_html_version(doc) == version && doc->input_bytes == bytes + 8 && !one->next,
           "a feed while stopped is kept and counted, and parses nothing");
     status = os64_html_parser_resume(p);
     HNode *two = os64_html_parser_script(p);
+    check(!os64_html_script_stopped(one) && os64_html_script_stopped(two),
+          "stopped at: the next script, once the parse has gone on to it");
     check(status == OS64_HTML_SCRIPT && two && two != one &&
               strcmp(script_source(two), "two") == 0,
           "resume stops at the next script");
     check(!find_named(doc->document, "i"), "scripting on: noscript holds text");
-    check(os64_html_parser_resume(p) == OS64_HTML_OK && !os64_html_parser_script(p) &&
+    int64_t gone_on = os64_html_parser_resume(p);
+    check(!os64_html_script_stopped(two), "stopped at: none once the parse has gone on");
+    os64_html_script_taken(two);
+    os64_html_script_taken(NULL);
+    check(gone_on == OS64_HTML_OK && !os64_html_parser_script(p) &&
               !p->hold,
           "the last resume parses what was kept, and gives the hold back");
     version = os64_html_version(doc);
@@ -1480,9 +1489,79 @@ static bool spliced_as(os64_html_parser_t *p, const char *spliced)
     free(want);
     return same;
 }
+/* A stop is held until the host takes it, or the script writes; what a
+ * write stops the parse at is held in its turn. */
+static void stop_held_checks(void)
+{
+    os64_html_options_t on = scripted();
+    os64_html_parser_t *p = stopped_at(&on, "<script id=a>a</script><p>b<script id=b>b</script>");
+    HNode *first = os64_html_parser_script(p);
+    check(os64_html_script_stopped(first), "held: the script the parse stopped at");
+    os64_html_script_taken(first->parent);
+    check(os64_html_script_stopped(first), "held: taking another node takes nothing");
+    check(write_text(p, "<script id=w>w</script>") == OS64_HTML_SCRIPT, "held: the write stops at its script");
+    HNode *wrote = os64_html_parser_script(p);
+    check(wrote != first && !os64_html_script_stopped(first) && os64_html_script_stopped(wrote),
+          "held: the writer is running, and the script it wrote is held");
+    check(os64_html_parser_resume(p) == OS64_HTML_SCRIPT && os64_html_parser_script(p) == wrote &&
+              os64_html_script_stopped(wrote), "held: still, as the next stop");
+    os64_html_script_taken(wrote);
+    check(!os64_html_script_stopped(wrote) && os64_html_parser_script(p) == wrote, "held: no longer, once taken");
+    check(os64_html_parser_resume(p) == OS64_HTML_SCRIPT && os64_html_script_stopped(os64_html_parser_script(p)),
+          "held: the next script of the page");
+    os64_html_document_free(os64_html_parser_finish(p));
+}
+/* A script a write stopped at, passed by: the rest of the write is parsed
+ * before the writer goes on, and the writer writes after it. */
+static void write_pass_checks(void)
+{
+    os64_html_options_t on = scripted();
+    os64_html_parser_t *p = stopped_at(&on, "<body><script id=a>a</script><i>z</i>");
+    HNode *writer = os64_html_parser_script(p);
+    check(os64_html_parser_pass(p) == OS64_HTML_BAD_ARGUMENT && os64_html_script_stopped(writer),
+          "pass: refused at a stop no write made, and nothing changes");
+    check(write_text(p, "<b>x</b>") == OS64_HTML_SCRIPT && os64_html_parser_pass(p) == OS64_HTML_BAD_ARGUMENT &&
+              os64_html_parser_script(p) == writer, "pass: refused when the write stopped at nothing");
+    check(write_text(p, "<script id=w></script><u>y</u><script id=v>v</script><s>t</s>") == OS64_HTML_SCRIPT,
+          "pass: the write stops at its first script");
+    HNode *first = os64_html_parser_script(p);
+    check(first != writer && first->next == NULL && os64_html_parser_pass(p) == OS64_HTML_SCRIPT &&
+              os64_html_parser_script(p) != first && os64_html_parser_script(p) != writer &&
+              first->next != NULL && first->next->next == os64_html_parser_script(p),
+          "pass: goes on to the write's next script");
+    check(!os64_html_script_stopped(first) && os64_html_script_stopped(os64_html_parser_script(p)),
+          "pass: one passed by is held no longer, the next one is");
+    check(os64_html_parser_pass(p) == OS64_HTML_SCRIPT && os64_html_parser_script(p) == writer &&
+              !os64_html_script_stopped(writer), "pass: at the write's end the parse is with its writer, taken");
+    check(write_text(p, "<q>r</q>") == OS64_HTML_SCRIPT && os64_html_parser_script(p) == writer,
+          "pass: which writes on");
+    check(os64_html_parser_resume(p) == OS64_HTML_OK, "pass: and the page goes on after it");
+    os64_html_document_t *d = os64_html_parser_finish(p);
+    const HNode *n = writer->next;
+    static const char *const kOrder[] = {"b", "script", "u", "script", "s", "q", "i"};
+    bool order = true;
+    for (size_t i = 0; i < sizeof(kOrder) / sizeof(*kOrder); i++, n = n != NULL ? n->next : NULL)
+        order = order && n != NULL && n->name != NULL && strcmp(n->name, kOrder[i]) == 0;
+    check(order && n == NULL, "pass: everything in the order it was written, the page's own after it");
+    os64_html_document_free(d);
+
+    /* A write cut at the byte limit past such a script: what fits is parsed,
+     * the writer is still running, and the end is met when it is done. */
+    p = stopped_at(&on, "<body><script id=a>a</script><i>z</i>");
+    writer = os64_html_parser_script(p);
+    p->opt.max_bytes = os64_html_parser_document(p)->input_bytes + 20;
+    check(write_text(p, "<script></script><b>and more</b>") == OS64_HTML_SCRIPT &&
+              os64_html_parser_script(p) != writer && os64_html_parser_pass(p) == OS64_HTML_SCRIPT &&
+              os64_html_parser_script(p) == writer && writer->next != NULL && writer->next->next != NULL &&
+              strcmp(writer->next->next->name, "b") == 0, "pass: a write that was cut goes on as far as it goes");
+    check(os64_html_parser_resume(p) == OS64_HTML_TOO_LARGE, "pass: and the end is met after the writer");
+    os64_html_document_free(os64_html_parser_finish(p));
+}
 static void write_checks(void)
 {
     os64_html_options_t on = scripted();
+    stop_held_checks();
+    write_pass_checks();
 
     /* Who may write: only while the parse is stopped at a script. */
     os64_html_parser_t *p = os64_html_parser_new(&on);

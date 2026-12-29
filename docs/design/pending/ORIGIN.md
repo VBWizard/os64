@@ -144,6 +144,20 @@ file; F, every row named above.
   makes to `http(s)` is cross-origin, goes out in `cors` mode with
   `Origin: null`, and is readable only when the server answers
   `Access-Control-Allow-Origin: *` or `null` (Chrome's behaviour too).
+- **A file on this machine is for a document whose own origin is a file's**
+  (`way_file_refused`; Chrome's rule). The origin is marked `file`, still
+  opaque and still `null` when serialized. A local page, its srcdoc and
+  about:blank frames and its frames of files have the mark. A page from the
+  network has not, nor has a `data:`, `blob:` or sandboxed document, a local
+  page's included. Whatever would read a `file:` address for a page asks
+  the rule of the address it is about to open; one refused is told to the
+  page as any failure is, and named on the page's record.
+- **A job names whose it is.** An origin nobody filled in is refused a
+  file, which from the page looks like any failure, so yonder
+  looks at each job as it hands it over and puts one that names nobody on
+  the page's record as `FAILED asker` (`job_asker_check`,
+  `way_origin_named`). What is the browser's own (an address typed, a
+  favourite) says so in its metadata, `WAY_SITE_NONE`.
 - **"Same site"** (HTML § same site) is answered by the public-suffix list
   libway carries (PUBLIC_SUFFIX.md, `way/suffix.h`): two tuple origins are
   same site when their schemes are the same and their hosts are the same
@@ -582,6 +596,27 @@ one by the first branch. That is the standard, not a divergence, and this
 design follows it.
 The page can never supply `Origin` itself (forbidden request header).
 
+**An element's `cors` GET to the page's own origin** is the third branch's, no
+`Origin`, under every agent but Chrome's, whose own requests name it
+(`names_origin`, the preset's `element_origin`; the kit's `workerscope/cors`,
+Chrome 159's `c1`, Firefox 161's `f1`): a script's, a module's and what it
+imports, a style sheet's and a picture's. Not a sound's or a video's, nor a
+script's own `fetch()`, which Chrome leaves unnamed too (DIVERGENCES). An
+element is in `cors` mode when it has a `crossorigin` attribute, whatever the
+word: `use-credentials` in any case sends cookies to any host, any other word
+to the page's own alone. A module is in it with no attribute.
+
+**A script's POST outside `cors` mode** (`no-cors`, or `same-origin`, and any
+other method but `GET` and `HEAD`) is the second branch's, with two departures,
+both Chrome 159's (the kit's `workerscope/refpol/rcc`, `rs307` and `rq2`;
+Firefox 161, `ffp1`, `ff307` and `ffq2`, does as the standard; DIVERGENCES).
+From the first hop off the origin of the address asked for its `Origin` is
+`null`, under every agent (`way_request_t.left`). And under the Chrome agent
+no referrer policy hides it, the page's or a redirect's, nor does leaving
+`https` for loopback `http` (`post_names_origin`, the preset's
+`post_origin`): the other agents send the switch's `null`. A `cors` request
+keeps the first two branches as they stand.
+
 **A navigation's POST** (a form's) is the second branch's: `no-cors`, method
 `POST`, never `cors`-tainted. It has the same writer, `way_origin_header`:
 `way_navigation_origin` describes the navigation as that request, and libway's
@@ -594,7 +629,7 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 | a page; an `about:blank`, `srcdoc` or `blob:` frame | its origin (an `about:blank`'s is that of the document that asked for it, a `srcdoc`'s its holder's, a `blob:`'s its maker's), to any host, in place, into a frame, to `_top` |
 | a `data:` frame, a sandbox without `allow-same-origin` | `null` |
 | an `https` one, to an `http` address | `null` |
-| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`, in Chrome; yonder sends such a POST in place (DEBTS), and it names its page |
+| any of them by a `rel=noreferrer` form | in place, into a frame: as without it. Into a window: `null`, and no `Referer`; the same for one too large to send there, which goes in its own place (WINDOW_OPEN.md, "A form's POST") |
 | none (no document asked: wend's or yonder's own request) | no line |
 
 | The policy it was sent under (§ 11a) | `Origin` |
@@ -610,9 +645,9 @@ pages, https and http, the kit's `frames-f3/named/origin_c1`, `_c2`, `_c1b`):
 | a 307 or 308 off that origin, and each POST after it, wherever it goes | `null` |
 
 The last row is Chrome's and not § 7's: the standard's redirect-taint, which a
-script's request keeps, still names the page on the FIRST hop away (`near`
-to `far`), and so does Firefox 161. yonder sends Chrome's `null` under every
-agent, the value that says less (DIVERGENCES). A redirect's own
+script's `cors` request keeps, still names the page on the FIRST hop away
+(`near` to `far`), and so does Firefox 161. yonder sends Chrome's `null` under
+every agent, the value that says less (DIVERGENCES). A redirect's own
 `Referrer-Policy` is the policy of the next hop's `Referer` and not of its
 `Origin`, which stays judged under the policy the form was sent under: a 307
 that says `no-referrer` on the way still leaves the page's name, and one that
@@ -666,7 +701,8 @@ is not the default: an element that writes the default out under a
 reads it, and not on `video`, `audio` or a form; `never` counts on `img`
 and `iframe` alone. `rel=noreferrer`, and `noreferrer` in `window.open`,
 are the word `no-referrer`, over any `referrerpolicy`; a form's `rel`
-counts only where it opens a window. A worker's requests go under its own
+counts only where it goes to a window, or is too large to and goes in place
+(WINDOW_OPEN.md, "A form's POST"). A worker's requests go under its own
 script's response's word, else the default, never its page's.
 
 **The word is copied when the request is made**, with the address it
@@ -755,14 +791,57 @@ potentially trustworthy; Fetch § 4.1 calls it on every hop)
   `integrity` makes the fetch a network error, FAIL CLOSED, never ignored,
   because a page that asks for integrity is relying on it; libdom carries no
   digest (DEBTS.md).
-- **`keepalive`**: the member is honoured as data (the 64 KiB rule throws as
-  the standard says), but a keepalive fetch is cancelled with its page like
-  any other (it does not outlive the page). Fewer requests, never more.
+- **A worker's `keepalive` fetch** ends with its worker like any other of its
+  fetches; a document's outlives it (§ 13a). Fewer requests, never more.
 - **Streaming request bodies** (`ReadableStream` body, `duplex`): a
   `TypeError`, scoped out by the brief's body list.
 - **Range with gzip**: libfetch always offers `gzip, identity`; the standard
   sends `Accept-Encoding: identity` when the request has `Range` (§ 4.6). The
   job asks libfetch for identity when the author headers carry `Range`.
+
+## 13a. Requests that outlive their page, as built
+
+(Beacon § 4; Fetch § keepalive. The captures are of pages of our own, in
+Chrome 159 and Firefox 161: the frames-f3 kit's `workerscope/beacon`.)
+
+`navigator.sendBeacon`'s request, and a `fetch()` that asked for `keepalive`.
+
+- **The beacon is a request like a script's others**, through the same job
+  and the same rules: a POST, credentials `include`, `no-cors`, or `cors`
+  when its body's type is not safelisted (a JSON `Blob`), which another
+  origin is asked about first. Its `Origin` is the no-cors POST's (§ 11). Its
+  destination is said as empty and kept apart (`WAY_DEST_BEACON`), because
+  its priority is its own. Its answer is nobody's: it is read to 16 KiB, so
+  that its connection may serve again, and dropped.
+- **False, and nothing sent**: a body that does not fit the budget, a page's
+  mixed content (decided at the call: `way_request_mixed`), a lane that is
+  full. An address that is not http or https, and a stream for a body, throw.
+- **The lane** (yonder's `outlive.c`): threads of their own, started when a
+  request needs one, because the window's pool cancels what it holds as it
+  is destroyed.
+
+| moment | a beacon | a `keepalive` fetch | any other fetch |
+|---|---|---|---|
+| asked | on the lane; its body counted | the same; one past the budget fails | on the pool |
+| answered | its bytes given back, a line on the record | its bytes given back, the promise answered | the promise answered |
+| its page or its frame goes | goes on | goes on, its answer nobody's | cancelled |
+| the page aborts it | cannot | cancelled, its bytes given back | cancelled |
+| the window closes | goes on, 2 s at most | the same | cancelled |
+
+- **The budget** is 64 KiB of bodies out at a time, each document's own: a
+  frame has one beside its page's, and the next document starts afresh with
+  the left one's still out, as in Chrome 159.
+- **After the window has closed** the program stays for these alone, until
+  none is out or 2 s from the close, less what the pages' last events took
+  (DIVERGENCES.md: the number is ours). It
+  has no window then, takes no input, and has given up its sound and its
+  media keys; it holds the lane's threads and sockets, the cookie jar and
+  the caches they write.
+
+**What a page asks for as it is told that it is left** (`pagehide`,
+`visibilitychange`, `unload`: LEAVING.md) goes on the lane whatever its kind:
+an ordinary `fetch`, an asynchronous XMLHttpRequest and a picture beside a
+beacon, each with nobody to answer and under the same budget.
 
 ## 14. Where the code lives, and one code path for every caller
 
@@ -794,8 +873,9 @@ potentially trustworthy; Fetch § 4.1 calls it on every hop)
   `way_fetch_whole` is never used for any of them: it replaces the caller's hooks with ordinary cookie
   handling, follows redirects by its own rule and keeps no response headers
   (libway/load.c), so a request through it would skip every rule above.
-  Classic `<script src>` keeps its own job (`no-cors`, `include`, as HTML
-  says), unchanged by this slice.
+  Classic `<script src>` keeps its own job: `no-cors`, `include`, as HTML
+  says, unless its element has a `crossorigin` attribute, whose request that
+  job makes with `yonder_fetch_run` (§ 11).
 
 ## 15. Two binding rules carried from Slice 1a's cold read
 
@@ -991,9 +1071,9 @@ answer.
 138. cors tainting, `GET` → `Origin: <origin>`; redirect-tainted → `Origin: null`; opaque page origin → `Origin: null`.
 139. basic tainting, `GET` and `HEAD` → no `Origin`.
 140. basic tainting, `POST`, `PUT`, `DELETE` → `Origin: <origin>`.
-141. no-cors `POST` from an `https` page to an `https` URL, policy `strict-origin-when-cross-origin` → origin; to an `http` loopback URL (the only `http` mixed content lets through), each of `no-referrer-when-downgrade`, `strict-origin`, `strict-origin-when-cross-origin` → `null`.
-142. no-cors `POST`, policy `no-referrer` → `Origin: null`.
-143. no-cors `POST`, policy `same-origin`, cross-origin URL → `null`; same-origin URL → origin.
+141. no-cors `POST` from an `https` page to an `https` URL, policy `strict-origin-when-cross-origin` → origin; to an `http` loopback URL (the only `http` mixed content lets through), each of `no-referrer-when-downgrade`, `strict-origin`, `strict-origin-when-cross-origin` → `null`, by an agent that names it (`post_names_origin`) → origin.
+142. no-cors `POST`, policy `no-referrer` → `Origin: null`; by an agent that names it → origin; mode `same-origin` alike.
+143. no-cors `POST`, policy `same-origin`, cross-origin URL → `null`, by an agent that names it → origin; same-origin URL → origin. Off the origin asked by a 307, and at each hop after → `null` by every agent.
 144. no-cors `POST`, policy `unsafe-url` or `origin` → origin.
 145. cors-mode `POST` same-origin with policy `no-referrer` → origin (the policy switch applies only when mode is not cors).
 146. the preflight carries the same `Origin` value as its request would.

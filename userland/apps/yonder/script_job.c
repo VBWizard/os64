@@ -4,13 +4,77 @@
 #include "script_job.h"
 #include "dom/dom.h"
 #include "fetch_job.h"
+#include "local_read.h"
 #include "net_record.h"
 #include "os64/mem.h"
-#include "os64/slurp.h"
 #include "os64/str.h"
 #include "way/origin.h"
 
 #define SCRIPT_ACCEPT "*/*"
+
+// The compiled form kept for the script's text, read into its record, whose
+// entry (partition, credentials, address) is filled: BYTECODE_CACHE.md § 5.
+static void bytecode_read(const yonder_script_job_t *j, yonder_script_t *s)
+{
+    yonder_bytecode_t *bc = s->bytecode;
+    yonder_script_bytecode_tag(s->source, s->length, bc->tag, sizeof(bc->tag));
+    const way_cache_key_t key = {bc->partition, bc->credentials, bc->url};
+    (void)way_cache_companion_get(j->hooks.cache, &key, bc->tag, &bc->blob, &bc->length, SCRIPT_BYTECODE_MAX);
+}
+
+// A crossorigin script from the network: HTML's CORS request, made by the
+// fetch job whose hops and checks a page's own requests have. A server that
+// does not let the page read it is no source, as a failed fetch is.
+static int64_t cors_run(yonder_script_job_t *j, yonder_script_t *s, bool (*cancelled)(void *ctx), void *ctx)
+{
+    yonder_fetch_job_t *fetch = os64_calloc(1, sizeof(*fetch));
+    if (fetch == NULL)
+        return 0;
+    // It borrows what the script's job owns, and is freed without
+    // yonder_fetch_release, which would let that go.
+    fetch->url = j->url;
+    fetch->agent = j->agent;
+    fetch->identity = j->hooks.identity;
+    fetch->request.origin = j->hooks.metadata.origin;
+    fetch->request.prohibits_mixed = j->prohibits_mixed;
+    fetch->request.mode = WAY_MODE_CORS;
+    fetch->request.credentials = j->credentials;
+    fetch->request.redirect = WAY_REDIRECT_FOLLOW;
+    fetch->request.policy = j->hooks.policy;
+    fetch->request.names_origin = way_identity_element_origin(j->hooks.identity);
+    os64_strcopy(fetch->request.method, sizeof(fetch->request.method), "GET");
+    os64_strcopy(fetch->referrer, sizeof(fetch->referrer), j->hooks.referrer);
+    fetch->jar = j->hooks.jar;
+    fetch->cache = j->hooks.cache;
+    fetch->tap = j->tap;
+    fetch->max_body = SCRIPT_SOURCE_MAX;
+    fetch->default_accept = SCRIPT_ACCEPT;
+    fetch->script = fetch->classic = true;
+    void *product = NULL;
+    yonder_fetch_run(fetch, cancelled, ctx, &product);
+    os64_free(fetch);
+    yonder_fetched_t *got = product;
+    if (got == NULL)
+        return 0;
+    j->hooks.cookies_short = got->cookies_short;
+    if (!got->ok)
+        os64_strcopy(s->why, sizeof(s->why), got->why);
+    char essence[WAY_MIME_ESSENCE_MAX], charset[HTTP_CHARSET_MAX];
+    if (got->ok && got->status >= 200 && got->status < 300 && !cancelled(ctx) &&
+        way_mime_of_headers(got->headers, got->headers_len, essence, sizeof(essence), charset, sizeof(charset))) {
+        os64_strcopy(s->url, sizeof(s->url), got->url);
+        s->source = yonder_script_decode(got->body != NULL ? got->body : (const uint8_t *)"", got->body_len, charset,
+                                         j->fallback, &s->length);
+        s->ok = s->source != NULL;
+        if (s->ok && got->bytecode != NULL) {
+            s->bytecode = got->bytecode;
+            got->bytecode = NULL;
+            bytecode_read(j, s);
+        }
+    }
+    yonder_fetched_free(got);
+    return s->ok ? 1 : 0;
+}
 
 int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out)
 {
@@ -48,16 +112,19 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
     }
     // A script beside a page read from disk is a file, with no label but
     // the fallback.
-    if (os64_strlen(j->url) > 7 && os64_memcmp(j->url, "file://", 7) == 0) {
-        uint8_t *bytes = NULL;
-        size_t len = 0;
-        if (os64_slurp(j->url + 7, SCRIPT_SOURCE_MAX, &bytes, &len) != OS64_SLURP_OK)
+    uint8_t *file = NULL;
+    size_t file_len = 0;
+    yonder_local_t local = yonder_local_read(&j->hooks, j->url, SCRIPT_SOURCE_MAX, &file, &file_len);
+    if (local != YONDER_LOCAL_NONE) {
+        if (local != YONDER_LOCAL_READ)
             return 0;
-        s->source = yonder_script_decode(bytes, len, NULL, j->fallback, &s->length);
-        os64_free(bytes);
+        s->source = yonder_script_decode(file, file_len, NULL, j->fallback, &s->length);
+        os64_free(file);
         s->ok = s->source != NULL;
         return s->ok ? 1 : 0;
     }
+    if (j->cors)
+        return cors_run(j, s, cancelled, ctx);
     os64_fetch_options_t opt = {0};
     opt.user_agent = j->agent;
     opt.accept = SCRIPT_ACCEPT;
@@ -92,9 +159,7 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
         way_partition_of(&j->hooks.metadata.origin, bc->partition, sizeof(bc->partition));
         bc->credentials = j->hooks.jar != NULL;
         os64_strcopy(bc->url, sizeof(bc->url), j->url);
-        yonder_script_bytecode_tag(s->source, s->length, bc->tag, sizeof(bc->tag));
-        const way_cache_key_t key = {bc->partition, bc->credentials, bc->url};
-        (void)way_cache_companion_get(j->hooks.cache, &key, bc->tag, &bc->blob, &bc->length, SCRIPT_BYTECODE_MAX);
+        bytecode_read(j, s);
     }
     return s->ok ? 1 : 0;
 }

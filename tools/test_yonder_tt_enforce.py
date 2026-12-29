@@ -32,6 +32,7 @@ PAGES = {
     'converted': ('none',),
     'queued': ('none',),
     'said': ('none',),
+    'status': ('req',),
     'order': ('req',),
 }
 # A page whose rows need more windows than yonder gives one page (DEBTS.md,
@@ -49,6 +50,9 @@ PARTS = {'reuse': {w: lambda row, w=w: row.split('|')[3].startswith('the %s docu
          'converted': {w: third(w) for w in ('markup', 'write', 'text', 'attribute', 'code', 'moved')},
          'queued': {w: third(w) for w in ('src', 'location', 'own', 'string', 'followed', 'aimed', 'named', 'reload')},
          'said': {w: third(w) for w in ('said', 'names', 'kept', 'gone', 'first', 'range')},
+         'status': {**{w: third(w) for w in ('frame', 'after', 'inside', 'worker')},
+                    **{q: lambda row, q=q: row.split('|')[2:4] == ['top', q.split('&')[0]]
+                       for q in ('itself', 'itself404&status=404')}},
          'order': {w: third(w) for w in ('queue', 'beside', 'timers', 'endless', 'frame-queue', 'frame-beside',
                                          'frame-timers', 'worker-queue', 'worker-beside', 'worker-timers',
                                          'worker-endless', 'parsed')}}

@@ -5,12 +5,12 @@ its reap, the open's refusals and its name lookup, the start bytes, the
 reader's rules and bounds, the drain, the HELLO and CLOSE deadlines, SEVER,
 STATE, leaving, the jar's tells (their pace, their bound, what goes ahead
 of what, the cursor, the skip), END and the opened window's hold, the
-opener policy's NAVIGATE and sever, and the lanes (their numbers, a
-follow's bound and order, the PORT and PORT_CLOSE handed to the page and
-counted, a lane's broken rule, the end told once, and a HELLO of another
-version said and answered), and admission and its question (the
-settings, a press, the after-No rule, one question at a time, the answers
-and what each counts)), against
+opener policy's NAVIGATE and sever, what a form's POST carries, the lanes
+(their numbers, a follow's bound and order, the PORT and PORT_CLOSE handed
+to the page and counted, a lane's broken rule, the end told once, and a
+HELLO of another version said and answered), and admission and its question
+(the settings, a press, the after-No rule, one question at a time, the
+answers and what each counts)), against
 tools/test_yonder_links_host.sh: a mutant is CAUGHT
 when the suite fails, MISSED when it passes, which means a test is missing
 and gets written. A build failure is neither. A mutant that hangs is caught
@@ -123,14 +123,23 @@ mutants = [
      'owl_navigate_t navigate = navigate_fields(ask->address, false, ask->from,'),
     ('a-navigation-forgets-its-referrer-policy', LINKS, '        .referrer_policy = from_policy,\n', ''),
     ('a-found-window-is-sent-the-default-policy', LINKS,
-     'ask->from_policy, ask->document_origin, ask->activation) != LINKS_OK) {',
-     '0, ask->document_origin, ask->activation) != LINKS_OK) {'),
+     'ask->from_policy, ask->document_origin, ask->activation, ask->sent) != LINKS_OK) {',
+     '0, ask->document_origin, ask->activation, ask->sent) != LINKS_OK) {'),
     ('an-unlinked-start-carries-state', LINKS,
      '    if (!ask->noopener) {\n        owl_state_t state',
      '    if (ask->noopener || !ask->noopener) {\n        owl_state_t state'),
     ('a-navigate-in-asking-is-appended', LINKS,
      's->start_length = s->navigate_at + n;',
      's->start_length += n;'),
+    # A form's POST.
+    ('the-start-forgets-its-post', LINKS,
+     'ask->document_origin, ask->activation, ask->sent);\n', 'ask->document_origin, ask->activation, NULL);\n'),
+    ('a-found-window-is-sent-no-post', LINKS,
+     'ask->document_origin, ask->activation, ask->sent) != LINKS_OK',
+     'ask->document_origin, ask->activation, NULL) != LINKS_OK'),
+    ('a-posts-downgrade-is-dropped', LINKS, '(sent->downgrade ? OWL_NAVIGATE_DOWNGRADE : 0)', '0'),
+    ('a-body-length-is-cut-to-32-bits', LINKS,
+     'sent->body_length > OWL_BODY_MAX ? OWL_BODY_MAX + 1\n', '!sent->body ? OWL_BODY_MAX + 1\n'),
     ('the-opener-keeps-the-childs-write-end', LINKS,
      '    os64_close(up[1]);\n    if (pid <= 0) {',
      '    if (pid <= 0) {'),

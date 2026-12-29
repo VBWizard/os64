@@ -1425,11 +1425,12 @@ static void leaving_cases(void)
     // A REDIRECT FROM https OVER HTTP/2 TO plain http AND BACK: each hop's
     // stream or connection is left as its protocol leaves one, and the head
     // says which hop was encrypted. A Secure cookie's fate follows the hop,
-    // for the fetch that dialled and for one that joined.
+    // for the fetch that dialled and for one that joined. The spaces round
+    // two of the values are no part of them.
     begin();
     route_t *r = route("/start", R_REPLY, "302", NULL);
     r->fields[0][0] = "location";
-    r->fields[0][1] = "http://plain.test/middle";
+    r->fields[0][1] = " http://plain.test/middle\t";
     r->fields[1][0] = "set-cookie";
     r->fields[1][1] = "first=1; Secure";
     r = route("/middle", R_REPLY, "302", NULL);
@@ -1439,7 +1440,7 @@ static void leaving_cases(void)
     r->fields[1][1] = "second=2; Secure";
     r = route("/end", R_REPLY, "200", "the end");
     r->fields[0][0] = "set-cookie";
-    r->fields[0][1] = "third=3; Secure";
+    r->fields[0][1] = "\tthird=3; Secure ";
     for (int pass = 0; pass < 2; pass++) {
         memset(&j, 0, sizeof(j));
         j.opt.on_hop = follow;

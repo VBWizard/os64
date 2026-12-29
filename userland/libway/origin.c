@@ -239,6 +239,19 @@ bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap)
     return n > 0 && (size_t)n < cap;
 }
 
+bool way_file_refused(const way_origin_t *asker, const char *url)
+{
+    char scheme[OS64_URL_SCHEME_MAX];
+    if (!os64_url_scheme_of(url, scheme, sizeof(scheme)) || !os64_streq(scheme, "file"))
+        return false;
+    return asker == NULL || !asker->opaque || !asker->file;
+}
+
+bool way_origin_named(const way_origin_t *o)
+{
+    return o->opaque || o->scheme[0] != '\0';
+}
+
 bool way_origin_prohibits_mixed(const way_origin_t *page)
 {
     return !page->opaque && os64_streq(page->scheme, "https");
@@ -887,6 +900,31 @@ bool way_mime_extract(const char *value, size_t len, char *essence, size_t ecap,
     return mime_extract(value, len, essence, ecap, charset, ccap, &part, &part_len, &own);
 }
 
+bool way_mime_of_headers(const char *headers, size_t len, char *essence, size_t ecap, char *charset, size_t ccap)
+{
+    essence[0] = '\0';
+    if (charset != NULL)
+        charset[0] = '\0';
+    char *types = os64_malloc(len + 1);
+    if (types == NULL)
+        return false;
+    // Each value came with its name, the colon and the line's end, so the
+    // values and a comma between them fit in the block's own length.
+    size_t at = 0, n = 0;
+    way_header_t h;
+    while (way_header_next(headers, len, &at, &h)) {
+        if (!is_nocase(h.name, h.name_len, "Content-Type"))
+            continue;
+        if (n != 0)
+            types[n++] = ',';
+        os64_memcpy(types + n, h.value, h.value_len);
+        n += h.value_len;
+    }
+    (void)way_mime_extract(types, n, essence, ecap, charset, ccap);
+    os64_free(types);
+    return true;
+}
+
 bool way_mime_extract_serialized(const char *value, size_t len, char *out, size_t cap)
 {
     char essence[WAY_MIME_ESSENCE_MAX], charset[WAY_MIME_CHARSET_MAX];
@@ -1029,6 +1067,7 @@ void way_request_start(way_request_t *r, const char *url)
 {
     r->tainting = WAY_TAINT_BASIC;
     r->rtaint = WAY_RTAINT_SAME_ORIGIN;
+    r->left = false;
     way_origin_of(url, 0, &r->current);
     r->urls = 1;
 }
@@ -1047,6 +1086,11 @@ const char *way_refusal_name(way_refusal_t why)
     return "?";
 }
 
+bool way_request_mixed(const way_request_t *r, const char *url)
+{
+    return way_mixed_blocked(&r->origin, url) || (r->prohibits_mixed && !way_url_trustworthy(url));
+}
+
 way_hop_t way_main_fetch(way_request_t *r, const char *url, way_refusal_t *why)
 {
     *why = WAY_REFUSE_NONE;
@@ -1058,7 +1102,7 @@ way_hop_t way_main_fetch(way_request_t *r, const char *url, way_refusal_t *why)
         *why = WAY_REFUSE_PORT;
         return WAY_HOP_REFUSED;
     }
-    if (way_mixed_blocked(&r->origin, url) || (r->prohibits_mixed && !way_url_trustworthy(url))) {
+    if (way_request_mixed(r, url)) {
         *why = WAY_REFUSE_MIXED;
         return WAY_HOP_REFUSED;
     }
@@ -1130,6 +1174,10 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
         return false;
     if (r->mode == WAY_MODE_CORS)
         return true;
+    if (r->left)
+        return os64_strcopy(out, cap, "null") < cap;
+    if (r->post_names_origin)
+        return true;
     way_origin_t to;
     way_origin_of(url, 0, &to);
     bool null = false;
@@ -1160,7 +1208,7 @@ bool way_navigation_origin(const way_metadata_t *m, way_policy_t policy, bool le
         return false;
     way_request_t r = {
         .origin = m->origin, .mode = WAY_MODE_NO_CORS, .method = "POST", .tainting = WAY_TAINT_BASIC, .policy = policy,
-        .rtaint = left ? WAY_RTAINT_CROSS_SITE : WAY_RTAINT_SAME_ORIGIN,
+        .left = left,
     };
     // An origin's text is an address of it, and of an address the rules
     // read its origin alone.
@@ -1388,9 +1436,9 @@ void way_metadata_navigation(way_metadata_t *m, way_initiator_t by, const way_or
     // Fetch Metadata § 2.4: a navigation request whose user-activation is
     // true. HTML's "create navigation params by fetching" sets it once,
     // from the source's transient activation, before the fetch, and its
-    // redirects are the same request, so it holds on every hop. yonder
-    // tracks no transient activation: a person's own act is one, a page's
-    // script never (way_initiator_t).
+    // redirects are the same request, so it holds on every hop. Here the
+    // caller's word is that activation: WAY_BY_PAGE has none
+    // (way_initiator_t).
     m->activation = by != WAY_BY_PAGE;
 }
 
@@ -1413,7 +1461,7 @@ void way_metadata_request(way_metadata_t *m, const way_origin_t *page, way_dest_
 way_metadata_t way_metadata_preflight(const way_metadata_t *m)
 {
     way_metadata_t p = *m;
-    p.dest = WAY_DEST_EMPTY;
+    p.dest = m->dest == WAY_DEST_BEACON ? WAY_DEST_BEACON : WAY_DEST_EMPTY;
     p.mode = WAY_MODE_CORS;
     p.activation = false;
     p.preflight = true;
@@ -1436,7 +1484,7 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 way_order_t way_order_of(const way_metadata_t *m)
 {
     if (way_dest_navigates(m->dest))
-        return WAY_ORDER_NAVIGATE;
+        return m->reload || m->unopened ? WAY_ORDER_BROWSER : WAY_ORDER_NAVIGATE;
     if (m->preflight)
         return WAY_ORDER_PREFLIGHT;
     if (m->dest == WAY_DEST_WORKER)
@@ -1453,6 +1501,9 @@ const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m
     // asking for one is taken to order it as its cors requests.
     if (order == WAY_ORDER_WORKER && id->order[order] == NULL)
         order = WAY_ORDER_CORS;
+    // A browser that orders its navigations one way has no row for these.
+    if (order == WAY_ORDER_BROWSER && id->order[order] == NULL)
+        order = WAY_ORDER_NAVIGATE;
     return id->order[order];
 }
 
@@ -1461,9 +1512,19 @@ const char *way_identity_accept(const way_identity_t *id, way_dest_t dest)
     return id != NULL && dest < WAY_DESTS ? id->accept[dest] : NULL;
 }
 
-bool way_identity_script_origin(const way_identity_t *id)
+bool way_identity_element_origin(const way_identity_t *id)
 {
-    return id != NULL && id->script_origin;
+    return id != NULL && id->element_origin;
+}
+
+bool way_identity_post_origin(const way_identity_t *id)
+{
+    return id != NULL && id->post_origin;
+}
+
+bool way_identity_unload_asks(const way_identity_t *id)
+{
+    return id != NULL && id->unload_asks;
 }
 
 bool way_identity_keep_alive(const way_identity_t *id)
@@ -1522,6 +1583,7 @@ static const char *dest_token(way_dest_t dest)
     case WAY_DEST_AUDIO: return "audio";
     case WAY_DEST_IFRAME: return "iframe";
     case WAY_DEST_WORKER: return "worker";
+    case WAY_DEST_BEACON: return "empty";
     }
     return "empty";
 }
@@ -1577,11 +1639,11 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     if (ok && !(given & WAY_GIVEN_LANGUAGE) && id != NULL && id->language != NULL)
         ok = lines_add(out, cap, &at, "Accept-Language: ", id->language) &&
              lines_add(out, cap, &at, "\r\n", NULL);
-    // A preflight's destination is empty (way_metadata_preflight), and so
-    // is its Priority's row, as Firefox sends it.
-    if (ok && !(given & WAY_GIVEN_PRIORITY) && id != NULL && m->dest < WAY_DESTS &&
-        id->priority[m->dest] != NULL)
-        ok = lines_add(out, cap, &at, "Priority: ", id->priority[m->dest]) &&
+    // A preflight's Priority is the empty destination's row, a beacon's
+    // too, as Firefox sends it.
+    way_dest_t row = m->preflight ? WAY_DEST_EMPTY : m->dest;
+    if (ok && !(given & WAY_GIVEN_PRIORITY) && id != NULL && row < WAY_DESTS && id->priority[row] != NULL)
+        ok = lines_add(out, cap, &at, "Priority: ", id->priority[row]) &&
              lines_add(out, cap, &at, "\r\n", NULL);
     if (!ok)
         out[0] = '\0';
@@ -2270,6 +2332,7 @@ way_follow_t way_redirect_follow(way_request_t *r, int32_t status, const char *f
     if (!way_origin_same(&was, &next))
         delete_headers(r, way_header_non_wildcard);
     taint_step(r, &r->current, &next);
+    r->left = r->left || !way_origin_same(&r->current, &next);
     r->current = next;
     r->urls++;
     return WAY_FOLLOW_GO;

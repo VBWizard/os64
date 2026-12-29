@@ -10,8 +10,8 @@
  * It answers what tt_serve.py answers: a tt_* file at /<mode>/<file>, under
  * the headers MODES names for the mode, which the driver takes from
  * that file (`meta: <policy>` for one the page's META slot takes), and the
- * query's own csp=, ro= and h=, and the same at localhost, another origin;
- * /hold's gif at once; and a POST to /report, whose body is the answer once
+ * query's own csp=, ro=, h= and status=, and the same at localhost, another
+ * origin; /hold's gif at once; and a POST to /report, whose body is the answer once
  * it holds a DONE line. Nothing is sent to a report-uri, so /csp_report is
  * never asked. */
 #define WPT_HOST_NO_MAIN
@@ -44,6 +44,7 @@ static char *tt_serve(const char *url, size_t *len, char **headers) {
     bool other=strncmp(url,TT_OTHER,strlen(TT_OTHER))==0;
     if(!other && strncmp(url,TT_HOST,strlen(TT_HOST))!=0) return NULL;
     const char *path=url+strlen(other ? TT_OTHER : TT_HOST);
+    wpt_own_status=200;
     size_t plen=strcspn(path,"?#");
     const char *query=path[plen]=='?' ? path+plen+1 : "";
     const char *slash=memchr(path,'/',plen);
@@ -77,6 +78,7 @@ static char *tt_serve(const char *url, size_t *len, char **headers) {
         size_t n=strcspn(q,"&#"), skip=strcspn(q,"=")+1;
         const char *name=!strncmp(q,"csp=",4) ? "Content-Security-Policy: "
                         : !strncmp(q,"ro=",3) ? "Content-Security-Policy-Report-Only: " : !strncmp(q,"h=",2) ? "" : NULL;
+        if(!strncmp(q,"status=",7)) wpt_own_status=atoi(q+7);
         if(name!=NULL) {
             char *value=tt_decoded(q+skip,n-skip);
             wpt_append(headers,wpt_fmt("%s%s\r\n",name,value));

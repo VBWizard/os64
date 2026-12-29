@@ -1,0 +1,96 @@
+req|window|frame|a page of the server|result|ok undefined undefined
+req|window|frame|a page of the server|calls|later status 200, document /req/tt_hand_empty.html
+req|window|frame|a page of the server, answered 404|result|ok undefined undefined
+req|window|frame|a page of the server, answered 404|calls|later status 404, document /req/tt_hand_empty.html?status=404
+req|window|frame|a blob: address|result|ok undefined undefined
+req|window|frame|a blob: address|calls|later status 200, document blob
+req|window|frame|a data: address|result|ok undefined undefined
+req|window|frame|a data: address|calls|later status 200, document data
+req|window|frame|a srcdoc|result|ok undefined undefined
+req|window|frame|a srcdoc|calls|later status 0, document about
+req|window|frame|about:blank|result|ok undefined undefined
+req|window|frame|about:blank|calls|later status 0, document about
+req|window|frame|no address, touched at once|result|ok undefined undefined
+req|window|frame|no address, touched at once|calls|later status 0, document about
+req|window|frame|no address, then a javascript: address's string|result|ok undefined undefined
+req|window|frame|no address, then a javascript: address's string|calls|later status 0, document about
+req|window|after|a page of the server, then a blob: address|result|ok undefined undefined
+req|window|after|a page of the server, then a blob: address|calls|later status 200, document blob
+req|window|after|a page of the server, then a data: address|result|ok undefined undefined
+req|window|after|a page of the server, then a data: address|calls|later status 200, document data
+req|window|after|a page of the server, then about:blank|result|ok undefined undefined
+req|window|after|a page of the server, then about:blank|calls|later status 0, document about
+req|window|after|a page of the server, then a javascript: address's string|result|ok undefined undefined
+req|window|after|a page of the server, then a javascript: address's string|calls|later status 200, document /req/tt_hand_empty.html
+req|window|after|a page of the server, then document.open|result|ok undefined undefined
+req|window|after|a page of the server, then document.open|calls|later status 200, document /req/tt_hand_status.html
+req|window|after|a page of the server, then a reload|result|ok undefined undefined
+req|window|after|a page of the server, then a reload|calls|later status 200, document /req/tt_hand_empty.html
+req|window|after|a page answered 404, then a blob: address|result|ok undefined undefined
+req|window|after|a page answered 404, then a blob: address|calls|later status 200, document blob
+req|window|after|a page answered 404, then a data: address|result|ok undefined undefined
+req|window|after|a page answered 404, then a data: address|calls|later status 200, document data
+req|window|after|a page answered 404, then about:blank|result|ok undefined undefined
+req|window|after|a page answered 404, then about:blank|calls|later status 0, document about
+req|window|after|a page answered 404, then a javascript: address's string|result|ok undefined undefined
+req|window|after|a page answered 404, then a javascript: address's string|calls|later status 404, document /req/tt_hand_empty.html?status=404
+req|window|after|a page answered 404, then document.open|result|ok undefined undefined
+req|window|after|a page answered 404, then document.open|calls|later status 404, document /req/tt_hand_status.html
+req|window|after|a page answered 404, then a reload|result|ok undefined undefined
+req|window|after|a page answered 404, then a reload|calls|later status 404, document /req/tt_hand_empty.html?status=404
+req|window|after|a srcdoc, then a blob: address|result|ok undefined undefined
+req|window|after|a srcdoc, then a blob: address|calls|later status 200, document blob
+req|window|after|a srcdoc, then a data: address|result|ok undefined undefined
+req|window|after|a srcdoc, then a data: address|calls|later status 200, document data
+req|window|after|a srcdoc, then about:blank|result|ok undefined undefined
+req|window|after|a srcdoc, then about:blank|calls|later status 0, document about
+req|window|after|a srcdoc, then a javascript: address's string|result|ok undefined undefined
+req|window|after|a srcdoc, then a javascript: address's string|calls|later status 0, document about
+req|window|after|a srcdoc, then document.open|result|ok undefined undefined
+req|window|after|a srcdoc, then document.open|calls|later status 0, document /req/tt_hand_status.html
+req|window|after|a srcdoc, then a reload|result|ok undefined undefined
+req|window|after|a srcdoc, then a reload|calls|later status 0, document about
+req|window|after|a blob: address, then a blob: address|result|ok undefined undefined
+req|window|after|a blob: address, then a blob: address|calls|later status 200, document blob
+req|window|after|a blob: address, then a data: address|result|ok undefined undefined
+req|window|after|a blob: address, then a data: address|calls|later status 200, document data
+req|window|after|a blob: address, then about:blank|result|ok undefined undefined
+req|window|after|a blob: address, then about:blank|calls|later status 0, document about
+req|window|after|a blob: address, then a javascript: address's string|result|ok undefined undefined
+req|window|after|a blob: address, then a javascript: address's string|calls|later status 200, document blob
+req|window|after|a blob: address, then document.open|result|ok undefined undefined
+req|window|after|a blob: address, then document.open|calls|later status 200, document /req/tt_hand_status.html
+req|window|after|a blob: address, then a reload|result|ok undefined undefined
+req|window|after|a blob: address, then a reload|calls|later status 200, document blob
+req|window|after|no address, then document.open|result|ok undefined undefined
+req|window|after|no address, then document.open|calls|later status 0, document /req/tt_hand_status.html
+req|window|inside|about:blank, in a blob: address|result|ok undefined undefined
+req|window|inside|about:blank, in a blob: address|calls|later status 0, document about
+req|window|inside|no address, in a blob: address|result|ok undefined undefined
+req|window|inside|no address, in a blob: address|calls|later status 0, document about
+req|window|inside|a blob: address, in a blob: address|result|ok undefined undefined
+req|window|inside|a blob: address, in a blob: address|calls|later status 200, document blob
+req|window|inside|a srcdoc, in a blob: address|result|ok undefined undefined
+req|window|inside|a srcdoc, in a blob: address|calls|later status 0, document about
+req|window|inside|about:blank, in a srcdoc|result|ok undefined undefined
+req|window|inside|about:blank, in a srcdoc|calls|later status 0, document about
+req|window|inside|no address, in a srcdoc|result|ok undefined undefined
+req|window|inside|no address, in a srcdoc|calls|later status 0, document about
+req|window|inside|a blob: address, in a srcdoc|result|ok undefined undefined
+req|window|inside|a blob: address, in a srcdoc|calls|later status 200, document blob
+req|window|inside|a srcdoc, in a srcdoc|result|ok undefined undefined
+req|window|inside|a srcdoc, in a srcdoc|calls|later status 0, document about
+req|window|inside|about:blank, in a page of the server|result|ok undefined undefined
+req|window|inside|about:blank, in a page of the server|calls|later status 0, document about
+req|window|inside|no address, in a page of the server|result|ok undefined undefined
+req|window|inside|no address, in a page of the server|calls|later status 0, document about
+req|window|inside|a blob: address, in a page of the server|result|ok undefined undefined
+req|window|inside|a blob: address, in a page of the server|calls|later status 200, document blob
+req|window|inside|a srcdoc, in a page of the server|result|ok undefined undefined
+req|window|inside|a srcdoc, in a page of the server|calls|later status 0, document about
+req|window|worker|a blob: address|result|ok undefined undefined
+req|window|worker|a blob: address|calls|later status 0, document blob
+req|window|worker|a data: address|result|ok undefined undefined
+req|window|worker|a data: address|calls|later status 0, document data
+req|window|top|itself|said|status 200, document /req/tt_hand_status.html
+req|window|top|itself404|said|status 404, document /req/tt_hand_status.html

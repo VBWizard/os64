@@ -197,7 +197,7 @@ static void dom_worker_cases(void)
         "typeof navigator.platform==='string'&&navigator.onLine===true&&navigator.hardwareConcurrency>0&&"
         "navigator.languages[0]===navigator.language&&navigator.languages===navigator.languages);"
         "assert(!('cookieEnabled' in navigator)&&!('plugins' in navigator)&&!('javaEnabled' in navigator)&&"
-        "!('doNotTrack' in navigator),'WorkerNavigator has only what Chrome\\'s has');"
+        "!('doNotTrack' in navigator)&&!('sendBeacon' in navigator),'WorkerNavigator has only what Chrome\\'s has');"
         "assert(typeof close==='function'&&close.length===0&&globalThis.hasOwnProperty('close'));"
         "assert(typeof fetch==='function'&&typeof XMLHttpRequest==='function'&&typeof FileReader==='function',"
         "'a worker\\'s requests are its own (the relay)');"
@@ -1059,7 +1059,7 @@ static void dom_worker_fetch_cases(void)
                                          .import = import_host_import, .import_release = import_host_release};
     os64_dom_set_workers(k.binding, &provider);
     FakeNet net = {0};
-    const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, &net, net_more};
+    const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, &net, net_more, NULL};
     os64_dom_set_network(k.binding, &network);
 
     dom_script(&k, WORKER_ASSERT

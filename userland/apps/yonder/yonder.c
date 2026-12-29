@@ -63,8 +63,10 @@
 #include "strip.h"
 #include "keep.h"
 #include "load_timeline.h"
+#include "local_read.h"
 #include "thread_reading.h"
 #include "picture.h"
+#include "icon_job.h"
 #include "svg.h"
 #include "webfont.h"
 #include "sheet.h"
@@ -80,6 +82,7 @@
 #include "script_job.h"
 #include "fetch_job.h"
 #include "fetch_pipe.h"
+#include "outlive.h"
 #include "modules.h"
 #include "geometry.h"
 #include "events.h"
@@ -96,6 +99,10 @@
 // budget anyway, and says so; this only keeps a stray path from reading a
 // disk image into memory first.
 #define YONDER_FILE_MAX (32u << 20)
+
+// The status of a document read without a request, a file, data: or blob:
+// address's: the one Chrome 159 says it came with.
+#define LOCAL_READ_STATUS 200
 
 #define PAGE_INK   0x000000u
 #define PAGE_LINK  0x0000eeu
@@ -264,6 +271,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
 #define BELL_LINKS (1u << 12)     // a link to another window has news: windows_turn takes it (links.h)
 #define BELL_WORKERS (1u << 13)   // a dedicated worker has news: workers_turn and the task order take it (worker.h)
+#define BELL_OUTLIVING (1u << 14) // a request that outlives its page has ended (outlive.h)
 
 // Whether this window was started by a script's window.open in another
 // (`--opened`, WINDOW_OPEN.md § 6): its slots 0 to 2 are its link's ends.
@@ -275,9 +283,10 @@ static links_t *s_links;
 // line's sentence when the key was there and could not be taken.
 static links_popups_t s_popups = LINKS_POPUPS_ASK;
 static const char *s_popups_refused;
-// Links and forms aimed at a new window that went in their own under
-// `popups = off`, for the record.
+// Links and forms aimed at a window that went in their own, under
+// `popups = off` or by a form's size (aimed_page), for the record.
 static uint64_t s_aimed_in_place;
+#define FORM_TOO_LARGE_FOR_WINDOW "That form is too large to send to another window; its answer opened here."
 
 // WHAT YONDER SAYS OF ITSELF, a line on its own terminal (slot 1). An
 // opened window's slot 1 is its link to its opener, where a stray line
@@ -892,6 +901,7 @@ typedef struct {
     // An image naming it gives no width and height of its own, so its
     // arrival may require relayout; rebuilt models can add such a use.
     bool moves;
+    bool last_word;                 // asked for as the page was left (pictures_outlive)
     // Asked for at first (pictures_start) to cover this rectangle, the
     // largest fixed box an `img` draws it in with object-fit fill, contain
     // or cover, or 0 x 0 for whole: whole when any use is not such a box (a
@@ -1439,13 +1449,18 @@ typedef struct Page {
     // which no script has touched, was its born about:blank's, whose
     // policies required, so the window asks its default policy still
     // (frame_window_asked).
-    // `response_status` is its response's, 0 for a document no response
-    // made. All fixed at its commit, as the sandbox word is.
+    // `response_status` is what a violation says of it (TRUSTED_TYPES.md
+    // § 5.11, the status): its response's, a file, data: or blob: read
+    // counting as a 200, a javascript: address's string taking that of the
+    // document it replaced, 0 for a document of neither. `unload_refused`,
+    // a root's: its response's Permissions-Policy does not give it
+    // `unload`, under an agent that asks (stream_take_permissions). All
+    // fixed at its commit, as the sandbox word is.
     struct FrameLoad *load;
     uint32_t sandbox;
     way_csp_list_t *policies;
     way_policy_t referrer_policy;
-    bool policies_asked;
+    bool policies_asked, unload_refused;
     uint16_t response_status;
     // What the `<meta>` elements of a document no script has touched make
     // of that policy: walked once for each size the tree has had
@@ -1494,7 +1509,8 @@ typedef struct Page {
     // such an address had made of one, its cookies, of the address its
     // holder's are of (`frame_holders_cookies`). An about:blank's string
     // has none, its cookies its own address's. A reopen ends the last two
-    // too.
+    // too. Its `response_status` it takes at the commit
+    // (frame_commit_facts).
     bool frame_holders_cookies;
     // The frame's javascript: address while it is asked (frame_js_asked):
     // `js_kept`, the address, waiting for the frames' turn to give the
@@ -1677,9 +1693,10 @@ typedef struct Page {
     uint64_t frames_version;
     // A FRAME'S VIEW STEP (frame_view_owe): set when something its scripts
     // hear through its view may have moved (its laid size, zoom or
-    // settings, its scroll) or a scrollIntoView promise waits on it,
-    // cleared once its binding's view step has no event left; at its
-    // root, `frames_view_owed` counts the frames set.
+    // settings, its scroll), or a scrollIntoView promise or a full screen
+    // refusal waits on it (view_step_owed), cleared once its binding's view
+    // step has no event left; at its root, `frames_view_owed` counts the
+    // frames set.
     bool frame_view_owed;
     int32_t frames_view_owed;
     // The fragment of the address it committed or its fragment navigation
@@ -1691,6 +1708,12 @@ typedef struct Page {
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
+    // THE PAGE LEFT (page_told_left), a root's. `leaving`: its last events
+    // are being raised, and `left`: they have been, so no second departure
+    // raises them. When its `unload` ran, on yonder_now_us' clock, for the
+    // page it was left for (unload_told); 0 for one that heard none.
+    bool leaving, left;
+    uint64_t unload_at, unload_end;
     bool scripting;
     // Whether the page has the Modern Web arc's surface: its script host's
     // globals and the properties its cascade reads (garb_env_t.modern_off),
@@ -1907,6 +1930,10 @@ typedef struct Page {
     // The form whose reply this is, when the reply was to a POST: what
     // Reload sends again. Its url is NULL otherwise.
     os64_page_request_t sent;
+    // This page answers a form too large for the window it was aimed at
+    // (os64_page_request_t.in_place), through a redirect too, where `sent`
+    // is not kept: its standing line says so.
+    bool answers_in_place;
     BoxScroll *box_scrolls;
     int32_t nbox_scrolls, cap_box_scrolls;
     // THE PAGE'S PLACE IN THE SESSION (MODERN_WEB.md § Slice 1b; the
@@ -2021,7 +2048,8 @@ static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
 static void window_host_going(const yonder_scripts_t *host);
 static void window_question_raise(void);
-static void windows_aimed(Page *p, const char *address, admit_t door, way_policy_t word, bool pressed);
+static void windows_aimed(Page *p, const char *address, const links_sent_t *sent, admit_t door, way_policy_t word,
+                          bool pressed);
 static bool windows_finds(Page *p, const char *name);
 
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out)
@@ -2122,6 +2150,7 @@ static os64_page_t *page_model(const Page *p)
 }
 
 static void measured_forget(const os64_html_document_t *doc);
+static void commit_forget(const os64_html_document_t *doc);
 static Sheet *sheet_new(Page *p, const os64_html_node_t *node, const char *media,
                         int32_t importer, int32_t import_index);
 
@@ -2417,6 +2446,7 @@ static void page_clear(Page *p)
     fs_page_going(p);
     if (p->npics) layout_revision(&s_layout_resources.pictures);
     measured_forget(page_doc(p));
+    commit_forget(page_doc(p));
     page_session_free(p);
     census_depart(p);
     // The host borrows the record (its miss hook), so the record goes after
@@ -5195,6 +5225,24 @@ static uint64_t s_frames_walks;
 static bool s_frames_owed;
 static uint64_t s_frames_gather_walks;
 
+// The pass's marks for work a page's turn may not have seen (main's loop
+// says the rule): with nothing else to wake it the loop would sleep on it,
+// so the pass's close rings for another, once, and that pass's turns judge
+// what is there (script_followup, which spends both).
+// `s_task_ran`: a task ran, and what it left is not known. Dropped where
+// the shown page's turn ends (script_turn): that turn's answer has the
+// close ask the page itself.
+// `s_work_left`: work was queued for a page or a frame by a door outside
+// its scripts (work_left), whoever called it and whenever. It stands until
+// the close, whatever turn it was set in: a turn that ran no task answers
+// that it did nothing, though a step of it queued some.
+static bool s_task_ran, s_work_left;
+
+static void work_left(void)
+{
+    s_work_left = true;
+}
+
 // `p`'s document's version, 0 with no document.
 static uint64_t states_version(const Page *p)
 {
@@ -5243,12 +5291,12 @@ static uint64_t s_frames_view_reads, s_frames_view_steps;
 
 // Something frame `c`'s scripts hear through its view may have moved: its
 // laid size, zoom or settings (frame_lay_out), or its scroll
-// (frame_scroll_set); or a scrollIntoView promise waits on its view step
-// (view_step_owed). Marked here and counted at its root, so its view
-// step runs in a turn of its once due (frame_view_due, frame_view_turn),
-// and a tree with nothing marked asks no frame's view. A frame whose host
-// cannot take a turn (none, or ended with its root's retire) is never
-// marked, so no mark waits for a turn that will not come.
+// (frame_scroll_set); or a scrollIntoView promise or a full screen refusal
+// waits on its view step (view_step_owed). Marked here and counted at its
+// root, so its view step runs in a turn of its once due (frame_view_due,
+// frame_view_turn), and a tree with nothing marked asks no frame's view. A
+// frame whose host cannot take a turn (none, or ended with its root's
+// retire) is never marked, so no mark waits for a turn that will not come.
 static void frame_view_owe(Page *c)
 {
     if (c->frame_view_owed || !yonder_scripts_alive(yonder_frame_member(c->frame_host)))
@@ -5298,6 +5346,94 @@ static yonder_diag_t *frames_diag(Page *p)
     return p == &g.stream.page ? g.stream.diag : p->diag;
 }
 
+// ── A job handed to the pool, and whose it is ───────────────────────────
+//
+// A job that asks for an address asks as some document, and names it by its
+// origin: what the server is told of the asker, whether the answer may be
+// read, and whether a file of this machine may be opened at all
+// (way_file_refused) go by that name. One that names nobody is judged by a
+// name that is no document's, and what comes of it looks like the page's
+// own failure, so it is said on the record: whoever wrote its maker forgot
+// it. A job that is nobody's on purpose is told apart by what it is: the
+// browser's own navigation (an address typed, a favourite), whose metadata
+// says WAY_SITE_NONE, and a compiled form, which asks for no address.
+
+// What `job` asks for, as its record's line calls it, with its address in
+// `*url` and its asker in `*asker`; NULL for a job that is nobody's on
+// purpose. A kind this does not know names nobody.
+static const char *job_asks(const void *job, const char **url, const way_origin_t **asker)
+{
+    static const way_origin_t kNobody;
+    const way_metadata_t *m;
+    const char *what;
+    switch (*(const uint32_t *)job) {
+    case YONDER_JOB_PICTURE:
+        *url = ((const yonder_picture_job_t *)job)->url;
+        *asker = &((const yonder_picture_job_t *)job)->hooks.metadata.origin;
+        return "a picture";
+    case YONDER_JOB_ICON:
+        *url = ((const yonder_icon_job_t *)job)->picture.url;
+        *asker = &((const yonder_icon_job_t *)job)->picture.hooks.metadata.origin;
+        return "the page's icon";
+    case YONDER_JOB_SHEET:
+        *url = ((const yonder_sheet_job_t *)job)->url;
+        *asker = &((const yonder_sheet_job_t *)job)->hooks.metadata.origin;
+        return "a style sheet";
+    case YONDER_JOB_SCRIPT:
+        *url = ((const yonder_script_job_t *)job)->url;
+        *asker = &((const yonder_script_job_t *)job)->hooks.metadata.origin;
+        return "a script";
+    case YONDER_JOB_FONT:
+        *url = ((const yonder_webfont_job_t *)job)->url;
+        *asker = &((const yonder_webfont_job_t *)job)->hooks.metadata.origin;
+        return "a font";
+    case YONDER_JOB_FETCH:
+        *url = ((const yonder_fetch_job_t *)job)->url;
+        *asker = &((const yonder_fetch_job_t *)job)->request.origin;
+        return "a script's request";
+    case YONDER_JOB_DOWNLOAD:
+        *url = ((const yonder_download_job_t *)job)->url;
+        m = &((const yonder_download_job_t *)job)->hooks.metadata;
+        what = "a download";
+        break;
+    case YONDER_JOB_TRIP:
+    case YONDER_JOB_FRAME:
+        *url = ((const yonder_trip_t *)job)->url;
+        m = &((const yonder_trip_t *)job)->metadata;
+        what = *(const uint32_t *)job == YONDER_JOB_FRAME ? "a frame's page" : "a page";
+        break;
+    case YONDER_JOB_BYTECODE:
+        return NULL;
+    default:
+        *url = "";
+        *asker = &kNobody;
+        return "a job of no known kind";
+    }
+    *asker = &m->origin;
+    return m->site == WAY_SITE_NONE ? NULL : what;
+}
+
+// `job`, about to be handed over, on the record `diag` if it names nobody.
+static void job_asker_check(const void *job, yonder_diag_t *diag)
+{
+    const char *url;
+    const way_origin_t *asker;
+    const char *what = job_asks(job, &url, &asker);
+    if (what == NULL || way_origin_named(asker))
+        return;
+    char line[OS64_FETCH_URL_MAX + 128];
+    os64_snprintf(line, sizeof(line), "%s was asked for by no named document, a fault of yonder's: %s", what, url);
+    yonder_diag_failed(diag, "asker", line);
+}
+
+// The window's pool given `work`, for the page whose record is `diag`: its
+// id, or 0 when it is not taken.
+static os64_work_id_t pool_give(const os64_work_t *work, yonder_diag_t *diag)
+{
+    job_asker_check(work->job, diag);
+    return os64_work_submit(g.pool, work);
+}
+
 // An HTML iframe: every one gets a Page, a sandboxed one included.
 static bool frames_iframe(const os64_html_node_t *n)
 {
@@ -5327,7 +5463,8 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // base URL (`base`, NULL for none) and encryption, which an about:blank it
 // asks a frame for is made of (Page.frame_asked);
 // `by_person`, a person's input on it asked rather than the page itself,
-// which the request says (WAY_BY_PERSON, Sec-Fetch-User);
+// which the request says (WAY_BY_PERSON, Sec-Fetch-User), or, for another
+// window's ask, that window's activation (windows_navigate);
 // `replace`, the navigation replaces the target's entry, as libdom decided
 // it (replace(), or the target not yet loaded and no activation);
 // `replace_asked`, replace() itself, the one of the two a fragment
@@ -5343,10 +5480,10 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // else the asking document's at the ask. `policies`, that document's own at
 // the ask, borrowed, for the about:blank, data: or blob: document it asks a
 // frame for; for about:srcdoc, those of the document holding the iframe.
-// `request`, a link followed or a form sent (Followed), the caller's, what
-// a load wants of it moved out: its method, body and type, and `way`, how
-// libway judges it for a root. NULL is an address alone: a GET, judged as
-// the page's own (WAY_ASK_GO).
+// `request`, a link followed or a form sent (Followed), or another window's
+// form (windows_navigate), the caller's, what a load wants of it moved out:
+// its method, body and type, and `way`, how libway judges it for a root.
+// NULL is an address alone: a GET, judged as the page's own (WAY_ASK_GO).
 // `own`, the target's document asks this of itself, so a javascript:
 // address has no two origins to compare (frame_js_ask).
 // `sandbox`, the asking document's sandbox word at the ask (Page.sandbox),
@@ -5969,7 +6106,8 @@ typedef struct FrameLoad {
     bool srcdoc;
     // A data: or blob: document (way_frame_address's DATA or BLOB): no
     // trip, its head's kind and charset written at the ask from its type
-    // (frame_memory_take) and its address at its start, its bytes
+    // (frame_memory_take), its status with them (LOCAL_READ_STATUS), and its
+    // address at its start, its bytes
     // a data: address's own, decoded into `bytes` then, or a blob: entry's,
     // `blob` held and read in place. Of its address's origin, its base the
     // address.
@@ -6534,6 +6672,7 @@ static void frame_owe(Page *c, uint8_t bits)
     if ((bits & FRAME_OWES_ELEMENT_LOAD) && c->frame_element_loads < UINT8_MAX)
         c->frame_element_loads++;
     c->frame_events_owed |= bits;
+    work_left();
     frames_unheard_look(c);
 }
 
@@ -6551,15 +6690,16 @@ static char *text_copy(const char *text)
 // document is in a new arena (frame_commit) or the arena the frame's window
 // keeps (frame_commit_kept): it is the document of `url`, of `origin`
 // (NULL: its parent's, an about:blank or srcdoc document's), which arrived
-// as `head` says (its encryption and its Last-Modified; NULL for an empty
-// document, neither), from a srcdoc navigation or not (Page.frame_srcdoc:
-// a load's commit, `head` given, of a srcdoc load), its referrer the
-// load's (frame_load_referrer; Page.frame_referrer), or, for an
+// as `head` says (its encryption, its Last-Modified and its status; NULL
+// for an empty document, none of them), from a srcdoc navigation or not
+// (Page.frame_srcdoc: a load's commit, `head` given, of a srcdoc load), its
+// referrer the load's (frame_load_referrer; Page.frame_referrer), or, for an
 // about:blank a script asked for (`asked`, frame_blank), judged from
 // `asked`'s asker, whose encryption and base it takes (Page.frame_asked);
 // a javascript: address's document takes its load's fallback base
-// (Page.frame_base) and whether its cookies are its
-// holder's (Page.frame_holders_cookies); the events
+// (Page.frame_base) and whether its cookies are its holder's
+// (Page.frame_holders_cookies), and keeps the status of the document it
+// replaces; the events
 // the old document was owed go with it (FRAME_OWES_DOCUMENT, its
 // hashchanges, and its abort's readystatechange, heard by nobody), as do
 // its session entries, its load, its wait and its mute flag, and the new
@@ -6594,7 +6734,10 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
         : head->body == WAY_BODY_IMAGE ? WAY_POLICY_UNSAID : head->referrer_policy;
     // The next tree can stand where the last one stood, with as many nodes.
     os64_memset(&c->referrer_said, 0, sizeof(c->referrer_said));
-    c->response_status = head != NULL && head->status > 0 ? (uint16_t)head->status : 0;
+    // A javascript: address's string's document has the status of the one it
+    // replaces, whatever that was.
+    if (load == NULL || !load->javascript)
+        c->response_status = head != NULL && head->status > 0 ? (uint16_t)head->status : 0;
     c->frame_inherits = origin == NULL;
     c->frame_srcdoc = load != NULL && load->srcdoc;
     c->frame_memory = load != NULL && load->memory;
@@ -7267,6 +7410,7 @@ static bool frame_js_queue(Page *c, const char *url, uint32_t *token)
         yonder_scripts_t *m = frame_join(c);
         if (m != NULL && yonder_scripts_address_string(m, url, token) == YONDER_ADDRESS_QUEUED) {
             c->js_host = m;
+            work_left();
             return true;
         }
     }
@@ -7596,12 +7740,15 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
     // The recursion check is HTML's for an iframe's own attributes. A link
     // or a form followed into a frame meets none: one of a srcdoc
     // document's to "" or "#p" loads the page's own address in it (Chrome
-    // 159 and Firefox: kit frames-f3/named nt_own). A page read from a file
-    // is refused all the same, libway needing the chain's addresses to know
-    // that every document of it is a file's.
+    // 159 and Firefox: kit frames-f3/named nt_own).
     bool followed = ask != NULL && ask->request != NULL;
     if (followed && verdict == WAY_FRAME_RECURSION)
         verdict = way_frame_address(url, NULL, origins, depth);
+    // A document that asks for another's frame may be one the chain does
+    // not hold (a sandboxed or a data: frame of a file's page), and a file
+    // is refused by who asks for it as by who would hold it.
+    if (verdict == WAY_FRAME_LOCAL && ask != NULL && ask->from != NULL && way_file_refused(ask->origin, url))
+        verdict = WAY_FRAME_LOCAL_REFUSED;
     const char *asked = resolved ? url : address != NULL ? address : src != NULL ? src->value : "about:blank";
     // A blob: src refused here (the bounds, the recursion check) is never
     // read from memory, so the entry libdom kept for it goes now, not with
@@ -7639,10 +7786,14 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         frame_js_ask(c, url, ask, birth && !heard);
         return;
     }
-    // A link or a form to an address no frame loads (`mailto:`, a file's
-    // under a web page) leaves the frame as it is, as other browsers leave
-    // it; an iframe given one by its attributes fails, below.
-    if (followed && (verdict == WAY_FRAME_UNSUPPORTED || verdict == WAY_FRAME_LOCAL_REFUSED)) {
+    // A link or a form to an address no frame loads (`mailto:`) leaves the
+    // frame as it is, as other browsers leave it; so does whatever a
+    // document asks for that is a file it may not reach, its own reload
+    // among it (a sandboxed frame of a file: Chrome 159, the frames-f3 kit's
+    // workerscope/filedoor/nav). An iframe given one by its attributes
+    // fails, below.
+    if ((followed && verdict == WAY_FRAME_UNSUPPORTED) ||
+        (verdict == WAY_FRAME_LOCAL_REFUSED && ask != NULL && ask->from != NULL)) {
         os64_snprintf(line, sizeof(line), "not navigated: %s: %s", way_frame_verdict_name(verdict), url);
         yonder_diag_failed(frames_diag(c), "frame", line);
         return;
@@ -7786,6 +7937,7 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask, 
         l->bytes = memory.bytes;
         l->blob = memory.blob;
         l->bytes_len = memory.length;
+        l->head.status = LOCAL_READ_STATUS;
         l->head.body = memory.body;
         os64_strcopy(l->head.content_type, sizeof(l->head.content_type), memory.essence);
         os64_strcopy(l->head.charset, sizeof(l->head.charset), memory.charset);
@@ -7873,7 +8025,7 @@ static void frame_load_stops(Page *c, const char *why)
 // of them in a pass); a srcdoc document reads nothing, its bytes copied
 // at the ask, its head written here as a local file's is (HTML, UTF-8, at
 // the address asked); a data: or blob: document reads nothing either, its
-// bytes and its head's kind and charset made at the ask (FrameLoad.memory),
+// bytes and its head's kind, charset and status made at the ask (FrameLoad.memory),
 // its address written here, its response a file's; any other address is
 // a trip for the pool,
 // with the documents the frame sits in for libway to judge it against, and
@@ -7923,6 +8075,7 @@ static void frame_load_start(Page *c)
         }
         if (file_is_utf8(l->bytes, l->bytes_len))
             os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
+        l->head.status = LOCAL_READ_STATUS;
         os64_snprintf(l->head.url, sizeof(l->head.url), "file://%s%s", path, rest);
     }
     if (l->srcdoc || l->local || l->memory) {
@@ -7980,7 +8133,7 @@ static void frame_load_start(Page *c)
     // Its messages are its root's record's, its document shown to the cap.
     trip->tap = net_tap(frames_diag(c), l->posts ? YONDER_NET_FORM : YONDER_NET_FRAME_DOCUMENT, NULL);
     os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, frames_diag(c));
     if (id == 0) {
         yonder_trip_release(trip, NULL);    // the job's reference, and its chain
         yonder_mail_drop(mail);
@@ -11995,8 +12148,9 @@ static const char *const kPaintStage[PS_COUNT] = {
 // DEADLINE_RETRY_MS later when the loop meets it itself (pictures_schedule),
 // so a source counted often here is rings that may do no work. "frames" is
 // frame work whose time is still to come (frame_plan_step), an intersection
-// observer's delay and a pointer cancel owed. The retry is a tick of the
-// system clock: the loop that owes the moment comes round within it, and
+// observer's delay, a pointer cancel owed, and the shown page's view step
+// once it is due (os64_dom_view_owed). The retry is a tick of the system
+// clock: the loop that owes the moment comes round within it, and
 // no oftener than the clock that wakes the ticker.
 #define DEADLINE_RETRY_MS 10
 typedef enum {
@@ -12114,6 +12268,12 @@ static struct {
     // one arrive as one (the window's doorbell is a mask) — and the
     // deadlines handed the ticker already past.
     uint64_t bells, past[PAST_COUNT];
+    // The main loop's passes, and the closes that rang for work a step left
+    // a page (s_task_ran, s_work_left). A close that rang for another cause
+    // first is not counted (script_followup is not asked), and one that is
+    // may have had a bell of another kind beside it: close to every pass is
+    // a loop that never sleeps.
+    uint64_t passes, passes_left;
     // The biggest part marked, by area, as much of it as the view holds,
     // in page coordinates, and what marked it (mark_part; a part as big as
     // the view is a whole view instead): a canvas the page drew on or a
@@ -14182,8 +14342,10 @@ static void say_laid_out(uint64_t ms)
                   flow_incomplete(g.page.tree) ? " - INCOMPLETE: the layout stopped partway" : "");
     size_t used = os64_strlen(tail) + STATUS_MODES_ROOM;
     size_t head = used < sizeof(line) ? sizeof(line) - used : 1;
-    os64_snprintf(line, head, "%s%s%s", g.page.way.url, g.page.way.note[0] ? " - " : "",
-                  g.page.way.note);
+    // A form that did not go where it was aimed comes before the address,
+    // which could push it off the row.
+    os64_snprintf(line, head, "%s%s%s%s", g.page.answers_in_place ? FORM_TOO_LARGE_FOR_WINDOW " " : "",
+                  g.page.way.url, g.page.way.note[0] ? " - " : "", g.page.way.note);
     os64_strcopy(line + os64_strlen(line), sizeof(line) - os64_strlen(line), tail);
     status_rest(line);
     // A layout may change what the cost rule stops.
@@ -14416,6 +14578,7 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
 static void streamed_cancel(uint64_t id);
 static void script_more(void *opaque, uint64_t id);
 static void streamed_orphaned(void);
+static yonder_outlive_t *s_outlive;
 static bool scripts_live(void);
 static Page *focus_page(void);
 static void focus_to_dom(Page *p, bool take);
@@ -14462,22 +14625,169 @@ static void refresh_if_declared(void)
         os64_ui_textfield_set(&g.ui, &g.field, later);
 }
 
+// ── Leaving a page ──────────────────────────────────────────────────────
+//
+// A page is told that it is being left (HTML § 7.4.6.4) before anything of
+// it is retired: `pagehide` at its window, `visibilitychange` at its
+// document, already hidden, and `unload` at its window, each a task of the
+// page's. That is where a page sends its last words, so a request made
+// there outlives it (outlive.h), a picture's included. It may keep the
+// person waiting LEAVING_MS and no more, all its listeners together: what
+// would run past that is stopped or not run at all. `unload` is raised only
+// where the page may hear it (Page.unload_refused).
+//
+// A page is left when it is on screen and another's parse begins
+// (page_departs), when it is given up before it was shown (stream_drop,
+// stream_finish, coming_drop), and when the window closes, every page then
+// with one deadline between them. One dropped because memory ran out is
+// told nothing. A closing window hides its document first, as Chrome 159
+// does (the frames-f3 kit's workerscope/leave/c1.txt). A frame of the page
+// hears none of the three (DEBTS.md).
+#define LEAVING_MS 2000
+
+static uint64_t pictures_before_leaving(Page *p);
+static void pictures_outlive(Page *p, uint64_t before);
+
+// Now, plus the time a leaving may take, on os64_micros' clock.
+static int64_t leaving_deadline(void)
+{
+    return os64_micros() + (int64_t)LEAVING_MS * 1000;
+}
+
+// One event of the page's life, a task of its own when something on the page
+// listens for it, and nothing at all when nothing does: how many listeners
+// ran, 1 for a task that retired the runtime and its count with it.
+static uint64_t page_event_task(yonder_scripts_t *host, const os64_html_node_t *at, const os64_dom_event_t *event)
+{
+    const uint64_t calls = yonder_scripts_listener_calls(host), tasks = yonder_scripts_tasks(host);
+    os64_js_outcome_t out;
+    int64_t began = task_begin(host);
+    yonder_scripts_dispatch(host, at, event, NULL, &out);
+    if (yonder_scripts_tasks(host) == tasks) {
+        yonder_slow_cancel();
+        return 0;
+    }
+    task_said(host, true, event->type, &out, began);
+    return yonder_scripts_alive(host) ? yonder_scripts_listener_calls(host) - calls : 1;
+}
+
+// What a page being left asked of its widgets (script_activate: a focus, a
+// blur, a reset, a problem to report), the asks from `kept` on, is let go
+// undone: the page has no turn after this one, and its document, about to
+// be freed, may have no node of it held.
+static void asks_forget(int32_t kept)
+{
+    for (int32_t i = kept; i < g.nasks; i++)
+        os64_html_release(g.asks[i].doc, g.asks[i].node);
+    if (g.nasks > kept)
+        g.nasks = kept;
+}
+
+// `p` is being left: it hears so, once, and is not yet departed. Outside
+// any task of the page's, its host live.
+static void page_told_left(Page *p, bool closing, int64_t until)
+{
+    p->unload_at = p->unload_end = 0;
+    if (p->left)
+        return;
+    p->left = true;
+    yonder_scripts_t *host = page_scripts(p);
+    const os64_html_document_t *doc = frames_doc(p);
+    const uint64_t own_ms = yonder_scripts_execution_ms(host);
+    if (doc == NULL || !yonder_scripts_leave(host))
+        return;
+    // The name the next document is given is the one held now (§ The
+    // window's name): what these listeners make of it goes with the page.
+    size_t length;
+    const char *name = yonder_scripts_window_name(host, &length);
+    if (name != NULL)
+        window_name_keep(name, length);
+    p->leaving = true;
+    const uint64_t before = pictures_before_leaving(p);
+    const int32_t asks = g.nasks;
+    uint64_t ran = 0;
+    const int64_t began = os64_micros();
+    static const char *const kLeft[2][3] = {{"pagehide", "visibilitychange", "unload"},
+                                            {"visibilitychange", "pagehide", "unload"}};
+    bool late = false;
+    for (int i = 0; i < 3 && yonder_scripts_alive(host); i++) {
+        os64_dom_event_t event = {.type = kLeft[closing][i]};
+        const os64_html_node_t *at = NULL;
+        bool unloads = os64_streq(event.type, "unload");
+        if (unloads) {
+            if (yonder_scripts_unload_refused(host))
+                continue;
+        } else if (os64_streq(event.type, "pagehide")) {
+            event.kind = OS64_DOM_EVENT_PAGE;
+            event.bubbles = event.cancelable = true;
+        } else {
+            yonder_scripts_hide(host);
+            at = doc->document;
+            event.bubbles = true;
+        }
+        int64_t left_ms = (until - os64_micros()) / 1000;
+        if (left_ms <= 0) {
+            late = true;
+            break;
+        }
+        yonder_scripts_leave_limit(host, (uint64_t)left_ms < own_ms ? (uint64_t)left_ms : own_ms);
+        event.at_us = yonder_now_us();
+        const uint64_t heard = page_event_task(host, at, &event);
+        ran += heard;
+        if (heard != 0 && unloads) {
+            p->unload_at = event.at_us;
+            p->unload_end = yonder_now_us();
+        }
+        // After each, so a later listener that the time ends takes with it
+        // none of the pictures an earlier one asked for.
+        asks_forget(asks);
+        pictures_outlive(p, before);
+    }
+    p->leaving = false;
+    if (late)
+        yonder_diag_failed(frames_diag(p), "leaving", "its listeners took all the time a page being left is given");
+    if (ran != 0) {
+        char said[96];
+        os64_snprintf(said, sizeof(said), "%lu of its listeners ran, in %ld ms", (unsigned long)ran,
+                      (long)((os64_micros() - began) / 1000));
+        yonder_diag_fact(frames_diag(p), "leaving", said);
+    }
+}
+
+// The page arriving is told when the `unload` of the page on screen, just
+// departed, ran (Navigation Timing's unloadEventStart and End): one of the
+// same origin alone, and none that a redirect took through another.
+static void unload_told(void)
+{
+    if (g.page.unload_end == 0 || g.stream.head.crossed)
+        return;
+    way_origin_t left, arriving;
+    page_origin(&g.page, &left);
+    page_origin(&g.stream.page, &arriving);
+    if (left.opaque || arriving.opaque || !way_origin_same(&left, &arriving))
+        return;
+    timing_mark_at(&g.stream.timing, OS64_DOM_TIMING_UNLOAD_START, g.page.unload_at);
+    timing_mark_at(&g.stream.timing, OS64_DOM_TIMING_UNLOAD_END, g.page.unload_end);
+}
+
 // THE PAGE ON SCREEN DEPARTS: a navigation away from it has become a page,
 // whose parse begins now (stream_parser), or the window is closing. This is
-// where a browser unloads the document, and so does yonder: its scripts'
-// runtime is retired (yonder_scripts_depart), its frames' first, so no
-// task of theirs runs again, and what they changed in storage is
-// committed now, so the next page's
-// scripts read it: localStorage in the file, sessionStorage in the
+// where a browser unloads the document, and so does yonder: it hears that
+// it is being left (page_told_left), then its scripts' runtime is retired
+// (yonder_scripts_depart), its frames' first, so no task of theirs runs
+// again, and what they changed in storage is committed now, so the next
+// page's scripts read it: localStorage in the file, sessionStorage in the
 // window's image. The page stays on screen, scriptless, until the new one
 // is laid out, and stays so if that one never is (Stop, or a layout out of
-// memory). The requests its scripts have out go with the runtime:
-// draining it cancels each one; its frames' loads end here too.
+// memory). The requests its scripts have out go with the runtime: draining
+// it cancels each one but those that outlive their page (outlive.h), which
+// go on with nobody to answer; its frames' loads end here too.
 static void page_departs(void)
 {
     // The compositor keeps a pressed window's grab across navigation.
     // Consume that physical tail even after the old document is gone.
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
+    page_told_left(&g.page, false, leaving_deadline());
     census_depart(&g.page);
     // Its frames' hosts first: the root's retire ends them (scripts.c,
     // children_end).
@@ -14551,6 +14861,14 @@ static void page_load_fire(Page *p, bool shown)
         yonder_scripts_dispatch(host, NULL, &loaded, NULL, &out);
         page_mark(host, OS64_DOM_TIMING_LOAD_END);
         task_said(host, true, "load", &out, began);
+        // The document is shown to its scripts: `pageshow`, after the load's
+        // tasks and microtasks, never from a cache of left pages, since
+        // yonder keeps none (HTML § 7.4.6.1).
+        if (yonder_scripts_alive(host)) {
+            os64_dom_event_t show = {.type = "pageshow", .kind = OS64_DOM_EVENT_PAGE, .bubbles = true,
+                                     .cancelable = true};
+            (void)page_event_task(host, NULL, &show);
+        }
         if (!shown || script_rebuild())
             asks_perform(host, doc, shown);
         // What the page's scripts said while it arrived is said again: the
@@ -14847,6 +15165,26 @@ static void stream_take_word(uint32_t response)
                            "an opaque origin needs frames = on; the page is read with scripts off");
 }
 
+// THE ARRIVING PAGE'S PERMISSIONS POLICY, what `heard` of its response's
+// lines (way/permissions_policy.h) says of `unload`, NULL for a page no
+// response brought: under an agent that asks, a page hears the event only
+// where they give it to the page's own origin. A header that is no
+// structured field gives nothing, and is said in Chrome 159's words. Taken
+// after its sandbox word, which decides that origin.
+static void stream_take_permissions(const way_permissions_t *heard)
+{
+    static const way_permissions_t kSilent;
+    if (heard == NULL)
+        heard = &kSilent;
+    way_origin_t own;
+    page_origin(&g.stream.page, &own);
+    g.stream.page.unload_refused = way_identity_unload_asks(g.way.identity) && !way_permissions_unload(heard, &own, &own);
+    if (heard->refused)
+        yonder_diag_failed(g.stream.diag, "permissions",
+                           "Error with Permissions-Policy header: Parse of permissions policy failed because of "
+                           "errors reported by structured header parser.");
+}
+
 // Whether the arriving page's parser runs its scripts: the page's scripts
 // setting, unless its sandbox refuses scripts, or refuses an origin with
 // frames off (stream_take_word).
@@ -14989,6 +15327,7 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     g.stream.page.document = ++g.documents_made;
     g.stream.page.entry = ++g.entries_made;
     g.stream.has_head = true;
+    g.stream.page.response_status = LOCAL_READ_STATUS;
     g.stream.head.body = WAY_BODY_HTML;
     os64_snprintf(g.stream.head.url, sizeof(g.stream.head.url), "file://%s%s", path, query);
     stream_fragment(fragment, kind);
@@ -14997,6 +15336,7 @@ static void open_local(const char *where, const char *fragment, NavKind kind, co
     // nothing, and is sandboxed by nothing.
     coop_commit(&g.stream.head, false);
     stream_take_word(0);
+    stream_take_permissions(NULL);
     g.stream.page.referrer_policy = WAY_POLICY_UNSAID;
     // A file's head is whole here, and nothing is parsed yet.
     diag_cookies(g.stream.diag, g.stream.head.url, g.stream.head.encrypted);
@@ -15195,6 +15535,7 @@ static void stream_drop(void)
 {
     if (g.asker == ASK_WORKER)
         bar_forget();
+    page_told_left(&g.stream.page, false, leaving_deadline());
     os64_html_document_t *doc = g.stream.parser != NULL ? os64_html_parser_abandon(g.stream.parser) : NULL;
     // Its frames go first, as page_clear's do (the stream's page is never
     // given to page_clear); a page with frames departs before they go,
@@ -15209,9 +15550,13 @@ static void stream_drop(void)
     sheets_free(&g.stream.page);
     page_session_free(&g.stream.page);
     measured_forget(doc);
+    commit_forget(doc);
     window_host_going(g.stream.scripts);
     yonder_scripts_free(g.stream.scripts);
     preloads_free(&g.stream.page);
+    // It has these only by its last events (pictures_outlive).
+    image_sources_free(&g.stream.page);
+    pictures_free(&g.stream.page);
     yonder_svg_measures_free(g.stream.page.svg_measures);
     yonder_svg_glyphs_free(g.stream.page.svg_glyphs);
     // A load that never became a page writes its record here, with what it
@@ -15504,6 +15849,7 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
     } else {
         way_metadata_navigation(&asked, by, &from);
         asked.policy = referrer.policy;
+        asked.unopened = request != NULL && request->unopened && kind != NAV_RELOAD;
     }
     // A QUESTION IS ABOUT THE PAGE ON SCREEN, and going anywhere leaves it:
     // whoever asked, it goes (a form's request with it) before this goes.
@@ -15607,7 +15953,7 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
     // The fetch starts as the request leaves: the trip handed to the pool.
     timing_mark(&g.stream.timing, OS64_DOM_TIMING_FETCH_START);
     os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, diag);
     if (id == 0) {
         yonder_trip_release(trip, NULL);    // drops the job's reference
         yonder_mail_drop(mail);
@@ -15650,13 +15996,18 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
 static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask_t ask, Referrer from,
                              const way_origin_t *initiator, way_initiator_t by, yonder_diag_t *record)
 {
-    // The network scheme policy cannot authorize the local reader. A file
-    // document may follow another file, while a network document still goes
-    // through libway's refusal. The local reader does not submit POST bodies.
-    if (request->method == OS64_PAGE_METHOD_GET && os64_streq(request->scheme, "file") &&
-        from.page != NULL && os64_strlen(from.page) >= 7 && os64_memcmp(from.page, "file://", 7) == 0 &&
-        request->url != NULL && os64_strlen(request->url) >= 7 &&
-        os64_memcmp(request->url, "file://", 7) == 0) {
+    // The network scheme policy cannot authorize the local reader. A
+    // document that may read this machine's files may follow a link to one
+    // (way_file_refused, of the origin the request is asked as); any other
+    // goes through libway, which refuses the scheme. The local reader does
+    // not submit POST bodies.
+    way_origin_t asker;
+    if (initiator != NULL)
+        asker = *initiator;
+    else
+        way_origin_of(from.page, 0, &asker);
+    if (request->method == OS64_PAGE_METHOD_GET && request->url != NULL && os64_strlen(request->url) >= 7 &&
+        os64_memcmp(request->url, "file://", 7) == 0 && !way_file_refused(&asker, request->url)) {
         start_trip_as(request->url, request, from, initiator, kind, by, NULL);
         return;
     }
@@ -15870,12 +16221,27 @@ static bool picture_sized(const Page *p, const os64_html_node_t *node)
 // Who asks for a page's picture, sheet or the like, and what for: the
 // agent's preset lines, read with the agent, and the request's metadata
 // from a document of origin `page` (request_origin's, so a sandboxed
-// page asks as an opaque one). This display-resource path uses no-cors;
-// Modern image requests use fetch_job's hop and CORS checks separately.
+// page asks as an opaque one). What libway's own fetch sends for one is
+// no-cors; a job that makes a CORS request does it through fetch_job, whose
+// checks go by its own request, and takes the origin alone from here.
 static void hooks_ask_from(way_hooks_t *hooks, const way_origin_t *page, way_dest_t dest)
 {
     hooks->identity = g.way.identity;
     way_metadata_request(&hooks->metadata, page, dest, WAY_MODE_NO_CORS);
+}
+
+// The record of a job that asked for a file on this machine its document
+// may not read, `what` it asked for it as: the pool's reader refused it
+// (yonder_local_read) by this same question of the same `hooks`. The page
+// is told no more than that it failed, as for any address that does, so the
+// record is where the reason is.
+static void local_refused_note(yonder_diag_t *diag, const way_hooks_t *hooks, const char *url, const char *what)
+{
+    if (!way_file_refused(&hooks->metadata.origin, url))
+        return;
+    char line[OS64_FETCH_URL_MAX + 128];
+    os64_snprintf(line, sizeof(line), "%s: %s: %s", what, YONDER_LOCAL_REFUSED_WHY, url);
+    yonder_diag_failed(diag, "file", line);
 }
 
 // The origin `p`'s own subresources are asked for from: a frame's
@@ -15995,15 +16361,18 @@ static os64_dom_blob_t *picture_blob(Page *p, const char *url)
 
 // Hands picture `index` to the pool: its job, asked to cover `cover_w` x
 // `cover_h` device pixels (0 x 0: whole), a resample of one already had when
-// `resample`. Its id, or 0 with `*why` saying why it was not taken; the job
-// goes through its own release on every refusal.
-static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, uint32_t cover_h,
-                                     bool resample, const char **why)
+// `resample`. Or to the outliving lane, for the document `outlives` (0 for
+// the pool), when the page asks for it as it is left. Its id, or 0 with
+// `*why` saying why it was not taken; the job goes through its own release
+// on every refusal.
+static uint64_t picture_submit(Page *p, int32_t index, uint32_t cover_w, uint32_t cover_h,
+                               bool resample, uint64_t outlives, const char **why)
 {
     const Picture *pic = &p->pics[index];
-    yonder_picture_job_t *job = g.pool != NULL ? os64_calloc(1, sizeof(*job)) : NULL;
+    bool carried = outlives != 0 ? s_outlive != NULL : g.pool != NULL;
+    yonder_picture_job_t *job = carried ? os64_calloc(1, sizeof(*job)) : NULL;
     if (job == NULL) {
-        *why = g.pool == NULL ? "no worker to fetch it" : "no memory to ask for it";
+        *why = !carried ? "no worker to fetch it" : "no memory to ask for it";
         p->picture_submit_refusals++;
         return 0;
     }
@@ -16020,6 +16389,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     job->cover_w = cover_w;
     job->cover_h = cover_h;
     job->resample = resample;
+    job->outlives = outlives;
     job->recoverable = p->modern;
     if(resample && p->modern) {
         job->source=yonder_picture_backing_hold(pic->encoded?pic->encoded:
@@ -16055,7 +16425,9 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     job->tap = net_tap(frames_diag(p), YONDER_NET_PICTURE, "a picture's bytes are not kept");
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_picture_run, yonder_picture_release, job, PICTURE_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    job_asker_check(job, frames_diag(p));
+    uint64_t id = outlives != 0 ? yonder_outlive_submit(s_outlive, job, 0, outlives)
+                                : os64_work_submit(g.pool, &work);
     if (id == 0) {
         yonder_picture_release(job, NULL);
         *why = "the workers would not take it";
@@ -16071,10 +16443,14 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
 // then, as a worker's last arrival writes it (reaped). Then, with the first
 // asks all handed over, the resamples owed (pictures_judge), in table
 // order, in the same PICTURES_AT_ONCE. One the pool will not take is a
-// fact; that size is not retried until the need changes.
+// fact; that size is not retried until the need changes. While the page is
+// being left it hands over nothing: what the page asks for then is
+// pictures_outlive's.
 static void pictures_feed(Page *p)
 {
     image_sources_flush(p);
+    if (page_root(p)->leaving)
+        return;
     bool refused = false;
     while (p->in_flight < PICTURES_AT_ONCE && p->next_pic < p->npics) {
         int32_t index = p->next_pic++;
@@ -16085,10 +16461,11 @@ static void pictures_feed(Page *p)
         p->waiting--;
         const char *why = NULL;
         pic->id = picture_submit(p, index, pic->cover_whole ? 0 : pic->cover_w,
-                                 pic->cover_whole ? 0 : pic->cover_h, false, &why);
+                                 pic->cover_whole ? 0 : pic->cover_h, false, 0, &why);
         if (pic->id == 0) {
             picture_failed(p, pic->url, NULL, why);
             refused = true;
+            work_left();            // its `error`
             continue;
         }
         pic->state = PIC_WAITING;
@@ -16102,7 +16479,7 @@ static void pictures_feed(Page *p)
         pic->resample_owed = false;
         p->resample_owed--;
         const char *why = NULL;
-        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, &why);
+        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, 0, &why);
         if (pic->resample_id == 0) {
             pic->refused_w=pic->want_w;pic->refused_h=pic->want_h;
             picture_fact(p, pic, "could not be asked for again at the size it is drawn");
@@ -16240,6 +16617,53 @@ static int32_t picture_for_img(Page *p, const os64_html_node_t *img, const char 
 
 #include "image_sources.inc"
 
+// Root `p` is about to hear that it is left: the mark that tells a picture
+// its listeners ask for from one asked for before (pictures_outlive). A
+// page never shown was not asked for its scripts' pictures as it went
+// (image_sources_served), so theirs are read now, before the mark: they
+// stay the page's own, and go with it as its other loads do.
+static uint64_t pictures_before_leaving(Page *p)
+{
+    if (p != &g.page)
+        yonder_scripts_images_read(page_scripts(p));
+    return s_image_generations;
+}
+
+// What the scripts asked pictures for as root `p` was left
+// (page_told_left), in it or through a window of one of its frames: each
+// address chosen since `before`. It is fetched in the outliving lane, its
+// answer nobody's, so the page shows none of them. The way pages with no
+// other tool have always sent word of their leaving. Only an address the
+// network serves sends anything.
+static void pictures_outlive_in(Page *p, uint64_t before, uint64_t owner)
+{
+    image_sources_flush(p);
+    for (const ImageSource *s = p->image_sources; s != NULL; s = s->next)
+        if (s->generation > before && s->display >= 0)
+            p->pics[s->display].last_word = true;
+    for (int32_t i = 0; i < p->npics; i++) {
+        Picture *pic = &p->pics[i];
+        if (!pic->last_word || pic->state != PIC_QUEUED)
+            continue;
+        pic->state = PIC_FAILED;
+        p->waiting--;
+        const char *why = NULL;
+        if (pic->url_len > 4 && os64_memcmp(pic->url, "http", 4) == 0 &&
+            picture_submit(p, i, 0, 0, false, owner, &why) == 0)
+            yonder_diag_failed(frames_diag(p), "leaving", why);
+    }
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        pictures_outlive_in(c, before, owner);
+}
+static void pictures_outlive(Page *p, uint64_t before)
+{
+    yonder_scripts_t *host = page_scripts(p);
+    if (!yonder_scripts_alive(host))
+        return;
+    yonder_scripts_images_read(host);
+    pictures_outlive_in(p, before, yonder_scripts_document_serial(host));
+}
+
 // ── The page's sheets ───────────────────────────────────────────────────
 
 #include "style_preload.inc"
@@ -16360,6 +16784,8 @@ static void sheet_owe(Page *p, Sheet *sh, bool failed)
         ? yonder_scripts_owe_guarded(host, sh->node, failed, preload_consumer_valid,
                                      &p->preloads->entries[sh->preload - 1])
         : yonder_scripts_owe(host, sh->node, failed);
+    if (sh->told)
+        work_left();
 }
 
 // The page's scripts were just made: each sheet that settled before them is
@@ -16427,7 +16853,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     job->index = sh->at;
     job->blob = blob;
     os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
-    sh->id = os64_work_submit(g.pool, &work);
+    sh->id = pool_give(&work, frames_diag(p));
     if (sh->id == 0) {
         yonder_sheet_release(job, NULL);    // the pool will not take it: the page goes without it
         sheet_owe(p, sh, true);
@@ -16777,6 +17203,7 @@ static void coming_drop(void)
 {
     if (!g.coming.active)
         return;
+    page_told_left(&g.coming.page, false, leaving_deadline());
     sheets_leave(&g.coming.page);
     page_clear(&g.coming.page);
     os64_memset(&g.coming, 0, sizeof(g.coming));
@@ -16811,11 +17238,13 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     // retained response fetched nothing: that response was kept at the
     // preload's arrival (preload_arrived).
     bool came = got != NULL && got->ok;
-    if (!job->input_present)
+    if (!job->input_present) {
+        local_refused_note(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks, job->url, "a style sheet");
         diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
                   yonder_diag_sheet_identity(job->index, false), job->url, came ? got->url : job->url,
                   came ? got->label : "",
                   came ? (got->kept != NULL ? (const void *)got->kept : "") : NULL, came ? got->kept_len : 0);
+    }
     sh->waiting = false;
     sh->id = 0;
     if (sh->holds)
@@ -17448,7 +17877,7 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
-    char why[128 + sizeof(product->seen) + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
+    char why[sizeof(product->why) + sizeof(product->seen) + PICTURE_FRAME_SAID], name[128], frame[PICTURE_FRAME_SAID];
     yonder_diag_t *diag = frames_diag(p);
     picture_frame(p, frame, sizeof(frame));
     const char *seen = product != NULL ? product->seen : "", *then = seen[0] != '\0' ? ": " : "";
@@ -17477,7 +17906,8 @@ static void pictures_judge(Page *p);
 // address, a frame's naming its frame.
 static void picture_fact(Page *p, const Picture *pic, const char *what)
 {
-    char key[OS64_FETCH_URL_MAX + 16], name[128], said[96 + PICTURE_FRAME_SAID], frame[PICTURE_FRAME_SAID];
+    char key[OS64_FETCH_URL_MAX + 16], name[128], frame[PICTURE_FRAME_SAID];
+    char said[32 + YONDER_PICTURE_TOLD + PICTURE_FRAME_SAID];
     os64_snprintf(key, sizeof(key), "picture %s", picture_name(pic->url, PICTURE_NAME_ROOM, name, sizeof(name)));
     os64_snprintf(said, sizeof(said), "%s%s", what, picture_frame(p, frame, sizeof(frame)));
     yonder_diag_fact(frames_diag(p), key, said);
@@ -17615,6 +18045,13 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
         pic->state = PIC_FAILED;
         picture_failed(p, pic->url, product, NULL);
         return;
+    }
+    // The page is told that it loaded, and nothing else would say that some
+    // of it is missing.
+    if (product->not_whole[0] != '\0') {
+        char said[24 + sizeof(product->not_whole)];
+        os64_snprintf(said, sizeof(said), "shown, not whole (%s)", product->not_whole);
+        picture_fact(p, pic, said);
     }
     if (p == &g.page)
         layout_revision(&s_layout_resources.pictures);
@@ -18738,7 +19175,7 @@ static void webfonts_feed(Page *p, WebFonts *t, bool laid)
         } else {
             webfonts_request(p, t, job, w->url);
             os64_work_t work = {yonder_webfont_run, yonder_webfont_release, job, WEBFONT_RESERVE};
-            w->id = os64_work_submit(g.pool, &work);
+            w->id = pool_give(&work, frames_diag(p));
             if (w->id == 0) {
                 yonder_webfont_release(job, NULL);
                 why = "the workers would not take it";
@@ -18847,8 +19284,11 @@ static void webfont_frame_reaped(yonder_webfont_job_t *job, yonder_webfont_t *pr
     Page *p = page_of_identity(job->generation);
     WebFonts *t = p != NULL && p->parent != NULL ? p->web : NULL;
     bool live = t != NULL && t->serial == job->table && job->index >= 0 && job->index < t->nfiles;
-    if (live)
+    if (live) {
+        // A frame's table has no record of its own (webfonts_diag).
+        local_refused_note(frames_diag(p), &job->hooks, job->url, "a frame's font");
         webfont_take(p, t, job, product);
+    }
     yonder_webfont_release(job, product);
     if (live)
         webfonts_feed(p, t, false);
@@ -19224,8 +19664,8 @@ static void diag_face(Page *p, int32_t i, const garb_font_face_t *f, bool shown)
 // last written on asking (the reading chord): how many paints and how much of
 // the view they painted, the ticks, schedules, layouts and script tasks,
 // the biggest part marked and painted and the canvas and control marks,
-// the ticker's bells and the deadlines handed it — every count, painted or
-// not (`t`) — and, when the span has a rate, how busy the loop was and
+// the loop's passes, the ticker's bells and the deadlines handed it — every
+// count, painted or not (`t`) — and, when the span has a rate, how busy the loop was and
 // each stage in milliseconds a paint (a tick, a call, a task, a layout for
 // those) — on average and at most — the counter's rate taken from
 // os64_micros over the same span (`u`). "window" is the render outside the
@@ -19386,6 +19826,9 @@ static bool paint_lines(DiagText *t, DiagText *u)
     char holdings[1024];
     for (uint32_t i = 0; yonder_media_holdings(i, holdings, sizeof(holdings)); i++)
         dt_put(t, "; media %u holds %s", (unsigned)i, holdings);
+
+    dt_put(t, "; %lu passes of the loop, %lu rung for work a step left", (unsigned long)s_cost.passes,
+           (unsigned long)s_cost.passes_left);
 
     // The bells the loop took, then the ticker's own counts: its rings —
     // more than the bells when rings were made before the loop took one —
@@ -21223,9 +21666,11 @@ static void pictures_schedule(void)
     // delay runs out, whether or not anything moves (intersections_turn).
     if (!g.covered)
         deadline_offer(&d, yonder_scripts_intersections_next(g.page.scripts), PAST_FRAMES);
-    // The root's view step when one is owed whatever the view does (a
-    // scrollIntoView promise), which the script turn takes once it is due.
-    if (yonder_scripts_view_owed(g.page.scripts))
+    // The root's view step while it has something to tell, which the script
+    // turn takes once its cadence allows: what a layout or a scroll late in
+    // the pass moved, the next of several events, a scrollIntoView promise,
+    // a full screen event.
+    if (g.scripts_on && yonder_scripts_view_owed(g.page.scripts))
         deadline_offer(&d, yonder_scripts_view_due_at(g.page.scripts), PAST_FRAMES);
     if (g.coming.active)
         deadline_offer(&d, g.coming.due, PAST_ARRIVAL);
@@ -22820,7 +23265,7 @@ static void form_refusal_say(Page *p, const os64_page_form_ask_t *ask)
         os64_ui_set_focus(&g.ui, failed->w);
 }
 
-static Page *form_aimed(Page *p, const os64_page_form_ask_t *ask);
+static Page *form_aimed(Page *p, os64_page_form_ask_t *ask);
 static void frame_followed(Page *c, Page *target, os64_page_request_t *request, admit_t door, bool link,
                            way_policy_t word, os64_dom_blob_t *blob, bool by_person);
 
@@ -22836,7 +23281,10 @@ static void frame_followed(Page *c, Page *target, os64_page_request_t *request, 
 // of (form_refusal_say), the focus on an invalid control's widget in a frame
 // as at the root. The root's own goes under the page's referrer policy as it
 // stands here, after the task that sent it, and not at the ask as a link's
-// does (Chrome 159, refpol v-submit).
+// does (Chrome 159, refpol v-submit). A form's `rel=noreferrer` counts only
+// where it goes to a window (Chrome 159: windows_ask), and for one kept in its
+// own place by its size (in_place), which a window would have hidden: a
+// form's size changes nothing about who is told.
 static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind kind, way_initiator_t by)
 {
     if (ask == NULL) {
@@ -22850,10 +23298,15 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     }
     os64_page_request_t request = ask->request;
     os64_memset(&ask->request, 0, sizeof(ask->request));
+    // The page's own answer says it again, on its standing line
+    // (say_laid_out); a frame's has none.
+    if (request.in_place)
+        status_rest(FORM_TOO_LARGE_FOR_WINDOW);
+    // The door's name is the ask's.
+    const admit_t door = admit_door(ask->target, ask->rel);
+    const way_policy_t word = request.in_place && door.noreferrer ? WAY_POLICY_NO_REFERRER : WAY_POLICY_UNSAID;
     if (p->parent != NULL || target != p) {
-        // The door's name is the ask's.
-        frame_followed(p, target, &request, admit_door(ask->target, ask->rel), false, WAY_POLICY_UNSAID, NULL,
-                       by == WAY_BY_PERSON);
+        frame_followed(p, target, &request, door, false, word, NULL, by == WAY_BY_PERSON);
         os64_page_form_ask_free(ask);
         return;
     }
@@ -22862,7 +23315,7 @@ static void form_sent(Page *p, Page *target, os64_page_form_ask_t *ask, NavKind 
     way_origin_t storage;
     const way_origin_t *initiator;
     const Referrer from = page_navigation_from(&storage, &initiator);
-    request_navigate(&request, kind, WAY_ASK_SEND, from, initiator, by, g.page.diag);
+    request_navigate(&request, kind, WAY_ASK_SEND, referrer_as(from, word), initiator, by, g.page.diag);
 }
 
 // THE SANDBOX'S FORMS (IFRAME.md § Sandbox): whether document `p`'s
@@ -27667,14 +28120,15 @@ static yonder_scripts_t *scripts_for_request(uint64_t serial, bool module)
 
 // A `src` script's fetch, asked from the origin its document asks as
 // (script_requester), its Referer naming whom that document names
-// (host_referrer) under the element's own word, `policy`
-// (WAY_POLICY_UNSAID for none). A blob: address's entry is taken here, which
+// (host_referrer) under the element's own referrerpolicy, and a CORS request
+// when it has a crossorigin attribute (`said`), which yonder_script_run
+// makes. A blob: address's entry is taken here, which
 // is inside the verb that connected the script or the parser's reaching it
 // (BLOB_URLS.md § 1.8). 0, not begun, for a page that is gone, an address
 // that is not http, https or file nor a blob: URL naming an entry, no
 // pool, no memory for the job, or a pool that will not take it.
 static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, const char *url,
-                             const char *fallback, way_policy_t policy)
+                             const char *fallback, const os64_dom_script_options_t *said)
 {
     (void)opaque;
     yonder_scripts_t *host = scripts_for_document(serial);
@@ -27694,16 +28148,19 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     os64_strcopy(job->fallback, sizeof(job->fallback), fallback);
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    hooks_name(&job->hooks, referrer_as(host_referrer(host), policy));
+    hooks_name(&job->hooks, referrer_as(host_referrer(host), said->policy));
     way_origin_t from;
     (void)script_requester(host, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_SCRIPT);
+    job->cors = said->cors;
+    job->credentials = said->credentials;
+    job->prohibits_mixed = request_prohibits_mixed(page_of_host(host));
     char words[160];
     yonder_diag_t *diag = yonder_scripts_diag(host);
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a script", words, sizeof(words)));
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, diag);
     if (id == 0)
         yonder_script_release(job, NULL);
     return id;
@@ -27712,8 +28169,20 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
 static void script_cancel(void *opaque, uint64_t job)
 {
     (void)opaque;
-    if (g.pool != NULL)
+    if (job & YONDER_OUTLIVE_ID)
+        yonder_outlive_cancel(s_outlive, job);
+    else if (g.pool != NULL)
         os64_work_cancel(g.pool, job);
+    streamed_cancel(job);
+}
+
+// The page ended with a request out that outlives it: the lane's job goes
+// on, and the page's hold on its answer is let go, so once its head has
+// come the job ends at its next read of a body nobody takes: at once while
+// bytes arrive, and at the fetch's own idle limit when none do.
+static void script_leave(void *opaque, uint64_t job)
+{
+    (void)opaque;
     streamed_cancel(job);
 }
 
@@ -27768,7 +28237,14 @@ static int64_t script_write(void *opaque, const char *utf8, size_t length)
                                  : frame_parser_of(opaque);
     if (parser == NULL)
         return OS64_HTML_BAD_ARGUMENT;
-    return os64_html_parser_write(parser, utf8, length);
+    const os64_html_node_t *at = os64_html_parser_script(parser);
+    int64_t r = os64_html_parser_write(parser, utf8, length);
+    // A stop this write made at a script with nothing to run is no stop:
+    // the parse goes on inside the write.
+    while (r == OS64_HTML_SCRIPT && os64_html_parser_script(parser) != at &&
+           !os64_dom_script_written(os64_html_parser_script(parser)))
+        r = os64_html_parser_pass(parser);
+    return r;
 }
 
 static const char *script_user_agent(void *opaque)
@@ -27914,15 +28390,6 @@ static void script_keep_bytecode(void *opaque, const yonder_bytecode_t *where, u
 // belongs to without holding the page. Whether the page may play sound is
 // its host's sticky activation (§ Autoplay).
 
-static bool media_file_scheme(const char *url)
-{
-    static const char kFile[] = "file:";
-    for (size_t i = 0; i < sizeof(kFile) - 1; i++)
-        if (url[i] == '\0' || (url[i] | 0x20) != kFile[i])
-            return false;
-    return true;
-}
-
 static Page *page_of_host(const yonder_scripts_t *host);
 
 // A media element as a failure's record names it: its kind and its place
@@ -28021,13 +28488,13 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
     (void)preload;
     uint64_t serial = (uint64_t)(uintptr_t)opaque;
     yonder_scripts_t *host = scripts_for_window(serial);
-    const char *page = host != NULL ? yonder_scripts_url(host) : "about:blank";
-    // A file on this machine is a file: page's to play and nobody else's:
-    // a page from the network naming one would learn whether it exists
-    // (the error tells a missing file from one that will not decode) and
-    // what it holds. Refused, it is the element's network error.
-    if (media_file_scheme(url) && !media_file_scheme(page)) {
-        media_refused(node, "a file on this machine, asked for by a page that is not");
+    way_origin_t origin = media_origin(host, serial);
+    // A page that may not read a file would learn from one it named here
+    // whether it exists (the error tells a missing file from one that will
+    // not decode) and what it holds. Refused, it is the element's network
+    // error.
+    if (way_file_refused(&origin, url)) {
+        media_refused(node, YONDER_LOCAL_REFUSED_WHY);
         return NULL;
     }
     // A blob: address's entry is taken here, at the resource selection's
@@ -28041,7 +28508,7 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
                                                    "a sound's or a video's bytes are not kept") : NULL;
     // Chrome 159 reads no `referrerpolicy` on a media element.
     Referrer from = host_referrer(host);
-    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),
+    yonder_media_request_t r = {url,   origin, media_prohibits_mixed(host),
                                 from.page, from.policy, serial, cors, g.way.agent, g.way.identity, blob,
                                 picture, element, picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name)), false, tap};
     yonder_media_t *session = yonder_media_open(&r);
@@ -28354,7 +28821,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
                 fed_type_supported, fed_can_retype, fed_retype},
         .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .memory = s_memory, .zoom = script_zoom,
-        .request = script_request, .run = script_run, .release = script_release, .more = script_more,
+        .request = script_request, .run = script_run, .release = script_release, .more = script_more, .leave = script_leave,
         .referrer = referrer, .last_modified = modified, .focus = script_focus, .commit = script_commit,
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
         .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
@@ -28365,7 +28832,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .retiring = windows_retiring, .workers = kWorkers,
         .keyboard_at = script_keyboard_at, .window_word = script_window_word, .sandbox = p->sandbox,
         .sandbox_origin = p->sandbox_origin, .policies = p->policies, .referrer_policy = p->referrer_policy,
-        .response_status = p->response_status, .address_string = s_frames_switch ? frame_js_answer : NULL};
+        .unload_refused = p->unload_refused, .response_status = p->response_status,
+        .address_string = s_frames_switch ? frame_js_answer : NULL};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -28385,6 +28853,8 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
     if (job->worker != 0 && job->import) {
         bool came = got != NULL && got->ok;
         yonder_scripts_t *host = scripts_for_window(job->page);
+        if (host != NULL)
+            local_refused_note(yonder_scripts_diag(host), &job->hooks, job->url, "a worker's imported script");
         if (host != NULL)
             diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                       came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
@@ -28419,6 +28889,15 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
     bool came = got != NULL && got->ok;
     if (host != NULL)
         diag_cookies_short(yonder_scripts_diag(host), &job->hooks.cookies_short);
+    // A CORS request refused is said as a fetch()'s is (request_record): the
+    // script's own failure line says only that it did not come.
+    if (host != NULL && yonder_scripts_diag(host) != NULL && got != NULL && got->why[0] != '\0') {
+        char line[OS64_FETCH_URL_MAX + 320];
+        os64_snprintf(line, sizeof(line), "GET %s: %s", job->url, got->why);
+        yonder_diag_failed(yonder_scripts_diag(host), "request", line);
+    }
+    if (host != NULL)
+        local_refused_note(yonder_scripts_diag(host), &job->hooks, job->url, "a script");
     if (host != NULL)
         diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                   came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
@@ -28462,7 +28941,7 @@ static void script_keep_bytecode(void *opaque, const yonder_bytecode_t *where, u
     os64_strcopy(job->url, sizeof(job->url), where->url);
     os64_strcopy(job->tag, sizeof(job->tag), where->tag);
     os64_work_t work = {yonder_bytecode_keep_run, yonder_bytecode_keep_release, job, BYTECODE_KEEP_RESERVE};
-    if (os64_work_submit(g.pool, &work) == 0) {
+    if (pool_give(&work, NULL) == 0) {
         yonder_bytecode_keep_release(job, NULL);
         return;
     }
@@ -28535,6 +29014,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     uint64_t said_from = tr_now();
     yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
     s_task_realm = NULL;
+    s_task_ran = true;
     task_cost(what);
     // Freeze both clocks before a final procfs read or report formatting.
     bool measure = yonder_slow_marker() != NULL;
@@ -28662,9 +29142,11 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
 // it, from the outcome that retired it: `failure`, `cap` bytes.
 static void retired_sentence(yonder_scripts_t *host, const os64_js_outcome_t *out, char *failure, size_t cap)
 {
-    if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
-        os64_snprintf(failure, cap, "execution stopped after %lu s (this page runs without script)",
-                      (unsigned long)(yonder_scripts_execution_ms(host) / 1000));
+    unsigned long ms = (unsigned long)yonder_scripts_execution_ms(host);
+    if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION && ms % 1000 != 0)
+        os64_snprintf(failure, cap, "execution stopped after %lu ms (this page runs without script)", ms);
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
+        os64_snprintf(failure, cap, "execution stopped after %lu s (this page runs without script)", ms / 1000);
     else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_MEMORY)
         os64_snprintf(failure, cap, "the script heap's %lu MiB ran out (this page runs without script)",
                       (unsigned long)(yonder_scripts_memory_bytes(host) >> 20));
@@ -28702,7 +29184,42 @@ static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_
 // fetch() and XMLHttpRequest hand their request to the window: a fetch job
 // (fetch_job.h) on the pool, or, for a synchronous XMLHttpRequest, the same
 // job run here on the window thread. Its answer is the page's task when it
-// is reaped. The page departing cancels what is out (page_departs).
+// is reaped. The page departing cancels what is out (page_departs), except
+// a request that outlives it: navigator.sendBeacon's, a fetch() that asked
+// for `keepalive`, and each made as the page is left (page_told_left), whose
+// jobs are the outliving lane's and not the pool's (outlive.h).
+
+// The lane; NULL refuses each request that would outlive its page.
+static yonder_outlive_t *s_outlive;
+// How long yonder stays, its window gone, for requests that outlive their
+// page, less the time its pages' last events took. No other browser gives a
+// number: Chrome 159 lets them end while it runs, and as it quits waits for
+// no answer (DIVERGENCES.md).
+#define OUTLIVING_LEAVE_MS 2000
+
+// A lane's thread: a job of its is ready to reap.
+static void outliving_bell(void)
+{
+    (void)os64_gui_event_ring(g.win, BELL_OUTLIVING);
+}
+// A lane's job is a script's request or a picture's.
+static bool outliving_picture(const void *job)
+{
+    return *(const uint32_t *)job == YONDER_JOB_PICTURE;
+}
+static int64_t outliving_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out)
+{
+    return outliving_picture(job) ? yonder_picture_run(job, cancelled, ctx, out)
+                                  : yonder_fetch_run(job, cancelled, ctx, out);
+}
+static void outliving_release(void *job, void *product)
+{
+    if (outliving_picture(job))
+        yonder_picture_release(job, product);
+    else
+        yonder_fetch_release(job, product);
+}
+static const yonder_outlive_ops_t kOutliving = {outliving_run, outliving_release, outliving_bell};
 
 // The browser's CORS preflight cache (way/origin.h), every page's; NULL
 // sends a preflight every time one is needed.
@@ -28763,7 +29280,11 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     job->cache_mode = q->cache <= WAY_CACHE_ONLY_IF_CACHED ? (way_cache_mode_t)q->cache : WAY_CACHE_DEFAULT;
     job->module = (token & YONDER_MODULE_TOKEN) != 0;
     job->script = q->initiator == OS64_DOM_BY_MODULE;
-    job->request.names_origin = job->script && way_identity_script_origin(job->identity);
+    job->beacon = q->initiator == OS64_DOM_BY_BEACON;
+    if (job->beacon)
+        job->max_body = YONDER_OUTLIVE_ANSWER_MAX;
+    job->request.names_origin = job->script && way_identity_element_origin(job->identity);
+    job->request.post_names_origin = way_identity_post_origin(job->identity);
     // The entry the binding took where it parsed the URL (BLOB_URLS.md
     // § 1.3), held for the run.
     job->blob = os64_dom_blob_hold(q->blob);
@@ -28773,7 +29294,9 @@ static yonder_fetch_job_t *request_job_as(yonder_scripts_t *host, uint64_t seria
     char words[160];
     yonder_diag_t *diag = yonder_scripts_diag(host);
     job->tap = job->module ? net_tap(diag, YONDER_NET_MODULE, net_body_in_d(diag, "a module", words, sizeof(words)))
-               : net_tap(diag, q->initiator == OS64_DOM_BY_XHR ? YONDER_NET_XHR : YONDER_NET_FETCH, NULL);
+               : net_tap(diag, job->beacon                          ? YONDER_NET_BEACON
+                               : q->initiator == OS64_DOM_BY_XHR ? YONDER_NET_XHR
+                                                                 : YONDER_NET_FETCH, NULL);
     return job;
 }
 
@@ -28855,7 +29378,7 @@ static uint64_t s_bodies_turns;
 // has made the window: a host that drives pages without one never rings.
 static bool s_bells;
 
-// A pipe's writer, on a pool worker: the window has news to look at.
+// A pipe's writer, on its fetch job's thread: the window has news to look at.
 static void body_bell(void *ctx)
 {
     (void)ctx;
@@ -28925,14 +29448,15 @@ static void streamed_cancel(uint64_t id)
         streamed_free(e);
 }
 
-// The workers stopped: no job will write to or be reaped for a pipe whose
-// job was still out. One reaped already has all it will get, and is still
-// handed over.
+// The pool's workers stopped: no job of theirs will write to or be reaped
+// for a pipe whose job was still out. One reaped already has all it will
+// get, and is still handed over; a job on the lane (outlive.h) has threads
+// of its own, which go on.
 static void streamed_orphaned(void)
 {
     for (Streamed *e = s_streamed, *next; e != NULL; e = next) {
         next = e->next;
-        if (!e->reaped)
+        if (!e->reaped && (e->id & YONDER_OUTLIVE_ID) == 0)
             streamed_free(e);
     }
 }
@@ -29012,15 +29536,6 @@ static bool body_piece(Streamed *e)
     return going;
 }
 
-// Each streamed request's news handed to its page: the head when it came,
-// a piece when the page asked (or its job was reaped) and one is there,
-// the end once every byte was taken; one step a request a turn, except
-// that pieces go on while their bytes that turn stay under BODIES_TURN_BYTES
-// (a piece is at most YONDER_FETCH_PIPE_CHUNK_MAX, so a megabyte is not
-// sixteen turns), all within BODIES_TURN_US. True when a step was left owed, which also rings the
-// loop for the next turn. A step can run a task that cancels any request,
-// so the walk starts over after each one. A turn of the loop's; a
-// writer's bell (BELL_BODY) is what wakes the loop for it.
 // The media turn (AUDIO_YONDER.md § How events reach the page): the closed
 // sessions whose threads have ended are freed, and the shown page's media
 // elements brought up to date with their sound. Web Audio completions are
@@ -29033,6 +29548,16 @@ static bool media_turn(void)
     return g.page.scripts != NULL && yonder_scripts_media_turn(g.page.scripts);
 }
 
+// Each streamed request's news handed to its page: the head when it came,
+// a piece when the page asked (or its job was reaped) and one is there,
+// the end once every byte was taken; one step a request a turn, except
+// that pieces go on while their bytes that turn stay under BODIES_TURN_BYTES
+// (a piece is at most YONDER_FETCH_PIPE_CHUNK_MAX, so a megabyte is not
+// sixteen turns), all within BODIES_TURN_US. True when a step was left
+// owed, which rings the loop for the next turn, as a step that ran a task
+// does (s_task_ran). A step can run a task that cancels any request, so
+// the walk starts over after each one. A turn of the loop's; a writer's
+// bell (BELL_BODY) is what wakes the loop for it.
 static bool bodies_turn(void)
 {
     s_bodies_asked = false;
@@ -29083,11 +29608,18 @@ static bool bodies_turn(void)
 static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, const os64_dom_request_t *q)
 {
     (void)opaque;
-    yonder_fetch_job_t *job = g.pool != NULL ? request_job(serial, token, q) : NULL;
+    yonder_fetch_job_t *job = (q->outlives ? s_outlive != NULL : g.pool != NULL) ? request_job(serial, token, q) : NULL;
     if (job == NULL)
         return 0;
+    // A beacon the page's mixed-content rule blocks is refused at the call,
+    // which answers false (Chrome 159 and Firefox 161); a fetch's run says
+    // so, as its answer.
+    if (job->beacon && way_request_mixed(&job->request, job->url)) {
+        yonder_fetch_release(job, NULL);
+        return 0;
+    }
     // No memory for a pipe answers whole.
-    Streamed *e = !job->module ? os64_calloc(1, sizeof(*e)) : NULL;
+    Streamed *e = !job->module && !job->beacon ? os64_calloc(1, sizeof(*e)) : NULL;
     yonder_fetch_pipe_t *pipe = e != NULL ? yonder_fetch_pipe_new(s_bells ? body_bell : NULL, NULL) : NULL;
     if (pipe == NULL) {
         os64_free(e);
@@ -29106,7 +29638,13 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
     os64_work_t work = {yonder_fetch_run, yonder_fetch_release, job,
                         job->module ? YONDER_FETCH_MODULE_RESERVE : YONDER_FETCH_RESERVE};
     uint64_t submitted = job->submitted_us = os64_micros();
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    // The lane counts the body against its document's budget, the document
+    // there now: a window kept for its next document starts it afresh.
+    if (q->outlives)
+        job->outlives = yonder_scripts_document_serial(scripts_for_window(serial));
+    job_asker_check(job, yonder_scripts_diag(scripts_for_window(serial)));
+    uint64_t id = q->outlives ? yonder_outlive_submit(s_outlive, job, job->body_len, job->outlives)
+                              : os64_work_submit(g.pool, &work);
     if (id == 0) {
         yonder_fetch_release(job, NULL);
         yonder_fetch_pipe_release(pipe);
@@ -29126,7 +29664,7 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
 // how many redirects it took (each was a dial), and what it cost — the
 // body's bytes and the fetch's time — and a failure said as one. A
 // synchronous one says so: it stopped the page while it ran. A worker's
-// is its owner's line, marked (worker).
+// is its owner's line, marked (worker), and a beacon's is marked (beacon).
 static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job, const yonder_fetched_t *got,
                            bool sync)
 {
@@ -29135,10 +29673,11 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         return;
     if (got != NULL)
         diag_cookies_short(diag, &got->cookies_short);
+    const char *asker = job->worker != 0 ? " (worker)" : job->beacon ? " (beacon)" : "";
     if (got == NULL || !got->ok) {
         char line[OS64_FETCH_URL_MAX + 320];
         os64_snprintf(line, sizeof(line), "%s %s%s: %s%s", job->request.method, job->url,
-                      job->worker != 0 ? " (worker)" : "", got != NULL ? got->why : "out of memory",
+                      asker, got != NULL ? got->why : "out of memory",
                       sync ? " (synchronous)" : "");
         yonder_diag_failed(diag, "request", line);
         return;
@@ -29156,8 +29695,7 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         at += (size_t)os64_snprintf(took + at, sizeof(took) - at, ", queued %ld ms", (long)(got->queued_us / 1000));
     if (heard >= 1000 && at < sizeof(took))
         os64_snprintf(took + at, sizeof(took) - at, ", heard %ld ms later", (long)(heard / 1000));
-    os64_snprintf(key, sizeof(key), "request %s %s%s", job->request.method, job->url,
-                  job->worker != 0 ? " (worker)" : "");
+    os64_snprintf(key, sizeof(key), "request %s %s%s", job->request.method, job->url, asker);
     // An answer the cache gave says so (SCRIPT_CACHE.md § 9): kept, served
     // without asking; confirmed, served after a 304.
     const char *from = got->served == WAY_SERVED_KEPT        ? ", kept"
@@ -29168,8 +29706,13 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
     uint32_t number = got->served != WAY_SERVED_KEPT ? yonder_net_tap_last(job->tap) : 0;
     if (number != 0)
         os64_snprintf(message, sizeof(message), ", message %lu", (unsigned long)number);
-    os64_snprintf(value, sizeof(value), "%d %s, %u hops, %lu bytes%s%s%s%s", (int)got->status,
-                  way_type_name(got->type), (unsigned)got->hops, (unsigned long)got->body_len, took, from,
+    char size[32];
+    if (got->body_lost)
+        os64_strcopy(size, sizeof(size), "body not kept");
+    else
+        os64_snprintf(size, sizeof(size), "%lu bytes", (unsigned long)got->body_len);
+    os64_snprintf(value, sizeof(value), "%d %s, %u hops, %s%s%s%s%s", (int)got->status,
+                  way_type_name(got->type), (unsigned)got->hops, size, took, from,
                   sync ? ", synchronous" : "", message);
     yonder_diag_fact(diag, key, value);
 }
@@ -29201,12 +29744,17 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
         if (at->pipe == job->pipe && !at->cancelled)
             e = at;
     yonder_scripts_t *host = scripts_for_request(job->page, job->module);
+    // One that outlived its document: its answer is not the next one's.
+    if (host != NULL && job->outlives != 0 && yonder_scripts_document_serial(host) != job->outlives)
+        host = NULL;
     if (host == NULL) {
         if (e != NULL)
             streamed_free(e);
         return;
     }
     request_record(host, job, got, false);
+    if (job->beacon)                    // its answer is nobody's
+        return;
     if (e != NULL && yonder_fetch_pipe_headed(e->pipe) != NULL) {
         e->reaped = true;
         s_bodies_asked = true;
@@ -29532,9 +30080,9 @@ static bool blob_follow(const os64_page_link_ask_t *link, os64_dom_blob_t *blob)
 // (NULL: the origin of `from`, which is a root page's own), `base` what
 // the address is read against, `by` who asked, and `record` takes a
 // refusal's line. `followed`, a link or a form a frame of the page's sent
-// here, is what is sent, judged with `way`: taken by the request, and left
-// the caller's where nothing is. NULL makes a GET of `url`, judged as the
-// page's own (WAY_ASK_GO).
+// here, or a form another window did, is what is sent, judged with `way`:
+// taken by the request, and left the caller's where nothing is. NULL makes a
+// GET of `url`, judged as the page's own (WAY_ASK_GO).
 static void page_go_url(const yonder_scripts_t *host, const char *url, bool replace_asked, bool replaces,
                         bool shown, Referrer from, const way_origin_t *initiator, const char *base,
                         way_initiator_t by, yonder_diag_t *record, os64_page_request_t *followed, way_ask_t way)
@@ -30600,7 +31148,9 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out);
 // the walk may have passed already: frame_count_leave rings for it
 // (s_frames_look). At most five steps a turn: that cap, not the owed bits,
 // bounds it, since a step whose deferred scripts are still to run goes on
-// owing the same bit.
+// owing the same bit. A frame the cap stops with a step still due leaves it
+// for the next pass (work_left): the turn ran no script, so its answer
+// asks for none.
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
     yonder_scripts_t *realm = NULL;
@@ -30628,6 +31178,8 @@ static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char *
                            frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
         if (!owed)
             break;
+        if (!ran && step == 4 && frame_owed_due(frame, pass_ms(clock)))
+            work_left();
     }
     if (!ran)
         return false;
@@ -31454,6 +32006,7 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
         return;
     }
     p->events[p->nevents++] = e;
+    work_left();
 }
 
 // A root's `load` is owed: the frames its wait counted have all left it
@@ -32311,8 +32864,9 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
 
 // A view step owed to the binding of the document `opaque` (the view
 // provider's step_owed; dom.h): a scrollIntoView promise waits on it,
-// whatever its target. A frame's is marked for its turn (frame_view_owe);
-// the root's the loop asks for itself (os64_dom_view_owed).
+// whatever its target, or a full screen event or promise. A frame's is
+// marked for its turn (frame_view_owe); the root's the loop asks for itself
+// (os64_dom_view_owed).
 static void view_step_owed(void *opaque)
 {
     Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
@@ -33320,7 +33874,9 @@ static bool focus_asks_now(PassClock *clock)
 // focus's steps (focus_steps); then one rendering step and the asks left.
 // Each task and callback has its own microtask checkpoint.
 // `s_update_steps_ran` says whether the turn reached the open frame's
-// update steps.
+// update steps. `asked`, false on entry, says whether the turn asked the
+// page for its work and left it current: not when a rebuild failed, nor
+// when there is no page or no script to ask.
 //
 // A window event runs what it queued at its end; a focus() into another
 // document from a task or a flush queues the windows' blur and focus
@@ -33331,7 +33887,7 @@ static bool focus_asks_now(PassClock *clock)
 // then matches :focus and draws its ring, as in other browsers, without
 // waiting for the person's next move.
 static bool s_update_steps_ran;
-static bool script_turn(void)
+static bool script_turn_steps(bool *asked)
 {
     s_update_steps_ran = false;
     if (g.ninputs > 0)
@@ -33347,6 +33903,7 @@ static bool script_turn(void)
         return false;
     if (!g.scripts_on || g.page.scripts == NULL)
         return false;
+    *asked = true;
     tr_call(YONDER_TR_FORMS);
     forms_flush();
     const os64_html_document_t *doc = page_doc(&g.page);
@@ -33460,7 +34017,23 @@ static bool script_turn(void)
             (void)pointer_turn();
         }
     }
+    *asked = rendered;
     return rendered;
+}
+
+// The shown page's turn (script_turn_steps). What a task before it or in it
+// left is asked for by its own answer and those steps', so a task's mark is
+// dropped here; work queued meanwhile keeps its own (s_work_left), since
+// the answer of a turn that ran no task asks nothing. A turn that could not
+// ask the page, its rebuild failed or the page without scripts, drops
+// neither, and the close rings for it as for any other step.
+static bool script_turn(void)
+{
+    bool asked = false;
+    bool ran = script_turn_steps(&asked);
+    if (asked)
+        s_task_ran = false;
+    return ran;
 }
 
 // A due CSS frame can refuse an idle grant without running a script task.
@@ -33472,11 +34045,14 @@ static bool script_turn(void)
 // the bell now. It is asked only after a turn that ran (`scripts_ready`)
 // or a painted frame; a pass with neither reads no clock. A turn that
 // stopped asking a document's sources with some left (s_queued_left) has
-// another whatever it ran.
+// another whatever it ran, and so has a pass that left a page work
+// (s_task_ran, s_work_left), once a pass: that page may not be the shown
+// one, and nothing here asks what another page owes.
 static bool script_followup(bool scripts_ready, bool painted_frame)
 {
-    if (s_queued_left) {
-        s_queued_left = false;
+    if (s_queued_left || s_task_ran || s_work_left) {
+        s_cost.passes_left += s_task_ran || s_work_left;
+        s_queued_left = s_task_ran = s_work_left = false;
         return true;
     }
     bool idle_ready = scripts_ready || (painted_frame && g.scripts_on &&
@@ -34167,6 +34743,16 @@ static void commit_take(const os64_html_document_t *doc, const os64_html_node_t 
         text = "";
     g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
     os64_memcpy(g.focus_value, text, g.focus_len);
+}
+
+// `doc` is going: `change` is judged by no control of it (commit_take). A
+// script's focus() takes one in a page that never reaches the screen too.
+static void commit_forget(const os64_html_document_t *doc)
+{
+    if (g.commit_node == NULL || g.commit_doc != doc)
+        return;
+    os64_html_release(g.commit_doc, g.commit_node);
+    g.commit_node = NULL;
 }
 
 // A document's word that the focus is taking `node` (commit_take) or
@@ -35081,6 +35667,11 @@ static void reaped(os64_work_id_t id, void *job, void *product)
 {
     // Work came back: an `--exit-when-loaded` run's quiet starts again.
     s_exit_quiet_from = yonder_now_ms();
+    if (*(const uint32_t *)job == YONDER_JOB_PICTURE && ((const yonder_picture_job_t *)job)->outlives != 0) {
+        // Asked for as its page was left: its answer is nobody's.
+        yonder_picture_release(job, product);
+        return;
+    }
     if (*(const uint32_t *)job == YONDER_JOB_PICTURE) {
         // Its page is fed its next pictures; the page on screen when its
         // page is gone. The page on screen's record waits for its own web
@@ -35280,6 +35871,7 @@ static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, c
 static bool stream_parser(const void *first, size_t n)
 {
     page_departs();
+    unload_told();
     coop_departs();
     g.stream.parser = body_parser(&g.stream.head, stream_runs_scripts(), first, n, &g.stream.text_utf8);
     if (g.stream.parser == NULL)
@@ -35462,6 +36054,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     fresh.policies = found->policies;
     found->policies = NULL;
     fresh.referrer_policy = found->referrer_policy;
+    fresh.unload_refused = found->unload_refused;
     fresh.response_status = found->response_status;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
@@ -35537,6 +36130,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         os64_strcopy(fresh.way.note, sizeof(fresh.way.note), noted.note);
         fresh.way.posted = noted.posted;
     }
+    fresh.answers_in_place = g.stream.has_sent && g.stream.sent.in_place;
     if (fresh.way.posted && g.stream.has_sent) {
         fresh.sent = g.stream.sent;     // moved: stream_drop frees nothing
         g.stream.has_sent = false;
@@ -35574,9 +36168,13 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         page_mark(fresh.scripts, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
         task_said(fresh.scripts, true, "DOMContentLoaded", &out, began);
         asks_perform(fresh.scripts, doc, false);
-        bool abandoned = g.finishing.abandoned;
+        bool given_up = g.stream.active || g.finishing.abandoned;
+        // While the finishing still names it: its listeners' reads of the
+        // page find it there.
+        if (given_up)
+            page_told_left(&fresh, false, leaving_deadline());
         os64_memset(&g.finishing, 0, sizeof(g.finishing));
-        if (g.stream.active || abandoned) {
+        if (given_up) {
             sheets_leave(&fresh);
             page_clear(&fresh);
             return;
@@ -35682,8 +36280,9 @@ static yonder_stop_t stream_stop(os64_html_node_t *script)
 }
 
 // The custom element reactions a parser call left owed (an element it
-// inserted, upgraded), run as their own task now: after every parser call,
-// and so before the script a parse stopped at, which then finds the
+// inserted, upgraded) and the mutation records its insertions queued, run
+// as their own task now: after every parser call, and so before the script
+// a parse stopped at is prepared (stream_checkpoint), which then finds the
 // elements above it upgraded (CUSTOM_ELEMENTS.md, decision 6). What they
 // ask for (a navigation) waits for the turn's next task to perform.
 static void stream_reactions(void)
@@ -35715,17 +36314,31 @@ static void stream_births(void)
         yonder_slow_cancel();
 }
 
+// THE CHECKPOINT AT A SCRIPT'S END TAG: HTML performs one there before it
+// prepares the script, so what the parser's insertions left owed runs
+// first, and a callback may take the script out, move it or change what it
+// is; stream_stop then reads the script as they left it. A page that is
+// owed nothing pays two tests. The parse is not looked over for sheets
+// here: a callback that measures gathers its own (measured_layout).
+static void stream_checkpoint(void)
+{
+    stream_births();
+    stream_reactions();
+}
+
 // A parser call's answer, acted on: a stop at a script the page does not
 // run is resumed at once, as D4 resumed every stop; one it runs leaves the
-// stream STOPPED, for this turn or a later one to run.
+// stream STOPPED, for this turn or a later one to run. The births are
+// asked for again once the script is decided: the first script that runs
+// makes the page's host, and the iframes above it are owed theirs then.
 static int64_t stream_parsed(int64_t r)
 {
     while (r == OS64_HTML_SCRIPT) {
+        stream_checkpoint();
         if (stream_stop(os64_html_parser_script(g.stream.parser)) != YONDER_STOP_RESUME) {
             g.stream.stopped = true;
             stream_sheets();
             stream_births();
-            stream_reactions();
             return r;
         }
         int64_t lt_from = s_lt.on ? os64_micros() : 0;
@@ -35900,6 +36513,17 @@ static void stream_no_content(void)
         status_rest("");
 }
 
+// Whether the parse, just stopped at a script, has work for the turn that
+// comes straight back: that script, its source in hand; one a verb
+// connected; or a task of the page's, left by the script before this one,
+// which runs while this one's `src` is out.
+static bool stream_stop_owes(void)
+{
+    yonder_scripts_t *host = g.stream.scripts;
+    return yonder_scripts_blocking_ready(host) || yonder_scripts_connected_pending(host) ||
+           (yonder_scripts_alive(host) && scripts_owed(host));
+}
+
 // ONE TURN OF THE ARRIVING PAGE (DOM_D7.md § The stream's turn): a script
 // a verb connected with no `src` that libdom did not run inside the verb
 // (stream_connected), else
@@ -35922,6 +36546,7 @@ static bool stream_turn(void)
         stream_join();
         g.stream.page.encrypted = g.stream.head.encrypted;
         stream_take_word(g.stream.head.sandbox);
+        stream_take_permissions(&g.stream.head.permissions);
         // The head's policies are the page's from here, but for the
         // referrer policy of a picture's, whose document is this browser's
         // own page (frame_commit_facts).
@@ -36009,8 +36634,7 @@ static bool stream_turn(void)
         // end of the parse.
         if (r == OS64_HTML_OK && g.stream.ending)
             stream_parse_over();
-        return !g.stream.stopped || yonder_scripts_blocking_ready(host) ||
-               yonder_scripts_connected_pending(g.stream.scripts);
+        return !g.stream.stopped || stream_stop_owes();
     }
     size_t fed = 0;
     int64_t began = s_script_audit ? os64_micros() : 0;
@@ -36064,8 +36688,7 @@ static bool stream_turn(void)
     if (fed != 0 && !g.stream.stopped)
         stream_sheets();
     if (g.stream.stopped)
-        return yonder_scripts_blocking_ready(g.stream.scripts) ||
-               yonder_scripts_connected_pending(g.stream.scripts);
+        return stream_stop_owes();
     // A slice that fed something was this turn's work; a task waits for a
     // turn that finds the parse with nothing to do.
     host = g.stream.scripts;            // the slice may have made it
@@ -36136,8 +36759,7 @@ static bool stream_turn(void)
             lt_parse(g.stream.parser, "the input's end", 0, lt_from);
         int64_t r = stream_parsed(ended);
         if (r == OS64_HTML_SCRIPT)
-            return yonder_scripts_blocking_ready(g.stream.scripts) ||
-                   yonder_scripts_connected_pending(g.stream.scripts);
+            return stream_stop_owes();
         if (r != OS64_HTML_OK) {
             stream_cut_short();
             return false;
@@ -36186,6 +36808,12 @@ static void on_doorbell(os64_ui_t *ui, const os64_gui_event_t *ev)
         if (g.coming.active && yonder_now_ms() >= g.coming.due)
             coming_show();
         pictures_tick();
+    }
+    if (mask & BELL_OUTLIVING) {
+        uint64_t id;
+        void *job, *product;
+        while (yonder_outlive_reap(s_outlive, &id, &job, &product))
+            reaped(id, job, product);
     }
     if ((mask & BELL_WORK) && g.pool != NULL) {
         os64_work_id_t id;
@@ -36509,12 +37137,14 @@ static bool image_promote(Page *p,Picture *pic)
     s_image_decoding=true;
     int64_t began=os64_micros();
     os64_image_status_t status=OS64_IMAGE_MALFORMED;
+    // Through the door the shown picture came by (picture.c, decode), so a
+    // script reads back what is drawn.
     if(pic->moving)status=os64_image_sequence_default(pic->moving,&full->image);
-    else if(pic->encoded)status=os64_image_decode(pic->encoded->bytes,pic->encoded->length,&full->image);
+    else if(pic->encoded)status=os64_image_decode_told(pic->encoded->bytes,pic->encoded->length,0,&full->image,NULL);
     else {
         uint8_t *body=NULL;size_t len=0;char type[WAY_MIME_SERIALIZED_MAX];
         if(yonder_fetch_data_url(pic->url,OS64_IMAGE_CAP_DEFAULT,&body,&len,type,sizeof(type)))
-            status=os64_image_decode(body,len,&full->image);
+            status=os64_image_decode_told(body,len,0,&full->image,NULL);
         os64_free(body);
     }
     int64_t ended=os64_micros();
@@ -36540,7 +37170,7 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     *out=(os64_dom_image_view_t){0};
     Page *p=page_of_doc(opaque);
     if(!p||!p->modern||!os64_html_owns_node(opaque,node))return OS64_DOM_IMAGE_BROKEN;
-    // A page still arriving answers when it is shown.
+    // A page still arriving answers when it is shown, or as it is left.
     if(!image_sources_served(p))return OS64_DOM_IMAGE_PENDING;
     if (pixels) p->image_pixel_reads++;
     else p->image_metadata_reads++;
@@ -40156,7 +40786,7 @@ static void downloads_feed(void)
         hooks_name(&job->hooks, (Referrer){d->referrer, d->policy});
         job->hooks.metadata = d->asked;
         os64_work_t work = {yonder_download_run, yonder_download_release, job, YONDER_DOWNLOAD_RESERVE};
-        d->id = os64_work_submit(g.pool, &work);
+        d->id = pool_give(&work, g.page.diag);
         if (d->id == 0) {
             yonder_download_release(job, NULL);
             download_failed(d, "the workers would not take it");
@@ -40865,7 +41495,7 @@ static void popups_use(yonder_popups_t popups)
         window_question_end(LINKS_SAY_WITHDRAW);
     status_rest("Windows are off: the window the page asked for was not opened.");
 }
-// An opened window's start records (links_start_t is about 46 KiB, so
+// An opened window's start records (links_start_t is about 80 KiB, so
 // static storage).
 static links_start_t s_start;
 // THE WINDOW'S NAME (window.name). A window's name outlives its documents,
@@ -40887,14 +41517,11 @@ static links_start_t s_start;
 // retire gives it back (windows_retiring), whatever the retire's cause, so
 // a navigation that never makes a page, and a page with no scripts, leave
 // it where it is. A copy that cannot be had is "", and the navigation goes
-// on. The retire runs at page_departs, and yonder fires no beforeunload,
-// pagehide, visibilitychange or unload there (DEBTS.md, handlers for
-// events yonder never raises), so no script runs between the last set and
-// the copy. Chrome takes the name after beforeunload's listeners (a name
-// they set is carried) and before pagehide's and visibilitychange's (a
-// name they set is not); its unload listeners did not run (t_beforeunload,
-// t_pagehide, t_visibility, t_unload). Raising those events puts
-// beforeunload before the retire and the other three after it.
+// on. A page that hears itself being left (page_told_left) gives the name
+// back just before it does, so what its last listeners make of it goes
+// with the page, as in Chrome 159 (t_pagehide, t_visibility). Chrome takes
+// the name after beforeunload's listeners (t_beforeunload), an event
+// yonder does not raise (DEBTS.md).
 // With frames off the name is the binding's own (libdom's frameless store)
 // and is carried the same way. It is the one name found then: the page's
 // own `window.open(url, name)` and a link of its own aimed at it navigate
@@ -41403,7 +42030,8 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, way_polic
 
 // A link or a form aimed at a window (admit.h): the one open by its name
 // goes to `address`, or a new one opens there, with no features and no
-// handle held. A new one is linked as `door` says, to `p`'s browsing
+// handle held; `sent`, borrowed, is what a POST sends with it, NULL for a
+// GET. A new one is linked as `door` says, to `p`'s browsing
 // context, which a frame no script has touched is given here (frame_join).
 // A frame that can be given none opens it unlinked, as nothing could be its
 // opener, and its name is not found again (DEBTS.md). A page without
@@ -41411,7 +42039,8 @@ static links_open_answer_t windows_ask(Page *p, links_open_ask_t *ask, way_polic
 // next time, and none for rel=opener, there being no one to be its opener.
 // `pressed`: the person's own press or submit, never asked about, and shown
 // where it went when that is a window already open. `word`: windows_ask's.
-static void windows_aimed(Page *p, const char *address, admit_t door, way_policy_t word, bool pressed)
+static void windows_aimed(Page *p, const char *address, const links_sent_t *sent, admit_t door, way_policy_t word,
+                          bool pressed)
 {
     const bool named = door.door == ADMIT_NAMED;
     bool linked = door.linked;
@@ -41422,7 +42051,7 @@ static void windows_aimed(Page *p, const char *address, admit_t door, way_policy
     if (p->parent != NULL && p->frame_host != NULL)
         os64_dom_context_asked_window(yonder_frame_context(p->frame_host));
     links_open_ask_t ask = {
-        .context = windows_filed(p), .address = address, .name = named ? door.name : "",
+        .context = windows_filed(p), .address = address, .sent = sent, .name = named ? door.name : "",
         .name_length = named ? os64_strlen(door.name) : 0, .width = -1, .height = -1,
         .noopener = !linked, .noreferrer = door.noreferrer, .pressed = pressed};
     links_token_t token;
@@ -41565,7 +42194,7 @@ static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, c
             windows_origin_text(p, initiator, sizeof(initiator));
         const Referrer from = p != NULL ? page_referrer(p) : (Referrer){"", WAY_POLICY_NO_REFERRER};
         a = links_navigate(s_links, link, ask->address, ask->replace, from.page, (uint8_t)from.policy, initiator,
-                           yonder_scripts_activation_transient(host));
+                           yonder_scripts_activation_transient(host), NULL);
         if (a == LINKS_IS_JAVASCRIPT) {
             status_rest("A page asked another window to go to a javascript: address; it was refused.");
             return OS64_DOM_LINK_OK;
@@ -41709,22 +42338,57 @@ static void windows_retiring(void *opaque, const yonder_scripts_t *root)
     // goes away. The departure write follows teardown and its last reports.
     if (s_ledger != YONDER_LEDGER_OFF && s_diag.dir[0] != '\0')
         diag_ledger(yonder_scripts_diag(root), root);
+    // A page that heard itself being left gave its name before it did
+    // (page_told_left).
     size_t length;
-    const char *name = yonder_scripts_window_name(root, &length);
+    const char *name = yonder_scripts_leaving(root) ? NULL : yonder_scripts_window_name(root, &length);
     if (name != NULL)
         window_name_keep(name, length);
     if (s_links != NULL)
         links_cluster_retired(s_links, root);
 }
 
+// The request of a NAVIGATE that is a POST, for `address`, into `out`: its
+// type and body copied from the record. A downgrade is one if either the
+// asker says so or `from` shows it: the asker knows it where `from` is
+// empty, and its silence quiets nothing `from` shows. False when memory
+// ran out, with nothing in `out` to free.
+static bool windows_request(const owl_navigate_t *navigate, char *address, const char *from, os64_page_request_t *out)
+{
+    size_t n = before_fragment(address);
+    const char hash = address[n];
+    address[n] = '\0';
+    bool made = request_for(address, from, out);
+    address[n] = hash;
+    char *type = made ? os64_malloc(navigate->type.length + 1) : NULL;
+    void *body = made && navigate->body.length != 0 ? os64_malloc(navigate->body.length) : NULL;
+    out->content_type = type;
+    out->body = body;
+    out->has_fragment = made && hash != '\0';
+    if (out->has_fragment)
+        out->fragment = copy_text(address + n + 1);
+    if (!made || type == NULL || (navigate->body.length != 0 && body == NULL) ||
+        (out->has_fragment && out->fragment == NULL)) {
+        os64_page_request_free(out);
+        return false;
+    }
+    span_text(navigate->type, type, navigate->type.length + 1);
+    if (body != NULL)
+        os64_memcpy(body, navigate->body.bytes, navigate->body.length);
+    out->body_len = navigate->body.length;
+    out->method = OS64_PAGE_METHOD_POST;
+    out->downgrade = out->downgrade || (navigate->bits & OWL_NAVIGATE_DOWNGRADE) != 0;
+    return true;
+}
+
 // A NAVIGATE the other window sent, performed as a navigation its
 // initiator asked: the Referer, the fetch metadata and a downgrade judged
 // from `from` and the initiator, as a script's own navigation is
-// (WINDOW_OPEN.md § 7). A frame-filed link's navigates its frame.
+// (WINDOW_OPEN.md § 7), a form's POST judged as a form's is where it was
+// sent (windows_request). A frame-filed link's navigates its frame.
 static void windows_navigate(void *opaque, links_token_t link, const void *context, const owl_navigate_t *navigate)
 {
     (void)opaque;
-    (void)link;
     static char address[OWL_ADDRESS_MAX + 1], from[OWL_ADDRESS_MAX + 1], initiator[OWL_ORIGIN_MAX + 1];
     Page *p = context != NULL ? page_of_context(context) : &g.page;
     if (p == NULL || navigate->address.length == 0)
@@ -41734,6 +42398,15 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     span_text(navigate->initiator, initiator, sizeof(initiator));
     way_origin_t origin;
     way_origin_of(initiator, 0, &origin);
+    // A file's origin crosses the pipe as "null", as every opaque one does.
+    // `from` tells them apart: it is a file's address for a document whose
+    // origin is a file's, and none for one its sandbox refuses it
+    // (page_referrer_address).
+    if (origin.opaque) {
+        way_origin_t asker;
+        way_origin_of(from, 0, &asker);
+        origin.file = asker.file;
+    }
     bool replace = (navigate->bits & OWL_NAVIGATE_REPLACE) != 0;
     // The asker's base and encryption do not cross the pipe: an
     // about:blank it asks a frame here for resolves no relative reference
@@ -41741,11 +42414,28 @@ static void windows_navigate(void *opaque, links_token_t link, const void *conte
     // does, so a document made of it is held to no
     // Content-Security-Policy (DEBTS.md). Nor does its sandbox word.
     bool activated = (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0;
+    const bool posts = (navigate->bits & OWL_NAVIGATE_POST) != 0;
+    os64_page_request_t request = {0};
+    if (posts && !windows_request(navigate, address, from, &request)) {
+        say_failed(frames_diag(p), "form refused", os64_page_reason_name(OS64_PAGE_REASON_NO_MEMORY));
+        return;
+    }
+    // The window's own start comes from no link (windows_start).
+    const bool starts = link == LINKS_NO_TOKEN, unopened = (s_start.hello.bits & OWL_HELLO_NOOPENER) != 0;
+    request.unopened = posts && starts && unopened;
+    // The asker's activation is what Sec-Fetch-User says, as in HTML. A form
+    // that starts a window with an opener says none, as in Chrome 159, where
+    // starting the window has used it up; a link says it there. A GET's
+    // record does not say which of the two asked, and is read as a link's.
+    const bool by_person = activated && !(posts && starts && !unopened);
     const way_policy_t policy = (way_policy_t)navigate->referrer_policy;
     PageAsk ask = {.from = from, .policy = policy, .origin = &origin,
                    .replace = replace || page_navigation_replaces(p, activated), .replace_asked = replace,
-                   .policies = {NULL, policy}, .way = WAY_ASK_GO, .activated = activated};
+                   .policies = {NULL, policy}, .by_person = by_person, .request = posts ? &request : NULL,
+                   .way = posts ? WAY_ASK_SEND : WAY_ASK_GO, .activated = activated};
     page_navigate(p, address, &ask);
+    if (posts)
+        os64_page_request_free(&request);
 }
 
 // The window's document now, for the other windows' mirrors of it, when it
@@ -41951,7 +42641,7 @@ static uint64_t workers_fetch(void *opaque, os64_dom_t *owner, os64_dom_link_t t
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a worker's script", words, sizeof(words)));
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, diag);
     if (id == 0)
         yonder_script_release(job, NULL);
     return id;
@@ -41988,7 +42678,7 @@ static uint64_t workers_request(void *opaque, os64_dom_t *owner, os64_dom_link_t
     job->pipe = pipe;
     os64_work_t work = {yonder_fetch_run, yonder_fetch_release, job, YONDER_FETCH_RESERVE};
     job->submitted_us = os64_micros();
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, yonder_scripts_diag(host));
     if (id == 0)
         yonder_fetch_release(job, NULL);
     return id;
@@ -42055,7 +42745,7 @@ static uint64_t workers_import(void *opaque, os64_dom_t *owner, os64_dom_link_t 
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a worker's imported script", words, sizeof(words)));
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, diag);
     if (id == 0)
         yonder_script_release(job, NULL);
     return id;
@@ -43275,11 +43965,13 @@ static bool fs_layer(void)
     return s_fs.active && s_fs.top != NULL;
 }
 
-// The rows go or come back, and the page is laid out for its new view.
+// The rows go or come back, and the page is laid out for its new view by
+// the next pass, which is rung for: the window need not have moved.
 static void fs_rows(void)
 {
     layout();
     g.relayout_due = true;
+    (void)os64_gui_event_ring(g.win, BELL_SCRIPTS);
     mark_whole(WHOLE_WINDOW, true);
 }
 
@@ -43670,8 +44362,8 @@ static bool loop_refused(int64_t rc)
 }
 
 // Leaving's steps, timed for `--leave-times`: micros() as each ends.
-enum { LEAVE_BEGUN, LEAVE_WORKERS, LEAVE_WEB_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA, LEAVE_DONE,
-       LEAVE_STEPS };
+enum { LEAVE_BEGUN, LEAVE_TOLD, LEAVE_WORKERS, LEAVE_WEB_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA,
+       LEAVE_OUTLIVING, LEAVE_DONE, LEAVE_STEPS };
 static int64_t s_leave_at[LEAVE_STEPS];
 
 static void leave_mark(int step)
@@ -43683,14 +44375,16 @@ static void leave_times_said(bool window_early)
 {
     if (!s_leave_times)
         return;
-    static const char *const kStep[LEAVE_STEPS] = {"", "the workers", "the web workers", "the pages",
-                                                   "the planes' hides", "the window", "the media", "the rest"};
+    static const char *const kStep[LEAVE_STEPS] = {"", "the pages' last events", "the workers",
+                                                   "the web workers", "the pages",
+                                                   "the planes' hides", "the window", "the media",
+                                                   "the outliving requests", "the rest"};
     char said[320];
     size_t at = (size_t)os64_snprintf(said, sizeof(said), "yonder: leaving took %ld ms (the window gone %s):",
                                       (long)((s_leave_at[LEAVE_DONE] - s_leave_at[LEAVE_BEGUN]) / 1000),
                                       window_early ? "early" : "last");
-    for (int i = LEAVE_WORKERS; i < LEAVE_STEPS && at < sizeof(said); i++)
-        at += (size_t)os64_snprintf(said + at, sizeof(said) - at, "%s %s %ld ms", i == LEAVE_WORKERS ? "" : ",",
+    for (int i = LEAVE_TOLD; i < LEAVE_STEPS && at < sizeof(said); i++)
+        at += (size_t)os64_snprintf(said + at, sizeof(said) - at, "%s %s %ld ms", i == LEAVE_TOLD ? "" : ",",
                                     kStep[i], (long)((s_leave_at[i] - s_leave_at[i - 1]) / 1000));
     os64_debug_log(said);
     say("%s\n", said);
@@ -44555,6 +45249,7 @@ int main(int argc, char **argv)
     yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
     yonder_audio_graph_init(audio_graph_notify);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
+    s_outlive = yonder_outlive_new(&kOutliving);
     workers_begin();
     // The media elements' sessions make their requests as every other
     // request is made (media.h); their threads start with the first.
@@ -44629,6 +45324,22 @@ int main(int argc, char **argv)
     }
     int64_t woke = 1;               // the wait's or the turn's last answer, said as yonder leaves
     bool looking = false;           // a disarmed bar: is anything waiting?
+    // THE RULE OF A PASS: A STEP THAT LEAVES WORK RINGS ONCE. The loop
+    // sleeps until something rings, and a pass's steps run in one order, so
+    // a step may leave work for one that has had its turn: a task run after
+    // the pages' turns leaves a picture to ask for, a message or an idle
+    // callback; a link followed after them leaves a frame its hashchange.
+    // Such a step has the pass's close ring for one more, by its own answer
+    // or by a mark it leaves, and work with a time has the ticker told of
+    // it (pictures_schedule), the view's step among it.
+    // Two marks are for whatever has none of its own. `s_task_ran` is a
+    // task's: what it left is not known, so one after the pages' turns
+    // costs a pass more even when it left nothing. `s_work_left` is a
+    // door's that queued work (work_left), and stands whatever turn it was
+    // set in.
+    // The close that rings for them spends both, and a pass that rings for
+    // something else first leaves them to a later close, so the loop sleeps
+    // once a pass has marked nothing: a page with nothing to do costs none.
     while (g.running && !g.ui.quit) {
         // No sleep when a lookahead the last batch holds is waiting already,
         // or (the dispatcher's own rule, can_create false) while the queues
@@ -44652,6 +45363,7 @@ int main(int argc, char **argv)
                 break;
             }
         }
+        s_cost.passes++;
         g.batch.consumed = 0;
         g.batch.drained = false;
         lt_step(YONDER_LT_INPUT);
@@ -44805,6 +45517,14 @@ int main(int argc, char **argv)
 
     left_said(woke);
     leave_mark(LEAVE_BEGUN);
+    // Every page hears the window go while all it could use still stands.
+    const int64_t told_by = leaving_deadline();
+    page_told_left(&g.page, true, told_by);
+    if (g.stream.active)
+        page_told_left(&g.stream.page, true, told_by);
+    if (g.coming.active)
+        page_told_left(&g.coming.page, true, told_by);
+    leave_mark(LEAVE_TOLD);
     if (os64_window_placement_save_state(&g.ui.placement, g.win) != 0)
         os64_debug_log("yonder: could not save maximized window state");
     // The Settings dialog, the popup controller (an open list or menu goes
@@ -44880,10 +45600,24 @@ int main(int argc, char **argv)
     yonder_audio_decode_shutdown();
     bool window_gone = window_leave();
     leave_mark(LEAVE_WINDOW);
+    yonder_keys_close();
     // The sessions' threads use the jar, the cache and the preflight
     // cache, all freed below.
     yonder_media_stop();
     leave_mark(LEAVE_MEDIA);
+    // What the jar owes its file (in SESSION, the file emptied), before any
+    // waiting: a yonder opened in the meantime reads that file.
+    yonder_cookies_flush(s_cookies);
+    // The requests that outlive their pages have a little longer, counted
+    // from the window's going, less what the pages' last events took, while
+    // nothing of yonder's shows, hears or sounds: a window that would not
+    // go gets them none. They use the jar, the preflight cache, the cache
+    // and the agent, all let go below.
+    yonder_outlive_finish(s_outlive, window_gone ? s_leave_at[LEAVE_WINDOW] + (int64_t)OUTLIVING_LEAVE_MS * 1000 -
+                                                       (s_leave_at[LEAVE_TOLD] - s_leave_at[LEAVE_BEGUN])
+                                                 : 0);
+    s_outlive = NULL;
+    leave_mark(LEAVE_OUTLIVING);
     // After the departure write (page_clear), which reads its counts.
     yonder_paint_cache_free(g.paint_cache);
     g.paint_cache = NULL;
@@ -44893,9 +45627,8 @@ int main(int argc, char **argv)
     g.paint_scratch = NULL;
     yonder_keeps_free(g.keeps);
     g.keeps = NULL;
-    // What the jar owes its file, written as yonder leaves (in SESSION, the
-    // file emptied): the workers that changed it are gone, and so are the
-    // pages' scripts.
+    // Again, for what those last answers set: the threads that changed the
+    // jar are gone, and so are the pages' scripts.
     yonder_cookies_flush(s_cookies);
     yonder_cookies_free(s_cookies);
     s_cookies = NULL;

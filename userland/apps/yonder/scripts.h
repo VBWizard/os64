@@ -41,6 +41,9 @@ bool yonder_scripts_finalization_pending(const yonder_scripts_t *);
 // ready. Otherwise alternate sources. Each cleanup includes its checkpoint.
 bool yonder_scripts_finalization_fire(yonder_scripts_t *, bool idle, os64_js_outcome_t *);
 bool yonder_scripts_images_pending(const yonder_scripts_t *);
+// Has the provider asked about every image the page's scripts hold, its
+// frames' included (os64_dom_images_read).
+void yonder_scripts_images_read(const yonder_scripts_t *);
 bool yonder_scripts_image_fire(yonder_scripts_t *,os64_js_outcome_t *);
 // The page's media elements (dom/media.h): the turn that brings them up to
 // date with their sound (no script; true when a task waits), whether one
@@ -201,10 +204,9 @@ typedef struct {
     void (*alert)(void *opaque, const char *utf8, size_t length);
     // A `src` script's fetch: the host submits it and answers its job id, 0
     // when it could not; the source comes back through yonder_scripts_fetched.
-    // `policy` is the element's own `referrerpolicy`, WAY_POLICY_UNSAID for
-    // none.
+    // `said` is what the element's crossorigin and referrerpolicy say.
     uint64_t (*fetch)(void *opaque, uint64_t serial, uint32_t token, const char *url,
-                      const char *fallback, way_policy_t policy);
+                      const char *fallback, const os64_dom_script_options_t *said);
     void (*cancel)(void *opaque, uint64_t job);
     // A `src` script or a module compiled from its source, whose body the
     // cache holds: its blob (libjs's, taken) to be kept where `where` says
@@ -295,15 +297,21 @@ typedef struct {
     // no sandbox); a frame's member takes its document's
     // (yonder_frame_document_t.sandbox).
     uint32_t sandbox;
-    // The policies the document was born with and its response's status
+    // The policies the document was born with and the status it came with
     // (os64_dom_options_t.policies, referrer_policy and response_status): a
-    // root's are its response's, a frame's member takes its document's
+    // root's are its response's, or a file's read, a frame's member takes
+    // its document's
     // (yonder_frame_document_t), `policies_asked` with them. Borrowed for
     // the call: the host holds the list for the binding it makes later.
     struct way_csp_list *policies;
     way_policy_t referrer_policy;
     bool policies_asked;
     uint16_t response_status;
+    // A root's document may not hear `unload`: its response's
+    // Permissions-Policy does not allow it, under an agent that asks
+    // (way_permissions_unload). Each listener it adds is then said in the
+    // record, and the host that dispatches the event leaves it out.
+    bool unload_refused;
     // A root's own opaque origin when `sandbox` refuses it one: the host
     // token its page minted with the word (dom/frames.h,
     // os64_dom_host_opaque_origin), which its requests carry before its
@@ -358,13 +366,16 @@ typedef struct {
     // its end on this thread, filling `*response`, which `release` frees.
     // `more` is the binding asking for the next bytes of job `id`'s
     // streamed body (os64_dom_network_t's more), which come back through
-    // yonder_scripts_piece. A NULL `request`: every request is a network
-    // error.
+    // yonder_scripts_piece. `leave` is the page's end for a request that
+    // outlives it (os64_dom_network_t's leave): job `id` goes on, its answer
+    // no page's; NULL cancels it. A beacon's token is 0, and nothing is told
+    // its answer. A NULL `request`: every request is a network error.
     uint64_t (*request)(void *opaque, uint64_t serial, uint32_t token, const os64_dom_request_t *request);
     bool (*run)(void *opaque, uint64_t serial, const os64_dom_request_t *request, bool (*stop)(void *stop_ctx),
                 void *stop_ctx, os64_dom_response_t *response);
     void (*release)(void *opaque, os64_dom_response_t *response);
     void (*more)(void *opaque, uint64_t id);
+    void (*leave)(void *opaque, uint64_t id);
     // The document's own request, for P1-Da's members (os64_dom_options_t):
     // the Referer it carried ("" or NULL for none), copied; and its
     // response's Last-Modified, epoch seconds, 0 for none (which a zeroed
@@ -533,9 +544,10 @@ typedef struct {
     // kept window's arrival carries; 0 for none.
     uint32_t sandbox;
     // The policies it was born with, borrowed (the member holds its own),
-    // the referrer policy among them, and its response's status, 0 for a
-    // document no response made; and whether the window it shows in showed
-    // one before, made no binding of, whose policies required
+    // the referrer policy among them, and the status a violation says it
+    // came with (os64_dom_options_t's `response_status`); and whether the
+    // window it shows in showed one before, made no binding of, whose
+    // policies required
     // (os64_dom_options_t.policies_asked).
     struct way_csp_list *policies;
     way_policy_t referrer_policy;
@@ -922,10 +934,10 @@ bool yonder_scripts_address_running(const yonder_scripts_t *scripts, uint32_t to
 void yonder_scripts_address_cancel(yonder_scripts_t *scripts, uint32_t token);
 // A fetch came back: `source` is UTF-8 and borrowed, NULL when it failed;
 // `final_url` the response's address after its redirects (NULL or empty:
-// the address asked for), which the script is named and muted by from
-// then on. `bytecode`, when the cache holds the script's body, is TAKEN
-// (freed whatever becomes of the script): the compiled form read beside
-// it, and where a compile's is kept.
+// the address asked for), which the script is named by from then on, and
+// muted by when its element asked without CORS. `bytecode`, when the cache
+// holds the script's body, is TAKEN (freed whatever becomes of the script):
+// the compiled form read beside it, and where a compile's is kept.
 void yonder_scripts_fetched(yonder_scripts_t *scripts, uint32_t token, const char *source,
                             size_t length, const char *final_url, yonder_bytecode_t *bytecode);
 
@@ -1350,9 +1362,9 @@ bool yonder_scripts_view_due(const yonder_scripts_t *scripts, uint64_t now);
 // schedule's wake for a frame's owed view step. YONDER_NEVER's value,
 // UINT64_MAX, for a host with none.
 uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *scripts);
-// Whether the view's events are owed whatever the view does
-// (os64_dom_view_owed: a scrollIntoView promise waits on the step), so the
-// loop offers the root's step as a deadline.
+// Whether the view's step has something to tell (os64_dom_view_owed): what
+// moved, a scrollIntoView promise or a full screen event, so the loop
+// offers the root's step as a deadline.
 bool yonder_scripts_view_owed(const yonder_scripts_t *scripts);
 // INTERSECTION OBSERVATIONS (INTERSECTION_OBSERVER.md; dom.h): how many
 // targets the page observes and whether one waits for its first
@@ -1410,6 +1422,28 @@ bool yonder_scripts_sheet_text(const yonder_scripts_t *scripts, const os64_html_
 // host's teardown), the last of the page's commits.
 uint64_t yonder_scripts_storage_due(const yonder_scripts_t *scripts);
 void yonder_scripts_storage_settle(yonder_scripts_t *scripts);
+// THE PAGE IS BEING LEFT, before it departs (yonder.c § Leaving a page): its
+// binding closes what HTML's unload counter closes and its requests outlive
+// it (os64_dom_leaving), and what it may hear from then on is what the
+// caller dispatches. True when it has a binding to hear anything; a page
+// that never ran a script gets one here only for a handler attribute the
+// leaving's events run. False, and nothing done, for a dead host, none, and
+// a page that would hear nothing. A root's.
+bool yonder_scripts_leave(yonder_scripts_t *scripts);
+// Whether yonder_scripts_leave answered true for this host.
+bool yonder_scripts_leaving(const yonder_scripts_t *scripts);
+// document.hidden from now on (os64_dom_set_hidden), for a page being left.
+void yonder_scripts_hide(yonder_scripts_t *scripts);
+// The budget of each task from here to the departure, in place of the
+// page's own (yonder_scripts_execution_ms answers it): what is left of the
+// time a page's leaving may take. `ms` is 1 or more.
+void yonder_scripts_leave_limit(yonder_scripts_t *scripts, uint64_t ms);
+// Whether the page's Permissions-Policy keeps `unload` from it (the
+// options' unload_refused).
+bool yonder_scripts_unload_refused(const yonder_scripts_t *scripts);
+// How many listeners the host's dispatches have called on this page
+// (os64_dom_listener_calls); 0 with no binding.
+uint64_t yonder_scripts_listener_calls(const yonder_scripts_t *scripts);
 // THE PAGE DEPARTS (HTML's unload, yonder.c's page_departs): its runtime
 // is retired at once, as a runtime that failed is. Its queued scripts,
 // timers and handlers never run, the fetches for its scripts are let go,

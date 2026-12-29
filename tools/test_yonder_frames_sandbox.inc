@@ -589,7 +589,8 @@ static void frames_sandbox_cases(void) {
         const char *pages[2]={"https://fixture.test/page","http://fixture.test/page"};
         for (int k=0;k<2;k++) {
             frames_load_page("<p id=out>-</p><iframe id=a sandbox=allow-scripts "
-                             "srcdoc=\"<script>fetch('http://plain.test/x')</script>\"></iframe>",pages[k],true);
+                             "srcdoc=\"<script>fetch('http://plain.test/x')</script>"
+                             "<script crossorigin src=http://plain.test/s.js></script>\"></iframe>",pages[k],true);
             frames_scripts_settle();
             const yonder_fetch_job_t *asked=NULL;
             for (int i=0;i<nrequest_jobs;i++)
@@ -597,6 +598,12 @@ static void frames_sandbox_cases(void) {
             check(asked!=NULL && asked->request.origin.opaque && asked->request.prohibits_mixed==(k==0),
                   k==0 ? "frames sandbox: an opaque frame's fetch under an https page is prohibited mixed content"
                        : "frames sandbox: and under an http page it is not");
+            const yonder_script_job_t *script=NULL;
+            for (int i=0;i<nscript_jobs;i++)
+                if (os64_streq(script_jobs[i].job->url,"http://plain.test/s.js")) script=script_jobs[i].job;
+            check(script!=NULL && script->cors && script->prohibits_mixed==(k==0),
+                  k==0 ? "frames sandbox: and so is its crossorigin script"
+                       : "frames sandbox: and under an http page its crossorigin script is not");
             frames_load_drop();
         }
     }

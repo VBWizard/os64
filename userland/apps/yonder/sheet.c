@@ -3,9 +3,9 @@
 #include "sheet.h"
 #include "dom/dom.h"
 #include "fetch_job.h"
+#include "local_read.h"
 #include "net_record.h"
 #include "os64/mem.h"
-#include "os64/slurp.h"
 #include "os64/str.h"
 
 // Preloading ends at acquisition. Activation parses the same response bytes;
@@ -46,15 +46,14 @@ int64_t yonder_sheet_run(void *job, bool (*cancelled)(void *ctx), void *ctx, voi
         return s->ok ? 1 : 0;
     }
     // A stylesheet beside a local document has no response MIME or charset.
-    if (os64_strlen(j->url) > 7 && os64_memcmp(j->url, "file://", 7) == 0) {
-        if (os64_strlen(j->hooks.referrer) <= 7 || os64_memcmp(j->hooks.referrer, "file://", 7) != 0)
-            return 0;
-        uint8_t *bytes = NULL;
-        size_t len = 0;
-        if (os64_slurp(j->url + 7, GARB_SHEET_MAX, &bytes, &len) != OS64_SLURP_OK)
+    uint8_t *file = NULL;
+    size_t file_len = 0;
+    yonder_local_t local = yonder_local_read(&j->hooks, j->url, GARB_SHEET_MAX, &file, &file_len);
+    if (local != YONDER_LOCAL_NONE) {
+        if (local != YONDER_LOCAL_READ)
             return 0;
         s->fetched = s->usable = true;
-        sheet_body(j, s, bytes, len);
+        sheet_body(j, s, file, file_len);
         return s->ok ? 1 : 0;
     }
     yonder_fetch_job_t *fetch = os64_calloc(1, sizeof(*fetch));
@@ -67,6 +66,7 @@ int64_t yonder_sheet_run(void *job, bool (*cancelled)(void *ctx), void *ctx, voi
     fetch->agent = j->agent;
     fetch->identity = j->hooks.identity;
     fetch->request = j->request;
+    fetch->request.names_origin = way_identity_element_origin(j->hooks.identity);
     fetch->max_body = GARB_SHEET_MAX;
     fetch->jar = j->hooks.jar;
     fetch->cache = j->hooks.cache;
@@ -83,27 +83,11 @@ int64_t yonder_sheet_run(void *job, bool (*cancelled)(void *ctx), void *ctx, voi
     if (got->ok) {
         os64_strcopy(s->url, sizeof(s->url), got->url);
         char mime[WAY_MIME_SERIALIZED_MAX] = "";
-        char *types = os64_malloc(got->headers_len + 1);
-        if (types == NULL) {
+        if (!way_mime_of_headers(got->headers, got->headers_len, mime, sizeof(mime), s->label, sizeof(s->label))) {
             yonder_fetched_free(got);
             s->fetched = false;
             return 0;
         }
-        size_t at = 0, ntypes = 0;
-        way_header_t h;
-        while (way_header_next(got->headers, got->headers_len, &at, &h)) {
-            bool named = h.name_len == 12;
-            for (size_t i = 0; named && i < 12; i++)
-                named = (h.name[i] | 0x20) == "content-type"[i];
-            if (!named)
-                continue;
-            if (ntypes != 0)
-                types[ntypes++] = ',';
-            os64_memcpy(types + ntypes, h.value, h.value_len);
-            ntypes += h.value_len;
-        }
-        way_mime_extract(types, ntypes, mime, sizeof(mime), s->label, sizeof(s->label));
-        os64_free(types);
         way_origin_t final;
         way_origin_of(s->url, 0, &final);
         bool same = way_origin_same(&j->request.origin, &final);

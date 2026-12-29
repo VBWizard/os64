@@ -135,7 +135,7 @@ static uint64_t transport_clock(void *opaque)
 static os64_dom_network_t transport_network(TransportEndpoint *p)
 {
     return (os64_dom_network_t){transport_start, transport_cancel, transport_run,
-                               transport_release, p, transport_more};
+                               transport_release, p, transport_more, NULL};
 }
 
 static void dom_transport_retirement_cases(void)

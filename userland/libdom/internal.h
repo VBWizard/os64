@@ -259,19 +259,18 @@ int d_proto_parent(int kind);
  * (validity.c); storage, which a storage write's task queues at the
  * page's other same-origin windows that listen for it (storage.c, so a
  * write with no listener queues nothing); and online, offline,
- * languagechange, visibilitychange and
- * prerenderingchange, whose handlers exist though nothing here ever fires
- * them (browsing.c and document.c say why). A script may listen for any
- * other type. The handler
- * properties of the ones from SCROLL on are the Modern Web arc's, there
- * only with its switch on. GlobalEventHandlers', WindowEventHandlers',
- * the body's, Document's own and the media elements' are installed
- * together by event.c on all their holders, in Chrome's order (§ THE
- * RUNS), SLOTCHANGE's only with shadow trees' switch too (observer.c fires
- * it). A handler defined by a standard that has an install of its own
- * here, on an interface of its own or in a partial one, is installed by
- * that install with the rest of its members, so it exists exactly when
- * they do; one whose standard has none is event.c's.
+ * languagechange and prerenderingchange, whose handlers exist though
+ * nothing here ever fires them (browsing.c and document.c say why). A
+ * script may listen for any other type. The handler properties of the ones
+ * from SCROLL on are the Modern Web arc's, there only with its switch on.
+ * GlobalEventHandlers', WindowEventHandlers', the body's, Document's own
+ * and the media elements' are installed together by event.c on all their
+ * holders, in Chrome's order (§ THE RUNS), SLOTCHANGE's only with shadow
+ * trees' switch too (observer.c fires it). A handler defined by a standard
+ * that has an install of its own here, on an interface of its own or in a
+ * partial one, is installed by that install with the rest of its members,
+ * so it exists exactly when they do; one whose standard has none is
+ * event.c's.
  * Fullscreen's view-step turn fires its two events (fullscreen.c).
  * Web Animations' update step fires the CSS animation events
  * (webanimation.c), and a media element's turn fires its media events
@@ -310,6 +309,7 @@ enum {
     D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART, D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
     D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_ANIMATIONEND, D_EVENT_WEBKIT_ANIMATIONITERATION,
     D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_FOCUSIN, D_EVENT_FOCUSOUT, D_EVENT_STORAGE, D_EVENT_POINTERRAWUPDATE,
+    D_EVENT_PAGESHOW, D_EVENT_PAGEHIDE, D_EVENT_UNLOAD,
     D_EVENT_COUNT
 };
 /* The UI event interfaces (event.c, 0f's P8): UI Events' UIEvent and the
@@ -954,6 +954,10 @@ struct os64_dom {
      * (d_sandbox_refused), by the word's bit for the door; cleared with the
      * word at a keep's commit, since the arrival is another document. */
     uint32_t sandbox_told;
+    /* The document's own two facts of its being left: its listeners are
+     * hearing that it is (os64_dom_leaving, dom.h, which says what no
+     * longer opens), and what visibilityState answers. */
+    bool leaving, hidden;
     /* The origin of the address the binding was made at (url.c
      * d_address_origin), worked out once at creation and never again. It is
      * the document's origin when `binding_origin` is NULL (d_document_origin):
@@ -1338,7 +1342,7 @@ struct os64_dom {
     DValue *entry_state_value;
     uint64_t entry_name;
     bool entry_state_read, scroll_manual;
-    DValue *popstate_prototype, *hashchange_prototype;
+    DValue *popstate_prototype, *hashchange_prototype, *page_transition_prototype;
     /* JS_GetClassID of a plain object and of an array: the only objects
      * a state's JSON carries. */
     JSClassID plain_class, array_class;
@@ -2757,8 +2761,9 @@ const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os
  * marked nor run. 0 otherwise. */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
 /* HTML prepares a script again while it waits: connected, not started, and
- * not its parser's (script_held: an open one is prepared at its end, one
- * the input ended inside of never).
+ * not its parser's (script_held: one being read, or that the parse is
+ * stopped at, is prepared when the parser hands it over; one the input
+ * ended inside of never).
  * What prepares it is a child put into it or a `src` given it, never a
  * removal or a change of a child's data, which is Chrome's rule
  * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is
@@ -3240,6 +3245,9 @@ void d_media_elements_drain(os64_dom_t *dom);
 int d_fullscreen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 bool d_fullscreen_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_fullscreen_drain(os64_dom_t *dom);
+/* Whether that turn has work, a task queued or a removal to look at, which
+ * owes the binding a view step (os64_dom_view_owed). */
+bool d_fullscreen_owed(const os64_dom_t *dom);
 /* Whether an element is fullscreen, is asked to be, or a fullscreen task
  * is queued. */
 bool d_fullscreen_held(const os64_dom_t *dom);
@@ -3793,6 +3801,8 @@ void d_workers_drain(os64_dom_t *dom);
  * window's Navigator answers each, and navigator.languages (window.c). */
 int d_worker_navigator_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
 int d_languages_install(os64_dom_t *dom, JSContext *ctx);
+/* PageTransitionEvent (event.c): the interface. */
+int d_page_transition_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* ProgressEvent (event.c): the interface, and one made for a dispatch. */
 int d_progress_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_progress_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool computable, double loaded,
@@ -4170,7 +4180,8 @@ struct DRequest {
     void (*depart)(os64_dom_t *, DRequest *); /* native bookkeeping, no author callbacks */
     bool headed;                /* its head came: the body is under way */
     bool asked;                 /* the host has been asked for more and has not answered */
-    bool cut;                   /* cancelled with its producer by a keep, its failure queued (d_requests_cut) */
+    bool cut;                   /* given up by a keep, its failure queued (d_requests_cut) */
+    bool outlives;              /* its page's end leaves it with its producer and does not cancel it */
     JSValue held[3];            /* C-held: the registry's fourth list, drain releases them */
 };
 /* A request given to the host, which answers through `answer`: the owner's
@@ -4180,10 +4191,12 @@ d_owner_t d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_reques
                           DRequest **started);
 DRequest *d_request_find(os64_dom_t *dom, uint32_t token);
 /* Forgets a request: cancels it with the host when it is still out
- * (`cancel`), releases what it held and frees it. */
+ * (`cancel`; one that outlives its page is left there instead when the
+ * page is what ended), releases what it held and frees it. */
 void d_request_end(os64_dom_t *dom, DRequest *request, bool cancel);
 /* A KEPT WINDOW'S REQUESTS (window_keep.inc): each request out is cancelled
- * with its producer, whose answers for it are discarded from then on, and
+ * with its producer (one that outlives its document is left with it),
+ * whose answers for it are discarded from then on, and
  * its failure is queued on `reserved[i]` (d_message_reserve), in the order
  * the requests were made, to come in a task of its own through the door a
  * producer's network error comes through. *used says how many of `count`
@@ -4861,6 +4874,10 @@ DMemberFamily d_mouse_member;
  * view.c): zeros with no provider, or while a provider call is already
  * running. */
 os64_dom_view_t d_view_now(os64_dom_t *dom);
+/* The host told that a view step is owed whatever its view does (dom.h's
+ * step_owed): for what waits on the step without the view having moved.
+ * Nothing with no such callback, or in a binding that delivers nothing. */
+void d_view_step_owe(os64_dom_t *dom);
 /* The events an element's action fires (window.c), as HTML makes them:
  * a click at `node`, a PointerEvent whose view is the window when `node`
  * is in the window's document, untrusted (element.click()'s) unless it

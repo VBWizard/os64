@@ -1,0 +1,50 @@
+# WPT's beacon in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh beacon --update
+# rewrites [passing].
+[required]
+[excluded]
+[passing]
+beacon-basic.https.window.html	Payload size restriction should be accumulated: type = arraybuffer
+beacon-basic.https.window.html	Payload size restriction should be accumulated: type = blob
+beacon-basic.https.window.html	Payload size restriction should be accumulated: type = string
+beacon-basic.https.window.html	Too large payload should be rejected: type = arraybuffer
+beacon-basic.https.window.html	Too large payload should be rejected: type = blob
+beacon-basic.https.window.html	Too large payload should be rejected: type = form
+beacon-basic.https.window.html	Too large payload should be rejected: type = string
+beacon-basic.https.window.html	sendBeacon() with a stream does not work due to the keepalive flag being set
+beacon-cors.https.window.html	/common/redirect.py does not support CORS
+beacon-navigate.https.window.html	The frame navigates away after calling sendBeacon[type = arraybuffer].
+beacon-navigate.https.window.html	The frame navigates away after calling sendBeacon[type = blob].
+beacon-navigate.https.window.html	The frame navigates away after calling sendBeacon[type = form].
+beacon-navigate.https.window.html	The frame navigates away after calling sendBeacon[type = string].
+idlharness.any.html	Navigator includes NavigatorConcurrentHardware: member names are unique
+idlharness.any.html	Navigator includes NavigatorContentUtils: member names are unique
+idlharness.any.html	Navigator includes NavigatorCookies: member names are unique
+idlharness.any.html	Navigator includes NavigatorID: member names are unique
+idlharness.any.html	Navigator includes NavigatorLanguage: member names are unique
+idlharness.any.html	Navigator includes NavigatorOnLine: member names are unique
+idlharness.any.html	Navigator includes NavigatorPlugins: member names are unique
+idlharness.any.html	Navigator interface: calling sendBeacon(USVString, optional BodyInit?) on navigator with too few arguments must throw TypeError
+idlharness.any.html	Navigator interface: navigator must inherit property "sendBeacon(USVString, optional BodyInit?)" with the proper type
+idlharness.any.html	Navigator interface: operation sendBeacon(USVString, optional BodyInit?)
+idlharness.any.html	Partial interface Navigator: member names are unique
+idlharness.any.html	Partial interface Navigator: original interface defined
+idlharness.any.html	Partial interface Navigator[2]: member names are unique
+idlharness.any.html	Partial interface mixin NavigatorID: member names are unique
+idlharness.any.html	idl_test setup
+idlharness.any.html	idl_test validation
+idlharness.any.worker.html	Navigator includes NavigatorConcurrentHardware: member names are unique
+idlharness.any.worker.html	Navigator includes NavigatorContentUtils: member names are unique
+idlharness.any.worker.html	Navigator includes NavigatorCookies: member names are unique
+idlharness.any.worker.html	Navigator includes NavigatorID: member names are unique
+idlharness.any.worker.html	Navigator includes NavigatorLanguage: member names are unique
+idlharness.any.worker.html	Navigator includes NavigatorOnLine: member names are unique
+idlharness.any.worker.html	Navigator includes NavigatorPlugins: member names are unique
+idlharness.any.worker.html	Navigator interface: navigator must not have property "sendBeacon"
+idlharness.any.worker.html	Partial interface Navigator: member names are unique
+idlharness.any.worker.html	Partial interface Navigator: original interface defined
+idlharness.any.worker.html	Partial interface Navigator[2]: member names are unique
+idlharness.any.worker.html	Partial interface mixin NavigatorID: member names are unique
+idlharness.any.worker.html	idl_test setup
+idlharness.any.worker.html	idl_test validation

@@ -142,9 +142,9 @@ mutants = [
      '        (void)script_requester(host, serial != 0 ? serial : 1, &origin);\n',
      '        way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);\n', CSP),
     ('media-referrer-named', YONDER,
-     '    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),\n'
+     '    yonder_media_request_t r = {url,   origin, media_prohibits_mixed(host),\n'
      '                                from.page, from.policy, serial,',
-     '    yonder_media_request_t r = {url,   media_origin(host, serial), media_prohibits_mixed(host),\n'
+     '    yonder_media_request_t r = {url,   origin, media_prohibits_mixed(host),\n'
      '                                yonder_scripts_url(host), from.policy, serial,', CSP),
     ('media-mixed-not-asked', YONDER,
      '    return p != NULL && request_prohibits_mixed(p);\n',

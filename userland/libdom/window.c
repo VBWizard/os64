@@ -62,8 +62,10 @@ static void navigation_clear(os64_dom_t *dom)
 
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const char *url, int32_t delta)
 {
-    /* Clearing an owed ask lets go of all it holds even after departure. */
-    if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom))) return;
+    /* Clearing an owed ask lets go of all it holds even after departure. A
+     * document being left asks for no other (HTML § 7.4.2.2, navigate's
+     * unload counter). */
+    if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom) || dom->leaving)) return;
     /* An ask of a root's own replaces the request waiting on its context
      * (context_navigate's), as it replaces an earlier ask of its own
      * (d_navigation_cancel; dom/frames.h § NAVIGATION). */
@@ -101,7 +103,7 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const char *ur
 void d_follow(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
               const os64_html_node_t *submitter, bool native)
 {
-    if (!d_delivery_active(dom)) return;
+    if (!d_delivery_active(dom) || dom->leaving) return;
     DBrowsingContext *context = dom->browsing_context;
     bool parented = context != NULL && context->parent != NULL;
     if (parented && dom->options.follow == NULL) return;
@@ -402,6 +404,7 @@ static int written_settle(os64_dom_t *window, int64_t status, os64_dom_written_t
 {
     while (status != OS64_HTML_BAD_ARGUMENT && w->inside != NULL) {
         const os64_html_node_t *script = w->inside;
+        os64_html_script_taken(script);
         if (d_births_nested(window) < 0 || d_script_connected(window, &script, 1) < 0) return -1;
         status = reopen_call(window, REOPEN_RESUME, NULL, 0, w);
     }
@@ -738,6 +741,9 @@ static JSValue ask_url(os64_dom_t *dom, JSContext *ctx, os64_dom_navigation_kind
     } else resolved = resolve(dom, text.data, url, sizeof(url));
     d_string_free(dom, &text);
     if (!resolved) return d_error(ctx, "SyntaxError", "The address cannot be resolved against this page");
+    /* Nor does a document being left go anywhere, a fragment of its own
+     * included (d_navigate). */
+    if (dom->leaving) return JS_UNDEFINED;
     /* An address that differs from the document's only in a fragment it has
      * is HTML's navigation to a fragment, which happens now, inside the
      * script, when the host takes it (fragment_navigation): the same
@@ -887,11 +893,12 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
      * (the owner's door's INERT answer): open() answers the document and
      * the rest undefined, write and writeln still converting what they
      * were given, as Chrome 159 answers a page calling them on a removed
-     * frame's kept document (where it writes; DEBTS.md). */
+     * frame's kept document (where it writes; DEBTS.md). Nor by anything is
+     * one being left (HTML's unload counter), which answers the same. */
     if (made == NULL && magic >= W_WRITE && !(magic == W_OPEN && argc >= 3)) {
         d_owner_t door = d_owner_live(window, ctx);
         if (door.is == D_OWNER_THROWN) return JS_EXCEPTION;
-        if (door.is == D_OWNER_INERT) {
+        if (door.is == D_OWNER_INERT || window->leaving) {
             for (int i = 0; magic <= W_WRITELN && i < argc; i++) {
                 JSValue given = d_trusted_text(dom, NULL, ctx, argv[i], D_TRUSTED_HTML, NULL);
                 JSValue text = JS_ToString(ctx, given);
@@ -1807,7 +1814,9 @@ static JSValue update_state(os64_dom_t *dom, JSContext *ctx, int argc, JSValueCo
                 value = JS_EXCEPTION;
             }
         }
-        if (!JS_IsException(value) && dom->history_host.update != NULL) {
+        /* The session has gone on from a document being left: what it does
+         * to its own address and state reaches no entry of it. */
+        if (!JS_IsException(value) && dom->history_host.update != NULL && !dom->leaving) {
             bool accepted = false;
             if (d_provider_enter(dom)) {
                 accepted = dom->history_host.update(dom->history_host.opaque, target, null_state ? NULL : json.text,
@@ -2683,21 +2692,38 @@ static bool script_empty(const os64_html_node_t *script, bool src)
     return true;
 }
 
+static bool script_runs(const os64_html_node_t *script)
+{
+    return os64_dom_script_kind(script) != OS64_DOM_SCRIPT_NONE &&
+        !script_empty(script, os64_html_attr_ns(script, NULL, "src") != NULL);
+}
+
 bool os64_dom_script_parsed(const os64_html_node_t *node)
 {
     if (!html_element(node, OS64_HTML_TAG_SCRIPT)) return false;
+    os64_html_script_taken(node);
     if (os64_html_attr_ns(node, NULL, "async") == NULL)
         os64_html_set_binding(node, (uint8_t)(node->binding | D_BINDING_FORCE_ASYNC));
-    return os64_dom_script_kind(node) != OS64_DOM_SCRIPT_NONE &&
-        !script_empty(node, os64_html_attr_ns(node, NULL, "src") != NULL);
+    return script_runs(node);
 }
 
-/* A script its parser has not handed over: it is still being read, or its
- * parse ended inside it (OS64_HTML_BINDING_CUT). HTML has nothing but the
- * parser prepare such a script, so being moved or filled runs nothing. */
+bool os64_dom_script_written(const os64_html_node_t *node)
+{
+    if (script_runs(node) && d_connected(node)) return true;
+    (void)os64_dom_script_parsed(node);
+    return false;
+}
+
+/* A script its parser has not handed over: it is still being read, its
+ * parse ended inside it (OS64_HTML_BINDING_CUT), or the parse is stopped at
+ * it and the host has not begun to prepare it (os64_dom_script_parsed),
+ * which is when the callbacks of the checkpoint before that run. HTML has
+ * nothing but the parser prepare such a script, so being moved, filled or
+ * given a `src` runs nothing. */
 static bool script_held(const os64_html_node_t *script)
 {
-    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script);
+    return (script->binding & OS64_HTML_BINDING_CUT) != 0 || os64_html_text_unfinished(script) ||
+        os64_html_script_stopped(script);
 }
 
 bool d_script_waiting(const os64_html_node_t *node)
