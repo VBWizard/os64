@@ -5,13 +5,15 @@ body { font-family: sans-serif; margin: 24px; max-width: 760px; color: #222; bac
 .row { margin: 6px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
 .good { background: #d8f0d8 } .bad { background: #f6d0d0 }
 .row small { display: block; color: #555 }
+iframe { display: none }
 #total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
 </style></head><body>
 <h1>Scripts a page changes first</h1>
 <p>A page can listen for each piece of itself as it arrives, and take a
 script out, or give it other words, before that script runs. A page can also
-write an empty script and fill it a moment later; that script runs once.</p>
-<p><b>What to do:</b> wait two seconds. The box below says <b>PASS, 5 of 5</b> and
+write an empty script and fill it a moment later; that script runs once. The last
+two lines are the first two again, in a frame.</p>
+<p><b>What to do:</b> wait two seconds. The box below says <b>PASS, 7 of 7</b> and
 every line under it is green. Then press Reload: the same again. A red line
 says what this browser did instead.</p>
 <div id="total">Working...</div>
@@ -22,12 +24,19 @@ function mark(what) { ran[what] = (ran[what] || 0) + 1; order.push(what); }
 // The file scripts-later-mark.js calls this by its own name for it.
 function later() { mark('file'); }
 // It hears of a script before that script is run.
-new MutationObserver(function () {
-    var out = document.getElementById('takenout'), words = document.getElementById('otherwords');
-    if (out) out.remove();
-    if (words && !words.heard) { words.heard = true; words.textContent = "mark('new words')"; }
-}).observe(document.body, { childList: true });
+function hear(page, says) {
+    new MutationObserver(function () {
+        var out = page.getElementById('takenout'), words = page.getElementById('otherwords');
+        if (out) out.remove();
+        if (words && !words.heard) { words.heard = true; words.textContent = says; }
+    }).observe(page.body, { childList: true });
+}
+hear(document, "mark('new words')");
 </script>
+<iframe srcdoc="<!DOCTYPE html><body>
+<script>parent.hear(document, 'parent.mark(\'frame, new words\')')</script>
+<script id=takenout>parent.mark('frame, taken out')</script>
+<script id=otherwords>parent.mark('frame, old words')</script>"></iframe>
 <script id="takenout">mark('taken out')</script>
 <script id="otherwords">mark('old words')</script>
 <script>mark('left alone')</script>
@@ -52,7 +61,12 @@ document.getElementById('addressed').src = 'scripts-later-mark.js';
          function () {
              return times('filled') + (order.indexOf('filled') < order.indexOf('after filling') ? ', at once' : ', late');
          }, 'once, at once'],
-        ['A script written empty and given an address runs once', function () { return times('file'); }, 'once']
+        ['A script written empty and given an address runs once', function () { return times('file'); }, 'once'],
+        ['In a frame: a script taken out before it runs never runs',
+         function () { return times('frame, taken out'); }, 'never'],
+        ['In a frame: a script given other words runs the new ones, and not the old',
+         function () { return 'new ' + times('frame, new words') + ', old ' + times('frame, old words'); },
+         'new once, old never']
     ];
     var lines = rows.map(function (row) {
         var line = document.createElement('div');

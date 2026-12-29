@@ -182,12 +182,54 @@ static void script_ask_lifetime_cases(void) {
  * tag, before anything has read what the script is, and what its callback
  * did to it is what is prepared. Each kind against each act; the answers
  * are Chrome 159's, "<" on what ran before the parse reached the end. */
-#define SCRIPT_HEARD_PAGE "<!DOCTYPE html><body><p id=out>-</p><script>var got=[];" \
-    "function say(w){got.push(w+(document.getElementById('z')?'':'<'));document.getElementById('out').textContent=got.join(' ')}" \
+#define SCRIPT_HEARD_WATCH "function watch(w){new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){" \
+    "if(n.id=='x'&&!n.seen){n.seen=1;w.say('mo');w.act(n)}})})}).observe(w.document.documentElement,{childList:true,subtree:true})}"
+/* The callback's act, whose watch() it is (the page's own or its parent's),
+ * and the script. */
+#define SCRIPT_HEARD_PAGE "<!DOCTYPE html><body><p id=out>-</p><script>" SCRIPT_HEARD_WATCH "var got=[];" \
+    "function say(w){got.push(w+(document.getElementById('z')?'':'<'));parent.document.getElementById('out').textContent=got.join(' ')}" \
     "['load','error'].forEach(function(t){document.addEventListener(t,function(e){if(e.target.id=='x')say(t)},true)});" \
-    "new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){" \
-    "if(n.id=='x'&&!n.seen){n.seen=1;say('mo');%s}})})}).observe(document.documentElement,{childList:true,subtree:true})</script>" \
+    "function act(n){%s}%s.watch(self)</script>" \
     "<div>%s</div><script>say('next')</script><p id=z>x</p>"
+
+/* The document the script is parsed into, and whose observer hears of it:
+ * the page on screen's, a frame's fetched or written in `srcdoc`, a
+ * fetched frame's watched by its parent, and a fetched one offered each
+ * pass before the page: what is owed is the agent's, so it is the page's
+ * turn that runs it in the others, and the frame's own there. */
+typedef enum { HEARD_ROOT, HEARD_FRAME, HEARD_SRCDOC, HEARD_WATCHED, HEARD_FIRST, HEARD_PLACES } heard_place_t;
+static const char *const kHeardPlaces[HEARD_PLACES]={"","in a frame, ","in a srcdoc frame, ","in a frame its parent watches, ",
+                                                    "in a frame offered first, "};
+static void script_heard_open(heard_place_t place, const char *act, const char *markup) {
+    static char html[4096];     // fake_answer keeps the pointer
+    snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,act,place==HEARD_WATCHED?"parent":"self",markup);
+    frames_offered_first=place==HEARD_FIRST;
+    if(place==HEARD_ROOT) { load_open(html); return; }
+    if(place!=HEARD_SRCDOC) {
+        fake_answer("GET","http://fixture.test/f.html",200,"Content-Type: text/html\r\n",html);
+        load_open("<!DOCTYPE html><body><p id=out>-</p><script>" SCRIPT_HEARD_WATCH "</script><iframe id=f src=/f.html></iframe>");
+        return;
+    }
+    char page[8192]; size_t n=(size_t)snprintf(page,sizeof(page),"<!DOCTYPE html><body><p id=out>-</p><iframe id=f srcdoc=\"");
+    for(const char *at=html;*at!=0;at++)
+        n+=(size_t)snprintf(page+n,sizeof(page)-n,*at=='"'?"&quot;":*at=='&'?"&amp;":"%c",*at);
+    snprintf(page+n,sizeof(page)-n,"\"></iframe>");
+    load_open(page);
+}
+static bool script_heard_settle(void) {
+    bool settled=true;
+    for(int i=0;i<4;i++) {
+        settled=script_ask_settle() && settled;
+        if(s_frames_switch) fload_settle();
+        now_ms+=20; clock_us=(int64_t)now_ms*1000;
+        (void)script_land("/ran.js","say('ran')");
+        (void)script_land("/new.js","say('new')");
+        (void)request_land("/ran.js");
+        (void)request_land("/new.js");
+        (void)request_land("/dep.js");
+    }
+    return settled;
+}
 
 static const struct { const char *name, *markup; } kHeardKinds[]={
     {"an inline script","<script id=x>say('ran')</script>"},
@@ -260,9 +302,8 @@ static void script_heard_write_cases(void) {
         {"a script of no script type","<script id=x type=text/plain>say('ran')</script>","mo< InvalidStateError< next<"},
     };
     for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
-        char html[4096], name[256];
-        snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,"try{document.write('<p id=w>w</p>')}catch(e){say(e.name)}",rows[i].markup);
-        load_open(html);
+        char name[256];
+        script_heard_open(HEARD_ROOT,"try{document.write('<p id=w>w</p>')}catch(e){say(e.name)}",rows[i].markup);
         bool settled=script_ask_settle();
         snprintf(name,sizeof(name),"script heard: %s, the callback writing: %s",rows[i].name,rows[i].want);
         bool right=settled && probe_text_is("out",rows[i].want);
@@ -587,6 +628,112 @@ static void script_checkpoint_cost_cases(void) {
     }
 }
 
+static void script_heard_row(heard_place_t place, const char *act, const char *code, const char *kind,
+                             const char *markup, const char *want) {
+    char name[256];
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/ran.js",200,MODULE_JS,"say('ran')");
+    fake_answer("GET","http://fixture.test/new.js",200,MODULE_JS,"say('new')");
+    fake_answer("GET","http://fixture.test/dep.js",200,MODULE_JS,"export var d='dep'");
+    fake_answer("GET","http://fixture.test/none",204,"","");
+    script_heard_open(place,code,markup);
+    bool settled=script_heard_settle();
+    snprintf(name,sizeof(name),"script heard: %s%s, %s: %s",kHeardPlaces[place],kind,act,want);
+    bool right=settled && probe_text_is("out",want);
+    if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+    check(right,name);
+    load_drop();
+}
+
+/* What a frame's callback can do that a page's cannot, and what it does
+ * otherwise than a page's. */
+static void script_heard_frame_cases(void) {
+    static const char kMap[]="var m=document.createElement('script');m.type='importmap';"
+        "m.textContent='{\"imports\":{\"bare\":\"/dep.js\"}}';document.head.appendChild(m);say('map')";
+    for(int place=HEARD_FRAME;place<HEARD_PLACES;place++) {
+        for(size_t k=0;k<HEARD_KINDS;k++) {
+            script_heard_row((heard_place_t)place,"moved into its parent's document","parent.document.body.appendChild(n)",
+                             kHeardKinds[k].name,kHeardKinds[k].markup,"mo< next<");
+            script_heard_row((heard_place_t)place,"moved into its parent's document and put back by a timer",
+                             "parent.document.body.appendChild(n);setTimeout(function(){document.body.appendChild(n)},0)",
+                             kHeardKinds[k].name,kHeardKinds[k].markup,"mo< next<");
+            /* No script is running, so the document is opened anew. */
+            char name[256];
+            script_heard_open((heard_place_t)place,"document.write('<p id=w>w</p>')",kHeardKinds[k].markup);
+            bool settled=script_heard_settle();
+            const char *read="var d=document.getElementById('f').contentDocument;"
+                "document.getElementById('out').textContent+=' '+d.readyState+' '+d.documentElement.outerHTML";
+            const char *want="mo< loading <html><head></head><body><p id=\"w\">w</p></body></html>";
+            snprintf(name,sizeof(name),"script heard: %s%s, the callback writing: the document is what it wrote",
+                     kHeardPlaces[place],kHeardKinds[k].name);
+            bool right=settled && frames_js(read) && probe_text_is("out",want);
+            if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+            check(right,name);
+            load_drop();
+        }
+        /* The callback ends the parse, and a timer connects the script again:
+         * reopened, the document let go of a script nothing had prepared; sent
+         * to an address that makes no document, it had been prepared (an inline
+         * one runs in Chrome before the navigation starts: DEBTS.md). A
+         * srcdoc document that reopens itself has lost the base a script's
+         * relative `src` needs (Chrome keeps it: DEBTS.md). */
+        static const char *const reopened[]={"mo< back ran","mo< back","mo< back","mo< back ran load","mo< back ran load",
+                                             "mo< back ran load","mo< back ran","mo< back ran load"};
+        static const char *const sent[]={"mo< back<","mo< back<","mo< back<","mo< back<","mo< ran< load< back<",
+                                         "mo< back<","mo< back<","mo< back<"};
+        for(size_t k=0;k<HEARD_KINDS;k++) {
+            script_heard_row((heard_place_t)place,"the document reopened by the callback, the script put back by a timer",
+                "document.open();document.write('<p id=z>x</p>');document.close();"
+                "document.addEventListener('load',function(e){if(e.target.id=='x')say('load')},true);"
+                "setTimeout(function(){say('back');document.body.appendChild(n)},30)",
+                kHeardKinds[k].name,kHeardKinds[k].markup,
+                place==HEARD_SRCDOC && strstr(kHeardKinds[k].markup,"src=")!=NULL ? "mo< back" : reopened[k]);
+            script_heard_row((heard_place_t)place,"the frame sent for no document by the callback, the script put back by a timer",
+                "location.href='/none';setTimeout(function(){say('back');document.body.appendChild(n)},30)",
+                kHeardKinds[k].name,kHeardKinds[k].markup,sent[k]);
+        }
+        script_heard_row((heard_place_t)place,"an import map connected",kMap,"a module's static import",
+                         "<script id=x type=module>import {d} from 'bare';say('mod '+d)</script>","mo< map< next< mod dep");
+        script_heard_row((heard_place_t)place,"an import map connected",kMap,"a module's dynamic import",
+                         "<script id=x type=module>import('bare').then(function(n){say('mod '+n.d)},function(e){say(e.name)})</script>",
+                         "mo< map< next< mod dep");
+    }
+}
+
+/* The frame's turn that finds nothing owed (the page's turn ran it) decides
+ * the script and moves the parse on with no task run, so nothing but the
+ * frame asks for the pass that runs what comes next. The passes here are
+ * the loop's while a bell is rung and no more. */
+static bool fw_pass(void);
+static void script_heard_bell_cases(void) {
+    static const struct { const char *name, *rest, *want; } rows[]={
+        {"a script ready behind it","<script type='application/json'>{}</script><script>say('go')</script>","up go load"},
+        {"the document's end behind it","<script type='application/json'>{}</script>","up load"},
+        {"a deferred script and the end behind it","<script type=module>say('mod')</script>","up mod load"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        static char html[2048]; char name[200];
+        fake_fetch_reset();
+        snprintf(html,sizeof(html),"<!DOCTYPE html><body><script>var got=[];function say(w){"
+            "got.push(w);parent.document.getElementById('out').textContent=got.join(' ')}"
+            "onload=function(){say('load')};customElements.define('x-a',class extends HTMLElement{constructor(){super();say('up')}})"
+            "</script><x-a></x-a>%s",rows[i].rest);
+        fake_answer("GET","http://fixture.test/f.html",200,"Content-Type: text/html\r\n",html);
+        load_open("<!DOCTYPE html><body><p id=out>-</p><script>;</script><iframe id=f src=/f.html></iframe>");
+        bool settled=script_ask_settle();
+        frames_turn();
+        (void)frames_load_turn();
+        settled=frame_land("http://fixture.test/f.html") && settled;
+        int passes=0;
+        while(passes<200 && fw_pass()) passes++;
+        snprintf(name,sizeof(name),"script heard: the loop comes back for %s: %s",rows[i].name,rows[i].want);
+        bool right=settled && passes<200 && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s' in %d passes\n",name,probe_text_of("out"),passes);
+        check(right,name);
+        load_drop();
+    }
+}
+
 static void script_heard_cases(void) {
     script_checkpoint_cost_cases();
     script_heard_measure_case();
@@ -594,30 +741,13 @@ static void script_heard_cases(void) {
     script_written_empty_cases();
     script_heard_write_cases();
     script_changed_unread_cases();
-    for(size_t a=0;a<sizeof(kHeardActs)/sizeof(*kHeardActs);a++)
-        for(size_t k=0;k<HEARD_KINDS;k++) {
-            char html[4096], name[256];
-            const char *want=kHeardActs[a].want[k];
-            fake_fetch_reset();
-            fake_answer("GET","http://fixture.test/ran.js",200,MODULE_JS,"say('ran')");
-            fake_answer("GET","http://fixture.test/new.js",200,MODULE_JS,"say('new')");
-            snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,kHeardActs[a].code,kHeardKinds[k].markup);
-            load_open(html);
-            bool settled=true;
-            for(int i=0;i<4;i++) {
-                settled=script_ask_settle() && settled;
-                now_ms+=20; clock_us=(int64_t)now_ms*1000;
-                (void)script_land("/ran.js","say('ran')");
-                (void)script_land("/new.js","say('new')");
-                (void)request_land("/ran.js");
-                (void)request_land("/new.js");
-            }
-            snprintf(name,sizeof(name),"script heard: %s, %s: %s",kHeardKinds[k].name,kHeardActs[a].name,want);
-            bool right=settled && probe_text_is("out",want);
-            if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
-            check(right,name);
-            load_drop();
-        }
+    if(s_frames_switch) { script_heard_bell_cases(); script_heard_frame_cases(); }
+    for(int place=HEARD_ROOT;place<(s_frames_switch?HEARD_PLACES:HEARD_FRAME);place++)
+        for(size_t a=0;a<sizeof(kHeardActs)/sizeof(*kHeardActs);a++)
+            for(size_t k=0;k<HEARD_KINDS;k++)
+                script_heard_row((heard_place_t)place,kHeardActs[a].name,kHeardActs[a].code,kHeardKinds[k].name,
+                                 kHeardKinds[k].markup,kHeardActs[a].want[k]);
+    frames_offered_first=false;
 }
 
 static void script_ask_cases(void) {

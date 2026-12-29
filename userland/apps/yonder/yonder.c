@@ -6068,7 +6068,8 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // next QUEUED. The parse stops at a classic script the frame runs
 // (frame_stop), the frame joining its root's cluster at its first
 // (frame_join), and goes on in the frame's turn once the script has run
-// (frame_resume); a stopped load is fed nothing meanwhile. No `load`
+// (frame_resume); at any script it stops first for the callbacks owed
+// there (frame_parsed). A stopped load is fed nothing meanwhile. No `load`
 // fires.
 //
 // A load ends at every state (frame_load_end): replaced by a new
@@ -6166,15 +6167,18 @@ typedef struct FrameLoad {
     size_t sniff_len;
     yonder_verdict_t verdict;
     // THE PARSE AT A SCRIPT (frame_parsed): `stopped`, the parser waits at
-    // a script the frame runs, which its turn runs (realms_frame) before
-    // the parse goes on, nothing fed meanwhile; `ending`, the stop was the
+    // a script, nothing fed meanwhile, until the frame's turn takes it on
+    // (realms_frame): a script the frame runs has run by then. `undecided`,
+    // stopped before anything has read what the script is, with callbacks
+    // owed that may change it; the frame's turn decides it once they have
+    // run (frame_resume). `ending`, the stop was the
     // end's own, so the parse is over once it goes on; `scriptless`, the
     // frame's first script found no member to run in (frame_join), so the
     // rest of its document is parsed without running any (frame_stop). A
     // WRITTEN load's `ending` is close()'s, and `inside` says libdom is
     // running the script its parse stopped at inside the call that wrote
     // it (frame_written_parsed), until it asks for the parse to go on.
-    bool stopped, ending, scriptless, inside;
+    bool stopped, undecided, ending, scriptless, inside;
 } FrameLoad;
 
 // A milestone of the load in hand, now: the navigation's own
@@ -7044,7 +7048,9 @@ static bool frame_abort_state(Page *c, const yonder_scripts_t *member, bool move
 // 4. Its scripts abort (yonder_scripts_abort): what waits for the parse,
 //    the script it is stopped at and every `defer` script and deferred
 //    module, is released and never runs; its async and inserted scripts,
-//    timers and messages run on.
+//    timers and messages run on. A script not decided yet
+//    (FrameLoad.undecided) is decided before step 1, so it is one of these
+//    and connecting it again starts nothing (chrome_mf4.txt).
 // 5. It reads "complete" (frame_abort_state), with domComplete marked and
 //    nothing else (kp: domInteractive and the load's marks stay 0), and
 //    owes the one readystatechange that move fires
@@ -7063,6 +7069,7 @@ static bool frame_abort_state(Page *c, const yonder_scripts_t *member, bool move
 // s_frames_abort_inside, the host's tripwire, which should read 0.
 static uint32_t s_frames_abort_inside;
 static void frame_parse_end_work(Page *c);
+static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script);
 static void frame_abort(Page *c)
 {
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
@@ -7071,6 +7078,8 @@ static void frame_abort(Page *c)
     FrameLoad *l = c->load;
     bool cut = l != NULL && l->parser != NULL && l->state != FRAME_LOAD_WRITTEN && !c->parse_over;
     if (cut) {
+        if (l->undecided)
+            (void)frame_stop(c, os64_html_parser_script(l->parser));
         page_doc_set(c, os64_html_parser_abandon(l->parser));
         l->parser = NULL;
         frame_parse_end_work(c);
@@ -8281,12 +8290,22 @@ static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
 
 // A frame parser call's answer, acted on (stream_parsed's rule): a stop at
 // a script the frame does not run is resumed at once; one it runs leaves
-// the load stopped (FrameLoad.stopped) for the frame's turn. The answer is
+// the load stopped (FrameLoad.stopped) for the frame's turn. So does one
+// at whose end tag reactions or mutation records are owed, whatever the
+// script is: they run first, as a task of the frame's or of the realm
+// whose turn comes before it, and may change it
+// (FrameLoad.undecided; stream_checkpoint, for a frame). Whoever watches
+// the document, a parent's observer say, touched it, so the frame has a
+// member then; one with none owes nothing. The answer is
 // the parser's last: OK, SCRIPT for a stop left standing, or a refusal.
 static int64_t frame_parsed(Page *c, int64_t r)
 {
     FrameLoad *l = c->load;
     while (r == OS64_HTML_SCRIPT) {
+        if (yonder_scripts_reactions_owed(yonder_frame_member(c->frame_host))) {
+            l->stopped = l->undecided = true;
+            return r;
+        }
         if (frame_stop(c, os64_html_parser_script(l->parser)) != YONDER_STOP_RESUME) {
             l->stopped = true;
             return r;
@@ -8634,13 +8653,22 @@ static void frame_load_done(Page *c)
 
 // THE FRAME'S TURN AT A STOPPED PARSE (stream_turn's, for a frame): a
 // script its stop connected and libdom did not run inside the verb (an
-// import map, a refused script) runs first, one a turn, then the script the
-// parse waits for, as a task each, and then the parse goes on, as the
-// parser carrying on and not as a task (frame_goes_on); a script the next
-// stop waits for waits for a later turn. A task can end or replace the
+// import map, a refused script) runs first, one a turn, then what is still
+// owed at the end tag of a script not decided yet (FrameLoad.undecided),
+// after which the script is decided as those callbacks left it, then the
+// script the parse waits for, as a task each, and then the parse goes on,
+// as the parser carrying on and not as a task (frame_goes_on); a script the
+// next stop waits for waits for a later turn. A task can end or replace the
 // load, or free the frame's host; the parse goes on only for the same
 // load, still stopped. True when a task ran.
+//
+// A step that leaves work rings once (main's loop says the rule): a turn
+// that ran no task and moved the parse on may leave a script ready, or the
+// document's end owed, for this frame, which has had its turn, and the
+// answer of a turn that ran no task asks for nothing. So the pass's close
+// is left the mark (work_left). A turn that ran a task needs none.
 static void frame_goes_on(Page *c);
+static bool frame_stop_due(const Page *c);
 static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
 {
     FrameLoad *l = c->load;
@@ -8649,6 +8677,27 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
     if (yonder_scripts_alive(m) && yonder_scripts_connected_pending(m))
         return yonder_frame_connected_fire(c->frame_host, out);
     bool ran = false;
+    if (l->undecided) {
+        // Owed no more when another realm's turn ran them: they are the
+        // agent's, not the frame's.
+        ran = yonder_frame_reactions_fire(c->frame_host, out);
+        if (ran) {
+            *what = "custom element reactions";
+            m = yonder_frame_member(c->frame_host);
+            if (c->load != l || !l->undecided || !yonder_scripts_alive(m))
+                return ran;
+        }
+        l->undecided = false;
+        if (frame_stop(c, os64_html_parser_script(l->parser)) == YONDER_STOP_RESUME) {
+            frame_goes_on(c);
+            if (!ran)
+                work_left();
+            return ran;
+        }
+        if (ran || !frame_stop_due(c))
+            return ran;
+        m = yonder_frame_member(c->frame_host);
+    }
     if (yonder_scripts_alive(m) && yonder_scripts_blocking_ready(m)) {
         ran = yonder_frame_blocking_fire(c->frame_host, out);
         if (c->load != l || !l->stopped)
@@ -8658,6 +8707,8 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
             return ran;
     }
     frame_goes_on(c);
+    if (!ran)
+        work_left();
     return ran;
 }
 
@@ -30698,7 +30749,8 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
 static task_age_t s_hostless_ages[TS_COUNT];
 
 // Whether `c`'s parse waits at a script its turn can take now
-// (FrameLoad.stopped): the script's source is in hand, a script it
+// (FrameLoad.stopped): it is not decided yet (nothing blocks the member
+// for it), its source is in hand, a script it
 // connected is ready, or the script has run. A parse whose member serves
 // no more owes the loop's tasks nothing: the loads' turn takes it on
 // (frame_stop_orphaned). A frame with no load costs one compare.

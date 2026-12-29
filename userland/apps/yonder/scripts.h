@@ -668,6 +668,9 @@ bool yonder_frame_media_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
 // or its dispatch failed).
 bool yonder_frame_owed_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+// The reactions and mutation records the agent is owed
+// (yonder_scripts_reactions_run), run as those fires run a task.
+bool yonder_frame_reactions_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The birth loads the frame's document is owed (yonder_scripts_births),
 // run as those fires run a task.
 bool yonder_frame_births_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
@@ -1078,8 +1081,8 @@ int32_t yonder_scripts_effects(yonder_scripts_t *scripts, const os64_html_node_t
                                const struct garb_effect *const **out);
 void yonder_scripts_tree_made(yonder_scripts_t *scripts, const void *tree);
 void yonder_scripts_tree_gone(const void *tree);
-// Custom element reactions the parser's insertions left owed
-// (os64_dom_reactions_run): whether any are, and running them as one task,
+// Custom element reactions and mutation records the parser's insertions
+// left owed (os64_dom_reactions_run): whether any are, and running them as one task,
 // true when it ran. The first failure of the constructor `name` defines,
 // for the census (os64_dom_custom_failure).
 bool yonder_scripts_reactions_owed(const yonder_scripts_t *scripts);
