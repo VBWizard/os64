@@ -1384,6 +1384,7 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
     d->max_depth = opt.max_depth;
     d->max_bytes = opt.max_bytes;
     d->max_work = opt.max_work;
+    d->srcdoc = opt.srcdoc;
     d->pub.arena_bytes = d->pub.peak_arena_bytes = sizeof(*d);
     os64_html_parser_t bootstrap = {0};
     bootstrap.d = d;
@@ -1572,10 +1573,12 @@ os64_html_parser_t *os64_html_parser_for_reopen(os64_html_document_t *doc, const
     /* Zero encoding is the decoder's UTF-8 state, without a sniff/BOM pass.
      * So no encoding is ever chosen here, and the options that choose one
      * (charset, inherited_charset) are not taken: only the two that act on
-     * text already decoded. */
+     * text already decoded. Whether it is an iframe srcdoc document is the
+     * document's, whoever opens it. */
     p->started = true;
     p->opt.scripting = asked.scripting;
     p->opt.declarative = p->declarative = asked.declarative;
+    p->opt.srcdoc = d->srcdoc;
     d->arrival = p;
     if (status)
         *status = OS64_HTML_OK;
