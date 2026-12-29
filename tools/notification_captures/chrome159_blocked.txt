@@ -1,0 +1,407 @@
+window|global|data w=y e=n c=y fn name="Notification" length=1
+window|ctor name-length|name="Notification" length=1
+window|ctor parent|function name="EventTarget" length=0
+window|static permission|accessor get="get permission" set=n e=y c=y
+window|static maxActions|accessor get="get maxActions" set=n e=y c=y
+window|static requestPermission|data w=y e=y c=y fn name="requestPermission" length=0
+window|proto (parent)|EventTarget.prototype
+window|proto onclick|accessor get="get onclick" set="set onclick" e=y c=y
+window|proto onshow|accessor get="get onshow" set="set onshow" e=y c=y
+window|proto onerror|accessor get="get onerror" set="set onerror" e=y c=y
+window|proto onclose|accessor get="get onclose" set="set onclose" e=y c=y
+window|proto title|accessor get="get title" set=n e=y c=y
+window|proto dir|accessor get="get dir" set=n e=y c=y
+window|proto lang|accessor get="get lang" set=n e=y c=y
+window|proto body|accessor get="get body" set=n e=y c=y
+window|proto tag|accessor get="get tag" set=n e=y c=y
+window|proto icon|accessor get="get icon" set=n e=y c=y
+window|proto badge|accessor get="get badge" set=n e=y c=y
+window|proto vibrate|accessor get="get vibrate" set=n e=y c=y
+window|proto timestamp|accessor get="get timestamp" set=n e=y c=y
+window|proto renotify|accessor get="get renotify" set=n e=y c=y
+window|proto silent|accessor get="get silent" set=n e=y c=y
+window|proto requireInteraction|accessor get="get requireInteraction" set=n e=y c=y
+window|proto data|accessor get="get data" set=n e=y c=y
+window|proto actions|accessor get="get actions" set=n e=y c=y
+window|proto close|data w=y e=y c=y fn name="close" length=0
+window|proto image|accessor get="get image" set=n e=y c=y
+window|proto constructor|data w=y e=n c=y fn name="Notification" length=1
+window|proto @@toStringTag|data w=n e=n c=y string Notification
+window|its prototype property|string false,false,false
+window|onclick refused|throws TypeError: Illegal invocation
+window|onclick set refused|throws TypeError: Illegal invocation
+window|onshow refused|throws TypeError: Illegal invocation
+window|onshow set refused|throws TypeError: Illegal invocation
+window|onerror refused|throws TypeError: Illegal invocation
+window|onerror set refused|throws TypeError: Illegal invocation
+window|onclose refused|throws TypeError: Illegal invocation
+window|onclose set refused|throws TypeError: Illegal invocation
+window|title refused|throws TypeError: Illegal invocation
+window|dir refused|throws TypeError: Illegal invocation
+window|lang refused|throws TypeError: Illegal invocation
+window|body refused|throws TypeError: Illegal invocation
+window|tag refused|throws TypeError: Illegal invocation
+window|icon refused|throws TypeError: Illegal invocation
+window|badge refused|throws TypeError: Illegal invocation
+window|vibrate refused|throws TypeError: Illegal invocation
+window|timestamp refused|throws TypeError: Illegal invocation
+window|renotify refused|throws TypeError: Illegal invocation
+window|silent refused|throws TypeError: Illegal invocation
+window|requireInteraction refused|throws TypeError: Illegal invocation
+window|data refused|throws TypeError: Illegal invocation
+window|actions refused|throws TypeError: Illegal invocation
+window|close refused|throws TypeError: Illegal invocation
+window|image refused|throws TypeError: Illegal invocation
+window|permission|string denied
+window|permission after a write|string denied
+window|permission of nothing|string denied
+window|maxActions|number 2
+window|Notification(t)|throws TypeError: Failed to construct 'Notification': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+window|new Notification()|throws TypeError: Failed to construct 'Notification': 1 argument required, but only 0 present.
+window|new Notification(a symbol)|throws TypeError: Failed to construct 'Notification': Cannot convert a Symbol value to a string
+window|options undefined|[object Notification]
+window|options null|[object Notification]
+window|options 5|throws TypeError: Failed to construct 'Notification': The provided value is not of type 'NotificationOptions'.
+window|options x|throws TypeError: Failed to construct 'Notification': The provided value is not of type 'NotificationOptions'.
+window|options a function|[object Notification]
+window|options read|string actions,badge,body,data,dir,icon,image,lang,renotify,requireInteraction,silent,tag,timestamp,vibrate
+window|the title first|string title,actions
+window|a member that throws|throws RangeError: mine
+window|dir string auto|string auto
+window|dir string ltr|string ltr
+window|dir string rtl|string rtl
+window|dir string x|throws TypeError: Failed to construct 'Notification': Failed to read the 'dir' property from 'NotificationOptions': The provided value 'x' is not a valid enum value of type NotificationDirection.
+window|dir string ""|throws TypeError: Failed to construct 'Notification': Failed to read the 'dir' property from 'NotificationOptions': The provided value '' is not a valid enum value of type NotificationDirection.
+window|dir undefined|string auto
+window|dir null|throws TypeError: Failed to construct 'Notification': Failed to read the 'dir' property from 'NotificationOptions': The provided value 'null' is not a valid enum value of type NotificationDirection.
+window|actions undefined|[object Notification]
+window|actions null|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The provided value cannot be converted to a sequence.
+window|actions 5|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The provided value cannot be converted to a sequence.
+window|actions {}|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The object must have a callable @@iterator property.
+window|actions []|[object Notification]
+window|actions [5]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The provided value is not of type 'NotificationAction'.
+window|actions [null]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The provided value is not of type 'NotificationAction'.
+window|actions [{}]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': Failed to read the 'action' property from 'NotificationAction': Required member is undefined.
+window|actions [{"action":"a"}]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': Failed to read the 'title' property from 'NotificationAction': Required member is undefined.
+window|actions [{"title":"b"}]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': Failed to read the 'action' property from 'NotificationAction': Required member is undefined.
+window|actions [{"action":"a","title":"b"}]|throws TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+window|an action read|string action,TypeError
+window|an action whole read|string action,icon,placeholder,title,type,TypeError
+window|renotify, no tag|throws TypeError: Failed to construct 'Notification': Notifications which set the renotify flag must specify a non-empty tag.
+window|renotify, an empty tag|throws TypeError: Failed to construct 'Notification': Notifications which set the renotify flag must specify a non-empty tag.
+window|renotify, a tag|boolean true
+window|silent, vibrate|throws TypeError: Failed to construct 'Notification': Silent notifications must not specify vibration patterns.
+window|silent, vibrate empty|throws TypeError: Failed to construct 'Notification': Silent notifications must not specify vibration patterns.
+window|silent, vibrate undefined|[object Notification]
+window|silent undefined|boolean false
+window|silent null|boolean false
+window|silent boolean false|boolean false
+window|silent boolean true|boolean true
+window|silent number 0|boolean false
+window|silent string x|boolean true
+window|vibrate 0|array []
+window|vibrate 1|array [0]
+window|vibrate 2|array [200]
+window|vibrate 3|array [7]
+window|vibrate 4|array [1]
+window|vibrate 5|array [10000]
+window|vibrate 6|array [1]
+window|vibrate 7|array [0]
+window|vibrate 8|array [0]
+window|vibrate 9|array []
+window|vibrate 10|array [1]
+window|vibrate 11|array [10000,5,7]
+window|vibrate 12|array [1]
+window|vibrate 13|array [1,2,3]
+window|vibrate 14|array [1,0,3]
+window|vibrate 15|throws TypeError: Failed to construct 'Notification': Failed to read the 'vibrate' property from 'NotificationOptions': Cannot convert a Symbol value to a number
+window|vibrate, a long one|string 99 98
+window|vibrate, an iterable|array [3,4,5]
+window|vibrate, an iterable that throws|throws RangeError: mine
+window|timestamp 5|number 5
+window|timestamp 1.9|number 1
+window|timestamp -1|number 9223372036854776000
+window|timestamp -2|number 9223372036854776000
+window|timestamp 0|number 0
+window|timestamp NaN|number 0
+window|timestamp Infinity|number 0
+window|timestamp 10000000000000000000|number 10000000000000000000
+window|timestamp 9007199254740992|number 9007199254740992
+window|timestamp 8640000000000000|number 8640000000000000
+window|timestamp 18446744073709552000|number 0
+window|timestamp x|number 0
+window|timestamp null|number 0
+window|timestamp now|boolean true
+window|icon|string ORIGIN/a.png,ORIGIN/a.png,,,data:,x,ORIGIN/b.png
+window|badge|string ORIGIN/a.png,ORIGIN/a.png,,,data:,x,ORIGIN/b.png
+window|image|string ORIGIN/a.png,ORIGIN/a.png,,,data:,x,ORIGIN/b.png
+window|lang string ""|string ""
+window|lang string fr|string fr
+window|lang string !!|string !!
+window|lang string x-y-z|string x-y-z
+window|data a function|throws DataCloneError(25): Failed to construct 'Notification': function () {} could not be cloned.
+window|data a symbol|throws DataCloneError(25): Failed to construct 'Notification': Symbol() could not be cloned.
+window|data undefined|null
+window|data 5|number 5
+window|data cloned|string true,true,1
+window|refused: actions and data|throws TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+window|refused: actions and silent|throws TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+window|refused: silent and renotify|throws TypeError: Failed to construct 'Notification': Silent notifications must not specify vibration patterns.
+window|refused: renotify and data|throws TypeError: Failed to construct 'Notification': Notifications which set the renotify flag must specify a non-empty tag.
+window|refused: dir and a later getter|throws TypeError: Failed to construct 'Notification': Failed to read the 'dir' property from 'NotificationOptions': The provided value 'x' is not a valid enum value of type NotificationDirection.
+window|all: title|string 7
+window|bare: title|string t
+window|all: dir|string rtl
+window|bare: dir|string auto
+window|all: lang|string fr
+window|bare: lang|string ""
+window|all: body|string b
+window|bare: body|string ""
+window|all: tag|string g
+window|bare: tag|string ""
+window|all: icon|string ""
+window|bare: icon|string ""
+window|all: badge|string ""
+window|bare: badge|string ""
+window|all: image|string ""
+window|bare: image|string ""
+window|all: vibrate|array [200,100,200]
+window|bare: vibrate|array []
+window|all: timestamp|number 5
+window|all: renotify|boolean false
+window|bare: renotify|boolean false
+window|all: silent|boolean false
+window|bare: silent|boolean false
+window|all: requireInteraction|boolean true
+window|bare: requireInteraction|boolean false
+window|all: data|null
+window|bare: data|null
+window|all: actions|array []
+window|bare: actions|array []
+window|all: onclick|null
+window|bare: onclick|null
+window|all: onshow|null
+window|bare: onshow|null
+window|all: onerror|null
+window|bare: onerror|null
+window|all: onclose|null
+window|bare: onclose|null
+window|its arrays|string true,true,true,true
+window|own|string 0 [object Notification]
+window|a write|string 7
+window|close()|undefined
+window|a handler|string true null
+window|subclassed|string m
+window|made by Reflect over no prototype|string an object's
+window|cloned|throws DataCloneError(25): Failed to execute 'structuredClone' on 'Window': Notification object could not be cloned.
+window|requestPermission(5)|rejects TypeError: Failed to execute 'requestPermission' on 'Notification': parameter 1 is not of type 'Function'. at once
+window|requestPermission({})|rejects TypeError: Failed to execute 'requestPermission' on 'Notification': parameter 1 is not of type 'Function'. at once
+window|requestPermission()|resolves string denied in a task
+window|a handler set in a microtask|heard
+window|requestPermission of nothing|resolves string denied in a task
+window|requestPermission(undefined)|resolves string denied in a task
+window|requestPermission(null)|resolves string denied in a task
+window|requestPermission(callback)|returned > callback 1 denied undefined > its microtask > promise denied
+window|requestPermission(a callback that throws)|mine then denied
+window|heard|error,[object Event],true,false,false,false,true,true,2,true > onerror 1 true
+window|heard, closed at once|error
+window|the order|made > microtask > a > a microtask > b > timeout
+worker|global|data w=y e=n c=y fn name="Notification" length=1
+worker|ctor name-length|name="Notification" length=1
+worker|ctor parent|function name="EventTarget" length=0
+worker|static permission|accessor get="get permission" set=n e=y c=y
+worker|static maxActions|accessor get="get maxActions" set=n e=y c=y
+worker|proto (parent)|EventTarget.prototype
+worker|proto onclick|accessor get="get onclick" set="set onclick" e=y c=y
+worker|proto onshow|accessor get="get onshow" set="set onshow" e=y c=y
+worker|proto onerror|accessor get="get onerror" set="set onerror" e=y c=y
+worker|proto onclose|accessor get="get onclose" set="set onclose" e=y c=y
+worker|proto title|accessor get="get title" set=n e=y c=y
+worker|proto dir|accessor get="get dir" set=n e=y c=y
+worker|proto lang|accessor get="get lang" set=n e=y c=y
+worker|proto body|accessor get="get body" set=n e=y c=y
+worker|proto tag|accessor get="get tag" set=n e=y c=y
+worker|proto icon|accessor get="get icon" set=n e=y c=y
+worker|proto badge|accessor get="get badge" set=n e=y c=y
+worker|proto vibrate|accessor get="get vibrate" set=n e=y c=y
+worker|proto timestamp|accessor get="get timestamp" set=n e=y c=y
+worker|proto renotify|accessor get="get renotify" set=n e=y c=y
+worker|proto silent|accessor get="get silent" set=n e=y c=y
+worker|proto requireInteraction|accessor get="get requireInteraction" set=n e=y c=y
+worker|proto data|accessor get="get data" set=n e=y c=y
+worker|proto actions|accessor get="get actions" set=n e=y c=y
+worker|proto close|data w=y e=y c=y fn name="close" length=0
+worker|proto image|accessor get="get image" set=n e=y c=y
+worker|proto constructor|data w=y e=n c=y fn name="Notification" length=1
+worker|proto @@toStringTag|data w=n e=n c=y string Notification
+worker|its prototype property|string false,false,false
+worker|onclick refused|throws TypeError: Illegal invocation
+worker|onclick set refused|throws TypeError: Illegal invocation
+worker|onshow refused|throws TypeError: Illegal invocation
+worker|onshow set refused|throws TypeError: Illegal invocation
+worker|onerror refused|throws TypeError: Illegal invocation
+worker|onerror set refused|throws TypeError: Illegal invocation
+worker|onclose refused|throws TypeError: Illegal invocation
+worker|onclose set refused|throws TypeError: Illegal invocation
+worker|title refused|throws TypeError: Illegal invocation
+worker|dir refused|throws TypeError: Illegal invocation
+worker|lang refused|throws TypeError: Illegal invocation
+worker|body refused|throws TypeError: Illegal invocation
+worker|tag refused|throws TypeError: Illegal invocation
+worker|icon refused|throws TypeError: Illegal invocation
+worker|badge refused|throws TypeError: Illegal invocation
+worker|vibrate refused|throws TypeError: Illegal invocation
+worker|timestamp refused|throws TypeError: Illegal invocation
+worker|renotify refused|throws TypeError: Illegal invocation
+worker|silent refused|throws TypeError: Illegal invocation
+worker|requireInteraction refused|throws TypeError: Illegal invocation
+worker|data refused|throws TypeError: Illegal invocation
+worker|actions refused|throws TypeError: Illegal invocation
+worker|close refused|throws TypeError: Illegal invocation
+worker|image refused|throws TypeError: Illegal invocation
+worker|permission|string denied
+worker|permission after a write|string denied
+worker|permission of nothing|string denied
+worker|maxActions|number 2
+worker|Notification(t)|throws TypeError: Failed to construct 'Notification': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+worker|new Notification()|throws TypeError: Failed to construct 'Notification': 1 argument required, but only 0 present.
+worker|new Notification(a symbol)|throws TypeError: Failed to construct 'Notification': Cannot convert a Symbol value to a string
+worker|options undefined|[object Notification]
+worker|options null|[object Notification]
+worker|options 5|throws TypeError: Failed to construct 'Notification': The provided value is not of type 'NotificationOptions'.
+worker|options x|throws TypeError: Failed to construct 'Notification': The provided value is not of type 'NotificationOptions'.
+worker|options a function|[object Notification]
+worker|options read|string actions,badge,body,data,dir,icon,image,lang,renotify,requireInteraction,silent,tag,timestamp,vibrate
+worker|the title first|string title,actions
+worker|a member that throws|throws RangeError: mine
+worker|dir string auto|string auto
+worker|dir string ltr|string ltr
+worker|dir string rtl|string rtl
+worker|dir string x|throws TypeError: Failed to construct 'Notification': Failed to read the 'dir' property from 'NotificationOptions': The provided value 'x' is not a valid enum value of type NotificationDirection.
+worker|dir string ""|throws TypeError: Failed to construct 'Notification': Failed to read the 'dir' property from 'NotificationOptions': The provided value '' is not a valid enum value of type NotificationDirection.
+worker|dir undefined|string auto
+worker|dir null|throws TypeError: Failed to construct 'Notification': Failed to read the 'dir' property from 'NotificationOptions': The provided value 'null' is not a valid enum value of type NotificationDirection.
+worker|actions undefined|[object Notification]
+worker|actions null|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The provided value cannot be converted to a sequence.
+worker|actions 5|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The provided value cannot be converted to a sequence.
+worker|actions {}|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The object must have a callable @@iterator property.
+worker|actions []|[object Notification]
+worker|actions [5]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The provided value is not of type 'NotificationAction'.
+worker|actions [null]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': The provided value is not of type 'NotificationAction'.
+worker|actions [{}]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': Failed to read the 'action' property from 'NotificationAction': Required member is undefined.
+worker|actions [{"action":"a"}]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': Failed to read the 'title' property from 'NotificationAction': Required member is undefined.
+worker|actions [{"title":"b"}]|throws TypeError: Failed to construct 'Notification': Failed to read the 'actions' property from 'NotificationOptions': Failed to read the 'action' property from 'NotificationAction': Required member is undefined.
+worker|actions [{"action":"a","title":"b"}]|throws TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+worker|an action read|string action,TypeError
+worker|an action whole read|string action,icon,placeholder,title,type,TypeError
+worker|renotify, no tag|throws TypeError: Failed to construct 'Notification': Notifications which set the renotify flag must specify a non-empty tag.
+worker|renotify, an empty tag|throws TypeError: Failed to construct 'Notification': Notifications which set the renotify flag must specify a non-empty tag.
+worker|renotify, a tag|boolean true
+worker|silent, vibrate|throws TypeError: Failed to construct 'Notification': Silent notifications must not specify vibration patterns.
+worker|silent, vibrate empty|throws TypeError: Failed to construct 'Notification': Silent notifications must not specify vibration patterns.
+worker|silent, vibrate undefined|[object Notification]
+worker|silent undefined|boolean false
+worker|silent null|boolean false
+worker|silent boolean false|boolean false
+worker|silent boolean true|boolean true
+worker|silent number 0|boolean false
+worker|silent string x|boolean true
+worker|vibrate 0|array []
+worker|vibrate 1|array [0]
+worker|vibrate 2|array [200]
+worker|vibrate 3|array [7]
+worker|vibrate 4|array [1]
+worker|vibrate 5|array [10000]
+worker|vibrate 6|array [1]
+worker|vibrate 7|array [0]
+worker|vibrate 8|array [0]
+worker|vibrate 9|array []
+worker|vibrate 10|array [1]
+worker|vibrate 11|array [10000,5,7]
+worker|vibrate 12|array [1]
+worker|vibrate 13|array [1,2,3]
+worker|vibrate 14|array [1,0,3]
+worker|vibrate 15|throws TypeError: Failed to construct 'Notification': Failed to read the 'vibrate' property from 'NotificationOptions': Cannot convert a Symbol value to a number
+worker|vibrate, a long one|string 99 98
+worker|vibrate, an iterable|array [3,4,5]
+worker|vibrate, an iterable that throws|throws RangeError: mine
+worker|timestamp 5|number 5
+worker|timestamp 1.9|number 1
+worker|timestamp -1|number 9223372036854776000
+worker|timestamp -2|number 9223372036854776000
+worker|timestamp 0|number 0
+worker|timestamp NaN|number 0
+worker|timestamp Infinity|number 0
+worker|timestamp 10000000000000000000|number 10000000000000000000
+worker|timestamp 9007199254740992|number 9007199254740992
+worker|timestamp 8640000000000000|number 8640000000000000
+worker|timestamp 18446744073709552000|number 0
+worker|timestamp x|number 0
+worker|timestamp null|number 0
+worker|timestamp now|boolean true
+worker|icon|string ,,,,data:,x,
+worker|badge|string ,,,,data:,x,
+worker|image|string ,,,,data:,x,
+worker|lang string ""|string ""
+worker|lang string fr|string fr
+worker|lang string !!|string !!
+worker|lang string x-y-z|string x-y-z
+worker|data a function|throws DataCloneError(25): Failed to construct 'Notification': function () {} could not be cloned.
+worker|data a symbol|throws DataCloneError(25): Failed to construct 'Notification': Symbol() could not be cloned.
+worker|data undefined|null
+worker|data 5|number 5
+worker|data cloned|string true,true,1
+worker|refused: actions and data|throws TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+worker|refused: actions and silent|throws TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+worker|refused: silent and renotify|throws TypeError: Failed to construct 'Notification': Silent notifications must not specify vibration patterns.
+worker|refused: renotify and data|throws TypeError: Failed to construct 'Notification': Notifications which set the renotify flag must specify a non-empty tag.
+worker|refused: dir and a later getter|throws TypeError: Failed to construct 'Notification': Failed to read the 'dir' property from 'NotificationOptions': The provided value 'x' is not a valid enum value of type NotificationDirection.
+worker|all: title|string 7
+worker|bare: title|string t
+worker|all: dir|string rtl
+worker|bare: dir|string auto
+worker|all: lang|string fr
+worker|bare: lang|string ""
+worker|all: body|string b
+worker|bare: body|string ""
+worker|all: tag|string g
+worker|bare: tag|string ""
+worker|all: icon|string ""
+worker|bare: icon|string ""
+worker|all: badge|string ""
+worker|bare: badge|string ""
+worker|all: image|string ""
+worker|bare: image|string ""
+worker|all: vibrate|array [200,100,200]
+worker|bare: vibrate|array []
+worker|all: timestamp|number 5
+worker|all: renotify|boolean false
+worker|bare: renotify|boolean false
+worker|all: silent|boolean false
+worker|bare: silent|boolean false
+worker|all: requireInteraction|boolean true
+worker|bare: requireInteraction|boolean false
+worker|all: data|null
+worker|bare: data|null
+worker|all: actions|array []
+worker|bare: actions|array []
+worker|all: onclick|null
+worker|bare: onclick|null
+worker|all: onshow|null
+worker|bare: onshow|null
+worker|all: onerror|null
+worker|bare: onerror|null
+worker|all: onclose|null
+worker|bare: onclose|null
+worker|its arrays|string true,true,true,true
+worker|own|string 0 [object Notification]
+worker|a write|string 7
+worker|close()|undefined
+worker|a handler|string true null
+worker|subclassed|string m
+worker|made by Reflect over no prototype|string an object's
+worker|cloned|throws DataCloneError(25): Failed to execute 'structuredClone' on 'WorkerGlobalScope': Notification object could not be cloned.
+worker|a handler set in a microtask|heard
+worker|heard|error,[object Event],true,false,false,false,true,true,2,true > onerror 1 true
+worker|heard, closed at once|error
+worker|the order|made > microtask > a > a microtask > b > timeout

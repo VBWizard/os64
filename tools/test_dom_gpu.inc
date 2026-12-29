@@ -420,6 +420,7 @@ static void gpu_drained_cases(void)
     fixture_free(&f);
 }
 
+#include "test_dom_answers.inc"
 #include "test_dom_webgpu.inc"
 
 static void dom_gpu_cases(void)

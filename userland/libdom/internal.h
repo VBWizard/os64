@@ -899,7 +899,9 @@ enum { D_KIND_WINDOW, D_KIND_WORKER };
  * any of their names. `host` is first, because each name's autoinit holds
  * a pointer to it and the init casts it back; `made` holds the family's
  * interface objects and prototypes once made, NULL until then. */
-typedef enum { D_FAMILY_WEBGL, D_FAMILY_TRUSTED_TYPES, D_FAMILY_WEBGPU, D_FAMILY_COUNT } DFamilyId;
+typedef enum {
+    D_FAMILY_WEBGL, D_FAMILY_TRUSTED_TYPES, D_FAMILY_WEBGPU, D_FAMILY_NOTIFICATION, D_FAMILY_COUNT
+} DFamilyId;
 typedef struct {
     JSAutoInitHost host;
     struct os64_dom *dom;
@@ -1226,8 +1228,8 @@ struct os64_dom {
     DActiveEvent *current_event;
     /* The classes of plain event targets (d_event_target), and each one's
      * resolver, NULL for a class whose opaque is its entry. */
-    JSClassID target_classes[16];
-    int (*target_resolvers[16])(os64_dom_t *, JSContext *, JSValueConst, bool, DValue **);
+    JSClassID target_classes[20];
+    int (*target_resolvers[20])(os64_dom_t *, JSContext *, JSValueConst, bool, DValue **);
     unsigned target_class_count;
     /* EventTarget.prototype, which holds the listener methods every target
      * inherits, and Window.prototype, between the global and it (event.c,
@@ -1368,8 +1370,8 @@ struct os64_dom {
     DValue *storage_event_prototype;
     /* The families (families.c), and what they are made from that a page
      * could change once it runs, taken at their install: the interfaces
-     * outside them that theirs inherit (EventTarget and DOMException only
-     * in a secure context, whose families need them) and
+     * outside them that theirs inherit (DOMException only in a secure
+     * context, whose families need it) and
      * Symbol.toStringTag's atom (released at drain). */
     DFamily families[D_FAMILY_COUNT];
     DValue *family_event_interface, *family_target_interface, *family_exception_interface;
@@ -3968,6 +3970,10 @@ bool d_data_transfer_is(JSValueConst value);
  * is no made family's); drain's part. */
 int d_families_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_family_prototype(os64_dom_t *dom, JSContext *ctx, const char *name);
+/* The prototype an object constructed as `new_target` has: new.target's, or
+ * that of `interface`, a made family's, where a page made that no object. A
+ * new reference, or JS_EXCEPTION. */
+JSValue d_family_constructed(os64_dom_t *dom, JSContext *ctx, JSValueConst new_target, const char *interface);
 /* Makes `id` in `dom`'s realm, `ctx` being that realm's context, unless it
  * is made: 0, or -1 with an exception pending. */
 int d_family_make(os64_dom_t *dom, JSContext *ctx, DFamilyId id);
@@ -4019,9 +4025,50 @@ JSValue d_gpu_error_event_member(JSContext *ctx, JSValueConst self, int argc, JS
                                  JSValue *data);
 /* Whether `value` is a GPUError of any realm. */
 bool d_gpu_error_is(JSValueConst value);
-/* A constructor's TypeError: under the V8 dialect with Blink's prefix,
+/* NOTIFICATIONS, WHERE THE ANSWER IS NO (notification.c). The interface's
+ * bodies, by magic: what each attribute reads, by its index in the object's
+ * record, then close(); and the statics. */
+enum {
+    D_NOTE_TITLE, D_NOTE_DIR, D_NOTE_LANG, D_NOTE_BODY, D_NOTE_TAG, D_NOTE_ICON, D_NOTE_BADGE, D_NOTE_IMAGE,
+    D_NOTE_VIBRATE, D_NOTE_TIMESTAMP, D_NOTE_RENOTIFY, D_NOTE_SILENT, D_NOTE_INTERACTION, D_NOTE_DATA,
+    D_NOTE_ACTIONS, D_NOTE_VALUES,
+    D_NOTE_CLOSE = D_NOTE_VALUES
+};
+enum { D_NOTE_PERMISSION, D_NOTE_MAX_ACTIONS, D_NOTE_REQUEST };
+JSValue d_notification_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+JSValue d_notification_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                              JSValue *data);
+JSValue d_notification_static(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                              JSValue *data);
+/* The Modern Web's row: the class; the name is the family's. */
+int d_notification_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* ARGUMENTS CONVERTED IN CHROME'S WORDS (dictionary.c).
+ * A constructor's TypeError: under the V8 dialect with Blink's prefix,
  * otherwise the reason alone. */
 JSValue d_failed_construct(JSContext *ctx, const char *interface, const char *reason);
+/* What a value is converted for, as the start of a refusal: the operation
+ * `op` of `interface`, or its constructor with no `op`; `dictionary`, the
+ * type whose members are read; and, for a dictionary inside another's
+ * member, `within`, the words that name that member (NULL for none). */
+typedef struct {
+    const char *op, *interface, *dictionary, *within;
+} DAsked;
+/* Each refusal throws a TypeError and answers JS_EXCEPTION: the reason
+ * alone; the reason one member gives; a value that is no dictionary; too
+ * few arguments. */
+JSValue d_asked_refused(JSContext *ctx, const DAsked *asked, const char *reason);
+JSValue d_asked_member_refused(JSContext *ctx, const DAsked *asked, const char *member, const char *why);
+JSValue d_asked_not_of_type(JSContext *ctx, const DAsked *asked);
+JSValue d_asked_too_few(JSContext *ctx, const DAsked *asked, int needed, int argc);
+/* A dictionary member of an enum type, `value` taken: which of `words`
+ * (ending in NULL) it is, or -1 with the refusal pending. */
+int d_asked_enum(JSContext *ctx, const DAsked *asked, const char *member, const char *type,
+                 const char *const *words, JSValue value);
+/* A member no answer depends on, read and converted as its type is, because
+ * a page can see both: a boolean (`type` NULL), or an enum's word. -1 with
+ * an exception pending. */
+int d_asked_read(JSContext *ctx, const DAsked *asked, JSValueConst dictionary, const char *member,
+                 const char *type, const char *const *words);
 /* getContext('webgpu') on the canvas `e` records: its options read, then
  * the canvas's GPUCanvasContext, made at the first ask, or null for a
  * canvas with a 2D context (a new reference). */
@@ -4972,6 +5019,9 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
  * File, and for anything else. d_file_new is d_blob_new's File: `name`
  * (engine memory) taken with the bytes. */
 bool d_blob_file(JSValueConst value, const char **name, int64_t *last_modified);
+/* The wall clock in milliseconds since 1970, 0 when it cannot be read: a
+ * File's or a Notification's time where the page gives none. */
+int64_t d_now_epoch_ms(void);
 JSValue d_file_new(os64_dom_t *dom, JSContext *ctx, DBytes *bytes, char *name, int64_t last_modified);
 /* The URL parser with no base, as postMessage's targetOrigin is parsed:
  * `text` made ready for it as d_url_parse makes its input (the caller still

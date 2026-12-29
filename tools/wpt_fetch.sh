@@ -142,6 +142,7 @@ WPT_DIRS=(
     html/semantics/forms/form-submission-0
     html/semantics/forms/form-submission-target
     beacon
+    notifications
 )
 
 top=$(git rev-parse --show-toplevel)
