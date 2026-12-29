@@ -5,6 +5,7 @@ body { font-family: sans-serif; margin: 24px; max-width: 800px; color: #222; bac
 .row { margin: 8px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
 .good { background: #d8f0d8 } .bad { background: #f6d0d0 }
 .row small { display: block; color: #444; margin-top: 3px }
+#total small { display: block; font-weight: normal; font-size: 15px; margin-top: 6px }
 #total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
 </style></head><body>
 <h1>Calls with very many arguments</h1>
@@ -13,10 +14,15 @@ with pieces of a file, 65,536 values at a time. Most lines below hand over a
 long list, up to yonder's limit of 120,000 values. The others hand over
 more than that, in one call or in calls inside calls, which has to end in an
 error the page can catch, a <b>RangeError</b>.</p>
-<p><b>What to do:</b> wait until the box below stops saying Working, a few
-seconds. It says <b>PASS</b> and every line is green. Then press Reload: the same again. A red line lost some
-of its values or was refused the wrong way. If the page stops answering or
-closes, that is a failure too.</p>
+<p><b>What to do:</b> wait until the box below stops saying Working: a few
+seconds, or up to a few minutes on a slow machine. It says <b>PASS</b> and
+every line is green. Then press Reload: the same again. A red line lost some of its
+values or was refused the wrong way. If the page stops answering or closes,
+that is a failure too. To see the worker's
+lines too, open this page from a server: run <code>tools/pages_serve.py</code>
+on another machine and go to
+<code>http://that-machine:8731/many-arguments.html</code>. Opened from this
+machine's disk, the page runs its own lines alone and says so.</p>
 <div id="total">Working...</div>
 <div id="rows"></div>
 <script>
@@ -71,11 +77,22 @@ function ask(answer) {
         }, 0);
     });
 }
-var EACH = cases().length, ROWS = EACH * 2 + 1, seen = 0, good = 0;
+// The page's own lines are each case's; a worker's are each case's and the one
+// it answers afterwards.
+var OWN = cases().length, ROWS = OWN * 2 + 1, seen = 0, good = 0, alone = 0;
+// The total is given when every line is in, or when a minute has gone by with
+// no new one.
 function finish() {
     var total = document.getElementById("total"), pass = good === ROWS && seen === ROWS;
-    total.textContent = (pass ? "PASS" : "FAIL") + ": " + good + " of " + ROWS + " lines";
+    clearTimeout(late);
+    total.textContent = (pass ? "PASS" : "FAIL") + ": " + good + " of " + ROWS + (alone ? " lines, the page's own" : " lines");
     total.className = pass ? "good" : "bad";
+    if (!alone) return;
+    var why = document.createElement("small");
+    why.textContent = "The " + alone + " lines of a worker did not run. This page was opened from the disk, and a page " +
+        "from the disk may not start a worker. To see them, run tools/pages_serve.py on another machine and open " +
+        "http://that-machine:8731/many-arguments.html here.";
+    total.appendChild(why);
 }
 var late = setTimeout(finish, 60000);
 function row(name, right, says) {
@@ -87,21 +104,38 @@ function row(name, right, says) {
     document.getElementById("rows").appendChild(box);
     seen++;
     if (right) good++;
-    if (seen === EACH) startWorker();
-    if (seen === ROWS) { clearTimeout(late); finish(); }
+    if (seen === OWN) startWorker();
+    if (seen === ROWS) { finish(); return; }
+    clearTimeout(late);
+    late = setTimeout(finish, 60000);
+}
+// A page opened from the disk may not start a worker: the lines a worker would
+// have written are taken out of the count, and the total says so. A page from
+// a server may, so a refusal there is a red line.
+function refused(error) {
+    if (location.protocol === "file:") {
+        alone = ROWS - OWN;
+        ROWS = OWN;
+    } else
+        row("A worker starts", false, "got " + error.name + ": " + error.message);
 }
 var worker;
 function startWorker() {
     var text = cases + "\n" + ask + "\nask(postMessage);\n" +
         "onmessage = function (event) { postMessage('still here: ' + event.data); };";
-    worker = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
+    try {
+        worker = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
+    } catch (error) {
+        refused(error);
+        return;
+    }
     worker.onmessage = function (event) {
         if (typeof event.data === "string") {
             row("The worker answers afterwards", event.data === "still here: hello", event.data);
             return;
         }
         row("A worker: " + event.data.name, event.data.right, event.data.says);
-        if (seen === EACH * 2) worker.postMessage("hello");
+        if (seen === OWN * 2) worker.postMessage("hello");
     };
 }
 ask(function (one) { row("This page: " + one.name, one.right, one.says); });
