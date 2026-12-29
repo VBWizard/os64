@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "file_askers.h"
+#include "local_read.h"
 #include "webfont.h"
 #include "os64/slurp.h"
 
@@ -50,6 +52,11 @@ int64_t os64_write(int32_t handle, const void *buf, size_t len)
     return (int64_t)len;
 }
 
+// libway's preflight cache, which nothing here asks, waits with this.
+void os64_yield(void)
+{
+}
+
 // The record's tap (net_record.h): no case gives the job one.
 void yonder_net_tap_done(struct yonder_net_tap *tap);
 void yonder_net_tap_done(struct yonder_net_tap *tap)
@@ -83,8 +90,11 @@ static uint8_t *slurp(const char *path, size_t *n)
     return b;
 }
 
+// How many files the job opened, there or not.
+static int opened;
 os64_slurp_status_t os64_slurp(const char *path, size_t cap, uint8_t **out, size_t *len)
 {
+    opened++;
     *out = NULL;
     *len = 0;
     size_t n;
@@ -141,6 +151,9 @@ static bool cancelled(void *ctx)
     return cancel_now;
 }
 
+// The address of the page whose font it is.
+static const char *s_page = "https://page.test/";
+
 // The job run once for `url`, the answer checked against what is wanted,
 // and both let go.
 static void run(const char *what, const char *url, bool ok, const char *why, yonder_font_kind_t container,
@@ -149,6 +162,7 @@ static void run(const char *what, const char *url, bool ok, const char *why, yon
     yonder_webfont_job_t *job = os64_calloc(1, sizeof(*job));
     job->kind = YONDER_JOB_FONT;
     snprintf(job->url, sizeof(job->url), "%s", url);
+    way_origin_of(s_page, 1, &job->hooks.metadata.origin);
     void *out = NULL;
     int64_t verdict = yonder_webfont_run(job, cancelled, NULL, &out);
     yonder_webfont_t *f = out;
@@ -176,8 +190,19 @@ int main(int argc, char **argv)
         return 2;
     char file[4096];
     snprintf(file, sizeof(file), "file://%s", argv[1]);
-    run("a file read beside the page", file, true, NULL, YONDER_FONT_SFNT, ttf, ttf_len);
-    run("a file that is not there", "file:///nowhere/at/all.ttf", false, "could not be read", 0, NULL, 0);
+    // A page that may not read a file is told the same of one that is there
+    // and of one that is not, and the reader opens neither.
+    for (size_t i = 0; i < FILE_ASKERS; i++) {
+        s_page = kFileAskers[i].url;
+        bool may = kFileAskers[i].may;
+        int before = opened;
+        run(kFileAskers[i].who, file, may, may ? NULL : YONDER_LOCAL_REFUSED_WHY, YONDER_FONT_SFNT,
+            may ? ttf : NULL, ttf_len);
+        run(kFileAskers[i].who, "file:///nowhere/at/all.ttf", false,
+            may ? "could not be read" : YONDER_LOCAL_REFUSED_WHY, 0, NULL, 0);
+        CHECK(opened == before + (may ? 2 : 0), kFileAskers[i].who);
+    }
+    s_page = "https://page.test/";
     served = ttf, served_len = ttf_len, served_status = 200;
     run("an SFNT fetched", "https://fonts.test/a.ttf", true, NULL, YONDER_FONT_SFNT, ttf, ttf_len);
     served = woff, served_len = woff_len;

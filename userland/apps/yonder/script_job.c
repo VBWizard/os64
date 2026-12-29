@@ -4,9 +4,9 @@
 #include "script_job.h"
 #include "dom/dom.h"
 #include "fetch_job.h"
+#include "local_read.h"
 #include "net_record.h"
 #include "os64/mem.h"
-#include "os64/slurp.h"
 #include "os64/str.h"
 #include "way/origin.h"
 
@@ -112,13 +112,14 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
     }
     // A script beside a page read from disk is a file, with no label but
     // the fallback.
-    if (os64_strlen(j->url) > 7 && os64_memcmp(j->url, "file://", 7) == 0) {
-        uint8_t *bytes = NULL;
-        size_t len = 0;
-        if (os64_slurp(j->url + 7, SCRIPT_SOURCE_MAX, &bytes, &len) != OS64_SLURP_OK)
+    uint8_t *file = NULL;
+    size_t file_len = 0;
+    yonder_local_t local = yonder_local_read(&j->hooks, j->url, SCRIPT_SOURCE_MAX, &file, &file_len);
+    if (local != YONDER_LOCAL_NONE) {
+        if (local != YONDER_LOCAL_READ)
             return 0;
-        s->source = yonder_script_decode(bytes, len, NULL, j->fallback, &s->length);
-        os64_free(bytes);
+        s->source = yonder_script_decode(file, file_len, NULL, j->fallback, &s->length);
+        os64_free(file);
         s->ok = s->source != NULL;
         return s->ok ? 1 : 0;
     }

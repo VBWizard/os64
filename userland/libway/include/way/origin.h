@@ -73,6 +73,21 @@ bool way_origin_same_site(const way_origin_t *a, const way_origin_t *b);
 // "null" for an opaque origin; "scheme://host" with ":port" only when it is
 // not the scheme's default. False when it does not fit in `cap`.
 bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap);
+// Whether `url` names a file on this machine that a document (or a worker)
+// of origin `asker` may not reach: a file is for an asker whose origin is
+// itself a file's (`file`), so a page from the network reaches none, nor
+// does a sandboxed or a data: document, whoever made it, while an
+// about:blank or srcdoc document has its creator's origin and its answer.
+// This is what keeps a page from running, showing or measuring what is on
+// the disk: whatever reads a file for a page asks it, of the address it is
+// about to open. An unknown asker (NULL) is refused; an address of any
+// other scheme is not this rule's to refuse.
+bool way_file_refused(const way_origin_t *asker, const char *url);
+// Whether anybody filled `o` in: way_origin_of leaves no origin all zeros,
+// so one that is was forgotten by its maker. way_file_refused refuses it as
+// it refuses a page from the network, which does not say that it was
+// forgotten; this does.
+bool way_origin_named(const way_origin_t *o);
 // The default port of a special scheme with a host (ftp, http, https, ws,
 // wss); 0 for any other scheme. A tuple origin's port equal to it is the
 // port a URL leaves out.
