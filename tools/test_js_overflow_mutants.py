@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Break what libjs patch 0075 says of a stack that ran out, one rule at a
-time: each mutant must fail tools/test_js_overflow_host.sh; one that builds
+"""Break what libjs patches 0075 and 0076 say of a stack that ran out and of
+how many arguments a call takes, one rule at a time: each mutant must fail tools/test_js_overflow_host.sh; one that builds
 no longer is not a catch.
 
     tools/mutants_parallel.py test_js_overflow_mutants.py:4
     tools/mutants_parallel.py test_js_overflow_mutants.py:2 --only name-one,name-two
 
-A mutant edits the patch, so it keeps each hunk's line counts, and it
+A mutant edits a patch, so it keeps each hunk's line counts, and it
 carries the patch's new hash into the manifest, or the build refuses the
-patch before any case runs. Direct execution restores both files' exact
+patch before any case runs. Direct execution restores the files' exact
 bytes after each case, including on interruption.
 """
 import argparse
@@ -24,13 +24,14 @@ args = parser.parse_args()
 root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 PATCH = 'userland/libjs/patches/0075-stack-overflow-range-error.patch'
+LIMIT = 'userland/libjs/patches/0076-call-arguments-limit.patch'
 MANIFEST = 'userland/libjs/manifest.json'
 SUITE = 'tools/test_js_overflow_host.sh'
 CASE_SECONDS = 900
 CHECK = '+    if (s->stack_overflow || js_check_stack_overflow(s->ctx->rt, 0)) {\n'
 THROW = '+        return js_parse_stack_overflow(s);\n'
 
-sources = {path: (root / path).read_bytes() for path in (PATCH, MANIFEST)}
+sources = {path: (root / path).read_bytes() for path in (PATCH, LIMIT, MANIFEST)}
 patch_text = sources[PATCH].decode()
 # The parser's check stands before JSON's.
 parser_at = patch_text.index(CHECK)
@@ -52,20 +53,39 @@ mutants = [
     ('literal-reads-an-old-mark', '+            s->ctx->rt->regexp_stack_overflow = FALSE;\n',
      '+            (void)s->ctx->rt->regexp_stack_overflow;\n'),
     ('mark-never-left', '+    ctx->rt->regexp_stack_overflow = TRUE;\n', '+    ctx->rt->regexp_stack_overflow = FALSE;\n'),
-    ('many-arguments-in-quickjss-words', '+        if (js_v8(ctx))\n', '+        if (0 && js_v8(ctx))\n'),
-    ('many-arguments-in-v8s-words-by-default', '+        if (js_v8(ctx))\n', '+        if (1 || js_v8(ctx))\n'),
+    # 0075 writes the next two's line and 0076 reads it, so 0076 changes it.
+    ('many-arguments-in-quickjss-words', '         if (js_v8(ctx))\n',
+     '-        if (js_v8(ctx))\n+        if (0 && js_v8(ctx))\n', LIMIT),
+    ('many-arguments-in-v8s-words-by-default', '         if (js_v8(ctx))\n',
+     '-        if (js_v8(ctx))\n+        if (1 || js_v8(ctx))\n', LIMIT),
+    ('limit-the-locals', '+    if (len64 > JS_MAX_CALL_ARGS) {\n', '+    if (len64 > JS_MAX_LOCAL_VARS) {\n', LIMIT),
+    ('limit-one-more', '+    if (len64 > JS_MAX_CALL_ARGS) {\n', '+    if (len64 > JS_MAX_CALL_ARGS + 1) {\n', LIMIT),
+    ('bound-list-on-the-stack', '+#define JS_BOUND_STACK_ARGS 1024\n', '+#define JS_BOUND_STACK_ARGS (1 << 30)\n', LIMIT),
+    ('bound-chain-unchecked', '+        if (js_check_stack_overflow(ctx->rt, 0) ||\n',
+     '+        if ((0 && js_check_stack_overflow(ctx->rt, 0)) ||\n', LIMIT),
+    ('bound-short-chain-unchecked', '+        if (js_check_stack_overflow(ctx->rt, sizeof(JSValue) * arg_count))\n',
+     '+        if (0 && js_check_stack_overflow(ctx->rt, sizeof(JSValue) * arg_count))\n', LIMIT),
+    ('held-bound-one-more', '+#define JS_MAX_HELD_ARGS 480000\n', '+#define JS_MAX_HELD_ARGS 480001\n', LIMIT),
+    ('held-bound-one-fewer', '+#define JS_MAX_HELD_ARGS 480000\n', '+#define JS_MAX_HELD_ARGS 479999\n', LIMIT),
+    ('held-list-never-taken-off', '+    ctx->rt->held_args -= len;\n', '+    (void)0;\n', LIMIT),
+    ('held-list-half-made-kept', '+                ctx->rt->held_args -= len - i;\n', '+                (void)0;\n', LIMIT),
+    ('held-own-values-uncounted', '+        own_count = bf->argc;\n', '+        own_count = 0;\n', LIMIT),
+    ('held-own-values-kept', '+        ctx->rt->held_args -= own_count;\n', '+        (void)0;\n', LIMIT),
+    ('bound-list-kept', '+        js_free(ctx, arg_heap);\n', '+        (void)0;\n', LIMIT),
+    ('bound-refusal-unseen', '+        if (!arg_heap)\n', '+        if (0 && !arg_heap)\n', LIMIT),
 ]
 failed = False
-for name, old, new in mutants:
+for name, old, new, *where in mutants:
+    target = where[0] if where else PATCH
     if args.only and not any(part in name for part in args.only.split(',')):
         continue
-    text = sources[PATCH].decode()
+    text = sources[target].decode()
     if text.count(old) != 1:
-        raise SystemExit(f'{name}: expected one mutation site in {PATCH}, got {text.count(old)}')
+        raise SystemExit(f'{name}: expected one mutation site in {target}, got {text.count(old)}')
     try:
-        (root / PATCH).write_text(text.replace(old, new))
-        was = hashlib.sha256(sources[PATCH]).hexdigest()
-        now = hashlib.sha256((root / PATCH).read_bytes()).hexdigest()
+        (root / target).write_text(text.replace(old, new))
+        was = hashlib.sha256(sources[target]).hexdigest()
+        now = hashlib.sha256((root / target).read_bytes()).hexdigest()
         (root / MANIFEST).write_text(sources[MANIFEST].decode().replace(was, now))
         with (args.logs / f'{name}.log').open('w') as log:
             try:
@@ -88,7 +108,7 @@ for name, old, new in mutants:
         print(f'{name}: {verdict}', flush=True)
         failed |= verdict != 'caught'
     finally:
-        for touched in (PATCH, MANIFEST):
+        for touched in (target, MANIFEST):
             (root / touched).write_bytes(sources[touched])
             if (root / touched).read_bytes() != sources[touched]:
                 raise SystemExit(f'{touched}: restoration failed')
