@@ -5125,6 +5125,33 @@ static void poster_slot_bell(void) {
           "poster: the layout makes the slot, and its bell is a syscall the host refuses");
     probe_drop();
 }
+/* How a poster is asked for: with no CORS under HTML's rule whatever the
+ * video's crossorigin says, and as it says under an agent whose browser
+ * follows it; a data: one has no server to ask either way. */
+static void poster_request_mode(void) {
+    static const way_identity_t follows={.poster_cors=true};
+    static const struct{const char *word,*poster;unsigned mode;} rows[]={
+        {"","p.png",0},{"crossorigin","p.png",4},{"crossorigin=anonymous","p.png",4},
+        {"crossorigin=Use-Credentials","p.png",5},{"crossorigin=other","p.png",4},
+        {"crossorigin","data:image/png,x",0}};
+    const way_identity_t *was=g.way.identity;
+    for(int follow=0;follow<2;follow++)
+        for(size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+            char html[200];
+            snprintf(html,sizeof(html),"<video id=v %s poster='%s' width=320 height=180></video>",rows[i].word,
+                     rows[i].poster);
+            probe_page(html,false);
+            g.way.identity=follow?&follows:NULL;
+            (void)poster_seen(&g.page,probe_id("v"));
+            posters_turn();
+            PosterSlot *slot=poster_seen(&g.page,probe_id("v"));
+            check(slot!=NULL && slot->pic>=0 && g.page.pics[slot->pic].request_key==(follow?rows[i].mode:0),
+                  follow?"poster: an agent that follows the video's word asks as it says":
+                         "poster: any other asks with no CORS whatever the word");
+            probe_drop();
+        }
+    g.way.identity=was;
+}
 static void input_select_dropdown(void) {
     probe_page("<select id=sort><option value=az>Name (A to Z)<option value=za>Name (Z to A)"
         "<option disabled>Retired<option value=lohi>Price (low to high)</select>"
@@ -5253,6 +5280,7 @@ static void input_cases(void) {
     input_validation();
     input_button_width();
     poster_slot_bell();
+    poster_request_mode();
     input_select_dropdown();
 }
 

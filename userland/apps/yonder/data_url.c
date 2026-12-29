@@ -1,6 +1,5 @@
 // data_url.c — Fetch § 6's data: URL processor (fetch_job.h declares it):
-// pure, so the script job and the host's tests take it without the rest
-// of the fetch job.
+// pure, so any thread takes it, and without the rest of the fetch job.
 
 #include <stddef.h>
 
