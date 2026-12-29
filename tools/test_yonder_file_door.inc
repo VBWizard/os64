@@ -212,6 +212,7 @@ static const door_shut_t kDoorsShut[]={
     {"an XMLHttpRequest","","var x=new XMLHttpRequest;x.open('GET','file:///doors/t.txt');x.send()","file:///doors/t.txt",true},
     {"a module","","var s=document.createElement('script');s.type='module';s.src='file:///doors/m.js';document.body.appendChild(s)",
      NULL,true},
+    {"a worker's own script","","try{new Worker('file:///doors/m.js')}catch(e){}",NULL,true},
 };
 /* `markup` put at the end of the page on screen, then `script` run in it. */
 static bool door_put(const char *markup, const char *script) {
