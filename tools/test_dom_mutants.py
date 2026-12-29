@@ -331,7 +331,7 @@ mutants = [
     ('turn-quiet-after-a-find', 'turn', 'canvas_image', '    if(owed||stop)return owed;', '    if(owed||stop){dom->image_quiet=quiet;return owed;}'),
     ('turn-quiet-unchecked', 'turn', 'canvas_image', '    if(quiet && quiet==dom->image_quiet)return false;', '    (void)0;'),
     ('turn-images-oldest-first', 'turn', 'canvas_image', 'owed=image_owed(dom,storage->images[k-1],node,failed,consume,&stop);', 'owed=image_owed(dom,storage->images[storage->nimages-k],node,failed,consume,&stop);'),
-    ('turn-image-visits-uncounted', 'turn', 'canvas_image', '    dom->checks_visited+=visited;\n    if(owed||stop)return owed;', '    if(owed||stop)return owed;'),
+    ('turn-image-visits-uncounted', 'turn', 'canvas_image', '        dom->checks_visited+=visited;\n        if(owed||stop)return owed;', '        if(owed||stop)return owed;'),
     ('turn-canvas-untouched-by-a-method', 'turn', 'canvas', '    JSValue result = body(ctx, dom, e, argc, argv, magic);\n    d_canvas_touch(e);', '    JSValue result = body(ctx, dom, e, argc, argv, magic);'),
     ('turn-canvas-untouched-by-a-new-size', 'turn', 'canvas', '        e->more->canvas_reset_pending = true;\n        d_canvas_touch(e);', '        e->more->canvas_reset_pending = true;'),
     ('turn-canvas-never-leaves', 'turn', 'canvas', '            if (tell) {\n                storage->canvases[kept++] = e;', '            if (true) {\n                storage->canvases[kept++] = e;'),
