@@ -1241,7 +1241,7 @@ void os64_dom_set_member_asked(os64_dom_t *dom,
  * a page gave a promise or a timer as its callback), which the engine
  * cannot tell from libdom's own call. Who asks is judged the same way for
  * the questions the two ask hooks hear. It names the
- * watched objects from the member census's table, so it hears them only
+ * watched objects as the member census does, so it hears them only
  * while that hook is installed, and window only while a global-miss hook
  * is set. The name is borrowed for the call, and `heard` must not enter
  * JS. NULL stops it. Install outside callbacks, after the global-miss

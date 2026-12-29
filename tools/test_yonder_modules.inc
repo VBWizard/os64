@@ -436,6 +436,7 @@ static void import_map_base_case(void) {
     request_drop();
 }
 
+#ifndef YONDER_HOST_FAKES_ONLY    /* frames_js is this suite's own */
 /* import.meta.resolve: what each specifier means in the page's own module,
  * in /sub/m.js and in a blob's or a data: module, through the page's import
  * map as an import's own; and the words of each refusal under yonder's
@@ -535,6 +536,7 @@ static void module_meta_resolve_case(void) {
 }
 #undef RELATIVE_WORDS
 #undef BASE_WORDS
+#endif
 
 /* Where a module failed (scripts.c's yonder_scripts_failure): a module is
  * compiled under its address, so a place in its own source is the line
@@ -685,7 +687,9 @@ static void module_cases(void) {
     module_graph_case();
     module_order_case();
     module_dynamic_case();
+#ifndef YONDER_HOST_FAKES_ONLY
     module_meta_resolve_case();
+#endif
     module_classic_import_case();
     module_failure_case();
     static void (*const await_cases[])(void) = {

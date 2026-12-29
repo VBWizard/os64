@@ -6,10 +6,10 @@
 # Import maps (MODERN_WEB.md § Import maps, as built). Each fails with the
 # switch off; the four not-as-classic-script passes not listed here pass
 # either way, each a test that a map never runs as a script. What still
-# fails: the data-driven pages, which need an iframe and
-# import.meta.resolve (tools/test_importmap_host.sh runs their cases
-# instead), import.meta.resolve itself, a script element's error event,
-# workers, CSP (which yonder does not enforce, so its refusals pass
+# fails: the data-driven pages, which need an iframe (they pass with
+# --frames but for the URL grammar's; tools/test_importmap_host.sh runs
+# their cases without one), a map asked in the task that connected it,
+# integrity, CSP (which yonder does not enforce, so its refusals pass
 # nothing), and the .sub.html pages, which build their documents in
 # iframes.
 acquiring/dynamic-import.html	A dynamic import succeeds
@@ -31,9 +31,15 @@ multiple-import-maps/scope-ordering.html	More specific scope from second import 
 multiple-import-maps/url-resolution-conflict.html	Second import map should not override same resolved URL
 multiple-import-maps/with-errors.html	Second import map should be used for resolution even after an import map with errors
 not-overridden/dynamic.html	Initial import before import map
+not-overridden/external-script-bare-descendent.html	Resolution after import map should be redefined for non-prefixes
+not-overridden/external-script-bare-descendent.html	Resolution after import map should not be redefined
+not-overridden/external-script-bare-descendent.html	Resolution after import map should not be redefined for bare prefixes or exact matches
+not-overridden/external-script-descendent-with-scope.html	Testing descendent resolution with scopes
+not-overridden/external-script-descendent.html	Resolution after import map should not be redefined
 not-overridden/failed-resolution.html	Rules for failed resolution are not dropped
 not-overridden/integrity.html	Static script loaded as its integrity check passed
 not-overridden/prefix.html	Initial import before import map
+not-overridden/script-descendent.html	Resolution after import map should not be redefined
 not-overridden/url-resolution-conflict.html	import map should not override already resolved URL, even if spelled differently
 script-supports-importmap.html	HTMLScriptElement.supports returns false for unsupported types
 script-supports-importmap.html	HTMLScriptElement.supports returns true for 'importmap'
@@ -66,9 +72,15 @@ not-as-classic-script.html	Import maps shouldn't be executed as scripts
 not-as-classic-script.html	Import maps shouldn't be executed as scripts after changing type
 not-as-classic-script.html	Import maps shouldn't be parsed as scripts
 not-overridden/dynamic.html	Initial import before import map
+not-overridden/external-script-bare-descendent.html	Resolution after import map should be redefined for non-prefixes
+not-overridden/external-script-bare-descendent.html	Resolution after import map should not be redefined
+not-overridden/external-script-bare-descendent.html	Resolution after import map should not be redefined for bare prefixes or exact matches
+not-overridden/external-script-descendent-with-scope.html	Testing descendent resolution with scopes
+not-overridden/external-script-descendent.html	Resolution after import map should not be redefined
 not-overridden/failed-resolution.html	Rules for failed resolution are not dropped
 not-overridden/integrity.html	Static script loaded as its integrity check passed
 not-overridden/prefix.html	Initial import before import map
+not-overridden/script-descendent.html	Resolution after import map should not be redefined
 not-overridden/url-resolution-conflict.html	import map should not override already resolved URL, even if spelled differently
 script-supports-importmap.html	HTMLScriptElement.supports returns false for unsupported types
 script-supports-importmap.html	HTMLScriptElement.supports returns true for 'importmap'

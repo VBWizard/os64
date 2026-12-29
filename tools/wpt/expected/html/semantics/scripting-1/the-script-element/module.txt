@@ -64,6 +64,11 @@ execorder.html	Unordered module script execution (dynamic, unordered #1)
 execorder.html	Unordered module script execution (dynamic, unordered #2)
 execorder.html	Unordered module script execution (parsed, unordered #1)
 execorder.html	Unordered module script execution (parsed, unordered #2)
+import-meta/import-meta-resolve-importmap.html	Testing the ToString() step of import.meta.resolve() via import maps
+import-meta/import-meta-resolve-importmap.html	import(import.meta.resolve(x)) can be different from import(x)
+import-meta/import-meta-resolve-importmap.html	import.meta.resolve() given an import mapped  URL-like specifier
+import-meta/import-meta-resolve-importmap.html	import.meta.resolve() given an import mapped bare specifier
+import-meta/import-meta-resolve-multiple-scripts.html	import.meta.resolve resolves URLs relative to the import.meta.url, not relative to the active script when it is called: another module script
 import-meta/import-meta-url.html	import.meta.url in a dependent external script
 import-meta/import-meta-url.html	import.meta.url in a root external script
 import-meta/import-meta-url.html	import.meta.url in a root inline script
@@ -218,6 +223,11 @@ execorder.html	Unordered module script execution (parsed, unordered #1)
 execorder.html	Unordered module script execution (parsed, unordered #2)
 fetch-error-1.html	Test that failure to fetch root leads to error event on script.
 fetch-error-2.html	Test that failure to fetch dependency leads to error event on script.
+import-meta/import-meta-resolve-importmap.html	Testing the ToString() step of import.meta.resolve() via import maps
+import-meta/import-meta-resolve-importmap.html	import(import.meta.resolve(x)) can be different from import(x)
+import-meta/import-meta-resolve-importmap.html	import.meta.resolve() given an import mapped  URL-like specifier
+import-meta/import-meta-resolve-importmap.html	import.meta.resolve() given an import mapped bare specifier
+import-meta/import-meta-resolve-multiple-scripts.html	import.meta.resolve resolves URLs relative to the import.meta.url, not relative to the active script when it is called: another module script
 import-meta/import-meta-url.html	import.meta.url in a dependent external script
 import-meta/import-meta-url.html	import.meta.url in a root external script
 import-meta/import-meta-url.html	import.meta.url in a root inline script
