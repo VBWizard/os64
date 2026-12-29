@@ -6493,8 +6493,7 @@ static void frame_count_join(Page *c)
 // that has met its own conditions (frames_wait_set) and has not departed
 // is owed its `load` (page_load_owe), unless its own scripts still hold it
 // (page_load_act), whose last turn fires it; a frame parent's own load step
-// may be ready, which its
-// turn judges (frame_load_ready). With its tree heard the pass's close
+// may be ready, which its turn judges (frame_load_ready). With its tree heard the pass's close
 // rings for that turn (s_frames_look); unheard, the root's mark asks the
 // frames' turn. A count below zero is a broken rule: counted in
 // s_frames_count_broken, which the host's tripwire reads, and held at
@@ -8815,8 +8814,8 @@ static bool frame_written_holds(const os64_html_document_t *doc)
 // inside the call (`out->end`; libdom moves the readiness to "complete"
 // whatever is held): DOMContentLoaded unless deferred scripts hold it,
 // then the load unless an `async` script is still to run, what
-// frame_load_ready waits for holds it or
-// frame_written_holds keeps it for later, and the iframe's load with it
+// frame_load_ready waits for holds it or frame_written_holds keeps it for
+// later, and the iframe's load with it
 // unless the document's mute flag is up (Page.frame_load_muted). What is
 // held is owed as the frame's tasks (an iframe load owed for a muted
 // document is taken and heard by nobody: frame_element_load_task; a load
@@ -14806,8 +14805,8 @@ static bool session_holds(bool back, uint64_t entry)
 
 // A root's `load`, at window: after its sheets' wait, not after its
 // pictures (DOM_D7.md § Booked), after its `async` scripts (load_order.h)
-// and after the frames its wait counted (frames_wait_begin). The document reads as its target, as HTML's legacy
-// target override has it. `shown`: the page is the one on screen, whose
+// and after the frames its wait counted (frames_wait_begin). The document
+// reads as its target, as HTML's legacy target override has it. `shown`: the page is the one on screen, whose
 // status line may say again what its scripts said.
 static void page_load_fire(Page *p, bool shown)
 {
@@ -31277,31 +31276,6 @@ static bool realms_frames(Page *root, bool after, PassClock *clock, const char *
     return false;
 }
 
-typedef enum { REALMS_NONE, REALMS_RAN, REALMS_SAID } realms_ran_t;
-
-// A ROOT AND ITS FRAMES, ONE TASK (F7B3_RULINGS.md §§ 1 and 3): the pass's
-// one ordinary task for the page on screen (script_turn), the page
-// arriving (stream_task) and the page waiting for its sheets (coming_turn),
-// `root` the root's Page (NULL for a host no page holds), offered in the
-// rotation's order: the frames after the last runner, the root, the frames
-// up to the last runner (realms_frames). A frame's turn is its queued
-// task; the root's is the sequence it always ran: cleanup, a history event
-// (which says itself: REALMS_SAID, its asks reaching the page on screen
-// when `shown`), and for the page on screen's turn (`view`) the view's
-// event, then ordinary_task, or while the page's load is in hand what its
-// order says (page_load_turn).
-//
-// A PASS ENDS WITHOUT A TASK ONLY WHEN NO REALM HAS ONE DUE. A realm whose
-// work was due can still run nothing (a frame whose due messages nobody
-// hears is only rid of them), so a turn that runs nothing hands the pass
-// to the next realm in the order, and so on until one runs a task or each
-// has had its turn. Going on is sound because a turn that runs nothing
-// runs no script: the tree, the order and the pass's reading of the clock
-// are what they were when the walk began, so the choice is still made
-// before any script runs. Each realm is offered the pass at most once, so
-// the walk ends. Stopping at the first realm found due instead would leave
-// the realms after it waiting for an unrelated wake, since nothing ran to
-// ring the bell. REALMS_RAN leaves `what` and `out` for the caller to say.
 // A ROOT'S TURN WHILE ITS LOAD IS IN HAND (load_order.h; the stream moves it
 // up to DOMContentLoaded, stream_order, and this from there): the queued
 // tasks a stage waits for, one deferred script, one `async` one, and the
@@ -31359,6 +31333,31 @@ static page_turn_t page_load_turn(Page *root, yonder_scripts_t *host, bool shown
     return TURN_RAN;
 }
 
+typedef enum { REALMS_NONE, REALMS_RAN, REALMS_SAID } realms_ran_t;
+
+// A ROOT AND ITS FRAMES, ONE TASK (F7B3_RULINGS.md §§ 1 and 3): the pass's
+// one ordinary task for the page on screen (script_turn), the page
+// arriving (stream_task) and the page waiting for its sheets (coming_turn),
+// `root` the root's Page (NULL for a host no page holds), offered in the
+// rotation's order: the frames after the last runner, the root, the frames
+// up to the last runner (realms_frames). A frame's turn is its queued
+// task; the root's is the sequence it always ran: cleanup, a history event
+// (which says itself: REALMS_SAID, its asks reaching the page on screen
+// when `shown`), and for the page on screen's turn (`view`) the view's
+// event, then ordinary_task, or while the page's load is in hand what its
+// order says (page_load_turn).
+//
+// A PASS ENDS WITHOUT A TASK ONLY WHEN NO REALM HAS ONE DUE. A realm whose
+// work was due can still run nothing (a frame whose due messages nobody
+// hears is only rid of them), so a turn that runs nothing hands the pass
+// to the next realm in the order, and so on until one runs a task or each
+// has had its turn. Going on is sound because a turn that runs nothing
+// runs no script: the tree, the order and the pass's reading of the clock
+// are what they were when the walk began, so the choice is still made
+// before any script runs. Each realm is offered the pass at most once, so
+// the walk ends. Stopping at the first realm found due instead would leave
+// the realms after it waiting for an unrelated wake, since nothing ran to
+// ring the bell. REALMS_RAN leaves `what` and `out` for the caller to say.
 static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, bool shown, PassClock *clock,
                                 const char **what, os64_js_outcome_t *out)
 {
