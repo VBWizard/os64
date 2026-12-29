@@ -35,7 +35,8 @@ ISE is a rejection with InvalidStateError.
 | an img that is broken | ISE, "in the 'broken' state" | the same |
 | an img with no src, one still on its way, one in a document with no window | ISE, "not usable" | the same |
 | an img given another src after the call | the picture it had | the same |
-| an img of an SVG with a size | that size; with a size asked, drawn at it | the same |
+| an img of an SVG with a size | that size; with a size asked, drawn at it | the same, drawn once; ISE where the drawing itself would pass 8 million pixels, which a cut of a larger SVG does (DEBTS.md) |
+| an img of an SVG whose view box has no width or height | a clear bitmap | the same |
 | an img of an SVG with no size of its own | ISE unless both sides are asked; then a clear bitmap | ISE; then drawn, as Firefox draws it (DIVERGENCES.md) |
 | an img of an SVG no pixels wide or high | ISE | the same |
 | a Blob or a File | its bytes decide, its type is not read; ISE for a damaged picture, for an SVG, for text and for none | the same |

@@ -10,10 +10,14 @@
 
 enum {
     WORKERS = 2,
-    BUDGET = 256u << 20,        // the bytes and pixels of every job out
-    RESERVE = 96u << 20,        // what one may take
+    BUDGET = 256u << 20,        // what the decodes running at once are charged
+    RESERVE = 96u << 20,        // the charge of one, and the most bytes one takes
     MAX_JOBS = 32,              // over every page of the window
 };
+// The pool's budget covers a decode from a worker's taking it to its reaping.
+// The bytes of one that waits, and the pixels of one reaped and not yet
+// released, are outside it: MAX_JOBS and libdom's own count of the jobs a
+// window has out bound those.
 
 typedef struct Decode Decode;
 typedef struct {

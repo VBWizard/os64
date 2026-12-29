@@ -8,7 +8,8 @@ typedef enum { OS64_DOM_IMAGE_PENDING, OS64_DOM_IMAGE_READY, OS64_DOM_IMAGE_BROK
                OS64_DOM_IMAGE_REFUSED } os64_dom_image_status_t;
 /* A synchronous read-only image loan. acquire does not enter script. READY
  * supplies source raster dimensions and origin-clean status; pixels=true also
- * asks for sRGB pixels. density (zero-initialized providers default to 1 unless
+ * asks for sRGB pixels, which are NULL, whatever the dimensions, for a
+ * picture that draws nothing. density (zero-initialized providers default to 1 unless
  * density_set) converts source pixels to natural CSS dimensions. release is
  * called for every acquire, including status-only queries and refusal. Providers
  * must keep the view stable until release and may not lend decoder-private

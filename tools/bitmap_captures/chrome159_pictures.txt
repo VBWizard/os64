@@ -108,6 +108,27 @@ window|img, svg 1em wide and high, 8 high|8x8 [255,0,0,255 0,255,0,255 0,0,255,2
 window|img, svg 1em wide and high, 8 by 8|8x8 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
 window|img, svg 1em wide and high, cut 0 0 4 4|4x4 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
 window|img, svg 1em wide and high, cut 0 0 4 4, 8 by 8|8x8 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|img, svg 4 by 4, a view box of no size|4x4 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|Blob, svg 4 by 4, a view box of no size|rejects InvalidStateError(11): The source image could not be decoded.
+window|img, svg 4 by 4, a view box of no size, 8 wide|8x8 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|img, svg 4 by 4, a view box of no size, 8 high|8x8 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|img, svg 4 by 4, a view box of no size, 8 by 8|8x8 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|img, svg 4 by 4, a view box of no size, cut 0 0 4 4|4x4 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|img, svg 4 by 4, a view box of no size, cut 0 0 4 4, 8 by 8|8x8 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|img, svg with a view box of no size alone|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The image element contains an SVG image without natural dimensions, and no resize options are specified.
+window|Blob, svg with a view box of no size alone|rejects InvalidStateError(11): The source image could not be decoded.
+window|img, svg with a view box of no size alone, 8 wide|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The image element contains an SVG image without natural dimensions, and no resize options are specified.
+window|img, svg with a view box of no size alone, 8 high|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The image element contains an SVG image without natural dimensions, and no resize options are specified.
+window|img, svg with a view box of no size alone, 8 by 8|8x8 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|img, svg with a view box of no size alone, cut 0 0 4 4|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The image element contains an SVG image without natural dimensions, and no resize options are specified.
+window|img, svg with a view box of no size alone, cut 0 0 4 4, 8 by 8|8x8 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|img, svg 4000 by 4000, a view box of 4|4000x4000 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|Blob, svg 4000 by 4000, a view box of 4|rejects InvalidStateError(11): The source image could not be decoded.
+window|img, svg 4000 by 4000, a view box of 4, 8 wide|8x8 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|img, svg 4000 by 4000, a view box of 4, 8 high|8x8 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|img, svg 4000 by 4000, a view box of 4, 8 by 8|8x8 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|img, svg 4000 by 4000, a view box of 4, cut 0 0 4 4|4x4 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|img, svg 4000 by 4000, a view box of 4, cut 0 0 4 4, 8 by 8|8x8 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
 window|Blob of a png with no type|4x4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
 window|Blob of a png typed image/jpeg|4x4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
 window|Blob of a png typed image/svg+xml|4x4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]

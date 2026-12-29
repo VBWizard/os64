@@ -183,6 +183,12 @@ static DKept *pixels_made(os64_dom_t *dom, const DBitmapSource *source, const DB
     DKept *made = d_kept_new_whole(dom, (size_t)to_w * (size_t)to_h * 4);
     if (made == NULL) return NULL;
     uint32_t *out = (uint32_t *)d_kept_room(made);
+    /* A picture that draws nothing (an SVG whose view box is empty) is lent
+     * with no pixels, and is clear. */
+    if (s->pixels == NULL) {
+        os64_memset(out, 0, (size_t)to_w * (size_t)to_h * 4);
+        return made;
+    }
     if (to_w == w && to_h == h) {
         rectangle_read(source, x, y, w, h, asked->flip, out);
         return made;
@@ -426,42 +432,54 @@ static JSValue from_image(os64_dom_t *dom, JSContext *ctx, JSContext *made, cons
     if (live.is != D_OWNER_LIVE) return live.is == D_OWNER_INERT ? unusable(ctx) : JS_EXCEPTION;
     os64_dom_image_view_t view;
     DImageLoan loan;
-    os64_dom_image_status_t status = d_image_borrow(shown, node, 0, 0, &view, &loan);
+    /* What the img shows is asked first, and its pixels once the size they
+     * are wanted at is known: an SVG is drawn once, and one too large to
+     * draw at its own size can still be drawn at a smaller. */
+    os64_dom_image_status_t status = d_image_borrow(shown, node, false, 0, 0, &view, &loan);
     JSValue bitmap;
     if (view.pending || view.empty || status == OS64_DOM_IMAGE_PENDING) bitmap = unusable(ctx);
     else if (status == OS64_DOM_IMAGE_BROKEN)
         bitmap = refused(ctx, "InvalidStateError", "The HTMLImageElement provided is in the 'broken' state.");
     else if (view.vector && (view.surface.width == 0 || view.surface.height == 0))
         /* One of no width or height is refused as such, whatever is asked
-         * of it; its host drew nothing. */
+         * of it. */
         bitmap = bitmap_from(dom, ctx, made, &(DBitmapSource){view.surface, false, view.origin_clean}, asked);
-    else if (status != OS64_DOM_IMAGE_READY || view.rows_missing)
+    else if (status != OS64_DOM_IMAGE_READY || view.rows_missing) {
+        if (status == OS64_DOM_IMAGE_REFUSED) refusal_told(dom, 0, 0, "from an img whose picture is not kept");
         bitmap = refused(ctx, "InvalidStateError", "The ImageBitmap could not be allocated.");
-    else if (view.no_size && (asked->to_w == 0 || asked->to_h == 0))
+    } else if (view.no_size && (asked->to_w == 0 || asked->to_h == 0))
         bitmap = refused(ctx, "InvalidStateError", "The image element contains an SVG image without natural "
                                                    "dimensions, and no resize options are specified.");
     else {
         /* An SVG with a size, whole, is drawn at the size asked. One with
          * none takes the size asked as its own, and a rectangle is cut
          * from it at that size (DIVERGENCES.md: Chrome 159's is clear). */
-        const draw2d_surface_t *s = &view.surface;
-        uint64_t to_w = asked->to_w, to_h = asked->to_h;
-        bool whole = !asked->cut || (asked->x == 0 && asked->y == 0 && asked->w == s->width && asked->h == s->height);
-        if (!view.no_size && s->width != 0 && s->height != 0) size_asked(asked, s->width, s->height, &to_w, &to_h);
+        uint32_t w = view.surface.width, h = view.surface.height;
+        uint64_t to_w = w, to_h = h;
+        bool vector = view.vector, redrawn = view.no_size;
         DBitmapAsked rest = *asked;
-        if (view.vector && (view.no_size || (whole && s->width != 0 && s->height != 0 &&
-                                             (to_w != s->width || to_h != s->height)))) {
-            if (!view.no_size) rest.cut = false;
-            d_image_return(&loan, &view);
-            if (to_w > BITMAP_PIXELS || to_h > BITMAP_PIXELS || to_w * to_h > BITMAP_PIXELS ||
-                d_image_borrow(shown, node, (uint32_t)to_w, (uint32_t)to_h, &view, &loan) != OS64_DOM_IMAGE_READY) {
-                refusal_told(dom, to_w > UINT32_MAX ? UINT32_MAX : (uint32_t)to_w,
-                             to_h > UINT32_MAX ? UINT32_MAX : (uint32_t)to_h, "an SVG too large to draw");
-                d_image_return(&loan, &view);
-                return refused(ctx, "InvalidStateError", "The ImageBitmap could not be allocated.");
-            }
+        if (redrawn) {
+            to_w = asked->to_w;
+            to_h = asked->to_h;
+        } else if (vector && (!asked->cut || (asked->x == 0 && asked->y == 0 && asked->w == w && asked->h == h))) {
+            size_asked(asked, w, h, &to_w, &to_h);
+            redrawn = to_w != w || to_h != h;
+            rest.cut = false;
         }
-        bitmap = bitmap_from(dom, ctx, made, &(DBitmapSource){view.surface, false, view.origin_clean}, &rest);
+        d_image_return(&loan, &view);
+        if (redrawn && (to_w > BITMAP_PIXELS || to_h > BITMAP_PIXELS || to_w * to_h > BITMAP_PIXELS))
+            status = OS64_DOM_IMAGE_REFUSED;
+        else
+            status = d_image_borrow(shown, node, true, redrawn ? (uint32_t)to_w : 0, redrawn ? (uint32_t)to_h : 0,
+                                    &view, &loan);
+        if (status == OS64_DOM_IMAGE_READY)
+            bitmap = bitmap_from(dom, ctx, made, &(DBitmapSource){view.surface, false, view.origin_clean}, &rest);
+        else {
+            refusal_told(dom, to_w > UINT32_MAX ? UINT32_MAX : (uint32_t)to_w,
+                         to_h > UINT32_MAX ? UINT32_MAX : (uint32_t)to_h,
+                         vector ? "an SVG too large to draw" : "from an img whose picture is not kept");
+            bitmap = refused(ctx, "InvalidStateError", "The ImageBitmap could not be allocated.");
+        }
     }
     d_image_return(&loan, &view);
     return bitmap;

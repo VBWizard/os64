@@ -3232,15 +3232,16 @@ JSValue d_image_data_from_array(JSContext *, JSValueConst, uint32_t width, uint3
 JSValue d_image_data_new(JSContext *, uint32_t width, uint32_t height);
 /* Borrowed bytes expire on the next call into page code. */
 int d_image_data_view(os64_dom_t *, JSContext *, JSValueConst, canvas_rgba8_t *);
-/* A loan of an img's picture and its pixels, from `dom`, which shows the
- * img: the picture as it is, or, with a width and a height, an SVG drawn at
- * that size (os64_dom_image_provider_t.acquire_sized). d_image_return takes
- * every answer back, and one already taken back. */
+/* A loan of an img's picture, with its pixels when `pixels`, from `dom`,
+ * which shows the img: the picture as it is, or, with a width and a height,
+ * an SVG drawn at that size (os64_dom_image_provider_t.acquire_sized), which
+ * lends the pixels too. d_image_return takes every answer back, and one
+ * already taken back. */
 typedef struct {
     os64_dom_t *owner;
     os64_dom_image_provider_t provider;
 } DImageLoan;
-os64_dom_image_status_t d_image_borrow(os64_dom_t *dom, const os64_html_node_t *node, uint32_t width,
+os64_dom_image_status_t d_image_borrow(os64_dom_t *dom, const os64_html_node_t *node, bool pixels, uint32_t width,
                                        uint32_t height, os64_dom_image_view_t *view, DImageLoan *loan);
 void d_image_return(DImageLoan *loan, os64_dom_image_view_t *view);
 /* IMAGE BITMAPS (image_bitmap.c). Whether `value` is an ImageBitmap, with

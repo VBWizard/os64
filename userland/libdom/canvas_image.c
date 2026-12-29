@@ -36,10 +36,10 @@ static os64_dom_image_status_t image_acquire(os64_dom_t *dom,const os64_html_nod
 {
     return image_acquire_sized(dom,node,pixels,0,0,view,loan);
 }
-os64_dom_image_status_t d_image_borrow(os64_dom_t *dom,const os64_html_node_t *node,uint32_t width,uint32_t height,
-                                       os64_dom_image_view_t *view,DImageLoan *loan)
+os64_dom_image_status_t d_image_borrow(os64_dom_t *dom,const os64_html_node_t *node,bool pixels,uint32_t width,
+                                       uint32_t height,os64_dom_image_view_t *view,DImageLoan *loan)
 {
-    return image_acquire_sized(dom,node,true,width,height,view,loan);
+    return image_acquire_sized(dom,node,pixels,width,height,view,loan);
 }
 void d_image_return(DImageLoan *loan,os64_dom_image_view_t *view)
 {
