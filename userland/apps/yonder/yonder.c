@@ -4790,6 +4790,12 @@ static struct {
     // one that moves nothing is otherwise never judged, since only a layout
     // runs that walk. pictures_settle runs it once for all of them since.
     bool pictures_judge_owed;
+    // A sheet came to the page on screen and its layout has not been tried
+    // since (sheets_settle). The debt itself is the page's (sheets_changed),
+    // which any layout that takes the sheet in clears; this is spent by the
+    // settle's one try, so a layout there is no memory for is not tried
+    // again at every pass.
+    bool sheets_owed;
     // The window's clock, for moving pictures and a slow page's owed
     // layout; NULL, and nothing moves and a layout waits for an event.
     yonder_ticker_t *ticker;
@@ -5075,6 +5081,7 @@ static void preloads_start(Page *p);
 static bool sheet_add(void *page, const os64_page_sheet_t *one);
 static void sheets_start(Page *p);
 static bool sheets_stale(const Page *p);
+static void sheets_settle(void);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_document_drop(Page *c);
@@ -13986,8 +13993,11 @@ static void diag_pictures_in(Page *p)
     // a picture or font still out (a face's next source, wanted by that
     // layout) comes in first: the record is owed until then
     // (pictures_settle), so it says what they came to. Every way the
-    // pictures and fonts settle comes through here.
-    if (p->waiting > 0 || (p == &g.page && (g.pictures_moved || s_web.moved || s_web.waiting > 0))) {
+    // pictures and fonts settle comes through here. Sheets that came and
+    // are not laid in yet hold it the same way: that layout is what finds
+    // the pictures and faces they ask for.
+    if (p->waiting > 0 ||
+        (p == &g.page && (g.pictures_moved || g.sheets_owed || s_web.moved || s_web.waiting > 0))) {
         p->record_owed = true;
         return;
     }
@@ -14403,6 +14413,8 @@ static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, f
 
 static void scroll_to_node(const os64_html_node_t *node)
 {
+    // Where the target is once every sheet that has come is laid in.
+    sheets_settle();
     flow_point_t to;
     if (!page_reveal(&g.page, node, g.view.bounds.w, &to)) {
         status_rest("that target has no box on this page");
@@ -17471,10 +17483,10 @@ static void coming_drop(void)
 }
 
 // A sheet's job finished. It belongs to the page waiting for its sheets —
-// which is shown once the last is in — to the page on screen, which is
-// laid out again with it, to the stream's page, whose stopped script the
-// next turn looks at again, or to a frame of one of them, whose sheet is
-// kept; a page that is gone has it let go.
+// which is shown once the last is in — to the page on screen, which the
+// pass lays out again with it (sheets_settle), to the stream's page, whose
+// stopped script the next turn looks at again, or to a frame of one of
+// them, whose sheet is kept; a page that is gone has it let go.
 static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
 {
     // A preload's job is placed by its preloads table, not a sheet table:
@@ -17536,9 +17548,11 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         if (p->sheets_waiting == 0)
             coming_show();
     } else if (p == &g.page && p->sheets_changed) {
-        yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);
-        relayout(true);
-        lt_why_end(why_was);
+        // Laid out once for every sheet the pass brings (sheets_settle): a
+        // layout made here would give the workers the time to finish
+        // another sheet, and the batch that delivers them would not end
+        // until the last had come.
+        g.sheets_owed = true;
     } else if (p == &g.page && p->sheets_waiting == 0) {
         // The last sheet waited for came to nothing, so no layout follows:
         // the pictures held for its word are asked for now (PictureWalk).
@@ -21168,6 +21182,27 @@ static void diag_fonts(Page *p)
         yonder_diag_fact(p->diag, key, value);
         os64_free(key);
     }
+}
+
+// The page on screen laid out with the sheets that came to it, once for all
+// of them: the loop asks after the pass's task and its frame callbacks, and
+// before what reads the layout (the animations, the observers, the paint),
+// which is where a browser's rendering update puts it. A pass is the bound,
+// so sheets that trickle in each show as they come. What needs the layout
+// sooner has it sooner: a script's read lays out by itself (script_current,
+// for shown_layout_owed), a script's change is laid out with the sheets in
+// it (script_rebuild), and what acts on the tree asks here first. By then
+// nothing may be owed: the page's own mark says (sheets_changed).
+static void sheets_settle(void)
+{
+    if (!g.sheets_owed)
+        return;
+    g.sheets_owed = false;
+    if (!g.page.sheets_changed)
+        return;
+    yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);
+    relayout(true);
+    lt_why_end(why_was);
 }
 
 // After a drained batch: lay the page out again if pictures or faces moved it —
@@ -30898,6 +30933,10 @@ static void focus_to_dom(Page *p, bool take);
 static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_document_t *doc,
                                        bool shown, const os64_html_node_t *fallback)
 {
+    // A focus, a report or a submit acts on the page as it is laid out
+    // with every sheet that has come.
+    if (shown && g.nasks > 0)
+        sheets_settle();
     for (int32_t i = 0; i < g.nasks; i++) {
         // A control's ask, of any document of the page on screen's tree:
         // its widget is that document's control's (form_widget).
@@ -40409,6 +40448,8 @@ static void diag_asked(void)
         status_rest("No record for this page: there was no memory to keep one.");
         return;
     }
+    // The reading is of the page with the sheets that have come.
+    sheets_settle();
     diag_observe(&g.page, "when asked");
     diag_paint_reading(&g.page, ++s_cost_readings);
     reading_key_fact(&g.page);
@@ -46054,6 +46095,13 @@ int main(int argc, char **argv)
         bool scripts_ready = script_turn();
         if (transitions_settle_owed(ready))
             transitions_settle();
+        // Before motion_tick: a frame's layout that took a sheet in as well
+        // would be judged as what the animations cost, and stop them.
+        if (g.sheets_owed) {
+            lt_step(YONDER_LT_RELAYOUT);
+            tr_call(YONDER_TR_RELAYOUT);
+            sheets_settle();
+        }
         lt_step(YONDER_LT_MEDIA);
         tr_call(YONDER_TR_BODIES);
         bodies_turn();

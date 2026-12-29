@@ -1410,6 +1410,7 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         more=coming_turn() || more;
         settled=settled && rp_workers_settle(NULL);
         more=script_turn() || more;
+        sheets_settle();
         settled=settled && rp_workers_settle(NULL);
         more=bodies_turn() || more;
         frame_close();

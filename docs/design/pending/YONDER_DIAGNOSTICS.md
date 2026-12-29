@@ -803,7 +803,9 @@ minutes, from the moment its record begins:
   uses, kept while the profile runs), which is also what `layout needed`'s
   `forced by a read` half counts, ledger or no ledger.
 - **The steps are the window loop's own** (`yonder_lt_step_t`): waiting,
-  input, the window's layouts, the stream (a slice of the arriving page's
+  input, the window's layouts (a resize's or a zoom's, and the one that
+  lays in the sheets a pass brought: LOAD_EVENTS.md § 3.2), the stream (a
+  slice of the arriving page's
   parse, or one of its scripts), the page waiting for its sheets, scripts
   (the shown page's tasks), bodies and media, motion, upkeep, observers,
   paint, the turn's close. Each is timed by the clock as the loop enters

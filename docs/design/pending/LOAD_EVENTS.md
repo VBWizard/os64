@@ -127,6 +127,23 @@ dispatched on the spot, so that it runs as a task of its own in the loop's
 order, beside the image events, and never from inside `sheet_arrived`
 while the sheet table is being changed.
 
+**Sheets that arrive together are laid out once.** `sheet_arrived` lays
+nothing out for the page on screen: the page owes the layout
+(`sheets_changed`) and the pass owes one try at it (`g.sheets_owed`), which
+`sheets_settle` makes after the pass's task and its frame callbacks and
+before the animations, the observers and the paint. A layout made at each
+arrival gives the workers the time to finish another sheet, so a hundred
+sheets were a hundred layouts in one turn that heard no input. A pass is
+the bound: there is no timer and no waiting for more, so sheets that
+trickle in show as they come. What needs the layout before the settle pays
+for it: a script's read, a listener's of the `load` among them, by
+`script_current`; a script's change by its rebuild, whose table takes the
+sheets that are ready; a focus, a report, a submit, a scroll to a fragment
+and the reading chord by asking `sheets_settle` first. A try there is no
+memory for is not made again at every pass; the next read, rebuild or
+arrival makes it. A frame's sheet marks its frame (`frame_owes`), which the
+frames' layout step lays out once a pass.
+
 - **Where the ring lives:** `yonder_scripts_t`, as `owed[]` of
   `{node, load|error}`, growable like the item table. The host already
   holds nodes against its document (`os64_html_hold`) and is what moves
