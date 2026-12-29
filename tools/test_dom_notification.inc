@@ -2,19 +2,22 @@
  * NOTIFICATION.md). The page script that was run in a Chrome 159 whose
  * person has blocked notifications (tools/notification_captures) is run in
  * a window and a worker, secure and not, and its rows held to Chrome's
- * (test_dom_answers.inc). Then what the capture cannot show: a page left
- * with its tasks waiting, a frame and a sandboxed one, a window whose frame
- * has gone, the collector, addresses at their limits, and each allocation
- * refused in turn. */
+ * (test_dom_answers.inc); so are a window's whose frame has gone. Then what
+ * the captures cannot show: a page left with its tasks waiting, a frame and
+ * a sandboxed one, the collector, addresses at their limits, and each
+ * allocation refused in turn. */
 
 /* The rows where yonder's answer is not the capture's, and what it is. */
 static const AnswerDiffers kNoteDiffer[] = {
     /* The engine's words for a constructor called without `new`. */
     {NULL, "Notification(t)", "throws TypeError: must be called with new"},
-    /* An unsigned long long past what a signed one holds, by WebIDL; Chrome
-     * answers 2^63 for every one of them. */
+    /* A negative one wraps round an unsigned long long, by WebIDL; Chrome
+     * answers 2^63. */
     {NULL, "timestamp -1", "number 18446744073709552000"},
     {NULL, "timestamp -2", "number 18446744073709552000"},
+    /* An on<type> accessor takes any event target (DEBTS.md, "An event
+     * handler's setter takes another interface's object"). */
+    {NULL, "onclick set on an AbortSignal", "undefined"},
     /* new.target with no prototype of its own: the interface's, by WebIDL,
      * as Firefox has it. */
     {NULL, "made by Reflect over no prototype", "string its own"},
@@ -33,8 +36,9 @@ static const AnswerDiffers kNoteDiffer[] = {
     {"worker", "image", "string ORIGIN/a.png,ORIGIN/a.png,,,data:,x,ORIGIN/b.png"},
 };
 
-/* A page left with its error or its answer waiting: the queue goes with the
- * page, what waited in it is released unheard, and nothing runs. (A page
+/* A page left with its error or its answer waiting: the queue is emptied as
+ * the page goes, and nothing runs; that what waited in it is released too
+ * is fixture_free's to say, which counts every allocation back. (A page
  * that is left is not kept: going back loads it anew, so no task can wait
  * in one that is not shown.) */
 static void note_left_cases(void)
@@ -59,8 +63,8 @@ static void note_left_cases(void)
             check(os64_dom_message_next(f.binding) != UINT64_MAX, label);
             if (left) {
                 os64_dom_drain(f.binding);
-                snprintf(label, sizeof(label), "notification left: %s goes with its page", kRows[i].name);
-                check(!os64_dom_message_fire(f.binding, &out) && os64_dom_message_next(f.binding) == UINT64_MAX, label);
+                snprintf(label, sizeof(label), "notification left: %s leaves the queue with its page", kRows[i].name);
+                check(f.binding->messages == NULL && !os64_dom_message_fire(f.binding, &out), label);
             } else {
                 unsigned ran = 0;
                 while (ran < 16 && os64_dom_message_fire(f.binding, &out)) ran++;
@@ -73,10 +77,73 @@ static void note_left_cases(void)
     }
 }
 
+/* A frame's Notification in its parent's hand, once the frame has gone and
+ * where the arguments' own code is what removes it, held to Chrome's rows
+ * (chrome159_detached.txt, a question a line, asked of a frame each). A row
+ * is the answer, and what the question asks is run with N the frame's
+ * Notification, K one it made, and go() its removal. */
+static void note_detached_cases(void)
+{
+    static const struct { const char *question, *ask, *ours; } kRows[] = {
+        {"gone, new", "go();return new N('t')", NULL},
+        {"gone, new with no title", "go();return new N()", NULL},
+        {"gone, new, a title that does not convert", "go();return new N({toString(){throw new RangeError('title')}})", NULL},
+        {"gone, new, an option that does not convert", "go();return new N('t',{get tag(){throw new RangeError('tag')}})", NULL},
+        {"gone, new with an action", "go();return new N('t',{actions:[{action:'a',title:'b'}]})", NULL},
+        {"gone, new, silent and vibrating", "go();return new N('t',{silent:true,vibrate:[1]})", NULL},
+        {"gone, new, renotify with no tag", "go();return new N('t',{renotify:true})", NULL},
+        /* structuredClone's words (clone.c). */
+        {"gone, new, data that cannot be cloned", "go();return new N('t',{data(){}})",
+         "throws DataCloneError: A function cannot be cloned"},
+        {"gone, permission", "go();return N.permission", NULL},
+        {"gone, maxActions", "go();return N.maxActions", NULL},
+        {"gone, requestPermission()", "go();return N.requestPermission()", NULL},
+        {"gone, requestPermission(5)", "go();return N.requestPermission(5)", NULL},
+        {"gone, one made before, its title", "go();return K.title", NULL},
+        {"going at the title", "return new N({toString(){go();return 't'}})", NULL},
+        {"going at the first option", "return new N('t',{get badge(){go();return '/b'}})", NULL},
+        {"going at the last option", "return new N('t',{get vibrate(){go();return [1]}})", NULL},
+        {"going at an option, with an action",
+         "return new N('t',{actions:[{action:'a',title:'b'}],get tag(){go();return ''}})", NULL},
+        {"going as the data is cloned", "return new N('t',{data:{get a(){go();return 1}}})", NULL},
+    };
+    size_t length = 0, found = 0;
+    char *capture = gpu_read("tools/notification_captures/chrome159_detached.txt", &length);
+    check(capture != NULL, "notification detached: the capture is read");
+    for (size_t i = 0; capture != NULL && i < sizeof(kRows) / sizeof(kRows[0]); i++) {
+        char script[1200], label[160];
+        CeFixture f;
+        snprintf(label, sizeof(label), "notification detached: %s", kRows[i].question);
+        if (authority_open(&f, OS64_JS_TEARDOWN_FATAL, 0)) {
+            JSContext *ctx = ce_contexts[0];
+            JSValue global = JS_GetGlobalObject(ctx);
+            JS_SetPropertyStr(ctx, global, "capture", JS_NewStringLen(ctx, capture, length));
+            JS_SetPropertyStr(ctx, global, "question", JS_NewString(ctx, kRows[i].question));
+            JS_SetPropertyStr(ctx, global, "ours",
+                              kRows[i].ours != NULL ? JS_NewString(ctx, kRows[i].ours) : JS_UNDEFINED);
+            JS_FreeValue(ctx, global);
+            chrome_agent = GPU_AGENT;
+            for (unsigned k = 0; k < 5; k++) os64_dom_set_user_agent(f.bindings[k], chrome_agent_of, NULL);
+            snprintf(script, sizeof(script), GPU_ASSERT
+                "var row=capture.split('\\n').find(l=>l.startsWith(question+'|')),want=ours||row.slice(question.length+1);"
+                "var N=C.Notification,K=new N('kept'),went=0,go=()=>{went++;retireC()},got;"
+                "try{var v=(()=>{%s})();got=typeof v==='object'&&v!==null?Object.prototype.toString.call(v):typeof v+' '+v;"
+                "if(v&&v.catch)v.catch(()=>{})}catch(e){got='throws '+e.name+': '+e.message}"
+                "assert(got===want&&went===1,got+' where '+want)", kRows[i].ask);
+            realm_script(ce_realms[0], script, label);
+            found++;
+        } else {
+            check(false, label);
+        }
+        ce_close(&f);
+    }
+    check(found == sizeof(kRows) / sizeof(kRows[0]), "notification detached: every question is asked");
+    free(capture);
+}
+
 /* Every window and frame has its own, a sandboxed frame of an opaque origin
- * too, and each is told no; and the page's hold on a frame's Notification
- * once that frame has gone: nothing is made and nothing asked, and what
- * waited is never heard. */
+ * too, and each is told no; and what a frame waited for when it went is
+ * never heard. */
 static void note_frame_cases(void)
 {
     CeFixture f;
@@ -100,11 +167,7 @@ static void note_frame_cases(void)
         "assert(C.Notification!==Notification&&new C.Notification('t') instanceof C.Notification,'its own');"
         "globalThis.gone=[];globalThis.N=C.Notification;globalThis.theirs=C.eval('(function(){})');"
         "N.requestPermission(p=>gone.push(p)).then(p=>gone.push(p));new N('t').onerror=()=>gone.push('error');"
-        "globalThis.kept=new N('kept');retireC();var e;"
-        "try{new N('t')}catch(x){e=x}"
-        "assert(e&&e.message==='Illegal invocation.'&&e.name==='TypeError',String(e));"
-        "assert(N.permission==='denied'&&N.maxActions===2&&N.requestPermission()===undefined&&kept.title==='kept','the rest');",
-        "notification frames: a window whose frame has gone");
+        "retireC();", "notification frames: a frame goes with its tasks waiting");
     for (int k = 0; k < 8 && os64_dom_message_fire(f.bindings[2], &out); k++) {}
     realm_script(ce_realms[0], GPU_ASSERT "assert(gone.length===0,gone.join());"
         "globalThis.after=[];Notification.requestPermission(theirs).then(p=>after.push(p));",
@@ -165,8 +228,10 @@ static void note_address_cases(void)
 /* Each allocation refused in turn, the binding's and the engine's: a
  * refused step throws, leaves no exception behind it and queues no task.
  * The binding's are refused in one page, whose step after the last refusal
- * answers as one never refused; the engine's a page each, as every step
- * here queues a task or rejects a promise (engine_refusals). */
+ * answers as one never refused; the engine's a page each, as a step may
+ * queue a task or reject a promise (engine_refusals). The callback is an
+ * arrow: the engine leaves an exception behind it when it has no memory for
+ * the `prototype` of any other function a step makes. */
 static void note_sweep_cases(void)
 {
     static const struct { const char *name, *step; } kRows[] = {
@@ -174,7 +239,7 @@ static void note_sweep_cases(void)
                             "image:'/m',lang:'fr',renotify:1,tag:'g',timestamp:5,vibrate:[1,2,3]}).vibrate.length"},
         {"a refused constructor", "(()=>{try{new globalThis.Notification('t',{actions:[{action:'a'}]})}catch(e){"
                                   "if(!(e instanceof TypeError))throw e;return 1}})()"},
-        {"requestPermission", "globalThis.Notification.requestPermission(function(){}).then"},
+        {"requestPermission", "globalThis.Notification.requestPermission(()=>0).then"},
         {"a refused requestPermission", "globalThis.Notification.requestPermission(5).then"},
     };
     for (size_t row = 0; row < sizeof(kRows) / sizeof(kRows[0]); row++) {
@@ -263,6 +328,7 @@ static void dom_notification_cases(void)
         kNoteDiffer, sizeof(kNoteDiffer) / sizeof(kNoteDiffer[0])};
     static const char *const urls[] = {"https://page.test/", "http://page.test/", NULL};
     answers_run(&run, urls);
+    note_detached_cases();
     note_left_cases();
     note_frame_cases();
     note_collector_cases();

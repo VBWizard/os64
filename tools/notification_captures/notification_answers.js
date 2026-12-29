@@ -62,6 +62,9 @@ function notification_answers(realm, hand) {
         ask(k + ' refused', function () { return (d.value || d.get).call({}); });
         if (d.set) ask(k + ' set refused', function () { return d.set.call({}, null); });
     });
+    ask('onclick set on an AbortSignal', function () {
+        return Object.getOwnPropertyDescriptor(N.prototype, 'onclick').set.call(new AbortController().signal, function () {});
+    });
     // The statics.
     ask('permission', function () { return N.permission; });
     ask('permission after a write', function () { N.permission = 'granted'; return N.permission; });
@@ -149,7 +152,11 @@ function notification_answers(realm, hand) {
     [5, 1.9, -1, -2, 0, NaN, Infinity, 1e19, 9007199254740993, 8.64e15, 18446744073709551616, 'x', null].forEach(function (v) {
         read('timestamp ' + v, 'timestamp', {timestamp: v});
     });
-    ask('timestamp now', function () { return Math.abs(new N('t').timestamp - Date.now()) < 5000; });
+    made('timestamp a symbol', {timestamp: Symbol()});
+    made('timestamp a bigint', {timestamp: 1n});
+    made('vibrate a bigint', {vibrate: 1n});
+    made('vibrate a list with a bigint', {vibrate: [1n]});
+    ask('timestamp now',function () { return Math.abs(new N('t').timestamp - Date.now()) < 5000; });
     ['icon', 'badge', 'image'].forEach(function (n) {
         ask(n, function () {
             return ['/a.png', 'a.png', '', 'http://[', 'data:,x', ' /b.png '].map(function (v) {
