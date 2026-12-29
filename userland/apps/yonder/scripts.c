@@ -4631,8 +4631,9 @@ bool yonder_scripts_interactive(yonder_scripts_t *s, os64_js_outcome_t *out)
     s->task_address = NULL;
     s->task_us = -1;
     s->written = 0;
-    if (s->dom != NULL)
-        (void)os64_dom_interactive(s->dom, out);
+    // A document written and closed inside a call moved there already.
+    if (s->dom != NULL && !os64_dom_interactive(s->dom, out))
+        heard = false;
     // A move nothing heard ran no task, and is not counted as one.
     if (heard)
         judged(s, out);

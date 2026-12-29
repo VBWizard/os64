@@ -165,7 +165,7 @@ static void order_is(const char *place, const char *name, bool settled, const ch
     check(right,what);
 }
 static void order_srcdoc_open(const char *html) {
-    char page[8192]; size_t n=(size_t)snprintf(page,sizeof(page),"<!DOCTYPE html><body><p id=out>-</p><iframe id=f srcdoc=\"");
+    static char page[256*1024]; size_t n=(size_t)snprintf(page,sizeof(page),"<!DOCTYPE html><body><p id=out>-</p><iframe id=f srcdoc=\"");
     for(const char *at=html;*at!=0;at++)
         n+=(size_t)snprintf(page+n,sizeof(page)-n,*at=='"'?"&quot;":*at=='&'?"&amp;":"%c",*at);
     snprintf(page+n,sizeof(page)-n,"\"></iframe>");
@@ -314,6 +314,30 @@ static void order_chain_case(void) {
     }
 }
 
+/* A long document in a frame, parsed over several passes with its bytes in
+ * hand. yonder parses a frame by the size of what it reads and runs its due
+ * tasks between the passes; Chrome's parser goes by time, so at 5,000
+ * elements it is through before a task runs, and at 20,000 it is not
+ * (DEBTS.md). */
+static void order_long_case(void) {
+    static const struct { int elements; const char *want; } rows[]={
+        {1000,ORDER_ENDS " t0(c) m(c) port(c) t5(c)"},
+        {5000,"t0(l) " ORDER_ENDS " m(c) port(c) t5(c)"},     /* Chrome's is the row above's */
+        {20000,"t0(l) m(l) port(l) " ORDER_ENDS " t5(c)"},
+    };
+    static char html[200*1024];
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char name[64];
+        size_t n=(size_t)snprintf(html,sizeof(html),ORDER_PRELUDE ORDER_TM "</script>");
+        for(int k=0;k<rows[i].elements;k++) n+=(size_t)snprintf(html+n,sizeof(html)-n,"<p>a</p>");
+        fake_fetch_reset();
+        order_srcdoc_open(html);
+        snprintf(name,sizeof(name),"timer, message, port and %d elements",rows[i].elements);
+        order_is("in a frame, ",name,order_settle(0),rows[i].want);
+        load_drop();
+    }
+}
+
 /* The doors that end a parse otherwise (§ 4): each passes every stage. */
 static void order_doors_cases(void) {
     static const char loads[]=ORDER_PRELUDE ORDER_Q "</script><script defer src=/h1.js></script><p>y</p>";
@@ -360,6 +384,7 @@ static void load_order_cases(void) {
     order_chain_case();
     if(s_frames_switch) {
         order_waited_cases();
+        order_long_case();
         order_reopened_case();
         order_written_cases();
     }
