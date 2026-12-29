@@ -556,12 +556,12 @@ static void dom_frame_write_cases(void)
     /* Opened by its own script a document keeps its address and the base
      * its creator gave it, and the host is told no address; the parent's
      * open() gives it the parent's address, which is then its base. */
-    s_fw_kid_url = "about:srcdoc";
+    s_fw_kid_url = "https://write.example/far/kid.html";
     s_fw_kid_base = "https://write.example/dir/";
     if (fw_open(&w, &kFwReopen)) {
         realm_script(w.child.realm, STORAGE_ASSERT
                      "document.open();document.write('<a id=a href=x.html>a</a>');document.close();"
-                     "assert(document.URL==='about:srcdoc'&&document.baseURI==='https://write.example/dir/'&&"
+                     "assert(document.URL==='https://write.example/far/kid.html'&&document.baseURI==='https://write.example/dir/'&&"
                      "document.getElementById('a').href==='https://write.example/dir/x.html',"
                      "'kept: '+document.URL+' '+document.baseURI);",
                      "frame write: a document its own script opens keeps its address and base");
