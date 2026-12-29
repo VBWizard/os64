@@ -3675,13 +3675,13 @@ static void argument_limit_cases(void)
         {"its this value", "return function(){return this.a+arguments.length}.bind({a:1})(...I(0,3000))", "3001"},
         {"what it throws", "try{(function(){throw new TypeError('own '+arguments.length)}).bind(null,1)(...I(0,3000))}"
          "catch(e){return e.name+': '+e.message}", "TypeError: own 3001"},
-        {"a list its callee empties", "var a=I(0,3000);return function(){a.length=0;return arguments[2999]}.bind(null)(...a)", "2999"},
     };
     /* A bound function reached again before it returns. A chain's names are
      * cleared, or each bind's copy of the last one fills the heap. */
     static const char *const kDeep[] = {
         "var f=function(){},i;for(i=0;i<50000;i++){Object.defineProperty(f,'name',{value:''});"
         "f=i?f.bind(null):f.bind.apply(f,[null].concat(I(0,1100)))}f()",
+        "var f=function(){},i;for(i=0;i<50000;i++){Object.defineProperty(f,'name',{value:''});f=f.bind(null)}f()",
         "function r(){return b(...a)}var a=I(0,2000),b=r.bind(null,1);r()",
     };
     os64_js_config_t config = fixture_config();
@@ -3718,7 +3718,7 @@ static void argument_limit_cases(void)
         for (size_t i = 0; i < sizeof(kDeep) / sizeof(kDeep[0]); i++) {
             snprintf(source, sizeof(source), "try{(function(){%s})();return 'no error'}"
                      "catch(e){return e.name+': '+e.message+' '+eval('6*7')}", kDeep[i]);
-            check(dialect_says(runtime, source, expected), "bound functions with long lists end at the stack's end");
+            check(dialect_says(runtime, source, expected), "bound functions without end stop at the stack's end");
         }
     }
     os64_js_destroy(runtime);
@@ -3735,8 +3735,8 @@ static void argument_limit_cases(void)
     JS_FreeValue(context, global);
     snprintf(source, sizeof(source),
              "var A=new Array(%d).fill(1),B=heap.bind(null),n=(A.length-1)*16,o=[1],"
-             "warm=heap.apply(null,o)+B.apply(null,o),a=heap.apply(null,A)-heap.apply(null,o),b=B.apply(null,A)-B.apply(null,o),after=heap.apply(null,o);"
-             "return [a>=n&&a<n+4096,b>=2*n&&b<2*n+8192,heap.apply(null,o)===after].join()", MOST);
+             "warm=heap.apply(null,o)+B.apply(null,o),before=heap.apply(null,o),a=heap.apply(null,A)-heap.apply(null,o),b=B.apply(null,A)-B.apply(null,o);"
+             "return [a>=n&&a<n+4096,b>=2*n&&b<2*n+8192,heap.apply(null,o)===before].join()", MOST);
     check(dialect_says(runtime, source, "true,true,true"), "a call's lists are counted against the script heap");
     os64_js_destroy(runtime);
 

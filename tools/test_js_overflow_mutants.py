@@ -63,6 +63,8 @@ mutants = [
     ('bound-list-on-the-stack', '+#define JS_BOUND_STACK_ARGS 1024\n', '+#define JS_BOUND_STACK_ARGS (1 << 30)\n', LIMIT),
     ('bound-chain-unchecked', '+        if (js_check_stack_overflow(ctx->rt, 0))\n',
      '+        if (0 && js_check_stack_overflow(ctx->rt, 0))\n', LIMIT),
+    ('bound-short-chain-unchecked', '+        if (js_check_stack_overflow(ctx->rt, sizeof(JSValue) * arg_count))\n',
+     '+        if (0 && js_check_stack_overflow(ctx->rt, sizeof(JSValue) * arg_count))\n', LIMIT),
     ('bound-list-kept', '+        js_free(ctx, arg_heap);\n', '+        (void)0;\n', LIMIT),
     ('bound-refusal-unseen', '+        if (!arg_heap)\n', '+        if (0 && !arg_heap)\n', LIMIT),
 ]

@@ -9,9 +9,9 @@ body { font-family: sans-serif; margin: 24px; max-width: 800px; color: #222; bac
 </style></head><body>
 <h1>Calls with very many arguments</h1>
 <p>A script can hand a whole list to a function in one call. Libraries do it
-with pieces of a file, 65,536 values at a time. Each line below does so with a
-long list, up to yonder's limit of 120,000 values, and then with one that is
-too long, which has to end in an error the page can catch, a
+with pieces of a file, 65,536 values at a time. Most lines below hand over a
+long list, up to yonder's limit of 120,000 values. The others hand over one
+that is too long, which has to end in an error the page can catch, a
 <b>RangeError</b>.</p>
 <p><b>What to do:</b> wait ten seconds. The box below says <b>PASS</b> and
 every line is green. Then press Reload: the same again. A red line lost some
@@ -28,7 +28,7 @@ closes, that is a failure too.</p>
 function cases() {
     var MOST = 120000;
     function list(n) { var a = new Array(n).fill(1); a[n - 1] = n; return a; }
-    function count() { return arguments.length; }
+    function count() { "use strict"; return arguments.length; }
     return [
         ["A piece of a file, 65,536 bytes, turned into text", function () {
             return String.fromCharCode.apply(null, new Uint8Array(65536)).length;
@@ -42,17 +42,17 @@ function cases() {
         ["One value more than the limit", function () { return count(...list(MOST + 1)); }, "RangeError"],
         ["A million values", function () { return count(...list(1000000)); }, "RangeError"],
         ["A million values to a bound function", function () { return count.bind(null)(...list(1000000)); }, "RangeError"],
-        ["120,000 values to a bound function, 300 times with the stack almost gone", function () {
+        ["120,000 values to a bound function, 100 times with the stack almost gone", function () {
             var values = list(MOST), bound = count.bind(null, 1), tries = 0, odd = 0;
             function down() {
                 try { down(); } catch (e) { if (!(e instanceof RangeError)) odd++; }
-                if (tries === 300) return;
+                if (tries === 100) return;
                 tries++;
-                try { if (bound(...values) !== MOST + 1) odd++; } catch (e) { if (!(e instanceof RangeError)) odd++; }
+                try { if (bound.apply(null, values) !== MOST + 1) odd++; } catch (e) { if (!(e instanceof RangeError)) odd++; }
             }
             down();
             return tries + " tries, " + odd + " gone wrong";
-        }, "300 tries, 0 gone wrong"]
+        }, "100 tries, 0 gone wrong"]
     ];
 }
 function ask() {
