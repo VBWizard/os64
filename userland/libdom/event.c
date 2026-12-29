@@ -167,10 +167,11 @@ typedef struct {
      * § 12.2.4): its key, oldValue, newValue, url and storageArea as
      * detail[0] to [4] (the first three a string or null, url a string,
      * storageArea a Storage or null); a WebGLContextEvent's: its
-     * statusMessage as detail[0], a string; a SecurityPolicyViolationEvent's:
+     * statusMessage as detail[0], a string; a GPUUncapturedErrorEvent's: its
+     * error as detail[0], a GPUError; a SecurityPolicyViolationEvent's:
      * an object with no prototype holding its D_SPVE_* fields at those
      * indices, as detail[0]. Traced with the event. */
-    bool error_event, rejection_event, message_event, storage_event, webgl_context_event, spve_event;
+    bool error_event, rejection_event, message_event, storage_event, webgl_context_event, gpu_error_event, spve_event;
     uint32_t lineno, colno;
     JSValue detail[D_EVENT_DETAILS];
     /* A CustomEvent's (DOM § 2.4): its detail, null until set. Traced with
@@ -4297,6 +4298,83 @@ JSValue d_webgl_context_event_construct(JSContext *ctx, JSValueConst new_target,
     return object;
 }
 
+/* GPUUNCAPTUREDERROREVENT (WebGPU § 22.4), a family's interface as
+ * WebGLContextEvent is one. Only a device fires one, and there is none; a
+ * page may make one. */
+
+JSValue d_gpu_error_event_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    (void)argc; (void)argv; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    DEvent *event = JS_GetOpaque(self, dom->event_class);
+    if (event == NULL || !event->gpu_error_event) return d_throw_receiver(ctx, "Illegal invocation");
+    return JS_DupValue(ctx, event->detail[0]);
+}
+
+/* new GPUUncapturedErrorEvent(type, init): both arguments required, and
+ * the init's error, a GPUError, after EventInit's members. */
+JSValue d_gpu_error_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    static const char kName[] = "GPUUncapturedErrorEvent";
+    os64_dom_t *dom = d_binding(ctx);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (argc < 2)
+        return d_failed_construct(ctx, kName, argc == 0 ? "2 arguments required, but only 0 present."
+                                                        : "2 arguments required, but only 1 present.");
+    if (!JS_IsObject(argv[1]))
+        return d_failed_construct(ctx, kName, "The provided value is not of type 'GPUUncapturedErrorEventInit'.");
+    JSValue own = d_family_prototype(dom, ctx, kName);
+    if (JS_IsException(own)) return own;
+    JSValue object = constructed_event(dom, ctx, new_target, argc, argv, own);
+    JS_FreeValue(ctx, own);
+    if (JS_IsException(object)) return object;
+    JSValue error = d_dictionary_get(ctx, argv[1], "error");
+    if (!d_gpu_error_is(error)) {
+        if (!JS_IsException(error))
+            d_failed_construct(ctx, kName, JS_IsUndefined(error)
+                ? "Failed to read the 'error' property from 'GPUUncapturedErrorEventInit': Required member is undefined."
+                : "Failed to read the 'error' property from 'GPUUncapturedErrorEventInit': Failed to convert value to "
+                  "'GPUError'.");
+        JS_FreeValue(ctx, error);
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    DEvent *event = JS_GetOpaque(object, dom->event_class);
+    event->gpu_error_event = true;
+    JS_FreeValue(ctx, event->detail[0]);
+    event->detail[0] = error;
+    return object;
+}
+
+/* The word is a string of the page's, so a format would stop at a NUL in
+ * it: the message is made by length and set on the error thrown. */
+JSValue d_throw_enum(JSContext *ctx, const char *failed, const char *member, const char *dictionary, const char *type,
+                     const char *word, size_t length)
+{
+    char before[256], after[96];
+    os64_snprintf(before, sizeof(before), "%sFailed to read the '%s' property from '%s': The provided value '", failed,
+                  member, dictionary);
+    os64_snprintf(after, sizeof(after), "' is not a valid enum value of type %s.", type);
+    size_t head = os64_strlen(before), tail = os64_strlen(after);
+    char *text = js_malloc(ctx, head + length + tail);
+    if (text == NULL) return JS_EXCEPTION;
+    os64_memcpy(text, before, head);
+    os64_memcpy(text + head, word, length);
+    os64_memcpy(text + head + length, after, tail);
+    JSValue message = JS_NewStringLen(ctx, text, head + length + tail);
+    js_free(ctx, text);
+    if (JS_IsException(message)) return message;
+    JS_ThrowTypeError(ctx, "%s", type);
+    JSValue error = JS_GetException(ctx);
+    if (JS_DefinePropertyValueStr(ctx, error, "message", message, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(ctx, error);
+        return JS_EXCEPTION;
+    }
+    return JS_Throw(ctx, error);
+}
+
 /* SECURITYPOLICYVIOLATIONEVENT (CSP Level 3 § 5.1): a family's interface
  * (families.c), made with the Trusted Types family, which makes its
  * prototype and calls these for its constructor and its members. The
@@ -4365,33 +4443,12 @@ static JSValue spve_init_member(os64_dom_t *dom, JSContext *ctx, JSValueConst in
             return JS_EXCEPTION;
         }
         if (!known) {
-            /* Chrome's words, the value whole in them, a NUL included
-             * (tools/tt_captures, the strings page): a format would stop at
-             * the NUL, so the message is made by length and set on the
-             * error thrown. */
-            static const char kBefore[] = "Failed to construct 'SecurityPolicyViolationEvent': Failed to read the "
-                "'disposition' property from 'SecurityPolicyViolationEventInit': The provided value '";
-            static const char kAfter[] = "' is not a valid enum value of type SecurityPolicyViolationEventDisposition.";
-            size_t size = sizeof(kBefore) - 1 + length + sizeof(kAfter) - 1;
-            char *text = js_malloc(ctx, size);
-            JSValue message = JS_EXCEPTION;
-            if (text != NULL) {
-                os64_memcpy(text, kBefore, sizeof(kBefore) - 1);
-                os64_memcpy(text + sizeof(kBefore) - 1, word, length);
-                os64_memcpy(text + sizeof(kBefore) - 1 + length, kAfter, sizeof(kAfter) - 1);
-                message = JS_NewStringLen(ctx, text, size);
-                js_free(ctx, text);
-            }
+            /* Chrome's words: tools/tt_captures, the strings page. */
+            d_throw_enum(ctx, "Failed to construct 'SecurityPolicyViolationEvent': ", "disposition",
+                         "SecurityPolicyViolationEventInit", "SecurityPolicyViolationEventDisposition", word, length);
             JS_FreeCString(ctx, word);
             JS_FreeValue(ctx, answer);
-            if (JS_IsException(message)) return JS_EXCEPTION;
-            JS_ThrowTypeError(ctx, "SecurityPolicyViolationEventDisposition");
-            JSValue error = JS_GetException(ctx);
-            if (JS_DefinePropertyValueStr(ctx, error, "message", message, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
-                JS_FreeValue(ctx, error);
-                return JS_EXCEPTION;
-            }
-            return JS_Throw(ctx, error);
+            return JS_EXCEPTION;
         }
         JS_FreeCString(ctx, word);
     }

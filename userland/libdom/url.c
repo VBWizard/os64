@@ -1196,20 +1196,6 @@ static JSValue pair_value(JSContext *ctx, const DPair *pair, int kind)
     return array;
 }
 
-static JSValue iterator_result(JSContext *ctx, JSValue value, bool done)
-{
-    if (JS_IsException(value)) return value;
-    JSValue result = JS_NewObject(ctx);
-    if (JS_IsException(result) ||
-        JS_DefinePropertyValueStr(ctx, result, "value", value, JS_PROP_C_W_E) < 0 ||
-        JS_DefinePropertyValueStr(ctx, result, "done", JS_NewBool(ctx, done), JS_PROP_C_W_E) < 0) {
-        if (JS_IsException(result)) JS_FreeValue(ctx, value);
-        JS_FreeValue(ctx, result);
-        return JS_EXCEPTION;
-    }
-    return result;
-}
-
 static JSValue params_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                              JSValue *data)
 {
@@ -1219,8 +1205,8 @@ static JSValue params_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         DIterator *it = JS_GetOpaque(self, os64_js_class_id(&iterator_slot));
         if (it == NULL) return JS_ThrowTypeError(ctx, "Expected a URLSearchParams Iterator");
         DParams *params = JS_GetOpaque(it->params, os64_js_class_id(&params_slot));
-        if (params == NULL || it->index >= params->count) return iterator_result(ctx, JS_UNDEFINED, true);
-        return iterator_result(ctx, pair_value(ctx, &params->pairs[it->index++], it->kind), false);
+        if (params == NULL || it->index >= params->count) return d_iterator_result(ctx, JS_UNDEFINED, true);
+        return d_iterator_result(ctx, pair_value(ctx, &params->pairs[it->index++], it->kind), false);
     }
     DParams *params = params_of(ctx, self);
     if (params == NULL) return JS_EXCEPTION;

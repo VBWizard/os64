@@ -210,14 +210,19 @@ static JSValue get_context(JSContext *ctx, JSValueConst self, int argc, JSValueC
     size_t n; const char *s = JS_ToCStringLen(ctx, &n, argv[0]);
     if (!s) return JS_EXCEPTION;
     bool two = n == 2 && !os64_memcmp(s, "2d", 2);
+    bool gpu = n == 6 && !os64_memcmp(s, "webgpu", 6);
     JS_FreeCString(ctx, s);
-    if (!two) return JS_NULL;
     DValue *e = d_find(dom, node);
+    if (gpu) return d_gpu_canvas_context(dom, ctx, e, argc > 1 ? argv[1] : JS_UNDEFINED);
+    /* A canvas keeps the kind of context it first had. */
+    if (!two || d_more_peek(e)->canvas_gpu) return JS_NULL;
     if (d_more_peek(e)->canvas_object) return JS_DupValue(ctx, d_more_peek(e)->canvas_object->value);
     bool read_frequently;
     int supported = settings(ctx, argc > 1 ? argv[1] : JS_UNDEFINED, &read_frequently);
     if (supported < 0) return JS_EXCEPTION;
-    /* A dictionary getter may itself have created the context. */
+    /* A dictionary getter may itself have created the context, or one of
+     * the other kind. */
+    if (d_more_peek(e)->canvas_gpu) return JS_NULL;
     if (d_more_peek(e)->canvas_object) return JS_DupValue(ctx, d_more_peek(e)->canvas_object->value);
     /* Room on `canvases` for this context too, so no touch can fail. */
     os64_dom_t *storage = e->dom;

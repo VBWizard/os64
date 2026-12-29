@@ -11,8 +11,9 @@
  * leaves it unmade and the next touch makes it; a retired realm's untouched
  * names read undefined (tools/gpu_captures/detached_chrome159.txt) and a
  * touched one keeps its interface; a drained binding's names read
- * undefined. Families made are counted by libdom's d_families_made. Run
- * with the gpu part. */
+ * undefined. Families made are counted by libdom's d_families_made. What
+ * WebGPU's objects answer is test_dom_webgpu.inc's. Run with the gpu
+ * part. */
 
 /* families.c's count of families made (libdom/internal.h). */
 extern uint64_t d_families_made;
@@ -20,6 +21,8 @@ extern uint64_t d_families_made;
 #define GPU_CAPTURE "tools/gpu_captures/chrome159_m2a2.txt"
 #define GPU_PAGE_SCRIPT "tools/gpu_captures/mp_m2a2.js"
 #define GPU_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}"
+#define GPU_AGENT "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " \
+    "Chrome/159.0.0.0 Safari/537.36"
 #define GPU_WEBGL "['WebGLObject','WebGLBuffer','WebGLFramebuffer','WebGLProgram','WebGLQuery','WebGLRenderbuffer'," \
     "'WebGLSampler','WebGLShader','WebGLSync','WebGLTexture','WebGLTransformFeedback','WebGLVertexArrayObject'," \
     "'WebGLContextEvent']"
@@ -75,14 +78,16 @@ static char *gpu_check_script(void)
     return script;
 }
 
-/* `capture` and `names` on a context's global. */
+/* `capture` and `names` on a context's global, WebGPU's names among them
+ * where the realm has them (test_dom_webgpu.inc says which do). */
 static bool gpu_hand(JSContext *ctx, const char *capture, size_t length)
 {
+    static const char kNames[] = GPU_WEBGL
+        ".concat('GPU' in globalThis?capture.match(/^top\\|global\\|(GPU|WGSL)\\w*/gm).map(l=>l.split('|')[2]):[])";
     JSValue global = JS_GetGlobalObject(ctx);
-    JSValue names = JS_Eval(ctx, GPU_WEBGL, strlen(GPU_WEBGL), "gpu-names.js", JS_EVAL_TYPE_GLOBAL);
-    bool ok = !JS_IsException(names) &&
-              JS_SetPropertyStr(ctx, global, "capture", JS_NewStringLen(ctx, capture, length)) >= 0 &&
-              JS_SetPropertyStr(ctx, global, "names", names) >= 0;
+    bool ok = JS_SetPropertyStr(ctx, global, "capture", JS_NewStringLen(ctx, capture, length)) >= 0;
+    JSValue names = JS_Eval(ctx, kNames, strlen(kNames), "gpu-names.js", JS_EVAL_TYPE_GLOBAL);
+    ok = ok && !JS_IsException(names) && JS_SetPropertyStr(ctx, global, "names", names) >= 0;
     if (!ok) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, global);
     return ok;
@@ -141,8 +146,7 @@ static void gpu_window_cases(const char *capture, size_t capture_length, const c
         DomFixture f = fixture_new(NULL);
         if (!fixture_ready(&f)) return;
         if (exact) {
-            chrome_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                           "Chrome/159.0.0.0 Safari/537.36";
+            chrome_agent = GPU_AGENT;
             os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
         }
         uint64_t before = d_families_made;
@@ -183,13 +187,15 @@ static void gpu_window_cases(const char *capture, size_t capture_length, const c
     fixture_free(&f);
 }
 
-/* Whether every name of the family is a whole interface: a function named
- * for its name, with a prototype whose constructor it is, and every other
- * function on that prototype named for its key. A function whose `name`
- * could not be defined reads Function.prototype's empty one. */
+/* Whether every name of the family's, and of WebGPU's where the realm has
+ * it, is a whole interface: a function named for its name, with a
+ * prototype whose constructor it is, and every other function on that
+ * prototype named for its key; or a namespace, an object with its name's
+ * tag. A function whose `name` could not be defined reads
+ * Function.prototype's empty one. */
 static const char kGpuWhole[] =
-    "Object.getOwnPropertyNames(globalThis).filter(n=>/^WebGL/.test(n)).every(n=>{"
-    "const C=globalThis[n];if(typeof C!=='function'||C.name!==n||typeof C.prototype!=='object')return false;"
+    "Object.getOwnPropertyNames(globalThis).filter(n=>/^(WebGL|GPU|WGSL)/.test(n)).every(n=>{"
+    "const C=globalThis[n];if(typeof C==='object')return String(C)==='[object '+n+']';if(typeof C!=='function'||C.name!==n||typeof C.prototype!=='object')return false;"
     "return Object.getOwnPropertyNames(C.prototype).every(k=>{if(k==='constructor')return C.prototype.constructor===C;"
     "const d=Object.getOwnPropertyDescriptor(C.prototype,k);"
     "return (typeof d.value!=='function'||d.value.name===k)&&(typeof d.get!=='function'||d.get.name==='get '+k);});})"
@@ -414,8 +420,11 @@ static void gpu_drained_cases(void)
     fixture_free(&f);
 }
 
+#include "test_dom_webgpu.inc"
+
 static void dom_gpu_cases(void)
 {
+    dom_webgpu_cases();
     size_t length = 0;
     char *capture = gpu_read(GPU_CAPTURE, &length);
     char *script = gpu_check_script();

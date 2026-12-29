@@ -1080,7 +1080,7 @@ static JSValue pair(JSContext *ctx, JSValue a, JSValue b)
     return array;
 }
 
-static JSValue iterator_result(JSContext *ctx, JSValue value, bool done)
+JSValue d_iterator_result(JSContext *ctx, JSValue value, bool done)
 {
     JSValue result = JS_NewObject(ctx);
     if (JS_IsException(result) || JS_IsException(value)) {
@@ -1106,15 +1106,15 @@ static JSValue form_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         /* The entries looked up by index each time: an entry removed or
          * added since the last step is seen as the list now stands. */
         DForm *f = form_state(it->form);
-        if (f == NULL || it->index >= f->count) return iterator_result(ctx, JS_UNDEFINED, true);
+        if (f == NULL || it->index >= f->count) return d_iterator_result(ctx, JS_UNDEFINED, true);
         const DEntry *e = &f->entries[it->index++];
         JSValue name = JS_NewStringLen(ctx, e->name, e->name_length);
-        if (it->kind == F_KEYS) return iterator_result(ctx, name, false);
+        if (it->kind == F_KEYS) return d_iterator_result(ctx, name, false);
         if (it->kind == F_VALUES) {
             JS_FreeValue(ctx, name);
-            return iterator_result(ctx, entry_value(ctx, e), false);
+            return d_iterator_result(ctx, entry_value(ctx, e), false);
         }
-        return iterator_result(ctx, pair(ctx, name, entry_value(ctx, e)), false);
+        return d_iterator_result(ctx, pair(ctx, name, entry_value(ctx, e)), false);
     }
     DForm *f = form_state(self);
     if (f == NULL) return JS_ThrowTypeError(ctx, "Expected a FormData");
