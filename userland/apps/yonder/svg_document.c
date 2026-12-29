@@ -9,7 +9,7 @@ struct yonder_svg_document {
     garb_parsed_t sheets[YONDER_SVG_DOCUMENT_SHEETS];
     const char *media[YONDER_SVG_DOCUMENT_SHEETS];
     size_t nsheets, cost;
-    bool measured, dark, reduced_motion;
+    bool measured, dark, reduced_motion, sized;
     uint32_t width, height;
 };
 static svg_status_t xml_verdict(xml_status_t s)
@@ -213,12 +213,14 @@ svg_status_t yonder_svg_document_size(yonder_svg_document_t *d, bool dark, bool 
         if (!cascade)
             return SVG_NO_MEMORY;
         int32_t w, h;
-        bool sized = yonder_svg_natural_size(os64_html_document_element(d->tree), cascade, &w, &h);
+        bool sized = false;
+        bool measured = yonder_svg_natural_size(os64_html_document_element(d->tree), cascade, &w, &h, &sized);
         garb_cascade_free(cascade);
         if (cancelled && cancelled(context))
             return SVG_CANCELLED;
-        if (!sized)
+        if (!measured)
             return SVG_LIMIT;
+        d->sized = sized;
         d->width = (uint32_t)w;
         d->height = (uint32_t)h;
         d->dark = dark;
@@ -228,6 +230,10 @@ svg_status_t yonder_svg_document_size(yonder_svg_document_t *d, bool dark, bool 
     *width = d->width;
     *height = d->height;
     return SVG_OK;
+}
+bool yonder_svg_document_sized(const yonder_svg_document_t *d)
+{
+    return d != NULL && d->measured && d->sized;
 }
 svg_status_t yonder_svg_document_render(const yonder_svg_document_t *d,
                                         const yonder_svg_image_view_t *view,

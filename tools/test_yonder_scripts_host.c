@@ -704,8 +704,31 @@ os64_font_status_t __wrap_os64_text_font_open(os64_text_context_t *c, const uint
  * of a job it holds, answering whether it did. */
 static os64_work_id_t (*pool_submit_hook)(const os64_work_t *work);
 static bool (*pool_cancel_hook)(os64_work_id_t id);
+/* bitmap_decode.c's pool, apart from the page's: its jobs run for real, each
+ * when the window reaps, in the order handed over, or wait while
+ * bitmap_pool_held. */
+static char bitmap_pool_is;
+#define BITMAP_POOL ((os64_work_pool_t *)(void *)&bitmap_pool_is)
+static struct { os64_work_id_t id; os64_work_t work; } bitmap_jobs[32];
+static int nbitmap_jobs;
+static bool bitmap_pool_held;
+static bool bitmap_never_cancelled(void *ctx) { (void)ctx; return false; }
+static void bitmap_job_drop(int at) {
+    nbitmap_jobs--;
+    for(int i=at;i<nbitmap_jobs;i++) bitmap_jobs[i]=bitmap_jobs[i+1];
+}
+os64_work_pool_t *os64_work_pool_create_named(int32_t workers, size_t reserve_cap, int64_t window, uint32_t bit,
+                                              const char *name) {
+    (void)workers; (void)reserve_cap; (void)window; (void)bit;
+    return !strcmp(name,"bitmap-decode") ? BITMAP_POOL : NULL;
+}
 void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
-    (void)pool;
+    if(pool==BITMAP_POOL) {
+        for(int i=0;i<nbitmap_jobs;i++) if(bitmap_jobs[i].id==id) {
+            bitmap_jobs[i].work.release(bitmap_jobs[i].work.job,NULL); bitmap_job_drop(i); return;
+        }
+        return;
+    }
     if(pool_cancel_hook!=NULL && pool_cancel_hook(id)) return;
     for(int i=0;i<nscript_jobs;i++) if(script_jobs[i].id==id) {
         os64_free(script_jobs[i].job); script_jobs[i]=script_jobs[--nscript_jobs]; script_cancels++; return;
@@ -730,7 +753,11 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
     }
 }
 os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work) {
-    (void)pool;
+    if(pool==BITMAP_POOL) {
+        if(nbitmap_jobs==32) return 0;
+        bitmap_jobs[nbitmap_jobs].id=++pool_ids; bitmap_jobs[nbitmap_jobs].work=*work;
+        return bitmap_jobs[nbitmap_jobs++].id;
+    }
     if(!pool_open) { check(false,"unexpected background submission"); return 0; }
     /* Whatever a case is about, a job its page hands over says whose it is. */
     const char *asks_url; const way_origin_t *asker;
@@ -781,7 +808,11 @@ os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work)
 }
 bool os64_work_reap(os64_work_pool_t *pool, os64_work_id_t *id, int64_t *verdict, void **job,
                     void **product) {
-    (void)pool; (void)id; (void)verdict; (void)job; (void)product; return false;
+    if(pool!=BITMAP_POOL || nbitmap_jobs==0 || bitmap_pool_held) return false;
+    os64_work_t work=bitmap_jobs[0].work;
+    *id=bitmap_jobs[0].id; bitmap_job_drop(0);
+    *product=NULL; *job=work.job; *verdict=work.run(work.job,bitmap_never_cancelled,NULL,product);
+    return true;
 }
 int64_t os64_work_pool_error(os64_work_pool_t *pool) { (void)pool; return pool_error; }
 void os64_work_pool_destroy(os64_work_pool_t *pool) { (void)pool; }
@@ -24778,6 +24809,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_local.inc"
 #include "test_yonder_frames_pictures.inc"
 #include "test_yonder_notification.inc"
+#include "test_yonder_bitmap.inc"
 #include "test_yonder_svg_measure.inc"
 #include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
@@ -24906,6 +24938,8 @@ int main(void)
             leaving_cases();
         } else if (os64_streq(only,"notification")) {
             notification_cases();
+        } else if (os64_streq(only,"bitmap")) {
+            bitmap_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25512,6 +25546,7 @@ int main(void)
     outliving_cases();
     leaving_cases();
     notification_cases();
+    bitmap_cases();
     frames_blob_cases();
     frames_local_cases();
     file_door_cases();

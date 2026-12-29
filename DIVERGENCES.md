@@ -621,6 +621,17 @@ page's script can see them.
   order its window gave them in our capture
   (`tools/gpu_captures/chrome159_webgpu.txt`), in every realm; Chrome's own
   order differs from realm to realm. (`webgpu.c`, WEBGPU.md.)
+- **`createImageBitmap` draws an SVG that has no size of its own** once both
+  resize sides are asked for: the size asked becomes the picture's, and a
+  rectangle is cut from the picture at that size. The standard says so and
+  Firefox 161 does so. Chrome 159 resolves with a clear bitmap of that size
+  (`tools/bitmap_captures/chrome159_pictures.txt`), which a page can only
+  take for an empty picture. (`image_bitmap.c` `from_image`,
+  IMAGE_BITMAP.md.)
+- **A frame's `createImageBitmap` called with no receiver acts for the
+  frame**, as WebIDL has a window's functions do and as every other of
+  yonder's does; Chrome 159 rejects that one call with "Illegal invocation"
+  (`tools/bitmap_captures/chrome159_bitmap_detached.txt`).
 
 ## The console's text (libjs, CHROME_LIKE.md CL.37)
 

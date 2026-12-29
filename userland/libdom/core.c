@@ -2308,6 +2308,7 @@ static void departure_activity_cancel(os64_dom_t *dom)
     d_observers_cancel(dom);
     d_intersections_cancel(dom);
     d_performance_cancel(dom);
+    d_bitmap_jobs_close(dom);
     d_audio_contexts_close(dom);
     d_media_elements_cancel(dom);
     d_media_session_drain(dom);
@@ -2414,6 +2415,7 @@ static void binding_drain(os64_dom_t *dom)
     d_performance_drain(dom);
     d_families_drain(dom);
     /* The media sessions are closed with the host, as the requests below. */
+    d_bitmap_jobs_close(dom);
     d_audio_contexts_close(dom);
     d_media_elements_drain(dom);
     d_fullscreen_drain(dom);

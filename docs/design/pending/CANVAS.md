@@ -525,8 +525,8 @@ Streaming and coming pages report pending instead of retaining catalog entries
 outside that lifecycle. Wrapped image elements receive load/error tasks through
 both host task dispatch paths. This is a bounded image-source lifecycle, not
 full HTML image loading: unwrapped markup handlers, document-load dependencies,
-srcset/picture selection and Image.decode are follow-up work. Other Canvas image
-source interfaces, including ImageBitmap and video, are not exposed.
+srcset/picture selection and Image.decode are follow-up work. An ImageBitmap is
+an image source too (IMAGE_BITMAP.md); a video and OffscreenCanvas are not.
 
 libpng's caller-owned writer emits RGBA8 PNG with sRGB and 96-dpi metadata.
 Stored DEFLATE blocks give an exact admission size without an encoder workspace;

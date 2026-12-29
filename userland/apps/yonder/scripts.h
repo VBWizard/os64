@@ -342,6 +342,7 @@ typedef struct {
     void (*audio_render_observer)(void *handle, int status);
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
+    const os64_dom_bitmap_decode_t *bitmap_decode;
     os64_dom_fed_provider_t fed;
     // Where the page's localStorage and sessionStorage are kept (storage.h),
     // borrowed for the host's life; NULL keeps them for the page's life.

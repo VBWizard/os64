@@ -316,11 +316,13 @@ void os64_dom_set_fed(os64_dom_t *dom, const os64_dom_fed_provider_t *provider);
 /* The media turn, owner thread, between tasks, no script: each media
  * element brought up to date with its tree (inserted, removed, src
  * changed) and with its session's facts, its events queued. Poll Web Audio
- * decodes and offline renders for Window delivery. True when a
- * media task waits for os64_dom_media_fire. */
+ * decodes and offline renders, and the decodes createImageBitmap asked for
+ * (canvas.h), for Window delivery. True when a task of any of them waits
+ * for os64_dom_media_fire. */
 bool os64_dom_media_turn(os64_dom_t *dom);
-/* Deliver a Web Audio transition or a media element event and its play()
- * settlements as one host task. False with nothing queued. */
+/* Deliver a Web Audio transition, a createImageBitmap decode's answer or a
+ * media element event and its play() settlements as one host task. False
+ * with nothing queued. */
 bool os64_dom_media_fire(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* Whether a media task waits for os64_dom_media_fire. The turn itself is
  * the host's to call whenever a session has news, and at least every

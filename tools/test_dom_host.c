@@ -438,6 +438,7 @@ static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_script_inside.inc"
 #include "test_dom_gpu.inc"
 #include "test_dom_notification.inc"
+#include "test_dom_bitmap.inc"
 #include "test_dom_tt_enforce.inc"
 #include "test_dom_tt.inc"
 #include "test_dom_link_ask.inc"
@@ -1530,6 +1531,7 @@ int main(int argc, char **argv)
     if(dom_part("name-only")){dom_name_only_cases();}
     if(dom_part("gpu")){dom_gpu_cases();}
     if(dom_part("notification")){dom_notification_cases();}
+    if(dom_part("bitmap")){dom_bitmap_cases();}
     if(dom_part("tt")){dom_tt_cases();}
     if(dom_part("names")){dom_names_cases();}
     if(dom_part("all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);}

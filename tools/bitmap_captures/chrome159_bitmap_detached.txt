@@ -1,0 +1,31 @@
+window|live frame, its function alone, canvas|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|live frame, its function on it, canvas|resolves 4x4 bitmap frame promise frame
+window|live frame, ours on it, canvas|resolves 4x4 bitmap frame promise frame
+window|live frame, its on us, canvas|resolves 4x4 bitmap here promise here
+window|live frame, its alone, blob|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|live frame, ours on it, blob|resolves 4x4 bitmap frame promise frame
+window|live frame, its on us, blob|resolves 4x4 bitmap here promise here
+window|live frame, its alone, no width|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|live frame, its alone, undefined|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|live frame, ours on it, no width|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0. here promise here
+window|live frame, ours on it, undefined|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'. here promise here
+window|live frame, ours on it, no arguments|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': 1 argument required, but only 0 present. here promise here
+window|removed frame, its function alone, canvas|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|removed frame, its function on it, canvas|waits
+window|removed frame, ours on it, canvas|waits
+window|removed frame, its on us, canvas|resolves 4x4 bitmap here promise here
+window|removed frame, its alone, blob|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|removed frame, ours on it, blob|returns undefined
+window|removed frame, its on us, blob|resolves 4x4 bitmap here promise here
+window|removed frame, its alone, no width|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|removed frame, its alone, undefined|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|removed frame, ours on it, no width|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0. here promise here
+window|removed frame, ours on it, undefined|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'. here promise here
+window|removed frame, ours on it, no arguments|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': 1 argument required, but only 0 present. here promise here
+window|ours on us, the frame's canvas|resolves 3x3 bitmap here promise here
+window|ours on us, the frame's img|resolves 4x4 bitmap here promise here
+window|ours on us, a removed frame's canvas|resolves 3x3 bitmap here promise here
+window|ours on us, a removed frame's img|resolves 4x4 bitmap here promise here
+window|its blob, removed while it decodes|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation frame promise frame
+window|ours on an object|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Illegal invocation here promise here
+window|ours on null|resolves 4x4 bitmap here promise here

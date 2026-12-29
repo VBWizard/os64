@@ -1,0 +1,41 @@
+<!DOCTYPE html><title>det</title><body><script>
+var rows=[];function row(q,a){rows.push('window|'+q+'|'+a);}
+function err(e){return e&&e.name?e.name+': '+e.message:String(e);}
+function T(q,f){return new Promise(function(done){var t=setTimeout(function(){row(q,'waits');done();},500),v;
+ try{v=f();}catch(e){clearTimeout(t);row(q,'throws '+err(e)+' '+realm(e));done();return;}
+ if(!v||!v.then){clearTimeout(t);row(q,'returns '+v);done();return;}
+ var p=v;Promise.prototype.then.call(v,function(b){clearTimeout(t);row(q,'resolves '+b.width+'x'+b.height+' bitmap '+realmof(b,'ImageBitmap')+' promise '+realmof(p,'Promise'));done();},function(e){clearTimeout(t);row(q,'rejects '+err(e)+' '+realm(e)+' promise '+realmof(p,'Promise'));done();});});}
+var W;function realmof(o,n){return o instanceof window[n]?'here':W&&o instanceof W[n]?'frame':'other';}
+function realm(e){return e instanceof Error||e instanceof DOMException?'here':(W&&(e instanceof W.Error||e instanceof W.DOMException))?'frame':'other';}
+function frame(){var f=document.createElement('iframe');document.body.appendChild(f);var w=f.contentWindow;return {f:f,w:{ImageBitmap:w.ImageBitmap,Promise:w.Promise,Error:w.Error,DOMException:w.DOMException},fn:w.createImageBitmap,win:w};}
+var c=document.createElement('canvas');c.width=c.height=4;c.getContext('2d').fillRect(0,0,4,4);
+var png;c.toBlob(async function(b){png=b;
+ for (const live of [true,false]) { var n=live?'live frame, ':'removed frame, ';
+  var F=frame();W=F.w;if(!live)F.f.remove();
+  await T(n+'its function alone, canvas',()=>F.fn(c));
+  await T(n+'its function on it, canvas',()=>F.fn.call(F.win,c));
+  await T(n+'ours on it, canvas',()=>createImageBitmap.call(F.win,c));
+  await T(n+'its on us, canvas',()=>F.fn.call(window,c));
+  await T(n+'its alone, blob',()=>F.fn(png));
+  await T(n+'ours on it, blob',()=>createImageBitmap.call(F.win,png));
+  await T(n+'its on us, blob',()=>F.fn.call(window,png));
+  await T(n+'its alone, no width',()=>F.fn(c,0,0,0,1));
+  await T(n+'its alone, undefined',()=>F.fn(undefined));
+  await T(n+'ours on it, no width',()=>createImageBitmap.call(F.win,c,0,0,0,1));
+  await T(n+'ours on it, undefined',()=>createImageBitmap.call(F.win,undefined));
+  await T(n+'ours on it, no arguments',()=>createImageBitmap.call(F.win));
+  F.f.remove();
+ }
+ var F=frame();W=F.w;var fc=F.win.document.createElement('canvas');fc.width=fc.height=3;fc.getContext('2d');
+ var fi=F.win.document.createElement('img');fi.src=c.toDataURL();await new Promise(r=>fi.onload=r);
+ await T('ours on us, the frame\'s canvas',()=>createImageBitmap(fc));
+ await T('ours on us, the frame\'s img',()=>createImageBitmap(fi));
+ F.f.remove();
+ await T('ours on us, a removed frame\'s canvas',()=>createImageBitmap(fc));
+ await T('ours on us, a removed frame\'s img',()=>createImageBitmap(fi));
+ F=frame();W=F.w;var p=F.fn(png);F.f.remove();await T('its blob, removed while it decodes',()=>p);
+ await T('ours on an object',()=>createImageBitmap.call({},c));
+ await T('ours on null',()=>createImageBitmap.call(null,c));
+ fetch('rows',{method:'POST',body:rows.join('\n')+'\n'}).then(()=>{document.title='done'});
+});
+</script>

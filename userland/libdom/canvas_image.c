@@ -15,13 +15,9 @@ void os64_dom_set_draw_image_observer(os64_dom_t *dom,os64_dom_draw_image_fn obs
         dom->draw_image_opaque=opaque;
     }
 }
-typedef struct {
-    os64_dom_t *owner;
-    os64_dom_image_provider_t provider;
-} DImageLoan;
-
-static os64_dom_image_status_t image_acquire(os64_dom_t *dom,const os64_html_node_t *node,
-                                             bool pixels,os64_dom_image_view_t *view,DImageLoan *loan)
+/* `width` and `height`, when not 0, ask for an SVG drawn at that size. */
+static os64_dom_image_status_t image_acquire_sized(os64_dom_t *dom,const os64_html_node_t *node,bool pixels,
+    uint32_t width,uint32_t height,os64_dom_image_view_t *view,DImageLoan *loan)
 {
     *view=(os64_dom_image_view_t){0};
     *loan=(DImageLoan){0};
@@ -31,9 +27,21 @@ static os64_dom_image_status_t image_acquire(os64_dom_t *dom,const os64_html_nod
     if(os64_html_node_document(node)!=dom->document->document){view->empty=true;return OS64_DOM_IMAGE_PENDING;}
     if(!dom->image_provider.acquire||!d_provider_enter(dom))return OS64_DOM_IMAGE_PENDING;
     *loan=(DImageLoan){dom,dom->image_provider};
+    if(width&&height)return loan->provider.acquire_sized?
+        loan->provider.acquire_sized(loan->provider.opaque,node,width,height,view):OS64_DOM_IMAGE_REFUSED;
     return loan->provider.acquire(loan->provider.opaque,node,pixels,view);
 }
-static void image_release(DImageLoan *loan,os64_dom_image_view_t *view)
+static os64_dom_image_status_t image_acquire(os64_dom_t *dom,const os64_html_node_t *node,
+                                             bool pixels,os64_dom_image_view_t *view,DImageLoan *loan)
+{
+    return image_acquire_sized(dom,node,pixels,0,0,view,loan);
+}
+os64_dom_image_status_t d_image_borrow(os64_dom_t *dom,const os64_html_node_t *node,uint32_t width,uint32_t height,
+                                       os64_dom_image_view_t *view,DImageLoan *loan)
+{
+    return image_acquire_sized(dom,node,true,width,height,view,loan);
+}
+void d_image_return(DImageLoan *loan,os64_dom_image_view_t *view)
 {
     if(!loan->owner)return;
     /* Departure stops new acquisitions, but this producer still owns the
@@ -42,6 +50,8 @@ static void image_release(DImageLoan *loan,os64_dom_image_view_t *view)
     d_provider_leave(loan->owner);
     loan->owner=NULL;
 }
+static void image_release(DImageLoan *loan,os64_dom_image_view_t *view)
+{ d_image_return(loan,view); }
 static void image_update(os64_dom_t *dom)
 {
     if(dom->image_provider.update&&d_provider_enter(dom)) {
@@ -547,12 +557,15 @@ static JSValue exported(JSContext *ctx,JSValueConst self,int argc,JSValueConst *
     }
     d_canvas_release(dom,bytes,total);return result;
 }
+/* `source_node` is NULL for an ImageBitmap, which `bitmap_view` lends as it lies. */
 static JSValue draw_from_source(JSContext *ctx,os64_dom_t *dom,DValue *e,const os64_html_node_t *source_node,
-                                unsigned count,const double *v,os64_dom_image_draw_t *draw)
+                                const os64_dom_image_view_t *bitmap_view,unsigned count,const double *v,
+                                os64_dom_image_draw_t *draw)
 {
-    os64_dom_t *source_owner=d_owner(dom,source_node);
+    os64_dom_t *source_owner=source_node?d_owner(dom,source_node):NULL;
     os64_dom_image_view_t image={0};DImageLoan loan={0};
-    if(source_node->tag==OS64_HTML_TAG_CANVAS) {
+    if(!source_node)image=*bitmap_view;
+    else if(source_node->tag==OS64_HTML_TAG_CANVAS) {
         DValue *source=d_find(dom,source_node);
         if(d_canvas_prepare(source)!=CANVAS_OK)return d_error(ctx,"InvalidStateError","Canvas source is unavailable");
         canvas_bitmap_t bitmap;
@@ -613,17 +626,24 @@ static JSValue member_on(JSContext *ctx, os64_dom_t *dom, DValue *e, int argc, J
             JS_NewString(ctx,state.image_quality==2?"high":state.image_quality==1?"medium":"low");
     }
     if(argc<3||(argc>3&&argc<5)||(argc>5&&argc<9))return JS_ThrowTypeError(ctx,"drawImage requires three, five or nine arguments");
-    const os64_html_node_t *source_node=d_node(dom,ctx,argv[0]);
-    if(!source_node||source_node->ns!=OS64_HTML_NS_HTML||
-       (source_node->tag!=OS64_HTML_TAG_CANVAS&&source_node->tag!=OS64_HTML_TAG_IMG))
+    os64_dom_image_view_t bitmap={0};
+    bool of_bitmap=d_image_bitmap_view(argv[0],&bitmap.surface,&bitmap.origin_clean);
+    const os64_html_node_t *source_node=of_bitmap?NULL:d_node(dom,ctx,argv[0]);
+    if(!of_bitmap&&(!source_node||source_node->ns!=OS64_HTML_NS_HTML||
+       (source_node->tag!=OS64_HTML_TAG_CANVAS&&source_node->tag!=OS64_HTML_TAG_IMG)))
         return JS_ThrowTypeError(ctx,"Expected a supported Canvas image source");
     unsigned count=argc>=9?8:argc>=5?4:2;double v[8];
     for(unsigned i=0;i<count;++i)if(JS_ToFloat64(ctx,&v[i],argv[i+1])<0)return JS_EXCEPTION;
+    /* Asked again: converting a number may have closed it. */
+    if(of_bitmap&&d_image_bitmap_view(argv[0],&bitmap.surface,&bitmap.origin_clean)&&!bitmap.surface.pixels)
+        return d_error(ctx,"InvalidStateError",JS_GetErrorDialect(ctx)==JS_ERROR_DIALECT_V8?
+            "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image source is detached":
+            "The image source is detached");
     for(unsigned i=0;i<count;++i)if(!isfinite(v[i]))return JS_UNDEFINED;
     if(!dom->draw_image_observer)
-        return draw_from_source(ctx,dom,e,source_node,count,v,NULL);
+        return draw_from_source(ctx,dom,e,source_node,&bitmap,count,v,NULL);
     os64_dom_image_draw_t draw={.canvas.now=os64_js_ledger_now,.began=os64_js_ledger_now()};
-    JSValue result=draw_from_source(ctx,dom,e,source_node,count,v,&draw);
+    JSValue result=draw_from_source(ctx,dom,e,source_node,&bitmap,count,v,&draw);
     draw.finished=os64_js_ledger_now();
     if(!draw.ready)draw.acquired=draw.finished;
     dom->draw_image_observer(dom->draw_image_opaque,&draw);

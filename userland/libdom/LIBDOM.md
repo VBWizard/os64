@@ -1805,6 +1805,17 @@ nothing fetches.** The error and the permission's answer are tasks of the
 page's message queue, which hold what they need (the object; the promise and
 the callback) and are dropped with the page.
 
+### Image bitmaps
+
+`image_bitmap.c` is `createImageBitmap` and `ImageBitmap`
+(docs/design/pending/IMAGE_BITMAP.md). A bitmap's pixels are one block among
+the bytes a page keeps (`kept.c`), written before the object exists and only
+read after, so `drawImage` borrows it. An img's picture is the image
+provider's, borrowed for the call (`d_image_borrow`), an SVG's at the size
+asked (`acquire_sized`); a Blob's is the bitmap decoder's
+(`os64_dom_set_bitmap_decode`, `dom/canvas.h`), polled in the media turn and
+answered in a task by `os64_dom_media_fire`, in the order asked.
+
 ### Trusted Types
 
 `trusted_types.c` is the API (TRUSTED_TYPES.md § 3): the factory a

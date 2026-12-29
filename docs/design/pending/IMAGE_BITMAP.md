@@ -1,0 +1,110 @@
+# Image bitmaps
+
+`createImageBitmap()` and `ImageBitmap`: a picture a script holds, whole and
+still, whatever becomes of the img, the canvas or the bytes it was made from.
+The arc is three slices, and it is finished with the third.
+
+| Slice | Holds | State |
+|---|---|---|
+| 1 | the interface; an img, a Blob, a canvas, an ImageData and an ImageBitmap as the source, in a window; the rectangle and the options; `drawImage` of one; `close()` | built |
+| 2 | structured clone and transfer, `history` state, ports, other windows; the function in a worker | not built: a clone is refused with DataCloneError, and a worker has neither name |
+| 3 | a video as the source, and `drawImage` of a video | not built: refused with InvalidStateError |
+
+- **Spec:** HTML, § Images (`ImageBitmap`, `createImageBitmap()`,
+  `ImageBitmapOptions`), and the canvas section's "check the usability of the
+  image argument".
+- **WPT directory:** `html/canvas/element/manual/imagebitmap`.
+- **Code:** `userland/libdom/image_bitmap.c`; the pixels lent by
+  `canvas_image.c` and yonder's `canvas_source_sized`; a Blob decoded by
+  `userland/apps/yonder/bitmap_decode.c`.
+- **Captures:** `tools/bitmap_captures/` and its README. "Chrome" below is
+  159, and every row is one of its rows, asked here by
+  `tools/test_dom_bitmap.inc` or `tools/test_yonder_bitmap.inc`.
+
+Not here, and absent rather than half present: OffscreenCanvas,
+`bitmaprenderer`, ImageDecoder, VideoFrame.
+
+## The sources
+
+ISE is a rejection with InvalidStateError.
+
+| Source | Chrome | Here |
+|---|---|---|
+| an img of a whole picture | its natural size in the file's own pixels, whatever its `width` attribute or its density; the largest of an icon; the first of a moving one | the same |
+| an img with rows missing | ISE, though the img fired `load` | the same; one whose fault comes after its last row makes a bitmap (DEBTS.md) |
+| an img that is broken | ISE, "in the 'broken' state" | the same |
+| an img with no src, one still on its way, one in a document with no window | ISE, "not usable" | the same |
+| an img given another src after the call | the picture it had | the same |
+| an img of an SVG with a size | that size; with a size asked, drawn at it | the same |
+| an img of an SVG with no size of its own | ISE unless both sides are asked; then a clear bitmap | ISE; then drawn, as Firefox draws it (DIVERGENCES.md) |
+| an img of an SVG no pixels wide or high | ISE | the same |
+| a Blob or a File | its bytes decide, its type is not read; ISE for a damaged picture, for an SVG, for text and for none | the same |
+| a canvas | a copy; clear with no context; ISE with a side of 0 | the same |
+| an ImageData | a copy; ISE once its buffer has been sent away | the same |
+| an ImageBitmap | a copy; ISE closed | the same |
+| anything else, or 0, 3 or 4 arguments | rejects with TypeError; the call never throws | the same |
+| an SVG `image` element; an animated WebP or an AVIF | a bitmap | ISE (DEBTS.md) |
+
+## The rectangle and the options
+
+| Given | Answer |
+|---|---|
+| sx, sy, sw, sh | WebIDL longs, so 1.9 is 1, NaN is 0 and 2^32 + 5 is 5 |
+| a side of 0 | RangeError, judged before the source is |
+| a negative side | the rectangle on the other side of the corner, not turned over |
+| outside the source | clear pixels, at the size asked |
+| resizeWidth, resizeHeight | one alone keeps the shape, the other rounded up; 0 is ISE; past an unsigned long is TypeError |
+| resizeQuality | `pixelated` takes the nearest pixel, as Chrome to the pixel; the other three are the canvas's smoothing, and the blended pixels are not promised to equal Chrome's (DEBTS.md) |
+| imageOrientation | `flipY` turns the bitmap over, after the cut; `none` and `from-image` are one picture, as in Chrome |
+| premultiplyAlpha | read for its word; a 2D canvas reads the same pixels back for all three, in Chrome too |
+| colorSpaceConversion | read for its word; a picture is kept as its file stores it whichever is asked, and so far no picture's colours are converted (DEBTS.md) |
+
+## When it settles
+
+Everything but a Blob is copied inside the call: a canvas cleared or an img
+given another src on the next line changes nothing. Its promise is fulfilled
+in a microtask of its own, so a microtask the page asks for next runs before
+the bitmap is heard of, while a refusal is a promise already rejected; that is
+Chrome 159's order and what WPT's `createImageBitmap-resolves-in-task` asks. A
+Blob is answered in a later task of its own, in the order asked. HTML's text
+fulfils all of them in tasks.
+
+## Whose window
+
+The error of a refused argument is the function's window's. The bitmap and
+its promise belong to the window it is called on. For a window whose frame
+has been taken out, a Blob answers undefined and anything else a promise that
+waits for good; a Blob asked before then is dropped, its promise unsettled. A
+function called with no receiver acts for its own window, as WebIDL says and
+as every other of yonder's does, where Chrome refuses it.
+
+## Whose origin
+
+A bitmap carries whether its picture may be read: of an img from another site
+fetched without CORS, of a canvas such a picture was drawn on, and of such a
+bitmap, whatever the rectangle and the options. Drawn on a canvas it taints
+it, and it is kept from a clone.
+
+## States
+
+| State | Holds | Ends with |
+|---|---|---|
+| asked, of a Blob, waiting | a reference to the Blob's bytes | the decoder taking it (four of a window's are out at once), or finding none can |
+| asked, of a Blob, out | the decoder's job, which has a copy of the bytes, then the picture | its task: resolved, or ISE; or the window's end, which cancels the job |
+| open | its pixels, one block of 4 bytes each, premultiplied, written once | `close()`, the object collected, the window's end |
+| closed | nothing; 0 by 0 | - |
+
+## What it costs
+
+- A bitmap's pixels are among the bytes a page keeps outside the engine
+  (`kept.c`), so they count against the bound on those
+  (`os64_dom_options_t.max_body_bytes`) and come back at `close()`.
+- A bitmap larger than its source holds at most 8 million pixels, a canvas's
+  own limit; Chrome's is larger. One that this or the bound refuses rejects as
+  Chrome's own refusal does, and the page's record has a line `image bitmap`
+  with its size and the reason.
+- A draw of one borrows its pixels: no copy and no allocation, whatever its
+  size.
+- Blobs are decoded on two threads of their own, made at the first, so a
+  page's own pictures never wait for them. A page that never asks has neither
+  the threads nor any other cost.

@@ -2,7 +2,8 @@
 #include "dom/kept_retention.h"
 
 /* BYTES A PAGE KEEPS OUTSIDE THE ENGINE (XHR_BYTES.md): a response's body,
- * and the bytes of a Blob the page makes. A body is the process's memory,
+ * the bytes of a Blob the page makes, and an ImageBitmap's pixels
+ * (image_bitmap.c), which are a Blob's kind. A body is the process's memory,
  * not the runtime's, so a page that downloads, or builds, more than its
  * scripts' heap holds still runs; what it costs is bounded instead by the
  * page's body bound (os64_dom_options_t.max_body_bytes), across every body
@@ -118,6 +119,12 @@ DKept *d_kept_new_whole(os64_dom_t *dom, size_t length)
         return NULL;
     }
     return b;
+}
+
+uint8_t *d_kept_room(DKept *b)
+{
+    b->length = b->joined = b->cap;
+    return b->block;
 }
 
 bool d_kept_append(DKept *b, const uint8_t *bytes, size_t length)
