@@ -4333,11 +4333,12 @@ the Next button among them, was ever wired. Chris ruled the slice
 - **LinkStyle's `sheet`** on a link and a style, which made the style
   element a kind of its own: HTMLStyleElement (the interfaces row).
 - What a sheet holds was not here: no `cssRules`, no `media` list, and
-  `disabled` cannot be set (DEBTS.md). A sheet's rules came with
+  `disabled` could not be set. A sheet's rules came with
   SHEET_RULES.md's SR.2 (2026-12-10: `cssRules`, `insertRule`,
   `deleteRule`, CSSRule and its kinds, and a sheet made again at each
-  update of its element, which retired "made once and kept"); the `media`
-  list and the `disabled` setter are still owed.
+  update of its element, which retired "made once and kept"), and its
+  `disabled` on 2026-12-29 (SHEET_RULES.md § 8); the `media` list is owed
+  (DEBTS.md).
 
 **Numbers.** WPT: `css/cssom` +34, all `[required]` (StyleSheet's
 properties, StyleSheetList, the document extensions, titles); and
@@ -4590,11 +4591,12 @@ map's `areas`, which are P6b's. The brief is in the opus kit.
   window-reflecting handlers already were. An area's `href` is a row of
   its own, a URL as the anchor's is, so that it exists with the switch
   alone.
-- **Left, and booked** (DEBTS.md § Classic browser scripting): a style's
-  `disabled`, whose sheet is never disabled; a template's declarative
-  shadow DOM members. (Also left here and paid on 2026-11-15: the links'
-  `relList` and HTMLHyperlinkElementUtils on an area and an anchor, with
-  the anchor's own reflections and `text`, in `mixin.c` and `elements.c`.)
+- **Left, and booked** (DEBTS.md § Classic browser scripting): a template's
+  declarative shadow DOM members. (Also left here and paid on 2026-11-15:
+  the links' `relList` and HTMLHyperlinkElementUtils on an area and an
+  anchor, with the anchor's own reflections and `text`, in `mixin.c` and
+  `elements.c`; and on 2026-12-29 a style's `disabled`, SHEET_RULES.md
+  § 8.)
 
 **Numbers.** WPT: `html/dom`'s eight reflection pages for these kinds,
 excluded until the phase that names them, now run: 29,000 passes, 5,038

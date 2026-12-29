@@ -4,10 +4,11 @@ sheet (docs/design/pending/SHEET_RULES.md § 6): the door that asks libdom,
 the pair the entry keeps, the parse shared by the pair or the text, the
 copy of the joined text, `told` carried by the sheet, the imports of a
 changed sheet, a NULL text left out, and sheets_stale at arrival and at a
-frame's first gathering; and to a failed sheet's line on the record —
-against the scripted host's sheet_rules_cases and sheet_failed_cases
-(tools/test_yonder_sheet_rules.inc, tools/test_yonder_sheet_failed.inc),
-frames off and on. A mutant is CAUGHT
+frame's first gathering; to a sheet turned off and a link enabled (§ 8);
+and to a failed sheet's line on the record — against the scripted host's
+sheet_rules_cases, sheet_disabled_cases and sheet_failed_cases
+(tools/test_yonder_sheet_rules.inc, test_yonder_sheet_disabled.inc and
+test_yonder_sheet_failed.inc), frames off and on. A mutant is CAUGHT
 when they fail, MISSED when they pass, which means a test is missing and
 gets written. A build failure is neither.
 
@@ -110,6 +111,40 @@ mutants = [
     ('a-preloads-reason-is-lost', PRELOAD,
      '        os64_strcopy(job->input_why, sizeof(job->input_why), response->why);\n', ''),
     ('a-preload-that-came-is-said', PRELOAD, '    if (!entry->fetched && !way_file_refused(', '    if (!way_file_refused('),
+    # A sheet turned off (§ 8; tools/test_yonder_sheet_disabled.inc).
+    ('off-still-applies', YONDER,
+     '        if (yonder_scripts_sheet_disabled(scripts, one->node)) {', '        if (false) {'),
+    ('off-asks-the-root', YONDER,
+     '        if (yonder_scripts_sheet_disabled(scripts, one->node)) {',
+     '        if (yonder_scripts_sheet_disabled(page_host(&g.page), one->node)) {'),
+    ('off-adoption-still-applies', YONDER, '            if (adopted[i].disabled) {', '            if (false) {'),
+    ('off-adoption-turns-off-its-twin', YONDER,
+     '                if (input_of[e] < 0)\n                    input_of[e] = INPUT_OFF;\n                continue;\n            }\n            if (input_of[e] < 0)',
+     '                if (input_of[e] < 0)\n                    input_of[e] = INPUT_OFF;\n                continue;\n            }\n            if (input_of[e] == INPUT_NONE)'),
+    ('off-is-not-recorded', YONDER, '        p->sheets_off = next.sheets_off;\n', ''),
+    # A link disabled and enabled is asked for again.
+    ('enabled-link-shares-its-old-parse', YONDER,
+     '            if (source->node == sh->node && link_asked_again(p, source))\n                continue;\n', ''),
+    ('enabled-link-is-not-told', YONDER,
+     '    if (was >= 0 && link_asked_again(p, p->reuse_sheets->sheets[was]))\n        was = -1;\n', ''),
+    ('arrival-misses-an-enabled-link', YONDER,
+     '            if (link_asked_again(p, sh))\n                return true;\n', ''),
+    ('enabled-link-is-asked-for-at-every-table', YONDER,
+     '    sh->asked_at = os64_html_version(page_doc(p));\n', ''),
+    ('older-request-is-told', YONDER,
+     '    if (sh->node == NULL || sh->told || p->measuring || link_asked_again(p, sh))',
+     '    if (sh->node == NULL || sh->told || p->measuring)'),
+    ('stream-keeps-an-enabled-links-entry', YONDER,
+     '    sheets_let_go_asked_again(p);\n    int32_t listed', '    int32_t listed'),
+    ('arrival-does-not-wait-for-an-enabled-link', YONDER,
+     '    sheets_let_go_asked_again(fresh);\n    sheets_start(fresh);', '    sheets_start(fresh);'),
+    ('let-go-keeps-the-imports', YONDER,
+     '(sh->importer >= 0 ? sheet_gone(p->sheets[sh->importer]) : link_asked_again(p, sh))',
+     '(sh->importer >= 0 ? false : link_asked_again(p, sh))'),
+    ('let-go-keeps-the-measurement', YONDER,
+     '    // same number comes back when the link\'s lands.\n    measured_forget(page_doc(p));\n',
+     '    // same number comes back when the link\'s lands.\n'),
+    ('let-go-is-counted', YONDER, '        nsheets -= sheet_gone(p->sheets[e]);\n', '        nsheets -= 0;\n'),
 ]
 
 

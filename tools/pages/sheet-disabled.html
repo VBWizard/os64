@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sheet-disabled: 0 of 4 done</title>
+<!--
+  A style sheet turned off and on, by hand. Each part has one button, says
+  what to look for after each press, and judges the press as it is drawn.
+  sheet-disabled.css, beside this page, is part 3's linked sheet, so the
+  page runs from a disk.
+-->
+<style>
+body { font: 16px sans-serif; margin: 16px; max-width: 900px; background: #fff; color: #222; }
+h1 { font-size: 24px; margin: 0 0 8px; }
+h2 { font-size: 18px; margin: 20px 0 4px; }
+p { margin: 0 0 8px; }
+button { font: 16px sans-serif; padding: 4px 12px; margin-right: 12px; }
+.box { width: 140px; height: 32px; line-height: 32px; margin: 8px 0; text-align: center; background: #ddd; }
+#all { font-size: 18px; padding: 8px; border: 2px solid #999; }
+</style>
+<!-- The dark theme is off before the first press; the other two are on. -->
+<style id="dark">body { background: #202830; color: #f0f0f0; } #theme { background: #e0a020; color: #000; width: 320px; }</style>
+<script>document.getElementById('dark').sheet.disabled = true;</script>
+<style id="two">#style { background: #2060c0; color: #fff; width: 320px; }</style>
+<link id="three" rel="stylesheet" href="sheet-disabled.css">
+<script>
+var loads = 0;
+document.getElementById('three').addEventListener('load', function () { loads++; });
+</script>
+
+<h1>Turning a style sheet off and on</h1>
+<p>Press each button <b>twice</b> and read the line beside it. When all
+four parts are done the box below says <b>ALL 4 PASS</b>.</p>
+<p id="all">0 of 4 parts done</p>
+
+<h2>1. A dark theme</h2>
+<p>First press: the whole page goes <b>dark</b> and the bar goes orange and
+wide. Second press: the page is <b>white</b> again and the bar short and grey.</p>
+<button id="b1">Dark / light</button><span id="r1">press it</span>
+<div class="box" id="theme">theme</div>
+
+<h2>2. A style's own switch</h2>
+<p>First press: the blue bar goes short and <b>grey</b>. Second press: it is
+wide and <b>blue</b> again.</p>
+<button id="b2">Off / on</button><span id="r2">press it</span>
+<div class="box" id="style">style</div>
+
+<h2>3. A linked sheet</h2>
+<p>First press: the blue bar goes short and <b>grey</b>. Second press: it is
+wide and <b>blue</b> again, a moment later, and the count of loads goes up by one.</p>
+<button id="b3">Off / on</button><span id="r3">press it</span> <span>(loads: <span id="n">0</span>)</span>
+<div class="box" id="link">link</div>
+
+<h2>4. A sheet a script makes, already off</h2>
+<p>First press: the sheet is made and the bar <b>stays grey</b>. Second press:
+it is turned on and the bar goes wide and <b>blue</b>.</p>
+<button id="b4">Make it / turn it on</button><span id="r4">press it</span>
+<div class="box" id="made">made</div>
+
+<script>
+function el(id) { return document.getElementById(id); }
+function look(id) { return getComputedStyle(el(id)).backgroundColor + ' ' + el(id).offsetWidth; }
+var GREY = 'rgb(221, 221, 221) 140', BLUE = 'rgb(32, 96, 192) 320', ORANGE = 'rgb(224, 160, 32) 320';
+var good = [true, true, true, true], presses = [0, 0, 0, 0];
+
+function judge(part, id, want, more) {
+  el('n').textContent = loads;
+  var saw = look(id), pass = saw === want && more !== false;
+  good[part - 1] = good[part - 1] && pass;
+  el('r' + part).textContent = 'press ' + presses[part - 1] + ': ' +
+    (pass ? 'PASS' : 'FAIL (the bar is ' + saw + ', it should be ' + want + (more === false ? ', and the rest is wrong' : '') + ')');
+  var done = 0, bad = 0;
+  for (var i = 0; i < 4; i++) { if (presses[i] >= 2) done++; if (!good[i]) bad++; }
+  var line = bad ? bad + ' of 4 parts FAIL' : done === 4 ? 'ALL 4 PASS' : done + ' of 4 parts done';
+  el('all').textContent = line;
+  document.title = 'sheet-disabled: ' + line;
+}
+
+el('b1').onclick = function () {
+  var sheet = el('dark').sheet, on = ++presses[0] % 2 === 1;
+  sheet.disabled = !on;
+  var page = getComputedStyle(document.body).backgroundColor;
+  judge(1, 'theme', on ? ORANGE : GREY, page === (on ? 'rgb(32, 40, 48)' : 'rgb(255, 255, 255)') && el('dark').sheet === sheet);
+};
+el('b2').onclick = function () {
+  var off = ++presses[1] % 2 === 1;
+  el('two').disabled = off;
+  judge(2, 'style', off ? GREY : BLUE, el('two').sheet.disabled === off);
+};
+el('b3').onclick = function () {
+  var off = ++presses[2] % 2 === 1, link = el('three'), had = loads;
+  link.disabled = off;
+  if (off) { judge(3, 'link', GREY, link.sheet === null); return; }
+  el('r3').textContent = 'waiting for its load';
+  var tries = 0;
+  // Judged once its load has fired, or after three seconds without one.
+  var timer = setInterval(function () {
+    if (loads === had && ++tries < 30) return;
+    clearInterval(timer);
+    judge(3, 'link', BLUE, loads === had + 1);
+  }, 100);
+};
+var made = null;
+el('b4').onclick = function () {
+  var off = ++presses[3] % 2 === 1;
+  if (made === null) {
+    made = new CSSStyleSheet({ disabled: true });
+    made.replaceSync('#made { background: #2060c0; color: #fff; width: 320px; }');
+    document.adoptedStyleSheets = [made];
+  } else {
+    made.disabled = off;
+  }
+  judge(4, 'made', off ? GREY : BLUE, made.disabled === off);
+};
+window.addEventListener('load', function () { el('n').textContent = loads; });
+</script>
