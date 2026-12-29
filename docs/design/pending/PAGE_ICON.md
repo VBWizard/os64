@@ -102,6 +102,7 @@ all 13 "got this size, then that link" rows; they are `tools/test_icon_host.c`'s
 |---|---|---|
 | a `file:` page with a link | asked for: `cross-site`, no `Referer`, only `SameSite=None` cookies | same |
 | a `file:` page without one | nothing; no `/favicon.ico` | same |
+| a page from the network whose link names a `file:` | not captured | not read, by the rule for every file a page names (`way_file_refused`), and the page's record says so |
 | `about:blank`, also with a link added | nothing | same |
 | a `data:` page, with a link or without | nothing | same |
 | a `blob:` page | with a link, asked for: `same-origin`, cookies, no `Referer`; without one, nothing | yonder opens no `blob:` address as a page (BLOB_URLS.md) |
