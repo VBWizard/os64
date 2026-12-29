@@ -390,8 +390,9 @@ For a separate host check, shape the text of each nonempty Symbol cell at
 glyph with the same face's character map entry for the hexadecimal
 Unicode column. All 239 rows matched in both the unpacked WOFF and the
 site's TrueType alternative. With features off, the first four names
-gave 5, 4, 3 and 9 placements respectively. This check leaves Google
-Symbols acceptance open for S9b.
+gave 5, 4, 3 and 9 placements respectively. On hardware, the independent
+visual check of the live page passed for every symbol. Google Symbols
+acceptance remains open for S9b.
 
 ## Implementation board
 
@@ -415,4 +416,4 @@ Symbols acceptance open for S9b.
 | L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Verified on hardware, WOFF2 skipped and DejaVu Sans used | — |
 | L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | — |
 | L4.6 Prioritize sources for sampled families across frames. ADDED 2026-12-29 because 73 faces in an earlier frame exhausted the source report before the menu | Passed on host and in QEMU | — |
-| L4.7 Check an independent live icon font. ADDED 2026-12-29 to verify standard ligatures while the profile menu awaits WOFF2 | Passed in QEMU and on host, hardware check pending | — |
+| L4.7 Check an independent live icon font. ADDED 2026-12-29 to verify standard ligatures while the profile menu awaits WOFF2 | Passed on hardware, in QEMU and on host | — |
