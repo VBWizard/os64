@@ -1026,6 +1026,7 @@ static void script_done(os64_html_parser_t *p, HNode *script)
     if (!p->opt.scripting || contents_open(p) || p->straight || p->status->refusal)
         return;
     h_ref_set(p, &p->script, script);
+    p->script_held = true;
 }
 static void raw_element(os64_html_parser_t *p, HToken *t, HState state)
 {
