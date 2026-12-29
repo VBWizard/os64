@@ -84,7 +84,7 @@ static void bitmap_chrome_case(void) {
     if (!os64_streq(frames_text_in(&g.page,"out"),"the same 142"))
         fprintf(stderr,"bitmap: the rows that differ:\n%s\n",frames_text_in(&g.page,"out"));
     check(os64_streq(frames_text_in(&g.page,"out"),"the same 142"),"bitmap: each picture answers as Chrome's");
-    check(nbitmap_jobs==0,"bitmap: every decode was reaped");
+    check(nbitmap_jobs==0,"bitmap: every decode was let go of");
     fpic_drop();
 }
 

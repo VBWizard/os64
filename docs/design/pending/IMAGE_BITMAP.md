@@ -112,11 +112,20 @@ it, and it is kept from a clone.
 - A decode is charged what it holds at its peak, asked of the file's header
   before anything of the picture's size is allocated (libimage's
   `os64_image_decode_memory`), and is run within that figure
-  (`os64_image_decode_within`). The decodes under way hold 256 MiB together:
-  one that fits waits its turn, and one over it alone is no picture. The files
-  handed over and not yet settled hold 256 MiB together as well: one more
-  waits for another of its page's to settle, and is no picture when its page
-  has none out.
+  (`os64_image_decode_within`). The decodes under way, and the pictures not
+  yet made bitmaps of, hold 256 MiB together: one that fits waits its turn,
+  and one over it alone is no picture. The files handed over and not yet
+  decoded hold 256 MiB together as well: one more waits for another of its
+  page's to settle, and is no picture when its page has none out.
+
+A charge ends where its bytes are freed, never where a page leaves or a job
+is cancelled:
+
+| charge | raised | its bytes are freed | ended |
+|---|---|---|---|
+| the files handed over (`s_decoder.inputs`, atomic) | by the window, before the copy is allocated | when the decode ends, by its worker; one cancelled before that, by whichever thread disposes of the job | by the same thread, after the free |
+| the jobs, 32 at most (`s_decoder.jobs`, atomic) | by the window, before the record is allocated | with the record, by whichever of the window and the pool lets go last | by the same thread, after the free |
+| a decode's file, picture and working memory (the pool's `charged`, under its lock) | by the worker that admits it | the file and the working memory at the decode's end, by the worker; the picture when the window has made its bitmap or its page has left, by the window, or by the worker of one still running | by the thread that disposed of the job, after its `release` returns |
 
 What each format is charged, beside its own bytes, for a picture of `w` by `h`:
 

@@ -1,7 +1,7 @@
 // createImageBitmap(blob)'s pictures (dom/canvas.h, os64_dom_bitmap_decode_t),
 // decoded on two threads of their own so a page's picture never waits for
-// them. A worker owns the bytes and the pixels until the window reaps its
-// result; cancellation hands their disposal to the pool.
+// them. A job belongs to the window and the pool together, and whichever is
+// last to let it go frees what it holds.
 #include "bitmap_decode.h"
 #include <image/image.h>
 #include <os64/os64.h>
@@ -16,29 +16,32 @@ enum {
 // the decoder's working memory (os64_image_decode_memory, from the file's own
 // header). The decode is run within that charge, so a header that lies about
 // the picture costs the picture and not the budget. The pool admits a job
-// when its charge fits beside those already running, from a worker's taking
-// it to its reaping; one over BUDGET by itself is no picture.
+// when its charge fits beside those it has admitted; one over BUDGET by
+// itself is no picture.
 //
-// Outside the budget are the bytes of jobs that wait, which s_decoder.inputs
-// counts with the running ones' and holds under BUDGET as well, and the
-// pixels of those reaped and not yet released. A finished job is left with
-// the pool, its charge standing, until the window asks for one that is
-// finished too, so what is reaped together was all inside the budget.
+// A CHARGE ENDS WHERE ITS BYTES ARE FREED, never where a job is cancelled or
+// forgotten: a cancelled job keeps its file until a worker comes to it, and
+// a page that has left must not lend the next one memory it still holds.
+// The pool's charge therefore stands while a finished picture waits to be
+// taken and while the window reads it. No job is reaped, since that would
+// end the charge with the picture still held; the window cancels each job it
+// is done with, and the pool ends the charge after `discard`.
+//
+// The files of jobs that wait are outside the pool's budget. s_decoder.inputs
+// counts them, with the running ones', and holds them under BUDGET too.
 
 typedef struct {
-    // Two, the window until it releases the job and the pool until it is
-    // reaped or disposed of, so that `finished` can be read whatever a pool
-    // that failed has done with the rest.
+    // Two, the window until it releases the job and the pool until it has
+    // disposed of it, so the window can read a picture whatever a pool that
+    // failed has done with the job.
     int holders;
-    bool finished;          // the worker's last word, read by the window
-    // The pool's until reaped, and then the window's.
-    uint8_t *input;         // NULL for a file refused by its header
+    bool finished;          // the worker's last word: the rest is the window's to read
+    bool ok;
+    uint8_t *input;         // NULL once decoded, and for a file refused by its header
     os64_image_t image;
     // Set before the pool has it.
     size_t length, memory;
-    // The window's alone.
-    os64_work_id_t id;
-    bool reaped, ok;
+    os64_work_id_t id;      // the window's alone
 } Decode;
 
 static struct {
@@ -46,9 +49,19 @@ static struct {
     int64_t window;
     uint32_t bit;
     uint64_t last_owner;
-    unsigned jobs;          // not yet released
-    size_t inputs;          // their files' bytes together
+    // Raised by the window before the memory is allocated, lowered by
+    // whichever thread has just freed it; both atomically.
+    unsigned jobs;
+    size_t inputs;          // the bytes of their files together
 } s_decoder;
+
+static void free_input(Decode *d)
+{
+    if (d->input == NULL) return;
+    os64_free(d->input);
+    d->input = NULL;
+    __atomic_sub_fetch(&s_decoder.inputs, d->length, __ATOMIC_RELEASE);
+}
 
 // A picture damaged past its first rows is shown in an img and is no bitmap:
 // `why` is what was missing.
@@ -56,31 +69,29 @@ static int64_t run(void *opaque, bool (*cancelled)(void *), void *ctx, void **ou
 {
     (void)out;
     Decode *d = opaque;
-    int64_t verdict = -1;
     if (d->input != NULL && !cancelled(ctx)) {
         os64_image_told_t told;
         os64_image_status_t status = os64_image_decode_within(d->input, d->length, d->memory, &d->image, &told);
-        os64_free(d->input);
-        d->input = NULL;
-        if (status == OS64_IMAGE_OK && told.why == NULL) verdict = 0;
+        free_input(d);
+        d->ok = status == OS64_IMAGE_OK && told.why == NULL;
     }
     __atomic_store_n(&d->finished, true, __ATOMIC_RELEASE);
-    return verdict;
+    return 0;
 }
 
 static void let_go(Decode *d)
 {
-    if (__atomic_sub_fetch(&d->holders, 1, __ATOMIC_ACQ_REL) == 0) os64_free(d);
+    if (__atomic_sub_fetch(&d->holders, 1, __ATOMIC_ACQ_REL) != 0) return;
+    os64_image_free(&d->image);
+    free_input(d);
+    os64_free(d);
+    __atomic_sub_fetch(&s_decoder.jobs, 1, __ATOMIC_RELEASE);
 }
 
-// The pool's hold, ended by the pool or, for a job reaped, by the window.
 static void discard(void *opaque, void *product)
 {
     (void)product;
-    Decode *d = opaque;
-    os64_image_free(&d->image);
-    os64_free(d->input);
-    let_go(d);
+    let_go(opaque);
 }
 
 // A file whose header says there is no picture here is still a job, of no
@@ -92,46 +103,44 @@ static void *submit(uint64_t *owner, const uint8_t *bytes, size_t length)
     if (os64_image_decode_memory(bytes, length, &memory) != OS64_IMAGE_OK ||
         length > BUDGET - sizeof(Decode) || memory > BUDGET - sizeof(Decode) - length)
         length = memory = 0;
-    if (s_decoder.jobs == MAX_JOBS || length > BUDGET - s_decoder.inputs) return NULL;
+    if (__atomic_load_n(&s_decoder.jobs, __ATOMIC_ACQUIRE) == MAX_JOBS ||
+        length > BUDGET - __atomic_load_n(&s_decoder.inputs, __ATOMIC_ACQUIRE)) return NULL;
     if (s_decoder.pool == NULL)
         s_decoder.pool = os64_work_pool_create_named(WORKERS, BUDGET, s_decoder.window, s_decoder.bit, "bitmap-decode");
     if (s_decoder.pool == NULL || os64_work_pool_error(s_decoder.pool)) return NULL;
     if (*owner == 0) *owner = ++s_decoder.last_owner;
+    __atomic_add_fetch(&s_decoder.jobs, 1, __ATOMIC_ACQ_REL);
     Decode *d = os64_calloc(1, sizeof(*d));
-    uint8_t *input = length != 0 ? os64_malloc(length) : NULL;
-    if (d != NULL && (input != NULL || length == 0)) {
-        if (length != 0) os64_memcpy(input, bytes, length);
-        *d = (Decode){.holders = 2, .input = input, .length = length, .memory = memory};
+    if (d == NULL) {
+        __atomic_sub_fetch(&s_decoder.jobs, 1, __ATOMIC_RELEASE);
+        return NULL;
+    }
+    *d = (Decode){.holders = 2, .length = length, .memory = memory};
+    if (length != 0) {
+        __atomic_add_fetch(&s_decoder.inputs, length, __ATOMIC_ACQ_REL);
+        d->input = os64_malloc(length);
+        if (d->input == NULL) __atomic_sub_fetch(&s_decoder.inputs, length, __ATOMIC_RELEASE);
+        else os64_memcpy(d->input, bytes, length);
+    }
+    if (d->input != NULL || length == 0) {
         os64_work_t work = {.run = run, .release = discard, .job = d, .reserve = sizeof(*d) + length + memory};
-        d->id = os64_work_submit(s_decoder.pool, &work);
-        if (d->id != 0) {
-            s_decoder.jobs++;
-            s_decoder.inputs += length;
+        os64_work_id_t id = os64_work_submit(s_decoder.pool, &work);
+        if (id != 0) {
+            d->id = id;
             return d;
         }
     }
-    os64_free(input);
-    os64_free(d);
+    d->holders = 1;         // the pool never had it
+    let_go(d);
     return NULL;
 }
 
 static int poll(void *handle, draw2d_surface_t *pixels)
 {
-    Decode *asked = handle;
-    os64_work_id_t id;
-    int64_t verdict;
-    void *job, *product;
-    if (!asked->reaped && __atomic_load_n(&asked->finished, __ATOMIC_ACQUIRE)) {
-        while (os64_work_reap(s_decoder.pool, &id, &verdict, &job, &product)) {
-            Decode *d = job;
-            d->reaped = true;
-            d->ok = verdict == 0;
-        }
-    }
-    // One finished and not yet to be reaped: the pool rings when it is.
-    if (!asked->reaped) return os64_work_pool_error(s_decoder.pool) ? -1 : 0;
-    if (!asked->ok) return -1;
-    const os64_image_t *image = &asked->image;
+    const Decode *d = handle;
+    if (!__atomic_load_n(&d->finished, __ATOMIC_ACQUIRE)) return os64_work_pool_error(s_decoder.pool) ? -1 : 0;
+    if (!d->ok) return -1;
+    const os64_image_t *image = &d->image;
     *pixels = (draw2d_surface_t){image->pixels, image->width, image->height, (size_t)image->width * 4,
                                  (size_t)image->width * image->height * 4, DRAW2D_ARGB8_STRAIGHT};
     return 1;
@@ -139,12 +148,13 @@ static int poll(void *handle, draw2d_surface_t *pixels)
 
 static void release(void *handle)
 {
+    // The window lets go first, so that the pool's hold is the last and its
+    // charge outlives the bytes. A pool that failed may have let go already;
+    // it admits nothing more.
     Decode *d = handle;
-    s_decoder.jobs--;
-    s_decoder.inputs -= d->length;
-    if (d->reaped) discard(d, NULL);
-    else os64_work_cancel(s_decoder.pool, d->id);
+    os64_work_id_t id = d->id;
     let_go(d);
+    os64_work_cancel(s_decoder.pool, id);
 }
 
 void yonder_bitmap_decode_init(int64_t window, uint32_t bit)
