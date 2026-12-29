@@ -16666,6 +16666,17 @@ static int32_t picture_for_mode(Page *p, const char *url, unsigned mode)
 
 static int32_t picture_for(Page *p,const char *url) { return picture_for_mode(p,url,0); }
 
+// The catalog key of a display picture at `url` as `node`'s `crossorigin`
+// asks for it: ordinary with no word, and for an address no server answers.
+static unsigned picture_said_mode(const os64_html_node_t *node, const char *url)
+{
+    const os64_html_attr_t *cors = os64_html_attr(node, "crossorigin");
+    size_t len = os64_strlen(url);
+    if (cors == NULL || data_address(url, len) || (len >= 7 && os64_memcmp(url, "file://", 7) == 0))
+        return 0;
+    return os64_streq_nocase(cors->value, "use-credentials") ? 5 : 4;
+}
+
 // The picture an `img` names, asked for under its own `referrerpolicy`
 // when it is the first to name it.
 static int32_t picture_for_img(Page *p, const os64_html_node_t *img, const char *url, unsigned mode)
@@ -24756,7 +24767,10 @@ static void posters_turn(void)
             continue;
         if (slot->url != NULL && !slot->asked) {
             slot->asked = true;
-            slot->pic = picture_for(p, slot->url);
+            // HTML asks for a poster with no CORS whatever the video's word
+            // is; an agent whose browser follows the word does too.
+            slot->pic = picture_for_mode(p, slot->url, way_identity_poster_cors(g.way.identity)
+                                                           ? picture_said_mode(slot->node, slot->url) : 0);
             if (slot->pic >= 0 && p->pics[slot->pic].state == PIC_QUEUED) {
                 p->pics[slot->pic].cover_whole = true;
                 fed = true;

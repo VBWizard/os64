@@ -100,6 +100,12 @@ typedef struct {
     // navigator.sendBeacon's: nobody takes its answer, whose body is read,
     // to `max_body`, only so that its connection may serve another request.
     bool beacon;
+    // A media element's (yonder_fetch_media_run): a <video>'s, whatever its
+    // resource turns out to hold; and one whose Range line asks for all of
+    // it, `bytes=0-`, as browsers begin a media resource. The cache answers
+    // that and keeps its answer as it does a request with no Range.
+    bool video;
+    bool range_whole;
     // The document that asked for a request that outlives its page
     // (outlive.h), and 0 for any other: `page` may name a window that has
     // gone on to its next document by the time this one is answered.

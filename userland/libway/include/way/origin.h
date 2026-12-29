@@ -421,7 +421,8 @@ typedef enum {
     WAY_DEST_STYLE,
     WAY_DEST_IMAGE,
     WAY_DEST_FONT,
-    WAY_DEST_AUDIO,         // a media element's resource
+    WAY_DEST_AUDIO,         // an <audio> element's resource
+    WAY_DEST_VIDEO,         // a <video> element's, whatever it holds
     WAY_DEST_IFRAME,        // a frame's navigation: its mode is navigate, as a page's
     WAY_DEST_WORKER,        // a dedicated worker's script: its mode is same-origin
     WAY_DEST_BEACON,        // navigator.sendBeacon's: empty to the server, asked with a priority of its own
@@ -607,6 +608,9 @@ typedef struct {
     // (way_request_t's names_origin), where the Fetch standard names it to
     // another host alone. A script's fetch() and a media element's do not.
     bool element_origin;
+    // A video's poster is asked for as its `crossorigin` says, where HTML
+    // asks for one with no CORS whatever the word.
+    bool poster_cors;
     // A script's POST outside cors mode names the page's origin whatever
     // the referrer policy says (way_request_t's post_names_origin), where
     // the standard says `null` under one that hides it.
@@ -626,6 +630,9 @@ const char *way_identity_accept(const way_identity_t *id, way_dest_t dest);
 // Whether the preset's elements name their page's origin to its own host in a
 // CORS request (false for a NULL `id`).
 bool way_identity_element_origin(const way_identity_t *id);
+// Whether the preset asks for a video's poster as its `crossorigin` says
+// (false for a NULL `id`).
+bool way_identity_poster_cors(const way_identity_t *id);
 // Whether the preset's scripts name their page's origin in a POST outside
 // cors mode whatever the referrer policy (false for a NULL `id`).
 bool way_identity_post_origin(const way_identity_t *id);

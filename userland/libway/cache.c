@@ -157,8 +157,8 @@ static bool keep_read(const os64_fetch_keep_t *f, int64_t now, way_keep_t *out, 
                 out->no_cache = true;
     }
     // A reply that varies by what the request said is kept only when what
-    // it varies by is the encoding, which libfetch asks for the same way
-    // every time — or, `varied`, by headers the caller records; never by
+    // it varies by is the encoding, which makes no difference here (a body
+    // is kept decoded) — or, `varied`, by headers the caller records; never by
     // `*`, which no request's lines can stand for.
     Members v = {f->vary, 0, os64_strlen(f->vary)};
     while (member(&v, &name, &nlen, &value, &vlen))

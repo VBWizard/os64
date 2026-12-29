@@ -1517,6 +1517,11 @@ bool way_identity_element_origin(const way_identity_t *id)
     return id != NULL && id->element_origin;
 }
 
+bool way_identity_poster_cors(const way_identity_t *id)
+{
+    return id != NULL && id->poster_cors;
+}
+
 bool way_identity_post_origin(const way_identity_t *id)
 {
     return id != NULL && id->post_origin;
@@ -1581,6 +1586,7 @@ static const char *dest_token(way_dest_t dest)
     case WAY_DEST_ICON: return "image";
     case WAY_DEST_FONT: return "font";
     case WAY_DEST_AUDIO: return "audio";
+    case WAY_DEST_VIDEO: return "video";
     case WAY_DEST_IFRAME: return "iframe";
     case WAY_DEST_WORKER: return "worker";
     case WAY_DEST_BEACON: return "empty";

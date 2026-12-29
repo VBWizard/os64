@@ -37,8 +37,9 @@ cookies came with the request for it (`window.cookiesHeard`).
 
 `?referrer=VALUE` adds a `Referrer-Policy: VALUE` line to a file's answer, and
 `?permissions=VALUE` a `Permissions-Policy: VALUE` one.
-`?heard=NAME` remembers, under NAME, the request's `Referer` and `Origin`
-lines, and the request is then answered as it would have been without it.
+`?heard=NAME` remembers, under NAME, the request's `Referer`, `Origin` and
+`Range` lines, and the request is then answered as it would have been without
+it.
 `?keep=NAME` remembers a POST's first 80 bytes the same way, and answers with
 nothing. `?kept=NAME` answers what NAME holds as a JSON list, to a page of any
 origin, and `&forget=1` empties it as it does. `?hop=MS` waits MS milliseconds
@@ -147,7 +148,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             print(f'{said} {self.path} -> 204 (kept)', flush=True)
             return
         if 'heard' in asks:
-            keep(asks['heard'][0], {'referer': self.headers.get('Referer'), 'origin': self.headers.get('Origin')})
+            keep(asks['heard'][0], {'referer': self.headers.get('Referer'), 'origin': self.headers.get('Origin'),
+                                    'range': self.headers.get('Range')})
         if 'kept' in asks:
             with KEPT_LOCK:
                 name = asks['kept'][0]

@@ -161,7 +161,7 @@ mutants = [
      '    way_partition_of(&r->origin, c->partition, sizeof(c->partition));',
      '    os64_strcopy(c->partition, sizeof(c->partition), "https all");', FETCHJOBS),
     ('a-redirected-answer-is-kept', FETCHJOB,
-     ' && r->urls == 1 && head->status == 200 &&', ' && r->urls >= 1 && head->status == 200 &&', FETCHJOBS),
+     'CACHE_ONLY_IF_CACHED && r->urls == 1 &&', 'CACHE_ONLY_IF_CACHED && r->urls >= 1 &&', FETCHJOBS),
     ('only-if-cached-asks-on-a-miss', FETCHJOB,
      '    if (!c->have)\n        return mode == WAY_CACHE_ONLY_IF_CACHED ? CACHE_REFUSED : CACHE_MISS;',
      '    if (!c->have)\n        return CACHE_MISS;', FETCHJOBS),
