@@ -281,10 +281,7 @@ static void no_content_frame_cases(void) {
  * rest of the parse never comes, its readyState reads "complete" with one
  * readystatechange saying so, while its timers run on and a script it is
  * given later runs, and the parent's load waits for the kept document's
- * sheets in flight (FRAME_OWES_RELEASE). Where yonder and Chrome part
- * (DIVERGENCES.md, a frame's abort): yonder's readiness reaches
- * "interactive" only at a DOMContentLoaded its defers have let go, where
- * Chrome's is "interactive" before them. `land` is what
+ * sheets in flight (FRAME_OWES_RELEASE). `land` is what
  * the kid was waiting for, landed after the 204; `want` is the kid's log,
  * whether `#after` was parsed, its readyState, and the parent's log
  * (FLOAD_LOG: `page` its load, `a` the iframe's) as the 204 settled and at
@@ -309,7 +306,8 @@ static void no_content_loading_cases(void) {
         {"its DOMContentLoaded owed (a defer out), a timer its parse set sends it",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl')});"
          "setTimeout(function(){location.href='nc.php'},0)</script><script defer src=held.js></script>"
-         "<p id=x>kid</p>","held.js","rs:complete,false,complete,page,page"},
+         "<p id=x>kid</p>","held.js",
+         "rs:interactive|rs:complete,false,complete,page,page"},
         /* Chrome: rs:complete,false,complete,page,page */
         {"its parse running (a script out), it sends itself from an inline script",
          NC_KID_LOG "addEventListener('DOMContentLoaded',function(){L.push('dcl')});location.href='nc.php'</script>"

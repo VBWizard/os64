@@ -360,8 +360,9 @@ static void gpu_frame_cases(const char *capture, size_t capture_length, const ch
  * the Trusted Types family for the factory it answers. One fresh page a
  * row; A's globalThis is its proxy, PC a same-origin frame's proxy, C
  * that frame's raw global, whose JSON walks on into its own `window`, a
- * proxy, and so makes every family of C's. Printed: what one Object.keys
- * leaves behind in the engine, after a collection. */
+ * proxy, and so makes every family of C's. The last rows read one name of
+ * each family, a family a row. Printed: what one Object.keys leaves
+ * behind in the engine after a collection, and what each family does. */
 static void gpu_proxy_cases(void)
 {
     enum { EVERY = D_FAMILY_COUNT, GETTER = 1 };
@@ -371,7 +372,9 @@ static void gpu_proxy_cases(void)
         {"Object.getOwnPropertyNames(globalThis)", 0}, {"Reflect.ownKeys(globalThis)", 0},
         {"Object.keys(C)", 0}, {"for(var k in C);", 0}, {"({...C})", GETTER}, {"Object.assign({},C)", GETTER},
         {"JSON.stringify(C)", EVERY},
+        {"WebGLBuffer", 1}, {"TrustedHTML", 1}, {"GPU", 1}, {"Notification", 1},
     };
+    enum { FIRST_NAME = sizeof(kRows) / sizeof(kRows[0]) - D_FAMILY_COUNT };
     for (size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); i++) {
         CeFixture f;
         DBrowsingContext *contexts[5];
@@ -389,11 +392,12 @@ static void gpu_proxy_cases(void)
         os64_js_outcome_t out;
         char label[200];
         snprintf(label, sizeof(label), "gpu proxy: %s makes %s", kRows[i].source,
-                 kRows[i].makes == EVERY ? "every family" : kRows[i].makes ? "the Trusted Types family" : "none");
+                 kRows[i].makes == EVERY ? "every family" : i >= FIRST_NAME ? "its own family" :
+                 kRows[i].makes ? "the Trusted Types family" : "none");
         check(os64_js_realm_run(ce_realms[0], source, strlen(source), "gpu proxy", &out) == OS64_JS_OK &&
               d_families_made - before == kRows[i].makes, label);
         JS_RunGC(engine);
-        if (i == 0 || i == 8)
+        if (i == 0 || i == 8 || i >= FIRST_NAME)
             printf("gpu saving: frames on, %s leaves %ld engine bytes (window and frames %zu before)\n",
                    kRows[i].source, (long)JS_GetMallocUsed(engine) - (long)bytes, bytes);
         ce_close(&f);

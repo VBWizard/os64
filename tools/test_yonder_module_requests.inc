@@ -763,7 +763,7 @@ static void mr_trusted_case(void) {
             "<script type=module src=/m/tag.js></script>"
             "<script>onload=function(){note(asked.join())}</script>",true);
     mr_settle();
-    static const char kRan[]="TypeError|call|in|a|own|b|tag|HTMLScriptElement src a,HTMLScriptElement src b,"
+    static const char kRan[]="TypeError|call|tag|in|a|own|b|HTMLScriptElement src a,HTMLScriptElement src b,"
                              "HTMLScriptElement src no";
     char name[512];
     bool rebuilt=script_rebuild();

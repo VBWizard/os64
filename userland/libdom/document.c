@@ -11,10 +11,10 @@
  * shows, or a document of its own (implementation.c), which HTML gives no
  * browsing context. For the window's document:
  *
- *   - readyState is its readiness, moved by the host's own dispatches
- *     (os64_dom_readiness_after): "loading" until DOMContentLoaded at the
- *     document makes it "interactive", and load at window "complete",
- *     readystatechange fired at the document just before each
+ *   - readyState is its readiness, moved by the host: "loading" until it
+ *     says the parse is over (os64_dom_interactive), and "complete" when it
+ *     dispatches load at window (os64_dom_readiness_after), each with
+ *     readystatechange fired at the document, load's just before it
  *     (d_readiness_moved); or moved to "complete" when the host says the
  *     document aborted (os64_dom_abort), which fires nothing. The host
  *     says where it stood when the binding was made (options.readiness);
@@ -430,18 +430,15 @@ JSValue d_body_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *docu
     return done < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
-/* READINESS. The rule is os64_dom_readiness_after's; the move, and the
- * readystatechange before the event that made it, are here. */
+/* READINESS. The parse's end moves it by a call of its own, since scripts
+ * run between that and DOMContentLoaded; load's dispatch moves it as it
+ * begins (os64_dom_readiness_after). The move, and its readystatechange,
+ * are here. */
 
-os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os64_html_document_t *doc,
-                                              const os64_html_node_t *node, const char *type)
+os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os64_html_node_t *node,
+                                              const char *type)
 {
-    if (type == NULL) return now;
-    if (node == NULL && os64_strcmp(type, "load") == 0) return OS64_DOM_COMPLETE;
-    if (now == OS64_DOM_LOADING && doc != NULL && node == doc->document &&
-        os64_strcmp(type, "DOMContentLoaded") == 0)
-        return OS64_DOM_INTERACTIVE;
-    return now;
+    return type != NULL && node == NULL && os64_strcmp(type, "load") == 0 ? OS64_DOM_COMPLETE : now;
 }
 
 bool os64_dom_abort(os64_dom_t *dom)
@@ -469,16 +466,32 @@ static JSValue readystatechange_event(os64_dom_t *dom, JSContext *ctx, void *arg
     return d_event_new(dom, ctx, "readystatechange", false, false, true);
 }
 
-bool d_readiness_moved(os64_dom_t *dom, const os64_html_node_t *node, const char *type,
-                       os64_js_outcome_t *outcome)
+static bool readiness_to(os64_dom_t *dom, os64_dom_readiness_t next, os64_js_outcome_t *outcome)
 {
-    os64_dom_readiness_t next = os64_dom_readiness_after(dom->readiness, dom->document, node, type);
     if (next == dom->readiness) return false;
     dom->readiness = next;
     if (dom->options.modern && os64_dom_listens(dom, "readystatechange"))
         d_host_dispatch(dom, dom->document->document, NULL, "readystatechange", readystatechange_event, NULL,
                         NULL, outcome);
     return true;
+}
+
+bool d_readiness_moved(os64_dom_t *dom, const os64_html_node_t *node, const char *type,
+                       os64_js_outcome_t *outcome)
+{
+    return readiness_to(dom, os64_dom_readiness_after(dom->readiness, node, type), outcome);
+}
+
+bool os64_dom_interactive(os64_dom_t *dom, os64_js_outcome_t *outcome)
+{
+    if (outcome == NULL) return false;
+    os64_memset(outcome, 0, sizeof(*outcome));
+    if (dom == NULL || dom->readiness != OS64_DOM_LOADING) return false;
+    if (dom->closed) {
+        outcome->status = OS64_JS_FAILED_RUNTIME;
+        return false;
+    }
+    return readiness_to(dom, OS64_DOM_INTERACTIVE, outcome);
 }
 
 void os64_dom_set_current_script(os64_dom_t *dom, const os64_html_node_t *script)

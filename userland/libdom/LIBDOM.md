@@ -2571,11 +2571,11 @@ answers what HTML gives a document with no browsing context (document.c's
 header has every answer).
 
 **The document's state** (`document.c`). `readyState` is the readiness the
-host's own dispatches move, by one rule (`os64_dom_readiness_after`):
-DOMContentLoaded at the document makes it `interactive`, load at window
-`complete`, and `os64_dom_dispatch` moves it before anything else, heard
-or not, firing `readystatechange` at the document as a task of its own
-just before the event that moved it. A binding made late is told where the
+host moves: `os64_dom_interactive` at the parse's end, before the deferred
+scripts run (docs/design/pending/LOAD_ORDER.md), and load at window makes
+it `complete` (`os64_dom_readiness_after`), `os64_dom_dispatch` moving it
+before anything else, heard or not. Each move fires `readystatechange` at
+the document as a task of its own, load's just before the event. A binding made late is told where the
 document stands (`options.readiness`). `visibilityState` "visible",
 `hidden`, `prerendering` and `wasDiscarded` false. `referrer` is
 `options.referrer`, the binding's own copy. `activeElement` and
