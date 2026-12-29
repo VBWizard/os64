@@ -258,7 +258,9 @@ static void wgpu_retired_cases(void)
  * side, since a step refused leaves nothing made; an object over
  * Function.prototype is held, as in gpu_sweep_cases. A step names the
  * global's names through globalThis: naming one alone would touch it when
- * the step is compiled. */
+ * the step is compiled. The runtime's interrupt is off: it stops every
+ * script once an allocation of the engine's has been refused, whenever the
+ * engine next asks it. */
 static void wgpu_sweep_cases(void)
 {
     static const struct { const char *name, *step; } kRows[] = {
@@ -280,6 +282,7 @@ static void wgpu_sweep_cases(void)
             DomFixture f = fixture_new(&options);
             if (!fixture_ready(&f)) return;
             JSContext *ctx = gpu_context(&f);
+            JS_SetInterruptHandler(JS_GetRuntime(ctx), NULL, NULL);
             char source[320], label[160];
             snprintf(source, sizeof(source), "globalThis.held=Object.create(Function.prototype);(function(){return %s})",
                      kRows[row].step);
