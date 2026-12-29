@@ -11,9 +11,10 @@
  * from one, so those interfaces' members have no body: families.c refuses
  * each as a call on what is not its object.
  *
- * The interfaces are the WebGPU family (families.c), made whole at the
- * first touch of a name, of navigator.gpu or of a canvas's context. The
- * objects a page can hold:
+ * The interfaces are the WebGPU family (families.c), made at the first
+ * touch of a name, of navigator.gpu or of a canvas's context: whole in a
+ * secure context, and the context's interface alone in any other, where
+ * nothing else can be reached. The objects a page can hold:
  *
  * | object              | its opaque                   | made by                          |
  * |---------------------|------------------------------|----------------------------------|
@@ -43,15 +44,17 @@ JSValue d_failed_construct(JSContext *ctx, const char *interface, const char *re
 
 /* The operation a dictionary is converted for, as the start of a message:
  * "Failed to execute 'op' on 'interface': ", or "Failed to construct
- * 'interface': " with no `op`. */
+ * 'interface': " with no `op`; nothing, for an agent whose engine's words
+ * are not V8's. */
 typedef struct {
     const char *op, *interface, *dictionary;
 } DAsked;
 #define ASKED_BYTES 96
 
-static void asked_words(const DAsked *asked, char out[ASKED_BYTES])
+static void asked_words(JSContext *ctx, const DAsked *asked, char out[ASKED_BYTES])
 {
-    if (asked->op == NULL) os64_snprintf(out, ASKED_BYTES, "Failed to construct '%s': ", asked->interface);
+    if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8) out[0] = '\0';
+    else if (asked->op == NULL) os64_snprintf(out, ASKED_BYTES, "Failed to construct '%s': ", asked->interface);
     else os64_snprintf(out, ASKED_BYTES, "Failed to execute '%s' on '%s': ", asked->op, asked->interface);
 }
 
@@ -109,7 +112,7 @@ static int enum_value(JSContext *ctx, const DAsked *asked, const char *member, c
         if (os64_strlen(words[i]) == length && os64_memcmp(words[i], text, length) == 0) found = i;
     if (found < 0) {
         char failed[ASKED_BYTES];
-        asked_words(asked, failed);
+        asked_words(ctx, asked, failed);
         d_throw_enum(ctx, failed, member, asked->dictionary, type, text, length);
     }
     JS_FreeCString(ctx, text);
@@ -300,7 +303,9 @@ static int set_iterator_learn(os64_dom_t *dom, JSContext *ctx)
     return 0;
 }
 
-/* The prototype `owner`'s feature iterators share, made with the first. */
+/* The prototype `owner`'s feature iterators share, made with the first.
+ * Page code has run by then, so its tag's key is the one the install read,
+ * not whatever `Symbol` is now. */
 static int iterator_prototype(os64_dom_t *owner, JSContext *ctx)
 {
     if (owner->gpu_iterator != NULL) return 0;
@@ -308,8 +313,10 @@ static int iterator_prototype(os64_dom_t *owner, JSContext *ctx)
     JSValue prototype = JS_NewObjectProto(ctx, parent);
     JS_FreeValue(ctx, parent);
     if (JS_IsException(prototype)) return -1;
-    if (d_iterator_next(owner, ctx, prototype, iterator_next, 0) < 0 ||
-        d_string_tag(ctx, prototype, "WGSLLanguageFeatures Iterator") < 0) {
+    JSValue tag = JS_NewString(ctx, "WGSLLanguageFeatures Iterator");
+    if (JS_IsException(tag) ||
+        JS_DefinePropertyValue(ctx, prototype, owner->family_tag, tag, JS_PROP_CONFIGURABLE) < 0 ||
+        d_iterator_next(owner, ctx, prototype, iterator_next, 0) < 0) {
         JS_FreeValue(ctx, prototype);
         return -1;
     }
@@ -405,7 +412,9 @@ static void adapter_task(os64_dom_t *dom, JSValueConst resolve, uint32_t token, 
 
 /* requestAdapter(options): null, as there is no adapter. When it settles is
  * Chrome's (the capture): at once in a window, in a later task in a
- * worker, and never in a window whose frame has gone. */
+ * worker, and never in a window whose frame has gone. The null's promise is
+ * the object's window's; a refused argument's is the function's own realm's
+ * (LIBDOM.md § The receiver's window). */
 static JSValue request_adapter(os64_dom_t *owner, JSContext *ctx, int argc, JSValueConst *argv)
 {
     static const DAsked asked = {"requestAdapter", "GPU", "GPURequestAdapterOptions"};
@@ -413,7 +422,7 @@ static JSValue request_adapter(os64_dom_t *owner, JSContext *ctx, int argc, JSVa
     if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
         if (!JS_IsObject(argv[0])) {
             not_of_type(ctx, &asked);
-            return d_promise_settled(own, JS_EXCEPTION);
+            return d_promise_settled(ctx, JS_EXCEPTION);
         }
         JSValue level = d_dictionary_get(ctx, argv[0], "featureLevel");
         JSValue text = JS_IsException(level) || JS_IsUndefined(level) ? JS_UNDEFINED : JS_ToString(ctx, level);
@@ -422,7 +431,7 @@ static JSValue request_adapter(os64_dom_t *owner, JSContext *ctx, int argc, JSVa
         JS_FreeValue(ctx, text);
         if (failed || member_read(ctx, &asked, argv[0], "forceFallbackAdapter", NULL, NULL) < 0 ||
             member_read(ctx, &asked, argv[0], "powerPreference", "GPUPowerPreference", kAdapterPower) < 0)
-            return d_promise_settled(own, JS_EXCEPTION);
+            return d_promise_settled(ctx, JS_EXCEPTION);
     }
     bool gone = owner->realm != NULL && os64_js_realm_is_retired(owner->realm);
     if (!gone && !d_is_worker(owner)) return d_promise_settled(own, JS_NULL);
@@ -460,8 +469,8 @@ JSValue d_gpu_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
     }
 }
 
-/* navigator.gpu. A removed frame's navigator still answers it, as
- * Chrome's does, and its family with it. */
+/* navigator.gpu. A removed frame's navigator still answers it, at a first
+ * read too, as Chrome 159's does (WEBGPU.md), and its family with it. */
 static JSValue navigator_gpu(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     (void)argc; (void)argv; (void)magic;
@@ -580,9 +589,9 @@ JSValue d_gpu_error_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
 
 /* ── The canvas's context ──────────────────────────────────────────── */
 
-/* The options a canvas's getContext converts for every context but 2D,
- * members in name order. None changes a context that cannot draw; each is
- * read and converted because a page can see both. */
+/* The options getContext('webgpu') converts, the members Chrome 159 reads
+ * in its order, which is by name. None changes a context that cannot draw;
+ * each is read and converted because a page can see both. */
 static int context_options(JSContext *ctx, JSValueConst options)
 {
     static const DAsked asked = {"getContext", "HTMLCanvasElement", "CanvasContextCreationAttributesModule"};

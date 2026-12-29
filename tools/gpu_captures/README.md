@@ -33,6 +33,11 @@ capture, made on Linux, says `rgba8unorm`; Chrome on Windows says
 `bgra8unorm` (read there by hand, 2026-12-28), which is what yonder's own
 pixels are, and what it answers.
 
+`chrome159_webgpu_detached.txt` is what `webgpu_detached.html` shows in it,
+served the same way: `navigator.gpu` once its frame has gone, whose promise a
+refused `requestAdapter` gives, a removed frame's function handed to
+`forEach`, and an iterator first made once the page has replaced `Symbol`.
+
 `detached_chrome159.txt` is what Chrome 159 answers for a window that is no
 longer in its frame (`detached.html`, a removed frame read through its saved
 window; `detached_nav.html`, an old realm's own function after its frame

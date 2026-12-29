@@ -334,8 +334,9 @@ typedef struct DValueMore {
     DValue *canvas_object;
     /* The canvas's GPUCanvasContext (webgpu.c). A canvas has one context's
      * kind for good, so this and canvas_object are never both set; nothing
-     * can draw through it, so a canvas with one has no bitmap, as a canvas
-     * with no context has none. */
+     * can draw through it, so making one makes no bitmap: `canvas` is what
+     * it is for a canvas with no context, a blank store once something
+     * reads the canvas's pixels. */
     DValue *canvas_gpu;
     /* What getContext was asked for willReadFrequently (canvas.c). */
     bool canvas_read_frequently;

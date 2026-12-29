@@ -11,7 +11,8 @@
 static JSClassID exception_slot;
 
 typedef struct {
-    char *name, *message;       /* js_malloc'd, UTF-8 */
+    char *name, *message;       /* js_malloc'd, UTF-8, ended with a NUL a page's own text may hold sooner */
+    size_t name_length, message_length;
     const char *reason;         /* a derived interface's (d_dom_exception_derived), static; NULL without one */
 } DException;
 
@@ -74,6 +75,8 @@ static JSValue exception_make(JSContext *ctx, JSValueConst prototype, const char
     m[message_length] = '\0';
     e->name = n;
     e->message = m;
+    e->name_length = name_length;
+    e->message_length = message_length;
     JS_SetOpaque(object, e);
     return object;
 }
@@ -148,8 +151,8 @@ static JSValue exception_member(JSContext *ctx, JSValueConst self, int argc, JSV
     DException *e = JS_GetOpaque(self, os64_js_class_id(&exception_slot));
     if (e == NULL) return JS_ThrowTypeError(ctx, "Expected a DOMException");
     switch (magic) {
-    case X_NAME: return JS_NewString(ctx, e->name);
-    case X_MESSAGE: return JS_NewString(ctx, e->message);
+    case X_NAME: return JS_NewStringLen(ctx, e->name, e->name_length);
+    case X_MESSAGE: return JS_NewStringLen(ctx, e->message, e->message_length);
     default: return JS_NewInt32(ctx, code_of(e->name));
     }
 }

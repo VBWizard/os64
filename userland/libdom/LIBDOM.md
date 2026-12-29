@@ -303,6 +303,7 @@ hands over a live page's function:
 | `URLSearchParams`' `forEach` | throws the Error, nothing called | the same | the same page, `URLSearchParams` |
 | `Headers`' `forEach` | the same | the same | the same page, `Headers` |
 | `FormData`'s `forEach` | the same | the same | the same page, `FormData` |
+| `WGSLLanguageFeatures`' `forEach` | the same | the same | `tools/gpu_captures/webgpu_detached.html` |
 | `createPolicy`, a Trusted Types policy's callbacks | made; its `createHTML` throws the Error | the same | `tt_hand_callbacks.html`, the policies the frame's code made |
 | a stream's callbacks and a strategy's `size` | not this rule: the callback runs (but a transformer's `cancel`, which Chrome does not run for a live frame's code either) | the Error: thrown by the constructor for a `start`, else what the operation rejects with | `tt_hand_handed.html`, the frame's code; DEBTS.md, "A stream's callbacks are refused once their window" |
 
@@ -1722,12 +1723,12 @@ prototype, inherited from `Object.prototype` for the rest).
 `families.c` names interfaces on the global from the install and makes
 them on a page's first touch of one of them: a FAMILY is the interfaces
 made together, its names host autoinits (libjs CONTRACT.md § Host
-autoinits) that cost a property slot each until then. The families: the
-WebGL family's thirteen (the WebGLObject tree and WebGLContextEvent);
-Trusted Types' seven (its values, policy, factory, parser options and
+autoinits) that cost a property slot each until then. The families:
+WebGL's (the WebGLObject tree and WebGLContextEvent);
+Trusted Types' (its values, policy, factory, parser options and
 SecurityPolicyViolationEvent; TRUSTED_TYPES.md), which the
 `trustedTypes` getter also makes (`trusted_types.c`); and WebGPU's
-forty-one (36 interfaces and 5 objects of constants; § WebGPU with no
+(interfaces and objects of constants; § WebGPU with no
 adapter), named in a secure context alone, which `navigator.gpu` and a
 canvas's `webgpu` context also make (`webgpu.c`).
 
@@ -1781,8 +1782,8 @@ canvas's `webgpu` context also make (`webgpu.c`).
 (docs/design/pending/WEBGPU.md): the names, `navigator.gpu`, a
 `requestAdapter()` that answers null, a canvas context that can never be
 configured, and the constructors of its errors. **Nothing draws through
-it.** The canvas a `webgpu` context is bound to stays blank, keeps no pixel
-store, and answers null to `getContext('2d')`; its context is the record's
+it.** The canvas a `webgpu` context is bound to stays blank, gains no pixel
+store by it, and answers null to `getContext('2d')`; its context is the record's
 `canvas_gpu`, apart from a 2D one's `canvas_object`, so a reader of the 2D
 context's state meets none. `navigator.gpu` and the names are a secure
 context's; the canvas context is every page's, as in Chrome 159. A real
