@@ -231,7 +231,7 @@ Run with frames on at 3fa1aeb55:
 | Test | Today | With this |
 |---|---|---|
 | html/syntax/parsing/DOMContentLoaded-defer.html | fails | still fails, as in Chrome 159 (3 of 3) and Firefox 161 (5 of 5): it wants the opposite order. A note in the expected list, and a DIVERGENCES row that says it differs from the test and the standard's text and not from other browsers |
-| the same, `-task-order.tentative.html` | ended at the harness's limit until yonder loaded `data:` scripts; then WPT_TENT_BEFORE | WPT_TENT_AFTER |
+| the same, `-task-order.tentative.html` | ended at the harness's limit until yonder loaded `data:` scripts; passes since | passes, and the expected list requires it |
 | html/syntax/parsing/the-end.html | `order` and `pageshow` pass; two fail on the event's class name | the same |
 | dynamic-markup-insertion's `during-readystatechange.window`, `readiness.window`, `tasks.window` | pass, but two of the ten in tasks.window, which ask for `canvas.toBlob()` | the same. They timed out in an earlier run because frames were off: they make iframes |
 
