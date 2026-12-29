@@ -27,9 +27,11 @@ static void bitmap_answers_case(void)
 }
 
 /* A bitmap cloned and sent, in a window and in a worker, and what a
- * worker's createImageBitmap answers. WebIDL has the operation a member of
- * WorkerGlobalScope.prototype, as Chrome has it. */
+ * worker's createImageBitmap answers. Chrome has the operation on
+ * WorkerGlobalScope.prototype, as WebIDL says; a worker's operations here are
+ * the global object's own. */
 static const AnswerDiffers kBitmapCloneDiffer[] = {
+    {"worker", "the function", "function,true,true,true,createImageBitmap,1"},
 };
 
 static void bitmap_clone_answers_case(void)
