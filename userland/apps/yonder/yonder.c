@@ -1540,11 +1540,12 @@ typedef struct Page {
     // `frame_element_loads`, which saturates and is not zero while the bit
     // is set: frame_owe), and its parent's bounded wait for it
     // (FRAME_HOLDS_WAIT) do not.
-    // `frame_ended_ms`, when the parse of the document it shows ended, so
-    // a timer due by then runs before its DOMContentLoaded, as the root's
-    // do.
     uint8_t frame_events_owed, frame_element_loads;
-    uint64_t frame_ended_ms;
+    // Where the document's load stands between its parse's end and its
+    // `load` (load_order.h), the root's as a frame's. A document parsed
+    // before anything of its could run is LISTENED from then on, so a
+    // script connected while its load is held holds it too.
+    load_order_t load_order;
     // HTML's iframe load flags, for the frame's iframe: `frame_load_hearing`
     // while it hears a load its turn owed (frame_element_load_task);
     // `frame_load_muted`, its document's mute flag, set when the document is
@@ -4669,14 +4670,13 @@ static struct {
         // bytes as they were taken, for it.
         yonder_diag_t *diag;
         uint64_t bytes;
-        // `ending`: the parser has been told the input ended; `ended`: it
-        // said OK to that, and the deferred scripts may run. `ended_ms` is
-        // when: the timers due by then run before DOMContentLoaded.
+        // `ending`: the parser has been told the input ended; `ended`: the
+        // parse is over, and what is left is the load's order
+        // (stream_order), which its page keeps (Page.load_order).
         bool stopped, ending, ended;
         // Stopped, and the script the parse stopped at has run: the parse
         // goes on once the inline scripts it connected have (stream_turn).
         bool ran;
-        uint64_t ended_ms;
         bool scriptless;                // its host could not be made: no script runs
         // Its navigation timing (performance.timing), from the moment it
         // started: its scripts' host is handed it when it is made, and
@@ -6491,8 +6491,9 @@ static void frame_count_join(Page *c)
 // reaches zero the wait, if one is on, ends (its deadline cleared), and
 // somebody looks at the Page again, whether or not a script ran: a root
 // that has met its own conditions (frames_wait_set) and has not departed
-// is owed its `load`
-// (page_load_owe); a frame parent's own load step may be ready, which its
+// is owed its `load` (page_load_owe), unless its own scripts still hold it
+// (page_load_act), whose last turn fires it; a frame parent's own load step
+// may be ready, which its
 // turn judges (frame_load_ready). With its tree heard the pass's close
 // rings for that turn (s_frames_look); unheard, the root's mark asks the
 // frames' turn. A count below zero is a broken rule: counted in
@@ -6501,6 +6502,7 @@ static void frame_count_join(Page *c)
 static uint32_t s_frames_count_broken;
 static bool s_frames_look;
 static void page_load_owe(Page *p);
+static load_act_t page_load_act(const Page *p);
 static void frame_count_leave(Page *c, frame_leaves_t why)
 {
     c->frame_events_owed &= (uint8_t)~(FRAME_HOLDS_WAIT | FRAME_OWES_RELEASE);
@@ -6516,7 +6518,8 @@ static void frame_count_leave(Page *c, frame_leaves_t why)
     if (p->frames_loading != 0)
         return;
     p->frames_wait_due = 0;
-    if (p->parent == NULL && p->frames_wait_set != 0 && !p->frames_departed) {
+    if (p->parent == NULL && p->frames_wait_set != 0 && !p->frames_departed &&
+        page_load_act(p) == LOAD_DOES_LOAD) {
         p->frames_wait_set = 0;
         page_load_owe(p);
     }
@@ -6681,6 +6684,7 @@ static void frame_commit_facts(Page *c, const char *url, const way_origin_t *ori
     page_session_free(c);
     c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = c->frame_written = false;
     c->frames_wait_set = c->frames_wait_due = 0;
+    c->load_order = (load_order_t){0};
     c->encrypted = asked != NULL ? asked->encrypted : head != NULL && head->encrypted;
     if (head == NULL ||
         !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
@@ -6996,6 +7000,7 @@ static void frame_abort(Page *c)
         frame_owe(c, FRAME_OWES_ABORTED);
     }
     c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;
+    c->load_order = (load_order_t){0};
 }
 
 // Whether an iframe's `src` value is empty once ASCII whitespace is taken
@@ -8183,7 +8188,11 @@ static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
         l->scriptless = true;
         return YONDER_STOP_RESUME;
     }
-    return yonder_scripts_parser_stop(m, script);
+    yonder_stop_t stop = yonder_scripts_parser_stop(m, script);
+    // The parser waits for a script whose source is still out.
+    if (stop != YONDER_STOP_RESUME && !yonder_scripts_blocking_ready(m))
+        c->load_order.waited = true;
+    return stop;
 }
 
 // A frame parser call's answer, acted on (stream_parsed's rule): a stop at
@@ -8407,12 +8416,11 @@ static void frame_gather(Page *c);
 static void frame_targeted(Page *c);
 static void frame_parse_end_work(Page *c)
 {
-    c->frame_ended_ms = yonder_now_ms();
     frames_follow(c);
     if (!c->frame_going && !page_root(c)->frames_departed)
         frame_gather(c);
     c->parse_over = true;
-    frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
+    frames_wait_begin(c, yonder_now_ms() + FRAMES_WAIT_MS);
     if (c->frame_fragment_owed)
         frame_targeted(c);
     if (c->frame_host == NULL && frame_runs_own_scripts(c, c->sandbox) && (c->load == NULL || !c->load->scriptless) &&
@@ -8422,22 +8430,22 @@ static void frame_parse_end_work(Page *c)
 }
 
 // The frame's document is parsed, to its end or as far as it could be:
-// the parse's end's work (frame_parse_end_work), then its events.
-// domInteractive is marked, on the member the autofocus join made too, its
-// member's deferred scripts may run, with DOMContentLoaded owed it before
-// the load (frame_loaded_task), and it owes its load (frame_load_task). A
-// frame with no member owes its load alone, its DOMContentLoaded marked
-// with domInteractive since nobody hears it; one admitted later is made
+// the parse's end's work (frame_parse_end_work), then its load's order
+// begins (load_order.h): what runs up to its DOMContentLoaded is owed it
+// (frame_loaded_task), and then its load (frame_load_task). A frame with
+// no member owes its load alone, domInteractive and its DOMContentLoaded
+// marked now since nobody hears either; one admitted later is made
 // "interactive" (frame_document_of).
 static void frame_parse_over(Page *c)
 {
     frame_parse_end_work(c);
-    uint64_t interactive = frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     if (m != NULL) {
-        yonder_scripts_parse_ended(m);
+        load_order_parsed(&c->load_order, c->load_order.waited, os64_dom_task_number);
         c->frame_events_owed |= FRAME_OWES_DOM_LOADED;
     } else {
+        load_order_listened(&c->load_order, 0);
+        uint64_t interactive = frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);
         frame_mark_at(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START, interactive);
         frame_mark_at(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END, interactive);
     }
@@ -8769,6 +8777,7 @@ static void frame_reopen_commit(void *opaque, const char *url, bool muted)
     c->loaded = c->load_begun = c->frame_failed = c->frame_aborted = c->frame_kept = false;
     c->frame_written = true;
     c->frames_wait_set = c->frames_wait_due = 0;
+    c->load_order = (load_order_t){0};
     frame_count_join(c);
 }
 
@@ -8802,7 +8811,8 @@ static bool frame_written_holds(const os64_html_document_t *doc)
 // wait begun, its member told, and the load ended. Then what libdom fires
 // inside the call (`out->end`; libdom moves the readiness to "complete"
 // whatever is held): DOMContentLoaded unless deferred scripts hold it,
-// then the load unless what frame_load_ready waits for holds it or
+// then the load unless an `async` script is still to run, what
+// frame_load_ready waits for holds it or
 // frame_written_holds keeps it for later, and the iframe's load with it
 // unless the document's mute flag is up (Page.frame_load_muted). What is
 // held is owed as the frame's tasks (an iframe load owed for a muted
@@ -8828,7 +8838,6 @@ static void frame_written_over(Page *c, os64_dom_written_t *out, const char *ref
         os64_snprintf(line, sizeof(line), "failed (what was written is %s): %s", refused, c->way.url);
         yonder_diag_failed(frames_diag(c), "frame", line);
     }
-    c->frame_ended_ms = now;
     s_frames_owed = true;
     if (!c->frame_going && !page_root(c)->frames_departed)
         frame_gather(c);
@@ -8837,14 +8846,15 @@ static void frame_written_over(Page *c, os64_dom_written_t *out, const char *ref
     frame_load_end(c, true);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     page_mark(m, OS64_DOM_TIMING_DOM_INTERACTIVE);
-    yonder_scripts_parse_ended(m);
     if (refused != NULL) {
+        load_order_parsed(&c->load_order, c->load_order.waited, os64_dom_task_number);
         c->frame_events_owed |= FRAME_OWES_DOM_LOADED;
         frame_owe(c, FRAME_OWES_LOAD);
         return;
     }
     out->end = OS64_DOM_WRITTEN_ENDED;
-    if (yonder_scripts_deferring(m)) {
+    if (yonder_scripts_deferred(m) != LOAD_SCRIPT_NONE) {
+        load_order_parsed(&c->load_order, c->load_order.waited, os64_dom_task_number);
         c->frame_events_owed |= FRAME_OWES_DOM_LOADED;
         frame_owe(c, FRAME_OWES_LOAD);
         c->frame_load_unheard = out->window_loading;
@@ -8853,7 +8863,8 @@ static void frame_written_over(Page *c, os64_dom_written_t *out, const char *ref
     out->end |= OS64_DOM_WRITTEN_DOM_LOADED;
     page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
     page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
-    if (!frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {
+    if (yonder_scripts_async(m) != LOAD_SCRIPT_NONE || !frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {
+        load_order_listened(&c->load_order, yonder_scripts_async_runs(m));
         frame_owe(c, FRAME_OWES_LOAD);
         c->frame_load_unheard = out->window_loading;
         return;
@@ -8917,6 +8928,7 @@ static int64_t frame_written_append(void *opaque, const char *utf8, size_t lengt
     int64_t r = os64_html_parser_append(c->load->parser, utf8, length);
     if (r == OS64_HTML_BAD_ARGUMENT)
         return r;
+    c->load_order.waited |= length != 0;
     if (c->load->stopped)
         return OS64_HTML_SCRIPT;
     return frame_written_parsed(c, r, out);
@@ -9052,6 +9064,8 @@ static void frame_load_step(Page *c)
     }
     if (l->has_verdict && !l->stopped && !frame_left(l))
         frame_load_done(c);
+    else if (!l->has_verdict && !l->stopped && l->parser != NULL && !frame_left(l))
+        c->load_order.waited = true;        // the parser waits for bytes
 }
 
 // THE FRAMES' LOADS, a step of the loop's beside the stream's turn: the
@@ -14785,14 +14799,15 @@ static bool session_holds(bool back, uint64_t entry)
 }
 
 // A root's `load`, at window: after its sheets' wait, not after its
-// pictures (DOM_D7.md § Booked), and after the frames its wait counted
-// (frames_wait_begin). The document reads as its target, as HTML's legacy
+// pictures (DOM_D7.md § Booked), after its `async` scripts (load_order.h)
+// and after the frames its wait counted (frames_wait_begin). The document reads as its target, as HTML's legacy
 // target override has it. `shown`: the page is the one on screen, whose
 // status line may say again what its scripts said.
 static void page_load_fire(Page *p, bool shown)
 {
     p->load_begun = true;
     p->frames_wait_set = p->frames_wait_due = 0;
+    p->load_order = (load_order_t){0};
     yonder_scripts_t *host = page_scripts(p);
     if (host != NULL) {
         os64_dom_event_t loaded = {.type = "load"};
@@ -15001,17 +15016,21 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     if (fragment != NULL)
         scroll_to_fragment(fragment);
     // `load`, now the page is shown (page_load_fire), unless frames it
-    // holds are still loading: then it waits for them, FRAMES_WAIT_MS at
-    // most, and is owed as a task once they have (frame_count_leave). An
+    // holds are still loading or an `async` script is still to run, or left
+    // tasks that come first (load_order.h): then it waits for them, the
+    // frames FRAMES_WAIT_MS at most, a script as long as its request lasts,
+    // and is a task of its own (frame_count_leave, page_load_turn). An
     // iframe no pass has met yet is born first (frames_follow, a stamp's
     // compare when none is new), so the count holds every iframe the
     // document shown has.
     if (s_frames_switch)
         frames_follow(&g.page);
-    if (g.page.frames_loading > 0)
+    if (g.page.frames_loading > 0 || page_load_act(&g.page) != LOAD_DOES_LOAD) {
         frames_wait_begin(&g.page, yonder_now_ms() + FRAMES_WAIT_MS);
-    else
+        work_left();
+    } else {
         page_load_fire(&g.page, true);
+    }
     // The arrival write: what the page was once it was shown and its `load`
     // had run, or had begun to wait for its frames. Its departure writes
     // the file again, complete.
@@ -28159,6 +28178,9 @@ static int64_t script_write(void *opaque, const char *utf8, size_t length)
                                  : frame_parser_of(opaque);
     if (parser == NULL)
         return OS64_HTML_BAD_ARGUMENT;
+    Page *frame = parser != g.stream.parser && length != 0 ? frame_of_doc(opaque) : NULL;
+    if (frame != NULL)
+        frame->load_order.waited = true;
     const os64_html_node_t *at = os64_html_parser_script(parser);
     int64_t r = os64_html_parser_write(parser, utf8, length);
     // A stop this write made at a script with nothing to run is no stop:
@@ -30678,6 +30700,67 @@ static bool frame_wait_over(const Page *c, uint64_t now)
     return c->parent->frames_wait_due != 0 && c->parent->frames_wait_due <= now;
 }
 
+// WHAT A DOCUMENT'S LOAD WAITS FOR of its own (load_order.h): the number of
+// its oldest queued task, of every source queued_task serves, and its
+// scripts. The timers are asked at time 0, which numbers none of them: a
+// delayed one takes its number at the pass that finds it due.
+static load_facts_t load_facts(const yonder_scripts_t *own, uint64_t queued, uint64_t link, uint64_t worker)
+{
+    uint64_t first = link < worker ? link : worker;
+    return (load_facts_t){.first = queued < first ? queued : first,
+                          .deferred = yonder_scripts_deferred(own),
+                          .async = yonder_scripts_async(own),
+                          .async_runs = yonder_scripts_async_runs(own)};
+}
+
+static load_facts_t frame_load_facts(const Page *c)
+{
+    uint64_t queued, link = YONDER_NEVER, worker = YONDER_NEVER;
+    (void)yonder_frame_task_due(c->frame_host, 0, &queued);
+    if (c->frame_host != NULL)
+        (void)windows_message_at(yonder_frame_context(c->frame_host), &link);
+    (void)frame_workers_at(c->frame_host, &worker);
+    return load_facts(yonder_frame_member(c->frame_host), queued, link, worker);
+}
+
+static load_facts_t root_load_facts(const yonder_scripts_t *host)
+{
+    uint64_t queued, link = YONDER_NEVER, worker = YONDER_NEVER;
+    (void)yonder_scripts_task_due(host, 0, &queued);
+    if (host != NULL && host == page_scripts(&g.page))
+        (void)windows_message_at(NULL, &link);
+    (void)workers_at(yonder_scripts_binding(host), &worker);
+    return load_facts(host, queued, link, worker);
+}
+
+// What the load's order does next for a frame that owes its
+// DOMContentLoaded or its load, or for a root, nothing moved. A document
+// whose load came another way than by a parse here (a born blank's) has
+// none, and only its load to do.
+static load_act_t frame_load_act(const Page *c)
+{
+    if (c->load_order.stage == LOAD_ORDER_NONE)
+        return LOAD_DOES_LOAD;
+    load_facts_t facts = frame_load_facts(c);
+    return load_order_peek(&c->load_order, &facts);
+}
+
+static load_act_t page_load_act(const Page *p)
+{
+    if (p->load_order.stage == LOAD_ORDER_NONE)
+        return LOAD_DOES_LOAD;
+    load_facts_t facts = root_load_facts(page_scripts((Page *)p));
+    return load_order_peek(&p->load_order, &facts);
+}
+
+// Whether the page on screen's `load` can fire, held until now by a script
+// of its own: arrived (frames_wait_set), no frame loading.
+static bool page_load_due(const Page *p)
+{
+    return p->load_order.stage != LOAD_ORDER_NONE && p->frames_wait_set != 0 && p->frames_loading == 0 &&
+           page_load_act(p) == LOAD_DOES_LOAD;
+}
+
 // Whether `c`'s load step (FRAME_OWES_LOAD), which follows its
 // DOMContentLoaded, can run once that has been dispatched. WHAT A FRAME'S
 // LOAD WAITS FOR, each known by the end of its parse (frame_parse_over),
@@ -30685,6 +30768,9 @@ static bool frame_wait_over(const Page *c, uint64_t now)
 // - its DOMContentLoaded (FRAME_OWES_DOM_LOADED, asked first in a frame's
 //   owed steps), which waits for its `defer` scripts and its parser-made
 //   modules that are not `async`, all registered by its parse;
+// - its `async` scripts, those landed and those still out (load_order.h,
+//   which frame_load_act asks); one whose answer never comes holds it as
+//   long as its request does;
 // - the frames it holds (frames_loading), born at the latest there
 //   (frames_follow);
 // - the sheets it asked for, whatever their media, until they are in or
@@ -30692,8 +30778,7 @@ static bool frame_wait_over(const Page *c, uint64_t now)
 //   latest there (frame_gather); while they are all that holds it, the
 //   loop's schedule offers their deadline (frame_load_waits_on_sheets).
 // Its pictures do not hold it, as they do not hold the root's
-// (DOM_D7.md § Booked), and an `async` script still out does not either
-// (DEBTS.md).
+// (DOM_D7.md § Booked). This asks the last two alone.
 static bool frame_load_ready(const Page *c, uint64_t now)
 {
     return c->frames_loading == 0 && !frame_sheets_coming(c, now);
@@ -30714,8 +30799,8 @@ static bool frame_release_ready(const Page *c, uint64_t now)
 
 // Whether `c`'s load step, or the release of a kept document a navigation
 // parsed (frame_release_ready), is owed and nothing but its sheets' wait
-// holds it: its DOMContentLoaded dispatched,
-// no frame of its own loading, a sheet it asked for still out, whatever
+// holds it: its DOMContentLoaded dispatched, no script of its left to run
+// (frame_load_act), no frame of its own loading, a sheet it asked for still out, whatever
 // the time. The schedule offers
 // frame_sheets_due then, past or not (pictures_schedule), and the judge
 // (frame_load_ready) decides whether the wait is over: a judge at or
@@ -30727,17 +30812,17 @@ static bool frame_release_ready(const Page *c, uint64_t now)
 static bool frame_load_waits_on_sheets(const Page *c)
 {
     uint8_t owed = c->frame_events_owed;
-    return ((owed & (FRAME_OWES_LOAD | FRAME_OWES_DOM_LOADED)) == FRAME_OWES_LOAD ||
+    return (((owed & (FRAME_OWES_LOAD | FRAME_OWES_DOM_LOADED)) == FRAME_OWES_LOAD &&
+             frame_load_act(c) == LOAD_DOES_LOAD) ||
             ((owed & FRAME_OWES_RELEASE) && !c->frame_written)) &&
            c->frames_loading == 0 && frame_sheets_out(c);
 }
 
 // Whether something `c`'s turn owes (Page.frame_events_owed) can be done
 // now: its abort's readystatechange, its iframe's load, a hashchange, its
-// parent's wait running out, its
-// DOMContentLoaded once its deferred scripts have all run, its load step
-// (frame_load_ready) or its kept document's release
-// (frame_release_ready).
+// parent's wait running out, what its load's order runs next
+// (frame_load_act), its load step (frame_load_ready) or its kept document's
+// release (frame_release_ready).
 // A frame owed nothing costs one compare.
 static bool frame_owed_due(const Page *c, uint64_t now)
 {
@@ -30747,10 +30832,12 @@ static bool frame_owed_due(const Page *c, uint64_t now)
     if ((owed & (FRAME_OWES_ABORTED | FRAME_OWES_ELEMENT_LOAD | FRAME_OWES_HASHCHANGE)) ||
         ((owed & FRAME_HOLDS_WAIT) && frame_wait_over(c, now)))
         return true;
-    if (owed & FRAME_OWES_DOM_LOADED)
-        return !yonder_scripts_deferring(yonder_frame_member(c->frame_host));
-    return ((owed & FRAME_OWES_LOAD) && frame_load_ready(c, now)) ||
-           ((owed & FRAME_OWES_RELEASE) && frame_release_ready(c, now));
+    if (owed & (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)) {
+        load_act_t act = frame_load_act(c);
+        if (act != LOAD_DOES_NOTHING && (act != LOAD_DOES_LOAD || frame_load_ready(c, now)))
+            return true;
+    }
+    return            ((owed & FRAME_OWES_RELEASE) && frame_release_ready(c, now));
 }
 
 // Whether a frame has a task due now: the born blanks' loads its document
@@ -30786,30 +30873,74 @@ static bool frame_view_turn(Page *c, const char **what, os64_js_outcome_t *out)
     return false;
 }
 
-// A frame's turn while its DOMContentLoaded is owed (stream_turn's end of
-// the parse, for a frame): its deferred scripts, a ready script and a
-// timer due by the time its parse ended run first, as its queued task, and
-// so does whatever falls due while a deferred script's source is out;
-// then DOMContentLoaded, dispatched at its document, which moves its
-// readiness to "interactive" and fires readystatechange as a root's does
-// (yonder_frame_dispatch_fire). A member ended with its root's retire
-// answers that none of them is left (member_end marks it dead), so its
+// A frame's turn from its parse's end to its DOMContentLoaded
+// (stream_order, for a frame): what its load's order says is next, the
+// queued tasks from before the parse ended, its readiness to
+// "interactive", a deferred script, or DOMContentLoaded at its document;
+// while a deferred script's source is out, any task of its. A step nobody
+// hears runs none, and the next is taken. A member ended with its root's
+// retire has none left to run (member_end marks it dead), so its
 // DOMContentLoaded goes unheard at once. True when a task ran.
 static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
     yonder_frame_t *f = c->frame_host;
-    yonder_scripts_t *m = yonder_frame_member(f);
-    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)
-        return frame_queued_task(f, now, what, out);
-    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOM_LOADED;
-    *what = "DOMContentLoaded";
-    if (c->way.doc == NULL)
-        return false;
-    os64_dom_event_t loaded = {.type = "DOMContentLoaded", .bubbles = true};
-    loaded.at_us = frame_mark(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
-    bool ran = yonder_frame_dispatch_fire(f, c->way.doc->document, &loaded, out);
-    frame_mark(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
-    return ran;
+    for (;;) {
+        load_facts_t facts = frame_load_facts(c);
+        switch (load_order_next(&c->load_order, &facts, os64_dom_task_number)) {
+        case LOAD_DOES_TASK:
+            return queued_task(NULL, f, now, what, out);
+        case LOAD_DOES_INTERACTIVE:
+            *what = "readystatechange";
+            frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);
+            if (yonder_frame_interactive_fire(f, out))
+                return true;
+            continue;
+        case LOAD_DOES_DEFERRED:
+            *what = "script";
+            return yonder_frame_deferred_fire(f, out);
+        case LOAD_DOES_LISTENERS: {
+            c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOM_LOADED;
+            *what = "DOMContentLoaded";
+            if (c->way.doc == NULL)
+                return false;
+            os64_dom_event_t loaded = {.type = "DOMContentLoaded", .bubbles = true};
+            loaded.at_us = frame_mark(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
+            bool ran = yonder_frame_dispatch_fire(f, c->way.doc->document, &loaded, out);
+            frame_mark(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
+            return ran;
+        }
+        default:
+            return frame_queued_task(f, now, what, out);
+        }
+    }
+}
+
+// A frame's turn from its DOMContentLoaded to its load: the tasks its
+// `async` scripts wait for, those scripts, and what they queued, then the
+// load step once nothing else holds it (frame_load_ready). True when a task
+// ran; `*held` when the load is held, for the turn to go on to the rest.
+static bool frame_load_task(Page *c, const char **what, os64_js_outcome_t *out);
+static bool frame_ready_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out, bool *held)
+{
+    yonder_frame_t *f = c->frame_host;
+    // A delayed timer due by now is numbered before the order takes a
+    // number, as the root's is (page_load_turn).
+    uint64_t number;
+    (void)yonder_frame_task_due(f, now, &number);
+    load_facts_t facts = frame_load_facts(c);
+    load_act_t act = c->load_order.stage == LOAD_ORDER_NONE
+                         ? LOAD_DOES_LOAD : load_order_next(&c->load_order, &facts, os64_dom_task_number);
+    *held = false;
+    if (act == LOAD_DOES_TASK)
+        return queued_task(NULL, f, now, what, out);
+    if (act == LOAD_DOES_ASYNC) {
+        *what = "script";
+        return yonder_frame_script_fire(f, out);
+    }
+    if (act == LOAD_DOES_LOAD && frame_load_ready(c, now))
+        return frame_load_task(c, what, out);
+    *held = true;
+    return false;
 }
 
 // Whether `c`'s document's body, or its frameset (the `html` element's
@@ -30850,6 +30981,7 @@ static bool frame_load_task(Page *c, const char **what, os64_js_outcome_t *out)
     c->frame_events_owed &= (uint8_t)~FRAME_OWES_LOAD;
     c->load_begun = c->loaded = true;
     c->frames_wait_set = 0;
+    c->load_order = (load_order_t){0};
     *what = "load";
     if (c->frame_load_unheard) {
         c->frame_load_unheard = false;
@@ -30958,7 +31090,8 @@ static bool frame_release_task(Page *c, const char **what)
 // that wait has run out (frames_wait_run_out, which runs no script): its
 // abort's readystatechange (frame_aborted_task); its iframe's load; a
 // hashchange (frame_hashchange_task); its DOMContentLoaded and what runs
-// before it (frame_loaded_task); its load step; its kept document's
+// before it (frame_loaded_task); its load step and what runs before that
+// (frame_ready_task); its kept document's
 // release (frame_release_task). With none of those due, its queued task.
 static bool frame_owed_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
@@ -30974,8 +31107,12 @@ static bool frame_owed_task(Page *c, uint64_t now, const char **what, os64_js_ou
         return frame_hashchange_task(c, what, out);
     if (owed & FRAME_OWES_DOM_LOADED)
         return frame_loaded_task(c, now, what, out);
-    if ((owed & FRAME_OWES_LOAD) && frame_load_ready(c, now))
-        return frame_load_task(c, what, out);
+    if (owed & FRAME_OWES_LOAD) {
+        bool held;
+        bool ran = frame_ready_task(c, now, what, out, &held);
+        if (!held)
+            return ran;
+    }
     if ((owed & FRAME_OWES_RELEASE) && frame_release_ready(c, now))
         return frame_release_task(c, what);
     return c->frame_host != NULL && frame_queued_task(c->frame_host, now, what, out);
@@ -31023,7 +31160,8 @@ static void frames_unheard_turn(Page *root)
 
 // Whether a root's host has a task to run now: a history event owed its
 // page, a script ready, an image's, a media element's or a sheet's event
-// owed, a message posted, a timer due, or deferred engine cleanup. An
+// owed, a message posted, a timer due, its `load` with nothing left to hold
+// it, or deferred engine cleanup. An
 // idle callback is no task owed: the shown page's turn runs one only when
 // nothing else is (script_turn).
 static bool root_owed(const yonder_scripts_t *host, const Page *p, uint64_t now)
@@ -31032,7 +31170,7 @@ static bool root_owed(const yonder_scripts_t *host, const Page *p, uint64_t now)
            yonder_scripts_images_pending(host) || yonder_scripts_media_pending(host) ||
            yonder_scripts_owed_pending(host) || yonder_scripts_finalization_pending(host) ||
            yonder_scripts_message_next(host) <= now || yonder_scripts_timer_next(host) <= now ||
-           yonder_scripts_intersections_due(host) ||
+           yonder_scripts_intersections_due(host) || (p != NULL && yonder_scripts_alive(host) && page_load_due(p)) ||
            (host != NULL && host == page_scripts(&g.page) && windows_message_at(NULL, NULL) <= now) ||
            workers_at(yonder_scripts_binding(host), NULL) <= now;
 }
@@ -31153,7 +31291,8 @@ typedef enum { REALMS_NONE, REALMS_RAN, REALMS_SAID } realms_ran_t;
 // task; the root's is the sequence it always ran: cleanup, a history event
 // (which says itself: REALMS_SAID, its asks reaching the page on screen
 // when `shown`), and for the page on screen's turn (`view`) the view's
-// event, then ordinary_task.
+// event, then ordinary_task, or while the page's load is in hand what its
+// order says (page_load_turn).
 //
 // A PASS ENDS WITHOUT A TASK ONLY WHEN NO REALM HAS ONE DUE. A realm whose
 // work was due can still run nothing (a frame whose due messages nobody
@@ -31166,6 +31305,63 @@ typedef enum { REALMS_NONE, REALMS_RAN, REALMS_SAID } realms_ran_t;
 // the walk ends. Stopping at the first realm found due instead would leave
 // the realms after it waiting for an unrelated wake, since nothing ran to
 // ring the bell. REALMS_RAN leaves `what` and `out` for the caller to say.
+// A ROOT'S TURN WHILE ITS LOAD IS IN HAND (load_order.h; the stream moves it
+// up to DOMContentLoaded, stream_order, and this from there): the queued
+// tasks a stage waits for, one deferred script, one `async` one, and the
+// `load` once the page is shown and no frame holds it (page_load_due).
+// TURN_ANY when the order asks for nothing of its own, and any task may
+// run. `ages` hears of the source it served, as ordinary_task's do.
+typedef enum { TURN_ANY, TURN_NONE, TURN_RAN, TURN_SAID } page_turn_t;
+static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown);
+static page_turn_t page_load_turn(Page *root, yonder_scripts_t *host, bool shown, PassClock *clock,
+                                  const char **what, os64_js_outcome_t *out)
+{
+    if (root == NULL || root->load_order.stage == LOAD_ORDER_NONE)
+        return TURN_ANY;
+    uint64_t now = pass_ms(clock), number;
+    load_act_t act;
+    if (root->load_order.stage < LOAD_ORDER_LISTENED) {
+        act = page_load_act(root);
+    } else {
+        // A delayed timer due by now is numbered before the order takes a
+        // number of its own.
+        (void)yonder_scripts_task_due(host, now, &number);
+        load_facts_t facts = root_load_facts(host);
+        act = load_order_next(&root->load_order, &facts, os64_dom_task_number);
+    }
+    TaskSource source = TS_SCRIPT;
+    bool ran = false;
+    switch (act) {
+    case LOAD_DOES_TASK:
+        source = TS_QUEUED;
+        ran = queued_task(host, NULL, now, what, out);
+        break;
+    case LOAD_DOES_DEFERRED:
+        *what = "script";
+        ran = yonder_scripts_step_deferred(host, out);
+        break;
+    case LOAD_DOES_ASYNC:
+        *what = "script";
+        ran = yonder_scripts_step(host, out);
+        break;
+    case LOAD_DOES_LOAD:
+        if (!page_load_due(root))
+            return TURN_ANY;
+        page_load_fire(root, shown);
+        pass_after_task(clock);
+        return TURN_SAID;
+    case LOAD_DOES_NOTHING:
+        return TURN_ANY;
+    default:
+        return TURN_NONE;                   // the stream's to do
+    }
+    if (!ran)
+        return TURN_NONE;
+    pass_after_task(clock);
+    task_age_ran(&root->task_ages[source], task_source_ready(host, source, shown), pass_ms(clock));
+    return TURN_RAN;
+}
+
 static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, bool shown, PassClock *clock,
                                 const char **what, os64_js_outcome_t *out)
 {
@@ -31176,6 +31372,7 @@ static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, b
         s_view_ran = false;
     if (realms_frames(root, true, clock, what, out))
         return REALMS_RAN;
+    page_turn_t turn = TURN_ANY;
     task_age_t *ages = root != NULL ? root->task_ages : s_hostless_ages;
     if (yonder_scripts_finalization_fire(host, false, out)) {
         // Cleanup's turn, as if ordinary_task had chosen it: its next head
@@ -31200,7 +31397,10 @@ static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, b
         // work.
         *what = "view";
         pass_after_task(clock);
-    } else if (!ordinary_task(host, ages, view, clock, what, out)) {
+    } else if ((turn = page_load_turn(root, host, view, clock, what, out)) == TURN_SAID) {
+        root->turn_last = 0;
+        return REALMS_SAID;
+    } else if (turn == TURN_NONE || (turn == TURN_ANY && !ordinary_task(host, ages, view, clock, what, out))) {
         // The rest of the root's ordinary tasks, the young by their
         // sources' order and the old by age (ordinary_task); with none,
         // the frames up to the last runner.
@@ -35878,6 +36078,10 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
             g.stream.state = NULL;
         } else {
             sheets_tell(&g.stream.page);
+            // Made for a document parsed already, past the turn that would
+            // have told it so; no script has run that could hear it.
+            os64_js_outcome_t none;
+            (void)yonder_scripts_interactive(g.stream.scripts, &none);
         }
         stream_scripts_entry();
     }
@@ -35966,6 +36170,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     // encrypted, which an about:blank frame admitted after this inherits
     // (page_encrypted).
     page_children_move(&fresh, found);
+    fresh.load_order = found->load_order;
     fresh.followed = found->followed;
     found->followed = NULL;
     fresh.encrypted = found->encrypted;
@@ -36275,14 +36480,22 @@ static int64_t stream_parsed(int64_t r)
 // parses — and what it built is a page you can read the beginning of. The
 // rest of the body is not wanted: the fetch is cancelled, as way_load
 // closes its fetch at the same point, and the page arrives with the
-// parser's sentence. Its deferred scripts do not run: the parse did not end.
+// parser's sentence, its parse over where it stopped: its deferred scripts
+// run and its events fire as a whole page's do. The window's verdict stands
+// in for the wire's.
+static void stream_parse_over(void);
 static void stream_cut_short(void)
 {
     stream_failed("the page could not be read to its end; what was read is shown");
     if (g.nav.id != 0 && g.pool != NULL)
         os64_work_cancel(g.pool, g.nav.id);
     g.nav.id = 0;
-    stream_finish(OS64_FETCH_OK, NULL);
+    g.stream.has_verdict = true;
+    g.stream.verdict.fetch = OS64_FETCH_OK;
+    g.stream.verdict.reason[0] = '\0';
+    g.stream.stopped = false;
+    g.stream.ending = true;
+    stream_parse_over();
 }
 
 // A script a verb connected with no `src` that libdom did not run inside
@@ -36304,15 +36517,60 @@ static bool stream_connected(void)
     return g.stream.active && g.stream.serial == serial;
 }
 
-// The parse is over: the deferred scripts may run, and what is due by now
-// runs before DOMContentLoaded, which HTML queues behind it.
+// The parse is over: the load's order begins (stream_order).
 static void stream_parse_over(void)
 {
     g.stream.ended = true;
-    g.stream.ended_ms = yonder_now_ms();
-    stream_mark(OS64_DOM_TIMING_DOM_INTERACTIVE);
+    load_order_parsed(&g.stream.page.load_order, true, os64_dom_task_number);
     stream_sheets();
-    yonder_scripts_parse_ended(g.stream.scripts);
+}
+
+// THE ARRIVING PAGE FROM ITS PARSE'S END TO DOMContentLoaded, one turn of
+// the stream's (docs/design/pending/LOAD_ORDER.md): the queued tasks from
+// before the parse ended, the readiness to "interactive", the deferred
+// scripts one a turn, each when its source is in hand, any task while one's
+// is out, and then the page is finished and DOMContentLoaded dispatched
+// (stream_finish). A step nobody hears costs no turn. `parsed`: this turn
+// has done the parser's work, so a step that runs a script waits for the
+// next. True when the turn should come straight back.
+static bool stream_task(void);
+static bool stream_order(bool parsed)
+{
+    for (;;) {
+        load_facts_t facts = root_load_facts(g.stream.scripts);
+        switch (load_order_peek(&g.stream.page.load_order, &facts)) {
+        case LOAD_DOES_NOTHING:
+            if (!scripts_owed(g.stream.scripts))
+                return false;               // a deferred script's fetch is out
+            return parsed || stream_task();
+        case LOAD_DOES_TASK:
+        case LOAD_DOES_DEFERRED:
+            return parsed || stream_task();
+        case LOAD_DOES_INTERACTIVE: {
+            yonder_scripts_t *host = g.stream.scripts;
+            if (parsed && yonder_scripts_interactive_heard(host))
+                return true;
+            (void)load_order_next(&g.stream.page.load_order, &facts, os64_dom_task_number);
+            stream_mark(OS64_DOM_TIMING_DOM_INTERACTIVE);
+            uint64_t serial = g.stream.serial;
+            os64_js_outcome_t out;
+            int64_t began = task_begin(host);
+            if (!yonder_scripts_interactive(host, &out)) {
+                yonder_slow_cancel();
+                break;
+            }
+            task_said(host, true, "readystatechange", &out, began);
+            asks_perform(host, os64_html_parser_document(g.stream.parser), false);
+            return g.stream.active && g.stream.serial == serial;
+        }
+        default: {
+            (void)load_order_next(&g.stream.page.load_order, &facts, os64_dom_task_number);
+            yonder_verdict_t verdict = g.stream.verdict;
+            stream_finish(verdict.fetch, verdict.reason);
+            return false;
+        }
+        }
+    }
 }
 
 // A sheet the parse has revealed, unless it is the `style` whose text is
@@ -36548,7 +36806,7 @@ static bool stream_turn(void)
         int64_t r = stream_parsed(resumed);
         if (r != OS64_HTML_OK && r != OS64_HTML_SCRIPT) {
             stream_cut_short();
-            return false;
+            return stream_order(true);
         }
         // A stop after the input ended was the end's own: an OK now is the
         // end of the parse.
@@ -36556,6 +36814,8 @@ static bool stream_turn(void)
             stream_parse_over();
         return !g.stream.stopped || stream_stop_owes();
     }
+    if (g.stream.ended)
+        return stream_order(false);
     size_t fed = 0;
     int64_t began = s_script_audit ? os64_micros() : 0;
     uint8_t chunk[YONDER_STREAM_CHUNK];
@@ -36592,7 +36852,7 @@ static bool stream_turn(void)
             break;                      // the slice ends at a script the page runs
         if (r != OS64_HTML_OK) {
             stream_cut_short();
-            return false;
+            return stream_order(true);
         }
     }
     // The developer audit says what a slice cost: the number the byte
@@ -36682,28 +36942,11 @@ static bool stream_turn(void)
             return stream_stop_owes();
         if (r != OS64_HTML_OK) {
             stream_cut_short();
-            return false;
+            return stream_order(true);
         }
-        stream_parse_over();
-        fed = 1;                        // ending the input was this turn's work
     }
-    // The deferred scripts, one a turn, each when its source is in hand; a
-    // turn that parsed comes back for its task.
-    if (yonder_scripts_deferring(g.stream.scripts)) {
-        if (scripts_owed(g.stream.scripts))
-            return fed != 0 || stream_task();
-        return false;                   // a deferred script's fetch is out
-    }
-    // A ready script, and a timer that was due when the parse ended, run
-    // before DOMContentLoaded. A timer set later waits for the page to
-    // arrive, so a chain of 0 ms timers cannot hold the page back.
-    host = g.stream.scripts;
-    if (host != NULL && (yonder_scripts_pending(host) ||
-                         yonder_scripts_timer_next(host) <= g.stream.ended_ms))
-        return fed != 0 || stream_task();
-    yonder_verdict_t verdict = g.stream.verdict;
-    stream_finish(verdict.fetch, verdict.reason);
-    return false;
+    stream_parse_over();
+    return stream_order(true);
 }
 
 static void on_doorbell(os64_ui_t *ui, const os64_gui_event_t *ev)
