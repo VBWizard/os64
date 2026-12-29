@@ -380,10 +380,15 @@ static void members_undrawn_table_cases(void)
         check(strstr(kUndrawn[i], "transition") == NULL || strstr(kUndrawn[i], "view-transition") != NULL,
               "members: no transition name is undrawn");
     }
-    check(count == 384, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
+    check(count == 380, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
                         "names libgarb has learned since");
     check(unsorted == 0, "members: the undrawn table is in strcmp's order, each name once");
     check(known == 0, "members: libgarb knows no undrawn name");
+    static const char *const font_controls[] = {
+        "font-variant-caps", "font-variant-ligatures", "font-feature-settings", "-webkit-font-feature-settings"};
+    for (size_t i = 0; i < sizeof(font_controls) / sizeof(font_controls[0]); i++)
+        check(garb_prop_known(font_controls[i], strlen(font_controls[i]), false),
+              "members: the four font controls removed from the undrawn table reach libgarb");
     static const char *const kGroupD[] = {
         "grid-column-gap", "grid-row-gap", "-webkit-column-gap", "-webkit-opacity", "-webkit-margin-start",
         "-webkit-border-after-color", "-webkit-logical-width", "-webkit-max-logical-height",

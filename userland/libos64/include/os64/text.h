@@ -112,7 +112,18 @@ typedef struct {
  * pointers remain valid while an owned reference keeps the run alive. */
 os64_font_status_t os64_text_layout(os64_text_context_t *, const uint8_t *,
     size_t length, const os64_text_layout_t *, os64_text_run_t **out);
+/* Optional OpenType ligatures for proportional Western UTF-8. A merged
+ * placement has the source bytes and caret endpoints of the whole match.
+ * Zero features is equivalent to os64_text_layout. */
+#define OS64_TEXT_LIGA 1u
+#define OS64_TEXT_RLIG 2u
+os64_font_status_t os64_text_layout_features(os64_text_context_t *, const uint8_t *,
+    size_t length, const os64_text_layout_t *, uint32_t features, os64_text_run_t **out);
 os64_font_status_t os64_text_run_view(const os64_text_run_t *, os64_text_run_view_t *out);
+/* The face that supplied this placement after fallback. Returns MISSING
+ * for a synthetic marker and BAD_ARGUMENT for an index outside the run. */
+os64_font_status_t os64_text_glyph_font_info(const os64_text_run_t *, size_t glyph,
+    os64_font_face_info_t *out);
 /* Retain an additional owner without allocating. NULL is BAD_ARGUMENT;
  * reference-count overflow is LIMIT. Failure leaves ownership unchanged.
  * Release drops one owner (NULL is harmless); the last release frees the

@@ -62,7 +62,7 @@ static const char *const kWalkSamples[] = {
     "repeat-y", "space", "round", "repeat space", "cover", "contain", "border-box",
     "padding-box", "content-box", "fill-box", "stroke-box", "view-box", "no-clip", "add",
     "subtract", "intersect", "exclude", "alpha", "luminance", "match-source", "dense",
-    "row dense", "AUTO", "Solid",
+    "row dense", "AUTO", "Solid", "no-common-ligatures", "small-caps common-ligatures",
     // the CSS-wide keywords
     "inherit", "initial", "unset", "revert", "revert-layer", "INHERIT",
     // easing functions

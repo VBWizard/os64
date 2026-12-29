@@ -77,7 +77,7 @@ static bool import_open(ImportSettings *f,int policy,unsigned mode)
         if(i)check(os64_js_realm_create(f->runtime,OS64_JS_ABI_ID,&f->realm[i],&out)==OS64_JS_OK,
                    "import settings: child created");
         f->ctx[i]=os64_js_realm_context(f->realm[i],OS64_JS_ABI_ID,&out);if(!f->ctx[i])return false;
-        os64_js_module_loader_t loader={(void *)(uintptr_t)i,import_resolve,import_load,NULL};
+        os64_js_module_loader_t loader={(void *)(uintptr_t)i,import_resolve,import_load,NULL,NULL};
         check(os64_js_realm_set_module_loader(f->realm[i],OS64_JS_ABI_ID,&loader,&out)==OS64_JS_OK,
               "import settings: module loader installed");
         if(mode!=5)check(os64_js_realm_set_import_base(f->realm[i],OS64_JS_ABI_ID,

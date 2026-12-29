@@ -1178,7 +1178,8 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * prototype, with the name of the interface (`Navigator`, the constructor's
  * name on window) and whether the object was the constructor itself
  * (`statics`). The objects are those there when it is installed, which is
- * before a page's scripts. An instance of a platform interface (an object
+ * before a page's scripts, and each module's import.meta, made whenever its
+ * module is compiled and heard as `import.meta`. An instance of a platform interface (an object
  * whose immediate prototype is such a constructor's) is heard as that
  * interface, except a node, an event, a style declaration, an instance of
  * an interface with named properties, and the language's own. A page's own
@@ -1216,8 +1217,8 @@ void os64_dom_set_global_asked(os64_dom_t *dom, void (*heard)(void *opaque, cons
  * `statics` named as the member-miss hook names them, an instance it hears
  * as its interface among them. A page's own object (a Proxy over a watched
  * one among them), and any other object whose chain merely passes through
- * a watched one, is not heard. It names the objects from the
- * member census's table, so it hears them only while that hook is
+ * a watched one, is not heard. It names the objects as the
+ * member census does, so it hears them only while that hook is
  * installed, and only while a global-miss hook is set. NULL stops it.
  * Install outside callbacks. */
 void os64_dom_set_member_asked(os64_dom_t *dom,
@@ -1240,7 +1241,7 @@ void os64_dom_set_member_asked(os64_dom_t *dom,
  * a page gave a promise or a timer as its callback), which the engine
  * cannot tell from libdom's own call. Who asks is judged the same way for
  * the questions the two ask hooks hear. It names the
- * watched objects from the member census's table, so it hears them only
+ * watched objects as the member census does, so it hears them only
  * while that hook is installed, and window only while a global-miss hook
  * is set. The name is borrowed for the call, and `heard` must not enter
  * JS. NULL stops it. Install outside callbacks, after the global-miss

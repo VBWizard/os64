@@ -266,6 +266,56 @@ static void frames_fonts_cases(void) {
     }
     frames_budget(false);
 
+    // A frame may declare a source the resolver skips. Snapshot the
+    // fallback before arrival, then the actual joined run on the next write.
+    fake_answer(NULL,"https://fixture.test/face.html",200,html_type,
+                "<style>@font-face{font-family:Joined;src:url(hidden.woff2?opaque) format('woff2'),url(join.ttf)}"
+                "p{font:16px Joined}</style><p>fi</p>");
+    frames_fonts_page("<iframe id=sample src=face.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
+    Page *sample=frames_of(&g.page,"sample");
+    int queued=nfont_jobs;
+    diag_frames(&g.page);
+    check(sample && queued==1 && nfont_jobs==queued && frames_record_count("Joined: format(woff2) skipped")==1 &&
+          frames_record_count("Joined: pending")==1 && frames_record_count("Joined -> Test Sans\n")==1 &&
+          frames_record_count("hidden.woff2")==0 && frames_record_count("join.ttf")==0,
+          "frame font snapshot: skipped source, pending file and fallback, without fetching or printing URLs");
+    check(font_land_bytes("join.ttf",flow_test_ligatures,sizeof(flow_test_ligatures),NULL),
+          "frame font snapshot: synthetic face arrives");
+    (void)frames_lay_all();
+    diag_frames(&g.page);
+    check(frames_record_count("Joined: pending")==0 && frames_record_count("Joined -> Test Sans\n")==0 &&
+          frames_record_count("Joined: open SFNT (108 bytes)")==1 &&
+          frames_record_count("Joined -> Test Sans (joined ASCII)")==1,
+          "frame font snapshot: new face and joined run replace old answers");
+    frames_fonts_drop();
+
+    // A long list of sources in an earlier frame, and unrelated subsets
+    // on both sides of the requested face, must not hide its format.
+    {
+        char docs[2][12288];
+        for (int frame=0;frame<2;frame++) {
+            char *doc=docs[frame];
+            strcpy(doc,"<style>");
+            for (int i=0;i<(frame ? 86 : 73);i++) {
+                if (frame && i==42)
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(real) format('woff2')}");
+                else
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(unused) format('woff2');unicode-range:U+400-4ff}");
+            }
+            strcat(doc,"p{font:16px Wanted}</style><p>fi</p>");
+            fake_answer(NULL,frame ? "https://fixture.test/many2.html" : "https://fixture.test/many1.html",
+                        200,html_type,doc);
+        }
+        frames_fonts_page("<iframe src=many1.html " FFONTS_BOX "></iframe>"
+                          "<iframe src=many2.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
+        diag_frames(&g.page);
+        check(nfont_jobs==0 && frames_record_count("source budget reached")==2 &&
+              frames_record_count("Wanted: format(woff2) skipped")==48 &&
+              frames_record_count("face 43 source 1: Wanted: format(woff2) skipped\n")==1,
+              "frame font snapshot: each frame gets room for its sampled family and matching range");
+        frames_fonts_drop();
+    }
+
     /* The parent declares Web, a frame declares Mine; another frame names
      * Web and declares nothing. Each document draws in its own faces. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FFONTS_FRAME_MINE);
@@ -354,10 +404,13 @@ static void frames_fonts_cases(void) {
     (void)frames_lay_all();
     check(a->web->nfiles==2 && frames_font_job(a->web->serial,"c.ttf")!=NULL,
           "frames fonts: its next source is asked for by its next layout");
-    /* A failure: the frame's next source, in the frame's table alone. */
+    /* The frame's raw failure detail stays out of the root's failures. */
     check(frames_font_land(a->web->serial,"c.ttf",NULL,"HTTP 404") && a->web->files[1].state==WF_FAILED &&
           frames_record_count("c.ttf")==0,
-          "frames fonts: the frame's file fails in its table and on no record of the page's");
+          "frames fonts: a frame failure adds no URL to the page record");
+    diag_frames(&g.page);
+    check(frames_record_count("Mine: failed")==2 && frames_record_count("c.ttf")==0,
+          "frame font snapshot: both broken sources reported by state");
     frames_fonts_drop();
 
     /* HELD for room, then opened after its frame's next layout; a refused
@@ -574,7 +627,7 @@ static void frames_fonts_cases(void) {
           "frames fonts: a cross-origin frame's font is asked for from the frame, cross-site; the page's same-origin");
     check(frames_font_land(a->web->serial,"a.ttf",NULL,"HTTP 403") && a->web->files[0].state==WF_FAILED &&
           s_web.files[0].state==WF_WAITING && frames_record_count("HTTP 403")==0,
-          "frames fonts: refused, the frame's file fails in its table and leaves no trace in the page's");
+          "frames fonts: refused, the frame's status code stays out of the page's failures");
     (void)frames_lay_all();
     check(frames_font_job(a->web->serial,"c.ttf")!=NULL && s_web.nfiles==1,
           "frames fonts: the frame's next source is asked for in its table");

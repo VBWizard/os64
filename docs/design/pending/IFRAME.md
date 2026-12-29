@@ -980,8 +980,9 @@ back reaches a table only while its frame's table has that serial
 (`webfont_frame_reaped`): a job of a document a commit replaced, or of a
 frame gone, touches nothing. A frame's face arriving, failing or held
 marks the frame for a layout (`webfonts_move`, `frame_owes`), not the
-root's settle; its failures stay in its table, with no badge and no line
-on the root's record (DEBTS.md, a frame's web fonts on no record). After
+root's settle. The root's frame font snapshot reports a failed source's
+state. The snapshot omits error messages and leaves the badge unchanged
+(DEBTS.md, frame font failures). After
 each layout of a frame, its table is fed and, for a layout refused, its
 held files failed (`frame_lay_out`), as the root's layout does for
 `s_web`; the layout consumes what the frame owed BEFORE the feed, so a
@@ -1015,7 +1016,7 @@ and the frame naming the parent's family in neither; a frame's lookup
 short of memory said on no record; a frame laid out between two of its
 root's layouts leaving the root's graft, digest, met set and revision and
 counting no root character; the workers stopping; a failure in the
-frame's table and on no record of the page's; a file held for room, its
+frame's table reported without its URL; a file held for room, its
 refused layout failing it and the next layout opening it and the layout
 after drawing in it; a size refused for room drawn in the face by the
 layout after; a blob: face and a blob: picture a frame's script inserts

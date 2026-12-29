@@ -169,8 +169,13 @@ name is a missing datum), and the language's own (an array, a promise).
 An object a page made with `Object.create` over a platform prototype is
 heard as an instance, since the engine sees only its immediate prototype;
 a page's subclass's instance, whose immediate prototype is the page's, is
-not. A framed page's
-`location` is an object that forwards its lookups to the one behind it,
+not. **A module's `import.meta` is heard as `import.meta`**: libjs marks
+each as it makes it (`module_meta`), and libdom knows a marked object it
+has no entry for by its having no prototype (`census_named`), so
+`MISSING member import.meta.env` is a page that read what its module's
+`import.meta` lacks, and an `asked-member` line one that asked; a listing
+of it is `import.meta` in the `listed:` line. A framed
+page's `location` is an object that forwards its lookups to the one behind it,
 where the engine hears nothing for it, so that forward tells the miss
 itself (`location_get`), as a window proxy tells a global's. The line is
 `MISSING member Navigator.connection` for
@@ -530,6 +535,39 @@ gets plain lines for its fonts at every write, after `sheets:`:
   come back (no worker, a job the pool would not take, a held file
   refused again) owes the write too. The departure write is made before
   the page's fonts are let go, so it names them too.
+
+#### Frame fonts
+
+The root's `fonts` section describes its own document. Look for
+`frame font <n>` alongside `frame <n> pictures` to check a child, including
+a nested one. The frame number and origin identify the document. The
+snapshot reads retained layout and existing font tables without resolving
+fonts again. It refreshes when the record observes a page with children,
+including just before departure tears down those children. A root
+without children keeps its last snapshot.
+
+- `face <i> source <k>` shows the CSS family, a skipped format or local
+  source, an unresolved address, absence from the table, or the file
+  state. Sources stop at the first pending, held or open file. A file can
+  serve several rules. Its state says nothing about which glyphs won.
+  A range miss is against the frame's retained character census.
+- `sample <j>` pairs the first named family in the style with the face
+  that supplied a retained run's first glyph. A space can use a fallback
+  even when a neighboring run joins correctly. A marker has no face.
+  `(joined ASCII)` marks one placement covering several ASCII bytes.
+  Runs requesting just a generic family are omitted. Family names are
+  limited to 96 bytes on the CSS side and format hints to 32 bytes.
+  The lines omit actual run text, source URLs and detailed fetch errors.
+  They do not change the badge's missing or failed counts.
+- The snapshot visits up to 24 laid-out or styled frames, 64 sources,
+  4,096 boxes and 48 distinct samples overall. Each frame can use up to
+  12 samples and 24 source lines, so a sheet with many subsets cannot
+  spend the entire source budget. The report flags that per-frame source
+  limit and the overall limits. It visits rules matching sampled families,
+  styles and weights first, in reverse cascade order, checking ranges
+  against the document when a font table exists. Other rules follow in
+  cascade order while room remains. For a menu opened after load, leave
+  the page with the menu still present to capture it.
 
 #### The fonts record's state, and when each part is true
 

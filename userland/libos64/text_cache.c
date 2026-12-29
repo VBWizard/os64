@@ -101,7 +101,7 @@ static text_file *file_take(os64_text_context_t *c, const uint8_t *bytes, size_t
         if (f->length==length && !os64_memcmp(f->bytes,bytes,length)) {f->refs++;return f;}
     text_file *f=text_alloc(c,sizeof(*f)+length);
     if (!f) return NULL;
-    f->refs=1;f->length=length;os64_memcpy(f->bytes,bytes,length);
+    *f=(text_file){.refs=1,.length=length};os64_memcpy(f->bytes,bytes,length);
     f->next=c->files;c->files=f;return f;
 }
 static void file_release(os64_text_context_t *c, text_file *f)
@@ -109,7 +109,9 @@ static void file_release(os64_text_context_t *c, text_file *f)
     if (!f || --f->refs) return;
     text_file **at=&c->files;
     while (*at!=f) at=&(*at)->next;
-    *at=f->next;text_free(c,f);
+    *at=f->next;
+    for (size_t i=0;i<3;i++) text_free(c,f->plans[i]);
+    text_free(c,f);
 }
 /* The ranges sorted by first scalar and merged where they touch, so a
  * layout asks with one binary search; the count of what is left. */

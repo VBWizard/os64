@@ -17,6 +17,10 @@ typedef struct text_file text_file;
 struct text_file {
     text_file *next;
     size_t refs, length;
+    /* Indexed by nonzero feature mask minus one. NULL with a recorded
+     * reason means the file cannot supply that plan. */
+    struct text_ligatures *plans[3];
+    os64_font_status_t plan_reason[3];
     uint8_t bytes[];
 };
 struct os64_text_context {

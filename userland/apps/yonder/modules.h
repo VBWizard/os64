@@ -139,6 +139,7 @@ yonder_modules_t *yonder_modules_new(os64_js_realm_t *realm, yonder_modules_page
 // Every fetch still out cancelled, and the map refusing from now on, with
 // no call into the engine, so it may be made with script on the stack: the
 // document is gone, and nothing of its map runs or is fetched again.
+// import.meta.resolve, which does neither, answers until the drop.
 void yonder_modules_end(yonder_modules_t *m);
 // The map ended, and every module handle let go and the page's totals
 // given back its count and bytes: before the runtime is destroyed, and

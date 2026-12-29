@@ -18,7 +18,7 @@
 // inverted question mark (U+00BF) inks 8 pixels left of its origin, an
 // italic's bearing, so a case can see ink past an advance; its coverage
 // is all 0, since nothing here rasterises. Every scalar from U+0020 up is
-// present. A face is named by its one byte of "font file": S serif,
+// present. The single-byte fixture names are S serif,
 // A sans, M mono; bold and italic change nothing but the label.
 
 #include <stdbool.h>
@@ -93,17 +93,29 @@ static os64_font_status_t engine_stats(os64_font_engine_t *e, os64_font_engine_s
     return OS64_FONT_OK;
 }
 
+// Synthetic static SFNT, latn default, liga: fi -> W. At 16px this
+// changes two 4px glyphs into a single 12px glyph.
+const uint8_t flow_test_ligatures[108] = {
+    0,1,0,0, 0,1,0,16,0,0,0,0, 'G','S','U','B',0,0,0,0, 0,0,0,28, 0,0,0,80,
+    0,1,0,0, 0,10,0,30,0,44,
+    0,1,'l','a','t','n',0,8, 0,4,0,0, 0,0,255,255,0,1,0,0,
+    0,1,'l','i','g','a',0,8, 0,0,0,1,0,0,
+    0,1,0,4, 0,4,0,0,0,1,0,8, 0,1,0,8,0,1,0,14,
+    0,1,0,1,0,'f', 0,1,0,4, 0,'W',0,2,0,'i'
+};
+
 static os64_font_status_t face_open(os64_font_engine_t *e, const uint8_t *bytes, size_t length,
                                     const os64_font_face_options_t *o, os64_font_face_t **out)
 {
     *out = NULL;
-    if (length != 1 || (bytes[0] != 'S' && bytes[0] != 'A' && bytes[0] != 'M'))
+    bool ligatures = length == sizeof(flow_test_ligatures) && !memcmp(bytes, flow_test_ligatures, length);
+    if (!ligatures && (length != 1 || (bytes[0] != 'S' && bytes[0] != 'A' && bytes[0] != 'M')))
         return OS64_FONT_UNSUPPORTED;
     os64_font_face_t *f = mem_alloc(e, sizeof(*f));
     if (f == NULL)
         return OS64_FONT_NO_MEMORY;
     f->engine = e;
-    f->kind = bytes[0];
+    f->kind = ligatures ? 'A' : bytes[0];
     f->px = o->pixel_height;
     e->faces++;
     *out = f;

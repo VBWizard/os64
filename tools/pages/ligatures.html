@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- See TEXT_LIGATURES.md for the pinned Material Icons font and WOFF recipe. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Ligatures | Yonder</title>
+<style>
+@font-face {font-family:SymbolsTT;src:url(ligatures.ttf) format("truetype")}
+@font-face {font-family:SymbolsW;src:url(ligatures.woff) format("woff")}
+body {background:#f1f5fa;color:#182943;font:16px sans-serif;margin:24px}
+main {max-width:640px;background:white;border-top:5px solid #116d68;padding:20px}
+h1 {font-size:26px;margin:0 0 8px}
+p {line-height:1.45;margin:8px 0 16px}
+.row {border-top:1px solid #d4dee9;padding:10px 0}
+.key {display:inline-block;width:124px;color:#45617d;font:bold 14px sans-serif}
+.tt,.woff {font:32px SymbolsTT;color:#116d68;vertical-align:middle}
+.woff {font-family:SymbolsW}
+.none {font-variant-ligatures:none}
+.off {font-feature-settings:"rlig" 0}
+.slot {display:inline-block;background:#d8f1ef}
+.sample {font:24px serif}
+a {color:inherit;text-decoration:none}
+#hit {color:#116d68;font-weight:bold}
+</style>
+<main>
+<h1>One name, one icon</h1>
+<p>Both rows should show a menu, a gear, a profile and a sign-out arrow.
+Click the gear in the first row to check the link.</p>
+<div class="row"><span class="key">TrueType</span><span class="tt">menu&#32;<a href="#hit" onclick="document.getElementById('hit').textContent='Gear clicked'">settings</a>&#32;account_circle&#32;logout</span> &nbsp; <span id="hit"></span></div>
+<div class="row"><span class="key">WOFF 1</span><span class="woff">menu settings account_circle logout</span></div>
+<div class="row"><span class="key">liga off</span><span class="tt none slot">settings</span> &nbsp; Required gear stays</div>
+<div class="row"><span class="key">rlig off</span><span class="tt off slot">settings</span></div>
+<p>With required ligatures off, the eight blank letters take eight spaces.</p>
+<div class="row"><span class="key">Standard</span><span class="sample">office &nbsp; affinity &nbsp; flight</span></div>
+<div class="row"><span class="key">Separate</span><span class="sample none">office &nbsp; affinity &nbsp; flight</span></div>
+</main>
+</html>
