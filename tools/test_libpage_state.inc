@@ -685,6 +685,9 @@ static void state_reference_bytes(void)
          "http://host/s?q=caf%E9%92%26%239731%3B", NULL},
         // ...and its path is UTF-8 all the same.
         {"<a href='/caf\xE9'>x</a>", "windows-1252", "http://host/caf%C3%A9", NULL},
+        // An opaque address's query is UTF-8 whatever the page's encoding is.
+        {"<a href='mailto:a@b?subject=\xE9'>x</a>", "windows-1252", "mailto:a@b?subject=%C3%A9", NULL},
+        {"<a href='data:text/javascript,1?\"\xE9\":2'>x</a>", "windows-1252", "data:text/javascript,1?%22%C3%A9%22:2", NULL},
         {"<a href='/p#H\xC3\xA5kon'>x</a>", "utf-8", "http://host/p", "H%C3%A5kon"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
