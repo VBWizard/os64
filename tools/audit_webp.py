@@ -57,7 +57,7 @@ def audit(work):
 def shared():
     binary = ROOT/'userland/bin/libwebp.so'
     exports = {line.split()[-1] for line in command('x86_64-elf-nm','-D','--defined-only',binary).splitlines()}
-    assert exports == {'os64_webp_decode','os64_webp_free','os64_webp_status_name','os64_webp_license'}, exports
+    assert exports == {'os64_webp_decode','os64_webp_memory','os64_webp_free','os64_webp_status_name','os64_webp_license'}, exports
     imports = {line.split()[-1] for line in command('x86_64-elf-nm','-D','-u',binary).splitlines()}
     assert imports == {'os64_malloc','os64_free','os64_memcpy','os64_memmove','os64_memset','os64_memcmp','os64_sleep'}, imports
     for name, needed in [('libwebp.so',['libos64.so']),

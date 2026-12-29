@@ -73,6 +73,15 @@ os64_png_status_t os64_png_decode_told(const uint8_t *data, size_t length,
                                        os64_png_image_t *out,
                                        os64_png_told_t *told);
 
+// The most bytes a told decode of this file has allocated at once, its
+// picture among them, from the header alone and with nothing allocated here.
+// A header the decode refuses is refused with the same status, and then
+// *bytes is zero. The rest of the file is not looked at.
+os64_png_status_t os64_png_told_memory(const uint8_t *data, size_t length,
+                                       uint64_t pixel_cap, size_t *bytes);
+// The most that is for any file under this pixel cap, not zero.
+size_t os64_png_told_memory_most(uint64_t pixel_cap);
+
 /* Exact output size for the stored-DEFLATE RGBA8 writer. Nonzero dimensions
  * obey the decoder's default pixel/dimension caps. Output is sRGB, 96 dpi.
  * Caller storage is borrowed and disjoint. No allocations or partial writes

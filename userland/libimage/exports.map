@@ -3,6 +3,8 @@
         os64_image_decode;
         os64_image_decode_near;
         os64_image_decode_told;
+        os64_image_decode_memory;
+        os64_image_decode_within;
         os64_image_load;
         os64_image_free;
         os64_image_status_name;

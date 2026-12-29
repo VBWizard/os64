@@ -40,6 +40,13 @@ os64_jpeg_status_t os64_jpeg_decode(const uint8_t *p, size_t n, uint64_t c, size
 { (void)p; (void)n; (void)c; (void)m; (void)o; abort(); }
 os64_webp_status_t os64_webp_decode(const uint8_t *p, size_t n, uint64_t c, size_t m, os64_webp_image_t *o)
 { (void)p; (void)n; (void)c; (void)m; (void)o; abort(); }
+os64_png_status_t os64_png_told_memory(const uint8_t *p, size_t n, uint64_t c, size_t *b)
+{ (void)p; (void)n; (void)c; (void)b; abort(); }
+size_t os64_png_told_memory_most(uint64_t c) { (void)c; abort(); }
+os64_jpeg_status_t os64_jpeg_memory(const uint8_t *p, size_t n, uint64_t c, size_t *b)
+{ (void)p; (void)n; (void)c; (void)b; abort(); }
+os64_webp_status_t os64_webp_memory(const uint8_t *p, size_t n, uint64_t c, size_t *b)
+{ (void)p; (void)n; (void)c; (void)b; abort(); }
 os64_slurp_status_t os64_slurp(const char *p, size_t c, uint8_t **o, size_t *n)
 { (void)p; (void)c; (void)o; (void)n; abort(); }
 

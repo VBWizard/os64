@@ -67,16 +67,10 @@ typedef struct {
     size_t count, max_raster, max_restore;
 } gif_scan_t;
 
-// The same framing walk serves first-picture decode and the sequence index.
-// Animation-only metadata is interpreted when indexing; first-picture calls
-// keep their existing treatment of application and Plain Text extensions.
-static os64_image_status_t parse(gif_reader_t *r, gif_scan_t *scan,
-                                  gif_frame_t *frames, size_t capacity,
-                                  bool animation)
+// The logical screen of the file whose first 13 bytes are at `p`, NULL when
+// it has fewer. Every canvas has this size.
+static os64_image_status_t screen_size(const uint8_t *p, uint32_t *width, uint32_t *height)
 {
-    *scan = (gif_scan_t){.plays = 1};
-    uint32_t *width = &scan->width, *height = &scan->height;
-    const uint8_t *p = take(r, 13);
     if (p == NULL)
         return OS64_IMAGE_MALFORMED;
     *width = le16(p + 6);
@@ -86,6 +80,21 @@ static os64_image_status_t parse(gif_reader_t *r, gif_scan_t *scan,
     if (*width > OS64_IMAGE_DIM_MAX || *height > OS64_IMAGE_DIM_MAX ||
         (uint64_t)*width * *height > GIF_PIXEL_CAP)
         return OS64_IMAGE_LIMIT;
+    return OS64_IMAGE_OK;
+}
+
+// The same framing walk serves first-picture decode and the sequence index.
+// Animation-only metadata is interpreted when indexing; first-picture calls
+// keep their existing treatment of application and Plain Text extensions.
+static os64_image_status_t parse(gif_reader_t *r, gif_scan_t *scan,
+                                  gif_frame_t *frames, size_t capacity,
+                                  bool animation)
+{
+    *scan = (gif_scan_t){.plays = 1};
+    const uint8_t *p = take(r, 13);
+    os64_image_status_t screen = screen_size(p, &scan->width, &scan->height);
+    if (screen != OS64_IMAGE_OK)
+        return screen;
     uint32_t global[256];
     unsigned global_count = (p[10] & 0x80) ? 2u << (p[10] & 7) : 0;
     if (!palette(r, global_count, global))
@@ -170,7 +179,7 @@ static os64_image_status_t parse(gif_reader_t *r, gif_scan_t *scan,
         frame.width = le16(p + 4);
         frame.height = le16(p + 6);
         if (frame.width == 0 || frame.height == 0 || (p[8] & 0x18) ||
-            frame.left + frame.width > *width || frame.top + frame.height > *height)
+            frame.left + frame.width > scan->width || frame.top + frame.height > scan->height)
             return OS64_IMAGE_MALFORMED;
         frame.interlaced = (p[8] & 0x40) != 0;
         frame.transparent = transparent;
@@ -393,6 +402,15 @@ os64_image_status_t image_decode_gif(const uint8_t *data, size_t len,
     }
     *out = (os64_image_t){width, height, pixels};
     return OS64_IMAGE_OK;
+}
+
+os64_image_status_t image_gif_memory(const uint8_t *data, size_t len, size_t *bytes)
+{
+    uint32_t width, height;
+    os64_image_status_t status = screen_size(len >= 13 ? data : NULL, &width, &height);
+    if (status == OS64_IMAGE_OK)
+        *bytes = (size_t)width * height * sizeof(uint32_t) + sizeof(gif_dictionary_t);
+    return status;
 }
 
 #define GIF_SEQUENCE_MEMORY (128u * 1024u * 1024u)

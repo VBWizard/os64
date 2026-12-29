@@ -143,8 +143,28 @@ static unsigned orientation(decoder *d, const uint8_t *data, size_t length)
     return result;
 }
 
-os64_jpeg_status_t os64_jpeg_decode(const uint8_t *data, size_t length,
-    uint64_t pixel_cap, size_t memory_cap, os64_jpeg_image_t *out)
+static size_t round_to(size_t n, size_t unit) { return (n + unit - 1) / unit * unit; }
+/* The most a decode of this header holds, before its first allocation of
+ * image size. A file of several scans keeps every coefficient, 128 bytes a
+ * block, until the last (jdcoefct.c). The rest of libjpeg holds rows: at
+ * most ten groups of four rows and four more for the upsampler, of four
+ * components, which is 176 bytes a column, and tables. Should this be short
+ * for some file, the decode run under it is refused by allocate(). */
+static size_t header_memory(decoder *d, size_t w, size_t h)
+{
+    struct jpeg_decompress_struct *j = &d->jpeg;
+    size_t bytes = d->used + w * h * 4 + w * 4 + (w + 64) * 256 + (1u << 20);
+    if (jpeg_has_multiple_scans(j))
+        for (int i = 0; i < j->num_components; i++) {
+            const jpeg_component_info *c = &j->comp_info[i];
+            bytes += round_to(c->width_in_blocks, c->h_samp_factor) *
+                     round_to(c->height_in_blocks, c->v_samp_factor) * sizeof(JBLOCK);
+        }
+    return bytes < OS64_JPEG_MEMORY_DEFAULT ? bytes : OS64_JPEG_MEMORY_DEFAULT;
+}
+/* With `need` not NULL the header is all that is read, and *need its answer. */
+static os64_jpeg_status_t work(const uint8_t *data, size_t length, uint64_t pixel_cap,
+    size_t memory_cap, os64_jpeg_image_t *out, size_t *need)
 {
     if (!out) return OS64_JPEG_BAD_ARGUMENT;
     *out = (os64_jpeg_image_t){0};
@@ -175,6 +195,7 @@ os64_jpeg_status_t os64_jpeg_decode(const uint8_t *data, size_t length,
             refuse(d, OS64_JPEG_LIMIT);
         if (d->jpeg.data_precision != 8 || d->jpeg.arith_code || d->jpeg.num_components > 4)
             refuse(d, OS64_JPEG_UNSUPPORTED);
+        if (need) { *need = header_memory(d, w, h); goto done; }
         int cmyk = d->jpeg.jpeg_color_space == JCS_CMYK || d->jpeg.jpeg_color_space == JCS_YCCK;
         d->jpeg.out_color_space = cmyk ? JCS_CMYK : JCS_EXT_BGRA;
         d->jpeg.dct_method = JDCT_ISLOW;
@@ -216,11 +237,23 @@ os64_jpeg_status_t os64_jpeg_decode(const uint8_t *data, size_t length,
         if (!jpeg_finish_decompress(&d->jpeg)) refuse(d, OS64_JPEG_MALFORMED);
         *out = (os64_jpeg_image_t){ow, oh, d->pixels}; d->pixels = NULL;
     }
+done:
     jpeg_destroy_decompress(&d->jpeg);
     os64_free(d->row); os64_free(d->pixels);
     os64_jpeg_status_t status = d->status;
     os64_free(d);
     return status;
+}
+os64_jpeg_status_t os64_jpeg_decode(const uint8_t *data, size_t length,
+    uint64_t pixel_cap, size_t memory_cap, os64_jpeg_image_t *out)
+{ return work(data, length, pixel_cap, memory_cap, out, NULL); }
+os64_jpeg_status_t os64_jpeg_memory(const uint8_t *data, size_t length,
+    uint64_t pixel_cap, size_t *bytes)
+{
+    if (!bytes) return OS64_JPEG_BAD_ARGUMENT;
+    *bytes = 0;
+    os64_jpeg_image_t none;
+    return work(data, length, pixel_cap, 0, &none, bytes);
 }
 void os64_jpeg_free(os64_jpeg_image_t *image)
 { if (image) { os64_free(image->pixels); *image = (os64_jpeg_image_t){0}; } }

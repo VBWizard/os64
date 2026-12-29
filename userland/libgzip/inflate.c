@@ -258,6 +258,11 @@ static os64_inflate_status_t emit_byte(os64_inflate_t *stream, uint8_t byte,
     return OS64_INFLATE_NEED_INPUT; // internal success marker; never returned
 }
 
+size_t os64_inflate_memory(void)
+{
+    return sizeof(os64_inflate_t);
+}
+
 os64_inflate_t *os64_inflate_create(uint64_t output_limit)
 {
     os64_inflate_t *stream = os64_malloc(sizeof(*stream));

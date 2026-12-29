@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,8 +46,12 @@ int64_t os64_pipe(int32_t fds[2])
 }
 static void *host_start(void *v)
 { host_thread *t = v; t->result = t->fn(t->arg); return NULL; }
-int64_t os64_thread(int64_t (*fn)(void *), void *arg)
+size_t os64_strlen(const char *s) { return strlen(s); }
+int os64_snprintf(char *b, size_t n, const char *format, ...)
+{ va_list a; va_start(a,format); int r = vsnprintf(b,n,format,a); va_end(a); return r; }
+int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name)
 {
+    (void)name;
     if (fail_thread == 0) return -1;
     if (fail_thread > 0) --fail_thread;
     for (unsigned i = 0; i < 128; ++i) if (!threads[i].used) {
@@ -395,4 +400,5 @@ int main(void)
     alarm(40);
     lifecycle(); ownership(); claimed_order(); full_and_destroy(); credits(); job_handoffs(); read_failures();
     printf("work host: PASS (%d doorbells, zero live allocations/handles)\n",rings);
+    return 0;
 }
