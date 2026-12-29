@@ -147,6 +147,9 @@ struct HDoc {
      * a script streams into one is the page's content by another door. */
     size_t max_bytes;
     uint64_t max_work;
+    /* The document in `pub` was parsed as an iframe srcdoc document, which
+     * a reopen of it is parsed as too. */
+    bool srcdoc;
     /* Second parsers in this arena that are not yet finished, abandoned
      * or promoted: a document of its own's (os64_html_parser_for_document)
      * and an arrival's or a reopen's until its promote
