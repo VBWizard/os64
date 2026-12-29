@@ -5340,13 +5340,12 @@ static yonder_diag_t *frames_diag(Page *p)
 // A job that asks for an address asks as some document, and names it by its
 // origin: what the server is told of the asker, whether the answer may be
 // read, and whether a file of this machine may be opened at all
-// (way_file_refused) go by that name. One that names nobody is answered as
-// the least trusted asker is, which looks like a page's own failure, so it
-// is said on the record: whoever wrote its maker forgot it. A job that is
-// nobody's on purpose is told apart by what it is: the browser's own
-// navigation (an address typed, a favourite), whose metadata says
-// WAY_SITE_NONE and never leaves it unsaid, and a compiled form, which asks
-// for no address.
+// (way_file_refused) go by that name. One that names nobody is judged by a
+// name that is no document's, and what comes of it looks like the page's
+// own failure, so it is said on the record: whoever wrote its maker forgot
+// it. A job that is nobody's on purpose is told apart by what it is: the
+// browser's own navigation (an address typed, a favourite), whose metadata
+// says WAY_SITE_NONE, and a compiled form, which asks for no address.
 
 // What `job` asks for, as its record's line calls it, with its address in
 // `*url` and its asker in `*asker`; NULL for a job that is nobody's on
