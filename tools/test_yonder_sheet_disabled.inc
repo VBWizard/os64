@@ -1,4 +1,4 @@
-/* A STYLE SHEET TURNED OFF (SHEET_RULES.md § 10): a sheet whose disabled
+/* A STYLE SHEET TURNED OFF (SHEET_RULES.md § 8): a sheet whose disabled
  * flag is set gives the page's cascade nothing and keeps its entry, its
  * parse and its imports; the flag holds across every table made over again;
  * and a link whose `disabled` ATTRIBUTE goes is asked for again, in one
