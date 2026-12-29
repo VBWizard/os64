@@ -1167,13 +1167,10 @@ typedef struct {
 // One of the history's events a page owes its scripts (MODERN_WEB.md
 // § Slice 1b), with what it carries captured when it was owed (os64_dom_
 // history_event_t): a hashchange's two addresses, or a popstate's entry,
-// named by the binding, and that entry's state. All owned. Or, with
-// `load`, its window's `load`, owed once the frames it waited for have
-// loaded (page_load_owe), which carries nothing and has a slot of its own
-// past the history's PAGE_EVENTS_MAX.
+// named by the binding, and that entry's state. All owned.
 #define PAGE_EVENTS_MAX 16
 typedef struct {
-    bool hashchange, load;
+    bool hashchange;
     char *old_url, *new_url, *state;
     uint64_t entry;
 } PageEvent;
@@ -1573,10 +1570,11 @@ typedef struct Page {
     // nothing is owed and no wait is on; at a frame, whether it is one of
     // them (`frame_counted`), whether its parent's wait ran out on it
     // (`frame_held`), and whether its last navigation ended in a refusal or
-    // a failure (`frame_failed`). `load_begun`: the Page's `load` is owed,
-    // being or has been dispatched, so a frame born now does not join its
-    // count; `loaded` (below) says it has been dispatched, or that nobody
-    // was there to hear it (a frame's is set as its dispatch begins).
+    // a failure (`frame_failed`). `load_begun`: the Page's `load` is
+    // being or has been dispatched, or nobody is there to hear it, so a
+    // frame born now does not join its count; `loaded` (below) says it has
+    // been dispatched, or that nobody was there to hear it (a frame's is
+    // set as its dispatch begins).
     // `frame_aborted`: a frame's document was ABORTED by a navigation's
     // start (frame_abort), so it reads "complete" with neither of those
     // set (its load never ran, and a frame born in it still joins its
@@ -1948,10 +1946,9 @@ typedef struct Page {
     // in two stacks of its own, `back` and `ahead`, each nearest last,
     // which arriving moves in.
     // `events` are the history's events the page owes its scripts, in
-    // order (page_event_run), and its `load` when that waited for its
-    // frames (page_load_owe); a frame's are its hashchanges, run as its
-    // tasks (frame_hashchange_task) and let go at its commit. A scroll its script asked for before it was
-    // shown is made when it is (`scroll_asked`, in CSS pixels). `loaded`
+    // order (page_event_run); a frame's are its hashchanges, run as its
+    // tasks (frame_hashchange_task) and let go at its commit. A scroll its
+    // script asked for before it was shown is made when it is (`scroll_asked`, in CSS pixels). `loaded`
     // is HTML's "completely loaded": false until the page is shown and its
     // `load` task, the navigation that task asked for included, is over
     // (page_load_fire), and a navigation by address, by fragment or by a
@@ -1984,7 +1981,7 @@ typedef struct Page {
     char *entry_state;
     way_crumb_t *back, *ahead;
     int32_t nback, nahead;
-    PageEvent events[PAGE_EVENTS_MAX + 1];
+    PageEvent events[PAGE_EVENTS_MAX];
     int32_t nevents;
     bool scroll_asked, loaded;
     double ask_x, ask_y;
@@ -6576,17 +6573,17 @@ static void frame_count_join(Page *c)
 // reaches zero the wait, if one is on, ends (its deadline cleared), and
 // somebody looks at the Page again, whether or not a script ran: a root
 // that has met its own conditions (frames_wait_set) and has not departed
-// is owed its `load` (page_load_owe), unless its own scripts still hold it
-// (page_load_act), whose last turn fires it; a frame parent's own load step
-// may be ready, which its turn judges (frame_load_ready). With its tree heard the pass's close
+// fires its `load` in its turn, if nothing holds it by then (page_load_due:
+// a listener that hears this frame's load first can connect a script, or
+// another frame); one whose host is not alive has nobody to hear it, and
+// is loaded at once. A frame parent's own load step may be ready, which its
+// turn judges (frame_load_ready). With its tree heard the pass's close
 // rings for that turn (s_frames_look); unheard, the root's mark asks the
 // frames' turn. A count below zero is a broken rule: counted in
 // s_frames_count_broken, which the host's tripwire reads, and held at
 // zero.
 static uint32_t s_frames_count_broken;
 static bool s_frames_look;
-static void page_load_owe(Page *p);
-static load_act_t page_load_act(const Page *p);
 static void frame_count_leave(Page *c, frame_leaves_t why)
 {
     c->frame_events_owed &= (uint8_t)~(FRAME_HOLDS_WAIT | FRAME_OWES_RELEASE);
@@ -6603,9 +6600,10 @@ static void frame_count_leave(Page *c, frame_leaves_t why)
         return;
     p->frames_wait_due = 0;
     if (p->parent == NULL && p->frames_wait_set != 0 && !p->frames_departed &&
-        page_load_act(p) == LOAD_DOES_LOAD) {
+        !yonder_scripts_alive(page_scripts(p))) {
         p->frames_wait_set = 0;
-        page_load_owe(p);
+        p->load_order = (load_order_t){0};
+        p->load_begun = p->loaded = true;
     }
     if (frames_heard(page_root(p)))
         s_frames_look = true;
@@ -14895,6 +14893,8 @@ static bool session_holds(bool back, uint64_t entry)
     return false;
 }
 
+static load_act_t page_load_act(const Page *p);
+
 // A root's `load`, at window: after its sheets' wait, not after its
 // pictures (DOM_D7.md § Booked), after its `async` scripts (load_order.h)
 // and after the frames its wait counted (frames_wait_begin). The document
@@ -15129,7 +15129,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
         page_load_fire(&g.page, true);
     }
     // The arrival write: what the page was once it was shown and its `load`
-    // had run, or had begun to wait for its frames. Its departure writes
+    // had run, or had begun to wait (for its frames, its scripts). Its departure writes
     // the file again, complete.
     diag_arrived(&g.page, g.laid_ms);
     g.badge_missing = g.badge_failed = UINT32_MAX;     // a new page's badge, whatever it shows
@@ -30862,12 +30862,12 @@ static load_act_t page_load_act(const Page *p)
     return load_order_peek(&p->load_order, &facts);
 }
 
-// Whether the page on screen's `load` can fire, held until now by a script
-// of its own: arrived (frames_wait_set), no frame loading.
+// Whether the page on screen's `load`, held as it arrived
+// (frames_wait_set), can fire: no frame it counts is loading, and none of
+// its own scripts holds it.
 static bool page_load_due(const Page *p)
 {
-    return p->load_order.stage != LOAD_ORDER_NONE && p->frames_wait_set != 0 && p->frames_loading == 0 &&
-           page_load_act(p) == LOAD_DOES_LOAD;
+    return p->frames_wait_set != 0 && p->frames_loading == 0 && page_load_act(p) == LOAD_DOES_LOAD;
 }
 
 // Whether `c`'s load step (FRAME_OWES_LOAD), which follows its
@@ -30943,7 +30943,10 @@ static bool frame_owed_due(const Page *c, uint64_t now)
         return true;
     if (owed & (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)) {
         load_act_t act = frame_load_act(c);
-        if (act != LOAD_DOES_NOTHING && (act != LOAD_DOES_LOAD || frame_load_ready(c, now)))
+        // LISTENED is left in the frame's next turn, whatever comes after
+        // it: the scripts in hand are those in hand now.
+        if (c->load_order.stage == LOAD_ORDER_LISTENED ||
+            (act != LOAD_DOES_NOTHING && (act != LOAD_DOES_LOAD || frame_load_ready(c, now))))
             return true;
     }
     return (owed & FRAME_OWES_RELEASE) && frame_release_ready(c, now);
@@ -31000,7 +31003,9 @@ static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_
             return queued_task(NULL, f, now, what, out);
         case LOAD_DOES_INTERACTIVE:
             *what = "readystatechange";
-            frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);
+            // A written document's was marked as it ended.
+            if (!c->frame_written)
+                frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);
             if (yonder_frame_interactive_fire(f, out))
                 return true;
             continue;
@@ -31394,13 +31399,14 @@ static bool realms_frames(Page *root, bool after, PassClock *clock, const char *
 // tasks a stage waits for, one deferred script, one `async` one, and the
 // `load` once the page is shown and no frame holds it (page_load_due).
 // TURN_ANY when the order asks for nothing of its own, and any task may
-// run. `ages` hears of the source it served, as ordinary_task's do.
+// run. The root's `task_ages` hear of the source it served, as they do of
+// ordinary_task's.
 typedef enum { TURN_ANY, TURN_NONE, TURN_RAN, TURN_SAID } page_turn_t;
 static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown);
 static page_turn_t page_load_turn(Page *root, yonder_scripts_t *host, bool shown, PassClock *clock,
                                   const char **what, os64_js_outcome_t *out)
 {
-    if (root == NULL || root->load_order.stage == LOAD_ORDER_NONE)
+    if (root == NULL || (root->load_order.stage == LOAD_ORDER_NONE && root->frames_wait_set == 0))
         return TURN_ANY;
     uint64_t now = pass_ms(clock), number;
     load_act_t act;
@@ -32246,24 +32252,6 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
     work_left();
 }
 
-// A root's `load` is owed: the frames its wait counted have all left it
-// (frame_count_leave). It is a task among its history events, so a pass
-// with nothing owed asks nothing more for it (root_owed's `nevents`). Owed
-// once a wait, and the history may never take its slot. A frame born from
-// now on does not hold it (`load_begun`). A page with no live host (its
-// scripts off, or retired) has nobody to hear it: it is loaded at once.
-static void page_load_owe(Page *p)
-{
-    p->load_begun = true;
-    if (!yonder_scripts_alive(page_scripts(p))) {
-        p->loaded = true;
-        return;
-    }
-    if (p->nevents > PAGE_EVENTS_MAX)
-        return;
-    p->events[p->nevents++] = (PageEvent){.load = true};
-}
-
 // The links resolve against the address a page is at now (`<base href>`
 // aside): after a state update or a traversal, its model is built again
 // at the new one, sharing its control state. One that cannot be built
@@ -32712,10 +32700,6 @@ static bool page_event_run(Page *p, bool shown)
         PageEvent e = p->events[0];
         os64_memmove(p->events, p->events + 1, (size_t)(p->nevents - 1) * sizeof(p->events[0]));
         p->nevents--;
-        if (e.load) {
-            page_load_fire(p, shown);
-            return true;
-        }
         const os64_html_document_t *doc = page_doc(p);
         os64_js_outcome_t out;
         int64_t began = task_begin(host);

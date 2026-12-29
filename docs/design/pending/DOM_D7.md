@@ -286,6 +286,9 @@ execution limit, read from the setting when the host is made.
 
 ### The stream's turn
 
+(Steps 6 and 7 are the order D7 was built with. LOAD_ORDER.md holds what
+runs between the parse's end and `load`, and in what order.)
+
 `stream_turn` today feeds a slice and resumes every stop. After D7:
 
 1. A `feed` or `resume` that answers `OS64_HTML_SCRIPT` names the script

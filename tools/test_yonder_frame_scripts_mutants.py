@@ -394,9 +394,6 @@ mutants = [
      '    if (c->frame_counted || p->load_begun)\n        return;\n    c->frame_counted = true;',
      '    if (c->frame_counted || p->load_begun || page_scripts(page_root(p)) == NULL)\n        return;\n'
      '    c->frame_counted = true;', CASES),
-    ('frame-count-owed-load-holds-births', YONDER,
-     'static void page_load_owe(Page *p)\n{\n    p->load_begun = true;',
-     'static void page_load_owe(Page *p)\n{', CASES),
     ('frame-count-leaves-while-loading-again', YONDER,
      '    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0 && !frame_js_holds(c))\n'
      '        frame_count_leave(c, FRAME_LEAVES_LOADED);\n    // A frame whose iframe',
@@ -416,9 +413,6 @@ mutants = [
     ('frame-count-departure-keeps', YONDER,
      'static void frames_going(Page *c, bool removed)\n{\n    frame_count_leave(c, FRAME_LEAVES_DEPARTED);',
      'static void frames_going(Page *c, bool removed)\n{', CASES),
-    ('frame-count-last-owes-root-load', YONDER,
-     '        p->frames_wait_set = 0;\n        page_load_owe(p);',
-     '        p->frames_wait_set = 0;\n        (void)page_load_owe;', CASES),
     # A DEADLINE EXISTS ONLY WHILE ITS WAIT IS ON: the count reaching zero
     # ends it, and so does the page departing.
     ('frame-wait-outlives-its-count', YONDER,

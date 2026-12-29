@@ -256,6 +256,91 @@ static void order_written_cases(void) {
     }
 }
 
+/* What a frame's iframe hears its load with can hold the page's `load`: a
+ * script or another frame it adds does, a timer or a message it queues does
+ * not. */
+static void order_listener_cases(void) {
+    static const struct { const char *name, *adds, *want; } rows[]={
+        {"adds nothing","","rsc(i) DCL(i) f(i) rsc(c) load(c)"},
+        {"connects a script","var s=document.createElement('script');s.src='/w1.js';document.body.appendChild(s)",
+         "rsc(i) DCL(i) f(i) js1(i) rsc(c) load(c)"},
+        {"connects a script and sets a timer","var s=document.createElement('script');s.src='/w1.js';document.body.appendChild(s);"
+         "setTimeout(function(){say('t0')},0)","rsc(i) DCL(i) f(i) t0(i) js1(i) rsc(c) load(c)"},
+        {"adds a frame","var h=document.createElement('iframe');h.onload=function(){say('g')};h.src='" ORDER_FRAME "';document.body.appendChild(h)",
+         "rsc(i) DCL(i) f(i) g(i) rsc(c) load(c)"},
+        {"sets a timer and posts a message",ORDER_Q,"rsc(i) DCL(i) f(i) rsc(c) load(c) t0(c) m(c)"},
+    };
+    static char page[8192];
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        snprintf(page,sizeof(page),ORDER_PRELUDE "function heard(){say('f');%s}</script><iframe src=" ORDER_FRAME " onload=heard()></iframe>",rows[i].adds);
+        fake_fetch_reset();
+        load_open(page);
+        bool settled=order_passes(NULL);
+        int landed=0;
+        while(frame_land_part(ORDER_FRAME,"",0) && order_frame_rest("<p>x</p>")) { landed++; settled=order_passes(NULL) && settled; }
+        settled=settled && landed>0;
+        order_is("an iframe's load listener that ",rows[i].name,order_settle(0) && settled,rows[i].want);
+        load_drop();
+    }
+}
+
+/* An `async` script that lands after DOMContentLoaded runs as it lands, in a
+ * frame as in a page: ahead of what was queued while it was out. */
+static void order_lands_case(void) {
+    static const char page[]=ORDER_PRELUDE "</script><script async src=/n.js></script><p>x</p>";
+    for(int place=0;place<=(s_frames_switch ? 1 : 0);place++) {
+        fake_fetch_reset();
+        if(place==0) load_open(page); else order_srcdoc_open(page);
+        bool settled=order_settle(0);
+        (void)frames_js(place==0 ? "postMessage('m1','*');postMessage('m2','*')"
+                                 : "var w=document.getElementById('f').contentWindow;w.postMessage('m1','*');w.postMessage('m2','*')");
+        bool landed=script_land("/n.js","say('js1')");
+        order_is(place==0 ? "" : "in a frame, ","an async script that lands with messages queued",order_settle(0) && settled && landed,
+                 "rsc(i) DCL(i) js1(i) m1(i) m2(i) rsc(c) load(c)");
+        load_drop();
+    }
+}
+
+/* `load` waits for a sheet and an `async` script, whichever comes last, and
+ * `pageshow` follows it with no task between them. */
+static void order_sheet_cases(void) {
+    static const char page[]=ORDER_PRELUDE "addEventListener('load',function(){setTimeout(function(){say('after')},0);postMessage('m9','*')});"
+        "addEventListener('pageshow',function(){say('show')})</script>"
+        "<script async src=/n.js></script><link rel=stylesheet href=/n.css><p>x</p>";
+    for(int first=0;first<2;first++) {
+        fake_fetch_reset();
+        load_open(page);
+        bool settled=order_settle(0), waits=g.coming.active, landed=true;
+        for(int k=0;k<2;k++) {
+            landed=(k==first ? sheet_land("/n.css","p{color:red}") : script_land("/n.js","say('js');" ORDER_QUEUES)) && landed;
+            settled=order_settle(0) && settled;
+            check(k==1 || strstr(probe_text_of("out"),"load")==NULL,"load order: one of the two in, load waits for the other");
+        }
+        order_is("a page that waits for its sheet, ",first==0 ? "the script comes last" : "the sheet comes last",settled && waits && landed,
+                 "rsc(i) DCL(i) js(i) qt(i) mq(i) rsc(c) load(c) show(c) after(c) m9(c)");
+        load_drop();
+    }
+}
+
+/* A written document reads "interactive" as it is closed, and domInteractive
+ * is that instant whatever its scripts wait for. */
+static void order_written_marks_case(void) {
+    static const char *const rests[]={"<script defer src=\"data:text/javascript,1\"><\\/script>","<script type=module>1<\\/script>"};
+    static char page[2048];
+    for(size_t i=0;i<sizeof(rests)/sizeof(*rests);i++) {
+        snprintf(page,sizeof(page),"<!DOCTYPE html><body><p id=out>-</p><iframe id=f></iframe><script>onload=function(){"
+                 "var d=document.getElementById('f').contentDocument;d.open();d.write('%s<p>x</p>');d.close();"
+                 "var w=d.defaultView,at=w.performance.timing.domInteractive;setTimeout(function(){var t=w.performance.timing;"
+                 "document.getElementById('out').textContent=at>0 && t.domInteractive===at && t.domContentLoadedEventStart>at ? 'once' : "
+                 "at+' '+t.domInteractive+' '+t.domContentLoadedEventStart},200)}</script>",rests[i]);
+        fake_fetch_reset();
+        load_open(page);
+        for(int k=0;k<400;k++) { (void)fw_pass(); now_ms++; clock_us=(int64_t)now_ms*1000; }
+        order_is("a document its page wrote, ",i==0 ? "domInteractive, a deferred script" : "domInteractive, a module",true,"once");
+        load_drop();
+    }
+}
+
 /* document.open() in a frame whose parse waited starts the bit again: the
  * new document's queued tasks do not come before its load. */
 static void order_reopened_case(void) {
@@ -437,6 +522,10 @@ static void load_order_cases(void) {
         order_long_case();
         order_reopened_case();
         order_written_cases();
+        order_listener_cases();
+        order_written_marks_case();
     }
+    order_lands_case();
+    order_sheet_cases();
     order_doors_cases();
 }

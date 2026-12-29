@@ -176,6 +176,12 @@ mutants = [
     ('load-of-a-shown-page-unrung', YONDER, '        frames_wait_begin(&g.page, yonder_now_ms() + FRAMES_WAIT_MS);\n        work_left();',
      '        frames_wait_begin(&g.page, yonder_now_ms() + FRAMES_WAIT_MS);', ASKS),
     ('load-of-a-late-host-loading', YONDER, '            (void)yonder_scripts_interactive(g.stream.scripts, &none);', '            (void)none;', WINDOW),
+    # The page's load is judged in its turn, after its last frame's load.
+    ('load-begun-with-the-last-frame', YONDER, '    p->frames_wait_due = 0;\n    if (p->parent == NULL && p->frames_wait_set != 0',
+     '    p->frames_wait_due = 0;\n    p->load_begun = true;\n    if (p->parent == NULL && p->frames_wait_set != 0', ASKS),
+    ('load-of-a-frame-listened-late', YONDER, '        if (c->load_order.stage == LOAD_ORDER_LISTENED ||\n            (act', '        if (((act', ASKS),
+    ('load-interactive-marked-again', YONDER, "            if (!c->frame_written)\n                frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);",
+     "            frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);", ASKS),
     # What says that a frame's parser waited, and what does not.
     ('waited-frames-always', YONDER, 'load_order_parsed(&c->load_order, c->load_order.waited, os64_dom_task_number);\n        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;\n    } else {',
      'load_order_parsed(&c->load_order, true, os64_dom_task_number);\n        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;\n    } else {', ASKS),

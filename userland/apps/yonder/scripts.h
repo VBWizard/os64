@@ -878,9 +878,10 @@ bool yonder_scripts_complete(yonder_scripts_t *scripts);
 bool yonder_scripts_running(const yonder_scripts_t *scripts);
 // What the document's load still waits for (load_order.h): the next `defer`
 // script or deferred module, in document order, which DOMContentLoaded waits
-// for; and the scripts that run as they land, `async` or connected with a
-// `src`, which `load` waits for, the one running apart. NONE for a host that
-// serves no more. async_runs counts those that have run or been failed.
+// for; and the scripts that run as they land, which `load` waits for: an
+// `async` one, a module so marked, and what a script connected with a `src`
+// or as a module, but the one running. NONE for a host that is dead.
+// async_runs counts those that have run or been failed.
 load_script_t yonder_scripts_deferred(const yonder_scripts_t *scripts);
 load_script_t yonder_scripts_async(const yonder_scripts_t *scripts);
 uint32_t yonder_scripts_async_runs(const yonder_scripts_t *scripts);

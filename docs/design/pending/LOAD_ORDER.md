@@ -94,7 +94,8 @@ shown.
 **A chain cannot hold a stage** (condition a). QUEUED does not run ready
 scripts at all, so one made ready there waits for ASYNC, whatever it queues.
 What a task of QUEUED queues is numbered N or later. ASYNC takes A once, for
-the scripts in hand as it is entered; one that lands after runs as it lands.
+the scripts in hand as it is entered, in the document's next turn after
+DOMContentLoaded, a frame's as a page's; one that lands after runs as it lands.
 An async script that connects another async script holds `load` for that one
 too, as HTML has it. L is taken once, so a task that queues a task does not
 hold LOAD. A script that never comes holds `load` as long as its
@@ -107,6 +108,12 @@ may navigate, abort, remove the frame or reopen its document; the turn after
 goes on only for the same serial (the stream) or a live frame on the same
 document. `document.open()` puts a frame back to PARSING with the bit clear;
 an abort goes to "complete" and no DCL.
+
+**The last frame's `load`.** The page's own `load` is judged in the page's
+next turn and not as the last frame it counts has loaded, since that frame's
+`iframe` hears its load in between: a script or another frame its listener
+adds holds the page's `load`, and a timer or a message it queues runs after
+it (Chrome 159, 20 loads of 20 each).
 
 **`pageshow`** is fired by the same call as `load`, straight after it
 (`page_load_fire`, and a frame's own). It belongs to LOAD, and no task comes
