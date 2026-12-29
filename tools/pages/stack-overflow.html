@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Running out of stack</title>
+<style>
+body { font-family: sans-serif; margin: 24px; max-width: 800px; color: #222; background: #fff }
+.row { margin: 8px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
+.good { background: #d8f0d8 } .bad { background: #f6d0d0 }
+.row small { display: block; color: #444; margin-top: 3px }
+#total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
+</style></head><body>
+<h1>Running out of stack</h1>
+<p>Each line below runs a script that calls itself, or nests its brackets,
+until there is no stack left. The browser has to stop it with an error a page
+can catch, called a <b>RangeError</b>, and carry on.</p>
+<p><b>What to do:</b> wait five seconds. The box below says <b>PASS</b> and
+every line is green. Then press Reload: the same again. A red line got another
+kind of error, or none. If the page stops answering or closes, that is a
+failure too.</p>
+<div id="total">Working...</div>
+<div id="rows"></div>
+<script>
+// What the page and its worker both ask. Each entry is a name, what throws,
+// and the kind of error Chrome throws for it.
+function cases() {
+    function again() { return again() + 1; }
+    function many(text, times) { return new Array(times + 1).join(text); }
+    return [
+        ["A function that calls itself without end", function () { again(); }, "RangeError"],
+        ["A getter that reads itself", function () {
+            var it = { get self() { return this.self; } };
+            it.self;
+        }, "RangeError"],
+        ["A list walked by a function that walks it again", function () {
+            [1].forEach(function walk() { [1].forEach(walk); });
+        }, "RangeError"],
+        ["A source of 100,000 nested brackets", function () { (0, eval)(many("[", 100000)); }, "RangeError"],
+        ["A source of 100,000 nested functions", function () { (0, eval)(many("(function(){", 100000)); }, "RangeError"],
+        ["A regular expression nested 100,000 deep, written in the source", function () {
+            (0, eval)("/" + many("[", 100000) + many("]", 100000) + "/v");
+        }, "RangeError"],
+        ["The same expression made by new RegExp, which keeps its own kind", function () {
+            new RegExp(many("[", 100000) + many("]", 100000), "v");
+        }, "SyntaxError"]
+    ];
+}
+function ask() {
+    return cases().map(function (one) {
+        var kind = "no error", says = "";
+        try { one[1](); } catch (e) { kind = e.name; says = e.message; }
+        return { name: one[0], want: one[2], kind: kind, says: String(says).slice(0, 80) };
+    });
+}
+var ROWS = cases().length * 2 + 3, seen = 0, good = 0;
+function row(name, right, says) {
+    var box = document.createElement("div"), small = document.createElement("small");
+    box.className = "row " + (right ? "good" : "bad");
+    box.textContent = name;
+    small.textContent = says;
+    box.appendChild(small);
+    document.getElementById("rows").appendChild(box);
+    seen++;
+    if (right) good++;
+}
+function rows(where, answers) {
+    answers.forEach(function (one) {
+        row(where + one.name, one.kind === one.want, "got " + one.kind + ": " + one.says);
+    });
+}
+var heard = null;
+window.addEventListener("error", function (event) { heard = event.error; });
+
+rows("This page: ", ask());
+
+var text = cases + "\n" + ask + "\npostMessage(ask());\n" +
+    "onmessage = function (event) { postMessage('still here: ' + event.data); };";
+var worker = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
+worker.onmessage = function (event) {
+    if (typeof event.data === "string") {
+        row("The worker answers afterwards", event.data === "still here: hello", event.data);
+        return;
+    }
+    rows("A worker: ", event.data);
+    worker.postMessage("hello");
+};
+setTimeout(function loose() { loose(); }, 0);
+setTimeout(function () {
+    row("One that nobody caught reaches the page's error listener",
+        heard instanceof RangeError, heard === null ? "heard nothing" : "heard " + heard);
+    row("The page still runs its timers and draws", true, "this line is written by a timer");
+    var total = document.getElementById("total"), pass = good === ROWS && seen === ROWS;
+    total.textContent = (pass ? "PASS" : "FAIL") + ": " + good + " of " + ROWS + " lines";
+    total.className = pass ? "good" : "bad";
+}, 4000);
+</script>
+</body></html>
