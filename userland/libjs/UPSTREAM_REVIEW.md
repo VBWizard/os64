@@ -724,7 +724,7 @@ of upstream's, to be re-read at every engine update:
   the call's own first, before a loader that compiles it has its imports
   asked for from inside; the name is kept there.
 The runtime copies the loader struct a host hands it, and that struct grew
-with this patch's user (`baseless`), so the ABI identifier is os64-js/9.
+with this patch's user (`baseless`), so the ABI identifier went to os64-js/9.
 Covered by the runtime host suite's import-call cases (the address a call
 named, from a module two imports down; calls made together and one made
 after) and pinned by `tools/test_js_prepare.py`.

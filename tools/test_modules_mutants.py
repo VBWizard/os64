@@ -320,6 +320,7 @@ mutants = [
     ('meta-resolve-base-unsaid', MODULES_C, ': relative ? OS64_JS_WORDS_META_BASE', ': false ? OS64_JS_WORDS_META_BASE', (SCRIPTS,)),
     ('meta-resolve-blocker-unnamed', IMPORTMAP_C, '(yonder_specifier_block_t){copy(normalized), by->key,',
      '(yonder_specifier_block_t){copy(normalized), normalized,', (SCRIPTS,)),
+    ('meta-layout-under-the-old-abi', 'userland/libjs/include/os64/js.h', '"os64-js/10;', '"os64-js/9;', (JS,)),
     ('meta-unmarked', RUNTIME_C, '    if (defined >= 0) JS_SetMemberMissHeard(meta, true);\n', '', (SCRIPTS,)),
     ('meta-unnamed', CLASSIC_C, '    return none ? &kImportMeta : NULL;', '    return NULL;', (SCRIPTS,)),
 ]

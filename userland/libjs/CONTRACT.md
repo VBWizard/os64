@@ -36,7 +36,9 @@ the context accessor compare each calling unit's identifier before exposing a
 context. A binding built separately from the host must pass its own compiled-in
 identifier, not one supplied by the host. Publish matching os64 and QuickJS
 headers as one port profile. Relevant public configuration changes
-require a new identifier. This detects accidental header/library disagreement;
+require a new identifier, and so does a new layout of a public structure:
+the runtime copies a module loader whole, so a host built with a shorter one
+would have it read past the end. This detects accidental header/library disagreement;
 it does not validate or isolate native code.
 
 Creation installs language built-ins, including Promise and Date, but no host

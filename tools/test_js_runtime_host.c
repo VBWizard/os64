@@ -5027,6 +5027,12 @@ static void module_cases(void)
     const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, NULL};
     check(os64_js_set_module_loader(runtime, "other-abi", &loader, &outcome) == OS64_JS_ABI_MISMATCH &&
           os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK, "a module loader is set");
+    /* The runtime copies the struct whole, so its layout is the identifier's:
+     * a host built when it had no `meta` is refused. */
+    check(sizeof(loader) == 40 &&
+          os64_js_set_module_loader(runtime, "os64-js/9;quickjs=2026-06-04;lp64;value=16;limb=64;atomics=0", &loader,
+                                    &outcome) == OS64_JS_ABI_MISMATCH,
+          "a loader of another layout is of another ABI identifier");
     JSValue raw = JS_Eval(task_context, "1", 1, "raw", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_NO_RESOLVE);
     check(JS_IsException(raw), "the engine refuses NO_RESOLVE outside a compiled-only module");
     JS_FreeValue(task_context, JS_GetException(task_context));
