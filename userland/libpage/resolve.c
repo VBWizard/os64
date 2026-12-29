@@ -233,7 +233,9 @@ static bool document_is_1252(const os64_page_t *page)
 }
 
 // Write (or, with `out` NULL, measure) `text` with each part encoded as the
-// standard asks. Returns the length; `*escaped` says whether any byte was.
+// standard asks: a query in the document's encoding, except an opaque
+// address's (data:, mailto:), which is UTF-8. Returns the length; `*escaped`
+// says whether any byte was.
 static size_t encode_reference(const char *text, size_t len, bool query_1252, char *out,
                                bool *escaped)
 {
@@ -251,7 +253,7 @@ static size_t encode_reference(const char *text, size_t len, bool query_1252, ch
             part = FRAGMENT;
         else if (c == '?' && part == PATH)
             part = QUERY;
-        else if (part == QUERY && query_1252 && c >= 0x80) {
+        else if (part == QUERY && query_1252 && !opaque && c >= 0x80) {
             uint32_t cp = 0;
             size_t took = os64_utf8_decode(text + i, len - i, &cp);
             uint8_t byte = 0;
