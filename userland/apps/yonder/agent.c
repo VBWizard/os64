@@ -271,14 +271,20 @@ const char *yonder_agent_name(const char *agent)
     return NULL;
 }
 
+const char *yonder_agent_named(const char *text)
+{
+    for (size_t i = 0; text != NULL && i < yonder_agent_npresets(); i++)
+        if (os64_streq(text, kPresets[i].name))
+            return kPresets[i].agent;
+    return text;
+}
+
 const char *yonder_agent_current(const char *agent)
 {
     for (size_t i = 0; agent != NULL && i < sizeof(kRetired) / sizeof(kRetired[0]); i++)
         if (os64_streq(agent, kRetired[i].agent))
-            for (size_t j = 0; j < yonder_agent_npresets(); j++)
-                if (os64_streq(kPresets[j].name, kRetired[i].now))
-                    return kPresets[j].agent;
-    return agent;
+            return yonder_agent_named(kRetired[i].now);
+    return yonder_agent_named(agent);
 }
 
 const way_identity_t *yonder_agent_identity(const char *agent)

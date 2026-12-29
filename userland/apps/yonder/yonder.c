@@ -14443,8 +14443,8 @@ static void say_laid_out(uint64_t ms)
 }
 
 // The agent yonder starts with: yonder.conf's saved default, a preset's
-// string from an earlier yonder read as that preset's current one
-// (yonder_agent_current), else yonder's own.
+// name or its string from an earlier yonder read as that preset's current
+// one (yonder_agent_current), else yonder's own.
 static const char *starting_agent(void)
 {
     char saved[YONDER_AGENT_MAX];

@@ -755,7 +755,7 @@ static void apply(os64_ui_settings_t *d, bool save)
         os64_ui_settings_report(d, "An agent is printable ASCII, without #, under 256 characters.");
         return;
     }
-    const char *agent = yonder_agent_keep(typed);
+    const char *agent = yonder_agent_keep(yonder_agent_named(typed));
     if (agent == NULL) {
         os64_ui_settings_report(d, "No memory to keep that agent; nothing changed.");
         return;
