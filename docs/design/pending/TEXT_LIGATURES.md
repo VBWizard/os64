@@ -398,22 +398,22 @@ acceptance remains open for S9b.
 
 | Slice and tasks | Status | PR |
 |---|---|---|
-| L1 Rule reader and plan | Verified locally | — |
-| L1.1 Validate the SFNT, default language, features and coverage | Implemented | — |
-| L1.2 Index ordered substitutions and bound allocation and work | Implemented | — |
-| L1.3 Exercise synthetic tables and the reference corpus | Verified locally | — |
-| L2 Opt-in text layout | Verified locally | — |
-| L2.1 Resolve eligible spans and place replacements | Implemented | — |
-| L2.2 Verify fallback, carets, masks, outlines and lifetime | Verified locally | — |
-| L3 CSS and Yonder | Verified locally | — |
-| L3.1 Parse, cascade and serialize feature controls | Implemented | — |
-| L3.2 Shape measured and retained fragments consistently | Implemented | — |
-| L3.3 Test host integration and build native binaries | Verified locally | — |
-| L4 Product proof | In progress | — |
-| L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | — |
-| L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu blocked on S9b | — |
-| L4.3 Measure full layout before and after with real fonts. ADDED 2026-12-29 for review of heavy-page cost | Verified locally | — |
-| L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Verified on hardware, WOFF2 skipped and DejaVu Sans used | — |
-| L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | — |
-| L4.6 Prioritize sources for sampled families across frames. ADDED 2026-12-29 because 73 faces in an earlier frame exhausted the source report before the menu | Passed on host and in QEMU | — |
-| L4.7 Check an independent live icon font. ADDED 2026-12-29 to verify standard ligatures while the profile menu awaits WOFF2 | Passed on hardware, in QEMU and on host | — |
+| L1 Rule reader and plan | Verified locally | #1089 |
+| L1.1 Validate the SFNT, default language, features and coverage | Implemented | #1089 |
+| L1.2 Index ordered substitutions and bound allocation and work | Implemented | #1089 |
+| L1.3 Exercise synthetic tables and the reference corpus | Verified locally | #1089 |
+| L2 Opt-in text layout | Verified locally | #1089 |
+| L2.1 Resolve eligible spans and place replacements | Implemented | #1089 |
+| L2.2 Verify fallback, carets, masks, outlines and lifetime | Verified locally | #1089 |
+| L3 CSS and Yonder | Verified locally | #1089 |
+| L3.1 Parse, cascade and serialize feature controls | Implemented | #1089 |
+| L3.2 Shape measured and retained fragments consistently | Implemented | #1089 |
+| L3.3 Test host integration and build native binaries | Verified locally | #1089 |
+| L4 Product proof | In progress | #1089 |
+| L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | #1089 |
+| L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu blocked on S9b | #1089 |
+| L4.3 Measure full layout before and after with real fonts. ADDED 2026-12-29 for review of heavy-page cost | Verified locally | #1089 |
+| L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Verified on hardware, WOFF2 skipped and DejaVu Sans used | #1089 |
+| L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | #1089 |
+| L4.6 Prioritize sources for sampled families across frames. ADDED 2026-12-29 because 73 faces in an earlier frame exhausted the source report before the menu | Passed on host and in QEMU | #1089 |
+| L4.7 Check an independent live icon font. ADDED 2026-12-29 to verify standard ligatures while the profile menu awaits WOFF2 | Passed on hardware, in QEMU and on host | #1089 |
