@@ -675,8 +675,8 @@ static void script_heard_frame_cases(void) {
          * reopened, the document let go of a script nothing had prepared; sent
          * to an address that makes no document, it had been prepared (an inline
          * one runs in Chrome before the navigation starts: DEBTS.md). A
-         * srcdoc document that reopens itself has lost the base a script's
-         * relative `src` needs (Chrome keeps it: DEBTS.md). */
+         * srcdoc document that reopens itself keeps its base, which a
+         * script's relative `src` needs. */
         static const char *const reopened[]={"mo< back ran","mo< back","mo< back","mo< back ran load","mo< back ran load",
                                              "mo< back ran load","mo< back ran","mo< back ran load"};
         static const char *const sent[]={"mo< back<","mo< back<","mo< back<","mo< back<","mo< ran< load< back<",
@@ -686,8 +686,7 @@ static void script_heard_frame_cases(void) {
                 "document.open();document.write('<p id=z>x</p>');document.close();"
                 "document.addEventListener('load',function(e){if(e.target.id=='x')say('load')},true);"
                 "setTimeout(function(){say('back');document.body.appendChild(n)},30)",
-                kHeardKinds[k].name,kHeardKinds[k].markup,
-                place==HEARD_SRCDOC && strstr(kHeardKinds[k].markup,"src=")!=NULL ? "mo< back" : reopened[k]);
+                kHeardKinds[k].name,kHeardKinds[k].markup,reopened[k]);
             script_heard_row((heard_place_t)place,"the frame sent for no document by the callback, the script put back by a timer",
                 "location.href='/none';setTimeout(function(){say('back');document.body.appendChild(n)},30)",
                 kHeardKinds[k].name,kHeardKinds[k].markup,sent[k]);

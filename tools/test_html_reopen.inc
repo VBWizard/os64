@@ -772,8 +772,50 @@ static void t_reopen_inherited(void)
     os64_html_document_free(doc);
 }
 
+// A document parsed as an iframe srcdoc document stays one: no doctype
+// leaves its reopen in no-quirks mode, the option not asked for again, and
+// so does a second reopen; one that never was is not made one by the
+// option.
+static void t_reopen_srcdoc(void)
+{
+    os64_html_options_t opt = os64_html_options_default();
+    opt.srcdoc = true;
+    int64_t status = -1;
+    os64_html_parser_t *p = os64_html_parser_new(&opt);
+    check(p && os64_html_parser_feed(p, "<p>x", 4) == OS64_HTML_OK, "a srcdoc document is parsed");
+    os64_html_document_t *doc = p ? os64_html_parser_finish(p) : NULL;
+    for (int pass = 0; doc && pass < 2; pass++) {
+        p = reopened(doc, false);
+        check(p && reopen_append(p, "<p>y") == OS64_HTML_OK && doc->quirks == OS64_HTML_NO_QUIRKS,
+              "reopen %d of a srcdoc document with no doctype is in no-quirks mode", pass);
+        os64_html_parser_finish(p);
+    }
+    os64_html_document_free(doc);
+    doc = parse("<p>x");
+    p = os64_html_parser_for_reopen(doc, &opt, &status);
+    reopen_empty(doc);
+    check(p && os64_html_document_promote(doc, p) == OS64_HTML_OK && reopen_append(p, "<p>y") == OS64_HTML_OK &&
+              doc->quirks == OS64_HTML_QUIRKS, "a reopen's option makes no srcdoc document");
+    os64_html_parser_finish(p);
+    // What the arena holds after an arrival is what the arrival was.
+    for (int srcdoc = 1; srcdoc >= 0; srcdoc--) {
+        opt.srcdoc = srcdoc != 0;
+        p = os64_html_parser_for_arrival(doc, &opt, &status);
+        check(p && os64_html_document_promote(doc, p) == OS64_HTML_OK &&
+                  os64_html_parser_feed(p, "<p>z", 4) == OS64_HTML_OK, "a document arrives, srcdoc %d", srcdoc);
+        os64_html_parser_finish(p);
+        p = reopened(doc, false);
+        check(p && reopen_append(p, "<p>y") == OS64_HTML_OK &&
+                  doc->quirks == (srcdoc ? OS64_HTML_NO_QUIRKS : OS64_HTML_QUIRKS),
+              "a reopened arrival, srcdoc %d, is of the kind that arrived", srcdoc);
+        os64_html_parser_finish(p);
+    }
+    os64_html_document_free(doc);
+}
+
 static void t_reopen(void)
 {
+    t_reopen_srcdoc();
     t_reopen_inherited();
     t_reopen_construction();
     t_reopen_emptying();

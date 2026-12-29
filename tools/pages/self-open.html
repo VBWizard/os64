@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>A frame that writes itself anew</title>
+<style>
+body { font-family: sans-serif; margin: 24px; max-width: 800px; color: #222; background: #fff }
+.row { margin: 8px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
+.good { background: #d8f0d8 } .bad { background: #f6d0d0 }
+.row small { display: block; color: #444; margin-top: 3px }
+iframe { width: 220px; height: 100px; border: 1px solid #888; background: #fff; margin-top: 6px }
+#total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
+</style></head><body>
+<h1>A frame that writes itself anew</h1>
+<p>Each box below holds a small frame. Its text is part of this page, and a
+moment after it loads that text is replaced, by the frame's own script or by
+this page. What is written names a picture and a script by a short address,
+which only works if the frame still knows where it came from.</p>
+<p><b>What to do:</b> wait five seconds. The box below says <b>PASS</b>, every
+line is green, and each frame shows a <b>blue square</b>. Then press Reload:
+the same again. In a red line a frame lost its address (no square), or is laid
+out by the rules for very old pages.</p>
+<div id="total">Working...</div>
+<div id="rows"></div>
+<script>
+var NEW = "<p style=\\'margin:0\\'>Written anew</p><img src=poster-blue-square.png width=60 height=60>" +
+    "<script src=workers-lib.js><\\/script>";
+var OPEN = "document.open();document.write('" + NEW + "');document.close();";
+// name, what the frame's own script does, what this page does to it
+var ROWS = [
+    ["The frame opens itself", "setTimeout(function(){" + OPEN + "},200)"],
+    ["The frame opens itself twice", "setTimeout(function(){document.open();document.write('once');document.close();" + OPEN + "},200)"],
+    ["The frame only writes, after it has loaded", "setTimeout(function(){document.write('" + NEW + "');document.close()},200)"],
+    ["This page opens the frame", "", function (d) {
+        d.open(); d.write(NEW.replace(/\\/g, "")); d.close();
+    }]
+];
+var list = document.getElementById("rows");
+ROWS.forEach(function (row) {
+    var box = document.createElement("div"), frame = document.createElement("iframe"), says = document.createElement("small");
+    box.className = "row";
+    box.textContent = row[0];
+    frame.srcdoc = "<p>As it was sent</p><script>" + row[1] + "<\/script>";
+    box.appendChild(says);
+    box.appendChild(frame);
+    list.appendChild(box);
+    row.box = box; row.frame = frame; row.says = says;
+    if (row[2]) setTimeout(function () { row[2](frame.contentDocument); }, 1000);
+});
+setTimeout(function () {
+    var good = 0;
+    ROWS.forEach(function (row) {
+        var d = row.frame.contentDocument, picture = d.querySelector("img");
+        var anew = d.body.textContent.indexOf("Written anew") >= 0;
+        var seen = picture !== null && picture.naturalWidth > 0;
+        var ran = row.frame.contentWindow.libSays !== undefined;
+        var modern = d.compatMode === "CSS1Compat";
+        var right = anew && seen && ran && modern;
+        row.says.textContent = (anew ? "written anew" : "NOT written anew") +
+            "; its picture " + (seen ? "is there" : "is MISSING") +
+            "; its script " + (ran ? "ran" : "did NOT run") +
+            "; laid out as a " + (modern ? "modern page" : "very OLD page");
+        row.box.className = "row " + (right ? "good" : "bad");
+        if (right) good++;
+    });
+    var total = document.getElementById("total");
+    total.textContent = (good === ROWS.length ? "PASS" : "FAIL") + ": " + good + " of " + ROWS.length + " frames";
+    total.className = good === ROWS.length ? "good" : "bad";
+}, 4000);
+</script>
+</body></html>

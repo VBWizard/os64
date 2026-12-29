@@ -1412,8 +1412,8 @@ typedef struct Page {
     // `frame_memory`: the document shown came from memory (FrameLoad.memory):
     // a data: or blob: address's, or a javascript: address's string. Both
     // written at each commit (frame_commit_facts);
-    // a reopened document is neither, its address the opener's
-    // (frame_reopen_commit). `frame_picture`: the blob a memory-fed image
+    // a document another's script reopened is neither, its address the
+    // opener's (frame_reopen_commit). `frame_picture`: the blob a memory-fed image
     // document shows, held from its commit (frame_load_step) until the
     // document goes (frame_document_drop), so its picture is the entry its
     // navigation took, whoever revoked it since and whatever the image
@@ -1494,9 +1494,10 @@ typedef struct Page {
     // parent's are of (the parent's own, or, for a parent that inherits,
     // the address of the document it inherits from), none while its origin
     // is not that address's (the cookie door, script_cookie_address).
-    // The Page's, freed with it and replaced at each commit; a reopen
-    // (frame_reopen_commit) ends `frame_asked` and `frame_base`, the
-    // document's address and base being the opener's from then on.
+    // The Page's, freed with it and replaced at each commit; a reopen by
+    // another document's script (frame_reopen_commit) ends `frame_asked` and
+    // `frame_base`, the document's address and base being the opener's from
+    // then on.
     char *frame_referrer, *frame_base;
     bool frame_asked;
     // A DOCUMENT A FRAME'S javascript: ADDRESS MADE (§ A frame's
@@ -1506,8 +1507,8 @@ typedef struct Page {
     // document's own address; and, where that was a srcdoc document, or one
     // such an address had made of one, its cookies, of the address its
     // holder's are of (`frame_holders_cookies`). An about:blank's string
-    // has none, its cookies its own address's. A reopen ends the last two
-    // too. Its `response_status` it takes at the commit
+    // has none, its cookies its own address's. Such a reopen ends the last
+    // two too. Its `response_status` it takes at the commit
     // (frame_commit_facts).
     bool frame_holders_cookies;
     // The frame's javascript: address while it is asked (frame_js_asked):
@@ -8815,28 +8816,33 @@ static int64_t frame_reopen_prepare(void *opaque)
 }
 
 // The commit, once libdom has emptied the document: the parser promoted,
-// and the frame's facts are those of a document of `url` that has loaded
-// nothing yet, of the origin it had. What the frame gathered and laid out
+// and the frame's facts are those of a document that has loaded nothing
+// yet, of the origin it had. What the frame gathered and laid out
 // of the old document goes (frame_document_drop: its sheets and pictures
 // still out are cancelled, and a new serial keeps one that arrives anyway
 // out of the next document's); so do its owed events, its hashchanges
 // among them, while its session entries stay, as the window's; its model
-// is made again over the new address (frame_model), its fallback base is
-// that address (page_base_address, the frame no longer inheriting its
-// creator's, nor keeping a base it was given, Page.frame_base; the member
-// and the binding let theirs go too), its cookies are its new address's
-// (Page.frame_asked, Page.frame_holders_cookies; the member's requester
-// goes), a javascript: address asked of the old document is forgotten
-// unless its code is what runs now (frame_js_reopened), it is no srcdoc
-// document (Page.frame_srcdoc), so a reload loads that address and not the
-// iframe's `srcdoc`, nor a data: or blob: one (Page.frame_memory), its
-// encryption what it had until now (page_encrypted:
-// an inheriting document's from what it inherited from, an asked
-// about:blank's the asker's, kept at its commit), so a frame inheriting
-// from it reads the same, its `document.referrer` the document's own as
-// before (Page.frame_referrer), and it is back in its parent's count
-// when that load has not begun (frame_count_join). A reopen while its
-// iframe hears a load
+// is made again (frame_model); a javascript: address asked of the old
+// document is forgotten unless its code is what runs now
+// (frame_js_reopened); its encryption is what it had until now
+// (page_encrypted: an inheriting document's from what it inherited from, an
+// asked about:blank's the asker's, kept at its commit), so a frame
+// inheriting from it reads the same, its `document.referrer` the document's
+// own as before (Page.frame_referrer), and it is back in its parent's count
+// when that load has not begun (frame_count_join).
+//
+// ITS ADDRESS is `url`, that of the document whose script opened it, and
+// with it: its fallback base is that address (page_base_address, the frame
+// no longer inheriting its creator's, nor keeping a base it was given,
+// Page.frame_base; the member and the binding let theirs go too), its
+// cookies are that address's (Page.frame_asked, Page.frame_holders_cookies;
+// the member's requester goes), and it is no srcdoc document
+// (Page.frame_srcdoc), so a reload loads that address and not the iframe's
+// `srcdoc`, nor a data: or blob: one (Page.frame_memory). With `url` NULL
+// its own script opened it, and all of these stay as they were (Chrome
+// 159).
+//
+// A reopen while its iframe hears a load
 // (`muted`, the binding's own end firing it, or the frame's turn,
 // Page.frame_load_hearing) raises the document's mute flag, and a window
 // load held unheard is the old document's and goes with it
@@ -8861,19 +8867,22 @@ static void frame_reopen_commit(void *opaque, const char *url, bool muted)
     frame_document_drop(c);
     os64_page_free(c->way.model);
     c->way.model = NULL;
-    os64_strcopy(c->way.url, sizeof(c->way.url), url);
+    if (url != NULL)
+        os64_strcopy(c->way.url, sizeof(c->way.url), url);
     c->encrypted = page_encrypted(c);
     if (c->frame_referrer == NULL) {
         char referrer[OS64_FETCH_URL_MAX];
         frame_referrer_now(c, referrer, sizeof(referrer));
         c->frame_referrer = text_copy(referrer);
     }
-    os64_free(c->frame_base);
-    c->frame_base = NULL;
-    c->frame_asked = c->frame_holders_cookies = false;
+    if (url != NULL) {
+        os64_free(c->frame_base);
+        c->frame_base = NULL;
+        c->frame_asked = c->frame_holders_cookies = false;
+        c->frame_inherits = c->frame_srcdoc = c->frame_memory = false;
+    }
     c->frame_load_muted |= muted || c->frame_load_hearing;
     c->frame_load_unheard = false;
-    c->frame_inherits = c->frame_srcdoc = c->frame_memory = false;
     c->frame_keepable = false;
     c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE | FRAME_OWES_ABORTED);
     for (int32_t i = 0; i < c->nevents; i++)
