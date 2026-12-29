@@ -984,7 +984,7 @@ global <name>`), and nothing for the members of the platform's own
 objects, so no record could say that a page read `navigator.webdriver`
 before yonder had it. It now lists those too: `MISSING member
 Navigator.connection` for a member of an instance or a prototype, and
-`MISSING member Notification::permission` for one of a constructor itself.
+`MISSING member <Interface>::<name>` for one of a constructor itself.
 
 The engine hears it (libjs patch 0052, after 0008's global census): libdom
 marks the objects it watches, and a lookup on a marked object itself (its

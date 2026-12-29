@@ -45,6 +45,10 @@
 
 typedef enum {
     D_FAMILY_METHOD, D_FAMILY_GETTER, D_FAMILY_GETSET, D_FAMILY_CONSTANT, D_FAMILY_STATIC_CONSTANT,
+    D_FAMILY_STATIC_METHOD, D_FAMILY_STATIC_GETTER,
+    /* An event handler attribute, on<type>, of an interface whose objects
+     * exist here. */
+    D_FAMILY_HANDLER,
     /* The named method, already defined, as Symbol.iterator too: the last
      * of a row's members. */
     D_FAMILY_ITERATOR
@@ -69,10 +73,11 @@ typedef struct {
 
 #define FAMILY_ROWS ((int)(sizeof(kFamilyInterfaces) / sizeof(kFamilyInterfaces[0])))
 
-/* The members a family's interfaces answer for, each with its body; any
- * other member is called on an object that cannot exist here (no WebGL
- * context, no GPU device), so its receiver is refused as Chrome refuses
- * a member called on what is not its object. */
+/* The members a family's interfaces answer for, each with its body. An
+ * event handler attribute (D_FAMILY_HANDLER) needs none: event.c's serves
+ * every type. Any other member is called on an object that cannot exist
+ * here (no WebGL context, no GPU device), so its receiver is refused as
+ * Chrome refuses a member called on what is not its object. */
 #define VALUE_MEMBER(member, kind) ((member) | ((kind) << D_TRUSTED_KIND_SHIFT))
 static const struct {
     const char *interface, *member;
@@ -130,6 +135,25 @@ static const struct {
     {"GPUCanvasContext", "unconfigure", d_gpu_context_member, D_GPU_CONTEXT_UNCONFIGURE},
     {"GPUCanvasContext", "getConfiguration", d_gpu_context_member, D_GPU_CONTEXT_CONFIGURATION},
     {"GPUCanvasContext", "getCurrentTexture", d_gpu_context_member, D_GPU_CONTEXT_TEXTURE},
+    {"Notification", "permission", d_notification_static, D_NOTE_PERMISSION},
+    {"Notification", "maxActions", d_notification_static, D_NOTE_MAX_ACTIONS},
+    {"Notification", "requestPermission", d_notification_static, D_NOTE_REQUEST},
+    {"Notification", "title", d_notification_member, D_NOTE_TITLE},
+    {"Notification", "dir", d_notification_member, D_NOTE_DIR},
+    {"Notification", "lang", d_notification_member, D_NOTE_LANG},
+    {"Notification", "body", d_notification_member, D_NOTE_BODY},
+    {"Notification", "tag", d_notification_member, D_NOTE_TAG},
+    {"Notification", "icon", d_notification_member, D_NOTE_ICON},
+    {"Notification", "badge", d_notification_member, D_NOTE_BADGE},
+    {"Notification", "image", d_notification_member, D_NOTE_IMAGE},
+    {"Notification", "vibrate", d_notification_member, D_NOTE_VIBRATE},
+    {"Notification", "timestamp", d_notification_member, D_NOTE_TIMESTAMP},
+    {"Notification", "renotify", d_notification_member, D_NOTE_RENOTIFY},
+    {"Notification", "silent", d_notification_member, D_NOTE_SILENT},
+    {"Notification", "requireInteraction", d_notification_member, D_NOTE_INTERACTION},
+    {"Notification", "data", d_notification_member, D_NOTE_DATA},
+    {"Notification", "actions", d_notification_member, D_NOTE_ACTIONS},
+    {"Notification", "close", d_notification_member, D_NOTE_CLOSE},
 };
 
 /* The refused members that answer a promise, which WebIDL rejects where
@@ -202,6 +226,7 @@ static JSCFunction *constructor_of(const char *name)
         {"GPUInternalError", d_gpu_internal_error},
         {"GPUPipelineError", d_gpu_pipeline_error},
         {"GPUUncapturedErrorEvent", d_gpu_error_event_construct},
+        {"Notification", d_notification_construct},
     };
     for (size_t i = 0; i < sizeof(constructors) / sizeof(constructors[0]); i++)
         if (os64_strcmp(constructors[i].name, name) == 0) return constructors[i].construct;
@@ -238,6 +263,12 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface
     case D_FAMILY_GETTER:
     case D_FAMILY_GETSET:
         return d_accessor(dom, ctx, prototype, member->name, fn, magic, member->kind == D_FAMILY_GETSET);
+    case D_FAMILY_STATIC_METHOD:
+        return d_method(dom, ctx, interface, member->name, fn, member->length, magic);
+    case D_FAMILY_STATIC_GETTER:
+        return d_accessor(dom, ctx, interface, member->name, fn, magic, false);
+    case D_FAMILY_HANDLER:
+        return d_event_handler_named(dom, ctx, prototype, member->name + 2);
     case D_FAMILY_CONSTANT:
     case D_FAMILY_STATIC_CONSTANT:
         return JS_DefinePropertyValueStr(ctx, member->kind == D_FAMILY_CONSTANT ? prototype : interface, member->name,
@@ -438,6 +469,14 @@ JSValue d_family_prototype(os64_dom_t *dom, JSContext *ctx, const char *name)
     return JS_GetPropertyUint32(ctx, family->made->value, (uint32_t)(2 * row + 1));
 }
 
+JSValue d_family_constructed(os64_dom_t *dom, JSContext *ctx, JSValueConst new_target, const char *interface)
+{
+    JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
+    if (JS_IsException(prototype) || JS_IsObject(prototype)) return prototype;
+    JS_FreeValue(ctx, prototype);
+    return d_family_prototype(dom, ctx, interface);
+}
+
 /* The Modern Web's row: each family's names on the global, and what a
  * family is made from later that a page could change, taken now, before
  * any page has run: the interfaces outside the families that theirs
@@ -449,9 +488,9 @@ int d_families_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->family_tag == JS_ATOM_NULL) return -1;
     dom->family_event_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "Event"));
     if (dom->family_event_interface == NULL) return -1;
+    dom->family_target_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "EventTarget"));
+    if (dom->family_target_interface == NULL) return -1;
     if (dom->family_secure) {
-        dom->family_target_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "EventTarget"));
-        if (dom->family_target_interface == NULL) return -1;
         dom->family_exception_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "DOMException"));
         if (dom->family_exception_interface == NULL) return -1;
     }

@@ -435,10 +435,12 @@ uint32_t d_callback_script(os64_dom_t *dom, JSContext *ctx, JSValueConst functio
      * answers undefined for any function that is not a script's. */
     if (dom->filename_getter != NULL && JS_IsFunction(ctx, function)) {
         JSValue name = JS_Call(ctx, dom->filename_getter->value, function, 0, NULL);
-        if (JS_IsException(name) && !d_exception_catchable(ctx)) return D_SCRIPT_FAILED;
-        const char *text = JS_IsException(name) ? NULL : JS_IsString(name) ? JS_ToCString(ctx, name) : NULL;
-        if (JS_IsException(name)) discard(ctx);
+        const char *text = JS_IsString(name) ? JS_ToCString(ctx, name) : NULL;
+        /* A name with no memory to read it is as none. */
+        bool failed = JS_IsException(name) || (text == NULL && JS_IsString(name));
         JS_FreeValue(ctx, name);
+        if (failed && !d_exception_catchable(ctx)) return D_SCRIPT_FAILED;
+        if (failed) discard(ctx);
         const os64_dom_t *its = script_owner(dom, text, &script);
         if (its != NULL) script = script_here(dom, its, script);
         if (text != NULL) JS_FreeCString(ctx, text);

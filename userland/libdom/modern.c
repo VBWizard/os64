@@ -362,7 +362,7 @@ static const DModernRow kModern[] = {
                            "GPURenderBundleEncoder", "GPURenderPassEncoder", "GPURenderPipeline", "GPUSampler",
                            "GPUShaderModule", "GPUShaderStage", "GPUSupportedFeatures", "GPUSupportedLimits",
                            "GPUTexture", "GPUTextureUsage", "GPUTextureView", "GPUUncapturedErrorEvent",
-                           "GPUValidationError", "WGSLLanguageFeatures", NULL},
+                           "GPUValidationError", "WGSLLanguageFeatures", "Notification", NULL},
      d_families_install,
      (const char *const[]){"WebGLObject", "WebGLBuffer", "WebGLFramebuffer", "WebGLProgram", "WebGLQuery",
                            "WebGLRenderbuffer", "WebGLSampler", "WebGLShader", "WebGLSync", "WebGLTexture",
@@ -378,11 +378,14 @@ static const DModernRow kModern[] = {
                            "GPURenderBundleEncoder", "GPURenderPassEncoder", "GPURenderPipeline", "GPUSampler",
                            "GPUShaderModule", "GPUShaderStage", "GPUSupportedFeatures", "GPUSupportedLimits",
                            "GPUTexture", "GPUTextureUsage", "GPUTextureView", "GPUUncapturedErrorEvent",
-                           "GPUValidationError", "WGSLLanguageFeatures", NULL}},
+                           "GPUValidationError", "WGSLLanguageFeatures", "Notification", NULL}},
     /* WebGPU with no adapter (webgpu.c): navigator.gpu, a member of
      * Navigator.prototype and no name of window's, in a secure context
      * alone, as the row above's GPU names are. */
     {(const char *const[]){NULL}, d_webgpu_install, kSame},
+    /* Notifications, where the answer is no (notification.c): the class of
+     * the interface the families' row names, in every realm. */
+    {(const char *const[]){NULL}, d_notification_install, kSame},
     /* Trusted Types (trusted_types.c): the `trustedTypes` getter, whose
      * first call makes the family the row above named, and the engine's
      * eval hook. A worker's getter is moved to WorkerGlobalScope.prototype

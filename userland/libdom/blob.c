@@ -617,7 +617,7 @@ static int blob_options(os64_dom_t *dom, JSContext *ctx, JSValueConst options, b
     return 0;
 }
 
-static int64_t now_epoch_ms(void)
+int64_t d_now_epoch_ms(void)
 {
     os64_time_t wall;
     return os64_time(&wall) == 0 && wall.ticks_per_second != 0
@@ -636,7 +636,7 @@ static JSValue blob_construct(JSContext *ctx, JSValueConst new_target, int argc,
     char *name = NULL, *type = NULL;
     size_t name_length = 0;
     bool native = false;
-    int64_t last_modified = now_epoch_ms();
+    int64_t last_modified = d_now_epoch_ms();
     JSValueConst options = argc > (file ? 2 : 1) ? argv[file ? 2 : 1] : JS_UNDEFINED;
     /* WebIDL's argument order: the parts converted, the name, the options;
      * then the parts processed, once, with the endings the options chose
@@ -923,7 +923,7 @@ static int entry_make(os64_dom_t *dom, JSContext *ctx, JSValueConst name, JSValu
         return -1;
     }
     if (blob->kept == NULL && blob->length != 0) os64_memcpy(bytes, blob->bytes, blob->length);
-    int64_t modified = blob->file ? blob->last_modified : now_epoch_ms();
+    int64_t modified = blob->file ? blob->last_modified : d_now_epoch_ms();
     JSValue prototype = dom->file_prototype != NULL ? JS_DupValue(ctx, dom->file_prototype->value) : JS_UNDEFINED;
     out->file = blob->kept != NULL
         ? blob_over(ctx, prototype, blob->kept, bytes, blob->length, type, true, file_name, modified)
@@ -992,7 +992,7 @@ static void form_entry_heard(void *opaque, const char *name, size_t name_length,
         os64_dom_t *dom = d_binding(at->ctx);
         JSValue prototype = dom != NULL && dom->file_prototype != NULL ? JS_DupValue(at->ctx, dom->file_prototype->value)
                                                                        : JS_UNDEFINED;
-        e.file = blob_make(at->ctx, prototype, bytes, 0, type, true, empty, now_epoch_ms());
+        e.file = blob_make(at->ctx, prototype, bytes, 0, type, true, empty, d_now_epoch_ms());
         JS_FreeValue(at->ctx, prototype);
         if (JS_IsException(e.file) || form_add(at->ctx, f, &e) < 0) at->result = -1;
         return;
@@ -1546,7 +1546,7 @@ static int multipart_parse(os64_dom_t *dom, JSContext *ctx, JSValueConst form, c
             if (end > at) os64_memcpy(copy, bytes + at, end - at);
             JSValue prototype = dom->file_prototype != NULL ? JS_DupValue(ctx, dom->file_prototype->value) : JS_UNDEFINED;
             DEntry e = {nm, NULL, os64_strlen(name), 0,
-                        blob_make(ctx, prototype, copy, end - at, t, true, fn, now_epoch_ms())};
+                        blob_make(ctx, prototype, copy, end - at, t, true, fn, d_now_epoch_ms())};
             JS_FreeValue(ctx, prototype);
             if (JS_IsException(e.file) || form_add(ctx, form_state(form), &e) < 0) return -1;
         } else {

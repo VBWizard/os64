@@ -1,0 +1,19 @@
+gone, new|throws TypeError: Failed to construct 'Notification': Illegal invocation.
+gone, new with no title|throws TypeError: Failed to construct 'Notification': 1 argument required, but only 0 present.
+gone, new, a title that does not convert|throws RangeError: title
+gone, new, an option that does not convert|throws RangeError: tag
+gone, new with an action|throws TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+gone, new, silent and vibrating|throws TypeError: Failed to construct 'Notification': Silent notifications must not specify vibration patterns.
+gone, new, renotify with no tag|throws TypeError: Failed to construct 'Notification': Notifications which set the renotify flag must specify a non-empty tag.
+gone, new, data that cannot be cloned|throws DataCloneError: Failed to construct 'Notification': function () {} could not be cloned.
+gone, permission|string denied
+gone, maxActions|number 2
+gone, requestPermission()|undefined undefined
+gone, requestPermission(5)|[object Promise]
+gone, one made before, its title|string kept
+going at the title|throws TypeError: Failed to construct 'Notification': Illegal invocation.
+going at the first option|throws TypeError: Failed to construct 'Notification': Illegal invocation.
+going at the last option|throws TypeError: Failed to construct 'Notification': Illegal invocation.
+going at an option, with an action|throws TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+going as the data is cloned|throws TypeError: Failed to construct 'Notification': Illegal invocation.
+an icon whose query is not ASCII|string ORIGIN/i?%B0%A1
