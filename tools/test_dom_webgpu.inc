@@ -1,18 +1,13 @@
 /* WEBGPU WITH NO ADAPTER (libdom/webgpu.c; WEBGPU.md). The page script that
  * was run in Chrome 159 (tools/gpu_captures/webgpu_answers.js) is run in a
- * window and in a worker under Chrome's agent, and its rows are held to
- * Chrome's (chrome159_webgpu.txt) one for one, but for the rows named below,
- * where yonder's answer differs and is written beside Chrome's. Then what
+ * window and in a worker, and its rows are held to Chrome's
+ * (test_dom_answers.inc), but for those named below. Then what
  * the capture cannot show: a page that is no secure context, every reader
  * of a canvas's 2D context met with a 'webgpu' one, a retired window, the
  * collector, and each allocation refused in turn. Run with the gpu part. */
 
-#define WGPU_CAPTURE "tools/gpu_captures/chrome159_webgpu.txt"
-#define WGPU_SCRIPT "tools/gpu_captures/webgpu_answers.js"
-
-/* The rows where yonder's answer is not the capture's, and what it is; a
- * NULL realm is both. */
-static const struct { const char *realm, *question, *ours; } kWgpuDiffer[] = {
+/* The rows where yonder's answer is not the capture's, and what it is. */
+static const AnswerDiffers kWgpuDiffer[] = {
     /* The capture's machine is a Linux one: this is a Windows Chrome's
      * answer, and the format yonder's pictures are in (WEBGPU.md). */
     {NULL, "getPreferredCanvasFormat()", "string bgra8unorm"},
@@ -33,67 +28,6 @@ static const struct { const char *realm, *question, *ours; } kWgpuDiffer[] = {
     {"window", "as a pattern", "throws TypeError: createPattern is not a function"},
     {"window", "toBlob()", "throws TypeError: toBlob is not a function"},
 };
-
-/* Runs in the page: `capture`, `differ` (question to answer) and `realm`
- * on the global, the answers in `answered`. */
-static const char kWgpuCompare[] = GPU_ASSERT
-    "var want={},got={},bad=[];"
-    "capture.split('\\n').forEach(l=>{var p=l.split('|');if(p[0]===realm)want[p[1]]=p.slice(2).join('|')});"
-    "answered.forEach(l=>{var p=l.split('|');got[p[1]]=p.slice(2).join('|')});"
-    "for(var q in differ){if(want[q]===differ[q])bad.push(q+': named as a difference and is none');want[q]=differ[q]}"
-    "for(var q in want)if(got[q]!==want[q])bad.push(q+'\\n  ours   '+got[q]+'\\n  wanted '+want[q]);"
-    "for(var q in got)if(!(q in want))bad.push(q+': no row of the capture\\'s');"
-    "globalThis.compared=Object.keys(want).length;"
-    "assert(compared>300,'the capture has its rows');"
-    "bad.join('\\n')";
-
-static void wgpu_answers_case(const char *realm, const char *capture, size_t length, const char *script)
-{
-    bool worker = !strcmp(realm, "worker");
-    DomFixture f = {0};
-    os64_js_outcome_t out;
-    if (worker) {
-        os64_js_config_t config = fixture_config();
-        os64_dom_options_t options = worker_options_for_test();
-        os64_dom_worker_settings_t settings = {&options, "w\0gpu", 5, OS64_DOM_NO_LINK, true};
-        f.runtime = create_fixture(&config);
-        f.binding = os64_dom_create_worker(f.runtime, &settings, &out);
-        check(f.binding != NULL, "webgpu: a worker's binding");
-    } else {
-        os64_dom_options_t options = os64_dom_default_options();
-        options.url = "https://page.test/";
-        options.shadow_trees = options.ranges = true;   /* as yonder's are */
-        f = fixture_new(&options);
-        if (!fixture_ready(&f)) return;
-    }
-    if (f.binding != NULL) {
-        chrome_agent = GPU_AGENT;
-        os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
-        dom_script(&f, script, "webgpu: the capture's script");
-        char start[128];
-        snprintf(start, sizeof(start), "var realm='%s',answered=[];webgpu_answers(realm,function(r){answered=r});", realm);
-        dom_script(&f, start, "webgpu: the answers asked for");
-        for (int i = 0; i < 64 && os64_dom_message_fire(f.binding, &out); i++) {}
-        JSContext *ctx = gpu_context(&f);
-        JSValue global = JS_GetGlobalObject(ctx), differ = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, global, "capture", JS_NewStringLen(ctx, capture, length));
-        for (size_t i = 0; i < sizeof(kWgpuDiffer) / sizeof(kWgpuDiffer[0]); i++)
-            if (kWgpuDiffer[i].realm == NULL || !strcmp(kWgpuDiffer[i].realm, realm))
-                JS_SetPropertyStr(ctx, differ, kWgpuDiffer[i].question, JS_NewString(ctx, kWgpuDiffer[i].ours));
-        JS_SetPropertyStr(ctx, global, "differ", differ);
-        JS_FreeValue(ctx, global);
-        JSValue differs = JS_Eval(ctx, kWgpuCompare, strlen(kWgpuCompare), "webgpu: compare", JS_EVAL_TYPE_GLOBAL);
-        if (JS_IsException(differs)) differs = JS_GetException(ctx);
-        const char *text = JS_ToCString(ctx, differs);
-        if (text == NULL || *text) fprintf(stderr, "webgpu: a %s's rows that differ:\n%s\n", realm, text ? text : "?");
-        check(text != NULL && !*text, worker ? "webgpu: a worker answers as Chrome's"
-                                             : "webgpu: a window answers as Chrome's");
-        JS_FreeCString(ctx, text);
-        JS_FreeValue(ctx, differs);
-    }
-    if (worker) worker_fixture_free(&f);
-    else fixture_free(&f);
-}
 
 /* A page that is no secure context, one of a plain http address: no name
  * of WebGPU's and no navigator.gpu, and a canvas that still gives the
@@ -337,7 +271,15 @@ static void engine_refusals(const os64_dom_options_t *options, const char *label
             JS_FreeValue(ctx, JS_GetException(ctx));
             queued = queued || os64_dom_message_next(f.binding) != UINT64_MAX;
         }
-        quiet = quiet && !JS_HasException(ctx);
+        if (JS_HasException(ctx)) {
+            JSValue left = JS_GetException(ctx);
+            const char *what = JS_ToCString(ctx, left);
+            fprintf(stderr, "%s: refusal %zu left %s, the step's value tag %d\n", label, cut,
+                    what != NULL ? what : "?", JS_VALUE_GET_TAG(value));
+            JS_FreeCString(ctx, what);
+            JS_FreeValue(ctx, left);
+            quiet = false;
+        }
         JS_FreeValue(ctx, value);
         JS_FreeValue(ctx, call);
         fixture_free(&f);
@@ -428,15 +370,11 @@ static void wgpu_sweep_cases(void)
 
 static void dom_webgpu_cases(void)
 {
-    size_t length = 0, size = 0;
-    char *capture = gpu_read(WGPU_CAPTURE, &length), *script = gpu_read(WGPU_SCRIPT, &size);
-    check(capture != NULL && script != NULL, "webgpu: the capture and its page script are read");
-    if (capture != NULL && script != NULL) {
-        wgpu_answers_case("window", capture, length, script);
-        wgpu_answers_case("worker", capture, length, script);
-    }
-    free(script);
-    free(capture);
+    static const AnswersRun run = {
+        "webgpu", "tools/gpu_captures/chrome159_webgpu.txt", "tools/gpu_captures/webgpu_answers.js",
+        "webgpu_answers", 300, kWgpuDiffer, sizeof(kWgpuDiffer) / sizeof(kWgpuDiffer[0])};
+    static const char *const urls[] = {"https://page.test/", NULL};
+    answers_run(&run, urls);
     wgpu_insecure_cases();
     wgpu_reader_cases();
     wgpu_collector_cases();

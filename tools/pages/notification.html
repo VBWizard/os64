@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Notifications, refused</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
+main{max-width:900px;margin:12px auto;padding:0 16px}
+h1{font-size:25px;margin:0 0 6px}p{margin:8px 0}
+.row{display:flex;align-items:center;gap:14px;margin:8px 0;padding:8px 12px;background:#f7fafb}
+.row p{flex:1;margin:0}
+.box{width:250px;padding:15px 10px;box-sizing:border-box;background:#f0c8c4;font-size:15px}
+.box.right{background:#cfe8cf}
+button{font:16px sans-serif;padding:10px 18px}
+#said{padding:8px 12px;background:#f7fafb;font-weight:bold}
+</style>
+<main>
+<h1>Notifications, refused</h1>
+<p>A page can ask to show small messages on your desktop, outside its own
+window. This browser shows none, and tells a page so the way another browser
+does when you have blocked them. <b>Nothing should pop up at any point on this
+page, and no question should be asked.</b></p>
+<p><b>What to do</b>, with scripts on:</p>
+<p>1. Look at the first box. It is green as soon as the page opens, and says
+<i>blocked</i>.<br>
+2. Press <b>Ask</b>. The box beside it turns green and says <i>the answer was
+no</i>.<br>
+3. Press <b>Notify</b>. Nothing pops up, and within a second the box beside it
+turns green and says <i>refused, as it should be</i>.</p>
+<div class="row"><p><b>1.</b> What the page finds before it asks.</p><div class="box">waiting</div></div>
+<div class="row"><p><b>2.</b> <button id="ask">Ask</button></p><div class="box">press Ask</div></div>
+<div class="row"><p><b>3.</b> <button id="notify">Notify</button></p><div class="box">press Notify</div></div>
+<p id="said">0 of 3 are right</p>
+</main>
+<script>
+var boxes = document.querySelectorAll('.box'), right = 0;
+function end(number, good, words) {
+  var box = boxes[number - 1], was = box.className === 'box right';
+  box.textContent = words;
+  box.className = good ? 'box right' : 'box';
+  right += good - was;
+  document.getElementById('said').textContent = right + ' of 3 are right';
+}
+function row(number, ask) {
+  try { ask(); } catch (e) { end(number, false, e.name + ': ' + e.message); }
+}
+row(1, function () {
+  if (!('Notification' in window)) return end(1, false, 'this browser has no such thing');
+  end(1, Notification.permission === 'denied', Notification.permission === 'denied' ? 'blocked' : Notification.permission);
+});
+document.getElementById('ask').onclick = function () {
+  row(2, function () {
+    Notification.requestPermission().then(function (answer) {
+      end(2, answer === 'denied', answer === 'denied' ? 'the answer was no' : 'the answer was ' + answer);
+    }, function (e) { end(2, false, e.name); });
+  });
+};
+document.getElementById('notify').onclick = function () {
+  row(3, function () {
+    var note = new Notification('This should not appear', {body: 'If you can read this outside the page, it is wrong.'});
+    note.onshow = function () { end(3, false, 'it was shown'); };
+    note.onerror = function () { end(3, true, 'refused, as it should be'); };
+    end(3, false, 'waiting');
+  });
+};
+</script>

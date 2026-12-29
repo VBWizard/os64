@@ -8,7 +8,8 @@ has a family's interface other than the realm the table is read from has
 it, since one table serves every window: the WebGL capture's frame,
 sandboxed frame and worker against its top window, and the Trusted Types
 capture's same-origin, sandboxed and srcdoc frames against its window (its
-worker's difference is the table's `workers` column).
+worker's difference is the table's `workers` column, as is that of the
+Notification capture's worker, its one other realm).
 """
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ if committed != gen.generate():
 sources = {
     'gpu': (gen.gpu_rows(), {realm: gen.gpu_rows(realm) for realm in ('frame', 'sandbox', 'worker')}),
     'tt': (gen.tt_rows('window'), {realm: gen.tt_rows(realm) for realm in ('frame', 'sandboxed', 'srcdoc')}),
+    'note': (gen.note_rows('window'), {}),
 }
 for source, names in gen.FAMILIES.values():
     base, realms = sources[source]

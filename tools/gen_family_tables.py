@@ -17,6 +17,10 @@ interfaces that construct are named here.
 - Trusted Types' come from tools/tt_captures/chrome159_tt.txt, the shape
   section of its window and of its dedicated worker: an interface or member
   is a worker's when the worker's rows have it.
+- Notification's comes from tools/notification_captures/chrome159_blocked.txt
+  in the same way, its window's rows and its dedicated worker's. Its on<type>
+  attributes are made as event handlers, because its objects exist here; an
+  interface whose objects do not has its members refused whatever they are.
 
     gen_family_tables.py            write the table
     gen_family_tables.py --print    print it, writing nothing (the test's way)
@@ -29,6 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GPU_CAPTURE = ROOT / 'tools/gpu_captures/chrome159_m2a2.txt'
 TT_CAPTURE = ROOT / 'tools/tt_captures/chrome159_tt.txt'
+NOTE_CAPTURE = ROOT / 'tools/notification_captures/chrome159_blocked.txt'
 OUT = ROOT / 'userland/libdom/family_tables.inc'
 
 # Each family's interfaces and the capture they are read from. A family is
@@ -56,11 +61,14 @@ FAMILIES = {
         'GPUSupportedFeatures', 'GPUSupportedLimits', 'GPUTexture', 'GPUTextureUsage',
         'GPUTextureView', 'GPUUncapturedErrorEvent', 'GPUValidationError', 'WGSLLanguageFeatures',
     ]),
+    'D_FAMILY_NOTIFICATION': ('note', ['Notification']),
 }
 # The interfaces that construct (see above).
 CONSTRUCTS = {'WebGLContextEvent', 'SecurityPolicyViolationEvent', 'GPUValidationError',
               'GPUOutOfMemoryError', 'GPUInternalError', 'GPUPipelineError',
-              'GPUUncapturedErrorEvent'}
+              'GPUUncapturedErrorEvent', 'Notification'}
+# The interfaces whose on<type> attributes are event handlers here (see above).
+HANDLERS = {'Notification'}
 # Parents that are no family's: interfaces every realm has from its install.
 OUTSIDE = {'Event', 'EventTarget', 'DOMException'}
 
@@ -89,6 +97,19 @@ def tt_rows(realm):
             table.setdefault(('proto', name), []).append((key[len('proto '):], value))
         else:
             table.setdefault(('ctor', name), []).append((key, value))
+    return table
+
+
+def note_rows(realm):
+    """The same shape, from the one interface's own capture, whose rows are
+    `realm|question|answer`: those that say a shape are asked as `ctor X`,
+    `static X` and `proto X`."""
+    table = {}
+    for line in NOTE_CAPTURE.read_text().splitlines():
+        parts = line.split('|', 2)
+        m = re.fullmatch(r'(ctor|static|proto) (\S+)', parts[1]) if len(parts) == 3 and parts[0] == realm else None
+        if m:
+            table.setdefault((m.group(1), 'Notification'), []).append((m.group(2), parts[2]))
     return table
 
 
@@ -146,11 +167,15 @@ def member(owner, key, value, static=False):
     if m and key == '@@iterator' and not static:
         return (m.group(1), 'D_FAMILY_ITERATOR', 0, None)
     m = re.fullmatch(r'accessor get="get ([A-Za-z0-9_]+)" set=(n|"set [A-Za-z0-9_]+") e=y c=y', value)
+    if m and m.group(1) == key and static and m.group(2) == 'n':
+        return (key, 'D_FAMILY_STATIC_GETTER', 0, None)
     if m and m.group(1) == key and not static:
-        return (key, 'D_FAMILY_GETTER' if m.group(2) == 'n' else 'D_FAMILY_GETSET', 0, None)
+        kind = ('D_FAMILY_GETTER' if m.group(2) == 'n' else
+                'D_FAMILY_HANDLER' if owner in HANDLERS and key.startswith('on') else 'D_FAMILY_GETSET')
+        return (key, kind, 0, None)
     m = re.fullmatch(r'data w=y e=y c=y fn name="([A-Za-z0-9_]+)" length=(\d+)', value)
-    if m and m.group(1) == key and not static:
-        return (key, 'D_FAMILY_METHOD', int(m.group(2)), None)
+    if m and m.group(1) == key:
+        return (key, 'D_FAMILY_STATIC_METHOD' if static else 'D_FAMILY_METHOD', int(m.group(2)), None)
     m = re.fullmatch(r'data w=n e=y c=n number (-?[0-9.e+]+)', value)
     if m:
         return (key, 'D_FAMILY_STATIC_CONSTANT' if static else 'D_FAMILY_CONSTANT', 0, m.group(1))
@@ -159,7 +184,9 @@ def member(owner, key, value, static=False):
 
 def generate():
     gpu = gpu_rows()
-    tt_window, tt_worker = tt_rows('window'), tt_rows('worker')
+    # A source with a worker's own rows: its window's, its worker's, its name.
+    realms = {'tt': (tt_rows('window'), tt_rows('worker'), 'Trusted Types'),
+              'note': (note_rows('window'), note_rows('worker'), 'Notification')}
     made = {}
     order = []
     for family, (source, names) in FAMILIES.items():
@@ -169,9 +196,10 @@ def generate():
                 row['workers'] = True
                 row['members'] = [m + (True,) for m in row['members']]
             else:
-                row = interface(tt_window, name, 'Trusted Types window')
-                worker = (interface(tt_worker, name, 'Trusted Types worker')
-                          if ('ctor', name) in tt_worker else None)
+                in_window, in_worker, called = realms[source]
+                row = interface(in_window, name, called + ' window')
+                worker = (interface(in_worker, name, called + ' worker')
+                          if ('ctor', name) in in_worker else None)
                 row['workers'] = worker is not None
                 if worker is not None and (worker['parent'], worker['length']) != (row['parent'], row['length']):
                     sys.exit('gen_family_tables: ' + name + ' is another interface in a worker')
@@ -197,10 +225,11 @@ def generate():
     for _, names in FAMILIES.values():
         for name in names:
             place(name)
-    out = ['/* Generated by tools/gen_family_tables.py from tools/gpu_captures/chrome159_m2a2.txt',
-           ' * and tools/tt_captures/chrome159_tt.txt: do not edit. The families\' interfaces,',
-           ' * each after its parent, and their members in the capture\'s order (families.c',
-           ' * reads it). */',
+    out = ['/* Generated by tools/gen_family_tables.py from tools/gpu_captures/chrome159_m2a2.txt,',
+           ' * tools/tt_captures/chrome159_tt.txt and',
+           ' * tools/notification_captures/chrome159_blocked.txt: do not edit. The families\'',
+           ' * interfaces, each after its parent, and their members in the capture\'s order',
+           ' * (families.c reads it). */',
            'static const DFamilyMember kFamilyMembers[] = {']
     first = {}
     count = 0

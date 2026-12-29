@@ -3404,7 +3404,7 @@ static JSValue named_handler_property(JSContext *ctx, JSValueConst self, int arg
     DValue *entry = NULL;
     int found = plain_entry(dom, ctx, self, set && argc > 0 && JS_IsObject(argv[0]), &entry);
     if (found < 0) return JS_EXCEPTION;
-    if (found == 0) return JS_ThrowTypeError(ctx, "Expected an event target");
+    if (found == 0) return d_throw_receiver(ctx, "Expected an event target");
     if (entry == NULL) return set ? JS_UNDEFINED : JS_NULL;
     const char *type = JS_ToCString(ctx, data[1]);
     if (type == NULL) return JS_EXCEPTION;

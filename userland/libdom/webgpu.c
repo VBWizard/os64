@@ -34,62 +34,9 @@
 
 static JSClassID gpu_slot, features_slot, iterator_slot, error_slot, context_slot;
 
-/* ── Errors in Chrome's words ──────────────────────────────────────── */
-
-JSValue d_failed_construct(JSContext *ctx, const char *interface, const char *reason)
-{
-    if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8) return JS_ThrowTypeError(ctx, "%s", reason);
-    return JS_ThrowTypeError(ctx, "Failed to construct '%s': %s", interface, reason);
-}
-
-/* The operation a dictionary is converted for, as the start of a message:
- * "Failed to execute 'op' on 'interface': ", or "Failed to construct
- * 'interface': " with no `op`; nothing, for an agent whose engine's words
- * are not V8's. */
-typedef struct {
-    const char *op, *interface, *dictionary;
-} DAsked;
-#define ASKED_BYTES 96
-
-static void asked_words(JSContext *ctx, const DAsked *asked, char out[ASKED_BYTES])
-{
-    if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8) out[0] = '\0';
-    else if (asked->op == NULL) os64_snprintf(out, ASKED_BYTES, "Failed to construct '%s': ", asked->interface);
-    else os64_snprintf(out, ASKED_BYTES, "Failed to execute '%s' on '%s': ", asked->op, asked->interface);
-}
-
-static JSValue refused(JSContext *ctx, const DAsked *asked, const char *reason)
-{
-    return asked->op == NULL ? d_failed_construct(ctx, asked->interface, reason)
-                             : d_failed_to(ctx, asked->op, asked->interface, reason);
-}
-
-static JSValue member_refused(JSContext *ctx, const DAsked *asked, const char *member, const char *why)
-{
-    char reason[192];
-    os64_snprintf(reason, sizeof(reason), "Failed to read the '%s' property from '%s': %s", member, asked->dictionary,
-                  why);
-    return refused(ctx, asked, reason);
-}
-
-static JSValue not_of_type(JSContext *ctx, const DAsked *asked)
-{
-    char reason[96];
-    os64_snprintf(reason, sizeof(reason), "The provided value is not of type '%s'.", asked->dictionary);
-    return refused(ctx, asked, reason);
-}
-
-static JSValue too_few(JSContext *ctx, const DAsked *asked, int needed, int argc)
-{
-    char reason[96];
-    os64_snprintf(reason, sizeof(reason), "%d argument%s required, but only %d present.", needed,
-                  needed == 1 ? "" : "s", argc);
-    return refused(ctx, asked, reason);
-}
-
 /* ── Dictionaries ──────────────────────────────────────────────────── */
 
-/* The enum values a member may have, ending in NULL. */
+/* The enum values a member may have, ending in NULL (d_asked_enum). */
 static const char *const kColorSpaces[] = {"srgb", "display-p3", NULL};
 static const char *const kPixelFormats[] = {"unorm8", "float16", NULL};
 static const char *const kCanvasPower[] = {"default", "low-power", "high-performance", NULL};
@@ -97,42 +44,6 @@ static const char *const kReadFrequently[] = {"true", "false", "undefined", NULL
 static const char *const kAlphaModes[] = {"opaque", "premultiplied", NULL};
 static const char *const kAdapterPower[] = {"low-power", "high-performance", NULL};
 static const char *const kPipelineReasons[] = {"validation", "internal", NULL};
-
-/* A dictionary member of an enum type, `value` taken: which of `words` it
- * is, or -1 with the refusal pending. */
-static int enum_value(JSContext *ctx, const DAsked *asked, const char *member, const char *type,
-                      const char *const *words, JSValue value)
-{
-    size_t length = 0;
-    const char *text = JS_ToCStringLen(ctx, &length, value);
-    JS_FreeValue(ctx, value);
-    if (text == NULL) return -1;
-    int found = -1;
-    for (int i = 0; words[i] != NULL && found < 0; i++)
-        if (os64_strlen(words[i]) == length && os64_memcmp(words[i], text, length) == 0) found = i;
-    if (found < 0) {
-        char failed[ASKED_BYTES];
-        asked_words(ctx, asked, failed);
-        d_throw_enum(ctx, failed, member, asked->dictionary, type, text, length);
-    }
-    JS_FreeCString(ctx, text);
-    return found;
-}
-
-/* A member no answer here depends on, read and converted as its type is,
- * because a page can see both: a boolean (`type` NULL), or an enum's word.
- * -1 with an exception pending. */
-static int member_read(JSContext *ctx, const DAsked *asked, JSValueConst dictionary, const char *member,
-                       const char *type, const char *const *words)
-{
-    JSValue value = d_dictionary_get(ctx, dictionary, member);
-    if (JS_IsException(value)) return -1;
-    if (JS_IsUndefined(value)) return 0;
-    if (type != NULL) return enum_value(ctx, asked, member, type, words, value) < 0 ? -1 : 0;
-    int boolean = JS_ToBool(ctx, value);
-    JS_FreeValue(ctx, value);
-    return boolean < 0 ? -1 : 0;
-}
 
 /* ── The classes ───────────────────────────────────────────────────── */
 
@@ -335,9 +246,9 @@ static JSValue iterator_new(os64_dom_t *owner, JSContext *ctx, int kind)
 
 static JSValue features_has(JSContext *ctx, int argc, JSValueConst *argv)
 {
-    static const DAsked asked = {"has", "WGSLLanguageFeatures", NULL};
-    if (argc < 1) return too_few(ctx, &asked, 1, argc);
-    if (JS_IsSymbol(argv[0])) return refused(ctx, &asked, "Cannot convert a Symbol value to a string");
+    static const DAsked asked = {"has", "WGSLLanguageFeatures", NULL, NULL};
+    if (argc < 1) return d_asked_too_few(ctx, &asked, 1, argc);
+    if (JS_IsSymbol(argv[0])) return d_asked_refused(ctx, &asked, "Cannot convert a Symbol value to a string");
     size_t length = 0;
     const char *name = JS_ToCStringLen(ctx, &length, argv[0]);
     if (name == NULL) return JS_EXCEPTION;
@@ -352,9 +263,9 @@ static JSValue features_has(JSContext *ctx, int argc, JSValueConst *argv)
  * and the set. */
 static JSValue features_for_each(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
-    static const DAsked asked = {"forEach", "WGSLLanguageFeatures", NULL};
-    if (argc < 1) return too_few(ctx, &asked, 1, argc);
-    if (!JS_IsFunction(ctx, argv[0])) return refused(ctx, &asked, "parameter 1 is not of type 'Function'.");
+    static const DAsked asked = {"forEach", "WGSLLanguageFeatures", NULL, NULL};
+    if (argc < 1) return d_asked_too_few(ctx, &asked, 1, argc);
+    if (!JS_IsFunction(ctx, argv[0])) return d_asked_refused(ctx, &asked, "parameter 1 is not of type 'Function'.");
     DSynchronousCallback callback;
     if (!d_synchronous_capture(dom, ctx, argv[0], &callback)) return JS_EXCEPTION;
     JSValue result = JS_UNDEFINED;
@@ -417,11 +328,11 @@ static void adapter_task(os64_dom_t *dom, JSValueConst resolve, uint32_t token, 
  * (LIBDOM.md § The receiver's window). */
 static JSValue request_adapter(os64_dom_t *owner, JSContext *ctx, int argc, JSValueConst *argv)
 {
-    static const DAsked asked = {"requestAdapter", "GPU", "GPURequestAdapterOptions"};
+    static const DAsked asked = {"requestAdapter", "GPU", "GPURequestAdapterOptions", NULL};
     JSContext *own = d_receiver_realm(owner, ctx);
     if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
         if (!JS_IsObject(argv[0])) {
-            not_of_type(ctx, &asked);
+            d_asked_not_of_type(ctx, &asked);
             return d_promise_settled(ctx, JS_EXCEPTION);
         }
         JSValue level = d_dictionary_get(ctx, argv[0], "featureLevel");
@@ -429,8 +340,8 @@ static JSValue request_adapter(os64_dom_t *owner, JSContext *ctx, int argc, JSVa
         bool failed = JS_IsException(level) || JS_IsException(text);
         JS_FreeValue(ctx, level);
         JS_FreeValue(ctx, text);
-        if (failed || member_read(ctx, &asked, argv[0], "forceFallbackAdapter", NULL, NULL) < 0 ||
-            member_read(ctx, &asked, argv[0], "powerPreference", "GPUPowerPreference", kAdapterPower) < 0)
+        if (failed || d_asked_read(ctx, &asked, argv[0], "forceFallbackAdapter", NULL, NULL) < 0 ||
+            d_asked_read(ctx, &asked, argv[0], "powerPreference", "GPUPowerPreference", kAdapterPower) < 0)
             return d_promise_settled(ctx, JS_EXCEPTION);
     }
     bool gone = owner->realm != NULL && os64_js_realm_is_retired(owner->realm);
@@ -489,16 +400,6 @@ bool d_gpu_error_is(JSValueConst value)
     return JS_GetOpaque(value, os64_js_class_id(&error_slot)) != NULL;
 }
 
-/* A constructor's prototype: new.target's, or the interface's own where a
- * page made that no object. A new reference, or JS_EXCEPTION. */
-static JSValue constructed_prototype(os64_dom_t *dom, JSContext *ctx, JSValueConst new_target, const char *interface)
-{
-    JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
-    if (JS_IsException(prototype) || JS_IsObject(prototype)) return prototype;
-    JS_FreeValue(ctx, prototype);
-    return d_family_prototype(dom, ctx, interface);
-}
-
 /* new GPUValidationError(message) and its two sisters: one class, told
  * apart by their prototypes. */
 static JSValue error_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv,
@@ -506,12 +407,12 @@ static JSValue error_construct(JSContext *ctx, JSValueConst new_target, int argc
 {
     os64_dom_t *dom = d_binding(ctx);
     if (dom == NULL) return JS_EXCEPTION;
-    const DAsked asked = {NULL, interface, NULL};
-    if (argc < 1) return too_few(ctx, &asked, 1, argc);
-    if (JS_IsSymbol(argv[0])) return refused(ctx, &asked, "Cannot convert a Symbol value to a string");
+    const DAsked asked = {NULL, interface, NULL, NULL};
+    if (argc < 1) return d_asked_too_few(ctx, &asked, 1, argc);
+    if (JS_IsSymbol(argv[0])) return d_asked_refused(ctx, &asked, "Cannot convert a Symbol value to a string");
     JSValue message = JS_ToString(ctx, argv[0]);
     if (JS_IsException(message)) return message;
-    JSValue prototype = constructed_prototype(dom, ctx, new_target, interface);
+    JSValue prototype = d_family_constructed(dom, ctx, new_target, interface);
     JSValue object = JS_IsException(prototype) ? JS_EXCEPTION
         : JS_NewObjectProtoClass(ctx, prototype, os64_js_class_id(&error_slot));
     JS_FreeValue(ctx, prototype);
@@ -545,26 +446,26 @@ JSValue d_gpu_internal_error(JSContext *ctx, JSValueConst new_target, int argc, 
  * required: a DOMException named "GPUPipelineError". */
 JSValue d_gpu_pipeline_error(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
 {
-    static const DAsked asked = {NULL, "GPUPipelineError", "GPUPipelineErrorInit"};
+    static const DAsked asked = {NULL, "GPUPipelineError", "GPUPipelineErrorInit", NULL};
     os64_dom_t *dom = d_binding(ctx);
     if (dom == NULL) return JS_EXCEPTION;
-    if (argc < 1) return too_few(ctx, &asked, 1, argc);
-    if (JS_IsSymbol(argv[0])) return refused(ctx, &asked, "Cannot convert a Symbol value to a string");
+    if (argc < 1) return d_asked_too_few(ctx, &asked, 1, argc);
+    if (JS_IsSymbol(argv[0])) return d_asked_refused(ctx, &asked, "Cannot convert a Symbol value to a string");
     size_t length = 0;
     const char *message = JS_IsUndefined(argv[0]) ? NULL : JS_ToCStringLen(ctx, &length, argv[0]);
     if (message == NULL && !JS_IsUndefined(argv[0])) return JS_EXCEPTION;
     int reason = -1;
     if (argc < 2 || !JS_IsObject(argv[1])) {
-        not_of_type(ctx, &asked);
+        d_asked_not_of_type(ctx, &asked);
     } else {
         JSValue value = d_dictionary_get(ctx, argv[1], "reason");
-        if (JS_IsUndefined(value)) member_refused(ctx, &asked, "reason", "Required member is undefined.");
+        if (JS_IsUndefined(value)) d_asked_member_refused(ctx, &asked, "reason", "Required member is undefined.");
         else if (!JS_IsException(value))
-            reason = enum_value(ctx, &asked, "reason", "GPUPipelineErrorReason", kPipelineReasons, value);
+            reason = d_asked_enum(ctx, &asked, "reason", "GPUPipelineErrorReason", kPipelineReasons, value);
     }
     JSValue made = JS_EXCEPTION;
     if (reason >= 0) {
-        JSValue prototype = constructed_prototype(dom, ctx, new_target, "GPUPipelineError");
+        JSValue prototype = d_family_constructed(dom, ctx, new_target, "GPUPipelineError");
         if (!JS_IsException(prototype))
             made = d_dom_exception_derived(ctx, prototype, message != NULL ? message : "", length, "GPUPipelineError",
                                            kPipelineReasons[reason]);
@@ -594,7 +495,7 @@ JSValue d_gpu_error_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
  * each is read and converted because a page can see both. */
 static int context_options(JSContext *ctx, JSValueConst options)
 {
-    static const DAsked asked = {"getContext", "HTMLCanvasElement", "CanvasContextCreationAttributesModule"};
+    static const DAsked asked = {"getContext", "HTMLCanvasElement", "CanvasContextCreationAttributesModule", NULL};
     static const struct { const char *name, *type; const char *const *words; } members[] = {
         {"alpha", NULL, NULL},
         {"antialias", NULL, NULL},
@@ -612,7 +513,7 @@ static int context_options(JSContext *ctx, JSValueConst options)
     };
     if (!JS_IsObject(options)) return 0;
     for (size_t i = 0; i < sizeof(members) / sizeof(members[0]); i++)
-        if (member_read(ctx, &asked, options, members[i].name, members[i].type, members[i].words) < 0) return -1;
+        if (d_asked_read(ctx, &asked, options, members[i].name, members[i].type, members[i].words) < 0) return -1;
     return 0;
 }
 
@@ -643,18 +544,18 @@ JSValue d_gpu_canvas_context(os64_dom_t *dom, JSContext *ctx, DValue *e, JSValue
  * nothing here is a GPUDevice; the members before it by name are read. */
 static JSValue context_configure(JSContext *ctx, int argc, JSValueConst *argv)
 {
-    static const DAsked asked = {"configure", "GPUCanvasContext", "GPUCanvasConfiguration"};
-    if (argc < 1) return too_few(ctx, &asked, 1, argc);
-    if (!JS_IsObject(argv[0])) return not_of_type(ctx, &asked);
-    if (member_read(ctx, &asked, argv[0], "alphaMode", "GPUCanvasAlphaMode", kAlphaModes) < 0 ||
-        member_read(ctx, &asked, argv[0], "colorSpace", "PredefinedColorSpace", kColorSpaces) < 0)
+    static const DAsked asked = {"configure", "GPUCanvasContext", "GPUCanvasConfiguration", NULL};
+    if (argc < 1) return d_asked_too_few(ctx, &asked, 1, argc);
+    if (!JS_IsObject(argv[0])) return d_asked_not_of_type(ctx, &asked);
+    if (d_asked_read(ctx, &asked, argv[0], "alphaMode", "GPUCanvasAlphaMode", kAlphaModes) < 0 ||
+        d_asked_read(ctx, &asked, argv[0], "colorSpace", "PredefinedColorSpace", kColorSpaces) < 0)
         return JS_EXCEPTION;
     JSValue device = d_dictionary_get(ctx, argv[0], "device");
     if (JS_IsException(device)) return device;
     bool absent = JS_IsUndefined(device);
     JS_FreeValue(ctx, device);
-    return member_refused(ctx, &asked, "device", absent ? "Required member is undefined."
-                                                        : "Failed to convert value to 'GPUDevice'.");
+    return d_asked_member_refused(ctx, &asked, "device", absent ? "Required member is undefined."
+                                                                : "Failed to convert value to 'GPUDevice'.");
 }
 
 JSValue d_gpu_context_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)

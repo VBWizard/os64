@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- Notification's capture: the answers of a window and of a worker, posted to the
+     server that served this page (README.md says how it is run). -->
+<meta charset="utf-8"><title>Notification's answers</title>
+<pre id="out">asking</pre>
+<script src="notification_answers.js"></script>
+<script>
+notification_answers('window', function (rows) {
+    var worker = new Worker(URL.createObjectURL(new Blob(['importScripts(' + JSON.stringify(new URL('notification_answers.js', location).href) +
+        ");notification_answers('worker',function(rows){postMessage(rows)});"])));
+    worker.onmessage = function (e) {
+        var text = rows.concat(e.data).join('\n') + '\n';
+        document.getElementById('out').textContent = text;
+        fetch('rows', {method: 'POST', body: text});
+    };
+});
+</script>
