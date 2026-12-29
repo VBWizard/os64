@@ -223,6 +223,10 @@ Keying on the address is also the standard's answer for a changed `href`:
 a new fetch is a new event. Keying on the element keeps two links with one
 href (which share a parse through `sheet_fetch`'s reuse) each told.
 
+One thing makes the same address a new fetch: a link whose `disabled`
+attribute was put on and taken off. Its new entry copies no `told`, and a
+verdict that comes for the older request is not told (SHEET_RULES.md § 8.4).
+
 ### 3.4 A page that has no runtime yet
 
 The brief asks for a rule at the drain: with no runtime, fire only at an

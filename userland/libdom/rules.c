@@ -24,12 +24,20 @@
  *
  * A `style` or `link` element's sheet object stands for its element's sheet
  * until that sheet is made again, which CSSOM does at every update of the
- * element's style block: its children or text change, its media, title or
- * type is set or removed, or it or a shadow-including ancestor is taken out
- * of its tree. Then the object is DETACHED: the element no longer names it,
- * its ownerNode reads null, it keeps the rules it had, and the element's
- * next `sheet` is a new object. The document's listener does that
- * (sheet_watch): it only moves pointers, as a listener must.
+ * element's style block: a `style`'s children or text change or its type is
+ * set or removed; a `link`'s disabled is put on, its href or type takes
+ * another value or it stops naming a sheet; or either, or a
+ * shadow-including ancestor of it, is taken out of its tree. A media or
+ * title is a reference to the attribute (HTML § 4.2.6), so writing one
+ * makes no new sheet. Then the object is DETACHED: the element no longer
+ * names it, its ownerNode reads null, it keeps the rules it had, and the
+ * element's next `sheet` is a new object. The document's listener does that
+ * (sheet_watch), and it only moves pointers.
+ *
+ * A sheet's DISABLED FLAG (CSSOM § 6.1) lives here too, for an element's
+ * sheet and a constructed one alike: the host leaves a sheet with it set
+ * out of the cascade. It goes with the object, so a sheet made again starts
+ * enabled, and a rule changed or a text replaced leaves it as it was.
  *
  * Rules and lists are views (VIEWS, internal.h): a rule's wrapper holds its
  * sheet while it is listed (it IS parentStyleSheet), the list holds its
@@ -55,13 +63,15 @@ struct DRule {
 };
 
 /* A sheet's rules, on its entry (DValueMore.rules): an element's sheet's
- * made with the sheet, a constructed sheet's at its first rule call. */
+ * made with the sheet, a constructed sheet's when a rule call or its
+ * disabled flag first needs them. */
 struct DSheetRules {
     struct DRule **rule;
     size_t n, cap;
     bool read;                          /* false: no records from the text yet (Unread) */
     bool changed;                       /* a script inserted, deleted or edited a rule */
     bool detached;                      /* its element's sheet was made again */
+    bool disabled;                      /* CSSOM's disabled flag */
     garb_reading_t how;                 /* its document's reading, taken when it was made */
     uint64_t key, generation;           /* an element's sheet's; a constructed one's are its DSheetText's */
     char *joined;                       /* the host's text, made when it asks */
@@ -300,7 +310,8 @@ static uint64_t sheet_generation(const DValue *sheet, const struct DSheetRules *
     return generation;
 }
 
-/* The sheet's tree learns that what its sheets say changed: the root of
+/* The sheet's tree learns that what its sheets say, or which of them
+ * apply, changed: the root of
  * the element's tree (the document or a shadow root), or every root
  * adopting a constructed sheet, each only when it is a root a host reads:
  * the window's document, or a shadow root its host connects to it. A sheet
@@ -328,8 +339,27 @@ static void sheet_changed(DValue *sheet, struct DSheetRules *r)
     sheet_touch(sheet, r);
 }
 
+bool d_sheet_disabled(const DValue *sheet)
+{
+    const struct DSheetRules *r = d_more_peek(sheet)->rules;
+    return r != NULL && r->disabled;
+}
+
+/* Setting the value the flag has moves no version, so the host rebuilds
+ * nothing for it. The rules' generation stays: the sheet's text is what it
+ * was, and the host keeps its parse. */
+int d_sheet_set_disabled(JSContext *ctx, DValue *sheet, bool disabled)
+{
+    if (d_sheet_disabled(sheet) == disabled) return 0;
+    struct DSheetRules *r = rules_of(ctx, sheet);
+    if (r == NULL) return -1;
+    r->disabled = disabled;
+    sheet_touch(sheet, r);
+    return 0;
+}
+
 /* Every listed rule out, the records as if never read: what replace and
- * replaceSync do to a constructed sheet's rules. */
+ * replaceSync do to a constructed sheet's rules. Its disabled flag stays. */
 void d_sheet_rules_reset(os64_dom_t *dom, DValue *sheet)
 {
     struct DSheetRules *r = d_more_peek(sheet)->rules;
@@ -881,8 +911,8 @@ static void owned_take(DValue *sheet, struct DSheetRules *r)
 }
 
 /* The node's sheet object stops being its sheet. Pointers only: this runs
- * inside the listener, which may not allocate, call the engine or let go
- * of a hold (a release may free a node). */
+ * inside the listener with the removed run marked, so it does not allocate,
+ * call the engine or let go of a hold (a release may free a node). */
 static void sheet_detach(os64_dom_t *dom, const os64_html_node_t *node)
 {
     os64_html_set_binding(node, (uint8_t)(node->binding & ~D_BINDING_SHEET));
@@ -914,12 +944,31 @@ static bool in_run(const os64_html_node_t *node)
     return false;
 }
 
+/* Whether an ATTR record gives its element another sheet. A `style`'s
+ * `type`, whatever it is set to. A `link`'s `disabled`, which while it is
+ * there leaves the link with no sheet; a `href` or `type` with another
+ * value than it had (one written as it was is the same sheet, as other
+ * browsers have it); and any attribute whose change left the link naming no
+ * sheet, `rel` among them. */
+static bool attribute_makes_again(const os64_html_change_t *change)
+{
+    const char *name = change->attr_local != NULL ? change->attr_local : change->attr_name;
+    if (change->attr_ns != NULL || name == NULL) return false;
+    const os64_html_node_t *node = change->target;
+    if (!link_element(node)) return os64_streq(name, "type");
+    if (os64_streq(name, "disabled") || !os64_page_names_sheet(node)) return true;
+    if (!os64_streq(name, "href") && !os64_streq(name, "type")) return false;
+    const os64_html_attr_t *now = os64_html_attr_ns(node, NULL, name);
+    if (now == NULL || change->attr_old == NULL) return true;
+    return os64_strlen(now->value) != change->attr_old_len ||
+           os64_memcmp(now->value, change->attr_old, change->attr_old_len) != 0;
+}
+
 /* What makes an owned sheet's element's sheet again. A record names one
  * only through a node with D_BINDING_SHEET, the element whose sheet this
  * binding owns: the target of a CHILDREN or ATTR record, or a TEXT
  * record's target's parent. That bit is read before anything else, so a
- * record about any other node costs a load. A link's sheet is made again
- * only when the link leaves its tree (DEBTS.md books href and rel).
+ * record about any other node costs a load.
  *
  * A removal walks: the removed run is marked (D_BINDING_SHEET_RUN), each
  * owned sheet's element climbs its shadow-including ancestors until it
@@ -943,10 +992,7 @@ static void sheet_watch(os64_dom_t *dom, const os64_html_change_t *change)
         return;
     }
     if (change->kind == OS64_HTML_CHANGE_ATTR) {
-        const char *name = change->attr_local != NULL ? change->attr_local : change->attr_name;
-        if ((target->binding & D_BINDING_SHEET) && !link_element(target) && change->attr_ns == NULL &&
-            name != NULL && (os64_streq(name, "media") || os64_streq(name, "title") || os64_streq(name, "type")))
-            sheet_detach(dom, target);
+        if ((target->binding & D_BINDING_SHEET) && attribute_makes_again(change)) sheet_detach(dom, target);
         return;
     }
     if (change->kind != OS64_HTML_CHANGE_CHILDREN) return;
@@ -1025,9 +1071,56 @@ bool os64_dom_sheet_text(const os64_dom_t *dom, const os64_html_node_t *node, os
     DValue *sheet = record != NULL ? d_more_peek(record)->sheet : NULL;
     struct DSheetRules *r = sheet != NULL ? sheet->more->rules : NULL;
     if (r == NULL || !r->changed) return false;
-    *out = (os64_dom_adopted_sheet_t){r->key, r->generation, NULL, 0};
+    *out = (os64_dom_adopted_sheet_t){r->key, r->generation, NULL, 0, r->disabled};
     (void)d_sheet_rules_joined(sheet, &out->text, &out->length);
     return true;
+}
+
+/* The same early out as os64_dom_sheet_text's, for the same reason: the
+ * host asks for every sheet at every layout. */
+bool os64_dom_sheet_disabled(const os64_dom_t *dom, const os64_html_node_t *node)
+{
+    if (node == NULL || !(node->binding & D_BINDING_SHEET)) return false;
+    DValue *record = dom != NULL ? d_find((os64_dom_t *)dom, node) : NULL;
+    DValue *sheet = record != NULL ? d_more_peek(record)->sheet : NULL;
+    return sheet != NULL && d_sheet_disabled(sheet);
+}
+
+/* ── Links enabled ───────────────────────────────────────────────────── */
+
+/* A link whose `disabled` goes has its sheet fetched again (HTML's `stylesheet`
+ * link type), and one that had it put on and taken off in one task looks, once the
+ * task is over, as it did before. So the version of each link's last
+ * enabling is kept, and the host tells by it a sheet it asked for since
+ * from one it asked for before. A row names its link by address alone: a
+ * link made where a freed one was finds a version older than itself. With
+ * no memory for a row the link keeps the sheet it had. */
+void d_link_changed(os64_dom_t *dom, const os64_html_change_t *change)
+{
+    if (change->kind != OS64_HTML_CHANGE_ATTR || !link_element(change->target) || change->attr_ns != NULL ||
+        change->attr_old == NULL || !os64_streq(change->attr_name, "disabled") ||
+        os64_html_attr_ns(change->target, NULL, "disabled") != NULL)
+        return;
+    size_t i = 0;
+    while (i < dom->nlinks_enabled && dom->links_enabled[i].node != change->target) i++;
+    if (i == dom->links_enabled_cap) {
+        size_t cap = i != 0 ? i * 2 : 4;
+        struct DLinkEnabled *rows = d_alloc_kind(dom, cap * sizeof(*rows), OS64_DOM_MEM_OTHER);
+        if (rows == NULL) return;
+        if (i != 0) os64_memcpy(rows, dom->links_enabled, i * sizeof(*rows));
+        d_free(dom, dom->links_enabled);
+        dom->links_enabled = rows;
+        dom->links_enabled_cap = cap;
+    }
+    if (i == dom->nlinks_enabled) dom->nlinks_enabled++;
+    dom->links_enabled[i] = (struct DLinkEnabled){change->target, change->version};
+}
+
+uint64_t os64_dom_link_enabled(const os64_dom_t *dom, const os64_html_node_t *link)
+{
+    for (size_t i = 0; dom != NULL && i < dom->nlinks_enabled; i++)
+        if (dom->links_enabled[i].node == link) return dom->links_enabled[i].version;
+    return 0;
 }
 
 /* A Changed sheet's text is its rules' joined or none, never the text it
@@ -1081,6 +1174,9 @@ void d_rules_free_all(os64_dom_t *dom)
     dom->rules = NULL;
     d_free(dom, dom->owned_sheets);
     dom->owned_sheets = NULL;
+    d_free(dom, dom->links_enabled);
+    dom->links_enabled = NULL;
+    dom->nlinks_enabled = dom->links_enabled_cap = 0;
 }
 
 /* ── Installation ────────────────────────────────────────────────────── */

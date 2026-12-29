@@ -2949,12 +2949,16 @@ texts joined (`os64_dom_sheet_text` for an element's,
 cannot be made, never the text it had before, and each change touches
 the sheet's tree when a host reads it (a made document's is not
 touched). A `style`'s sheet is made again (the old object Detached:
-no `ownerNode`, its rules kept) when its text, `media`, `title` or `type`
-changes or it leaves its tree; a link's only when it leaves. The
+no `ownerNode`, its rules and disabled flag kept) when its text or `type`
+changes or it leaves its tree; a link's when its `disabled` is put on, its
+`href` or `type` takes another value, or it stops naming a sheet. The
 document's mutation listener does it, registered at the binding's first
 sheet object, so a page that never reads `sheet` pays nothing; it moves
 pointers alone. A linked sheet's rules throw SecurityError (libdom has
-none of its text).
+none of its text). A sheet's `disabled` is a flag beside its rules, which
+a `style`'s `disabled` reads and writes and the host asks for at each
+layout (`os64_dom_sheet_disabled`; SHEET_RULES.md § 8);
+`os64_dom_link_enabled` tells the host when to fetch a link's sheet again.
 
 **The validity row** (`validity.c`, naming ValidityState and oninvalid on
 window; MODERN_WEB.md § 0f's P4a). libpage judges a control

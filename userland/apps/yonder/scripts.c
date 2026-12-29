@@ -5918,6 +5918,16 @@ bool yonder_scripts_sheet_text(const yonder_scripts_t *s, const os64_html_node_t
     return s != NULL && s->dom != NULL && os64_dom_sheet_text(s->dom, node, out);
 }
 
+bool yonder_scripts_sheet_disabled(const yonder_scripts_t *s, const os64_html_node_t *node)
+{
+    return s != NULL && s->dom != NULL && os64_dom_sheet_disabled(s->dom, node);
+}
+
+uint64_t yonder_scripts_link_enabled(const yonder_scripts_t *s, const os64_html_node_t *link)
+{
+    return s != NULL && s->dom != NULL ? os64_dom_link_enabled(s->dom, link) : 0;
+}
+
 uint64_t yonder_scripts_storage_due(const yonder_scripts_t *s)
 {
     if (s == NULL)
