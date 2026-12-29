@@ -488,6 +488,10 @@ static void real_fonts(const char *dir)
             CHECK(plan && other->file->plans[2]==plan && b->view.glyph_count==1);
             CHECK(b->images[0]!=a->images[1] && b->view.glyphs[0].glyph_index==5044);
             os64_text_font_release(other);
+            os64_font_face_info_t actual;
+            CHECK(!os64_text_glyph_font_info(b,0,&actual) && !strcmp(actual.family,"DejaVu Sans"));
+            CHECK(os64_text_glyph_font_info(b,1,&actual)==OS64_FONT_BAD_ARGUMENT && !actual.family[0]);
+            CHECK(os64_text_glyph_font_info(b,0,NULL)==OS64_FONT_BAD_ARGUMENT);
             glyph_outlines_match_run(b);
             os64_text_run_release(a);os64_text_run_release(b);
         }

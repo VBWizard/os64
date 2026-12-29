@@ -335,6 +335,14 @@ left eight blank advances. Clicking the first gear navigated to `#hit`.
 This checks a local link, leaving signed-in account actions to the
 separate live test.
 
+For a frame check, put `tools/pages/testframe.html` beside the guest
+page and open it with frames and diagnostics enabled. In QEMU both rows
+rendered as icons. After closing the window the record still paired
+`SymbolsTT` and `SymbolsW` with `Material Icons (joined ASCII)` in frame
+1 and reported open SFNT and WOFF files. The local page exercises known
+fonts. The live menu needs a separate check of what its frame requested
+and which face supplied its glyphs.
+
 The scripted browser fixture uses a synthetic face whose `fi` replacement
 is wider than its source. It checks arrival, emergency wrapping and
 CSS overrides. A live DOM range over the first letter measures 12 px,
@@ -342,12 +350,14 @@ CSS overrides. A live DOM range over the first letter measures 12 px,
 The same range continues to refer to the original characters.
 
 The local sanitizer runs included leak checks. The real text suite passed
-20,331 checks, web fonts passed 396, and libflow passed 2,057,523.
+20,340 checks, web fonts passed 396, and libflow passed 2,057,523.
 The CSS declaration suite passed 862 cases. Both target and sanitized
 JavaScript engines passed 1,937 DOM member and 653 Canvas checks each.
-The scripted Yonder suite passed 37,061 checks with frames off and
-78,306 with frames on. The native build and guest used a matched set
-of libraries from the same worktree.
+The scripted Yonder suite at `51a419f0c` passed 37,061 checks with frames
+off and 78,306 with frames on. With frame font reporting, the focused
+frame font suite passed 12 checks with frames off and 151 with frames on.
+The native build and guest used a matched set of libraries from the
+same worktree.
 
 ## Implementation board
 
@@ -366,5 +376,7 @@ of libraries from the same worktree.
 | L3.3 Test host integration and build native binaries | Verified locally | — |
 | L4 Product proof | In progress | — |
 | L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | — |
-| L4.2 Check hardware and the live menu separately | Pending | — |
+| L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu still shows names | — |
 | L4.3 Measure full layout before and after with real fonts. ADDED 2026-12-29 for review of heavy-page cost | Verified locally | — |
+| L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Implemented, awaiting live capture | — |
+| L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | — |

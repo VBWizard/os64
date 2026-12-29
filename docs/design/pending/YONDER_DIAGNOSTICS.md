@@ -531,6 +531,34 @@ gets plain lines for its fonts at every write, after `sheets:`:
   refused again) owes the write too. The departure write is made before
   the page's fonts are let go, so it names them too.
 
+#### Frame fonts
+
+The root's `fonts` section describes its own document. Look for
+`frame font <n>` alongside `frame <n> pictures` to check a child, including
+a nested one. The frame number and origin identify the document. The
+snapshot reads retained layout and existing font tables without resolving
+fonts again. It refreshes when the record observes a page with children,
+including just before departure tears down those children. A root
+without children keeps its last snapshot.
+
+- `face <i> source <k>` shows the CSS family, a skipped format or local
+  source, an unresolved address, absence from the table, or the file
+  state. Sources stop at the first pending, held or open file. A file can
+  serve several rules. Its state says nothing about which glyphs won.
+  A range miss is against the frame's retained character census.
+- `sample <j>` pairs the first named family in the style with the face
+  that supplied a retained run's first glyph. A space can use a fallback
+  even when a neighboring run joins correctly. A marker has no face.
+  `(joined ASCII)` marks one placement covering several ASCII bytes.
+  Runs requesting just a generic family are omitted. Family names are
+  limited to 96 bytes on the CSS side and format hints to 32 bytes.
+  The lines omit actual run text, source URLs and detailed fetch errors.
+  They do not change the badge's missing or failed counts.
+- The snapshot visits up to 24 laid-out or styled frames, 64 sources,
+  4,096 boxes and 48 distinct samples overall, with up to 12 samples per
+  frame. It notes when an overall limit is reached. For a menu opened
+  after load, leave the page with the menu still present to capture it.
+
 #### The fonts record's state, and when each part is true
 
 Written after six review rounds had each found a part of this the slice

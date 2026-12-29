@@ -407,6 +407,23 @@ static void text_bounds_union(os64_geometry_bounds_t *a,os64_geometry_bounds_t b
     if(b.x_max>a->x_max)a->x_max=b.x_max;
     if(b.y_max>a->y_max)a->y_max=b.y_max;
 }
+static os64_text_font_t *glyph_font(const os64_text_run_t *run, size_t i)
+{
+    uint64_t identity=run->view.glyphs[i].font_identity;
+    for (size_t f=0;f<run->font_count;f++)
+        if (run->fonts[f]->identity==identity) return run->fonts[f];
+    return NULL;
+}
+
+os64_font_status_t os64_text_glyph_font_info(const os64_text_run_t *run, size_t glyph,
+    os64_font_face_info_t *out)
+{
+    if (out) *out=(os64_font_face_info_t){0};
+    if (!run || !out || glyph>=run->view.glyph_count) return OS64_FONT_BAD_ARGUMENT;
+    const os64_text_font_t *font=glyph_font(run,glyph);
+    return font?os64_text_font_info(font,out):OS64_FONT_MISSING;
+}
+
 /* Glyph `i` of the run, its contours offset by v->x, v->y, its bounds
  * united into *bounds. */
 static os64_font_status_t text_glyph_contours(const os64_text_run_t *run,size_t i,TextOutline *v,
@@ -414,8 +431,7 @@ static os64_font_status_t text_glyph_contours(const os64_text_run_t *run,size_t 
 {
     const os64_font_backend_t *backend=run->context->backend;
     const os64_text_placement_t *g=&run->view.glyphs[i];
-    os64_text_font_t *font=NULL;
-    for(size_t f=0;f<run->font_count;++f)if(run->fonts[f]->identity==g->font_identity){font=run->fonts[f];break;}
+    os64_text_font_t *font=glyph_font(run,i);
     if(font&&font->face) {
         if(backend->struct_size<offsetof(os64_font_backend_t,outline)+sizeof(backend->outline)||!backend->outline)return OS64_FONT_UNSUPPORTED;
         os64_geometry_bounds_t b;

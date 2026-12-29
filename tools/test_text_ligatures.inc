@@ -138,6 +138,10 @@ static void ligature_cases(void)
     CHECK(os64_text_selection(r,1,4,&box)==OS64_FONT_BAD_ARGUMENT);
     CHECK(!os64_text_selection(r,0,4,&box) && box.x1==448);
     os64_text_run_release(r);
+    r=shaped(font,"?",3);
+    os64_font_face_info_t info;
+    CHECK(os64_text_glyph_font_info(r,0,&info)==OS64_FONT_MISSING && !info.family[0]);
+    os64_text_run_release(r);
     r=shaped(font,"iWV",3);
     CHECK(r->view.glyph_count==2 && r->view.glyphs[1].x==384 && r->view.carets[1].x==384);
     os64_text_run_release(r);
