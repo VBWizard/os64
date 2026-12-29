@@ -372,6 +372,27 @@ frame font suite passed 12 checks with frames off and 156 with frames on.
 The native build and guest used a matched set of libraries from the
 same worktree.
 
+### Independent live check
+
+Open [Ligature Symbols](https://kudakurage.com/ligature_symbols/) and
+compare the Symbol and Ligature columns. The first four names should
+produce a grid, two sheets, scissors and a backspace key. Their names
+should remain readable in the next column. This exercises standard
+`liga` with a type 4 lookup, complementing the local `rlig` example.
+
+On 2026-12-29 Yonder build `02799663c` in QEMU rendered those icons
+over HTTPS. The page record showed one open font, `LigatureSymbols-2.11.woff`
+(62,636 bytes), and a separate HTTP picture refused as mixed content.
+The WOFF SHA-256 was
+`ab5a938f65700707f296114aa7c3ac2cee482099ddb4b208097b368c6067273b`.
+For a separate host check, shape the text of each nonempty Symbol cell at
+24 px with both ligature features enabled. Compare its single visible
+glyph with the same face's character map entry for the hexadecimal
+Unicode column. All 239 rows matched in both the unpacked WOFF and the
+site's TrueType alternative. With features off, the first four names
+gave 5, 4, 3 and 9 placements respectively. This check leaves Google
+Symbols acceptance open for S9b.
+
 ## Implementation board
 
 | Slice and tasks | Status | PR |
@@ -394,3 +415,4 @@ same worktree.
 | L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Verified on hardware, WOFF2 skipped and DejaVu Sans used | — |
 | L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | — |
 | L4.6 Prioritize sources for sampled families across frames. ADDED 2026-12-29 because 73 faces in an earlier frame exhausted the source report before the menu | Passed on host and in QEMU | — |
+| L4.7 Check an independent live icon font. ADDED 2026-12-29 to verify standard ligatures while the profile menu awaits WOFF2 | Passed in QEMU and on host, hardware check pending | — |
