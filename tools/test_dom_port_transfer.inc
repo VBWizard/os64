@@ -175,7 +175,7 @@ static void pt_structured_clone(PtWindow *w)
         "const z=new MessageChannel();z.port1.close();text(()=>structuredClone(0,{transfer:[z.port1]}),'a closed port',"
         "'A MessagePort that is closed or transferred cannot be transferred');"
         "text(()=>structuredClone(0,{transfer:[copy.p,copy.p]}),'twice','An object is in the transfer list twice');"
-        "text(()=>structuredClone(0,{transfer:[{}]}),'an object','Only an ArrayBuffer or a MessagePort can be transferred');"
+        "text(()=>structuredClone(0,{transfer:[{}]}),'an object','Only an ArrayBuffer, an ImageBitmap or a MessagePort can be transferred');"
         "text(()=>copy.p.postMessage(0,[copy.p]),'itself','A port cannot transfer itself');"
         "const y=new MessageChannel();let caught=false;try{structuredClone([y.port1,()=>1],{transfer:[y.port1]})}catch(e){caught=true}"
         "assert(caught&&structuredClone(0,{transfer:[y.port1]})===0,'a refused clone ships nothing');"
