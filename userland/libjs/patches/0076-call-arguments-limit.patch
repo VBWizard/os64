@@ -1,0 +1,90 @@
+# A list spread into a call, or handed to apply, Reflect.apply or
+# Reflect.construct, holds up to 120,000 values, where JS_MAX_LOCAL_VARS
+# (65,534) bounded it. The list was on the heap already, and a callee copies
+# to the stack only the arguments it declares. A bound function copied every
+# one there: past 1,024 it joins its values and the call's on the heap,
+# which is what keeps a list of a page's length off the stack.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -208,6 +208,13 @@
+ /* the variable and scope indexes must fit on 16 bits. The (-1) and
+    ARG_SCOPE_END values are reserved. */
+ #define JS_MAX_LOCAL_VARS 65534
++/* os64: how many values a list spread into a call may hold. The list is on
++   the heap, and a callee copies to the stack no more of it than the
++   arguments it declares, which JS_MAX_LOCAL_VARS bounds. */
++#define JS_MAX_CALL_ARGS 120000
++/* os64: a bound function joins its values and the call's on the stack up to
++   this many, and on the heap past it. */
++#define JS_BOUND_STACK_ARGS 1024
+ #define JS_STACK_SIZE_MAX 65534
+ #define JS_STRING_LEN_MAX ((1 << 30) - 1)
+ 
+@@ -20968,15 +20975,27 @@
+ {
+     JSObject *p;
+     JSBoundFunction *bf;
+-    JSValueConst *arg_buf, new_target;
++    JSValueConst *arg_buf, *arg_heap, new_target;
++    JSValue ret;
+     int arg_count, i;
+ 
+     p = JS_VALUE_GET_OBJ(func_obj);
+     bf = p->u.bound_function;
+     arg_count = bf->argc + argc;
+-    if (js_check_stack_overflow(ctx->rt, sizeof(JSValue) * arg_count))
+-        return JS_ThrowStackOverflow(ctx);
+-    arg_buf = alloca(sizeof(JSValue) * arg_count);
++    arg_heap = NULL;
++    if (unlikely(arg_count > JS_BOUND_STACK_ARGS)) {
++        /* A chain of bound functions meets no other check on its way. */
++        if (js_check_stack_overflow(ctx->rt, 0))
++            return JS_ThrowStackOverflow(ctx);
++        arg_heap = js_malloc(ctx, sizeof(JSValue) * arg_count);
++        if (!arg_heap)
++            return JS_EXCEPTION;
++        arg_buf = arg_heap;
++    } else {
++        if (js_check_stack_overflow(ctx->rt, sizeof(JSValue) * arg_count))
++            return JS_ThrowStackOverflow(ctx);
++        arg_buf = alloca(sizeof(JSValue) * arg_count);
++    }
+     for(i = 0; i < bf->argc; i++) {
+         arg_buf[i] = bf->argv[i];
+     }
+@@ -20987,12 +21006,15 @@
+         new_target = this_obj;
+         if (js_same_value(ctx, func_obj, new_target))
+             new_target = bf->func_obj;
+-        return JS_CallConstructor2(ctx, bf->func_obj, new_target,
+-                                   arg_count, arg_buf);
++        ret = JS_CallConstructor2(ctx, bf->func_obj, new_target,
++                                  arg_count, arg_buf);
+     } else {
+-        return JS_Call(ctx, bf->func_obj, bf->this_val,
+-                       arg_count, arg_buf);
++        ret = JS_Call(ctx, bf->func_obj, bf->this_val,
++                      arg_count, arg_buf);
+     }
++    if (unlikely(arg_heap != NULL))
++        js_free(ctx, arg_heap);
++    return ret;
+ }
+ 
+ /* argument of OP_special_object */
+@@ -45435,13 +45457,12 @@
+     }
+     if (js_get_length64(ctx, &len64, array_arg))
+         return NULL;
+-    if (len64 > JS_MAX_LOCAL_VARS) {
+-        // XXX: check for stack overflow?
++    if (len64 > JS_MAX_CALL_ARGS) {
+         if (js_v8(ctx))
+             JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);
+         else
+             JS_ThrowRangeError(ctx, "too many arguments in function call (only %d allowed)",
+-                               JS_MAX_LOCAL_VARS);
++                               JS_MAX_CALL_ARGS);
+         return NULL;
+     }
+     len = len64;

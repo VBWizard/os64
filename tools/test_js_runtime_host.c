@@ -3592,7 +3592,7 @@ static void stack_overflow_cases(void)
             check(said, "a stack that runs out is a RangeError in its dialect's words");
         }
         snprintf(expected, sizeof(expected), "true RangeError: %s",
-                 v8 ? words : "too many arguments in function call (only 65534 allowed)");
+                 v8 ? words : "too many arguments in function call (only 120000 allowed)");
         for (size_t i = 0; i < sizeof(kMany) / sizeof(kMany[0]); i++) {
             snprintf(source, sizeof(source),
                      "var A=new Array(200000).fill(65);try{%s;return 'no error'}"
@@ -3625,6 +3625,190 @@ static void stack_overflow_cases(void)
               "and the next parse says what is wrong with its own source");
     }
     os64_js_destroy(runtime);
+}
+
+/* The engine's bytes charged against its limit, as a call sees them. */
+static JSValue heap_during_call(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv)
+{
+    (void)this_value; (void)argc; (void)argv;
+    JSMemoryUsage usage;
+    JS_ComputeMemoryUsage(JS_GetRuntime(ctx), &usage);
+    return JS_NewInt64(ctx, usage.malloc_size);
+}
+
+/* How many arguments a call takes, each way a page hands it a list. */
+static void argument_limit_cases(void)
+{
+    enum { MOST = 120000 };
+    /* Each answers how many of A's values its callee saw. A's last value is
+     * its length, so Math.max says the list came whole. */
+    static const char *const kForms[] = {
+        "Math.max.apply(null,A)", "Math.max(...A)", "[].push(...A)", "[].concat(...A).length",
+        "String.fromCharCode.apply(null,A).length",
+        "String.fromCharCode.apply(null,new Uint8Array(A.length)).length",
+        "(function(){return arguments.length}).apply(null,A)",
+        "(function(a,b){return arguments.length}).apply(null,A)",
+        "(function(...r){return r.length})(...A)",
+        "(function(...r){return Math.max(...r)})(...A)",
+        "(function*(){yield arguments.length})(...A).next().value",
+        "(function(){return arguments.length-1}).bind(null,1).apply(null,A)",
+        "(function(){return arguments.length-2}).bind(null,1).bind(null,2)(...A)",
+        "Math.max.bind(null,1).apply(null,A)",
+        "new (class{constructor(){this.n=arguments.length}})(...A).n",
+        "new (class extends class{constructor(){this.n=arguments.length}}{})(...A).n",
+        "new (function(){this.n=arguments.length-1}.bind(null,1))(...A).n",
+        "new Array(...A).length",
+        "Reflect.apply(Math.max,null,A)", "Reflect.construct(Array,A).length",
+        "(new Proxy(function(){return arguments.length},{}))(...A)",
+        "(new Proxy(function(){},{apply(t,s,a){return a.length}}))(...A)",
+    };
+    /* A bound function's joined list: every value, in its order, on both
+     * sides of the count where the list leaves the stack. */
+    static const struct { const char *name, *body, *expected; } kBound[] = {
+        {"the joined list, about its edge",
+         "return [1022,1023,1024,1025,5000].map(function(n){"
+         "var f=function(){for(var i=0;i<arguments.length;i++)if(arguments[i]!==i)return 'wrong at '+i;return arguments.length};"
+         "return f.bind.apply(f,[null].concat(I(0,400)))(...I(400,n))}).join()", "1022,1023,1024,1025,5000"},
+        {"a constructor's new.target and this",
+         "function X(){this.n=arguments.length;this.t=new.target===X}var B=X.bind(null,1),x=new B(...I(0,3000));"
+         "return x.n+' '+x.t+' '+(x instanceof X)", "3001 true true"},
+        {"its this value", "return function(){return this.a+arguments.length}.bind({a:1})(...I(0,3000))", "3001"},
+        {"what it throws", "try{(function(){throw new TypeError('own '+arguments.length)}).bind(null,1)(...I(0,3000))}"
+         "catch(e){return e.name+': '+e.message}", "TypeError: own 3001"},
+        {"a list its callee empties", "var a=I(0,3000);return function(){a.length=0;return arguments[2999]}.bind(null)(...a)", "2999"},
+    };
+    /* A bound function reached again before it returns. A chain's names are
+     * cleared, or each bind's copy of the last one fills the heap. */
+    static const char *const kDeep[] = {
+        "var f=function(){},i;for(i=0;i<50000;i++){Object.defineProperty(f,'name',{value:''});"
+        "f=i?f.bind(null):f.bind.apply(f,[null].concat(I(0,1100)))}f()",
+        "function r(){return b(...a)}var a=I(0,2000),b=r.bind(null,1);r()",
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    config.limits.memory_bytes = 256u << 20;
+    config.limits.execution_ms = 120000;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    char source[900], expected[200];
+    check(execute_fixture(runtime, "function L(n){var a=new Array(n).fill(65);a[n-1]=n;return a}"
+                          "function I(from,to){var a=[];for(;from<to;from++)a.push(from);return a}", &outcome) == OS64_JS_OK,
+          "the argument cases' lists");
+    for (int v8 = 0; v8 < 2; v8++) {
+        if (v8) check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for a call's arguments");
+        for (size_t i = 0; i < sizeof(kForms) / sizeof(kForms[0]); i++) {
+            snprintf(source, sizeof(source), "return [65535,65536,%d].map(function(n){var A=L(n);return n-(%s)}).join()",
+                     MOST, kForms[i]);
+            check(dialect_says(runtime, source, "0,0,0"), "a call takes a list as long as the limit");
+            snprintf(expected, sizeof(expected), "true RangeError: %s", v8 ? "Maximum call stack size exceeded"
+                     : "too many arguments in function call (only 120000 allowed)");
+            snprintf(source, sizeof(source),
+                     "return [%d,1000000].map(function(n){var A=L(n);try{return %s}"
+                     "catch(e){return (e instanceof RangeError)+' '+e.name+': '+e.message}}).filter(function(w){return w!=='%s'}).join()",
+                     MOST + 1, kForms[i], expected);
+            check(dialect_says(runtime, source, ""), "a longer one is a RangeError");
+        }
+        for (size_t i = 0; i < sizeof(kBound) / sizeof(kBound[0]); i++) {
+            bool said = dialect_says(runtime, kBound[i].body, kBound[i].expected);
+            if (!said) fprintf(stderr, "a bound function's long list: %s\n", kBound[i].name);
+            check(said, "a bound function's long list");
+        }
+        snprintf(expected, sizeof(expected), "RangeError: %s 42", v8 ? "Maximum call stack size exceeded" : "stack overflow");
+        for (size_t i = 0; i < sizeof(kDeep) / sizeof(kDeep[0]); i++) {
+            snprintf(source, sizeof(source), "try{(function(){%s})();return 'no error'}"
+                     "catch(e){return e.name+': '+e.message+' '+eval('6*7')}", kDeep[i]);
+            check(dialect_says(runtime, source, expected), "bound functions with long lists end at the stack's end");
+        }
+    }
+    os64_js_destroy(runtime);
+
+    /* The lists are the script heap's: one block for the call's, and one
+     * more for a bound function's. Each is measured against a list of one
+     * value, whose block holds that one. */
+    runtime = create_fixture(&config);
+    if (!runtime) return;
+    context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue global = JS_GetGlobalObject(context);
+    check(JS_SetPropertyStr(context, global, "heap",
+                            JS_NewCFunction(context, heap_during_call, "heap", 0)) == 1, "a call that reads the heap");
+    JS_FreeValue(context, global);
+    snprintf(source, sizeof(source),
+             "var A=new Array(%d).fill(1),B=heap.bind(null),n=(A.length-1)*16,o=[1],"
+             "warm=heap.apply(null,o)+B.apply(null,o),a=heap.apply(null,A)-heap.apply(null,o),b=B.apply(null,A)-B.apply(null,o),after=heap.apply(null,o);"
+             "return [a>=n&&a<n+4096,b>=2*n&&b<2*n+8192,heap.apply(null,o)===after].join()", MOST);
+    check(dialect_says(runtime, source, "true,true,true"), "a call's lists are counted against the script heap");
+    os64_js_destroy(runtime);
+
+    /* Each allocation of a call with a long list, refused in turn: the call
+     * throws, the next one runs, and the teardown finds nothing left. */
+    static const char *const kRefused[] = {
+        "(function(A,f,B){return f.apply(null,A)})",
+        "(function(A,f,B){return B.apply(null,A)})",
+        "(function(A,f,B){return Reflect.construct(B,A).n})",
+    };
+    for (size_t i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        size_t count = 1;
+        unsigned refused = 0;
+        for (size_t cut = 0; cut <= count; cut++) {
+            if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_RECLAIM, OS64_JS_ABI_ID,
+                                             &runtime, &outcome) != OS64_JS_OK || runtime == NULL) {
+                check(false, "refused list fixture constructed");
+                return;
+            }
+            context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+            static const char kSet[] =
+                "[new Array(120000).fill(1),function(){'use strict';if(this)this.n=arguments.length;return arguments.length}]";
+            JSValue set = JS_Eval(context, kSet, sizeof(kSet) - 1, "set.js", JS_EVAL_TYPE_GLOBAL);
+            static const char kBind[] = "(function(f){return f.bind(null,1)})";
+            JSValue bind = JS_Eval(context, kBind, sizeof(kBind) - 1, "bind.js", JS_EVAL_TYPE_GLOBAL);
+            JSValue call = JS_Eval(context, kRefused[i], strlen(kRefused[i]), "call.js", JS_EVAL_TYPE_GLOBAL);
+            JSValue list = JS_GetPropertyUint32(context, set, 0), callee = JS_GetPropertyUint32(context, set, 1);
+            JSValue bound = JS_Call(context, bind, JS_UNDEFINED, 1, (JSValueConst *)&callee);
+            JSValueConst arguments[] = {list, callee, bound};
+            int32_t want = MOST + (i != 0), got = 0;
+            /* The first call makes what the engine leaves until it is asked
+             * for (Function.prototype.apply is one); the lists are the
+             * second's. */
+            JSValue answer = JS_Call(context, call, JS_UNDEFINED, 3, arguments);
+            check(JS_ToInt32(context, &got, answer) == 0 && got == want, "a call with a long list");
+            JS_FreeValue(context, answer);
+            got = 0;
+            size_t start = attempts;
+            if (cut != 0) cut_arm(&engine_cut, attempts + cut);
+            answer = JS_Call(context, call, JS_UNDEFINED, 3, arguments);
+            if (cut != 0) cut_disarm(&engine_cut);
+            if (cut == 0) {
+                count = attempts - start;
+                check(count >= (i == 0 ? 1u : 2u), "a call with a long list asks for its blocks");
+                check(!JS_IsException(answer), "an unrefused call with a long list runs");
+            } else {
+                check(JS_IsException(answer), "a refused list is an exception");
+                if (JS_IsException(answer)) refused++;
+                JSValue error = JS_GetException(context);
+                const char *said = JS_ToCString(context, error);
+                check(said != NULL && strcmp(said, "InternalError: out of memory") == 0,
+                      "the engine's ordinary out of memory");
+                JS_FreeCString(context, said);
+                JS_FreeValue(context, error);
+                answer = JS_Call(context, call, JS_UNDEFINED, 3, arguments);
+            }
+            bool ran = JS_ToInt32(context, &got, answer) == 0 && got == want;
+            if (!ran) fprintf(stderr, "refused list %zu, cut %zu of %zu: then answered %d\n", i, cut, count, (int)got);
+            check(ran, "and the same call runs after it");
+            JS_FreeValue(context, answer);
+            JS_FreeValue(context, bound);
+            JS_FreeValue(context, callee);
+            JS_FreeValue(context, list);
+            JS_FreeValue(context, call);
+            JS_FreeValue(context, bind);
+            JS_FreeValue(context, set);
+            os64_js_teardown_report_t report;
+            os64_js_destroy_report(runtime, &report);
+            check(!report.leaked, "a call with a long list, refused or not, leaves nothing for teardown to find");
+        }
+        check(refused == count, "each of the call's allocations was refused once");
+    }
 }
 
 static void output_cases(void)
@@ -7036,7 +7220,7 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--overflow")) {
-        stack_overflow_cases();
+        stack_overflow_cases(); argument_limit_cases();
         check(live == 0, "stack overflow: native and engine allocations balance");
         printf("libjs stack overflow: %u checks, %u failures\n", checks, failures);
         return failures != 0;
@@ -7278,6 +7462,7 @@ int main(int argc, char **argv)
     address_escape_cases();
     error_wording_cases();
     stack_overflow_cases();
+    argument_limit_cases();
     symbol_dispose_cases();
     legacy_caller_cases();
     regexp_legacy_cases();

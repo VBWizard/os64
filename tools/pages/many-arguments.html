@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Calls with very many arguments</title>
+<style>
+body { font-family: sans-serif; margin: 24px; max-width: 800px; color: #222; background: #fff }
+.row { margin: 8px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
+.good { background: #d8f0d8 } .bad { background: #f6d0d0 }
+.row small { display: block; color: #444; margin-top: 3px }
+#total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
+</style></head><body>
+<h1>Calls with very many arguments</h1>
+<p>A script can hand a whole list to a function in one call. Libraries do it
+with pieces of a file, 65,536 values at a time. Each line below does so with a
+long list, up to yonder's limit of 120,000 values, and then with one that is
+too long, which has to end in an error the page can catch, a
+<b>RangeError</b>.</p>
+<p><b>What to do:</b> wait ten seconds. The box below says <b>PASS</b> and
+every line is green. Then press Reload: the same again. A red line lost some
+of its values or was refused the wrong way. If the page stops answering or
+closes, that is a failure too.</p>
+<div id="total">Working...</div>
+<div id="rows"></div>
+<script>
+// What the page and its worker both ask. Each entry is a name, a call that
+// answers how many values arrived, and what it should answer.
+// The limit is yonder's own. Chrome's is its stack's, so it moves with the
+// call: Chrome 159 refuses the longest lists in a worker and to a bound
+// function, and those lines are red there.
+function cases() {
+    var MOST = 120000;
+    function list(n) { var a = new Array(n).fill(1); a[n - 1] = n; return a; }
+    function count() { return arguments.length; }
+    return [
+        ["A piece of a file, 65,536 bytes, turned into text", function () {
+            return String.fromCharCode.apply(null, new Uint8Array(65536)).length;
+        }, 65536],
+        ["The largest of 120,000 numbers", function () { return Math.max(...list(MOST)); }, MOST],
+        ["120,000 values put on a list at once", function () { return [].push(...list(MOST)); }, MOST],
+        ["120,000 values to a bound function", function () { return count.bind(null)(...list(MOST)); }, MOST],
+        ["120,000 values to a function bound twice", function () {
+            return count.bind(null, 1).bind(null, 2)(...list(MOST));
+        }, MOST + 2],
+        ["One value more than the limit", function () { return count(...list(MOST + 1)); }, "RangeError"],
+        ["A million values", function () { return count(...list(1000000)); }, "RangeError"],
+        ["A million values to a bound function", function () { return count.bind(null)(...list(1000000)); }, "RangeError"],
+        ["120,000 values to a bound function, 300 times with the stack almost gone", function () {
+            var values = list(MOST), bound = count.bind(null, 1), tries = 0, odd = 0;
+            function down() {
+                try { down(); } catch (e) { if (!(e instanceof RangeError)) odd++; }
+                if (tries === 300) return;
+                tries++;
+                try { if (bound(...values) !== MOST + 1) odd++; } catch (e) { if (!(e instanceof RangeError)) odd++; }
+            }
+            down();
+            return tries + " tries, " + odd + " gone wrong";
+        }, "300 tries, 0 gone wrong"]
+    ];
+}
+function ask() {
+    return cases().map(function (one) {
+        var got, says = "";
+        try { got = one[1](); } catch (e) { got = e.name; says = ": " + e.message; }
+        return { name: one[0], right: got === one[2], says: "got " + got + says };
+    });
+}
+var ROWS = cases().length * 2 + 2, seen = 0, good = 0;
+function row(name, right, says) {
+    var box = document.createElement("div"), small = document.createElement("small");
+    box.className = "row " + (right ? "good" : "bad");
+    box.textContent = name;
+    small.textContent = says;
+    box.appendChild(small);
+    document.getElementById("rows").appendChild(box);
+    seen++;
+    if (right) good++;
+}
+function rows(where, answers) {
+    answers.forEach(function (one) { row(where + one.name, one.right, one.says); });
+}
+var text = cases + "\n" + ask + "\npostMessage(ask());\n" +
+    "onmessage = function (event) { postMessage('still here: ' + event.data); };";
+setTimeout(function () {
+    rows("This page: ", ask());
+    var worker = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
+    worker.onmessage = function (event) {
+        if (typeof event.data === "string") {
+            row("The worker answers afterwards", event.data === "still here: hello", event.data);
+            return;
+        }
+        rows("A worker: ", event.data);
+        worker.postMessage("hello");
+    };
+}, 0);
+setTimeout(function () {
+    row("The page still runs its timers and draws", true, "this line is written by a timer");
+    var total = document.getElementById("total"), pass = good === ROWS && seen === ROWS;
+    total.textContent = (pass ? "PASS" : "FAIL") + ": " + good + " of " + ROWS + " lines";
+    total.className = pass ? "good" : "bad";
+}, 8000);
+</script>
+</body></html>

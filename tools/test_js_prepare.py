@@ -148,6 +148,16 @@ class PrepareTests(unittest.TestCase):
                       '            JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);\n'
                       '        else\n'
                       '            JS_ThrowRangeError(ctx, "too many arguments in function call (only %d allowed)",\n', source)
+        # 0076: a call's list has a limit of its own, and a bound function's
+        # long one is on the heap, behind a check of the stack.
+        self.assertIn('    if (len64 > JS_MAX_CALL_ARGS) {\n', source)
+        self.assertNotIn('len64 > JS_MAX_LOCAL_VARS', source)
+        self.assertIn('    if (unlikely(arg_count > JS_BOUND_STACK_ARGS)) {\n'
+                      '        /* A chain of bound functions meets no other check on its way. */\n'
+                      '        if (js_check_stack_overflow(ctx->rt, 0))\n'
+                      '            return JS_ThrowStackOverflow(ctx);\n'
+                      '        arg_heap = js_malloc(', source)
+        self.assertEqual(source.count('alloca('), 4)
         self.assertIn('                    JS_ThrowTypeError(caller_ctx, js_v8(caller_ctx) ? JS_V8_DERIVED_RETURN :\n',
                       source)
         self.assertIn('    js_internal_error_global(ctx, FALSE);\n', source)

@@ -1874,6 +1874,14 @@ regular expression whose compile runs out of stack is the parse's
 `RangeError` when it is a literal in the source, and a `SyntaxError` from
 the `RegExp` constructor and `compile()`, as in V8.
 
+A list spread into a call, or handed to `apply`, `Reflect.apply` or
+`Reflect.construct`, holds at most 120,000 values (patch 0076). A longer one
+is a `RangeError`, in V8's words for a stack that ran out under the `v8`
+dialect. The list is a block of the runtime's heap, 16 bytes a value, and a
+bound function given more than 1,024 values takes one more, so both count
+against `memory_bytes` and a refused one is the ordinary `InternalError: out
+of memory`.
+
 ### Well-known symbols of explicit resource management
 
 Patch 0056 adds no export. `Symbol.dispose` and `Symbol.asyncDispose` are

@@ -746,3 +746,16 @@ throws it from the parser. To be re-read at every engine update:
   `compile_regexp` in the parser needs the same two lines.
 Covered by the runtime host suite's stack overflow cases and pinned by
 `tools/test_js_prepare.py`.
+
+Patch 0076 lets a call take 120,000 arguments. The number is safe only while
+no callee copies a whole argument list to the native stack. To be re-read at
+every engine update:
+- `JS_CallInternal`, `js_call_c_function` and `js_c_function_data_call` size
+  their `alloca` by what the callee declares, never by `argc`.
+- `js_call_bound_function` joins its values and the call's in a heap block
+  past `JS_BOUND_STACK_ARGS` and frees it on every way out. It checks the
+  stack itself on both paths: `JS_CallInternal` hands a class's call over
+  before its own check, so a chain of bound functions meets no other.
+- A new `alloca` anywhere that `argc` can size breaks the first rule.
+Covered by the runtime host suite's argument cases and pinned by
+`tools/test_js_prepare.py`.
