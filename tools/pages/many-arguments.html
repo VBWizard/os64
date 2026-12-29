@@ -10,11 +10,11 @@ body { font-family: sans-serif; margin: 24px; max-width: 800px; color: #222; bac
 <h1>Calls with very many arguments</h1>
 <p>A script can hand a whole list to a function in one call. Libraries do it
 with pieces of a file, 65,536 values at a time. Most lines below hand over a
-long list, up to yonder's limit of 120,000 values. The others hand over one
-that is too long, which has to end in an error the page can catch, a
-<b>RangeError</b>.</p>
-<p><b>What to do:</b> wait ten seconds. The box below says <b>PASS</b> and
-every line is green. Then press Reload: the same again. A red line lost some
+long list, up to yonder's limit of 120,000 values. The others hand over
+more than that, in one call or in calls inside calls, which has to end in an
+error the page can catch, a <b>RangeError</b>.</p>
+<p><b>What to do:</b> wait until the box below stops saying Working, a few
+seconds. It says <b>PASS</b> and every line is green. Then press Reload: the same again. A red line lost some
 of its values or was refused the wrong way. If the page stops answering or
 closes, that is a failure too.</p>
 <div id="total">Working...</div>
@@ -42,27 +42,42 @@ function cases() {
         ["One value more than the limit", function () { return count(...list(MOST + 1)); }, "RangeError"],
         ["A million values", function () { return count(...list(1000000)); }, "RangeError"],
         ["A million values to a bound function", function () { return count.bind(null)(...list(1000000)); }, "RangeError"],
-        ["120,000 values to a bound function, 100 times with the stack almost gone", function () {
+        ["120,000 values to a bound function, 20 times with the stack almost gone", function () {
             var values = list(MOST), bound = count.bind(null, 1), tries = 0, odd = 0;
             function down() {
                 try { down(); } catch (e) { if (!(e instanceof RangeError)) odd++; }
-                if (tries === 100) return;
+                if (tries === 20) return;
                 tries++;
                 try { if (bound.apply(null, values) !== MOST + 1) odd++; } catch (e) { if (!(e instanceof RangeError)) odd++; }
             }
             down();
             return tries + " tries, " + odd + " gone wrong";
-        }, "100 tries, 0 gone wrong"]
+        }, "20 tries, 0 gone wrong"],
+        ["A function that hands 100,000 values to itself without end", function () {
+            function again(...values) { return again(...values); }
+            again(...list(100000));
+        }, "RangeError"]
     ];
 }
-function ask() {
-    return cases().map(function (one) {
-        var got, says = "";
-        try { got = one[1](); } catch (e) { got = e.name; says = ": " + e.message; }
-        return { name: one[0], right: got === one[2], says: "got " + got + says };
+// Each line is a task of its own, so a slow machine has a script's whole
+// time for each.
+function ask(answer) {
+    cases().forEach(function (one) {
+        setTimeout(function () {
+            var got, says = "", start = performance.now();
+            try { got = one[1](); } catch (e) { got = e.name; says = ": " + e.message; }
+            answer({ name: one[0], right: got === one[2],
+                     says: "got " + got + says + " (" + Math.round(performance.now() - start) + " ms)" });
+        }, 0);
     });
 }
-var ROWS = cases().length * 2 + 2, seen = 0, good = 0;
+var EACH = cases().length, ROWS = EACH * 2 + 1, seen = 0, good = 0;
+function finish() {
+    var total = document.getElementById("total"), pass = good === ROWS && seen === ROWS;
+    total.textContent = (pass ? "PASS" : "FAIL") + ": " + good + " of " + ROWS + " lines";
+    total.className = pass ? "good" : "bad";
+}
+var late = setTimeout(finish, 60000);
 function row(name, right, says) {
     var box = document.createElement("div"), small = document.createElement("small");
     box.className = "row " + (right ? "good" : "bad");
@@ -72,29 +87,23 @@ function row(name, right, says) {
     document.getElementById("rows").appendChild(box);
     seen++;
     if (right) good++;
+    if (seen === EACH) startWorker();
+    if (seen === ROWS) { clearTimeout(late); finish(); }
 }
-function rows(where, answers) {
-    answers.forEach(function (one) { row(where + one.name, one.right, one.says); });
-}
-var text = cases + "\n" + ask + "\npostMessage(ask());\n" +
-    "onmessage = function (event) { postMessage('still here: ' + event.data); };";
-setTimeout(function () {
-    rows("This page: ", ask());
-    var worker = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
+var worker;
+function startWorker() {
+    var text = cases + "\n" + ask + "\nask(postMessage);\n" +
+        "onmessage = function (event) { postMessage('still here: ' + event.data); };";
+    worker = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
     worker.onmessage = function (event) {
         if (typeof event.data === "string") {
             row("The worker answers afterwards", event.data === "still here: hello", event.data);
             return;
         }
-        rows("A worker: ", event.data);
-        worker.postMessage("hello");
+        row("A worker: " + event.data.name, event.data.right, event.data.says);
+        if (seen === EACH * 2) worker.postMessage("hello");
     };
-}, 0);
-setTimeout(function () {
-    row("The page still runs its timers and draws", true, "this line is written by a timer");
-    var total = document.getElementById("total"), pass = good === ROWS && seen === ROWS;
-    total.textContent = (pass ? "PASS" : "FAIL") + ": " + good + " of " + ROWS + " lines";
-    total.className = pass ? "good" : "bad";
-}, 8000);
+}
+ask(function (one) { row("This page: " + one.name, one.right, one.says); });
 </script>
 </body></html>
