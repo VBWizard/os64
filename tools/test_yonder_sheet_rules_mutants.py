@@ -109,6 +109,20 @@ mutants = [
      '            if (link_asked_again(p, sh))\n                return true;\n', ''),
     ('enabled-link-is-asked-for-at-every-table', YONDER,
      '    sh->asked_at = os64_html_version(page_doc(p));\n', ''),
+    ('older-request-is-told', YONDER,
+     '    if (sh->node == NULL || sh->told || p->measuring || link_asked_again(p, sh))',
+     '    if (sh->node == NULL || sh->told || p->measuring)'),
+    ('stream-keeps-an-enabled-links-entry', YONDER,
+     '    sheets_let_go_asked_again(p);\n    int32_t listed', '    int32_t listed'),
+    ('arrival-does-not-wait-for-an-enabled-link', YONDER,
+     '    sheets_let_go_asked_again(fresh);\n    sheets_start(fresh);', '    sheets_start(fresh);'),
+    ('let-go-keeps-the-imports', YONDER,
+     '(sh->importer >= 0 ? sheet_gone(p->sheets[sh->importer]) : link_asked_again(p, sh))',
+     '(sh->importer >= 0 ? false : link_asked_again(p, sh))'),
+    ('let-go-keeps-the-measurement', YONDER,
+     '    // same number comes back when the link\'s lands.\n    measured_forget(page_doc(p));\n',
+     '    // same number comes back when the link\'s lands.\n'),
+    ('let-go-is-counted', YONDER, '        nsheets -= sheet_gone(p->sheets[e]);\n', '        nsheets -= 0;\n'),
 ]
 
 

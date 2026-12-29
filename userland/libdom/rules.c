@@ -32,7 +32,7 @@
  * makes no new sheet. Then the object is DETACHED: the element no longer
  * names it, its ownerNode reads null, it keeps the rules it had, and the
  * element's next `sheet` is a new object. The document's listener does that
- * (sheet_watch): it only moves pointers, as a listener must.
+ * (sheet_watch), and it only moves pointers.
  *
  * A sheet's DISABLED FLAG (CSSOM § 6.1) lives here too, for an element's
  * sheet and a constructed one alike: the host leaves a sheet with it set
@@ -911,8 +911,8 @@ static void owned_take(DValue *sheet, struct DSheetRules *r)
 }
 
 /* The node's sheet object stops being its sheet. Pointers only: this runs
- * inside the listener, which may not allocate, call the engine or let go
- * of a hold (a release may free a node). */
+ * inside the listener with the removed run marked, so it does not allocate,
+ * call the engine or let go of a hold (a release may free a node). */
 static void sheet_detach(os64_dom_t *dom, const os64_html_node_t *node)
 {
     os64_html_set_binding(node, (uint8_t)(node->binding & ~D_BINDING_SHEET));

@@ -1124,7 +1124,8 @@ typedef struct Sheet {
     // that replaces another copies `told` by element, request policy and
     // address (`asked`, before redirects; NULL for a `style`, which is
     // known by its sheet instead: sheet_add), so a reparse or a refetch
-    // tells the element nothing twice (LOAD_EVENTS.md § 3.3).
+    // tells the element nothing twice (LOAD_EVENTS.md § 3.3), but for a
+    // link asked for again since (link_asked_again), whose new sheet tells.
     bool settled, failed, told;
     char *asked;
     uint64_t asked_at;              // the document's version when the entry was made (link_asked_again)
@@ -2494,6 +2495,13 @@ static void page_clear(Page *p)
                       (unsigned long)os64_heap_verify());
         os64_debug_log(line);
     }
+}
+
+// Whether an entry was let go in place (sheets_let_go_asked_again): it is no
+// element's sheet, no importer's and no adopted one, and stays unready.
+static bool sheet_gone(const Sheet *sh)
+{
+    return sh->node == NULL && sh->importer < 0 && !sh->constructed;
 }
 
 // The table's entry for the sheet `node` names, -1 when it has none.
@@ -13862,7 +13870,10 @@ static void diag_observe(Page *p, const char *when)
         yonder_diag_fact(d, "picture sizes", v);
         p->sizes_said = true;
     }
-    int said = os64_snprintf(v, sizeof(v), "%d, %d ready", (int)p->nsheets, (int)p->sheets_ready);
+    int32_t nsheets = p->nsheets;
+    for (int32_t e = 0; e < p->nsheets; e++)
+        nsheets -= sheet_gone(p->sheets[e]);
+    int said = os64_snprintf(v, sizeof(v), "%d, %d ready", (int)nsheets, (int)p->sheets_ready);
     if (p->sheets_off > 0)
         os64_snprintf(v + said, sizeof(v) - (size_t)said, ", %d off", (int)p->sheets_off);
     yonder_diag_fact(d, "sheets", v);
@@ -14998,6 +15009,7 @@ static void page_load_fire(Page *p, bool shown)
 }
 
 static void frames_wait_begin(Page *p, uint64_t due);
+static void sheets_let_go_asked_again(Page *p);
 
 static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
                        const char *fragment)
@@ -15204,10 +15216,10 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
 }
 
 // A page arrived. Its linked sheets are sent for first — those the stream
-// did not send for already — and the page on
-// screen stays while they come — for up to SHEETS_WAIT_MS — so the new one
-// is not drawn once bare and then again dressed; a sheet still coming after
-// that is laid in when it arrives (GARB.md, G4).
+// did not send for already, or whose link was asked for again since — and
+// the page on screen stays while they come — for up to SHEETS_WAIT_MS — so
+// the new one is not drawn once bare and then again dressed; a sheet still
+// coming after that is laid in when it arrives (GARB.md, G4).
 static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const char *fragment)
 {
     coming_drop();
@@ -15225,6 +15237,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
         status_rest("Out of memory reading that page; this is still the page you were on.");
         return;
     }
+    sheets_let_go_asked_again(fresh);
     sheets_start(fresh);
     fresh->parse_over = true;
     if (fresh->sheets_waiting == 0) {
@@ -16897,16 +16910,30 @@ static void coming_rejudge(void)
 
 static void sheet_ready(Page *p, int32_t e);
 
+// Whether `sh`'s link has had its `disabled` taken off since the entry was
+// made: HTML then fetches its sheet anew and fires its `load` again, so the
+// link is asked for as a new one is, by a table that replaces this one or in
+// this one (sheets_let_go_asked_again). The answer is a version and is never
+// used up, so a table made for a measurement and the shown page's next one
+// both read it.
+static bool link_asked_again(const Page *p, const Sheet *sh)
+{
+    return sh->node != NULL && !sh->inline_style &&
+           yonder_scripts_link_enabled(page_host(p), sh->node) > sh->asked_at;
+}
+
 // A sheet's verdict owed to its element as `load`, or `error` when it will
 // not be in the cascade, once, by the scripts serving its page
 // (LOAD_EVENTS.md § 3.2). An `@import`'s or a constructed sheet names no
 // element. A page laid out for a measurement, inside a running script,
 // owes nothing: its own page reads the same sheet and owes it then, never
 // inside the script that inserted it. A page whose scripts are not made yet
-// (a stream before its first script) keeps the verdict for sheets_tell.
+// (a stream before its first script) keeps the verdict for sheets_tell. One
+// that comes for a link asked for again since is the older request's, and
+// the newer one's will be told.
 static void sheet_owe(Page *p, Sheet *sh, bool failed)
 {
-    if (sh->node == NULL || sh->told || p->measuring)
+    if (sh->node == NULL || sh->told || p->measuring || link_asked_again(p, sh))
         return;
     sh->settled = true;
     sh->failed = failed;
@@ -16932,15 +16959,42 @@ static void sheets_tell(Page *p)
             sheet_owe(p, p->sheets[e], p->sheets[e]->failed);
 }
 
-// Whether `sh`'s link has had its `disabled` taken off since the entry was
-// made: HTML then fetches its sheet anew and fires its `load` again, so a
-// table that replaces this one asks for the link as for a new one. The
-// answer is a version and is never used up, so a table made for a
-// measurement and the shown page's next one both read it.
-static bool link_asked_again(const Page *p, const Sheet *sh)
+// The entries of links asked for again since (link_asked_again) let go in
+// place, with their imports, for a table that keeps its entries while its
+// page is on its way here: each link is then asked for as one just found,
+// its request holds the stopped script and the first paint as any does, and
+// until it lands its sheet styles nothing. The entry stays, naming nothing
+// (sheet_gone), since a job knows its entry by its number and a cancelled
+// one can still answer.
+static void sheets_let_go_asked_again(Page *p)
 {
-    return sh->node != NULL && !sh->inline_style &&
-           yonder_scripts_link_enabled(page_host(p), sh->node) > sh->asked_at;
+    bool any = false;
+    for (int32_t e = 0; e < p->nsheets; e++) {
+        Sheet *sh = p->sheets[e];
+        if (!(sh->importer >= 0 ? sheet_gone(p->sheets[sh->importer]) : link_asked_again(p, sh)))
+            continue;
+        if (sh->waiting && sh->id != 0 && g.pool != NULL)
+            os64_work_cancel(g.pool, sh->id);
+        if (sh->waiting && sh->holds)
+            p->sheets_waiting--;
+        if (sh->ready)
+            p->sheets_ready--;
+        if (sh->node != NULL)
+            os64_html_release(page_doc(p), sh->node);
+        sh->ready = sh->waiting = sh->settled = false;
+        sh->id = 0;
+        sh->node = NULL;
+        sh->media = NULL;
+        sh->importer = -1;
+        sh->preload = 0;
+        any = true;
+    }
+    if (!any)
+        return;
+    p->sheets_changed = true;
+    // The kept measurement knows its sheets by how many are ready, and the
+    // same number comes back when the link's lands.
+    measured_forget(page_doc(p));
 }
 
 // A linked sheet's address sent to a worker, or its parse taken from the
@@ -36852,9 +36906,10 @@ static Page *stream_page(void)
 // of the tree, which costs a fraction of a model). A `style` element is
 // parsed now; a `link` is fetched under the stream's serial. A walk that
 // had no memory leaves them to the next look. The constructed sheets its
-// scripts have adopted so far are taken too (sheets_adopted). The same
-// looks find the module preloads, once the page has a script host to hold
-// their modules.
+// scripts have adopted so far are taken too (sheets_adopted). A link a
+// script disabled and enabled is sent for again (sheets_let_go_asked_again).
+// The same looks find the module preloads, once the page has a script host
+// to hold their modules.
 static void stream_sheets(void)
 {
     if (g.stream.parser == NULL || g.stream.head.body != WAY_BODY_HTML)
@@ -36864,6 +36919,7 @@ static void stream_sheets(void)
     preloads_start(p);
     int64_t began = s_script_audit ? os64_micros() : 0;
     int32_t had = p->nsheets;
+    sheets_let_go_asked_again(p);
     int32_t listed = os64_page_sheets_in(page_doc(p), g.stream.head.url, stream_sheet_add, p);
     sheets_adopted(p);
     yonder_scripts_preload(g.stream.scripts);

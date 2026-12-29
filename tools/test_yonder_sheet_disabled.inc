@@ -118,7 +118,8 @@ static void sheet_off_link(void) {
 
 /* A link's `disabled` attribute put on and taken off: HTML fetches the
  * sheet again and fires `load` again, and until it lands the link has none.
- * In two tasks, then in one, where nothing but the change log tells; then
+ * In two tasks, then in one, which leaves the link as it was but for the
+ * version libdom keeps of its enabling; then
  * later rebuilds, which ask for nothing more; and the failed fetch, whose
  * `error` comes again. Another link beside it is left alone. */
 static void sheet_off_attribute(void) {
@@ -163,21 +164,56 @@ static void sheet_off_attribute(void) {
 
 /* What a parser-inserted script did after the stream took a sheet is on the
  * arriving page's first tree: a style turned off, and a link that had
- * landed disabled and enabled, which the stream's table holds as loaded. */
+ * landed disabled and enabled, which is asked for again at once. A later
+ * script and the first paint wait for it as for any link, and nothing of
+ * its old sheet is left, an @import's rules among them. One toggled at
+ * DOMContentLoaded holds the first paint too, and one toggled while its
+ * fetch is out is told once. */
 static void sheet_off_stream(void) {
     loop_page("<style>div{width:10px}</style><style id=s>div{width:20px}</style><div id=a>a</div>"
               "<script>document.getElementById('s').disabled=true</script><p>tail</p>");
     check(loop_settle() && g.page.tree!=NULL && rules_w("a")==10,"sheet off (stream): off on the first tree");
     check(rules_js(RULES_S "S.disabled=false") && load_settle() && rules_w("a")==20,"sheet off (stream): and on");
     loop_drop();
+    unsigned submits=sheet_submits;
+    loop_page("<style>div{width:10px}</style>" OFF_LOG "<link id=s rel=stylesheet href=a.css><div id=a>a</div><div id=b>b</div>"
+              "<script>var w=" OFF_W("a") "+','+" OFF_W("b") ",l=document.getElementById('s');l.disabled=true;l.disabled=false;"
+              "w+=','+" OFF_W("a") ";</script><script>l.title=w+','+" OFF_W("a") "+','+" OFF_W("b") "</script><p>tail</p>");
+    check(loop_settle() && sheet_land("/a.css","@import 'i.css';#a{width:20px}") && loop_settle() &&
+          sheet_land("/i.css","#b{width:30px}"),"sheet off (stream): the script waited for the link and its import");
+    check(loop_settle() && sheet_out("/a.css") && nsheet_jobs==1 && g.stream.active,
+          "sheet off (stream): a link toggled by a parser script is asked for again, and the next script waits");
+    check(sheet_land("/a.css","#a{width:21px}") && loop_settle() && g.page.tree!=NULL &&
+          attr_is(probe_id("s"),"title","20,30,10,21,10") && rules_w("a")==21 && rules_w("b")==10,
+          "sheet off (stream): each script's widths, and the first tree has the new sheet and nothing of the old");
+    check(load_settle() && nsheet_jobs==0 && sheet_submits==submits+3 && rules_w("a")==21 &&
+          probe_text_is("out","load s|load s"),"sheet off (stream): told again, and asked for no more");
+    loop_drop();
     loop_page("<style>div{width:10px}</style>" OFF_LOG "<link id=s rel=stylesheet href=a.css><div id=a>a</div>"
-              "<script>var w=" OFF_W("a") ",l=document.getElementById('s');l.disabled=true;l.disabled=false;"
-              "l.title=String(w)</script><p>tail</p>");
-    check(loop_settle() && sheet_land("/a.css","div{width:20px}"),"sheet off (stream): the script waited for the link");
-    check(load_settle() && attr_is(probe_id("s"),"title","20") && sheet_out("/a.css"),
-          "sheet off (stream): a link toggled by a parser script is asked for again");
+              "<script>document.addEventListener('DOMContentLoaded',function(){var l=document.getElementById('s');"
+              "l.disabled=true;l.disabled=false})</script>");
+    check(loop_settle() && sheet_land("/a.css","div{width:20px}") && loop_settle() && sheet_out("/a.css") &&
+          g.coming.active && g.page.tree==NULL,"sheet off (stream): toggled at DOMContentLoaded, the first paint waits");
     check(sheet_land("/a.css","div{width:21px}") && load_settle() && rules_w("a")==21 && nsheet_jobs==0 &&
-          probe_text_is("out","load s|load s"),"sheet off (stream): and lands on the arrived page, told again");
+          probe_text_is("out","load s|load s"),"sheet off (stream): and has it");
+    loop_drop();
+    loop_page(OFF_LOG "<link id=s rel=stylesheet href=a.css media=print><script>var l=document.getElementById('s');"
+              "l.disabled=true;l.disabled=false</script><p>tail</p>");
+    check(loop_settle() && sheet_out("/a.css") && nsheet_jobs==1 && sheet_land("/a.css","div{}") && load_settle() &&
+          nsheet_jobs==0 && probe_text_is("out","load s"),"sheet off (stream): toggled while its fetch is out, told once");
+    loop_drop();
+    /* By a timer, while the parsed page waits for another sheet: the fetch
+     * that was out lands and tells nothing, and the arrival asks again. */
+    loop_page("<style>div{width:10px}</style>" OFF_LOG "<link id=s rel=stylesheet href=a.css media=print><div id=a>a</div>"
+              "<script>setTimeout(function(){var l=document.getElementById('s');l.media='all';l.disabled=true;l.disabled=false},100)"
+              "</script><link id=o rel=stylesheet href=o.css>");
+    check(loop_settle() && g.coming.active && sheet_out("/a.css"),"sheet off (waiting): the page waits for its other sheet");
+    now_ms+=200;
+    check(loop_settle() && g.coming.active && sheet_land("/a.css","div{width:20px}") && loop_settle() &&
+          sheet_land("/o.css","p{margin:0}") && loop_settle() && g.page.tree!=NULL && rules_w("a")==10 && sheet_out("/a.css"),
+          "sheet off (waiting): a link a timer toggled is asked for again as the page arrives");
+    check(sheet_land("/a.css","div{width:21px}") && load_settle() && rules_w("a")==21 && nsheet_jobs==0 &&
+          probe_text_is("out","load o|load s"),"sheet off (waiting): and told once, by the later fetch");
     loop_drop();
 }
 
@@ -294,6 +330,30 @@ static void sheet_off_frames(void) {
         check(os64_html_version(g.page.way.doc)==version && rules_parse("s")==parse && rules_w("a")==20 &&
               g.page.sheets_off==0,"sheet off (frames): the parent is as it was");
     }
+    frames_load_drop();
+    /* A link the frame's own parser script disabled and enabled is asked
+     * for again at the frame's first gathering, and told once: the first
+     * request's answer, if it comes, is the older one's. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,"Content-Type: text/html\r\n",
+                "<style>#x{height:10px;margin:0}</style><script>window.n=0</script>"
+                "<link id=s rel=stylesheet href=fa.css onload='n++'><p id=x>x</p>"
+                "<script>var l=document.getElementById('s');l.disabled=true;l.disabled=false</script>");
+    frames_load_page("<div id=a>a</div><iframe id=a2 src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    for (int i=0;i<4;i++) {
+        frames_scripts_settle();
+        (void)frames_load_settle(NULL);
+        (void)sheet_land("/fa.css","#x{height:40px}");
+        s_frames_owed=true;
+        frames_resources();
+        (void)frames_lay_all();
+    }
+    frames_scripts_settle();
+    const flow_box_t *x=frames_box_in(frames_of(&g.page,"a2"),"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom) && nsheet_jobs==0 &&
+          frames_js("document.getElementById('a').title=String(document.getElementById('a2').contentWindow.n)") &&
+          attr_is(probe_id("a"),"title","1"),
+          "sheet off (frames): a link toggled by the frame's parser script lands and is told once");
     frames_load_drop();
     s_shadow_dom=had;
 }
