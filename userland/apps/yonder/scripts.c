@@ -5520,6 +5520,22 @@ static void frame_file(const yonder_scripts_t *s, const char *own, const os64_do
     }
 }
 
+// Whether `message` ends in the engine's words for a stack that ran out:
+// QuickJS's, or V8's under its error dialect. The error's kind is not looked
+// at: `new RegExp` in a recursion says the same words in a SyntaxError, and
+// its callers are worth naming too.
+static bool overflow_words(const char *message)
+{
+    static const char *const kWords[] = {"stack overflow", "Maximum call stack size exceeded"};
+    size_t length = os64_strlen(message);
+    for (size_t i = 0; i < sizeof(kWords) / sizeof(kWords[0]); i++) {
+        size_t words = os64_strlen(kWords[i]);
+        if (length >= words && os64_streq(message + length - words, kWords[i]))
+            return true;
+    }
+    return false;
+}
+
 void yonder_scripts_failure(const yonder_scripts_t *s, const char *own, const char *message, const char *stack,
                             char *out, size_t cap)
 {
@@ -5545,9 +5561,7 @@ void yonder_scripts_failure(const yonder_scripts_t *s, const char *own, const ch
     // (YONDER_DIAGNOSTICS.md § As built). Each caller is its function and
     // line:col, with its file (frame_file's) when it is not the first
     // frame's.
-    static const char kOverflow[] = "stack overflow";  // InternalError's, and the parser's SyntaxError's
-    size_t ml = os64_strlen(message), ol = sizeof(kOverflow) - 1;
-    if (ml < ol || !os64_streq(message + ml - ol, kOverflow))
+    if (!overflow_words(message))
         return;
     const char *first_file = file;
     size_t first_length = file_length;

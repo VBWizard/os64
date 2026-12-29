@@ -457,6 +457,25 @@ static void module_place_case(void) {
     request_drop();
 }
 
+/* A module nested past the parser's stack: a RangeError at the window with
+ * no place in the source, as in Chrome 159. */
+static void module_overflow_case(void) {
+    enum { DEPTH = 50000 };
+    static char deep[2*DEPTH+40];
+    size_t at=(size_t)snprintf(deep,sizeof(deep),"export default ");
+    memset(deep+at,'(',DEPTH); deep[at+DEPTH]='1'; memset(deep+at+DEPTH+1,')',DEPTH); deep[at+2*DEPTH+1]='\0';
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/m/deep.js",200,MODULE_JS,deep);
+    module_page("<script>addEventListener('error',e=>note([e.message,e.error instanceof RangeError,e.lineno,"
+        "e.colno].join(' ')))</script><script type=module src=/m/deep.js></script>");
+    check(loop_settle() && request_land("/m/deep.js") && loop_settle() && g.page.tree!=NULL && script_rebuild() &&
+          probe_text_is("out","Uncaught RangeError: stack overflow true 0 0"),
+          "modules: one nested past the parser's stack is a RangeError with no place in it");
+    check(strstr(request_record_text(),"FAILED script http://fixture.test/m/deep.js: RangeError: stack overflow (2)")
+          !=NULL,"modules: said when it compiled as its entry's rethrow says it: one line");
+    request_drop();
+}
+
 /* A data: module carries its source in its address, so it may be longer
  * than any other address yonder resolves: imported statically, imported
  * dynamically, as a module script's src, and as one that does not compile,
@@ -562,6 +581,7 @@ static void module_cases(void) {
     module_keep_case();
     module_data_case();
     module_place_case();
+    module_overflow_case();
     module_graph_case();
     module_order_case();
     module_dynamic_case();

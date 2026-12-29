@@ -131,7 +131,7 @@ gives today's 128 KiB, never more than fits.
 | the declared allocation is refused (`task_stack_frames` answers 0) | the default 1 MiB, logged with both sizes | read at start: the clamp's 128 KiB |
 | a thread yonder spawns that runs no script (the ticker, the work pool) | 1 MiB, the default | (none) |
 | a thread that will run an engine (WORKERS.md § The thread's stack) | the size it asks with `os64_thread_sized`, or no thread | its own arithmetic over its own row |
-| a script recurses past 2 MiB | the engine's own check | `InternalError: stack overflow`, as today, said on the console |
+| a script recurses past 2 MiB, or nests deeper than its parser can follow | the engine's own check | a `RangeError`, `stack overflow` or, under the Chrome agent, `Maximum call stack size exceeded`, said on the console |
 
 ## 7. Proof
 

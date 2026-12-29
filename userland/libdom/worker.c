@@ -261,7 +261,7 @@ static JSValue post(os64_dom_t *dom, JSContext *ctx, os64_dom_link_t link, int a
  * called, so a script's own exception reaches the caller and stops the
  * rest. A script the host could not have is a NetworkError, and so is any
  * exception of a script off the worker's origin, whose errors are muted.
- * A same-origin script that does not compile throws its SyntaxError with
+ * A same-origin script that does not compile throws the compile's error with
  * Chrome's words before its own. */
 
 #define IMPORT_FAILED "Failed to execute 'importScripts' on 'WorkerGlobalScope': "
