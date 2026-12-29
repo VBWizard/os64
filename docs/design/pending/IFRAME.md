@@ -2471,7 +2471,8 @@ getters and callbacks tested across realms. `JS_GetRuntime` returns a
 runtime, not a "current context"; the realm bridge must preserve HTML's
 current, entry and incumbent settings where each API requires them. Indexed
 children are accessible across origins; the restricted child-target-name
-case follows HTML's WindowProxy algorithm and its name-set construction.
+case follows HTML's WindowProxy algorithm with Chrome's set of names, which
+is wider than HTML's ([the proxy's property boundary](IFRAME_F4_WINDOW_PROXY.md)).
 General element named access does not bypass the origin check.
 The named lookup for everything else is P3c's. `window`, `self`,
 `globalThis`, `frames` read through the proxy answer the proxy; `top`

@@ -569,13 +569,13 @@ static void dom_window_names_cases(void)
         realm_script(ce_realms[0],
             "assert(window.identity===undefined);"
             "let marker=document.createElement('i');marker.id='identity';document.body.append(marker);"
-            "assert(window.identity===PB);marker.remove();assert(window.identity===undefined);"
+            "assert(window.identity===marker);marker.remove();assert(window.identity===undefined);"
             "denied(()=>PB.unique);assert(Object.getPrototypeOf(PB)===null);"
             "globalThis.oldNames=Object.getPrototypeOf(PC.Window.prototype);"
             "PC.document.body.innerHTML='<div id=childItem></div><div id=retainedList></div><img name=retainedList>';"
             "globalThis.oldItem=PC.childItem;globalThis.oldList=PC.retainedList;"
             "assert(oldNames.childItem===oldItem&&oldList.length===2);",
-            "Window names: first foreign duplicate, DOM-name support permits child precedence, and retained owner setup");
+            "Window names: a first foreign duplicate its name does not give, an element of the name given, and retained owner setup");
         check(f.bindings[2]->window_index && f.bindings[2]->window_index->slots,
             "Window names: the document about to be replaced has its name index built");
         check(d_browsing_context_discard(c[1], c[1]->generation, &out) == OS64_JS_OK,
@@ -612,8 +612,8 @@ static void dom_window_names_cases(void)
         realm_script(ce_realms[0],
             "assert(window.identity===undefined&&oldList.length===2);denied(()=>PC.childItem);"
             "assert(oldNames.childItem===undefined&&Object.getPrototypeOf(oldNames)===C.EventTarget.prototype);"
-            "let permit=document.createElement('div');permit.id='identity';document.body.append(permit);"
-            "assert(window.identity===PC);denied(()=>window.identity.document);permit.remove();"
+            "let named=document.createElement('div');named.id='identity';document.body.append(named);"
+            "assert(window.identity===named);denied(()=>PC.document);named.remove();"
             "for(let i=0;i<100;i++){let e=document.createElement('div');e.id='scan'+i;document.body.append(e)}"
             "assert(window.scan99===document.getElementById('scan99')&&window.unknownName===undefined);",
             "Window names: origin recheck, retained document isolation and budgeted long tree walk");

@@ -41,10 +41,14 @@ Unprepared ordinary bindings retain standalone answers.
 
 Cross-origin own keys contain child indices, the specified Window member names
 and fallback keys. Unknown property reads/has/own-descriptor queries and
-non-location writes refuse. Define/delete refuse across origins. A permitted
-child target name returns its proxy, with the first duplicate considered
-before the child's origin is compared with the target Window's origin.
-Builtins precede child names; child names precede fallback keys. Document IDs
+non-location writes refuse. Define/delete refuse across origins. A child
+target name returns its proxy when the name gives the child, whoever asks:
+the child is same-origin with the target Window, or the name it is called is
+the one its iframe's `name` attribute reads (Chrome 159's rule, not HTML's,
+whose set holds same-origin children alone; DIVERGENCES.md, "A cross-origin
+frame is found by the name its iframe gives it"). The first child called the
+name is the one asked about: one the name does not give hides a later
+duplicate. Builtins precede child names; child names precede fallback keys. Document IDs
 are not a cross-origin name source, and returned children retain their own
 security boundary. Native ordering is the host's list order; mapping DOM
 container insertion/reordering into that list belongs to the frame adapter.

@@ -29,11 +29,13 @@ embed/form/img/object elements. IDs include non-HTML elements. Empty names,
 other elements' name attributes, detached nodes and shadow-tree descendants
 do not qualify. Each element appears once even if its ID and name both match.
 
-For duplicate child names, the first child's current origin decides whether
-that child name is supported. A later same-origin duplicate does not bypass
-an earlier foreign child. An independently supported DOM name can still
-select that first child's proxy, as HTML's value-selection algorithm requires.
-Without a matching child, one matching element returns its wrapper; multiple
+For duplicate child names, the first child called the name decides whether
+the name gives a child, by the rule a cross-origin asker's lookup keeps
+([the proxy's property boundary](IFRAME_F4_WINDOW_PROXY.md)). A later
+same-origin duplicate does not bypass an earlier child the name does not
+give. An element of such a name is still given, as Chrome 159 gives it
+(HTML's value-selection algorithm would pick the child there).
+Without a child the name gives, one matching element returns its wrapper; multiple
 elements produce a live HTMLCollection in document tree order. That collection
 uses the same filter and follows additions, removals, attribute changes and
 adoption. Repeated collection lookup does not promise object identity.
