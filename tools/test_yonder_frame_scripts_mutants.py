@@ -78,8 +78,7 @@ mutants = [
      '        if (frame_stop(c, os64_html_parser_script(l->parser)) != YONDER_STOP_RESUME) {',
      '        if (frame_stop(c, os64_html_parser_script(l->parser)) == 99) {', CASES),
     ('frame-stopped-load-takes-no-step', YONDER,
-     '        if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))',
-     '        if ((c->load->mail != NULL && !frame_left(c->load)))', CASES),
+     '        if (c->load->stopped)\n            continue;\n        if (c->load->mail', '        if (c->load->mail', CASES),
     # A parse stopped for a member that serves no more goes on scriptless
     # at the loads' turn, and owes the loop's tasks nothing.
     ('frame-orphaned-stop-goes-on', YONDER,
@@ -264,20 +263,11 @@ mutants = [
     ('frame-write-not-into-the-arriving-page', YONDER,
      '    os64_html_parser_t *parser = g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == opaque',
      '    os64_html_parser_t *parser = g.stream.parser != NULL', CASES),
-    # A frame's parse end owes its DOMContentLoaded, which waits for its
-    # deferred scripts; a member made after the parse reads interactive.
+    # A frame's parse end owes its DOMContentLoaded; a member made after the
+    # parse reads interactive. (What runs before it, and before the load, is
+    # test_yonder_loop_mutants.py's, the load's order.)
     ('frame-parse-end-owes-loaded', YONDER,
-     '        yonder_scripts_parse_ended(m);\n        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;',
-     '        yonder_scripts_parse_ended(m);', CASES),
-    ('frame-loaded-waits-for-defer', YONDER,
-     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
-     '    if (yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
-    ('frame-loaded-after-ready-scripts', YONDER,
-     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
-     '    if (yonder_scripts_deferring(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
-    ('frame-loaded-after-due-timers', YONDER,
-     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
-     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m))', CASES),
+     '        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;\n    } else {', '    } else {', CASES),
     # (The unheard turn's stop at a step that changes nothing has no
     # mutant: it bounds the turn's work, and the mark that stays up while
     # something is owed is what a case can see.)
@@ -404,9 +394,6 @@ mutants = [
      '    if (c->frame_counted || p->load_begun)\n        return;\n    c->frame_counted = true;',
      '    if (c->frame_counted || p->load_begun || page_scripts(page_root(p)) == NULL)\n        return;\n'
      '    c->frame_counted = true;', CASES),
-    ('frame-count-owed-load-holds-births', YONDER,
-     'static void page_load_owe(Page *p)\n{\n    p->load_begun = true;',
-     'static void page_load_owe(Page *p)\n{', CASES),
     ('frame-count-leaves-while-loading-again', YONDER,
      '    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0 && !frame_js_holds(c))\n'
      '        frame_count_leave(c, FRAME_LEAVES_LOADED);\n    // A frame whose iframe',
@@ -426,9 +413,6 @@ mutants = [
     ('frame-count-departure-keeps', YONDER,
      'static void frames_going(Page *c, bool removed)\n{\n    frame_count_leave(c, FRAME_LEAVES_DEPARTED);',
      'static void frames_going(Page *c, bool removed)\n{', CASES),
-    ('frame-count-last-owes-root-load', YONDER,
-     '        p->frames_wait_set = 0;\n        page_load_owe(p);',
-     '        p->frames_wait_set = 0;\n        (void)page_load_owe;', CASES),
     # A DEADLINE EXISTS ONLY WHILE ITS WAIT IS ON: the count reaching zero
     # ends it, and so does the page departing.
     ('frame-wait-outlives-its-count', YONDER,
@@ -457,11 +441,9 @@ mutants = [
      '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD | FRAME_OWES_RELEASE | FRAME_OWES_ELEMENT_LOAD)', CASES),
     # THE ROOT: inline with nothing loading; else it waits, bounded.
     ('root-load-waits-for-no-frame', YONDER,
-     '    if (g.page.frames_loading > 0)\n        frames_wait_begin(',
-     '    if (g.page.frames_loading >= 0)\n        frames_wait_begin(', CASES),
+     '    if (g.page.frames_loading > 0 || page_load_act', '    if (g.page.frames_loading >= 0 || page_load_act', CASES),
     ('root-load-never-waits', YONDER,
-     '    if (g.page.frames_loading > 0)\n        frames_wait_begin(',
-     '    if (g.page.frames_loading > 999)\n        frames_wait_begin(', CASES),
+     '    if (g.page.frames_loading > 0 || page_load_act', '    if (g.page.frames_loading > 999 || page_load_act', CASES),
     ('root-wait-unbounded', YONDER,
      '    if ((c->frame_events_owed & FRAME_HOLDS_WAIT) && frame_wait_over(c, now))\n        frames_wait_run_out(',
      '    if (false)\n        frames_wait_run_out(', CASES),
