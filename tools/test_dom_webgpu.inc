@@ -16,8 +16,8 @@ static const AnswerDiffers kWgpuDiffer[] = {
     {NULL, "GPUOutOfMemoryError(m)", "throws TypeError: must be called with new"},
     {NULL, "GPUInternalError(m)", "throws TypeError: must be called with new"},
     {NULL, "GPUPipelineError(m)", "throws TypeError: must be called with new"},
-    /* EventInit's `composed` is not read (event.c). */
-    {NULL, "GPUUncapturedErrorEvent reads", "string bubbles,cancelable,error,TypeError"},
+    /* EventInit's `composed` is read where shadow trees are (event.c). */
+    {"worker", "GPUUncapturedErrorEvent reads", "string bubbles,cancelable,error,TypeError"},
     /* structuredClone's words (clone.c). */
     {NULL, "gpu cloned", "throws DataCloneError(25): That object cannot be cloned"},
     {NULL, "a GPUInternalError cloned", "throws DataCloneError(25): That object cannot be cloned"},
@@ -187,6 +187,48 @@ static void wgpu_retired_cases(void)
     ce_close(&f);
 }
 
+/* Each of the engine's allocations refused in turn, a page a refusal: a
+ * runtime keeps the first as its verdict, and a call that asks for the
+ * verdict (one that rejects a promise, d_exception_catchable; one that
+ * queues a task) then answers by it, so what lies past the asking is reached
+ * only in a page that has had no refusal. The step runs once before the
+ * refusal, so what a first use makes is not refused here. A refused step
+ * leaves no exception behind it, and one that throws queues no task. */
+static void engine_refusals(const os64_dom_options_t *options, const char *label, const char *step)
+{
+    size_t refused = 0;
+    bool quiet = true, queued = false, done = false, answered = false;
+    for (size_t cut = 1; cut < 4000 && !done; cut++) {
+        DomFixture f = fixture_new(options);
+        if (!fixture_ready(&f)) return;
+        JSContext *ctx = gpu_context(&f);
+        os64_js_outcome_t out;
+        JS_SetInterruptHandler(JS_GetRuntime(ctx), NULL, NULL);
+        char source[480];
+        snprintf(source, sizeof(source), "(function(){return %s})", step);
+        JSValue call = JS_Eval(ctx, source, strlen(source), "engine refusals", JS_EVAL_TYPE_GLOBAL);
+        JS_FreeValue(ctx, JS_Call(ctx, call, JS_UNDEFINED, 0, NULL));
+        while (os64_dom_message_next(f.binding) != UINT64_MAX && os64_dom_message_fire(f.binding, &out)) {}
+        cut_arm(&engine_cut, attempts + cut);
+        JSValue value = JS_Call(ctx, call, JS_UNDEFINED, 0, NULL);
+        done = !cut_end(&engine_cut);
+        if (!done) refused++;
+        else answered = !JS_IsException(value) && !JS_IsUndefined(value);
+        if (JS_IsException(value)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            queued = queued || os64_dom_message_next(f.binding) != UINT64_MAX;
+        }
+        quiet = quiet && !JS_HasException(ctx);
+        JS_FreeValue(ctx, value);
+        JS_FreeValue(ctx, call);
+        fixture_free(&f);
+    }
+    if (!done || !quiet || queued || !answered)
+        fprintf(stderr, "%s: done %d quiet %d queued %d answered %d\n", label, done, quiet, queued, answered);
+    check(done && quiet && !queued && answered, label);
+    printf("%s %zu times\n", label, refused);
+}
+
 /* Each allocation refused in turn, the binding's and the engine's: a
  * refused step throws and leaves no exception behind it, and the step after
  * the last refusal answers as one never refused. One fixture a row and
@@ -195,16 +237,17 @@ static void wgpu_retired_cases(void)
  * global's names through globalThis: naming one alone would touch it when
  * the step is compiled. The runtime's interrupt is off: it stops every
  * script once an allocation of the engine's has been refused, whenever the
- * engine next asks it. */
+ * engine next asks it. A step that rejects has the engine's refusals a page
+ * each (engine_refusals). */
 static void wgpu_sweep_cases(void)
 {
-    static const struct { const char *name, *step; } kRows[] = {
+    static const struct { const char *name, *step; bool rejects; } kRows[] = {
         {"the family", "globalThis.GPUTexture"},
         {"every name of the family", "[globalThis.GPUBufferUsage,globalThis.GPUPipelineError].length"},
         {"navigator.gpu", "navigator.gpu"},
         {"the features", "[...navigator.gpu.wgslLanguageFeatures.entries()].length"},
         {"requestAdapter", "navigator.gpu.requestAdapter({powerPreference:'low-power'})"},
-        {"a refused requestAdapter", "navigator.gpu.requestAdapter(5)"},
+        {"a refused requestAdapter", "navigator.gpu.requestAdapter(5)", true},
         {"getContext", "document.createElement('canvas').getContext('webgpu',{alpha:1,colorSpace:'srgb'})"},
         {"GPUInternalError", "new globalThis.GPUInternalError('m').message"},
         {"GPUPipelineError", "new globalThis.GPUPipelineError('m',{reason:'internal'}).reason"},
@@ -214,6 +257,10 @@ static void wgpu_sweep_cases(void)
         for (int side = 0; side < 2; side++) {
             os64_dom_options_t options = os64_dom_default_options();
             options.url = "https://page.test/";
+            if (side != 0 && kRows[row].rejects) {
+                engine_refusals(&options, "webgpu sweep: a rejection, the engine's allocations refused", kRows[row].step);
+                continue;
+            }
             DomFixture f = fixture_new(&options);
             if (!fixture_ready(&f)) return;
             JSContext *ctx = gpu_context(&f);
