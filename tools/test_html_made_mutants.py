@@ -216,10 +216,17 @@ mutants = [
      "    p->started = true;\n    p->opt.scripting = asked.scripting;",
      "    p->started = true;"),
     ('reopen-is-the-arenas-arrival', CORE,
-     "    p->opt.declarative = p->declarative = asked.declarative;\n"
+     "    p->opt.srcdoc = d->srcdoc;\n"
      "    d->arrival = p;\n    if (status)\n        *status = OS64_HTML_OK;\n    return p;\n}\nconst",
-     "    p->opt.declarative = p->declarative = asked.declarative;\n"
+     "    p->opt.srcdoc = d->srcdoc;\n"
      "    if (status)\n        *status = OS64_HTML_OK;\n    return p;\n}\nconst"),
+    # A document stays the srcdoc document it was parsed as, or is none.
+    ('reopen-srcdoc-is-the-documents', CORE, "    p->opt.srcdoc = d->srcdoc;\n", ""),
+    ('reopen-srcdoc-is-the-askers', CORE, "    p->opt.srcdoc = d->srcdoc;\n", "    p->opt.srcdoc = asked.srcdoc;\n"),
+    ('page-parser-notes-srcdoc', CORE, "    d->srcdoc = opt.srcdoc;\n", ""),
+    ('promote-notes-srcdoc', DOM, "        d->srcdoc = p->opt.srcdoc;\n", ""),
+    ('reopen-promote-forgets-srcdoc', DOM,
+     "        d->srcdoc = p->opt.srcdoc;\n    }\n", "    }\n    d->srcdoc = !p->reopen && p->opt.srcdoc;\n"),
     # Its input: text appended once it is the arena's parser and never while
     # a script it stopped at runs, never fed; an end only after the promote;
     # a late meta inert; an element adopted away refuses the end too.

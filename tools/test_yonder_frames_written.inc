@@ -57,6 +57,167 @@ static bool written_is(const char *got, const char *want, const char *name) {
     "d.addEventListener('DOMContentLoaded',function(){log.push('dcl')});"                               \
     "w.addEventListener('load',function(){log.push('wload')});}"
 
+/* A DOCUMENT ITS OWN SCRIPT OPENS keeps its address and its fallback base
+ * (Chrome 159): what it inherited from its creator, on a
+ * page whose base is not its address, or was given. The base a `base` element
+ * of the old document set goes with the element. A relative script it then
+ * writes loads from there, an about:blank frame it writes inherits from it,
+ * its cookies are those it had, and a srcdoc document stays in no-quirks
+ * mode. Another document's script opening it later still gives it that
+ * script's address and base, which it keeps when it opens itself again. The
+ * timer opens it twice. */
+static void written_itself_cases(void) {
+#define KEPT_AT "https://fixture.test/other/dir/"
+    static const struct { const char *name, *frame, *setup, *url, *base; } rows[]={
+        {"a srcdoc document","srcdoc='<p>s</p>'","","about:srcdoc",KEPT_AT},
+        {"a srcdoc document with a base of its own","srcdoc='<base href=/inner/><p>s</p>'","","about:srcdoc",KEPT_AT},
+        {"a born about:blank","","","about:blank",KEPT_AT},
+        {"an about:blank a script asked for","","f.src='about:blank'","about:blank",KEPT_AT},
+        {"a javascript: address's string","","f.src='javascript:\"<p>j</p>\"'","about:blank",KEPT_AT},
+        {"a javascript: address's string over a srcdoc document","srcdoc='<p>s</p>'","f.src='javascript:\"<p>j</p>\"'","about:srcdoc",KEPT_AT},
+        {"a document at a fragment","src=/far/f.html#h","","https://fixture.test/far/f.html#h","https://fixture.test/far/f.html#h"},
+        {"a blob: document","","f.src=window.blob=URL.createObjectURL(new Blob(['<p>b</p>'],{type:'text/html'}))",NULL,NULL},
+        {"a document from the network","src=/far/f.html","","https://fixture.test/far/f.html","https://fixture.test/far/f.html"},
+    };
+    const char *html_type="text/html; charset=utf-8";
+    static char want[1024], page[1024], name[256], inner[512], jar[256];
+    for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) for (int timer=0;timer<2;timer++) {
+        fake_answer(NULL,"https://fixture.test/far/f.html",200,html_type,"<p>framed</p>");
+        snprintf(page,sizeof(page),"<base href=/other/dir/><p id=out>-</p><iframe id=a %s></iframe>",rows[i].frame);
+        frames_load_page(page,"https://fixture.test/dir/page",true);
+        frames_turn(); (void)frames_load_settle(NULL); frames_scripts_settle();
+        if (rows[i].setup[0]!=0) {
+            (void)written_run(rows[i].setup);
+            frames_turn(); (void)frames_load_settle(NULL); frames_scripts_settle();
+        }
+        /* A relative address against a blob: is none. */
+        bool none=rows[i].base==NULL;
+        Page *kept=frames_of(&g.page,"a");
+        bool srcdoc=kept!=NULL && kept->frame_srcdoc, memory=kept!=NULL && kept->frame_memory;
+        bool asked=kept!=NULL && kept->frame_asked, holders=kept!=NULL && kept->frame_holders_cookies;
+        bool encrypted=kept!=NULL && kept->encrypted;
+        /* The address the jar is asked for: the page's, for a document with
+         * no address of its own that a cookie can be of; none ("-") for a
+         * javascript: string over an about:blank, which reads no cookies
+         * (tools/test_yonder_frames_javascript.inc). */
+        os64_strcopy(fake_cookie_url,sizeof(fake_cookie_url),"-");
+        (void)written_run("window.cookies=d.cookie;window.mode=d.compatMode");
+        os64_strcopy(jar,sizeof(jar),fake_cookie_url);
+        snprintf(want,sizeof(want),"%s",none ? jar : os64_streq(rows[i].name,"a javascript: address's string") ? "-"
+                                           : strstr(rows[i].base,"/other/")!=NULL ? "https://fixture.test/dir/page"
+                                                                                       : "https://fixture.test/far/f.html");
+        jar[strcspn(jar,"#")]=0;
+        snprintf(name,sizeof(name),"frames written: the address the cookies of %s are of",rows[i].name);
+        written_is(jar,want,name);
+        snprintf(inner,sizeof(inner),"var code='%sdocument.open();document.write(\"<img id=i src=rel.png><iframe id=k></iframe>"
+                 "<script src=rel.js></'+'script>\");document.close()';%s",
+                 timer ? "document.open();document.close();" : "",
+                 timer ? "w.setTimeout(code,0)" : "var s=d.createElement('script');s.textContent=code;d.body.appendChild(s)");
+        (void)written_run(inner);
+        frames_scripts_settle(); frames_turn(); (void)frames_load_settle(NULL);
+        const char *rel=none ? "" : !strncmp(rows[i].base,KEPT_AT,sizeof(KEPT_AT)-1) ? "/other/dir/rel.js" : "/far/rel.js";
+        snprintf(name,sizeof(name),"frames written: %s opened by its own %s: ",rows[i].name,timer ? "timer" : "script");
+        size_t n=strlen(name);
+        if (!none) {
+            snprintf(name+n,sizeof(name)-n,"%s","its relative script loads");
+            check(script_land(rel,"parent.relran='yes'"),name);
+        }
+        frames_scripts_settle();
+        if (none) snprintf(want,sizeof(want),"true|true|rel.png|true|");
+        else snprintf(want,sizeof(want),"%s|%s|%.*s/rel.png|%.*s|yes",rows[i].url,rows[i].base,
+                      (int)(strrchr(rows[i].base,'/')-rows[i].base),rows[i].base,(int)strcspn(rows[i].base,"#"),rows[i].base);
+        snprintf(name+n,sizeof(name)-n,"%s","its address and base are kept");
+        written_is(none ? written_run("r=[d.URL===blob,d.baseURI===blob,d.getElementById('i').src,"
+                                      "d.getElementById('k').contentDocument.baseURI===blob,window.relran].join('|')")
+                        : written_run("r=[d.URL,d.baseURI,d.getElementById('i').src,"
+                                      "d.getElementById('k').contentDocument.baseURI.split('#')[0],window.relran].join('|')"),want,name);
+        /* Reading the src of an image with no address can queue its error. */
+        frames_scripts_settle();
+        snprintf(name+n,sizeof(name)-n,"%s","it is of the kind it was");
+        check(kept!=NULL && frames_of(&g.page,"a")==kept && kept->frame_srcdoc==srcdoc && kept->frame_memory==memory &&
+              kept->frame_asked==asked && kept->frame_holders_cookies==holders && kept->encrypted==encrypted &&
+              (none || os64_streq(kept->way.url,rows[i].url)),name);
+        snprintf(name+n,sizeof(name)-n,"%s","its cookies are those it had, and its mode the one it had");
+        os64_strcopy(fake_cookie_url,sizeof(fake_cookie_url),"-");
+        written_is(written_run("r=[d.cookie===cookies,d.compatMode===mode].join('|')"),"true|true",name);
+        fake_cookie_url[strcspn(fake_cookie_url,"#")]=0;
+        written_is(fake_cookie_url,jar,name);
+        snprintf(name+n,sizeof(name)-n,"%s","then the page opens it");
+        written_is(written_run("d.open();d.write('<img id=i src=rel.png>');d.close();r=[d.URL,d.baseURI,d.getElementById('i').src].join('|')"),
+                   "https://fixture.test/dir/page|https://fixture.test/dir/page|https://fixture.test/dir/rel.png",name);
+        check(kept!=NULL && !kept->frame_srcdoc && !kept->frame_memory,name);
+        snprintf(name+n,sizeof(name)-n,"%s","and then it opens itself");
+        (void)written_run("w.setTimeout(\"document.open();document.write('<img id=i src=rel.png>');document.close()\",0)");
+        frames_scripts_settle(); frames_turn(); frames_scripts_settle();
+        written_is(written_run("r=[d.URL,d.baseURI,d.getElementById('i').src,d.compatMode===mode].join('|')"),
+                   "https://fixture.test/dir/page|https://fixture.test/dir/page|https://fixture.test/dir/rel.png|true",name);
+        frames_load_drop();
+    }
+#undef KEPT_AT
+}
+
+/* THE MODE OF A DOCUMENT OPENED AGAIN, and its base after the page moved
+ * its own (Chrome 159, 35 rows): five kinds of document, each left as it
+ * is, opened by its own timer or by the page, the text written with a
+ * doctype or without, and the page's `<base href>` moved before that or
+ * not. A srcdoc document is in no-quirks mode in every row; the others are
+ * in quirks mode without a doctype. The base is the one the document was
+ * made with, until the page opens it. */
+static void written_mode_cases(void) {
+    static const struct { const char *name, *frame, *setup, *base; bool standard; } kinds[]={
+        {"srcdoc","srcdoc='<p>x</p>'","","https://fixture.test/other/dir/",true},
+        {"srcdoc with a doctype","srcdoc='<!DOCTYPE html><p>x</p>'","","https://fixture.test/other/dir/",true},
+        {"about:blank","","","https://fixture.test/other/dir/",false},
+        {"blob:","","f.src=URL.createObjectURL(new Blob(['<p>x</p>'],{type:'text/html'}))",NULL,false},
+        {"fetched","src=/dir/f.html","","https://fixture.test/dir/f.html",false},
+    };
+    enum { NOBODY, ITSELF, THE_PAGE };
+    static const struct { const char *name, *text; int opener; bool moved; } rows[]={
+        {"left as it is","",NOBODY,false},
+        {"opened by itself","<p>y</p>",ITSELF,false},
+        {"opened by the page","<p>y</p>",THE_PAGE,false},
+        {"opened by itself with a doctype","<!DOCTYPE html><p>y</p>",ITSELF,false},
+        {"left as it is, the page's base moved","",NOBODY,true},
+        {"opened by itself, the page's base moved","<p>y</p>",ITSELF,true},
+        {"opened by the page, the page's base moved","<p>y</p>",THE_PAGE,true},
+    };
+    static char page[512], code[1024], name[256], want[1024], url[256];
+    for (size_t k=0;k<sizeof(kinds)/sizeof(*kinds);k++) for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        fake_answer(NULL,"https://fixture.test/dir/f.html",200,"text/html; charset=utf-8","<p>x</p>");
+        snprintf(page,sizeof(page),"<!DOCTYPE html><base id=b href=/other/dir/><p id=out>-</p><iframe id=a %s></iframe>",
+                 kinds[k].frame);
+        frames_load_page(page,"https://fixture.test/dir/top",true);
+        frames_turn(); (void)frames_load_settle(NULL); frames_scripts_settle();
+        if (kinds[k].setup[0]!=0) {
+            (void)written_run(kinds[k].setup);
+            frames_turn(); (void)frames_load_settle(NULL); frames_scripts_settle();
+        }
+        /* The document is asked its base before the page's moves (DEBTS: an
+         * about:blank frame takes its base when it first needs one). */
+        os64_strcopy(url,sizeof(url),written_run("d.baseURI;r=d.URL"));
+        if (rows[i].moved) (void)written_run("document.getElementById('b').href='/moved/dir/'");
+        if (rows[i].opener!=NOBODY) {
+            snprintf(code,sizeof(code),rows[i].opener==ITSELF
+                         ? "w.setTimeout(\"document.open();document.write('%s');document.close()\",0)"
+                         : "d.open();d.write('%s');d.close()",rows[i].text);
+            (void)written_run(code);
+            frames_scripts_settle(); frames_turn(); frames_scripts_settle();
+        }
+        const char *base=rows[i].opener==THE_PAGE ? "https://fixture.test/dir/top" : kinds[k].base!=NULL ? kinds[k].base : url;
+        bool standard=kinds[k].standard || !strncmp(rows[i].text,"<!DOCTYPE",9);
+        bool none=kinds[k].base==NULL && rows[i].opener!=THE_PAGE;
+        snprintf(want,sizeof(want),"%s|%s|%s|%.*srel.js|%.*srel.png",standard ? "CSS1Compat" : "BackCompat",
+                 rows[i].opener==THE_PAGE ? base : url,base,none ? 0 : (int)(strrchr(base,'/')-base)+1,base,
+                 none ? 0 : (int)(strrchr(base,'/')-base)+1,base);
+        snprintf(name,sizeof(name),"frames written: %s, %s: its mode, address and base",kinds[k].name,rows[i].name);
+        written_is(written_run("var l=d.createElement('a');l.href='rel.js';d.body.append(l);"
+                               "var g=d.createElement('img');g.src='rel.png';d.body.append(g);"
+                               "r=[d.compatMode,d.URL,d.baseURI,l.href,g.src].join('|')"),want,name);
+        frames_scripts_settle();
+        frames_load_drop();
+    }
+}
+
 static void frames_written_cases(void) {
     if (!s_frames_switch) return;
     const char *html_type="Content-Type: text/html\r\n";
@@ -227,6 +388,9 @@ static void frames_written_cases(void) {
         check(sd!=NULL && !sd->frame_srcdoc,"frames written: and is a srcdoc document no more");
     }
     frames_load_drop();
+
+    written_itself_cases();
+    written_mode_cases();
 
     /* What the old document had in flight does not belong to the new one
      * (Q9): a deferred script and an async one still fetching never run,

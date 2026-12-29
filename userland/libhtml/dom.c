@@ -1823,6 +1823,7 @@ int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t
         d->pub.charset = block->charset;
         d->pub.charset_unsupported = block->charset_unsupported;
         d->pub.charset_late_meta = block->charset_late_meta;
+        d->srcdoc = p->opt.srcdoc;
     }
     d->pub.input_bytes = block->input_bytes;
     d->pub.work = block->work;
