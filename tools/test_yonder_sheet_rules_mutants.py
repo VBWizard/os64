@@ -4,8 +4,10 @@ sheet (docs/design/pending/SHEET_RULES.md § 6): the door that asks libdom,
 the pair the entry keeps, the parse shared by the pair or the text, the
 copy of the joined text, `told` carried by the sheet, the imports of a
 changed sheet, a NULL text left out, and sheets_stale at arrival and at a
-frame's first gathering — against the scripted host's sheet_rules_cases
-(tools/test_yonder_sheet_rules.inc), frames off and on. A mutant is CAUGHT
+frame's first gathering; and to a sheet turned off and a link enabled
+(§ 8) — against the scripted host's sheet_rules_cases and
+sheet_disabled_cases (tools/test_yonder_sheet_rules.inc and
+test_yonder_sheet_disabled.inc), frames off and on. A mutant is CAUGHT
 when they fail, MISSED when they pass, which means a test is missing and
 gets written. A build failure is neither.
 
@@ -87,6 +89,26 @@ mutants = [
     ('frame-first-gather-never-restages', YONDER,
      '        bool stale = sheets_stale(c);',
      '        bool stale = false;'),
+    # A sheet turned off (§ 8; tools/test_yonder_sheet_disabled.inc).
+    ('off-still-applies', YONDER,
+     '        if (yonder_scripts_sheet_disabled(scripts, one->node)) {', '        if (false) {'),
+    ('off-asks-the-root', YONDER,
+     '        if (yonder_scripts_sheet_disabled(scripts, one->node)) {',
+     '        if (yonder_scripts_sheet_disabled(page_host(&g.page), one->node)) {'),
+    ('off-adoption-still-applies', YONDER, '            if (adopted[i].disabled) {', '            if (false) {'),
+    ('off-adoption-turns-off-its-twin', YONDER,
+     '                if (input_of[e] < 0)\n                    input_of[e] = INPUT_OFF;\n                continue;\n            }\n            if (input_of[e] < 0)',
+     '                if (input_of[e] < 0)\n                    input_of[e] = INPUT_OFF;\n                continue;\n            }\n            if (input_of[e] == INPUT_NONE)'),
+    ('off-is-not-recorded', YONDER, '        p->sheets_off = next.sheets_off;\n', ''),
+    # A link disabled and enabled is asked for again.
+    ('enabled-link-shares-its-old-parse', YONDER,
+     '            if (source->node == sh->node && link_asked_again(p, source))\n                continue;\n', ''),
+    ('enabled-link-is-not-told', YONDER,
+     '    if (was >= 0 && link_asked_again(p, p->reuse_sheets->sheets[was]))\n        was = -1;\n', ''),
+    ('arrival-misses-an-enabled-link', YONDER,
+     '            if (link_asked_again(p, sh))\n                return true;\n', ''),
+    ('enabled-link-is-asked-for-at-every-table', YONDER,
+     '    sh->asked_at = os64_html_version(page_doc(p));\n', ''),
 ]
 
 
