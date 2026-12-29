@@ -168,6 +168,8 @@ mutants = [
      '    g.sheets_owed = false;\n    if (!g.page.sheets_changed)', '    if (!g.page.sheets_changed)'),
     ('a-fragment-does-not-settle', YONDER,
      '    // Where the target is once every sheet that has come is laid in.\n    sheets_settle();\n', ''),
+    ('a-step-back-does-not-settle', YONDER,
+     "    // Both entries' places are on the page with every sheet that has come.\n    sheets_settle();\n", ''),
     ('a-focus-does-not-settle', YONDER, '    if (shown && g.nasks > 0)\n        sheets_settle();\n', ''),
     ('a-reading-does-not-settle', YONDER,
      '    // The reading is of the page with the sheets that have come.\n    sheets_settle();\n', ''),

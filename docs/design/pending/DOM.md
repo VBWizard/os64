@@ -2517,7 +2517,7 @@ home beside the coming page and the page on screen. At
 out, and `sheets_start` adds only the rest the arrival model lists: one job
 per sheet in a page's life. `stream_drop` cancels the stream's jobs
 (`sheets_leave`) and frees its table before the document; a sheet landing
-for a stream that is gone finds no page by its serial and is let go.
+for a stream that is gone finds no entry waiting for it and is let go.
 
 **How the tree is looked at, measured.** The brief left the builder a model
 on the partial tree or a walk of it, measured on the saved Wikipedia page.

@@ -163,6 +163,32 @@ static void together_paid_before(void) {
     check(at!=NULL && g.sy>=(int32_t)zoomed_px(900,g.page.laid_zoom) && g.sy==flow_box_doc_rect(at,(flow_point_t){0,0}).y,
           "together: the scroll is to where the sheet puts it");
     together_drop();
+    /* A link's `load` focuses a field its sheet makes visible: focus()
+     * reads the layout to know whether the field can take it, which lays
+     * the sheet in, so the field has the keyboard in that pass. */
+    together_page("<div id=c0></div><input id=in style='visibility:hidden'>",1);
+    check(frames_js("came=i=>document.getElementById('in').focus({preventScroll:true})"),"together: a load is to focus a field");
+    forms_build();
+    os64_ui_set_focus(&g.ui,&g.view);
+    together_from();
+    FormWidget *in=probe_field("in");
+    check(in!=NULL && in->w->hidden && sheet_land("/0.css","#in{visibility:visible !important}") && in->w->hidden,
+          "together: a sheet that makes it visible comes");
+    (void)together_pass();
+    in=probe_field("in");
+    check(in!=NULL && !in->w->hidden && g.ui.focus==in->w,"together: the keyboard is the field's in that pass");
+    together_drop();
+    /* A step back within the page, to a place only the sheet's page has. */
+    together_page("<div id=c0 style='height:4000px'></div>",1);
+    g.page.document=1;
+    check(frames_js("scrollTo(0,3000);history.pushState(null,'','?two');scrollTo(0,0);"
+                    "document.getElementById('c0').style.height='1000px'") && together_passes(20)>0,
+          "together: a page is made shorter than the entry it can step back to");
+    together_from();
+    check(sheet_land("/0.css","#c0{height:4000px !important}"),"together: a sheet makes it as tall again");
+    session_go(-1,WAY_BY_BROWSER,NULL);
+    check(together_layouts()==1 && g.sy==(int32_t)zoomed_px(3000,g.page.laid_zoom),"together: the step back is to the entry's own place");
+    together_drop();
 }
 
 /* What a link's own `load` sees. */

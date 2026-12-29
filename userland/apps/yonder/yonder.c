@@ -8864,8 +8864,8 @@ static int64_t frame_reopen_prepare(void *opaque)
 // and the frame's facts are those of a document that has loaded nothing
 // yet, of the origin it had. What the frame gathered and laid out
 // of the old document goes (frame_document_drop: its sheets and pictures
-// still out are cancelled, and a new serial keeps one that arrives anyway
-// out of the next document's); so do its owed events, its hashchanges
+// still out are cancelled, and one that arrives anyway is kept out of the
+// next document's); so do its owed events, its hashchanges
 // among them, while its session entries stay, as the window's; its model
 // is made again (frame_model); a javascript: address asked of the old
 // document is forgotten unless its code is what runs now
@@ -30999,8 +30999,8 @@ static void focus_to_dom(Page *p, bool take);
 static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_document_t *doc,
                                        bool shown, const os64_html_node_t *fallback)
 {
-    // A focus, a report or a submit acts on the page as it is laid out
-    // with every sheet that has come.
+    // A focus or a report finds its control's widget on the page as it is
+    // laid out with every sheet that has come.
     if (shown && g.nasks > 0)
         sheets_settle();
     for (int32_t i = 0; i < g.nasks; i++) {
@@ -33020,6 +33020,8 @@ static bool session_traverse(int32_t delta)
     for (int32_t k = 1; k <= n; k++)
         if (stack[count - k].document != g.page.document)
             return false;
+    // Both entries' places are on the page with every sheet that has come.
+    sheets_settle();
     // The binding hears the entry first, as the one step that can fail:
     // a window that moved without it would show one address while the
     // page's scripts read another.
@@ -33442,7 +33444,7 @@ static void view_read(void *opaque, os64_dom_view_t *out)
 // it has with the sheets that have come laid in: a sheet can make the page
 // shorter, and the pass has put its layout off (sheets_settle), so a link's
 // `load` would read a place the page is no longer at. A script's own change
-// is not laid out for this read (DEBTS.md).
+// alone is not laid out for this read (DEBTS.md).
 static void view_scroll_current(void *opaque, os64_dom_geometry_stats_t *cost)
 {
     if (opaque != page_doc(&g.page) || !g.sheets_owed || !g.page.sheets_changed)
@@ -37227,9 +37229,9 @@ static Page *stream_page(void)
 // `link` and `style` element the tree holds that the stream's page has no
 // entry for, by libpage's own rule and order (os64_page_sheets_in, a walk
 // of the tree, which costs a fraction of a model). A `style` element is
-// parsed now; a `link` is fetched under the stream's serial. A walk that
-// had no memory leaves them to the next look. The constructed sheets its
-// scripts have adopted so far are taken too (sheets_adopted). A link a
+// parsed now; a `link` is fetched, its entry in the stream's table. A walk
+// that had no memory leaves them to the next look. The constructed sheets
+// its scripts have adopted so far are taken too (sheets_adopted). A link a
 // script disabled and enabled is sent for again (sheets_let_go_asked_again).
 // The same looks find the module preloads, once the page has a script host
 // to hold their modules.
