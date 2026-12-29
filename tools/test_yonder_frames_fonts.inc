@@ -289,6 +289,33 @@ static void frames_fonts_cases(void) {
           "frame font snapshot: new face and joined run replace old answers");
     frames_fonts_drop();
 
+    // A long list of sources in an earlier frame, and unrelated subsets
+    // on both sides of the requested face, must not hide its format.
+    {
+        char docs[2][12288];
+        for (int frame=0;frame<2;frame++) {
+            char *doc=docs[frame];
+            strcpy(doc,"<style>");
+            for (int i=0;i<(frame ? 86 : 73);i++) {
+                if (frame && i==42)
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(real) format('woff2')}");
+                else
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(unused) format('woff2');unicode-range:U+400-4ff}");
+            }
+            strcat(doc,"p{font:16px Wanted}</style><p>fi</p>");
+            fake_answer(NULL,frame ? "https://fixture.test/many2.html" : "https://fixture.test/many1.html",
+                        200,html_type,doc);
+        }
+        frames_fonts_page("<iframe src=many1.html " FFONTS_BOX "></iframe>"
+                          "<iframe src=many2.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
+        diag_frames(&g.page);
+        check(nfont_jobs==0 && frames_record_count("source budget reached")==2 &&
+              frames_record_count("Wanted: format(woff2) skipped")==48 &&
+              frames_record_count("face 43 source 1: Wanted: format(woff2) skipped\n")==1,
+              "frame font snapshot: each frame gets room for its sampled family and matching range");
+        frames_fonts_drop();
+    }
+
     /* The parent declares Web, a frame declares Mine; another frame names
      * Web and declares nothing. Each document draws in its own faces. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FFONTS_FRAME_MINE);

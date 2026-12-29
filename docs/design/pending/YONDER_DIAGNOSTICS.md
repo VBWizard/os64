@@ -555,9 +555,14 @@ without children keeps its last snapshot.
   The lines omit actual run text, source URLs and detailed fetch errors.
   They do not change the badge's missing or failed counts.
 - The snapshot visits up to 24 laid-out or styled frames, 64 sources,
-  4,096 boxes and 48 distinct samples overall, with up to 12 samples per
-  frame. It notes when an overall limit is reached. For a menu opened
-  after load, leave the page with the menu still present to capture it.
+  4,096 boxes and 48 distinct samples overall. Each frame can use up to
+  12 samples and 24 source lines, so a sheet with many subsets cannot
+  spend the entire source budget. The report flags that per-frame source
+  limit and the overall limits. It visits rules matching sampled families,
+  styles and weights first, in reverse cascade order, checking ranges
+  against the document when a font table exists. Other rules follow in
+  cascade order while room remains. For a menu opened after load, leave
+  the page with the menu still present to capture it.
 
 #### The fonts record's state, and when each part is true
 

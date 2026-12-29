@@ -20835,7 +20835,8 @@ static bool frame_font_source(const Page *p, const garb_font_face_t *face,
 
 // Sample the first placement of each retained text run. Collapse equal
 // samples within a frame. A multibyte UTF-8 scalar is not a joined name.
-static void frame_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsigned *boxes)
+static void frame_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsigned *boxes,
+                               const garb_font_face_t *faces, int32_t count, bool *preferred)
 {
     char seen[12][288];
     unsigned n = 0;
@@ -20863,6 +20864,18 @@ static void frame_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsign
                 os64_snprintf(key, sizeof(key), "frame font %u sample %u", (unsigned)p->frame_number, n + 1);
                 yonder_diag_fact(d, key, seen[n++]);
                 (*room)--;
+
+                // A family may have dozens of script subsets. Give the
+                // rules that could serve this sample first use of the
+                // source budget. These are candidates, not proof of use.
+                WebFontPick pick;
+                bool bold = b->style->font_weight >= 600;
+                if (webfonts_match(faces, count, asked, b->style->font_style == FLOW_FONT_ITALIC, bold, &pick))
+                    for (int32_t j = 0; j < count; j++)
+                        if (webfonts_chosen(&faces[j], asked, bold, &pick) &&
+                            faces[j].nranges <= (int32_t)OS64_TEXT_RANGES_MAX &&
+                            (!p->web || webfonts_meet(p->web, &faces[j])))
+                            preferred[j] = true;
             }
         }
         if (b->first) {
@@ -20890,10 +20903,22 @@ static void diag_frame_fonts(Page *root)
         os64_snprintf(value, sizeof(value), "%d faces, %d files%s", (int)n, p->web ? (int)p->web->nfiles : 0,
                       picture_frame(p, frame, sizeof(frame)));
         yonder_diag_fact(d, key, value);
-        frame_font_samples(d, p, &samples, &boxes);
-        for (int32_t i = 0; i < n && sources; i++) {
+        bool preferred[GARB_FONT_FACES_MAX] = {0};
+        frame_font_samples(d, p, &samples, &boxes, faces, n, preferred);
+
+        // A document with many font rules must leave room for a sibling.
+        // Preserve cascade indices in the report even when visiting the
+        // preferred rules first, in the resolver's last-to-first order.
+        int32_t order[GARB_FONT_FACES_MAX], at = 0;
+        for (int32_t i = n - 1; i >= 0; i--)
+            if (preferred[i]) order[at++] = i;
+        for (int32_t i = 0; i < n; i++)
+            if (!preferred[i]) order[at++] = i;
+        unsigned left = 24;
+        for (int32_t j = 0; j < n && sources && left; j++) {
+            int32_t i = order[j];
             const garb_font_face_t *f = &faces[i];
-            for (int32_t k = 0; k < f->nsrc && sources; k++) {
+            for (int32_t k = 0; k < f->nsrc && sources && left; k++) {
                 char status[96];
                 bool stop = frame_font_source(p, f, &f->src[k], status, sizeof(status));
                 os64_snprintf(key, sizeof(key), "frame font %u face %d source %d",
@@ -20903,8 +20928,13 @@ static void diag_frame_fonts(Page *root)
                               ? " (range not met)" : "");
                 yonder_diag_fact(d, key, value);
                 sources--;
+                left--;
                 if (stop) break;
             }
+        }
+        if (!left) {
+            os64_snprintf(key, sizeof(key), "frame font %u limits", (unsigned)p->frame_number);
+            yonder_diag_fact(d, key, "source budget reached");
         }
     }
     if (!frames || !sources || !samples || !boxes)

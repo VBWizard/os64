@@ -61,6 +61,11 @@ trace at resolution if needed. Keep account data and private URLs out of
 fixtures. If the menu uses a different table profile, revisit these bounds
 before widening the supported profile.
 
+In a live capture, the profile frame declared 86 faces and held zero
+font files. A retained run requested `Google Symbols` and drew in
+`DejaVu Sans`. That fallback explains visible names. An earlier frame's
+skipped WOFF2 rules do not identify the source for this one.
+
 Yonder's `webfont.c` accepts plain SFNT and unwraps WOFF 1.
 `yonder.c` skips advertised WOFF2 and `make_sfnt` rejects a sniffed WOFF2.
 The FreeType port rejects collections, `fvar` and CFF2. If the page has
@@ -355,7 +360,7 @@ The CSS declaration suite passed 862 cases. Both target and sanitized
 JavaScript engines passed 1,937 DOM member and 653 Canvas checks each.
 The scripted Yonder suite at `51a419f0c` passed 37,061 checks with frames
 off and 78,306 with frames on. With frame font reporting, the focused
-frame font suite passed 12 checks with frames off and 151 with frames on.
+frame font suite passed 12 checks with frames off and 156 with frames on.
 The native build and guest used a matched set of libraries from the
 same worktree.
 
@@ -378,5 +383,6 @@ same worktree.
 | L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | — |
 | L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu still shows names | — |
 | L4.3 Measure full layout before and after with real fonts. ADDED 2026-12-29 for review of heavy-page cost | Verified locally | — |
-| L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Implemented, awaiting live capture | — |
+| L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Live fallback confirmed, source pending | — |
 | L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | — |
+| L4.6 Prioritize sources for sampled families across frames. ADDED 2026-12-29 because 73 faces in an earlier frame exhausted the source report before the menu | Passed on host and in QEMU | — |
