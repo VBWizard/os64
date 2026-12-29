@@ -269,17 +269,17 @@ static void frames_fonts_cases(void) {
     // A frame may declare a source the resolver skips. Snapshot the
     // fallback before arrival, then the actual joined run on the next write.
     fake_answer(NULL,"https://fixture.test/face.html",200,html_type,
-                "<style>@font-face{font-family:Joined;src:url(hidden.woff2?opaque) format('woff2'),url(join.ttf)}"
+                "<style>@font-face{font-family:Joined;src:url(hidden.woff2?opaque) format('woff2-variations'),url(join.woff2) format('woff2')}"
                 "p{font:16px Joined}</style><p>fi</p>");
     frames_fonts_page("<iframe id=sample src=face.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
     Page *sample=frames_of(&g.page,"sample");
     int queued=nfont_jobs;
     diag_frames(&g.page);
-    check(sample && queued==1 && nfont_jobs==queued && frames_record_count("Joined: format(woff2) skipped")==1 &&
+    check(sample && queued==1 && nfont_jobs==queued && frames_record_count("Joined: format(woff2-variations) skipped")==1 &&
           frames_record_count("Joined: pending")==1 && frames_record_count("Joined -> Test Sans\n")==1 &&
-          frames_record_count("hidden.woff2")==0 && frames_record_count("join.ttf")==0,
+          frames_record_count("hidden.woff2")==0 && frames_record_count("join.woff2")==0,
           "frame font snapshot: skipped source, pending file and fallback, without fetching or printing URLs");
-    check(font_land_bytes("join.ttf",flow_test_ligatures,sizeof(flow_test_ligatures),NULL),
+    check(font_land_bytes("join.woff2",flow_test_ligatures,sizeof(flow_test_ligatures),NULL),
           "frame font snapshot: synthetic face arrives");
     (void)frames_lay_all();
     diag_frames(&g.page);
@@ -298,9 +298,9 @@ static void frames_fonts_cases(void) {
             strcpy(doc,"<style>");
             for (int i=0;i<(frame ? 86 : 73);i++) {
                 if (frame && i==42)
-                    strcat(doc,"@font-face{font-family:Wanted;src:url(real) format('woff2')}");
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(real) format('woff2-variations')}");
                 else
-                    strcat(doc,"@font-face{font-family:Wanted;src:url(unused) format('woff2');unicode-range:U+400-4ff}");
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(unused) format('woff2-variations');unicode-range:U+400-4ff}");
             }
             strcat(doc,"p{font:16px Wanted}</style><p>fi</p>");
             fake_answer(NULL,frame ? "https://fixture.test/many2.html" : "https://fixture.test/many1.html",
@@ -310,8 +310,8 @@ static void frames_fonts_cases(void) {
                           "<iframe src=many2.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
         diag_frames(&g.page);
         check(nfont_jobs==0 && frames_record_count("source budget reached")==2 &&
-              frames_record_count("Wanted: format(woff2) skipped")==48 &&
-              frames_record_count("face 43 source 1: Wanted: format(woff2) skipped\n")==1,
+              frames_record_count("Wanted: format(woff2-variations) skipped")==48 &&
+              frames_record_count("face 43 source 1: Wanted: format(woff2-variations) skipped\n")==1,
               "frame font snapshot: each frame gets room for its sampled family and matching range");
         frames_fonts_drop();
     }

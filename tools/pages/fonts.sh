@@ -7,6 +7,7 @@ cd "$(git rev-parse --show-toplevel)"
 out=tools/pages/fonts
 mkdir -p "$out"
 src=userland/libfreetype/fixtures
+cp "$src/DejaVuSansMono.woff2" "$src/SourceCodePro-Regular.woff2" "$out/"
 cp "$src/SourceCodePro-Regular.otf" "$src/DejaVuSerif.ttf" "$src/DejaVuSerif-Italic.ttf" "$out/"
 python3 -I tools/pages/sfnt_to_woff.py "$src/DejaVuSans-Bold.ttf" "$out/DejaVuSans-Bold.woff"
 ls -la "$out"

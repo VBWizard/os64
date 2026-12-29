@@ -92,6 +92,18 @@
       "upstream_commit": "5c79d6cd1ac73d70a55f3d963fb568aa32f6d794",
       "subject": "[PATCH] * src/base/ftstroke.c (FT_Stroker_EndSubPath): Handle an",
       "sha256": "5cbffbb0a49e88c6008e8719e5c3e08d77845f5d868b4186c7f09d8d47e3ca1e"
+    },
+    {
+      "file": "0013-sfnt-woff2-origLength.patch",
+      "upstream_commit": "dd5a2c3f20cbef64106561d1c4a83da67bb92efb",
+      "subject": "[PATCH] [sfnt] Adjust `origLength` correctly in WOFF2 fonts.",
+      "sha256": "a35ef05ebb230f23ad83e7a2516512acef9e252738acfaef552941349a77ee45"
+    },
+    {
+      "file": "0014-os64-woff2-worker.patch",
+      "upstream_commit": "",
+      "subject": "[os64] Decode static WOFF2 with the engine allocator",
+      "sha256": "7986e459899263a67f8a106ef9da87ebb367ea34e4c9262ce6aeaa7b6be60baf"
     }
   ],
   "files": {
@@ -378,7 +390,7 @@
     "src/sfnt/sfobjs.h": "c7e0618c98517a2f1b3ee2977e55b0259fbf6cc3428b809315a96a0e285c28b5",
     "src/sfnt/sfwoff.c": "ee0309112a0e061f2ec60d2d52976c76a881165f36ea1cbc0ed8e1faa8281717",
     "src/sfnt/sfwoff.h": "72cefae962d22b84c06d3a3e4a52c1fbd5fed00484c72b12e730fa431c47fdd8",
-    "src/sfnt/sfwoff2.c": "9c67d2b0e2d0a88520bbfe132827252d0f7bd731bb735fba7a36575222d7cc72",
+    "src/sfnt/sfwoff2.c": "8151c0f6b5cc9e2eaacfea096842830c93b6fc2ac0de4cd7d546683136cb123b",
     "src/sfnt/sfwoff2.h": "c2d7b11d8e9807c03437a6caf435c5bb4c92e7d7e5a2ecf02a6d42945655b4ef",
     "src/sfnt/ttbdf.c": "2bc05bcbb0805b586c96aa3ec4eb0efbbf9106dcac61e8d3d72552a1ed5d1659",
     "src/sfnt/ttbdf.h": "b46ba30c5321778e1b27e00aac77e6473a967132b4608befbcaaac32479c60d4",

@@ -20,9 +20,9 @@ does not match.
 
 PATCHES are applied in sorted order with `patch -p1` from inside upstream/,
 which works because the import preserves the archive's `src/` and `include/`
-layout — the same prefix upstream's own commits carry. Each patch file names
-the upstream commit it came from; UPSTREAM_REVIEW.md carries the argument for
-why each one is here and why the ones left out were left out.
+layout — the same prefix upstream's own commits carry. Upstream backports name
+their commits. The local worker patch leaves upstream_commit empty.
+UPSTREAM_REVIEW.md records the reasons for both.
 """
 
 import argparse

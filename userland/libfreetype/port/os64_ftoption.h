@@ -28,10 +28,8 @@
 #undef FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES
 
 /* NO FILE I/O, EVER. A face is bytes the caller owns and keeps alive; the
- * engine never opens anything. This is the switch that makes that structural
- * rather than a promise — `FT_New_Face` and the stream machinery are not
- * compiled at all, so an accidental call is a compile error, and the
- * dependency inventory can carry no `fopen`. */
+ * engine reads memory streams. Disable pathname-based streams and
+ * `FT_New_Face` so the dependency inventory can carry no `fopen`. */
 #define FT_CONFIG_OPTION_DISABLE_STREAM_SUPPORT
 
 /* Upstream's inline assembly is AT&T syntax; os64 compiles `-masm=intel`
@@ -39,9 +37,9 @@
  * so the portable C paths are the only ones that build here. */
 #define FT_CONFIG_OPTION_NO_ASSEMBLER
 
-/* No compression wrappers. A compressed font container would drag in an
- * inflate implementation and a second parser between the file and the
- * outline; os64 installs plain `.ttf`/`.otf` files. */
+/* Face opens consume plain SFNT. port/woff2.c enables the reader in a
+ * separate translation unit for the worker's explicit unwrap operation. */
+#undef FT_CONFIG_OPTION_USE_BROTLI
 #undef FT_CONFIG_OPTION_USE_LZW
 #undef FT_CONFIG_OPTION_USE_ZLIB
 
