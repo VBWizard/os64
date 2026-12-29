@@ -40,8 +40,8 @@ static void document_ready_case(void) {
     check(loop_settle(),"document: the parse runs to the deferred script");
     check(script_land("/late.js","seen.push('defer:'+document.readyState)"),"document: the deferred script lands");
     check(loop_settle() && script_rebuild() &&
-        document_out_is("loading|defer:loading|rsc:interactive|dcl:interactive|rsc:complete|load:complete"),
-        "document: loading, interactive at DOMContentLoaded and complete at load, readystatechange before each");
+        document_out_is("loading|rsc:interactive|defer:interactive|dcl:interactive|rsc:complete|load:complete"),
+        "document: loading, interactive from the parse's end and complete at load, readystatechange as each begins");
     loop_drop();
     /* A page that runs its first script after its load is born complete. */
     loop_page("<p id=out onclick=\"this.textContent=document.readyState\">x</p>");

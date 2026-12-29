@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>What runs before a page has loaded</title>
+<script>
+// This page's own order, from the top of its parse to after its load.
+var mine = [];
+function say(what) { mine.push(what); }
+document.addEventListener('readystatechange', function () { say(document.readyState); });
+document.addEventListener('DOMContentLoaded', function () { say('DOMContentLoaded'); });
+addEventListener('message', function (e) { if (e.data === 'message') say('message'); });
+addEventListener('load', function () { say('load'); });
+setTimeout(function () { say('timer'); }, 0);
+postMessage('message', '*');
+</script>
+<script defer src="data:text/javascript,say('deferred script')"></script>
+<script async src="data:text/javascript,say('async script');setTimeout(function(){say('its timer')},0)"></script>
+<script type="module">say('module'); setTimeout(function () { say('late timer'); }, 0);</script>
+<style>
+body { font-family: sans-serif; margin: 24px; max-width: 800px; color: #222; background: #fff }
+.row { margin: 6px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
+.good { background: #d8f0d8 } .bad { background: #f6d0d0 }
+.row small { display: block; color: #444; margin-top: 3px }
+iframe { display: none }
+#total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
+</style></head><body>
+<h1>What runs before a page has loaded</h1>
+<p>While a page loads, its timers, messages and scripts run in an order that
+pages count on. Each line below is one small page. It shows the order this
+browser gave and, under it, the order Chrome gives.</p>
+<p><b>What to do:</b> wait five seconds. The box below says <b>PASS</b> and every
+line under it is green. Then press Reload: the same again. In a red line the
+two orders differ.</p>
+<div id="total">Working...</div>
+<div id="rows"></div>
+<script>
+var START = "<!DOCTYPE html><body><script>" +
+    "function say(what) { parent.heard(ROW, what); }" +
+    "document.addEventListener('readystatechange', function () { say(document.readyState); });" +
+    "document.addEventListener('DOMContentLoaded', function () { say('DOMContentLoaded'); });" +
+    "addEventListener('message', function (e) { if (e.data === 'message') say('message'); });" +
+    "addEventListener('load', function () { say('load'); parent.loaded(ROW); });</" + "script>";
+var QUEUED = "<script>setTimeout(function () { say('timer'); }, 0); postMessage('message', '*');</" + "script>";
+var WROTE = "<script>document.write('<p>written</p>');</" + "script>";
+var LATER = "setTimeout(function(){say('its timer')},0)";
+function script(how, code) { return '<script ' + how + ' src="data:text/javascript,' + code + '"></' + 'script>'; }
+function module(code) { return '<script type="module">' + code + '</' + 'script>'; }
+var rows = [
+    ['This page: a timer, a message, a deferred script, a module and an async script', null,
+     'timer, message, interactive, deferred script, module, DOMContentLoaded, late timer, async script, its timer, complete, load'],
+    ['A frame: a timer and a message', QUEUED,
+     'interactive, DOMContentLoaded, complete, load, timer, message'],
+    ['A frame: the same, and a deferred script', QUEUED + script('defer', "say('deferred script')"),
+     'interactive, deferred script, DOMContentLoaded, complete, load, timer, message'],
+    ['A frame: two deferred scripts, and the first sets a timer',
+     script('defer', "say('deferred script');" + LATER) + script('defer', "say('second script')"),
+     'interactive, deferred script, second script, DOMContentLoaded, complete, load, its timer'],
+    ['A frame: a timer, a message and a module', QUEUED + module("say('module')"),
+     'interactive, timer, message, module, DOMContentLoaded, complete, load'],
+    ['A frame: a timer, a message and an async script that sets a timer',
+     QUEUED + script('async', "say('async script');" + LATER),
+     'interactive, DOMContentLoaded, timer, message, async script, its timer, complete, load'],
+    ['A frame: an async script whose file is not there',
+     QUEUED + '<script async src="no-such-file.js" onerror="say(\'error\')"></' + 'script>',
+     'interactive, DOMContentLoaded, timer, message, error, complete, load'],
+    ['A frame that writes into itself: a timer and a message', QUEUED + WROTE,
+     'timer, message, interactive, DOMContentLoaded, complete, load'],
+    ['A frame that writes into itself: the same, and a deferred script',
+     QUEUED + WROTE + script('defer', "say('deferred script')"),
+     'timer, message, interactive, deferred script, DOMContentLoaded, complete, load'],
+    ['A frame that writes into itself: a timer, a message and a module', QUEUED + WROTE + module("say('module')"),
+     'timer, message, interactive, module, DOMContentLoaded, complete, load']
+];
+var got = [], waiting = rows.length - 1;
+function heard(row, what) { got[row].push(what); }
+// What a page queued is heard before this; then the lines are written.
+function loaded() { if (--waiting === 0) setTimeout(show, 1500); }
+function show() {
+    var good = 0;
+    got[0] = mine;
+    for (var i = 0; i < rows.length; i++) {
+        var gave = got[i].join(', ') || 'nothing', right = gave === rows[i][2];
+        if (right) good++;
+        var line = document.createElement('div'), small = document.createElement('small'), other = document.createElement('small');
+        line.className = 'row ' + (right ? 'good' : 'bad');
+        line.textContent = rows[i][0];
+        small.textContent = 'here: ' + gave;
+        other.textContent = 'Chrome: ' + rows[i][2];
+        line.append(small, other);
+        document.getElementById('rows').append(line);
+    }
+    document.getElementById('total').textContent = (good === rows.length ? 'PASS, ' : 'FAIL, ') + good + ' of ' + rows.length;
+    document.title = 'load-order ' + good + '/' + rows.length;
+}
+addEventListener('load', function () {
+    setTimeout(function () {
+        for (var i = 1; i < rows.length; i++) {
+            got[i] = [];
+            var frame = document.createElement('iframe');
+            frame.srcdoc = START.split('ROW').join(i) + rows[i][1] + '<p>text</p>';
+            document.body.append(frame);
+        }
+    }, 300);
+    // A frame that never loads is shown as far as it came.
+    setTimeout(function () { if (waiting > 0) { waiting = 0; show(); } }, 6000);
+});
+</script>
+</body></html>
