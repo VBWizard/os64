@@ -91,7 +91,7 @@ typedef struct {
     int status;                 // its answer's HTTP status, 0 when no head came
     const char *type;           // that answer's Content-Type
     uint64_t received;          // the bytes it brought
-    uint64_t range_from;        // its first byte: 0 the first request, else a Range request
+    uint64_t range_from;        // the byte it asked from: 0 the start, else a later part
     const char *said;           // libmedia's own words for a failed open or decode
     const char *format;         // the container libmedia read it as
     const char *sound, *picture;    // the codecs it named

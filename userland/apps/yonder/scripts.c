@@ -1,5 +1,7 @@
 #include "scripts.h"
 #include "bytecode.h"
+#include "fetch_job.h"
+#include "script_job.h"
 #include "modules.h"
 #include "importmap.h"
 #include "ticker.h"
@@ -3384,29 +3386,53 @@ static bool inline_source(yonder_scripts_t *s, Item *it)
     return true;
 }
 
+// A data: script's source, read out of its address. It is in hand as soon as
+// it is asked for, as in Chrome 159: nobody is asked, and nothing waits for
+// it. The window's thread reads it, as the parser there has read the same
+// bytes. Any MIME type is a script's, as any response's is.
+static bool data_source(Item *it, const char *fallback)
+{
+    uint8_t *bytes = NULL;
+    size_t length = 0;
+    char type[WAY_MIME_SERIALIZED_MAX];
+    if (!yonder_fetch_data_url(it->address, SCRIPT_SOURCE_MAX, &bytes, &length, type, sizeof(type)))
+        return false;
+    it->source = yonder_script_decode_typed(bytes, length, type, fallback, &it->length);
+    os64_free(bytes);
+    return it->source != NULL;
+}
+
 // A `src` script's fetch, its address resolved against the document's base.
-// False when there is no address to fetch (an empty `src` among them): the
+// False when there is no address to fetch (an empty `src` among them, and a
+// data: one that cannot be read): the
 // caller fails the item, which then fires `error` at its element in its
 // turn, and runs nothing.
 static bool src_fetch(yonder_scripts_t *s, Item *it)
 {
     const os64_html_attr_t *src = os64_html_attr_ns(it->node, NULL, "src");
     it->external = true;
-    char url[OS64_DOM_URL_MAX];
     os64_strcopy(it->name, sizeof(it->name), src != NULL ? src->value : "script");
     it->address = keep(src != NULL ? src->value : NULL);
     // The base as the tree stands at preparation: a script before this one
-    // may have added or moved it.
-    if (src == NULL || src->value[0] == '\0' ||
-        !os64_dom_resolve(s->doc, fallback_base(s), src->value, url, sizeof(url))) {
+    // may have added or moved it. A data: address is as long as it is.
+    char *url = src != NULL && src->value[0] != '\0'
+        ? os64_page_resolve_in_alloc(s->doc, fallback_base(s), src->value) : NULL;
+    if (url == NULL) {
         it->settled = true;
         return false;
     }
     os64_strcopy(it->name, sizeof(it->name), url);
     os64_free(it->address);
-    it->address = keep(url);
+    it->address = url;
     const os64_html_attr_t *charset = os64_html_attr_ns(it->node, NULL, "charset");
     const char *fallback = charset != NULL ? charset->value : s->doc->charset;
+    if (os64_strlen(url) > 5 && os64_memcmp(url, "data:", 5) == 0) {
+        it->state = STATE_READY;
+        if (!data_source(it, fallback != NULL ? fallback : ""))
+            return false;
+        make_ready(s, it);
+        return true;
+    }
     it->state = STATE_FETCHING;
     it->job = s->options.fetch != NULL
         ? s->options.fetch(s->options.opaque, s->options.serial, (uint32_t)(it - s->items) + 1, url,

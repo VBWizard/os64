@@ -297,9 +297,8 @@ mutants = [
      '    if (event == NULL || !event->spve_event) return d_throw_receiver',
      '    if (event == NULL) return d_throw_receiver', (TT,)),
     ('family-every-name-in-a-worker', FAMILIES_C,
-     '    return !d_is_worker(dom) || kFamilyInterfaces[row].workers;',
-     '    (void)dom;\n'
-     '    return row >= 0;', (TT,)),
+     '    return (!d_is_worker(dom) || kFamilyInterfaces[row].workers) &&\n',
+     '    return\n', (TT,)),
     ('family-every-member-in-a-worker', FAMILIES_C,
      '        if (!worker || member->workers)\n',
      '        if (worker || member->workers || true)\n', (TT,)),
