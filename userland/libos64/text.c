@@ -1,6 +1,8 @@
 #include "text_internal.h"
 #include "os64/str.h"
 #include "os64/charset.h"
+#include "os64/text_profile.h"
+#include "text_ligatures.inc"
 
 static void include_metrics(os64_text_run_t *r, const os64_font_face_info_t *info)
 {
@@ -20,6 +22,8 @@ static bool covers(const os64_text_font_t *f, uint32_t scalar)
     }
     return lo<f->range_count && f->ranges[lo].first<=scalar;
 }
+/* Without an image request, stop at the first face with a nominal
+ * glyph. Blank components can participate before advance checks. */
 static os64_font_status_t resolve(os64_text_run_t *r, uint32_t scalar,
     os64_text_font_t **chosen, uint32_t *index, text_image **image)
 {
@@ -46,8 +50,13 @@ static os64_font_status_t resolve(os64_text_run_t *r, uint32_t scalar,
                     if (!attempt && status!=OS64_FONT_OK && text_retry(c,status)) continue;
                     status=text_status(c,status);break;
                 }
+                if (!image && status==OS64_FONT_OK) {*chosen=f;return status;}
                 if (status==OS64_FONT_OK) status=text_image_get(f,*index,0,0,0,image);
             } else {
+                if (!image) {
+                    if (text_bitmap_rows(scalar)) return OS64_FONT_MISSING;
+                    continue;
+                }
                 *index=scalar;
                 if (r->encoding==OS64_TEXT_CP437) {
                     for (uint32_t b=0;b<256;b++)
@@ -69,17 +78,65 @@ static os64_font_status_t resolve(os64_text_run_t *r, uint32_t scalar,
             }
         }
     }
+    if (!image) return OS64_FONT_MISSING;
     *chosen=NULL;*index=0;
     return text_image_get(primary,TEXT_MARKER,w,h,top,image);
 }
-static os64_font_status_t add_glyph(os64_text_run_t *r, uint32_t scalar,
+typedef struct {
+    os64_text_font_t *font;
+    os64_text_placement_t *next;
+    size_t left, replay_end;
+} LigSpan;
+
+static bool lig_eligible(text_cluster d)
+{
+    return !d.extra_marker && (d.scalar<128 ? d.scalar>=33 && d.scalar<=126 :
+                               d.scalar<=0x17f && os64_w1_latin(d.scalar));
+}
+/* Borrow the unfilled placement slots. Right-align the compacted
+ * records so even a failed replacement can expand back to its source
+ * without overwriting the next record. Tabs and markers stay outside. */
+static os64_font_status_t prepare_span(os64_text_run_t *r, size_t at, text_cluster d,
+    unsigned mask, LigSpan *span, uint32_t *nominal)
+{
+    os64_text_placement_t *base=(os64_text_placement_t *)r->view.glyphs+r->view.glyph_count;
+    const LigPlan *plan=NULL;
+    size_t count=0;
+    while (lig_eligible(d)) {
+        os64_text_font_t *font=NULL;
+        uint32_t id=0;
+        os64_font_status_t st=resolve(r,d.scalar,&font,&id,NULL);
+        if (st==OS64_FONT_MISSING) break;
+        if (st!=OS64_FONT_OK) return st;
+        if (!count) {
+            st=lig_plan(font,mask,&plan);
+            if (st!=OS64_FONT_OK) return st;
+            span->font=font;
+            if (!plan || !(plan->starters[(id>>6)&3] & (1ull<<(id&63)))) {
+                *nominal=id;
+                return OS64_FONT_OK;
+            }
+        } else if (font!=span->font) break;
+        base[count++]=(os64_text_placement_t){.byte_begin=at,.byte_end=d.end,.glyph_index=id,.advance_x=1};
+        at=d.end;
+        if (at==r->view.byte_count) break;
+        d=text_decode(r->view.bytes,r->view.byte_count,at,r->encoding,false);
+    }
+    if (count) {
+        span->left=plan && count>1?lig_apply(plan,base,count):count;
+        span->next=base+(count-span->left);
+        if (span->left<count) os64_memmove(span->next,base,span->left*sizeof(*base));
+    }
+    return OS64_FONT_OK;
+}
+
+static os64_font_status_t add_glyph(os64_text_run_t *r, os64_text_font_t *font,
+    uint32_t index, text_image *image,
     size_t begin, size_t end, int64_t *pen, size_t caret_index,
     os64_text_font_t **previous, uint32_t *previous_index)
 {
     os64_text_context_t *c=r->context;
-    text_image *image=NULL;os64_text_font_t *font=NULL;uint32_t index=0;
-    os64_font_status_t status=resolve(r,scalar,&font,&index,&image);
-    if (status!=OS64_FONT_OK) return status;
+    os64_font_status_t status;
     os64_font_pos_t advance=r->cell_advance?r->cell_advance:image->view.advance_x;
     if (!r->cell_advance && font && font->face && font==*previous && *previous_index && index) {
         os64_font_pos_t delta=0;
@@ -131,11 +188,19 @@ static os64_font_status_t add_glyph(os64_text_run_t *r, uint32_t scalar,
 os64_font_status_t os64_text_layout(os64_text_context_t *c, const uint8_t *bytes,
     size_t length, const os64_text_layout_t *o, os64_text_run_t **out)
 {
+    return os64_text_layout_features(c,bytes,length,o,0,out);
+}
+
+os64_font_status_t os64_text_layout_features(os64_text_context_t *c, const uint8_t *bytes,
+    size_t length, const os64_text_layout_t *o, uint32_t features, os64_text_run_t **out)
+{
     if (out) *out=NULL;
     if (!c || !out || !o || (!bytes && length) || !o->fonts || !o->font_count ||
         o->font_count>OS64_TEXT_FALLBACK_MAX || o->encoding>OS64_TEXT_CP437 ||
         o->encoding<OS64_TEXT_UTF8_WESTERN_V1 || o->tab_interval<=0 || o->cell_advance<0 ||
         (o->cell_advance && o->encoding==OS64_TEXT_UTF8_WESTERN_V1) ||
+        (features & ~(OS64_TEXT_LIGA|OS64_TEXT_RLIG)) ||
+        (features && o->encoding!=OS64_TEXT_UTF8_WESTERN_V1) ||
         (o->cell_advance && o->letter_spacing)) return OS64_FONT_BAD_ARGUMENT;
     if (length>OS64_TEXT_BYTES_MAX) return OS64_FONT_LIMIT;
     for (size_t n=0;n<o->font_count;n++) {
@@ -188,6 +253,7 @@ os64_font_status_t os64_text_layout(os64_text_context_t *c, const uint8_t *bytes
     r->view.byte_count=length;
     os64_text_caret_t *carets=(os64_text_caret_t *)r->view.carets;
     carets[0]=(os64_text_caret_t){0,0};r->view.caret_count=1;
+    LigSpan span={0};
     int64_t pen=0;os64_text_font_t *previous=NULL;uint32_t previous_index=0;
     for (size_t at=0;at<length;) {
         text_cluster d=text_decode(bytes,length,at,o->encoding,o->cell_advance!=0);
@@ -196,11 +262,40 @@ os64_font_status_t os64_text_layout(os64_text_context_t *c, const uint8_t *bytes
             if (pen>INT32_MAX) {status=OS64_FONT_LIMIT;goto fail;}
             previous=NULL;previous_index=0;
         } else {
-            status=add_glyph(r,d.scalar,at,d.end,&pen,r->view.caret_count-1,&previous,&previous_index);
+            os64_text_font_t *font=NULL;
+            text_image *image=NULL;
+            uint32_t index=0;
+            if (features && at>=span.replay_end) {
+                if (!span.left) {
+                    status=prepare_span(r,at,d,features,&span,&index);
+                    if (status!=OS64_FONT_OK) goto fail;
+                }
+                if (span.left) {
+                    os64_text_placement_t item=*span.next++;
+                    span.left--;
+                    index=item.glyph_index;
+                    span.replay_end=item.byte_end;
+                }
+                if (index) {
+                    font=span.font;
+                    status=text_image_get(font,index,0,0,0,&image);
+                    if (status==OS64_FONT_OK) {
+                        if (image->view.advance_x<=0) {text_image_unpin(image);image=NULL;}
+                        else if (span.replay_end>at) d.end=span.replay_end;
+                    } else if (status!=OS64_FONT_MISSING && status!=OS64_FONT_UNSUPPORTED) goto fail;
+                }
+            }
+            if (!image) {
+                status=resolve(r,d.scalar,&font,&index,&image);
+                if (status!=OS64_FONT_OK) goto fail;
+            }
+            status=add_glyph(r,font,index,image,at,d.end,&pen,r->view.caret_count-1,&previous,&previous_index);
             if (status!=OS64_FONT_OK) goto fail;
             if (d.extra_marker) {
                 previous=NULL;previous_index=0;
-                status=add_glyph(r,TEXT_MARKER,at,d.end,&pen,r->view.caret_count-1,&previous,&previous_index);
+                status=resolve(r,TEXT_MARKER,&font,&index,&image);
+                if (status!=OS64_FONT_OK) goto fail;
+                status=add_glyph(r,font,index,image,at,d.end,&pen,r->view.caret_count-1,&previous,&previous_index);
                 if (status!=OS64_FONT_OK) goto fail;
             }
             if (o->letter_spacing) {

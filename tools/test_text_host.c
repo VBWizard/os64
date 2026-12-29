@@ -440,6 +440,7 @@ static void glyph_outlines_match_run(const os64_text_run_t *run)
     CHECK(os64_text_glyph_outline(NULL,0,4096,NULL,NULL,&b)==OS64_FONT_BAD_ARGUMENT&&b.empty);
     CHECK(os64_text_glyph_outline(run,0,4096,NULL,NULL,NULL)==OS64_FONT_BAD_ARGUMENT);
 }
+#include "test_text_ligatures.inc"
 #ifdef TEXT_REAL
 static void real_fonts(const char *dir)
 {
@@ -466,6 +467,30 @@ static void real_fonts(const char *dir)
         CHECK(memcmp(p,q,sizeof(p))==0);
         size_t ink=0;for(size_t j=0;j<128*64;j++)ink+=p[j]!=0;CHECK(ink>0);
         os64_text_run_release(a);os64_text_run_release(b);
+        if (n==0) {
+            // DejaVu Sans, Western default language. HarfBuzz chooses
+            // glyph 5044 for ffi, and the original IDs 73 73 76 without liga.
+            a=shaped(f,"ffi",OS64_TEXT_RLIG);
+            CHECK(a->view.glyph_count==3 && a->view.glyphs[0].glyph_index==73 &&
+                  a->view.glyphs[1].glyph_index==73 && a->view.glyphs[2].glyph_index==76);
+            os64_text_run_release(a);
+            a=shaped(f,"éffi",OS64_TEXT_LIGA|OS64_TEXT_RLIG);
+            CHECK(a->view.glyph_count==2 && a->view.glyphs[1].glyph_index==5044);
+            CHECK(a->view.glyphs[1].byte_begin==2 && a->view.glyphs[1].byte_end==5);
+            CHECK(a->view.caret_count==3 && a->view.carets[2].byte_offset==5);
+            CHECK(a->images[1]->view.width && a->images[1]->view.height);
+            glyph_outlines_match_run(a);
+            os64_text_font_t *other=NULL;
+            os64_font_face_options_t small={16,OS64_FONT_HINT_NORMAL};
+            CHECK(!os64_text_font_open_like(f,&small,NULL,0,&other));
+            struct text_ligatures *plan=f->file->plans[2];
+            b=shaped(other,"ffi",OS64_TEXT_LIGA|OS64_TEXT_RLIG);
+            CHECK(plan && other->file->plans[2]==plan && b->view.glyph_count==1);
+            CHECK(b->images[0]!=a->images[1] && b->view.glyphs[0].glyph_index==5044);
+            os64_text_font_release(other);
+            glyph_outlines_match_run(b);
+            os64_text_run_release(a);os64_text_run_release(b);
+        }
         a=layout(c,f,(uint8_t *)"AV",2,0,0);
         CHECK(a->view.caret_count==3 && a->view.carets[1].x==a->view.glyphs[1].x);
         printf("real %s: AV advance %d/64, V origin %d/64, ink pixels %zu\n",names[n],a->view.advance_x,a->view.glyphs[1].x,ink);
@@ -625,7 +650,7 @@ int main(int argc,char **argv)
 {
     (void)argc;(void)argv;
     c=create(0,0);frozen_vectors();CHECK(os64_text_destroy(c)==OS64_FONT_OK);CHECK(live==0);
-    lifetimes();shared_runs();warm_run_allocations();failures();backend_limits();geometry();unicode_profile();bitmap();ranges();outline_compatibility();
+    ligature_cases();lifetimes();shared_runs();warm_run_allocations();failures();backend_limits();geometry();unicode_profile();bitmap();ranges();outline_compatibility();
 #ifdef TEXT_REAL
     CHECK(argc==2);real_fonts(argv[1]);
 #endif
