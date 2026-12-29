@@ -5,10 +5,11 @@ the pair the entry keeps, the parse shared by the pair or the text, the
 copy of the joined text, `told` carried by the sheet, the imports of a
 changed sheet, a NULL text left out, and sheets_stale at arrival and at a
 frame's first gathering; to a sheet turned off and a link enabled (§ 8);
-and to a failed sheet's line on the record — against the scripted host's
-sheet_rules_cases, sheet_disabled_cases and sheet_failed_cases
-(tools/test_yonder_sheet_rules.inc, test_yonder_sheet_disabled.inc and
-test_yonder_sheet_failed.inc), frames off and on. A mutant is CAUGHT
+to a failed sheet's line on the record; and to sheets that arrive together
+or are still out at a rebuild (LOAD_EVENTS.md § 3.2) — against the scripted
+host's sheet_rules_cases, sheet_disabled_cases, sheet_failed_cases,
+sheets_together_cases and sheets_handed_cases (tools/test_yonder_*.inc by
+those names), frames off and on. A mutant is CAUGHT
 when they fail, MISSED when they pass, which means a test is missing and
 gets written. A build failure is neither.
 
@@ -157,6 +158,47 @@ mutants = [
      '    // same number comes back when the link\'s lands.\n    measured_forget(page_doc(p));\n',
      '    // same number comes back when the link\'s lands.\n'),
     ('let-go-is-counted', YONDER, '        nsheets -= sheet_gone(p->sheets[e]);\n', '        nsheets -= 0;\n'),
+    # Sheets that arrive together are laid out once a pass.
+    ('a-sheet-is-laid-out-as-it-arrives', YONDER,
+     '        g.sheets_owed = true;\n    } else if', '        g.sheets_owed = true;\n        sheets_settle();\n    } else if'),
+    ('the-pass-lays-out-with-nothing-owed', YONDER,
+     '    if (!g.page.sheets_changed)\n        return;\n    yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);',
+     '    yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);'),
+    ('a-refused-layout-is-tried-at-every-pass', YONDER,
+     '    g.sheets_owed = false;\n    if (!g.page.sheets_changed)', '    if (!g.page.sheets_changed)'),
+    ('a-fragment-does-not-settle', YONDER,
+     '    // Where the target is once every sheet that has come is laid in.\n    sheets_settle();\n', ''),
+    ('a-focus-does-not-settle', YONDER, '    if (shown && g.nasks > 0)\n        sheets_settle();\n', ''),
+    ('a-reading-does-not-settle', YONDER,
+     '    // The reading is of the page with the sheets that have come.\n    sheets_settle();\n', ''),
+    ('the-record-does-not-wait-for-the-sheets', YONDER,
+     'g.pictures_moved || g.sheets_owed || s_web.moved', 'g.pictures_moved || s_web.moved'),
+    ('the-scroll-is-read-as-it-stands', YONDER,
+     '!g.sheets_owed || !g.page.sheets_changed)\n        return;', '!g.sheets_owed || g.page.sheets_changed)\n        return;'),
+    # A sheet still on its way when its page's table is replaced.
+    ('a-sheet-out-is-asked-for-again', YONDER,
+     '    if (old == NULL || p->measuring || g.pool == NULL)', '    if (old == NULL || p->measuring || g.pool != NULL)'),
+    ('one-job-is-claimed-twice', YONDER, '        was->claimed_by = p->serial;\n', ''),
+    ('a-claim-takes-another-links-job', YONDER,
+     'was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||', 'asked == NULL || !os64_streq(asked, url) ||'),
+    ('a-claim-forgets-the-address', YONDER,
+     'was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||', 'was->node != sh->node || asked == NULL ||'),
+    ('a-claim-forgets-the-policy', YONDER,
+     '            !style_request_same(&was->request, &sh->request) || link_asked_again(p, was))',
+     '            link_asked_again(p, was))'),
+    ('an-older-request-is-claimed', YONDER,
+     '            !style_request_same(&was->request, &sh->request) || link_asked_again(p, was))',
+     '            !style_request_same(&was->request, &sh->request))'),
+    ('a-claim-waits-anew', YONDER, '        sh->lapsed = was->lapsed;\n', ''),
+    ('a-claim-is-not-counted', YONDER,
+     '            p->sheets_waiting++;\n        return true;', '            (void)0;\n        return true;'),
+    ('a-claimed-job-is-cancelled', YONDER, '        was->id = 0;\n        was->waiting = false;\n', ''),
+    ('a-restage-takes-nothing-over', YONDER,
+     '    sheets_take_over(p, &next);\n    sheets_leave(p);\n    SheetTable', '    sheets_leave(p);\n    SheetTable'),
+    ('a-rebuild-takes-nothing-over', YONDER,
+     '        sheets_take_over(p, &next);\n        sheets_leave(p);\n', '        sheets_leave(p);\n'),
+    ('any-job-is-the-first-entrys', YONDER,
+     'p->sheets[e]->waiting && p->sheets[e]->id == id', 'p->sheets[e]->waiting'),
 ]
 
 

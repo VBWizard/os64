@@ -116,6 +116,30 @@ static void handed_answers(void) {
     check(together_applied(0,2),"handed (import): and is laid in with its importer");
     together_drop();
 
+    /* Two imports of one address, both out: a job each. */
+    together_page(TOGETHER_FIVE,1);
+    check(sheet_land("/0.css","@import url(/i.css);@import url(/i.css) screen;#c0{width:100px}") && nsheet_jobs==2,
+          "handed (imports): a sheet's two imports of one address are asked for");
+    submits=sheet_submits;
+    check(handed_rebuild(65) && sheet_submits==submits && nsheet_jobs==2,"handed (imports): each keeps its job");
+    check(sheet_land("/i.css","#c1{width:101px}") && sheet_land("/i.css","#c2{width:102px}"),"handed (imports): both come");
+    (void)together_passes(20);
+    check(together_applied(0,3) && nsheet_jobs==0,"handed (imports): and both are laid in");
+    together_drop();
+
+    /* The first of two links to one address goes: its job goes, and the
+     * other's is the one it had. A link whose request changes asks anew. */
+    together_page(TOGETHER_FIVE,2);
+    check(frames_js("document.getElementById('l0').href='/1.css'") && nsheet_jobs==2,"handed (neighbour): two links to one address");
+    Sheet *kept=handed_entry("l1");
+    os64_work_id_t id=kept!=NULL ? kept->id : 0;
+    check(frames_js("document.getElementById('l0').remove()") && nsheet_jobs==1 && (kept=handed_entry("l1"))!=NULL &&
+          id!=0 && kept->id==id,"handed (neighbour): the link that stays waits for its own job");
+    submits=sheet_submits;
+    check(frames_js("document.getElementById('l1').crossOrigin='anonymous'") && nsheet_jobs==1 && sheet_submits==submits+1,
+          "handed (policy): a link asked for another way is sent for again");
+    together_drop();
+
     /* A failure is said and told once, by the new entry. */
     together_page(TOGETHER_FIVE,1);
     check(frames_js("window.said='';var l=document.getElementById('l0');l.onload=()=>{said+='load '};l.onerror=()=>{said+='error '}") &&

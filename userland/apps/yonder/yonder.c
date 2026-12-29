@@ -9308,16 +9308,16 @@ static bool frames_load_bell(bool stepped)
 // as the page on screen holds its own, in its own table and under its own
 // identity, so what arrives finds the frame (sheet_of_work,
 // page_of_identity) and marks it (frame_owes), never its root. While the
-// document is parsed, the sheets the parse has revealed are sent for, as the stream's are
-// (stream_sheets); once it is parsed, its model is built (frame_model) and
-// its pictures gathered (pictures_start); a later change to the document
-// rebuilds the model and restages the sheet table from it (sheets_restage):
-// at once for a frame with no cascade, as for a page not yet laid out;
-// otherwise at its next layout, since its cascade names the old table's
-// sheets until a new one is built. A frame with no box, or an empty one,
-// gathers it all the same: a script may read it, and the box may grow. A
-// commit and a departure let it all go (frame_document_leave). Each
-// frame's pictures are kept under the one page's ceiling
+// document is parsed, the sheets the parse has revealed are sent for, as
+// the stream's are (stream_sheets); once it is parsed, its model is built
+// (frame_model) and its pictures gathered (pictures_start); a later change
+// to the document rebuilds the model and restages the sheet table from it
+// (sheets_restage): at once for a frame with no cascade, as for a page not
+// yet laid out; otherwise at its next layout, since its cascade names the
+// old table's sheets until a new one is built. A frame with no box, or an
+// empty one, gathers it all the same: a script may read it, and the box
+// may grow. A commit and a departure let it all go (frame_document_leave).
+// Each frame's pictures are kept under the one page's ceiling
 // (PICTURES_KEPT_MAX); what a whole tree of frames keeps is booked (DEBTS
 // § Frames).
 //
