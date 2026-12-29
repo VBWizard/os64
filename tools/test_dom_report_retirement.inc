@@ -151,7 +151,7 @@ static void dom_report_retirement_cases(void)
             } else if (mode == RR_MODULE_RESOLVE || mode == RR_MODULE_SOURCE) {
                 realm_script(realms[1], "globalThis.sideEffect=0;globalThis.loaded=0;",
                              "report retirement: module effects ledger");
-                os64_js_module_loader_t loader = {&p[1], retiring_module_resolve, retiring_module_source, NULL};
+                os64_js_module_loader_t loader = {&p[1], retiring_module_resolve, retiring_module_source, NULL, NULL};
                 check(os64_js_realm_set_module_loader(realms[1], OS64_JS_ABI_ID, &loader, &out) == OS64_JS_OK,
                       "report retirement: native module provider installed");
                 os64_js_module_t *dep = NULL, *entry = NULL;

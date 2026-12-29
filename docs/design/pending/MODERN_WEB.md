@@ -3508,7 +3508,7 @@ kept records said `MISSING script module`.
   of 269 (99 `[required]`, each failing with the switch off; the two left
   out pass either way). The rest is DEBTS.md § ES modules (a script
   element's load and error events, `async = false` ordering, import maps,
-  import.meta.resolve, JSON and CSS modules), workers and
+  JSON and CSS modules), workers and
   frames, and pages that need a `.py` handler or a server's delay. The
   preloads add two directories to `tools/wpt_fetch.sh` and to the
   expectations: `html/semantics/document-metadata/the-link-element` 1 → 2
@@ -3715,7 +3715,7 @@ Integrity at all (DEBTS.md).
   it, every module the pages logged through `log.js?pipe=sub&name=B` logged
   the template, and the directory said 8 whatever yonder did.
 - **WPT's data-driven cases**, which the directory's own page runs in an
-  iframe through `import.meta.resolve` (yonder has neither), driven
+  iframe through `import.meta.resolve`, driven
   straight into `importmap.c` (`tools/wpt/importmap_cases.py`,
   `tools/test_importmap_host.sh`): 252 checks pass, the 11 that fail are
   the URL grammar's (`tools/wpt/import-maps-data.txt`), and 21 maps whose

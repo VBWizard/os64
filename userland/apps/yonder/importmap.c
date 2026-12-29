@@ -497,8 +497,10 @@ typedef enum { MATCH_NONE, MATCH_FOUND, MATCH_BLOCKED, MATCH_FAILED } Match;
 // specifier). Every such key is a prefix of `normalized`, and of two
 // prefixes of one string the longer sorts first, so the first is the
 // longest that is there: looked up, longest first. FOUND with the answer
-// in `*out`, in memory of its own.
-static Match imports_match(const Rules *list, const char *normalized, const char *as_url, char **out)
+// in `*out`, in memory of its own. `*by` is the rule that decided, left as
+// it was when none did.
+static Match imports_match(const Rules *list, const char *normalized, const char *as_url, char **out,
+                           const Rule **by)
 {
     size_t len = os64_strlen(normalized);
     bool prefixes = as_url == NULL || special(as_url);
@@ -510,6 +512,7 @@ static Match imports_match(const Rules *list, const char *normalized, const char
         if (!found)
             continue;
         const Rule *rule = &list->rules[at];
+        *by = rule;
         if (rule->url == NULL)
             return MATCH_BLOCKED;
         if (n == len)
@@ -533,6 +536,14 @@ static Match imports_match(const Rules *list, const char *normalized, const char
 yonder_specifier_t yonder_import_map_resolve(yonder_import_map_t *window, const char *base, const char *specifier,
                                              char **out)
 {
+    return yonder_import_map_resolve_by(window, base, specifier, out, NULL);
+}
+
+yonder_specifier_t yonder_import_map_resolve_by(yonder_import_map_t *window, const char *base, const char *specifier,
+                                                char **out, yonder_specifier_block_t *block)
+{
+    if (block != NULL)
+        *block = (yonder_specifier_block_t){0};
     if (out == NULL)
         return YONDER_SPECIFIER_FAILED;
     *out = NULL;
@@ -547,6 +558,7 @@ yonder_specifier_t yonder_import_map_resolve(yonder_import_map_t *window, const 
     bool url = as_url != NULL;
     const char *normalized = url ? as_url : specifier;
     Match match = too_long ? MATCH_FAILED : MATCH_NONE;
+    const Rule *by = NULL;
     if (window != NULL) {
         // The scopes that apply, most specific first: the base URL itself,
         // then each prefix of it ending in a slash, longest first, which is
@@ -557,14 +569,16 @@ yonder_specifier_t yonder_import_map_resolve(yonder_import_map_t *window, const 
                 continue;
             const Scope *scope = scope_of(window, serialized, n, false);
             if (scope != NULL)
-                match = imports_match(&scope->rules, normalized, as_url, out);
+                match = imports_match(&scope->rules, normalized, as_url, out, &by);
         }
         if (match == MATCH_NONE)
-            match = imports_match(&window->imports, normalized, as_url, out);
+            match = imports_match(&window->imports, normalized, as_url, out, &by);
     }
     yonder_specifier_t result = match == MATCH_BLOCKED ? YONDER_SPECIFIER_BLOCKED
                               : match == MATCH_FAILED ? YONDER_SPECIFIER_FAILED
                               : match == MATCH_FOUND || url ? YONDER_SPECIFIER_OK : YONDER_SPECIFIER_BARE;
+    if (result == YONDER_SPECIFIER_BLOCKED && block != NULL)
+        *block = (yonder_specifier_block_t){copy(normalized), by->key, by->url == NULL};
     if (result == YONDER_SPECIFIER_OK && window != NULL)
         record_add(window, serialized, normalized, !url || special(as_url));
     if (result == YONDER_SPECIFIER_OK && match == MATCH_NONE) {

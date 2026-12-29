@@ -716,12 +716,31 @@ static const DCensus *census_find(const os64_dom_t *dom, JSValueConst object)
     return low < dom->census_count && dom->census[low].object == at ? &dom->census[low] : NULL;
 }
 
+/* What a marked object is heard as: its entry in the table, or, for a
+ * module's import.meta, `import.meta`. libjs makes and marks one for each
+ * module it compiles, so they are in no table: a marked object of this
+ * realm's that is no entry, no window proxy and has no prototype is one. A
+ * page that gives its import.meta a prototype is heard no more. */
+static const DCensus *census_named(const os64_dom_t *dom, JSValueConst object)
+{
+    static const DCensus kImportMeta = {NULL, "import.meta", false};
+    const DCensus *entry = census_find(dom, object);
+    if (entry != NULL || dom->census == NULL) return entry;
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL || JS_GetObjectRealm(ctx, object) != ctx || d_window_proxy_target(object) != NULL) return NULL;
+    JSValue prototype = JS_GetPrototype(ctx, object);
+    bool none = JS_IsNull(prototype);
+    JS_FreeValue(ctx, prototype);
+    return none ? &kImportMeta : NULL;
+}
+
 static void global_asked(void *opaque, const char *name);
 
 static void member_miss(void *opaque, JSValueConst object, const char *name)
 {
     os64_dom_t *dom = opaque;
-    const DCensus *entry = census_find(dom, object);
+    const DCensus *entry = census_named(dom, object);
     if (entry == NULL) return;
     if (dom->member_miss != NULL && d_provider_enter(dom)) {
         dom->member_miss(dom->member_miss_opaque, entry->name, name, entry->statics);
@@ -783,7 +802,7 @@ static void member_asked(void *opaque, JSValueConst object, const char *name)
         if (target != NULL) global_asked(target, name);
         return;
     }
-    const DCensus *entry = census_find(dom, object);
+    const DCensus *entry = census_named(dom, object);
     if (entry == NULL || !census_asker_may(dom)) return;
     if (dom->member_asked != NULL && d_provider_enter(dom)) {
         dom->member_asked(dom->member_asked_opaque, entry->name, name, entry->statics);
@@ -808,7 +827,7 @@ static void member_listed(void *opaque, JSValueConst object)
     }
     else {
         if (dom->window == NULL || JS_VALUE_GET_PTR(object) != JS_VALUE_GET_PTR(dom->window->value)) {
-            const DCensus *entry = census_find(dom, object);
+            const DCensus *entry = census_named(dom, object);
             if (entry == NULL) return;
             name = entry->name;
             statics = entry->statics;

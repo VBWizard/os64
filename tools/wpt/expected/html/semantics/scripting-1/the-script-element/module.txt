@@ -6,8 +6,8 @@
 # Slice 3: ES modules (modules.c over libjs's module entry). Each fails
 # with the switch off; the two passes not listed here pass either way,
 # each a test that an import fails. What still fails: async=false
-# ordering, import maps, modulepreload, import.meta.resolve, JSON and
-# CSS modules, workers and frames (DEBTS.md § ES modules), and pages
+# ordering, import maps, modulepreload, JSON and CSS modules, workers
+# and frames (DEBTS.md § ES modules), and pages
 # that need a .py handler or a server's delay, which this runner has
 # not (the load-error-events pages' scripts come from one).
 charset-02.html	UTF-16 module script with UTF-16BE BOM
