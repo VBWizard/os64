@@ -24820,6 +24820,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_motion.inc"
 #include "test_yonder_stopped.inc"
 #include "test_yonder_sheet_rules.inc"
+#include "test_yonder_sheet_disabled.inc"
 #include "test_yonder_workers_page.inc"
 #include "test_yonder_workers_secure.inc"
 
@@ -25149,9 +25150,10 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_SHEET_RULES_ONLY")) {
-        /* A `style`'s sheet following its rules alone
-         * (test_yonder_sheet_rules.inc). */
+        /* A `style`'s sheet following its rules, and a sheet turned off,
+         * alone (test_yonder_sheet_rules.inc, test_yonder_sheet_disabled.inc). */
         sheet_rules_cases();
+        sheet_disabled_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"sheet rules: text released");
         check(live==0,"sheet rules: host heap empty");
@@ -25466,6 +25468,7 @@ int main(void)
     adopted_style_cases();
     adopted_refused_join_cases();
     sheet_rules_cases();
+    sheet_disabled_cases();
     worker_page_cases();
     workers_secure_cases();
     geometry_publish_cases();

@@ -2068,11 +2068,15 @@ bool os64_dom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *host);
  * rules a script changed and whose joined text could not be made for want
  * of memory: the host leaves the sheet out, as one it has no memory for,
  * and asks again at its next rebuild. No version moves for it; a sheet
- * left out waits for whatever next makes the host rebuild. */
+ * left out waits for whatever next makes the host rebuild. `disabled` is the
+ * sheet's disabled flag (CSSOM § 6.1): set, the sheet applies nowhere,
+ * whatever another sheet with the same text does. An element's sheet no
+ * script changed the rules of has os64_dom_sheet_disabled for it. */
 typedef struct {
     uint64_t key, generation;
     const char *text;
     size_t length;
+    bool disabled;
 } os64_dom_adopted_sheet_t;
 /* The sheets `root` — the document node or a shadow root — has adopted, in
  * the order its adoptedStyleSheets holds them: writes at most `cap` and
@@ -2100,6 +2104,18 @@ size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os6
  * the answer costs one load of the node, so the host may ask for every
  * `style` at every rebuild. */
 bool os64_dom_sheet_text(const os64_dom_t *dom, const os64_html_node_t *node, os64_dom_adopted_sheet_t *out);
+/* Whether a `style` or `link` element's sheet has its disabled flag set
+ * (CSSOM § 6.1): the host leaves the sheet, and every sheet it imports, out
+ * of the cascade, and keeps what it fetched and parsed. Setting or clearing
+ * the flag of a sheet a host reads moves the document's version, which is
+ * when to ask again. A link's `disabled` ATTRIBUTE is another thing: a link
+ * with it names no sheet. It costs what os64_dom_sheet_text costs. */
+bool os64_dom_sheet_disabled(const os64_dom_t *dom, const os64_html_node_t *node);
+/* The document's version when `link`'s `disabled` attribute was last taken
+ * off, 0 if it never was: a host that asked for the link's sheet before
+ * that version asks for it again, as HTML does, and tells the link again.
+ * With no memory to keep it the link reads as never enabled. */
+uint64_t os64_dom_link_enabled(const os64_dom_t *dom, const os64_html_node_t *link);
 /* How many nodes define's searches for elements to upgrade have visited,
  * so the page's record says what defining cost. */
 uint64_t os64_dom_custom_visits(const os64_dom_t *dom);

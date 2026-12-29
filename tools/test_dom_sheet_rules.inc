@@ -384,8 +384,6 @@ static void dom_sheet_rules_life_cases(DomFixture *f)
         "life('a comment child',function(s){s.appendChild(document.createComment('c'))});"
         "life('data',function(s){s.firstChild.data='p{}'});"
         "life('innerHTML',function(s){s.innerHTML='p{}'});"
-        "life('media',function(s){s.media='screen'});"
-        "life('title',function(s){s.title='t'});"
         "life('type',function(s){s.type='text/css'});"
         "life('type removed',function(s){s.setAttribute('type','text/css');s.sheet;s.removeAttribute('type')});"
         "life('moved',function(s){document.body.appendChild(s)});"
@@ -395,10 +393,16 @@ static void dom_sheet_rules_life_cases(DomFixture *f)
         "life('removed',function(s){s.remove()},true);"
         "life('its parent removed',function(s){var d=document.createElement('div');document.body.appendChild(d);"
         "d.appendChild(s);s.sheet;d.remove()},true);"
-        /* What does not make it again. */
+        /* What does not make it again: its media and title are references
+         * to the attributes (HTML § 4.2.6; Chrome 159 too, Firefox 161
+         * makes a new sheet), and its rules and flag stay with it. */
         "var s=sheet('p{}'),S=s.sheet;s.id='x';s.setAttribute('data-x','1');s.setAttributeNS('urn:x','media','print');"
+        "s.setAttributeNS('urn:x','type','x');"
         "var o=sheet('a{}');o.textContent='b{}';document.head.appendChild(document.createElement('i'));"
         "assert(s.sheet===S&&S.ownerNode===s,'other attributes, another style, a sibling');"
+        "S.insertRule('i{}',1);S.disabled=true;s.media='screen';s.title='t';s.removeAttribute('media');s.title='';"
+        "assert(s.sheet===S&&S.ownerNode===s&&S.disabled&&S.cssRules.length===2,'media and title');"
+        "S.deleteRule(1);S.disabled=false;"
         /* Read before, never: a sheet made again before its rules were
          * read reads empty (DEBTS.md). */
         "var u=sheet('a{} b{}'),U=u.sheet;u.textContent='c{}';"
@@ -410,17 +414,160 @@ static void dom_sheet_rules_life_cases(DomFixture *f)
         "var w=sheet('p{}'),W=w.sheet;W.cssRules;"
         "assert(W.insertRule({toString:function(){w.remove();return 'a{}'}},0)===0&&W.cssRules.length===2&&"
         "W.ownerNode===null&&w.sheet===null,'an argument that removes the element');"
-        /* A link's sheet: its rules refused, as a cross-origin sheet's; made
-         * again when it leaves, and not when its href changes (DEBTS.md). */
+        /* A link's sheet: its rules refused, as a cross-origin sheet's. It is
+         * made again when its href or type takes another value, when it stops
+         * naming a sheet (its rel, or its disabled attribute) and when it
+         * leaves; an href written as it was, its media and its other
+         * attributes leave it. */
         "var l=document.createElement('link');l.rel='stylesheet';l.href='a.css';document.head.appendChild(l);var K=l.sheet;"
         "assert(K instanceof CSSStyleSheet,'a link\\'s sheet');"
         "['cssRules','rules'].forEach(function(n){assert(throwsName(function(){return K[n]},'SecurityError'),'a link\\'s '+n)});"
         "assert(throwsName(function(){K.insertRule('a{}',0)},'SecurityError')&&"
         "throwsName(function(){K.deleteRule(0)},'SecurityError'),'a link\\'s insertRule and deleteRule');"
-        "l.href='b.css';l.media='print';assert(l.sheet===K&&K.ownerNode===l,'a link\\'s attributes');"
+        "l.href='a.css';l.media='print';l.title='t';l.id='li';l.rel='stylesheet';l.setAttributeNS('urn:x','x:href','z.css');"
+        "assert(l.sheet===K&&K.ownerNode===l,'a link\\'s attributes');"
+        "function again(name,change,back){var A=l.sheet;A.disabled=true;change();"
+        "assert(A.ownerNode===null&&A.disabled,name+': the old sheet has no owner and keeps its flag');"
+        "if(back){assert(l.sheet===null,name+': no sheet');back();}"
+        "assert(l.sheet!==null&&l.sheet!==A&&l.sheet.ownerNode===l&&!l.sheet.disabled,name+': a new sheet, on');}"
+        "again('href',function(){l.href='b.css'});"
+        "again('a longer href',function(){l.href='b.css?1'});"
+        "again('type put on',function(){l.type='text/css'});"
+        "again('type off',function(){l.removeAttribute('type')});"
+        "again('href off and on',function(){l.removeAttribute('href')},function(){l.href='b.css?1'});"
+        "again('rel',function(){l.rel='x'},function(){l.rel='stylesheet'});"
+        "again('disabled',function(){l.disabled=true},function(){l.disabled=false});"
+        "K=l.sheet;l.disabled=false;l.removeAttribute('disabled');assert(l.sheet===K,'an attribute that was not there');"
         "l.remove();assert(K.ownerNode===null&&l.sheet===null,'a link taken out');"
         "o.remove();u.remove();",
         "sheet-rules-life");
+}
+
+/* THE DISABLED FLAG (CSSOM § 6.1; HTML § 4.2.6): the answers are Chrome
+ * 159's and Firefox 161's (the kit's frames-f3/sheetdis captures). */
+static void dom_sheet_rules_disabled_cases(DomFixture *f)
+{
+    dom_script(f, RULES_ASSERT
+        "function own(p,n){return Object.getOwnPropertyDescriptor(p,n);}"
+        "[[StyleSheet.prototype,'StyleSheet'],[HTMLStyleElement.prototype,'style'],[SVGStyleElement.prototype,'SVG style']]"
+        ".forEach(function(p){var d=own(p[0],'disabled');assert(d&&typeof d.get==='function'&&typeof d.set==='function'&&"
+        "d.enumerable&&d.configurable,p[1]+' has the accessor');"
+        "[{},document.createElement('p'),null].forEach(function(o){"
+        "assert(throwsName(function(){d.get.call(o)},'TypeError')&&throwsName(function(){d.set.call(o,true)},'TypeError'),"
+        "p[1]+': a wrong receiver')});});"
+        "assert(!own(CSSStyleSheet.prototype,'disabled')&&own(SVGStyleElement.prototype,'sheet').set===undefined,'where it is');"
+        "assert(throwsName(function(){own(HTMLStyleElement.prototype,'disabled').get.call(document.createElement('link'))},"
+        "'TypeError'),'a link is no style');"
+        /* Any value is a boolean; the flag is the object's. */
+        "var s=sheet('p{} q{}'),S=s.sheet;assert(S.disabled===false&&s.disabled===false,'on at first');"
+        "[[1,true],[0,false],['',false],['false',true],[null,false],[{},true],[undefined,false],[NaN,false]].forEach(function(v){"
+        "S.disabled=v[0];assert(S.disabled===v[1]&&s.disabled===v[1],'the sheet, set to '+String(v[0]));"
+        "S.disabled=!v[1];s.disabled=v[0];assert(S.disabled===v[1]&&s.disabled===v[1],'the style, set to '+String(v[0]));});"
+        /* Off, it is listed, the same object, read and written. */
+        "S.disabled=true;assert(s.sheet===S&&S.ownerNode===s&&Array.prototype.indexOf.call(document.styleSheets,S)>=0,"
+        "'off, still listed');"
+        "assert(S.insertRule('i{}',2)===2&&S.cssRules.length===3&&S.disabled,'rules read and written');agree(s,S,'off');"
+        "S.deleteRule(2);assert(S.disabled,'a deleted rule');"
+        /* The attribute means nothing on a style. */
+        "assert(!s.hasAttribute('disabled'),'no attribute');S.disabled=false;s.setAttribute('disabled','');"
+        "assert(!s.disabled&&!S.disabled&&s.sheet===S,'the attribute on a style');"
+        /* A sheet made again starts on, and the old one keeps its flag. */
+        "S.disabled=true;s.textContent='p{}';assert(!s.disabled&&!s.sheet.disabled&&S.disabled,'made again: on');"
+        "S.disabled=false;assert(!S.disabled&&!s.disabled,'the old one is still set');"
+        "s.disabled=true;s.remove();assert(!s.disabled,'taken out: false');s.disabled=true;assert(!s.disabled,'and not kept');"
+        "document.head.appendChild(s);assert(!s.disabled&&!s.sheet.disabled,'put back: on');s.remove();"
+        /* No sheet: false, and a set is not kept. */
+        "var n=document.createElement('style');n.disabled=true;assert(n.disabled===false&&!n.hasOwnProperty('disabled'),'no sheet');"
+        "n.type='text/plain';document.head.appendChild(n);n.disabled=true;assert(!n.disabled&&n.sheet===null,'another language');"
+        "n.remove();"
+        /* A made document's style. */
+        "var m=sheet('p{}',document.implementation.createHTMLDocument(''));m.disabled=true;"
+        "assert(m.disabled&&m.sheet.disabled,'a made document\\'s style');"
+        /* A link: the sheet's flag is not the attribute. */
+        "var l=document.createElement('link');l.rel='stylesheet';l.href='a.css';document.head.appendChild(l);"
+        "l.sheet.disabled=true;assert(l.disabled===false&&!l.hasAttribute('disabled'),'a link\\'s sheet off');"
+        "l.disabled=false;assert(l.sheet.disabled,'its attribute not there to take off');l.remove();"
+        /* An SVG style. */
+        "var g=document.createElementNS('http://www.w3.org/2000/svg','svg'),v=document.createElementNS("
+        "'http://www.w3.org/2000/svg','style');v.textContent='a{}';assert(v.sheet===null&&v.disabled===false,'an SVG style out');"
+        "g.appendChild(v);document.body.appendChild(g);v.disabled=true;"
+        "assert(v.sheet instanceof CSSStyleSheet&&v.sheet.ownerNode===v&&v.sheet.disabled&&v.disabled,'an SVG style');"
+        "assert(throwsName(function(){own(SVGStyleElement.prototype,'disabled').get.call(g)},'TypeError'),'an svg is no style');"
+        "g.remove();",
+        "sheet-disabled");
+    /* What the host reads, and the version that tells it to: moved by a
+     * change, not by the value it had; a style with no sheet object is
+     * enabled, and reading or clearing its flag makes none. */
+    dom_script(f, RULES_ASSERT "var s=sheet('a{}');s.id='flag';globalThis.fs=s;", "sheet-disabled-host-setup");
+    const os64_html_node_t *node = native_id(f->document->document, "flag");
+    check(node != NULL && !os64_dom_sheet_disabled(f->binding, node), "sheet disabled: a sheet no script read is on");
+    if (node == NULL) return;
+    uint64_t version = os64_html_version(f->document);
+    uint8_t binding = node->binding;
+    dom_script(f, "if(fs.disabled)throw Error('on');fs.disabled=false;", "sheet-disabled-host-read");
+    check(node->binding == binding && os64_html_version(f->document) == version,
+          "sheet disabled: read and cleared, a style makes no sheet object and moves nothing");
+    dom_script(f, "fs.disabled=true;", "sheet-disabled-host-off");
+    uint64_t off = os64_html_version(f->document);
+    check(os64_dom_sheet_disabled(f->binding, node) && off > version, "sheet disabled: off, and the version moved");
+    dom_script(f, "fs.disabled=true;fs.sheet.disabled=true;", "sheet-disabled-host-same");
+    check(os64_dom_sheet_disabled(f->binding, node) && os64_html_version(f->document) == off,
+          "sheet disabled: the value it had moves no version");
+    os64_dom_adopted_sheet_t out;
+    check(!os64_dom_sheet_text(f->binding, node, &out), "sheet disabled: the flag changes no rule");
+    /* Every script reference let go and collected, the flag stands. */
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_context(f->runtime, OS64_JS_ABI_ID, &outcome);
+    dom_script(f, "delete globalThis.fs;", "sheet-disabled-host-drop");
+    if (ctx != NULL) {
+        JS_RunGC(JS_GetRuntime(ctx));
+        JS_RunGC(JS_GetRuntime(ctx));
+    }
+    check(ctx != NULL && os64_dom_sheet_disabled(f->binding, node),
+          "sheet disabled: a collection with no script reference left keeps the flag");
+    dom_script(f, "var s=document.getElementById('flag');if(!s.disabled||!s.sheet.disabled)throw Error('after a collection');"
+                  "globalThis.old=s.sheet;s.remove();", "sheet-disabled-host-after");
+    version = os64_html_version(f->document);
+    dom_script(f, "old.disabled=false;old.disabled=true;delete globalThis.old;", "sheet-disabled-host-detached");
+    check(os64_html_version(f->document) == version, "sheet disabled: a sheet no element names moves nothing");
+    /* When each link was last enabled: at the `disabled` attribute's going,
+     * whichever verb took it, and at nothing else. More links than the first
+     * rows hold, each keeping its own answer. */
+    dom_script(f, "globalThis.ls=[];for(var i=0;i<9;i++){var l=document.createElement('link');l.rel='stylesheet';"
+                  "l.href='a.css';l.id='on'+i;document.head.appendChild(l);ls.push(l)}"
+                  "var o=document.createElement('style');o.id='on-style';document.head.appendChild(o);"
+                  "o.setAttribute('disabled','');o.removeAttribute('disabled');"
+                  "ls[0].disabled=false;ls[0].removeAttribute('disabled');ls[0].setAttribute('disabled','');"
+                  "ls[0].setAttribute('disabled','x');ls[1].setAttributeNS('urn:x','disabled','');"
+                  "ls[1].removeAttributeNS('urn:x','disabled');", "links-enabled-setup");
+    const os64_html_node_t *link[9];
+    char id[] = "on0";
+    for (size_t i = 0; i < 9; i++) { id[2] = (char)('0' + i); link[i] = native_id(f->document->document, id); }
+    check(os64_dom_link_enabled(f->binding, link[0]) == 0 && os64_dom_link_enabled(f->binding, link[1]) == 0 &&
+          os64_dom_link_enabled(f->binding, native_id(f->document->document, "on-style")) == 0 &&
+          os64_dom_link_enabled(NULL, link[0]) == 0,
+          "link enabled: not by the attribute put on, one never there, another namespace's or a style's");
+    static const char *const kEnable[] = {
+        "ls[0].disabled=false;", "ls[1].disabled=true;ls[1].disabled=false;",
+        "ls[2].toggleAttribute('disabled');ls[2].toggleAttribute('disabled');",
+        "ls[3].setAttribute('disabled','');ls[3].removeAttributeNode(ls[3].getAttributeNode('disabled'));",
+        "ls[4].disabled=true;ls[4].disabled=false;", "ls[5].disabled=true;ls[5].disabled=false;",
+        "ls[6].disabled=true;ls[6].disabled=false;", "ls[7].disabled=true;ls[7].disabled=false;",
+        "ls[8].disabled=true;ls[8].disabled=false;",
+    };
+    uint64_t at[9];
+    for (size_t i = 0; i < 9; i++) {
+        dom_script(f, kEnable[i], "links-enabled");
+        at[i] = os64_dom_link_enabled(f->binding, link[i]);
+        check(at[i] == os64_html_version(f->document), "link enabled: at the version the attribute went");
+    }
+    dom_script(f, "ls[4].disabled=true;ls[4].href='b.css';ls[4].disabled=false;", "links-enabled-again");
+    check(os64_dom_link_enabled(f->binding, link[4]) == os64_html_version(f->document),
+          "link enabled: again, the later version");
+    for (size_t i = 0; i < 9; i++)
+        if (i != 4) check(os64_dom_link_enabled(f->binding, link[i]) == at[i], "link enabled: the others as they were");
+    dom_script(f, "ls.forEach(function(l){l.remove()});delete globalThis.ls;"
+                  "document.getElementById('on-style').remove();", "links-enabled-drop");
 }
 
 /* A shadow host taken out makes its tree's style's sheet again, and an
@@ -478,7 +625,7 @@ static void dom_sheet_rules_shadow_cases(void)
     /* The join refused after a delete: no text, never replace's, and the
      * next ask joins again under the same generation. */
     dom_script(&f, "adopted.deleteRule(0);", "sheet-rules-adopted-delete");
-    got[0] = (os64_dom_adopted_sheet_t){0, 0, "untouched", 9};
+    got[0] = (os64_dom_adopted_sheet_t){0, 0, "untouched", 9, false};
     cut_arm(&binding_cut, dom_attempts + 1);
     n = os64_dom_adopted(f.binding, doc, got, 2);
     cut_disarm(&binding_cut);
@@ -493,6 +640,31 @@ static void dom_sheet_rules_shadow_cases(void)
     n = os64_dom_adopted(f.binding, doc, got, 2);
     check(n == 1 && got[0].length == 3 && memcmp(got[0].text, "y{}", 3) == 0,
           "sheet rules: replace starts again from its text");
+    /* The disabled flag of a constructed sheet: the option, the setter, a
+     * replace that keeps it, and each sheet its own with one text. */
+    dom_script(&f, RULES_ASSERT
+        "[[undefined,false],[null,false],[{},false],[{disabled:true},true],[{disabled:0},false],[{disabled:'x'},true],"
+        "[{disabled:undefined},false],[function(){},false]].forEach(function(o){"
+        "var c=new CSSStyleSheet(o[0]);assert(c.disabled===o[1]&&c.cssRules.length===0,'the option '+String(o[0]))});"
+        "assert(!new CSSStyleSheet().disabled,'no option');"
+        "[5,'x',true].forEach(function(o){assert(throwsName(function(){new CSSStyleSheet(o)},'TypeError'),'options '+o)});"
+        "assert(throwsName(function(){new CSSStyleSheet({get disabled(){throw new RangeError('r')}})},'RangeError'),"
+        "'an option that throws');"
+        "assert(throwsName(function(){CSSStyleSheet({disabled:true})},'TypeError'),'called without new');"
+        "adopted.disabled=true;adopted.replaceSync('y{}');assert(adopted.disabled,'replaceSync keeps the flag');"
+        "var two=new CSSStyleSheet();two.replaceSync('y{}');document.adoptedStyleSheets=[adopted,two];"
+        "adopted.replace('y{}').then(function(){globalThis.replaced=adopted.disabled});",
+        "sheet-disabled-constructed");
+    n = os64_dom_adopted(f.binding, doc, got, 2);
+    check(n == 2 && got[0].disabled && !got[1].disabled && got[0].length == got[1].length,
+          "sheet disabled: two constructed sheets with one text, one of them off");
+    version = os64_html_version(f.document);
+    dom_script(&f, "if(replaced!==true)throw Error('replace keeps the flag');adopted.disabled=true;", "sheet-disabled-same");
+    check(os64_html_version(f.document) == version, "sheet disabled: a constructed sheet's value it had moves no version");
+    dom_script(&f, "adopted.disabled=false;", "sheet-disabled-on");
+    n = os64_dom_adopted(f.binding, doc, got, 2);
+    check(n == 2 && !got[0].disabled && os64_html_version(f.document) > version,
+          "sheet disabled: a constructed sheet turned on, the version moved");
     fixture_free(&f);
 }
 
@@ -586,7 +758,7 @@ static void dom_sheet_rules_host_cases(DomFixture *f)
     dom_script(f, "hs.sheet.insertRule('d{}',0);", "sheet-rules-host-insert-d");
     check(os64_dom_sheet_text(f->binding, node, &out) && out.text != NULL, "sheet rules: the insert joined");
     dom_script(f, "hs.sheet.deleteRule(1);", "sheet-rules-host-refused");
-    os64_dom_adopted_sheet_t refused = {0, 0, "untouched", 9};
+    os64_dom_adopted_sheet_t refused = {0, 0, "untouched", 9, false};
     cut_arm(&binding_cut, dom_attempts + 1);
     bool answered = os64_dom_sheet_text(f->binding, node, &refused);
     cut_disarm(&binding_cut);
@@ -605,11 +777,11 @@ static void dom_sheet_rules_host_cases(DomFixture *f)
                "document.body.appendChild(d);", "sheet-rules-host-hold");
     os64_html_node_t *div = (os64_html_node_t *)native_id(f->document->document, "host-div");
     size_t before_div = attempts;
-    int64_t set_div = div != NULL ? os64_html_set_attr(f->document, div, "media", "print", 5) : OS64_HTML_BAD_ARGUMENT;
+    int64_t set_div = div != NULL ? os64_html_set_attr(f->document, div, "type", "text/css", 8) : OS64_HTML_BAD_ARGUMENT;
     size_t div_cost = attempts - before_div;
     cut_arm(&binding_cut, dom_attempts + 1);
     size_t before_style = attempts;
-    int64_t set = os64_html_set_attr(f->document, (os64_html_node_t *)node, "media", "print", 5);
+    int64_t set = os64_html_set_attr(f->document, (os64_html_node_t *)node, "type", "text/css", 8);
     size_t style_cost = attempts - before_style;
     bool binding_quiet = !cut_end(&binding_cut);
     check(set == OS64_HTML_OK && set_div == OS64_HTML_OK && binding_quiet && style_cost == div_cost,
@@ -769,6 +941,10 @@ static void dom_sheet_rules_sweeps(void)
         "s.sheet.cssRules[0].selectorText='b > c'",
         "var s=document.createElement('style');s.textContent='a{}';document.head.appendChild(s);var S=s.sheet;"
         "S.cssRules;s.textContent='i{}';if(S.ownerNode!==null)throw Error('not made again')",
+        "var s=document.createElement('style');s.textContent='a{}';document.head.appendChild(s);s.disabled=true;"
+        "if(!s.sheet.disabled)throw Error('not off')",
+        "for(var i=0;i<6;i++){var l=document.createElement('link');l.rel='stylesheet';l.href='a.css';"
+        "document.head.appendChild(l);l.disabled=true;l.disabled=false}",
     };
     size_t n = sizeof(kOperations) / sizeof(kOperations[0]);
     binding_sweep("sheet rules", kOperations, n, NULL);
@@ -836,6 +1012,7 @@ static void dom_sheet_rules_cases(void)
     dom_sheet_rules_delete_cases(&f);
     dom_sheet_rules_holder_cases(&f);
     dom_sheet_rules_life_cases(&f);
+    dom_sheet_rules_disabled_cases(&f);
     dom_sheet_rules_use_cases(&f);
     dom_sheet_rules_host_cases(&f);
     fixture_free(&f);
