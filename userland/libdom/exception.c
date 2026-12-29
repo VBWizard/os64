@@ -11,7 +11,9 @@
 static JSClassID exception_slot;
 
 typedef struct {
-    char *name, *message;       /* js_malloc'd, UTF-8 */
+    char *name, *message;       /* js_malloc'd, UTF-8, ended with a NUL a page's own text may hold sooner */
+    size_t name_length, message_length;
+    const char *reason;         /* a derived interface's (d_dom_exception_derived), static; NULL without one */
 } DException;
 
 /* WebIDL's names table: the names with a legacy code, in code order
@@ -73,6 +75,8 @@ static JSValue exception_make(JSContext *ctx, JSValueConst prototype, const char
     m[message_length] = '\0';
     e->name = n;
     e->message = m;
+    e->name_length = name_length;
+    e->message_length = message_length;
     JS_SetOpaque(object, e);
     return object;
 }
@@ -81,6 +85,21 @@ JSValue d_dom_exception_new(os64_dom_t *dom, JSContext *ctx, const char *name, c
 {
     JSValueConst prototype = dom->exception_prototype != NULL ? dom->exception_prototype->value : JS_UNDEFINED;
     return exception_make(ctx, prototype, message, os64_strlen(message), name, os64_strlen(name));
+}
+
+JSValue d_dom_exception_derived(JSContext *ctx, JSValueConst prototype, const char *message, size_t message_length,
+                                const char *name, const char *reason)
+{
+    JSValue object = exception_make(ctx, prototype, message, message_length, name, os64_strlen(name));
+    DException *e = JS_GetOpaque(object, os64_js_class_id(&exception_slot));
+    if (e != NULL) e->reason = reason;
+    return object;
+}
+
+const char *d_dom_exception_reason(JSValueConst value)
+{
+    const DException *e = JS_GetOpaque(value, os64_js_class_id(&exception_slot));
+    return e != NULL ? e->reason : NULL;
 }
 
 bool d_dom_exception_fields(JSValueConst value, const char **name, const char **message)
@@ -132,8 +151,8 @@ static JSValue exception_member(JSContext *ctx, JSValueConst self, int argc, JSV
     DException *e = JS_GetOpaque(self, os64_js_class_id(&exception_slot));
     if (e == NULL) return JS_ThrowTypeError(ctx, "Expected a DOMException");
     switch (magic) {
-    case X_NAME: return JS_NewString(ctx, e->name);
-    case X_MESSAGE: return JS_NewString(ctx, e->message);
+    case X_NAME: return JS_NewStringLen(ctx, e->name, e->name_length);
+    case X_MESSAGE: return JS_NewStringLen(ctx, e->message, e->message_length);
     default: return JS_NewInt32(ctx, code_of(e->name));
     }
 }

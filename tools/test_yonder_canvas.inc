@@ -147,11 +147,35 @@ static void canvas_copy_page(void)
 }
 #endif
 
+/* A canvas given a 'webgpu' context paints as one nobody has drawn on: its
+ * own background, through a resize, a refused 2D context and an export,
+ * while a second canvas the page falls back to is drawn as ever. */
+static void canvas_webgpu_case(void)
+{
+    const char *page="<!doctype html><style>body{margin:0;background:white}canvas{display:block;width:80px;height:80px;"
+        "background:lime}</style><canvas id=c width=8 height=8></canvas><canvas id=b width=8 height=8></canvas>"
+        "<p id=result></p><script>var c=document.getElementById('c'),b=document.getElementById('b'),"
+        "gpu=c.getContext('webgpu');var x=b.getContext('2d');x.fillStyle='red';x.fillRect(0,0,8,8);</script>"
+        "<script>c.width=16;c.toDataURL();x.drawImage(c,0,0);document.getElementById('result').textContent="
+        "[!!gpu,c.getContext('webgpu')===gpu,c.getContext('2d')===null].join();</script>";
+    probe_page(page,true);
+    for(int turn=0;turn<2;turn++) {
+        script_turn();
+        uint32_t *px=stand_in_shot();
+        check((px[40*800+40]&0xffffff)==0x00ff00,"Canvas: one bound to WebGPU paints its background and nothing over it");
+        check((px[120*800+40]&0xffffff)==0xff0000,"Canvas: the 2D canvas beside it is drawn, drawImage of the blank one too");
+        os64_free(px);
+    }
+    check(probe_text_is("result","true,true,true"),"Canvas: bound to WebGPU, it gives no 2D context");
+    probe_drop();
+}
+
 static void canvas_window_cases(void)
 {
 #ifndef YONDER_HOST_FAKES_ONLY
     canvas_copy_page();
 #endif
+    canvas_webgpu_case();
     canvas_image_reading_cases();
     canvas_damage_cases();canvas_shadow_damage_cases();
     probe_page("<!doctype html><canvas id=c style='color:red'></canvas><p id=result></p>"

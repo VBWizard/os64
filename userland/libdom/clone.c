@@ -864,7 +864,8 @@ static int write_value(DWriter *w, JSAtom key, JSValueConst value)
     if (d_blob_get(value, &bytes, &length, &type)) return write_blob(w, key, value, bytes, length, type);
     DKeyShape shape;
     if (d_crypto_key_get(value, &shape, &bytes, &length)) return write_crypto_key(w, key, value, &shape, bytes, length);
-    if (d_dom_exception_fields(value, &type, &message)) {
+    /* An interface that inherits DOMException is not serializable for it. */
+    if (d_dom_exception_reason(value) == NULL && d_dom_exception_fields(value, &type, &message)) {
         DItem *item = item_new(w, key, K_EXCEPTION);
         DData *data = item != NULL ? data_new(w, item) : NULL;
         if (data == NULL) return -1;

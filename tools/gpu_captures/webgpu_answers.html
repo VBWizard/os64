@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- WebGPU's capture: the answers of a window and of a worker, posted to the
+     server that served this page (README.md says how it is run). -->
+<meta charset="utf-8"><title>WebGPU's answers</title>
+<pre id="out">asking</pre>
+<script src="webgpu_answers.js"></script>
+<script>
+webgpu_answers('window', function (rows) {
+    var worker = new Worker(URL.createObjectURL(new Blob(['importScripts(' + JSON.stringify(new URL('webgpu_answers.js', location).href) +
+        ");webgpu_answers('worker',function(rows){postMessage(rows)});"])));
+    worker.onmessage = function (e) {
+        var text = rows.concat(e.data).join('\n') + '\n';
+        document.getElementById('out').textContent = text;
+        fetch('rows', {method: 'POST', body: text});
+    };
+});
+</script>
