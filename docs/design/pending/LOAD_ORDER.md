@@ -223,22 +223,23 @@ Run with frames on at 3fa1aeb55:
 | html/syntax/parsing/the-end.html | `order` and `pageshow` pass; two fail on the event's class name | the same |
 | dynamic-markup-insertion's `during-readystatechange.window`, `readiness.window`, `tasks.window` | pass, but two of the ten in tasks.window, which ask for `canvas.toBlob()` | the same. They timed out in an earlier run because frames were off: they make iframes |
 
-## 8. What a load costs today
+## 8. What it costs
 
-Counted in the scripted host at 3fa1aeb55 with frames on, a small page of each kind. A
-stream turn is one that did something.
+Counted in the scripted host with frames on, a small page of each kind, before
+this and with it. A stream turn is one that did something; a clock read is a
+system call.
 
-| Page | Stream turns | Clock reads, commit to `load` | until nothing moves | Allocations |
+| Page | Stream turns | Clock reads until shown | until nothing moves | Allocations |
 |---|---|---|---|---|
-| plain, or with a style | 1 | 16 | 40 | 237, 261 |
-| one inline script | 3 | 18 | 55 | 2,774 |
-| DOMContentLoaded and load listeners | 3 | 20 | 57 | 2,785 |
-| a timer and a message | 5 | 26 | 63 | 2,784 |
-| an inline module | 3 | 24 | 61 | 2,787 |
-| a plain `srcdoc` frame | 1 | 18 | 51 | 267 |
-| a `srcdoc` frame with a script | 1 | 18 | 70 | 5,237 |
+| plain | 1, 1 | 16, 15 | 40, 39 | 237, 237 |
+| with a style | 1, 1 | 16, 15 | 40, 39 | 261, 261 |
+| one inline script | 3, 3 | 18, 17 | 55, 54 | 2,774, 2,774 |
+| DOMContentLoaded and load listeners | 3, 3 | 20, 19 | 57, 56 | 2,785, 2,785 |
+| a timer and a message | 5, 6 | 26, 24 | 63, 61 | 2,784, 2,784 |
+| an inline module | 3, 3 | 24, 19 | 61, 56 | 2,787, 2,787 |
+| a plain `srcdoc` frame | 1, 1 | 18, 17 | 51, 50 | 267, 267 |
+| a `srcdoc` frame with a script | 1, 1 | 18, 17 | 70, 69 | 5,237, 5,237 |
 
-The slice's bound: the first two rows and the plain frame do not move, since a
-page with no script makes no stage. A page with a script takes a turn more
-only for a stage that has something to run, and reads the clock once more
-only when a delayed timer is pending at the parse's end. A case holds each.
+A page takes a turn more for a task that now runs before it is shown, and none
+for a stage with nothing to run. The parse's end no longer reads the clock.
+`order_cost_cases` holds the first, third, fifth and sixth rows.

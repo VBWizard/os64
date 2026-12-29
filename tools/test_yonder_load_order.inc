@@ -391,6 +391,30 @@ static void order_doors_cases(void) {
     load_drop();
 }
 
+/* What the order costs a page: turns of the stream that did something, and
+ * clock reads, each a system call, until the page is shown. A page with no
+ * script pays for no stage. */
+static void order_cost_cases(void) {
+    static const struct { const char *name, *rest; int turns; uint64_t reads; } rows[]={
+        {"no script","",1,15},
+        {"an inline script","<script>var a=1</script>",3,17},
+        {"an inline module","<script type=module>var a=1</script>",3,19},
+        {"a timer and a message","<script>setTimeout(function(){},0);postMessage(1,'*')</script>",6,24},
+    };
+    for(int warm=0;warm<2;warm++) for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char html[256], what[128];
+        snprintf(html,sizeof(html),"<!DOCTYPE html><body><p>a</p>%s",rows[i].rest);
+        fake_fetch_reset();
+        load_open(html);
+        uint64_t reads=now_reads; int turns=1;
+        while(turns<100 && stream_turn()) turns++;
+        reads=now_reads-reads;
+        snprintf(what,sizeof(what),"load order: the cost of a page with %s: %d turns, %lu clock reads",rows[i].name,turns,(unsigned long)reads);
+        if(warm) check(turns<=rows[i].turns && reads<=rows[i].reads,what);
+        load_drop();
+    }
+}
+
 static void load_order_cases(void) {
     static char html[4096];
     for(size_t i=0;i<sizeof(kOrderRows)/sizeof(*kOrderRows);i++) {
@@ -407,6 +431,7 @@ static void load_order_cases(void) {
     }
     order_never_case();
     order_chain_case();
+    order_cost_cases();
     if(s_frames_switch) {
         order_waited_cases();
         order_long_case();
