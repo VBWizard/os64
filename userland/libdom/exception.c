@@ -12,6 +12,7 @@ static JSClassID exception_slot;
 
 typedef struct {
     char *name, *message;       /* js_malloc'd, UTF-8 */
+    const char *reason;         /* a derived interface's (d_dom_exception_derived), static; NULL without one */
 } DException;
 
 /* WebIDL's names table: the names with a legacy code, in code order
@@ -81,6 +82,21 @@ JSValue d_dom_exception_new(os64_dom_t *dom, JSContext *ctx, const char *name, c
 {
     JSValueConst prototype = dom->exception_prototype != NULL ? dom->exception_prototype->value : JS_UNDEFINED;
     return exception_make(ctx, prototype, message, os64_strlen(message), name, os64_strlen(name));
+}
+
+JSValue d_dom_exception_derived(JSContext *ctx, JSValueConst prototype, const char *message, size_t message_length,
+                                const char *name, const char *reason)
+{
+    JSValue object = exception_make(ctx, prototype, message, message_length, name, os64_strlen(name));
+    DException *e = JS_GetOpaque(object, os64_js_class_id(&exception_slot));
+    if (e != NULL) e->reason = reason;
+    return object;
+}
+
+const char *d_dom_exception_reason(JSValueConst value)
+{
+    const DException *e = JS_GetOpaque(value, os64_js_class_id(&exception_slot));
+    return e != NULL ? e->reason : NULL;
 }
 
 bool d_dom_exception_fields(JSValueConst value, const char **name, const char **message)

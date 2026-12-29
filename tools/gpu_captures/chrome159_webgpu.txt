@@ -1,0 +1,697 @@
+window|names|GPU,GPUAdapter,GPUAdapterInfo,GPUBindGroup,GPUBindGroupLayout,GPUBuffer,GPUBufferUsage,GPUCanvasContext,GPUColorWrite,GPUCommandBuffer,GPUCommandEncoder,GPUCompilationInfo,GPUCompilationMessage,GPUComputePassEncoder,GPUComputePipeline,GPUDevice,GPUDeviceLostInfo,GPUError,GPUExternalTexture,GPUInternalError,GPUMapMode,GPUOutOfMemoryError,GPUPipelineError,GPUPipelineLayout,GPUQuerySet,GPUQueue,GPURenderBundle,GPURenderBundleEncoder,GPURenderPassEncoder,GPURenderPipeline,GPUSampler,GPUShaderModule,GPUShaderStage,GPUSupportedFeatures,GPUSupportedLimits,GPUTexture,GPUTextureUsage,GPUTextureView,GPUUncapturedErrorEvent,GPUValidationError,WGSLLanguageFeatures
+window|GPU.wgslLanguageFeatures refused|throws TypeError: Illegal invocation
+window|GPU.getPreferredCanvasFormat refused|throws TypeError: Illegal invocation
+window|GPUAdapter.features refused|throws TypeError: Illegal invocation
+window|GPUAdapter.limits refused|throws TypeError: Illegal invocation
+window|GPUAdapter.info refused|throws TypeError: Illegal invocation
+window|GPUAdapterInfo.vendor refused|throws TypeError: Illegal invocation
+window|GPUAdapterInfo.architecture refused|throws TypeError: Illegal invocation
+window|GPUAdapterInfo.device refused|throws TypeError: Illegal invocation
+window|GPUAdapterInfo.description refused|throws TypeError: Illegal invocation
+window|GPUAdapterInfo.subgroupMinSize refused|throws TypeError: Illegal invocation
+window|GPUAdapterInfo.subgroupMaxSize refused|throws TypeError: Illegal invocation
+window|GPUAdapterInfo.isFallbackAdapter refused|throws TypeError: Illegal invocation
+window|GPUBindGroup.label refused|throws TypeError: Illegal invocation
+window|GPUBindGroup.label set refused|throws TypeError: Illegal invocation
+window|GPUBindGroupLayout.label refused|throws TypeError: Illegal invocation
+window|GPUBindGroupLayout.label set refused|throws TypeError: Illegal invocation
+window|GPUBuffer.size refused|throws TypeError: Illegal invocation
+window|GPUBuffer.usage refused|throws TypeError: Illegal invocation
+window|GPUBuffer.mapState refused|throws TypeError: Illegal invocation
+window|GPUBuffer.label refused|throws TypeError: Illegal invocation
+window|GPUBuffer.label set refused|throws TypeError: Illegal invocation
+window|GPUBuffer.destroy refused|throws TypeError: Illegal invocation
+window|GPUBuffer.getMappedRange refused|throws TypeError: Illegal invocation
+window|GPUBuffer.unmap refused|throws TypeError: Illegal invocation
+window|GPUBufferUsage: own|string MAP_READ:e:1,MAP_WRITE:e:2,COPY_SRC:e:4,COPY_DST:e:8,INDEX:e:16,VERTEX:e:32,UNIFORM:e:64,STORAGE:e:128,INDIRECT:e:256,QUERY_RESOLVE:e:512,Symbol(Symbol.toStringTag):c:GPUBufferUsage
+window|GPUBufferUsage: over Object.prototype|boolean true
+window|GPUCanvasContext.canvas refused|throws TypeError: Illegal invocation
+window|GPUCanvasContext.configure refused|throws TypeError: Illegal invocation
+window|GPUCanvasContext.getConfiguration refused|throws TypeError: Illegal invocation
+window|GPUCanvasContext.getCurrentTexture refused|throws TypeError: Illegal invocation
+window|GPUCanvasContext.unconfigure refused|throws TypeError: Illegal invocation
+window|GPUColorWrite: own|string RED:e:1,GREEN:e:2,BLUE:e:4,ALPHA:e:8,ALL:e:15,Symbol(Symbol.toStringTag):c:GPUColorWrite
+window|GPUColorWrite: over Object.prototype|boolean true
+window|GPUCommandBuffer.label refused|throws TypeError: Illegal invocation
+window|GPUCommandBuffer.label set refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.label refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.label set refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.beginComputePass refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.beginRenderPass refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.copyBufferToTexture refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.copyTextureToBuffer refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.copyTextureToTexture refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.finish refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.insertDebugMarker refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.pushDebugGroup refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.clearBuffer refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.copyBufferToBuffer refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.popDebugGroup refused|throws TypeError: Illegal invocation
+window|GPUCommandEncoder.resolveQuerySet refused|throws TypeError: Illegal invocation
+window|GPUCompilationInfo.messages refused|throws TypeError: Illegal invocation
+window|GPUCompilationMessage.message refused|throws TypeError: Illegal invocation
+window|GPUCompilationMessage.type refused|throws TypeError: Illegal invocation
+window|GPUCompilationMessage.lineNum refused|throws TypeError: Illegal invocation
+window|GPUCompilationMessage.linePos refused|throws TypeError: Illegal invocation
+window|GPUCompilationMessage.offset refused|throws TypeError: Illegal invocation
+window|GPUCompilationMessage.length refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.label refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.label set refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.insertDebugMarker refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.pushDebugGroup refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.setImmediates refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.dispatchWorkgroups refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.dispatchWorkgroupsIndirect refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.end refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.popDebugGroup refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.setBindGroup refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.setPipeline refused|throws TypeError: Illegal invocation
+window|GPUComputePassEncoder.writeTimestamp refused|throws TypeError: Illegal invocation
+window|GPUComputePipeline.label refused|throws TypeError: Illegal invocation
+window|GPUComputePipeline.label set refused|throws TypeError: Illegal invocation
+window|GPUComputePipeline.getBindGroupLayout refused|throws TypeError: Illegal invocation
+window|GPUDevice.features refused|throws TypeError: Illegal invocation
+window|GPUDevice.limits refused|throws TypeError: Illegal invocation
+window|GPUDevice.adapterInfo refused|throws TypeError: Illegal invocation
+window|GPUDevice.queue refused|throws TypeError: Illegal invocation
+window|GPUDevice.onuncapturederror refused|throws TypeError: Illegal invocation
+window|GPUDevice.onuncapturederror set refused|throws TypeError: Illegal invocation
+window|GPUDevice.label refused|throws TypeError: Illegal invocation
+window|GPUDevice.label set refused|throws TypeError: Illegal invocation
+window|GPUDevice.createBindGroup refused|throws TypeError: Illegal invocation
+window|GPUDevice.createBindGroupLayout refused|throws TypeError: Illegal invocation
+window|GPUDevice.createBuffer refused|throws TypeError: Illegal invocation
+window|GPUDevice.createCommandEncoder refused|throws TypeError: Illegal invocation
+window|GPUDevice.createComputePipeline refused|throws TypeError: Illegal invocation
+window|GPUDevice.createPipelineLayout refused|throws TypeError: Illegal invocation
+window|GPUDevice.createQuerySet refused|throws TypeError: Illegal invocation
+window|GPUDevice.createRenderBundleEncoder refused|throws TypeError: Illegal invocation
+window|GPUDevice.createRenderPipeline refused|throws TypeError: Illegal invocation
+window|GPUDevice.createSampler refused|throws TypeError: Illegal invocation
+window|GPUDevice.createShaderModule refused|throws TypeError: Illegal invocation
+window|GPUDevice.createTexture refused|throws TypeError: Illegal invocation
+window|GPUDevice.destroy refused|throws TypeError: Illegal invocation
+window|GPUDevice.importExternalTexture refused|throws TypeError: Illegal invocation
+window|GPUDevice.pushErrorScope refused|throws TypeError: Illegal invocation
+window|GPUDeviceLostInfo.reason refused|throws TypeError: Illegal invocation
+window|GPUDeviceLostInfo.message refused|throws TypeError: Illegal invocation
+window|GPUError.message refused|throws TypeError: Illegal invocation
+window|GPUExternalTexture.label refused|throws TypeError: Illegal invocation
+window|GPUExternalTexture.label set refused|throws TypeError: Illegal invocation
+window|GPUMapMode: own|string READ:e:1,WRITE:e:2,Symbol(Symbol.toStringTag):c:GPUMapMode
+window|GPUMapMode: over Object.prototype|boolean true
+window|GPUPipelineError.reason refused|throws TypeError: Illegal invocation
+window|GPUPipelineLayout.label refused|throws TypeError: Illegal invocation
+window|GPUPipelineLayout.label set refused|throws TypeError: Illegal invocation
+window|GPUQuerySet.type refused|throws TypeError: Illegal invocation
+window|GPUQuerySet.count refused|throws TypeError: Illegal invocation
+window|GPUQuerySet.label refused|throws TypeError: Illegal invocation
+window|GPUQuerySet.label set refused|throws TypeError: Illegal invocation
+window|GPUQuerySet.destroy refused|throws TypeError: Illegal invocation
+window|GPUQueue.label refused|throws TypeError: Illegal invocation
+window|GPUQueue.label set refused|throws TypeError: Illegal invocation
+window|GPUQueue.copyExternalImageToTexture refused|throws TypeError: Illegal invocation
+window|GPUQueue.submit refused|throws TypeError: Illegal invocation
+window|GPUQueue.writeBuffer refused|throws TypeError: Illegal invocation
+window|GPUQueue.writeTexture refused|throws TypeError: Illegal invocation
+window|GPUQueue.drawElementImageToTexture refused|throws TypeError: Illegal invocation
+window|GPURenderBundle.label refused|throws TypeError: Illegal invocation
+window|GPURenderBundle.label set refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.label refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.label set refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.finish refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.insertDebugMarker refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.pushDebugGroup refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.setImmediates refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.setIndexBuffer refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.draw refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.drawIndexed refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.drawIndexedIndirect refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.drawIndirect refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.popDebugGroup refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.setBindGroup refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.setPipeline refused|throws TypeError: Illegal invocation
+window|GPURenderBundleEncoder.setVertexBuffer refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.label refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.label set refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.executeBundles refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.insertDebugMarker refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.pushDebugGroup refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setBlendConstant refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setImmediates refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setIndexBuffer refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.beginOcclusionQuery refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.draw refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.drawIndexed refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.drawIndexedIndirect refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.drawIndirect refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.end refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.endOcclusionQuery refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.popDebugGroup refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setBindGroup refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setPipeline refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setScissorRect refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setStencilReference refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setVertexBuffer refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.setViewport refused|throws TypeError: Illegal invocation
+window|GPURenderPassEncoder.writeTimestamp refused|throws TypeError: Illegal invocation
+window|GPURenderPipeline.label refused|throws TypeError: Illegal invocation
+window|GPURenderPipeline.label set refused|throws TypeError: Illegal invocation
+window|GPURenderPipeline.getBindGroupLayout refused|throws TypeError: Illegal invocation
+window|GPUSampler.label refused|throws TypeError: Illegal invocation
+window|GPUSampler.label set refused|throws TypeError: Illegal invocation
+window|GPUShaderModule.label refused|throws TypeError: Illegal invocation
+window|GPUShaderModule.label set refused|throws TypeError: Illegal invocation
+window|GPUShaderStage: own|string VERTEX:e:1,FRAGMENT:e:2,COMPUTE:e:4,Symbol(Symbol.toStringTag):c:GPUShaderStage
+window|GPUShaderStage: over Object.prototype|boolean true
+window|GPUSupportedFeatures.size refused|throws TypeError: Illegal invocation
+window|GPUSupportedFeatures.entries refused|throws TypeError: Illegal invocation
+window|GPUSupportedFeatures.forEach refused|throws TypeError: Illegal invocation
+window|GPUSupportedFeatures.has refused|throws TypeError: Illegal invocation
+window|GPUSupportedFeatures.keys refused|throws TypeError: Illegal invocation
+window|GPUSupportedFeatures.values refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxTextureDimension1D refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxTextureDimension2D refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxTextureDimension3D refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxTextureArrayLayers refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxBindGroups refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxBindGroupsPlusVertexBuffers refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxBindingsPerBindGroup refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxDynamicUniformBuffersPerPipelineLayout refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxDynamicStorageBuffersPerPipelineLayout refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxSampledTexturesPerShaderStage refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxSamplersPerShaderStage refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxStorageBuffersPerShaderStage refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxStorageTexturesPerShaderStage refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxUniformBuffersPerShaderStage refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxUniformBufferBindingSize refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxStorageBufferBindingSize refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.minUniformBufferOffsetAlignment refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.minStorageBufferOffsetAlignment refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxVertexBuffers refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxBufferSize refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxVertexAttributes refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxVertexBufferArrayStride refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxInterStageShaderVariables refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxColorAttachments refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxColorAttachmentBytesPerSample refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxComputeWorkgroupStorageSize refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxComputeInvocationsPerWorkgroup refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxComputeWorkgroupSizeX refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxComputeWorkgroupSizeY refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxComputeWorkgroupSizeZ refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxComputeWorkgroupsPerDimension refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxImmediateSize refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxStorageBuffersInFragmentStage refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxStorageTexturesInFragmentStage refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxStorageBuffersInVertexStage refused|throws TypeError: Illegal invocation
+window|GPUSupportedLimits.maxStorageTexturesInVertexStage refused|throws TypeError: Illegal invocation
+window|GPUTexture.width refused|throws TypeError: Illegal invocation
+window|GPUTexture.height refused|throws TypeError: Illegal invocation
+window|GPUTexture.depthOrArrayLayers refused|throws TypeError: Illegal invocation
+window|GPUTexture.mipLevelCount refused|throws TypeError: Illegal invocation
+window|GPUTexture.sampleCount refused|throws TypeError: Illegal invocation
+window|GPUTexture.dimension refused|throws TypeError: Illegal invocation
+window|GPUTexture.format refused|throws TypeError: Illegal invocation
+window|GPUTexture.usage refused|throws TypeError: Illegal invocation
+window|GPUTexture.textureBindingViewDimension refused|throws TypeError: Illegal invocation
+window|GPUTexture.label refused|throws TypeError: Illegal invocation
+window|GPUTexture.label set refused|throws TypeError: Illegal invocation
+window|GPUTexture.createView refused|throws TypeError: Illegal invocation
+window|GPUTexture.destroy refused|throws TypeError: Illegal invocation
+window|GPUTextureUsage: own|string COPY_SRC:e:1,COPY_DST:e:2,TEXTURE_BINDING:e:4,STORAGE_BINDING:e:8,RENDER_ATTACHMENT:e:16,TRANSIENT_ATTACHMENT:e:32,Symbol(Symbol.toStringTag):c:GPUTextureUsage
+window|GPUTextureUsage: over Object.prototype|boolean true
+window|GPUTextureView.label refused|throws TypeError: Illegal invocation
+window|GPUTextureView.label set refused|throws TypeError: Illegal invocation
+window|GPUUncapturedErrorEvent.error refused|throws TypeError: Illegal invocation
+window|WGSLLanguageFeatures.size refused|throws TypeError: Illegal invocation
+window|WGSLLanguageFeatures.entries refused|throws TypeError: Illegal invocation
+window|WGSLLanguageFeatures.forEach refused|throws TypeError: Illegal invocation
+window|WGSLLanguageFeatures.has refused|throws TypeError: Illegal invocation
+window|WGSLLanguageFeatures.keys refused|throws TypeError: Illegal invocation
+window|WGSLLanguageFeatures.values refused|throws TypeError: Illegal invocation
+window|GPU()|throws TypeError: Illegal constructor
+window|new GPU()|throws TypeError: Failed to construct 'GPU': Illegal constructor
+window|new GPUError(m)|throws TypeError: Failed to construct 'GPUError': Illegal constructor
+window|GPUValidationError(m)|throws TypeError: Failed to construct 'GPUValidationError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+window|new GPUValidationError()|throws TypeError: Failed to construct 'GPUValidationError': 1 argument required, but only 0 present.
+window|new GPUValidationError(m)|string m,true,false,[object GPUValidationError],[object GPUValidationError],0,true
+window|GPUOutOfMemoryError(m)|throws TypeError: Failed to construct 'GPUOutOfMemoryError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+window|new GPUOutOfMemoryError()|throws TypeError: Failed to construct 'GPUOutOfMemoryError': 1 argument required, but only 0 present.
+window|new GPUOutOfMemoryError(m)|string m,true,false,[object GPUOutOfMemoryError],[object GPUOutOfMemoryError],0,true
+window|GPUInternalError(m)|throws TypeError: Failed to construct 'GPUInternalError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+window|new GPUInternalError()|throws TypeError: Failed to construct 'GPUInternalError': 1 argument required, but only 0 present.
+window|new GPUInternalError(m)|string m,true,false,[object GPUInternalError],[object GPUInternalError],0,true
+window|an error of undefined|string undefined
+window|an error of a symbol|throws TypeError: Failed to construct 'GPUInternalError': Cannot convert a Symbol value to a string
+window|an error subclassed|string m
+window|GPUPipelineError(m)|throws TypeError: Failed to construct 'GPUPipelineError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+window|new GPUPipelineError()|throws TypeError: Failed to construct 'GPUPipelineError': 1 argument required, but only 0 present.
+window|new GPUPipelineError(m)|throws TypeError: Failed to construct 'GPUPipelineError': The provided value is not of type 'GPUPipelineErrorInit'.
+window|new GPUPipelineError(m, null)|throws TypeError: Failed to construct 'GPUPipelineError': The provided value is not of type 'GPUPipelineErrorInit'.
+window|new GPUPipelineError(m, 5)|throws TypeError: Failed to construct 'GPUPipelineError': The provided value is not of type 'GPUPipelineErrorInit'.
+window|new GPUPipelineError(m, {})|throws TypeError: Failed to construct 'GPUPipelineError': Failed to read the 'reason' property from 'GPUPipelineErrorInit': Required member is undefined.
+window|new GPUPipelineError(m, reason x)|throws TypeError: Failed to construct 'GPUPipelineError': Failed to read the 'reason' property from 'GPUPipelineErrorInit': The provided value 'x' is not a valid enum value of type GPUPipelineErrorReason.
+window|new GPUPipelineError(m, validation)|string GPUPipelineError,m,0,validation,true,true,GPUPipelineError: m,[object GPUPipelineError],0
+window|new GPUPipelineError(m, internal)|string GPUPipelineError,m,0,internal,true,true,GPUPipelineError: m,[object GPUPipelineError],0
+window|GPUPipelineError of undefined|string ""
+window|reason of a DOMException|throws TypeError: Illegal invocation
+window|new GPUUncapturedErrorEvent()|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': 2 arguments required, but only 0 present.
+window|new GPUUncapturedErrorEvent(t)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': 2 arguments required, but only 1 present.
+window|new GPUUncapturedErrorEvent(t, null)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': The provided value is not of type 'GPUUncapturedErrorEventInit'.
+window|new GPUUncapturedErrorEvent(t, undefined)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': The provided value is not of type 'GPUUncapturedErrorEventInit'.
+window|new GPUUncapturedErrorEvent(t, {})|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': Failed to read the 'error' property from 'GPUUncapturedErrorEventInit': Required member is undefined.
+window|new GPUUncapturedErrorEvent(t, error null)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': Failed to read the 'error' property from 'GPUUncapturedErrorEventInit': Failed to convert value to 'GPUError'.
+window|new GPUUncapturedErrorEvent(t, error 5)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': Failed to read the 'error' property from 'GPUUncapturedErrorEventInit': Failed to convert value to 'GPUError'.
+window|new GPUUncapturedErrorEvent(t, error)|string t,true,true,false,false,true,[object GPUUncapturedErrorEvent]
+window|GPUUncapturedErrorEvent reads|string bubbles,cancelable,composed,error,TypeError
+window|error of an Event|throws TypeError: Illegal invocation
+window|navigator.gpu: whose|string false,get gpu,,ec
+window|navigator.gpu|[object GPU]
+window|navigator.gpu again|boolean true
+window|navigator.gpu of nothing|throws TypeError: Illegal invocation
+window|navigator.gpu of {}|throws TypeError: Illegal invocation
+window|gpu own|string ""
+window|gpu cloned|throws DataCloneError(25): Failed to execute 'structuredClone' on 'Window': GPU object could not be cloned.
+window|a GPUInternalError cloned|throws DataCloneError(25): Failed to execute 'structuredClone' on 'Window': GPUInternalError object could not be cloned.
+window|a GPUPipelineError cloned|throws DataCloneError(25): Failed to execute 'structuredClone' on 'Window': GPUPipelineError object could not be cloned.
+window|getPreferredCanvasFormat()|string rgba8unorm
+window|requestAdapter reads|string featureLevel,forceFallbackAdapter,powerPreference
+window|features|[object WGSLLanguageFeatures]
+window|features again|boolean true
+window|features size|number 13
+window|features sorted|string buffer_view,immediate_address_space,linear_indexing,packed_4x8_integer_dot_product,pointer_composite_access,readonly_and_readwrite_storage_textures,subgroup_id,subgroup_uniformity,swizzle_assignment,texture_and_sampler_let,texture_formats_tier1,uniform_buffer_standard_layout,unrestricted_pointer_parameters
+window|features in order|string packed_4x8_integer_dot_product,subgroup_uniformity,immediate_address_space,linear_indexing,subgroup_id,readonly_and_readwrite_storage_textures,swizzle_assignment,unrestricted_pointer_parameters,buffer_view,pointer_composite_access,texture_and_sampler_let,texture_formats_tier1,uniform_buffer_standard_layout
+window|features has|string true,false,false,false,false
+window|features has()|throws TypeError: Failed to execute 'has' on 'WGSLLanguageFeatures': 1 argument required, but only 0 present.
+window|features has(a symbol)|throws TypeError: Failed to execute 'has' on 'WGSLLanguageFeatures': Cannot convert a Symbol value to a string
+window|features @@iterator|boolean true
+window|features keys, values, entries|string true,13,true,true
+window|features forEach|string 13,true,
+window|features forEach()|throws TypeError: Failed to execute 'forEach' on 'WGSLLanguageFeatures': 1 argument required, but only 0 present.
+window|features forEach({})|throws TypeError: Failed to execute 'forEach' on 'WGSLLanguageFeatures': parameter 1 is not of type 'Function'.
+window|features forEach that throws|throws RangeError: mine
+window|an iterator|[object WGSLLanguageFeatures Iterator]
+window|an iterator is its own iterable|boolean true
+window|iterators own|string next:wec:next/0,Symbol(Symbol.toStringTag):c:WGSLLanguageFeatures Iterator
+window|iterators over a Set iterator|boolean true
+window|iterators share a prototype|boolean true
+window|an iterator at its end|string false,{"done":true},{"done":true}
+window|next of {}|throws TypeError: Illegal invocation
+window|a webgpu context|[object GPUCanvasContext]
+window|its canvas|boolean true
+window|its prototype|boolean true
+window|asked again|boolean true
+window|then 2d|null
+window|then 2d twice|null
+window|2d on another canvas|[object CanvasRenderingContext2D]
+window|after a new width|boolean true
+window|webgpu after 2d|null
+window|WebGPU|null
+window|a canvas of no width|[object GPUCanvasContext]
+window|getContext of {}|throws TypeError: Illegal invocation
+window|options null|[object GPUCanvasContext]
+window|options 5|[object GPUCanvasContext]
+window|options read|string alpha,antialias,colorSpace,colorType,depth,desynchronized,failIfMajorPerformanceCaveat,powerPreference,premultipliedAlpha,preserveDrawingBuffer,stencil,willReadFrequently,xrCompatible
+window|options read again|string alpha,antialias,colorSpace,colorType,depth,desynchronized,failIfMajorPerformanceCaveat,powerPreference,premultipliedAlpha,preserveDrawingBuffer,stencil,willReadFrequently,xrCompatible
+window|options read of a 2d canvas|string alpha,antialias,colorSpace,colorType,depth,desynchronized,failIfMajorPerformanceCaveat,powerPreference,premultipliedAlpha,preserveDrawingBuffer,stencil,willReadFrequently,xrCompatible
+window|option colorSpace x|throws TypeError: Failed to execute 'getContext' on 'HTMLCanvasElement': Failed to read the 'colorSpace' property from 'CanvasContextCreationAttributesModule': The provided value 'x' is not a valid enum value of type PredefinedColorSpace.
+window|option colorType x|throws TypeError: Failed to execute 'getContext' on 'HTMLCanvasElement': Failed to read the 'colorType' property from 'CanvasContextCreationAttributesModule': The provided value 'x' is not a valid enum value of type CanvasPixelFormat.
+window|option powerPreference x|throws TypeError: Failed to execute 'getContext' on 'HTMLCanvasElement': Failed to read the 'powerPreference' property from 'CanvasContextCreationAttributesModule': The provided value 'x' is not a valid enum value of type CanvasPowerPreference.
+window|option willReadFrequently x|throws TypeError: Failed to execute 'getContext' on 'HTMLCanvasElement': Failed to read the 'willReadFrequently' property from 'CanvasContextCreationAttributesModule': The provided value 'x' is not a valid enum value of type CanvasWillReadFrequently.
+window|options the enums take|[object GPUCanvasContext]
+window|an option getter that throws|throws RangeError: mine
+window|an option getter that takes 2d|string null [object CanvasRenderingContext2D]
+window|an option getter that takes webgpu|boolean true
+window|2d, an option getter that takes webgpu|string null [object GPUCanvasContext]
+window|configure()|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': 1 argument required, but only 0 present.
+window|configure(undefined)|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': The provided value is not of type 'GPUCanvasConfiguration'.
+window|configure(null)|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': The provided value is not of type 'GPUCanvasConfiguration'.
+window|configure(5)|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': The provided value is not of type 'GPUCanvasConfiguration'.
+window|configure({})|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': Failed to read the 'device' property from 'GPUCanvasConfiguration': Required member is undefined.
+window|configure({"device":null})|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': Failed to read the 'device' property from 'GPUCanvasConfiguration': Failed to convert value to 'GPUDevice'.
+window|configure({"device":{}})|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': Failed to read the 'device' property from 'GPUCanvasConfiguration': Failed to convert value to 'GPUDevice'.
+window|configure({"format":"x"})|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': Failed to read the 'device' property from 'GPUCanvasConfiguration': Required member is undefined.
+window|configure({"alphaMode":"x","device":{}})|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': Failed to read the 'alphaMode' property from 'GPUCanvasConfiguration': The provided value 'x' is not a valid enum value of type GPUCanvasAlphaMode.
+window|configure({"colorSpace":"x","device":{}})|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': Failed to read the 'colorSpace' property from 'GPUCanvasConfiguration': The provided value 'x' is not a valid enum value of type PredefinedColorSpace.
+window|configure({"alphaMode":"premultiplied","colorSpace":"srgb","device":{}})|throws TypeError: Failed to execute 'configure' on 'GPUCanvasContext': Failed to read the 'device' property from 'GPUCanvasConfiguration': Failed to convert value to 'GPUDevice'.
+window|configure reads|string alphaMode,colorSpace,device,TypeError
+window|getConfiguration()|null
+window|getCurrentTexture()|throws InvalidStateError(11): Failed to execute 'getCurrentTexture' on 'GPUCanvasContext': context is not configured
+window|unconfigure()|undefined
+window|a 2d member of it|throws TypeError: Illegal invocation
+window|a member of a 2d context|throws TypeError: Illegal invocation
+window|its data URL|boolean true
+window|drawn into another|string 255,0,0,255
+window|as a pattern|[object CanvasPattern]
+window|toBlob()|undefined
+window|after its pictures|boolean true
+window|GPU.requestAdapter refused|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': Illegal invocation
+window|GPUAdapter.requestDevice refused|rejects TypeError: Failed to execute 'requestDevice' on 'GPUAdapter': Illegal invocation
+window|GPUBuffer.mapAsync refused|rejects TypeError: Failed to execute 'mapAsync' on 'GPUBuffer': Illegal invocation
+window|GPUDevice.lost refused|rejects TypeError: Failed to read the 'lost' property from 'GPUDevice': Illegal invocation
+window|GPUDevice.createComputePipelineAsync refused|rejects TypeError: Failed to execute 'createComputePipelineAsync' on 'GPUDevice': Illegal invocation
+window|GPUDevice.createRenderPipelineAsync refused|rejects TypeError: Failed to execute 'createRenderPipelineAsync' on 'GPUDevice': Illegal invocation
+window|GPUDevice.popErrorScope refused|rejects TypeError: Failed to execute 'popErrorScope' on 'GPUDevice': Illegal invocation
+window|GPUQueue.onSubmittedWorkDone refused|rejects TypeError: Failed to execute 'onSubmittedWorkDone' on 'GPUQueue': Illegal invocation
+window|GPUShaderModule.getCompilationInfo refused|rejects TypeError: Failed to execute 'getCompilationInfo' on 'GPUShaderModule': Illegal invocation
+window|requestAdapter(undefined)|resolves null
+window|requestAdapter(null)|resolves null
+window|requestAdapter({})|resolves null
+window|requestAdapter({"powerPreference":"low-power"})|resolves null
+window|requestAdapter({"powerPreference":"high-performance"})|resolves null
+window|requestAdapter({"forceFallbackAdapter":true})|resolves null
+window|requestAdapter({"featureLevel":"compatibility"})|resolves null
+window|requestAdapter({"featureLevel":"x"})|resolves null
+window|requestAdapter({"xrCompatible":true})|resolves null
+window|requestAdapter(5)|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': The provided value is not of type 'GPURequestAdapterOptions'.
+window|requestAdapter("x")|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': The provided value is not of type 'GPURequestAdapterOptions'.
+window|requestAdapter({"powerPreference":"x"})|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': Failed to read the 'powerPreference' property from 'GPURequestAdapterOptions': The provided value 'x' is not a valid enum value of type GPUPowerPreference.
+window|requestAdapter({"powerPreference":""})|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': Failed to read the 'powerPreference' property from 'GPURequestAdapterOptions': The provided value '' is not a valid enum value of type GPUPowerPreference.
+window|requestAdapter()|resolves null
+window|requestAdapter, a getter that throws|rejects RangeError: mine
+window|the null and a microtask|null,microtask
+worker|names|GPU,GPUAdapter,GPUAdapterInfo,GPUBindGroup,GPUBindGroupLayout,GPUBuffer,GPUBufferUsage,GPUCanvasContext,GPUColorWrite,GPUCommandBuffer,GPUCommandEncoder,GPUCompilationInfo,GPUCompilationMessage,GPUComputePassEncoder,GPUComputePipeline,GPUDevice,GPUDeviceLostInfo,GPUError,GPUExternalTexture,GPUInternalError,GPUMapMode,GPUOutOfMemoryError,GPUPipelineError,GPUPipelineLayout,GPUQuerySet,GPUQueue,GPURenderBundle,GPURenderBundleEncoder,GPURenderPassEncoder,GPURenderPipeline,GPUSampler,GPUShaderModule,GPUShaderStage,GPUSupportedFeatures,GPUSupportedLimits,GPUTexture,GPUTextureUsage,GPUTextureView,GPUUncapturedErrorEvent,GPUValidationError,WGSLLanguageFeatures
+worker|GPU.wgslLanguageFeatures refused|throws TypeError: Illegal invocation
+worker|GPU.getPreferredCanvasFormat refused|throws TypeError: Illegal invocation
+worker|GPUAdapter.features refused|throws TypeError: Illegal invocation
+worker|GPUAdapter.limits refused|throws TypeError: Illegal invocation
+worker|GPUAdapter.info refused|throws TypeError: Illegal invocation
+worker|GPUAdapterInfo.vendor refused|throws TypeError: Illegal invocation
+worker|GPUAdapterInfo.architecture refused|throws TypeError: Illegal invocation
+worker|GPUAdapterInfo.device refused|throws TypeError: Illegal invocation
+worker|GPUAdapterInfo.description refused|throws TypeError: Illegal invocation
+worker|GPUAdapterInfo.subgroupMinSize refused|throws TypeError: Illegal invocation
+worker|GPUAdapterInfo.subgroupMaxSize refused|throws TypeError: Illegal invocation
+worker|GPUAdapterInfo.isFallbackAdapter refused|throws TypeError: Illegal invocation
+worker|GPUBindGroup.label refused|throws TypeError: Illegal invocation
+worker|GPUBindGroup.label set refused|throws TypeError: Illegal invocation
+worker|GPUBindGroupLayout.label refused|throws TypeError: Illegal invocation
+worker|GPUBindGroupLayout.label set refused|throws TypeError: Illegal invocation
+worker|GPUBuffer.size refused|throws TypeError: Illegal invocation
+worker|GPUBuffer.usage refused|throws TypeError: Illegal invocation
+worker|GPUBuffer.mapState refused|throws TypeError: Illegal invocation
+worker|GPUBuffer.label refused|throws TypeError: Illegal invocation
+worker|GPUBuffer.label set refused|throws TypeError: Illegal invocation
+worker|GPUBuffer.destroy refused|throws TypeError: Illegal invocation
+worker|GPUBuffer.getMappedRange refused|throws TypeError: Illegal invocation
+worker|GPUBuffer.unmap refused|throws TypeError: Illegal invocation
+worker|GPUBufferUsage: own|string MAP_READ:e:1,MAP_WRITE:e:2,COPY_SRC:e:4,COPY_DST:e:8,INDEX:e:16,VERTEX:e:32,UNIFORM:e:64,STORAGE:e:128,INDIRECT:e:256,QUERY_RESOLVE:e:512,Symbol(Symbol.toStringTag):c:GPUBufferUsage
+worker|GPUBufferUsage: over Object.prototype|boolean true
+worker|GPUCanvasContext.canvas refused|throws TypeError: Illegal invocation
+worker|GPUCanvasContext.configure refused|throws TypeError: Illegal invocation
+worker|GPUCanvasContext.getConfiguration refused|throws TypeError: Illegal invocation
+worker|GPUCanvasContext.getCurrentTexture refused|throws TypeError: Illegal invocation
+worker|GPUCanvasContext.unconfigure refused|throws TypeError: Illegal invocation
+worker|GPUColorWrite: own|string RED:e:1,GREEN:e:2,BLUE:e:4,ALPHA:e:8,ALL:e:15,Symbol(Symbol.toStringTag):c:GPUColorWrite
+worker|GPUColorWrite: over Object.prototype|boolean true
+worker|GPUCommandBuffer.label refused|throws TypeError: Illegal invocation
+worker|GPUCommandBuffer.label set refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.label refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.label set refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.beginComputePass refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.beginRenderPass refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.copyBufferToTexture refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.copyTextureToBuffer refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.copyTextureToTexture refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.finish refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.insertDebugMarker refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.pushDebugGroup refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.clearBuffer refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.copyBufferToBuffer refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.popDebugGroup refused|throws TypeError: Illegal invocation
+worker|GPUCommandEncoder.resolveQuerySet refused|throws TypeError: Illegal invocation
+worker|GPUCompilationInfo.messages refused|throws TypeError: Illegal invocation
+worker|GPUCompilationMessage.message refused|throws TypeError: Illegal invocation
+worker|GPUCompilationMessage.type refused|throws TypeError: Illegal invocation
+worker|GPUCompilationMessage.lineNum refused|throws TypeError: Illegal invocation
+worker|GPUCompilationMessage.linePos refused|throws TypeError: Illegal invocation
+worker|GPUCompilationMessage.offset refused|throws TypeError: Illegal invocation
+worker|GPUCompilationMessage.length refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.label refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.label set refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.insertDebugMarker refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.pushDebugGroup refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.setImmediates refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.dispatchWorkgroups refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.dispatchWorkgroupsIndirect refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.end refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.popDebugGroup refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.setBindGroup refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.setPipeline refused|throws TypeError: Illegal invocation
+worker|GPUComputePassEncoder.writeTimestamp refused|throws TypeError: Illegal invocation
+worker|GPUComputePipeline.label refused|throws TypeError: Illegal invocation
+worker|GPUComputePipeline.label set refused|throws TypeError: Illegal invocation
+worker|GPUComputePipeline.getBindGroupLayout refused|throws TypeError: Illegal invocation
+worker|GPUDevice.features refused|throws TypeError: Illegal invocation
+worker|GPUDevice.limits refused|throws TypeError: Illegal invocation
+worker|GPUDevice.adapterInfo refused|throws TypeError: Illegal invocation
+worker|GPUDevice.queue refused|throws TypeError: Illegal invocation
+worker|GPUDevice.onuncapturederror refused|throws TypeError: Illegal invocation
+worker|GPUDevice.onuncapturederror set refused|throws TypeError: Illegal invocation
+worker|GPUDevice.label refused|throws TypeError: Illegal invocation
+worker|GPUDevice.label set refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createBindGroup refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createBindGroupLayout refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createBuffer refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createCommandEncoder refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createComputePipeline refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createPipelineLayout refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createQuerySet refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createRenderBundleEncoder refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createRenderPipeline refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createSampler refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createShaderModule refused|throws TypeError: Illegal invocation
+worker|GPUDevice.createTexture refused|throws TypeError: Illegal invocation
+worker|GPUDevice.destroy refused|throws TypeError: Illegal invocation
+worker|GPUDevice.importExternalTexture refused|throws TypeError: Illegal invocation
+worker|GPUDevice.pushErrorScope refused|throws TypeError: Illegal invocation
+worker|GPUDeviceLostInfo.reason refused|throws TypeError: Illegal invocation
+worker|GPUDeviceLostInfo.message refused|throws TypeError: Illegal invocation
+worker|GPUError.message refused|throws TypeError: Illegal invocation
+worker|GPUExternalTexture.label refused|throws TypeError: Illegal invocation
+worker|GPUExternalTexture.label set refused|throws TypeError: Illegal invocation
+worker|GPUMapMode: own|string READ:e:1,WRITE:e:2,Symbol(Symbol.toStringTag):c:GPUMapMode
+worker|GPUMapMode: over Object.prototype|boolean true
+worker|GPUPipelineError.reason refused|throws TypeError: Illegal invocation
+worker|GPUPipelineLayout.label refused|throws TypeError: Illegal invocation
+worker|GPUPipelineLayout.label set refused|throws TypeError: Illegal invocation
+worker|GPUQuerySet.type refused|throws TypeError: Illegal invocation
+worker|GPUQuerySet.count refused|throws TypeError: Illegal invocation
+worker|GPUQuerySet.label refused|throws TypeError: Illegal invocation
+worker|GPUQuerySet.label set refused|throws TypeError: Illegal invocation
+worker|GPUQuerySet.destroy refused|throws TypeError: Illegal invocation
+worker|GPUQueue.label refused|throws TypeError: Illegal invocation
+worker|GPUQueue.label set refused|throws TypeError: Illegal invocation
+worker|GPUQueue.copyExternalImageToTexture refused|throws TypeError: Illegal invocation
+worker|GPUQueue.submit refused|throws TypeError: Illegal invocation
+worker|GPUQueue.writeBuffer refused|throws TypeError: Illegal invocation
+worker|GPUQueue.writeTexture refused|throws TypeError: Illegal invocation
+worker|GPUQueue.drawElementImageToTexture refused|throws TypeError: Illegal invocation
+worker|GPURenderBundle.label refused|throws TypeError: Illegal invocation
+worker|GPURenderBundle.label set refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.label refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.label set refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.finish refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.insertDebugMarker refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.pushDebugGroup refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.setImmediates refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.setIndexBuffer refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.draw refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.drawIndexed refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.drawIndexedIndirect refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.drawIndirect refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.popDebugGroup refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.setBindGroup refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.setPipeline refused|throws TypeError: Illegal invocation
+worker|GPURenderBundleEncoder.setVertexBuffer refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.label refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.label set refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.executeBundles refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.insertDebugMarker refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.pushDebugGroup refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setBlendConstant refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setImmediates refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setIndexBuffer refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.beginOcclusionQuery refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.draw refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.drawIndexed refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.drawIndexedIndirect refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.drawIndirect refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.end refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.endOcclusionQuery refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.popDebugGroup refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setBindGroup refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setPipeline refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setScissorRect refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setStencilReference refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setVertexBuffer refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.setViewport refused|throws TypeError: Illegal invocation
+worker|GPURenderPassEncoder.writeTimestamp refused|throws TypeError: Illegal invocation
+worker|GPURenderPipeline.label refused|throws TypeError: Illegal invocation
+worker|GPURenderPipeline.label set refused|throws TypeError: Illegal invocation
+worker|GPURenderPipeline.getBindGroupLayout refused|throws TypeError: Illegal invocation
+worker|GPUSampler.label refused|throws TypeError: Illegal invocation
+worker|GPUSampler.label set refused|throws TypeError: Illegal invocation
+worker|GPUShaderModule.label refused|throws TypeError: Illegal invocation
+worker|GPUShaderModule.label set refused|throws TypeError: Illegal invocation
+worker|GPUShaderStage: own|string VERTEX:e:1,FRAGMENT:e:2,COMPUTE:e:4,Symbol(Symbol.toStringTag):c:GPUShaderStage
+worker|GPUShaderStage: over Object.prototype|boolean true
+worker|GPUSupportedFeatures.size refused|throws TypeError: Illegal invocation
+worker|GPUSupportedFeatures.entries refused|throws TypeError: Illegal invocation
+worker|GPUSupportedFeatures.forEach refused|throws TypeError: Illegal invocation
+worker|GPUSupportedFeatures.has refused|throws TypeError: Illegal invocation
+worker|GPUSupportedFeatures.keys refused|throws TypeError: Illegal invocation
+worker|GPUSupportedFeatures.values refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxTextureDimension1D refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxTextureDimension2D refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxTextureDimension3D refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxTextureArrayLayers refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxBindGroups refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxBindGroupsPlusVertexBuffers refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxBindingsPerBindGroup refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxDynamicUniformBuffersPerPipelineLayout refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxDynamicStorageBuffersPerPipelineLayout refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxSampledTexturesPerShaderStage refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxSamplersPerShaderStage refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxStorageBuffersPerShaderStage refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxStorageTexturesPerShaderStage refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxUniformBuffersPerShaderStage refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxUniformBufferBindingSize refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxStorageBufferBindingSize refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.minUniformBufferOffsetAlignment refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.minStorageBufferOffsetAlignment refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxVertexBuffers refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxBufferSize refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxVertexAttributes refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxVertexBufferArrayStride refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxInterStageShaderVariables refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxColorAttachments refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxColorAttachmentBytesPerSample refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxComputeWorkgroupStorageSize refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxComputeInvocationsPerWorkgroup refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxComputeWorkgroupSizeX refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxComputeWorkgroupSizeY refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxComputeWorkgroupSizeZ refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxComputeWorkgroupsPerDimension refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxImmediateSize refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxStorageBuffersInFragmentStage refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxStorageTexturesInFragmentStage refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxStorageBuffersInVertexStage refused|throws TypeError: Illegal invocation
+worker|GPUSupportedLimits.maxStorageTexturesInVertexStage refused|throws TypeError: Illegal invocation
+worker|GPUTexture.width refused|throws TypeError: Illegal invocation
+worker|GPUTexture.height refused|throws TypeError: Illegal invocation
+worker|GPUTexture.depthOrArrayLayers refused|throws TypeError: Illegal invocation
+worker|GPUTexture.mipLevelCount refused|throws TypeError: Illegal invocation
+worker|GPUTexture.sampleCount refused|throws TypeError: Illegal invocation
+worker|GPUTexture.dimension refused|throws TypeError: Illegal invocation
+worker|GPUTexture.format refused|throws TypeError: Illegal invocation
+worker|GPUTexture.usage refused|throws TypeError: Illegal invocation
+worker|GPUTexture.textureBindingViewDimension refused|throws TypeError: Illegal invocation
+worker|GPUTexture.label refused|throws TypeError: Illegal invocation
+worker|GPUTexture.label set refused|throws TypeError: Illegal invocation
+worker|GPUTexture.createView refused|throws TypeError: Illegal invocation
+worker|GPUTexture.destroy refused|throws TypeError: Illegal invocation
+worker|GPUTextureUsage: own|string COPY_SRC:e:1,COPY_DST:e:2,TEXTURE_BINDING:e:4,STORAGE_BINDING:e:8,RENDER_ATTACHMENT:e:16,TRANSIENT_ATTACHMENT:e:32,Symbol(Symbol.toStringTag):c:GPUTextureUsage
+worker|GPUTextureUsage: over Object.prototype|boolean true
+worker|GPUTextureView.label refused|throws TypeError: Illegal invocation
+worker|GPUTextureView.label set refused|throws TypeError: Illegal invocation
+worker|GPUUncapturedErrorEvent.error refused|throws TypeError: Illegal invocation
+worker|WGSLLanguageFeatures.size refused|throws TypeError: Illegal invocation
+worker|WGSLLanguageFeatures.entries refused|throws TypeError: Illegal invocation
+worker|WGSLLanguageFeatures.forEach refused|throws TypeError: Illegal invocation
+worker|WGSLLanguageFeatures.has refused|throws TypeError: Illegal invocation
+worker|WGSLLanguageFeatures.keys refused|throws TypeError: Illegal invocation
+worker|WGSLLanguageFeatures.values refused|throws TypeError: Illegal invocation
+worker|GPU()|throws TypeError: Illegal constructor
+worker|new GPU()|throws TypeError: Failed to construct 'GPU': Illegal constructor
+worker|new GPUError(m)|throws TypeError: Failed to construct 'GPUError': Illegal constructor
+worker|GPUValidationError(m)|throws TypeError: Failed to construct 'GPUValidationError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+worker|new GPUValidationError()|throws TypeError: Failed to construct 'GPUValidationError': 1 argument required, but only 0 present.
+worker|new GPUValidationError(m)|string m,true,false,[object GPUValidationError],[object GPUValidationError],0,true
+worker|GPUOutOfMemoryError(m)|throws TypeError: Failed to construct 'GPUOutOfMemoryError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+worker|new GPUOutOfMemoryError()|throws TypeError: Failed to construct 'GPUOutOfMemoryError': 1 argument required, but only 0 present.
+worker|new GPUOutOfMemoryError(m)|string m,true,false,[object GPUOutOfMemoryError],[object GPUOutOfMemoryError],0,true
+worker|GPUInternalError(m)|throws TypeError: Failed to construct 'GPUInternalError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+worker|new GPUInternalError()|throws TypeError: Failed to construct 'GPUInternalError': 1 argument required, but only 0 present.
+worker|new GPUInternalError(m)|string m,true,false,[object GPUInternalError],[object GPUInternalError],0,true
+worker|an error of undefined|string undefined
+worker|an error of a symbol|throws TypeError: Failed to construct 'GPUInternalError': Cannot convert a Symbol value to a string
+worker|an error subclassed|string m
+worker|GPUPipelineError(m)|throws TypeError: Failed to construct 'GPUPipelineError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+worker|new GPUPipelineError()|throws TypeError: Failed to construct 'GPUPipelineError': 1 argument required, but only 0 present.
+worker|new GPUPipelineError(m)|throws TypeError: Failed to construct 'GPUPipelineError': The provided value is not of type 'GPUPipelineErrorInit'.
+worker|new GPUPipelineError(m, null)|throws TypeError: Failed to construct 'GPUPipelineError': The provided value is not of type 'GPUPipelineErrorInit'.
+worker|new GPUPipelineError(m, 5)|throws TypeError: Failed to construct 'GPUPipelineError': The provided value is not of type 'GPUPipelineErrorInit'.
+worker|new GPUPipelineError(m, {})|throws TypeError: Failed to construct 'GPUPipelineError': Failed to read the 'reason' property from 'GPUPipelineErrorInit': Required member is undefined.
+worker|new GPUPipelineError(m, reason x)|throws TypeError: Failed to construct 'GPUPipelineError': Failed to read the 'reason' property from 'GPUPipelineErrorInit': The provided value 'x' is not a valid enum value of type GPUPipelineErrorReason.
+worker|new GPUPipelineError(m, validation)|string GPUPipelineError,m,0,validation,true,true,GPUPipelineError: m,[object GPUPipelineError],0
+worker|new GPUPipelineError(m, internal)|string GPUPipelineError,m,0,internal,true,true,GPUPipelineError: m,[object GPUPipelineError],0
+worker|GPUPipelineError of undefined|string ""
+worker|reason of a DOMException|throws TypeError: Illegal invocation
+worker|new GPUUncapturedErrorEvent()|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': 2 arguments required, but only 0 present.
+worker|new GPUUncapturedErrorEvent(t)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': 2 arguments required, but only 1 present.
+worker|new GPUUncapturedErrorEvent(t, null)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': The provided value is not of type 'GPUUncapturedErrorEventInit'.
+worker|new GPUUncapturedErrorEvent(t, undefined)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': The provided value is not of type 'GPUUncapturedErrorEventInit'.
+worker|new GPUUncapturedErrorEvent(t, {})|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': Failed to read the 'error' property from 'GPUUncapturedErrorEventInit': Required member is undefined.
+worker|new GPUUncapturedErrorEvent(t, error null)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': Failed to read the 'error' property from 'GPUUncapturedErrorEventInit': Failed to convert value to 'GPUError'.
+worker|new GPUUncapturedErrorEvent(t, error 5)|throws TypeError: Failed to construct 'GPUUncapturedErrorEvent': Failed to read the 'error' property from 'GPUUncapturedErrorEventInit': Failed to convert value to 'GPUError'.
+worker|new GPUUncapturedErrorEvent(t, error)|string t,true,true,false,false,true,[object GPUUncapturedErrorEvent]
+worker|GPUUncapturedErrorEvent reads|string bubbles,cancelable,composed,error,TypeError
+worker|error of an Event|throws TypeError: Illegal invocation
+worker|navigator.gpu: whose|string false,get gpu,,ec
+worker|navigator.gpu|[object GPU]
+worker|navigator.gpu again|boolean true
+worker|navigator.gpu of nothing|throws TypeError: Illegal invocation
+worker|navigator.gpu of {}|throws TypeError: Illegal invocation
+worker|gpu own|string ""
+worker|gpu cloned|throws DataCloneError(25): Failed to execute 'structuredClone' on 'WorkerGlobalScope': GPU object could not be cloned.
+worker|a GPUInternalError cloned|throws DataCloneError(25): Failed to execute 'structuredClone' on 'WorkerGlobalScope': GPUInternalError object could not be cloned.
+worker|a GPUPipelineError cloned|throws DataCloneError(25): Failed to execute 'structuredClone' on 'WorkerGlobalScope': GPUPipelineError object could not be cloned.
+worker|getPreferredCanvasFormat()|string rgba8unorm
+worker|requestAdapter reads|string featureLevel,forceFallbackAdapter,powerPreference
+worker|features|[object WGSLLanguageFeatures]
+worker|features again|boolean true
+worker|features size|number 13
+worker|features sorted|string buffer_view,immediate_address_space,linear_indexing,packed_4x8_integer_dot_product,pointer_composite_access,readonly_and_readwrite_storage_textures,subgroup_id,subgroup_uniformity,swizzle_assignment,texture_and_sampler_let,texture_formats_tier1,uniform_buffer_standard_layout,unrestricted_pointer_parameters
+worker|features has|string true,false,false,false,false
+worker|features has()|throws TypeError: Failed to execute 'has' on 'WGSLLanguageFeatures': 1 argument required, but only 0 present.
+worker|features has(a symbol)|throws TypeError: Failed to execute 'has' on 'WGSLLanguageFeatures': Cannot convert a Symbol value to a string
+worker|features @@iterator|boolean true
+worker|features keys, values, entries|string true,13,true,true
+worker|features forEach|string 13,true,
+worker|features forEach()|throws TypeError: Failed to execute 'forEach' on 'WGSLLanguageFeatures': 1 argument required, but only 0 present.
+worker|features forEach({})|throws TypeError: Failed to execute 'forEach' on 'WGSLLanguageFeatures': parameter 1 is not of type 'Function'.
+worker|features forEach that throws|throws RangeError: mine
+worker|an iterator|[object WGSLLanguageFeatures Iterator]
+worker|an iterator is its own iterable|boolean true
+worker|iterators own|string next:wec:next/0,Symbol(Symbol.toStringTag):c:WGSLLanguageFeatures Iterator
+worker|iterators over a Set iterator|boolean true
+worker|iterators share a prototype|boolean true
+worker|an iterator at its end|string false,{"done":true},{"done":true}
+worker|next of {}|throws TypeError: Illegal invocation
+worker|GPU.requestAdapter refused|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': Illegal invocation
+worker|GPUAdapter.requestDevice refused|rejects TypeError: Failed to execute 'requestDevice' on 'GPUAdapter': Illegal invocation
+worker|GPUBuffer.mapAsync refused|rejects TypeError: Failed to execute 'mapAsync' on 'GPUBuffer': Illegal invocation
+worker|GPUDevice.lost refused|rejects TypeError: Failed to read the 'lost' property from 'GPUDevice': Illegal invocation
+worker|GPUDevice.createComputePipelineAsync refused|rejects TypeError: Failed to execute 'createComputePipelineAsync' on 'GPUDevice': Illegal invocation
+worker|GPUDevice.createRenderPipelineAsync refused|rejects TypeError: Failed to execute 'createRenderPipelineAsync' on 'GPUDevice': Illegal invocation
+worker|GPUDevice.popErrorScope refused|rejects TypeError: Failed to execute 'popErrorScope' on 'GPUDevice': Illegal invocation
+worker|GPUQueue.onSubmittedWorkDone refused|rejects TypeError: Failed to execute 'onSubmittedWorkDone' on 'GPUQueue': Illegal invocation
+worker|GPUShaderModule.getCompilationInfo refused|rejects TypeError: Failed to execute 'getCompilationInfo' on 'GPUShaderModule': Illegal invocation
+worker|requestAdapter({"featureLevel":"x"})|resolves null
+worker|requestAdapter(5)|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': The provided value is not of type 'GPURequestAdapterOptions'.
+worker|requestAdapter("x")|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': The provided value is not of type 'GPURequestAdapterOptions'.
+worker|requestAdapter({"powerPreference":"x"})|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': Failed to read the 'powerPreference' property from 'GPURequestAdapterOptions': The provided value 'x' is not a valid enum value of type GPUPowerPreference.
+worker|requestAdapter({"powerPreference":""})|rejects TypeError: Failed to execute 'requestAdapter' on 'GPU': Failed to read the 'powerPreference' property from 'GPURequestAdapterOptions': The provided value '' is not a valid enum value of type GPUPowerPreference.
+worker|requestAdapter, a getter that throws|rejects RangeError: mine
+worker|requestAdapter(undefined)|resolves null
+worker|requestAdapter(null)|resolves null
+worker|requestAdapter({})|resolves null
+worker|requestAdapter({"powerPreference":"low-power"})|resolves null
+worker|requestAdapter({"powerPreference":"high-performance"})|resolves null
+worker|requestAdapter({"forceFallbackAdapter":true})|resolves null
+worker|requestAdapter({"featureLevel":"compatibility"})|resolves null
+worker|requestAdapter({"xrCompatible":true})|resolves null
+worker|requestAdapter()|resolves null
+worker|the null and a microtask|microtask,null

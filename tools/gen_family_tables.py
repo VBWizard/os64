@@ -10,9 +10,10 @@ calls the constructor with no argument, which an Illegal constructor and a
 constructor with a required argument both refuse with a TypeError, so the
 interfaces that construct are named here.
 
-- WebGL's interfaces come from tools/gpu_captures/chrome159_m2a2.txt, its
-  top window's rows. Workers have every one of them, as the family's names
-  are installed in a worker too.
+- WebGL's and WebGPU's come from tools/gpu_captures/chrome159_m2a2.txt, its
+  top window's rows. Workers have every one of them, as the families' names
+  are installed in a worker too. Five of WebGPU's names are no interface but
+  an object of constants, a WebIDL namespace, whose rows are its members.
 - Trusted Types' come from tools/tt_captures/chrome159_tt.txt, the shape
   section of its window and of its dedicated worker: an interface or member
   is a worker's when the worker's rows have it.
@@ -20,6 +21,7 @@ interfaces that construct are named here.
     gen_family_tables.py            write the table
     gen_family_tables.py --print    print it, writing nothing (the test's way)
 """
+import json
 import re
 import sys
 from pathlib import Path
@@ -42,11 +44,25 @@ FAMILIES = {
         'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'TrustedTypePolicy',
         'TrustedTypePolicyFactory', 'TrustedHTMLParserOptions', 'SecurityPolicyViolationEvent',
     ]),
+    'D_FAMILY_WEBGPU': ('gpu', [
+        'GPU', 'GPUAdapter', 'GPUAdapterInfo', 'GPUBindGroup', 'GPUBindGroupLayout', 'GPUBuffer',
+        'GPUBufferUsage', 'GPUCanvasContext', 'GPUColorWrite', 'GPUCommandBuffer',
+        'GPUCommandEncoder', 'GPUCompilationInfo', 'GPUCompilationMessage',
+        'GPUComputePassEncoder', 'GPUComputePipeline', 'GPUDevice', 'GPUDeviceLostInfo',
+        'GPUError', 'GPUExternalTexture', 'GPUInternalError', 'GPUMapMode',
+        'GPUOutOfMemoryError', 'GPUPipelineError', 'GPUPipelineLayout', 'GPUQuerySet',
+        'GPUQueue', 'GPURenderBundle', 'GPURenderBundleEncoder', 'GPURenderPassEncoder',
+        'GPURenderPipeline', 'GPUSampler', 'GPUShaderModule', 'GPUShaderStage',
+        'GPUSupportedFeatures', 'GPUSupportedLimits', 'GPUTexture', 'GPUTextureUsage',
+        'GPUTextureView', 'GPUUncapturedErrorEvent', 'GPUValidationError', 'WGSLLanguageFeatures',
+    ]),
 }
 # The interfaces that construct (see above).
-CONSTRUCTS = {'WebGLContextEvent', 'SecurityPolicyViolationEvent'}
+CONSTRUCTS = {'WebGLContextEvent', 'SecurityPolicyViolationEvent', 'GPUValidationError',
+              'GPUOutOfMemoryError', 'GPUInternalError', 'GPUPipelineError',
+              'GPUUncapturedErrorEvent'}
 # Parents that are no family's: interfaces every realm has from its install.
-OUTSIDE = {'Event'}
+OUTSIDE = {'Event', 'EventTarget', 'DOMException'}
 
 
 def gpu_rows(realm='top'):
@@ -76,7 +92,22 @@ def tt_rows(realm):
     return table
 
 
+def namespace(table, name):
+    """The members of a name whose value is an object of constants, or None.
+    Its row says the object's own enumerable members as JSON; that each is a
+    constant, and its toStringTag and prototype, is
+    tools/gpu_captures/chrome159_webgpu.txt's, which the DOM host compares."""
+    own = dict(table.get(('global', name), [])).get('own', '')
+    m = re.fullmatch(r'data w=y e=n c=y \[object ([A-Za-z0-9]+)\] (\{.*\})', own)
+    if not m or m.group(1) != name:
+        return None
+    return [(key, 'D_FAMILY_STATIC_CONSTANT', 0, str(value)) for key, value in json.loads(m.group(2)).items()]
+
+
 def interface(table, name, where):
+    constants = namespace(table, name)
+    if constants is not None:
+        return {'name': name, 'parent': None, 'length': 0, 'members': constants, 'namespace': True}
     ctor = dict(table.get(('ctor', name), []))
     if 'name-length' not in ctor or 'parent' not in ctor:
         sys.exit('gen_family_tables: the ' + where + ' capture has no constructor rows for ' + name)
@@ -99,15 +130,21 @@ def interface(table, name, where):
         members.append(member(name, key, value))
     for key, value in table.get(('static', name), []):
         members.append(member(name, key, value, static=True))
-    return {'name': name, 'parent': parent, 'length': length, 'members': members}
+    # @@iterator is a second name of the operation it says, so it comes after.
+    members.sort(key=lambda m: m[1] == 'D_FAMILY_ITERATOR')
+    return {'name': name, 'parent': parent, 'length': length, 'members': members, 'namespace': False}
 
 
 # A member is one of the shapes WebIDL gives a prototype or an interface
 # object, each with the descriptor WebIDL gives it, so a row needs no flags:
 # an attribute's accessors and an operation are enumerable and configurable
 # (an operation writable too), a constant is enumerable and neither writable
-# nor configurable. Anything else in a capture stops the generator.
+# nor configurable, and @@iterator is the operation its function names,
+# writable and configurable. Anything else in a capture stops the generator.
 def member(owner, key, value, static=False):
+    m = re.fullmatch(r'data w=y e=n c=y fn name="([A-Za-z0-9_]+)" length=0', value)
+    if m and key == '@@iterator' and not static:
+        return (m.group(1), 'D_FAMILY_ITERATOR', 0, None)
     m = re.fullmatch(r'accessor get="get ([A-Za-z0-9_]+)" set=(n|"set [A-Za-z0-9_]+") e=y c=y', value)
     if m and m.group(1) == key and not static:
         return (key, 'D_FAMILY_GETTER' if m.group(2) == 'n' else 'D_FAMILY_GETSET', 0, None)
@@ -178,8 +215,9 @@ def generate():
     for name in order:
         family, row = made[name]
         parent = '"%s"' % row['parent'] if row['parent'] else 'NULL'
-        out.append('    {"%s", %s, %d, %s, %s, %s, %d, %d},' % (
-            name, parent, row['length'], 'true' if name in CONSTRUCTS else 'false', family,
+        out.append('    {"%s", %s, %d, %s, %s, %s, %s, %d, %d},' % (
+            name, parent, row['length'], 'true' if name in CONSTRUCTS else 'false',
+            'true' if row['namespace'] else 'false', family,
             'true' if row['workers'] else 'false', first[name], len(row['members'])))
     out.append('};')
     return '\n'.join(out) + '\n'

@@ -332,6 +332,11 @@ typedef struct DValueMore {
     /* Canvas bitmap and stable context identity belong to the element entry. */
     canvas_context_t *canvas;
     DValue *canvas_object;
+    /* The canvas's GPUCanvasContext (webgpu.c). A canvas has one context's
+     * kind for good, so this and canvas_object are never both set; nothing
+     * can draw through it, so a canvas with one has no bitmap, as a canvas
+     * with no context has none. */
+    DValue *canvas_gpu;
     /* What getContext was asked for willReadFrequently (canvas.c). */
     bool canvas_read_frequently;
     canvas_gradient_t *canvas_gradient;
@@ -894,7 +899,7 @@ enum { D_KIND_WINDOW, D_KIND_WORKER };
  * any of their names. `host` is first, because each name's autoinit holds
  * a pointer to it and the init casts it back; `made` holds the family's
  * interface objects and prototypes once made, NULL until then. */
-typedef enum { D_FAMILY_WEBGL, D_FAMILY_TRUSTED_TYPES, D_FAMILY_COUNT } DFamilyId;
+typedef enum { D_FAMILY_WEBGL, D_FAMILY_TRUSTED_TYPES, D_FAMILY_WEBGPU, D_FAMILY_COUNT } DFamilyId;
 typedef struct {
     JSAutoInitHost host;
     struct os64_dom *dom;
@@ -1362,11 +1367,19 @@ struct os64_dom {
     struct DStorageArea *storage_areas;
     DValue *storage_event_prototype;
     /* The families (families.c), and what they are made from that a page
-     * could change once it runs, taken at their install: the realm's Event
-     * interface and Symbol.toStringTag's atom (released at drain). */
+     * could change once it runs, taken at their install: the interfaces
+     * outside them that theirs inherit (EventTarget and DOMException only
+     * in a secure context, whose families need them) and
+     * Symbol.toStringTag's atom (released at drain). */
     DFamily families[D_FAMILY_COUNT];
-    DValue *family_event_interface;
+    DValue *family_event_interface, *family_target_interface, *family_exception_interface;
     JSAtom family_tag;
+    /* Whether the realm had the [SecureContext] families at their install. */
+    bool family_secure;
+    /* WebGPU's (webgpu.c), each NULL until a page first asks for it:
+     * navigator.gpu, its wgslLanguageFeatures, and the prototype of that
+     * set's iterators. */
+    DValue *gpu_object, *gpu_features, *gpu_iterator;
     /* trustedTypes' factory (trusted_types.c), made by the getter's first
      * call in this realm; NULL until then. */
     DValue *trusted_factory;
@@ -3543,6 +3556,13 @@ void d_report_addresses(os64_dom_t *dom, JSContext *ctx);
 /* The DOMException's own name and message (exception.c), borrowed; false
  * for a value that is not one. */
 bool d_dom_exception_fields(JSValueConst value, const char **name, const char **message);
+/* A DOMException of an interface that inherits it, over `prototype`: its
+ * name, message (by length) and `reason`, a static string (a
+ * GPUPipelineError's). d_dom_exception_reason answers that reason, NULL for
+ * any other DOMException and for a value that is none. */
+JSValue d_dom_exception_derived(JSContext *ctx, JSValueConst prototype, const char *message, size_t message_length,
+                                const char *name, const char *reason);
+const char *d_dom_exception_reason(JSValueConst value);
 /* An interface whose objects the binding makes (WebIDL § 3.7): its class
  * registered in this runtime, its prototype made and held for the page's
  * life, and its interface object, an Illegal constructor, named on
@@ -3972,6 +3992,43 @@ JSValue d_spve_construct(JSContext *ctx, JSValueConst new_target, int argc, JSVa
  * (one that is JS_EXCEPTION fails it). */
 JSValue d_spve_event_new(os64_dom_t *dom, JSContext *ctx, JSValue fields[D_SPVE_FIELDS]);
 JSValue d_spve_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
+/* The TypeError of a dictionary member whose value is no value of its enum
+ * `type`, in Chrome's words, the value whole in them, a NUL included. */
+JSValue d_throw_enum(JSContext *ctx, const char *failed, const char *member, const char *dictionary, const char *type,
+                     const char *word, size_t length);
+/* WEBGPU WITH NO ADAPTER (webgpu.c). The family's bodies, by magic, and its
+ * constructors; the GPUUncapturedErrorEvent's own (event.c). */
+enum {
+    D_GPU_REQUEST_ADAPTER, D_GPU_FORMAT, D_GPU_FEATURES,
+    D_GPU_SET_SIZE, D_GPU_SET_HAS, D_GPU_SET_FOR_EACH, D_GPU_SET_KEYS, D_GPU_SET_VALUES, D_GPU_SET_ENTRIES,
+    D_GPU_ERROR_MESSAGE, D_GPU_PIPELINE_REASON,
+    D_GPU_CONTEXT_CANVAS, D_GPU_CONTEXT_CONFIGURE, D_GPU_CONTEXT_UNCONFIGURE, D_GPU_CONTEXT_CONFIGURATION,
+    D_GPU_CONTEXT_TEXTURE
+};
+JSValue d_gpu_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
+JSValue d_gpu_set_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
+JSValue d_gpu_error_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data);
+JSValue d_gpu_context_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                             JSValue *data);
+JSValue d_gpu_validation_error(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+JSValue d_gpu_memory_error(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+JSValue d_gpu_internal_error(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+JSValue d_gpu_pipeline_error(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+JSValue d_gpu_error_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv);
+JSValue d_gpu_error_event_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data);
+/* Whether `value` is a GPUError of any realm. */
+bool d_gpu_error_is(JSValueConst value);
+/* A constructor's TypeError: under the V8 dialect with Blink's prefix,
+ * otherwise the reason alone. */
+JSValue d_failed_construct(JSContext *ctx, const char *interface, const char *reason);
+/* getContext('webgpu') on the canvas `e` records: its options read, then
+ * the canvas's GPUCanvasContext, made at the first ask, or null for a
+ * canvas with a 2D context (a new reference). */
+JSValue d_gpu_canvas_context(os64_dom_t *dom, JSContext *ctx, DValue *e, JSValueConst options);
+/* The Modern Web's row: the classes, and navigator.gpu where the realm is
+ * a secure context. */
+int d_webgpu_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* TRUSTED TYPES (trusted_types.c, TRUSTED_TYPES.md). A trusted value's
  * kind; a member's magic, its D_TRUSTED_M_* with, for a value's members,
  * its kind shifted by D_TRUSTED_KIND_SHIFT. */
@@ -4221,6 +4278,9 @@ extern uint64_t d_request_steps;
 /* An iterator prototype's `next` (fetch.c), writable, enumerable and
  * configurable, as WebIDL's iterator prototype object defines it. */
 int d_iterator_next(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, JSCFunctionData *fn, int magic);
+/* What a `next` answers, `value` taken, an exception among them passed on
+ * (blob.c). */
+JSValue d_iterator_result(JSContext *ctx, JSValue value, bool done);
 /* A header block (way/origin.h's shape) as a Headers object with `guard`. */
 JSValue d_headers_from_block(os64_dom_t *dom, JSContext *ctx, const char *block, size_t length, int guard);
 /* THE STREAMS STANDARD (streams.c over streams.js; STREAMS.md).
