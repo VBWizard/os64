@@ -94,23 +94,39 @@
  * The ordinary v1 opener refuses fvar before the driver sees it. */
 #define TT_CONFIG_OPTION_GX_VAR_SUPPORT
 
-/* THE TRUETYPE BYTECODE INTERPRETER IS OFF, so the autofitter hints TRUETYPE
- * faces. It is a stack virtual machine that runs instructions out of the font
- * file — the largest single piece of parser surface in the library, and the
- * one upstream fixes most often — and a face's own hinting intent at small
- * sizes is what the autofitter gives up in exchange.
+/* THE TRUETYPE BYTECODE INTERPRETER IS ON, with its version-40 subpixel
+ * rules: upstream's defaults, left as they are. A TrueType face that carries
+ * instructions is hinted by running them; one that carries none (no font
+ * program, and a control value program of seven bytes or fewer) is hinted by
+ * the autofitter. `FT_Load_Glyph` in base/ftobjs.c makes that choice.
  *
- * THIS SWITCH DOES NOT REACH OPENTYPE/CFF. The CFF driver advertises
+ * It is a stack virtual machine that runs instructions out of the font file,
+ * the largest single piece of parser surface in the library and the one
+ * upstream fixes most often. So its fixes after the pinned release are
+ * backported (UPSTREAM_REVIEW.md lists them), and
+ * `TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES` bounds what one program may run.
+ *
+ * AN `#undef` OF THE OPTION HERE DOES NOT TURN IT OFF. Upstream's header,
+ * included above, has by then derived `TT_USE_BYTECODE_INTERPRETER` and
+ * `TT_SUPPORT_SUBPIXEL_HINTING_MINIMAL` from the options, and those are the
+ * names the driver and the glyph loader test. Undefining the option alone
+ * leaves the interpreter running and removes only what tests the option
+ * itself: in ttgxvar.c, a variable font's `cvar` deltas for the control
+ * values the interpreter reads. Off means all four names undefined. The
+ * check below stops the build when the pairs disagree.
+ *
+ * OPENTYPE/CFF IS A SEPARATE MATTER. The CFF driver advertises
  * `FT_MODULE_DRIVER_HAS_HINTER` unconditionally and defaults to the Adobe
  * hinting engine in psaux/pshinter, so a `.otf` is natively hinted whichever
- * way this is set; `FT_Load_Glyph` reaches for the autofitter only when a
- * driver has no hinter of its own. The configuration therefore runs TWO
- * hinters, split by format — as it would with the interpreter on, so
- * consistency is not what turning it off buys. Parser surface is.
+ * way the interpreter is set.
  *
  * UPSTREAM_REVIEW.md carries the argument and what would reverse it. */
-#undef TT_CONFIG_OPTION_BYTECODE_INTERPRETER
-#undef TT_CONFIG_OPTION_SUBPIXEL_HINTING
+#if defined( TT_CONFIG_OPTION_BYTECODE_INTERPRETER ) != \
+      defined( TT_USE_BYTECODE_INTERPRETER )           || \
+    defined( TT_CONFIG_OPTION_SUBPIXEL_HINTING ) !=     \
+      defined( TT_SUPPORT_SUBPIXEL_HINTING_MINIMAL )
+#error "the TrueType interpreter's option and the name derived from it disagree"
+#endif
 
 /* Pair kerning from `GPOS` as well as the legacy `kern` table. This is
  * PAIRS ONLY and upstream says so: it is not shaping, and it does not make

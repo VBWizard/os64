@@ -123,9 +123,10 @@ An allocation refusal discards that face and its cached fallback.
   silently fall back to a symbol/legacy charmap. Reject invalid scalar values
   (surrogates or above U+10FFFF) as BAD_ARGUMENT; unmapped scalars return MISSING.
 - Normal hinting uses the selected engine's normal grayscale target. The selected
-  FreeType configuration disables the TrueType bytecode interpreter: TrueType
-  uses the autofitter, while CFF retains its native Adobe hinter. Do not force
-  CFF through the autofitter to make both formats use the same path. NONE disables
+  FreeType configuration runs the TrueType bytecode interpreter: a TrueType
+  face is hinted by its own instructions, or by the autofitter when it carries
+  none, while CFF retains its native Adobe hinter. Do not force CFF through
+  the autofitter to make both formats use the same path. NONE disables
   native hinting and autohinting. Identify outline format from parsed content,
   not the filename suffix; equal family names do not imply equal hinted results.
   Use outline rendering rather than embedded bitmap strikes. No LCD/SVG/color

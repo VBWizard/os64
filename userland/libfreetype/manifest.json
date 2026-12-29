@@ -170,6 +170,60 @@
       "upstream_commit": "a69e39ad9ed44818ca316683f6984d25b2a7492b",
       "subject": "[PATCH excerpt] Use the blend axis count in tt_done_blend",
       "sha256": "9de830efd98a900fff9b05ace7bf609d0d8a1e6343251547b37ae1ca5b5c4fe0"
+    },
+    {
+      "file": "0026-autofit-reverse-charmap-f293db2.patch",
+      "upstream_commit": "f293db217bdaca0b3b137b7034ab268b3efcb972",
+      "subject": "[PATCH] [autofit] Handle a missing reverse character map.",
+      "sha256": "f1ca61fdb01602836269c8c33f1f9c7f4b8d9d815961f4dde396720f23c00aca"
+    },
+    {
+      "file": "0027-tt-interp-7974be7.patch",
+      "upstream_commit": "7974be74d8b5a2fbf99aa88f0461d1f80af51cee",
+      "subject": "[PATCH] * src/truetype/ttinterp.c (Ins_IUP): Use unsigned counter.",
+      "sha256": "7157b8fa39669e529d0c01e3e7f49341a5aa71176634c4495919b6c79540a0a3"
+    },
+    {
+      "file": "0028-tt-interp-1803559.patch",
+      "upstream_commit": "1803559c4ee407d0bcbf2a67dbe96690cee869d2",
+      "subject": "[PATCH] * src/truetype/ttinterp.c (Ins_SHZ): Fix the range limit.",
+      "sha256": "c70a45b1b3c82f4d027ed0f2613f6c5251ce42d2db4f64a7dea00f40259c6f56"
+    },
+    {
+      "file": "0029-tt-interp-7d600a0.patch",
+      "upstream_commit": "7d600a022e1d813e85a8c94ffd395f6135872267",
+      "subject": "[PATCH] * src/truetype/ttinterp.c (Ins_SHZ): Fix the range limit",
+      "sha256": "77243a08f7a710b997cbe1bbfb3afe8ce35a8b43e9b56a0a84f3b18bee829139"
+    },
+    {
+      "file": "0030-tt-interp-6d0ae3a.patch",
+      "upstream_commit": "6d0ae3ae94e4d77d5fb89fe92628300b347c7b64",
+      "subject": "[PATCH] [truetype] Fix SHZ according to specifications.",
+      "sha256": "4f03908dc48f6c6b7a0c2eab8445d22eebfaeb5fe719510f53afbdde742c3642"
+    },
+    {
+      "file": "0031-tt-interp-287206a.patch",
+      "upstream_commit": "287206a96b200f9ab048bb0d83a4dbab8766b9f8",
+      "subject": "[PATCH] * src/truetype/ttinterp.c (Ins_WCVTF): Add missing CVT",
+      "sha256": "310a9a56b4199a62d8a289e7ae5780be6776599979ca2b052fb52a70b85464f1"
+    },
+    {
+      "file": "0032-tt-gs-12f5eb3.patch",
+      "upstream_commit": "12f5eb32aedb3e27d47c22b0447dc4363703ed94",
+      "subject": "[PATCH] [truetype] Fix GS leaks when prep is missing.",
+      "sha256": "2ebd514be5880b61c19c984e62c2426af66923776da62436c65f3991f6cc2c4d"
+    },
+    {
+      "file": "0033-gx-cvt-f239e09.patch",
+      "upstream_commit": "f239e09ac146992c235a56479829f4ee13b9ddc9",
+      "subject": "[PATCH] [truetype] Fix crash after a failed reload of the 'cvt'",
+      "sha256": "e3f2961553988575212b520435f21fb233048b32ac7c7300a5298c920a075507"
+    },
+    {
+      "file": "0034-base-fthash-99aa453.patch",
+      "upstream_commit": "99aa4530326a9a5387cffa1b1acb6b62ca594511",
+      "subject": "[PATCH] * src/base/fthash.c: Handle allocation failures.",
+      "sha256": "3e69f6768571f62c90c860cd390e51a0cd48fe97cb0741a2772196322491a962"
     }
   ],
   "files": {
@@ -301,7 +355,7 @@
     "src/autofit/afhints.h": "1efd0ff9c7b110097598510834ccc6a721ed9bfcb434b0c2f42f932e25eb1e28",
     "src/autofit/afindic.c": "554e25a2a329bed7e5570b63357f43ec74e38b3bd455cba5c5eea5e17517de24",
     "src/autofit/afindic.h": "653db1a786ec97c7437fee306ed6f5cf69de9beae04f2f442920744600b648ec",
-    "src/autofit/aflatin.c": "2a9ef79d5c4a936505e0fd6417ae115e43463d7002ad07eb2fe31ceb7675c519",
+    "src/autofit/aflatin.c": "749d36a805612039adfc2db0f5dfc28261cd3afd5566f5b6e740885ecd1c0065",
     "src/autofit/aflatin.h": "02f973545981ff89066a8a5a382c0588eff0b54f7648e95999d4b8c17bfe930c",
     "src/autofit/afloader.c": "ba8bbf5ae52538474336cd000fadfdaab1ae5ae22c5ea3ccef199a7a9be574f6",
     "src/autofit/afloader.h": "8a93cd0c31fd5ece8d3b6ebe24e10a857a426ead708f921eb6669720c1850723",
@@ -344,7 +398,7 @@
     "src/base/ftgloadr.c": "66265634a5fd49d05c53f22c535f6cd8d774028ee6693babb20dde35bfcf75d4",
     "src/base/ftglyph.c": "0420bd19c41022b017e232ecf5aca3b5907642bc214d57b49da3604ee8afd34e",
     "src/base/ftgxval.c": "ccc12a9c0b928dcf1465c07f331b6754602b0059c31e0c1236634489b6c18153",
-    "src/base/fthash.c": "693e5a54b3ce30140975a94a3369dbe706eb1f280c69e80da426d39cc45b94ef",
+    "src/base/fthash.c": "185cf39bc1fdd37c79b392eaf98b7577ccde1fca7023ced09f38fcc8b31ad044",
     "src/base/ftinit.c": "a612a0b7a3c769bc7ac48b2c959b3ecd3c76d42f355c4c611455b56d473ea237",
     "src/base/ftlcdfil.c": "df5c9f2d63b207da730c3de39da2ee181ed5754523b3dc4ac55be57b3505d9a5",
     "src/base/ftmac.c": "3cd4271a5a2f0b237721f9ad760de9a27ce9afaf6b1e034fac1831d665ea06b2",
@@ -499,13 +553,13 @@
     "src/truetype/tterrors.h": "6bda477a55a95d767c2f9873c044b8b31465523e9c4b890333206d312c146fae",
     "src/truetype/ttgload.c": "0c0d584e998a4c8a5d1c8f898e18d59bdd63e64eef10e199d66a2bb049914cf2",
     "src/truetype/ttgload.h": "41a553dc85431295de605e67785ba9b11ffdc67cbeceade458332985027b9652",
-    "src/truetype/ttgxvar.c": "ece4f34cae4d2c5b0665d65245a1252b2fa82bef22e368b201d8327b9f8cb1e8",
+    "src/truetype/ttgxvar.c": "3a24d13a4af938df701d296a885975a1a56e8a5940ba89b2ff718e373cb3ed0d",
     "src/truetype/ttgxvar.h": "23b382b73de0dd46e278c4c6dfbbed6692d250d50d3f1f152f9b8d45e34b60eb",
-    "src/truetype/ttinterp.c": "13374528272f5ff53f543950bfdf0aa5cc8a10eb19d2755fa770ec9e061ddb02",
+    "src/truetype/ttinterp.c": "6bbb4bafc0164e96672e8cb87cfe00c061ff56cdd6f004615c8c036aec139c46",
     "src/truetype/ttinterp.h": "210e2af9d4daa7275befba59a7c2611613796dd8aa3a30a888901631ad14e532",
-    "src/truetype/ttobjs.c": "a95d2b4ac707dc811235f515846df827ba12170de9f5cc30f88f0a725a5c60d8",
+    "src/truetype/ttobjs.c": "d2bfd7aa46dc71f7cbf9b42cea354c99edb4b9a1aab6c3f813f1442544e1288a",
     "src/truetype/ttobjs.h": "b7a1be06a29341d7c525fbeb663d09fc4a265dfb155323b80bb88ad8b19b70ae",
-    "src/truetype/ttpload.c": "668c9627c4634bbb11a6a4f0b616be19826c7ee22af545c45cf5a8dbb90514d7",
+    "src/truetype/ttpload.c": "6b13fcaa9c3168a86a0105e26753f27a18e463f3df2e349f7565cf299f610da9",
     "src/truetype/ttpload.h": "75a23ba770d230c894ecea0c2eabe2dac892b151d0ee1560c5fe75227f02667c"
   }
 }

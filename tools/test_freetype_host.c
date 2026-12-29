@@ -1434,6 +1434,218 @@ static void test_allocation_denial( void )
 }
 
 
+/* ── which hinter a TrueType face gets, and a refusal inside the autofitter ─ */
+
+/* A copy of a TrueType fixture whose font program and control value program
+ * cannot be found: their directory tags are renamed, each to a name that
+ * keeps the directory sorted. FreeType picks the autofitter for a TrueType
+ * face that has neither, so the copy is the same outlines under the other
+ * hinter. The caller frees it. */
+static uint8_t *without_programs( const fixture *f )
+{
+    uint8_t *copy = malloc( f->length );
+    unsigned tables;
+
+    if ( copy == NULL )
+        return NULL;
+    memcpy( copy, f->bytes, f->length );
+    tables = (unsigned)copy[4] << 8 | copy[5];
+    for ( unsigned i = 0; i < tables; i++ )
+    {
+        uint8_t *tag = copy + 12 + 16 * i;
+
+        if ( memcmp( tag, "fpgm", 4 ) == 0 )
+            tag[3] = 'l';
+        if ( memcmp( tag, "prep", 4 ) == 0 )
+            tag[3] = 'o';
+    }
+    return copy;
+}
+
+
+/* One glyph rendered and copied out, so two faces' answers can be compared
+ * after both are closed. `pixels` holds at most its own size; a glyph larger
+ * than that fails the render check instead of being compared in part. */
+typedef struct
+{
+    os64_font_status_t status;
+    os64_font_pos_t    advance;
+    uint32_t           width, height;
+    int32_t            left, top;
+    uint8_t            pixels[4096];
+} rendered;
+
+static void render_into( os64_font_face_t *face, uint32_t index, rendered *out )
+{
+    os64_font_glyph_t     *glyph = NULL;
+    os64_font_glyph_view_t view;
+
+    memset( out, 0, sizeof( *out ) );
+    out->status = ft->render( face, index, &glyph );
+    if ( out->status != OS64_FONT_OK )
+        return;
+    if ( ft->glyph_view( glyph, &view ) != OS64_FONT_OK ||
+         (size_t)view.width * view.height > sizeof( out->pixels ) )
+        out->status = OS64_FONT_ENGINE_ERROR;
+    else
+    {
+        out->advance = view.advance_x;
+        out->width   = view.width;
+        out->height  = view.height;
+        out->left    = view.left;
+        out->top     = view.top;
+        if ( view.coverage != NULL )
+            memcpy( out->pixels, view.coverage, (size_t)view.width * view.height );
+    }
+    ft->glyph_release( glyph );
+}
+
+
+static void test_hinters( void )
+{
+    test_alloc                 a;
+    os64_font_engine_options_t options;
+    os64_font_engine_t        *engine = NULL;
+    os64_font_face_options_t   hinted = { 16, OS64_FONT_HINT_NORMAL };
+    os64_font_face_options_t   plain  = { 16, OS64_FONT_HINT_NONE };
+    os64_font_face_t          *face = NULL;
+    uint8_t                   *bare = without_programs( SANS );
+    uint32_t                   first = 0, second = 0;
+    rendered                   own, fitted, clean_first, clean_second, got;
+    size_t                     idle;
+    long                       base, count;
+
+    begin( "hinters" );
+
+    alloc_init( &a );
+    options = options_for( &a, 0 );
+    if ( bare == NULL || ft->engine_create( &options, &engine ) != OS64_FONT_OK )
+    {
+        check( 0, "setup failed" );
+        free( bare );
+        return;
+    }
+    idle = a.live;
+
+    /* THE FONT'S OWN INSTRUCTIONS RUN. The fixture hinted and its copy
+     * hinted draw the same outline differently, because the first is hinted
+     * by its programs and the second by the autofitter; unhinted they agree.
+     * A build with the interpreter out fails the first check. */
+    check( ft->face_open( engine, SANS->bytes, SANS->length, &hinted, &face ) == OS64_FONT_OK &&
+           ft->lookup( face, 'a', &first ) == OS64_FONT_OK &&
+           ft->lookup( face, 'g', &second ) == OS64_FONT_OK,
+           "the fixture did not open" );
+    render_into( face, first, &own );
+    ft->face_close( face );
+    check( ft->face_open( engine, bare, SANS->length, &hinted, &face ) == OS64_FONT_OK,
+           "the copy without programs did not open" );
+    render_into( face, first, &fitted );
+    ft->face_close( face );
+    check( own.status == OS64_FONT_OK && fitted.status == OS64_FONT_OK &&
+           memcmp( &own, &fitted, sizeof( own ) ) != 0,
+           "the fixture's programs changed nothing: is the interpreter running?" );
+
+    check( ft->face_open( engine, SANS->bytes, SANS->length, &plain, &face ) == OS64_FONT_OK,
+           "the fixture did not open unhinted" );
+    render_into( face, first, &own );
+    ft->face_close( face );
+    check( ft->face_open( engine, bare, SANS->length, &plain, &face ) == OS64_FONT_OK,
+           "the copy did not open unhinted" );
+    render_into( face, first, &fitted );
+    ft->face_close( face );
+    check( own.status == OS64_FONT_OK &&
+           memcmp( &own, &fitted, sizeof( own ) ) == 0,
+           "the copy's outlines differ from the fixture's" );
+
+    /* A REFUSAL AT A FACE'S FIRST HINTED GLYPH. The autofitter measures the
+     * face there and keeps what it measured, and the backend gives up
+     * measurements a refused load left behind. So every allocation of a first
+     * glyph is refused in turn, and then the face is asked again, for that
+     * glyph and for another: the answers are the ones a face never refused
+     * gives. */
+    check( ft->face_open( engine, bare, SANS->length, &hinted, &face ) == OS64_FONT_OK,
+           "the copy did not open" );
+    base = a.allocations;
+    render_into( face, first, &clean_first );
+    count = a.allocations - base;
+    render_into( face, second, &clean_second );
+    ft->face_close( face );
+    check( clean_first.status == OS64_FONT_OK && clean_second.status == OS64_FONT_OK &&
+           count > 0, "no baseline to compare with" );
+
+    for ( long n = 0; n < count; n++ )
+    {
+        if ( ft->face_open( engine, bare, SANS->length, &hinted, &face ) != OS64_FONT_OK )
+        {
+            check( 0, "open before refusal %ld failed", n );
+            break;
+        }
+        a.fail_at = a.allocations + n;
+        render_into( face, first, &got );
+        a.fail_at = -1;
+        check( got.status == OS64_FONT_NO_MEMORY,
+               "refusal %ld of a first glyph answered %s", n, status_name( got.status ) );
+
+        render_into( face, first, &got );
+        check( memcmp( &got, &clean_first, sizeof( got ) ) == 0,
+               "after refusal %ld the same glyph answered %s, or differently",
+               n, status_name( got.status ) );
+        render_into( face, second, &got );
+        check( memcmp( &got, &clean_second, sizeof( got ) ) == 0,
+               "after refusal %ld the next glyph answered %s, or differently",
+               n, status_name( got.status ) );
+
+        ft->face_close( face );
+        check( a.live == idle, "refusal %ld leaked %zu bytes", n, a.live - idle );
+    }
+
+    /* A REFUSAL AT ANOTHER SCRIPT'S FIRST GLYPH. The face has its Latin
+     * measurements by then, and takes the Greek ones during the refused
+     * load. What the load left is given up whole, so both scripts answer
+     * afterwards as they do on a face never refused. */
+    check( ft->face_open( engine, bare, SANS->length, &hinted, &face ) == OS64_FONT_OK &&
+           ft->lookup( face, 0x03B1, &second ) == OS64_FONT_OK,
+           "the copy has no Greek to ask for" );
+    render_into( face, first, &got );
+    base = a.allocations;
+    render_into( face, second, &clean_second );
+    count = a.allocations - base;
+    ft->face_close( face );
+    check( clean_second.status == OS64_FONT_OK && count > 0, "no Greek baseline" );
+
+    for ( long n = 0; n < count; n++ )
+    {
+        if ( ft->face_open( engine, bare, SANS->length, &hinted, &face ) != OS64_FONT_OK )
+        {
+            check( 0, "open before Greek refusal %ld failed", n );
+            break;
+        }
+        render_into( face, first, &got );
+        a.fail_at = a.allocations + n;
+        render_into( face, second, &got );
+        a.fail_at = -1;
+        check( got.status == OS64_FONT_NO_MEMORY,
+               "Greek refusal %ld answered %s", n, status_name( got.status ) );
+
+        render_into( face, second, &got );
+        check( memcmp( &got, &clean_second, sizeof( got ) ) == 0,
+               "after Greek refusal %ld the glyph answered %s, or differently",
+               n, status_name( got.status ) );
+        render_into( face, first, &got );
+        check( memcmp( &got, &clean_first, sizeof( got ) ) == 0,
+               "Greek refusal %ld changed a Latin glyph", n );
+
+        ft->face_close( face );
+        check( a.live == idle, "Greek refusal %ld leaked %zu bytes", n, a.live - idle );
+    }
+
+    check( ft->engine_destroy( engine ) == OS64_FONT_OK, "the engine would not go" );
+    check( a.live == 0 && a.size_mismatches == 0,
+           "%zu bytes left, %d wrong-size frees", a.live, a.size_mismatches );
+    free( bare );
+}
+
+
 /* Budget refusal and callback refusal drive different cache recovery paths.
  * Measure a warmed space glyph through the public table, then fill a cap
  * exactly with owned glyphs: the next render must not reach the allocator. */
@@ -2644,6 +2856,7 @@ int main( int argc, char **argv )
     test_truncation();
     test_charmap_validator();
     test_allocation_denial();
+    test_hinters();
     test_budget_status();
     test_name_review();
     test_unicode_map_review();

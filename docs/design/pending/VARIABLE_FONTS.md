@@ -123,8 +123,10 @@ the result and implementing PR on S9b.6.
   to the common source list. Resolve the skipped `0d45c7f`, `6d9fc45`
   and `5178bdc` rows and review later applicable upstream fixes, including
   code reached at face creation. Record applicability or backports, patch
-  provenance and manifest verification. Keep bytecode, embedded bitmaps
-  and colour disabled. Verify native and hosted builds use the same list.
+  provenance and manifest verification. Keep embedded bitmaps and colour
+  disabled. The bytecode interpreter runs (UPSTREAM_REVIEW.md § Which
+  hinter runs), so `cvar` reaches a hinted variable font's control values.
+  Verify native and hosted builds use the same list.
 - Keep Brotli and reconstruction on the worker with S9b's size, expansion
   and engine limits. Change the local directory policy for both explicit
   and indexed `fvar` tags. Preserve early CFF2 and collection refusals.

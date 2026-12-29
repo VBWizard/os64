@@ -55,8 +55,9 @@ typedef struct {
 } os64_font_engine_options_t;
 
 typedef enum {
-    /* Backend's normal grayscale hinting. The selected FreeType build uses
-     * the autofitter for TrueType and native Adobe hinting for CFF outlines. */
+    /* Backend's normal grayscale hinting. The selected FreeType build hints
+     * a TrueType face by its own instructions, or by the autofitter when it
+     * carries none, and uses native Adobe hinting for CFF outlines. */
     OS64_FONT_HINT_NORMAL = 0,
     /* Disable both native hinting and autohinting. */
     OS64_FONT_HINT_NONE = 1

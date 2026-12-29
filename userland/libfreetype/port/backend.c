@@ -1249,9 +1249,24 @@ static os64_font_status_t render( os64_font_face_t *face, uint32_t glyph_index,
     engine = face->engine;
     engine->allocation_failure = OS64_FONT_OK;
 
+    /* The autofitter measures a face, a script at a time, at the first glyph
+     * of the script it hints, and keeps the measurements on the face. A glyph
+     * it cannot load while measuring is left out and the measuring carries
+     * on, so an allocation refused in the middle leaves measurements taken
+     * from part of the face, and every later glyph hinted by them. A refused
+     * load therefore gives up what the face holds, and the next load
+     * measures again. base/ftmm.c discards them the same way when a face's
+     * coordinates change. */
     error = FT_Load_Glyph( face->ft, glyph_index, face->load_flags );
     if ( engine->allocation_failure != OS64_FONT_OK )
+    {
+        if ( face->ft->autohint.finalizer != NULL )
+        {
+            face->ft->autohint.finalizer( face->ft->autohint.data );
+            face->ft->autohint.data = NULL;
+        }
         return engine->allocation_failure;
+    }
     if ( error != FT_Err_Ok )
         return status_for( engine, error );
 

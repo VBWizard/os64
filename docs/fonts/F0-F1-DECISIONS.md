@@ -94,6 +94,14 @@ not establish identical outlines or rendering paths. Reconsider the interpreter
 if a small-size visual comparison warrants it, with the relevant upstream fixes
 and failure-path tests included in that change.
 
+**Reversed 2026-12-29 (Chris): the interpreter stays on.** The decision above
+was never what the build did. The port's `#undef` did not reach the name
+FreeType tests, so NORMAL has hinted an instructed TrueType face with its own
+instructions since the port landed, and uses the autofitter for a TrueType
+face that carries none. `userland/libfreetype/UPSTREAM_REVIEW.md` § Which
+hinter runs is the record, with the upstream fixes and the failure-path test
+that came with the ruling.
+
 The report's corrected explanation is the one retained by R2. Historical claims
 about which hinter older desktop systems shipped are not needed for this decision.
 
