@@ -3,9 +3,9 @@
 #include "sheet.h"
 #include "dom/dom.h"
 #include "fetch_job.h"
+#include "local_read.h"
 #include "net_record.h"
 #include "os64/mem.h"
-#include "os64/slurp.h"
 #include "os64/str.h"
 
 // Preloading ends at acquisition. Activation parses the same response bytes;
@@ -46,15 +46,14 @@ int64_t yonder_sheet_run(void *job, bool (*cancelled)(void *ctx), void *ctx, voi
         return s->ok ? 1 : 0;
     }
     // A stylesheet beside a local document has no response MIME or charset.
-    if (os64_strlen(j->url) > 7 && os64_memcmp(j->url, "file://", 7) == 0) {
-        if (os64_strlen(j->hooks.referrer) <= 7 || os64_memcmp(j->hooks.referrer, "file://", 7) != 0)
-            return 0;
-        uint8_t *bytes = NULL;
-        size_t len = 0;
-        if (os64_slurp(j->url + 7, GARB_SHEET_MAX, &bytes, &len) != OS64_SLURP_OK)
+    uint8_t *file = NULL;
+    size_t file_len = 0;
+    yonder_local_t local = yonder_local_read(&j->hooks, j->url, GARB_SHEET_MAX, &file, &file_len);
+    if (local != YONDER_LOCAL_NONE) {
+        if (local != YONDER_LOCAL_READ)
             return 0;
         s->fetched = s->usable = true;
-        sheet_body(j, s, bytes, len);
+        sheet_body(j, s, file, file_len);
         return s->ok ? 1 : 0;
     }
     yonder_fetch_job_t *fetch = os64_calloc(1, sizeof(*fetch));

@@ -92,7 +92,7 @@ mutants = [
     ('pic-measured-copy-asks', IMAGES,
      '    if(p->measuring)return false;\n', '', PICTURES),
     ('pic-any-file-shown', IMAGES,
-     '    return !asking.file;', '    return false;', PICTURES),
+     '    return way_file_refused(&asking,url);', '    return url == NULL;', PICTURES),
     ('pic-moved-away-still-asked', IMAGES,
      '        if(os64_html_node_document(s->node)!=doc->document){s->dirty=true;continue;}',
      '        if(!os64_html_owns_node(doc,s->node))continue;', PICTURES),
