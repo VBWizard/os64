@@ -98,6 +98,7 @@ static void door_settle(void) {
         fpic_settle();
         door_sheets();
         (void)frames_lay_all();
+        posters_turn();
     }
 }
 static void door_end(void) {
@@ -190,6 +191,12 @@ typedef struct {
 static const door_shut_t kDoorsShut[]={
     {"a picture","<img src=file:///doors/p.svg>",NULL,"FAILED picture",false},
     {"a background picture","<p style=\"background-image:url(file:///doors/p.svg)\">-</p>",NULL,"FAILED picture",false},
+    {"a picture's srcset","<img srcset='file:///doors/p.svg 1x'>",NULL,"FAILED picture",false},
+    {"a <picture>'s source","<picture><source srcset=file:///doors/p.svg><img></picture>",NULL,"FAILED picture",false},
+    {"a background attribute","<table background=file:///doors/p.svg><tr><td>-</table>",NULL,"FAILED picture",false},
+    {"a video's poster","<video poster=file:///doors/p.svg width=90 height=60></video>",NULL,"FAILED picture",false},
+    {"an SVG's use","<svg width=60 height=60><use href='file:///doors/p.svg#a'/></svg>",NULL,NULL,true},
+    {"an SVG's image","<svg width=60 height=60><image href='file:///doors/p.svg' width=60 height=60 /></svg>",NULL,NULL,true},
     {"a style sheet","<link rel=stylesheet href=file:///doors/c.css>",NULL,"a style sheet: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/c.css",false},
     {"an @import","<style>@import url(file:///doors/c.css);</style>",NULL,"a style sheet: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/c.css",false},
     {"a preloaded sheet","<link rel=preload as=style href=file:///doors/c.css>",NULL,
@@ -287,14 +294,17 @@ static void door_navigations(void) {
         {"its location","","location='file:///doors/h.html'",true},
         {"a link","<a id=a href=file:///doors/h.html>a</a>","document.getElementById('a').click()",true},
         {"a form","<form id=a action=file:///doors/h.html></form>","document.getElementById('a').submit()",false},
+        {"its refresh",NULL,NULL,true},
     };
     char what[160];
     for (size_t i=0;i<sizeof(kGo)/sizeof(kGo[0]);i++)
         for (int file=0;file<2;file++) {
             int before=slurps;
             bool goes=file!=0 && kGo[i].goes;
-            door_begin("<p>-</p>",file ? "file:///home/page.html" : "https://fixture.test/page");
-            check(door_put(kGo[i].html,kGo[i].script),"file door: the page goes");
+            door_begin(kGo[i].html!=NULL ? "<p>-</p>" : "<meta http-equiv=refresh content='0;url=file:///doors/h.html'><p>-</p>",
+                       file ? "file:///home/page.html" : "https://fixture.test/page");
+            if (kGo[i].html!=NULL) check(door_put(kGo[i].html,kGo[i].script),"file door: the page goes");
+            else refresh_if_declared();
             for (int k=0;k<8;k++) door_settle();
             bool went=pool_work.job!=NULL || slurps!=before || door_tail(g.page.way.url,"/h.html");
             snprintf(what,sizeof(what),"file door: %s takes %s to a file: %s",kGo[i].what,
@@ -359,6 +369,53 @@ static void door_windows(void) {
     }
 }
 
+/* A job that names nobody as its asker is on its page's record, whatever it
+ * asks for, a file or not; one that names somebody is not, nor one that is
+ * nobody's on purpose. (Every case's jobs are asked the same as they reach
+ * the fake pool, os64_work_submit.) */
+static void door_unnamed(void) {
+    static union {
+        uint32_t kind;
+        yonder_picture_job_t picture; yonder_sheet_job_t sheet; yonder_script_job_t script; yonder_webfont_job_t font;
+        yonder_fetch_job_t fetch; yonder_download_job_t download; yonder_trip_t trip; yonder_bytecode_job_t bytecode;
+    } j;
+    static const struct { uint32_t kind; const char *what; char *url; way_origin_t *asker; way_metadata_t *browsers; } kJobs[]={
+        {YONDER_JOB_PICTURE,"a picture",j.picture.url,&j.picture.hooks.metadata.origin,NULL},
+        {YONDER_JOB_SHEET,"a style sheet",j.sheet.url,&j.sheet.hooks.metadata.origin,NULL},
+        {YONDER_JOB_SCRIPT,"a script",j.script.url,&j.script.hooks.metadata.origin,NULL},
+        {YONDER_JOB_FONT,"a font",j.font.url,&j.font.hooks.metadata.origin,NULL},
+        {YONDER_JOB_FETCH,"a script's request",NULL,&j.fetch.request.origin,NULL},
+        {YONDER_JOB_DOWNLOAD,"a download",j.download.url,&j.download.hooks.metadata.origin,&j.download.hooks.metadata},
+        {YONDER_JOB_TRIP,"a page",j.trip.url,&j.trip.metadata.origin,&j.trip.metadata},
+        {YONDER_JOB_FRAME,"a frame's page",j.trip.url,&j.trip.metadata.origin,&j.trip.metadata},
+        {99,"a job of no known kind",NULL,NULL,NULL},
+        {YONDER_JOB_BYTECODE,NULL,j.bytecode.url,NULL,NULL},
+    };
+    char what[160], line[200], url[64];
+    for (size_t i=0;i<sizeof(kJobs)/sizeof(kJobs[0]);i++)
+        for (int named=0;named<3;named++) {     // by nobody, by a page, by the browser itself
+            if ((named==1 && kJobs[i].asker==NULL) || (named==2 && kJobs[i].browsers==NULL)) continue;
+            door_begin("<p>-</p>","https://fixture.test/page");
+            memset(&j,0,sizeof(j));
+            j.kind=kJobs[i].kind;
+            snprintf(url,sizeof(url),"%s",kJobs[i].kind!=99 ? "https://a.test/thing" : "");
+            if (kJobs[i].url!=NULL) strcpy(kJobs[i].url,url);
+            else if (kJobs[i].kind==YONDER_JOB_FETCH) j.fetch.url=url;
+            if (named==1) way_origin_of("https://fixture.test/page",0,kJobs[i].asker);
+            if (named==2) way_metadata_navigation(kJobs[i].browsers,WAY_BY_BROWSER,NULL);
+            job_asker_check(&j,g.page.diag);
+            snprintf(line,sizeof(line),"FAILED asker: %s was asked for by no named document, a fault of yonder's: %s",
+                     kJobs[i].what!=NULL ? kJobs[i].what : "",url);
+            bool said=strstr(request_record_text(),kJobs[i].what!=NULL ? line : "FAILED asker")!=NULL;
+            snprintf(what,sizeof(what),"file door: %s asked for by %s is %s the record",
+                     kJobs[i].what!=NULL ? kJobs[i].what : "a compiled form",
+                     named==0 ? "nobody" : named==1 ? "a page" : "the browser",
+                     named==0 && kJobs[i].what!=NULL ? "on" : "not on");
+            check(said==(named==0 && kJobs[i].what!=NULL),what);
+            door_end();
+        }
+}
+
 static void file_door_cases(void) {
     if (!s_frames_switch) return;
     static const door_asker_t kWeb[]={
@@ -393,5 +450,6 @@ static void file_door_cases(void) {
     door_navigations();
     door_stays();
     door_windows();
+    door_unnamed();
     fake_reset();
 }

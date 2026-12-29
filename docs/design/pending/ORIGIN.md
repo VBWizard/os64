@@ -152,6 +152,12 @@ file; F, every row named above.
   page's included. Whatever would read a `file:` address for a page asks
   the rule of the address it is about to open; one refused is told to the
   page as any failure is, and named on the page's record.
+- **A job names whose it is.** An origin nobody filled in is refused what
+  only some may have, which from the page looks like any failure, so yonder
+  looks at each job as it hands it over and puts one that names nobody on
+  the page's record as `FAILED asker` (`job_asker_check`,
+  `way_origin_named`). What is the browser's own (an address typed, a
+  favourite) says so in its metadata, `WAY_SITE_NONE`.
 - **"Same site"** (HTML § same site) is answered by the public-suffix list
   libway carries (PUBLIC_SUFFIX.md, `way/suffix.h`): two tuple origins are
   same site when their schemes are the same and their hosts are the same

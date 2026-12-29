@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to who may read a file of this machine:
 the rule (libway's way_file_refused), the pool's one reader of files
-(local_read.c), each door that asks before it opens one, and the record's
-line for a refusal, against the harnesses that hold them. A mutant is
+(local_read.c), each door that asks before it opens one, the record's line
+for a refusal and the one for a job that names no asker, against the harnesses that hold them. A mutant is
 CAUGHT when its harness fails, and MISSED when it passes, which means a
 test is missing and gets written. A build failure is neither.
 
@@ -85,6 +85,14 @@ mutants = [
      '    (void)0;', CASES),
     ('a-frames-font-refused-in-silence', YONDER,
      '        local_refused_note(frames_diag(p), &job->hooks, job->url, "a frame\'s font");', '        (void)0;', CASES),
+    ('nobody-is-somebody', RULE, "    return o->opaque || o->scheme[0] != '\\0';", '    return o != NULL;', ORIGINS),
+    ('an-opaque-origin-is-nobody', RULE, "    return o->opaque || o->scheme[0] != '\\0';",
+     "    return o->scheme[0] != '\\0';", ORIGINS),
+    ('a-job-of-nobodys-in-silence', YONDER, '    if (what == NULL || way_origin_named(asker))\n',
+     '    if (what == NULL || way_origin_named(asker) || url != NULL)\n', CASES),
+    ('the-browsers-own-page-noted', YONDER, '    return m->site == WAY_SITE_NONE ? NULL : what;', '    return what;', CASES),
+    ('an-unlisted-job-in-silence', YONDER, '        return "a job of no known kind";', '        return NULL;', CASES),
+    ('a-picture-names-nobody', YONDER, '    hooks_ask_from(&job->hooks, &from, WAY_DEST_IMAGE);\n', '', CASES),
     ('every-file-noted', YONDER, '    if (!way_file_refused(&hooks->metadata.origin, url))\n        return;\n',
      '    (void)hooks;\n', CASES),
 ]

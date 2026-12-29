@@ -732,6 +732,13 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
 os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work) {
     (void)pool;
     if(!pool_open) { check(false,"unexpected background submission"); return 0; }
+    /* Whatever a case is about, a job its page hands over says whose it is. */
+    const char *asks_url; const way_origin_t *asker;
+    const char *asks=job_asks(work->job,&asks_url,&asker);
+    if(asks!=NULL && !way_origin_named(asker)) {
+        fprintf(stderr,"%s names no document as its asker: %s\n",asks,asks_url);
+        check(false,"a job handed to the pool names its asker");
+    }
     if(pool_submit_hook!=NULL) return pool_submit_hook(work);
     if(*(const uint32_t *)work->job==YONDER_JOB_SCRIPT) {
         if(nscript_jobs==32) return 0;

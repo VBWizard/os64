@@ -247,6 +247,11 @@ bool way_file_refused(const way_origin_t *asker, const char *url)
     return asker == NULL || !asker->opaque || !asker->file;
 }
 
+bool way_origin_named(const way_origin_t *o)
+{
+    return o->opaque || o->scheme[0] != '\0';
+}
+
 bool way_origin_prohibits_mixed(const way_origin_t *page)
 {
     return !page->opaque && os64_streq(page->scheme, "https");

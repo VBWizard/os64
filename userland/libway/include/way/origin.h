@@ -83,6 +83,11 @@ bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap);
 // about to open. An unknown asker (NULL) is refused; an address of any
 // other scheme is not this rule's to refuse.
 bool way_file_refused(const way_origin_t *asker, const char *url);
+// Whether anybody filled `o` in. An origin of all zeros is one its maker
+// forgot: every judge of it gives the answer that grants least, so the
+// request goes wrong quietly, and whoever carries origins about can ask
+// this to say so aloud.
+bool way_origin_named(const way_origin_t *o);
 // The default port of a special scheme with a host (ftp, http, https, ws,
 // wss); 0 for any other scheme. A tuple origin's port equal to it is the
 // port a URL leaves out.

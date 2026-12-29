@@ -5335,6 +5335,91 @@ static yonder_diag_t *frames_diag(Page *p)
     return p == &g.stream.page ? g.stream.diag : p->diag;
 }
 
+// ── A job handed to the pool, and whose it is ───────────────────────────
+//
+// A job that asks for an address asks as some document, and names it by its
+// origin: what the server is told of the asker, whether the answer may be
+// read, and whether a file of this machine may be opened at all
+// (way_file_refused) go by that name. One that names nobody is answered as
+// the least trusted asker is, which looks like a page's own failure, so it
+// is said on the record: whoever wrote its maker forgot it. A job that is
+// nobody's on purpose is told apart by what it is: the browser's own
+// navigation (an address typed, a favourite), whose metadata says
+// WAY_SITE_NONE and never leaves it unsaid, and a compiled form, which asks
+// for no address.
+
+// What `job` asks for, as its record's line calls it, with its address in
+// `*url` and its asker in `*asker`; NULL for a job that is nobody's on
+// purpose. A kind this does not know names nobody.
+static const char *job_asks(const void *job, const char **url, const way_origin_t **asker)
+{
+    static const way_origin_t kNobody;
+    const way_metadata_t *m;
+    const char *what;
+    switch (*(const uint32_t *)job) {
+    case YONDER_JOB_PICTURE:
+        *url = ((const yonder_picture_job_t *)job)->url;
+        *asker = &((const yonder_picture_job_t *)job)->hooks.metadata.origin;
+        return "a picture";
+    case YONDER_JOB_SHEET:
+        *url = ((const yonder_sheet_job_t *)job)->url;
+        *asker = &((const yonder_sheet_job_t *)job)->hooks.metadata.origin;
+        return "a style sheet";
+    case YONDER_JOB_SCRIPT:
+        *url = ((const yonder_script_job_t *)job)->url;
+        *asker = &((const yonder_script_job_t *)job)->hooks.metadata.origin;
+        return "a script";
+    case YONDER_JOB_FONT:
+        *url = ((const yonder_webfont_job_t *)job)->url;
+        *asker = &((const yonder_webfont_job_t *)job)->hooks.metadata.origin;
+        return "a font";
+    case YONDER_JOB_FETCH:
+        *url = ((const yonder_fetch_job_t *)job)->url;
+        *asker = &((const yonder_fetch_job_t *)job)->request.origin;
+        return "a script's request";
+    case YONDER_JOB_DOWNLOAD:
+        *url = ((const yonder_download_job_t *)job)->url;
+        m = &((const yonder_download_job_t *)job)->hooks.metadata;
+        what = "a download";
+        break;
+    case YONDER_JOB_TRIP:
+    case YONDER_JOB_FRAME:
+        *url = ((const yonder_trip_t *)job)->url;
+        m = &((const yonder_trip_t *)job)->metadata;
+        what = *(const uint32_t *)job == YONDER_JOB_FRAME ? "a frame's page" : "a page";
+        break;
+    case YONDER_JOB_BYTECODE:
+        return NULL;
+    default:
+        *url = "";
+        *asker = &kNobody;
+        return "a job of no known kind";
+    }
+    *asker = &m->origin;
+    return m->site == WAY_SITE_NONE ? NULL : what;
+}
+
+// `job`, about to be handed over, on the record `diag` if it names nobody.
+static void job_asker_check(const void *job, yonder_diag_t *diag)
+{
+    const char *url;
+    const way_origin_t *asker;
+    const char *what = job_asks(job, &url, &asker);
+    if (what == NULL || way_origin_named(asker))
+        return;
+    char line[OS64_FETCH_URL_MAX + 128];
+    os64_snprintf(line, sizeof(line), "%s was asked for by no named document, a fault of yonder's: %s", what, url);
+    yonder_diag_failed(diag, "asker", line);
+}
+
+// The window's pool given `work`, for the page whose record is `diag`: its
+// id, or 0 when it is not taken.
+static os64_work_id_t pool_give(const os64_work_t *work, yonder_diag_t *diag)
+{
+    job_asker_check(work->job, diag);
+    return os64_work_submit(g.pool, work);
+}
+
 // An HTML iframe: every one gets a Page, a sandboxed one included.
 static bool frames_iframe(const os64_html_node_t *n)
 {
@@ -8034,7 +8119,7 @@ static void frame_load_start(Page *c)
     // Its messages are its root's record's, its document shown to the cap.
     trip->tap = net_tap(frames_diag(c), l->posts ? YONDER_NET_FORM : YONDER_NET_FRAME_DOCUMENT, NULL);
     os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, frames_diag(c));
     if (id == 0) {
         yonder_trip_release(trip, NULL);    // the job's reference, and its chain
         yonder_mail_drop(mail);
@@ -15851,7 +15936,7 @@ static void trip_send(const char *url, os64_page_request_t *request, Referrer re
     // The fetch starts as the request leaves: the trip handed to the pool.
     timing_mark(&g.stream.timing, OS64_DOM_TIMING_FETCH_START);
     os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, diag);
     if (id == 0) {
         yonder_trip_release(trip, NULL);    // drops the job's reference
         yonder_mail_drop(mail);
@@ -16323,6 +16408,7 @@ static uint64_t picture_submit(Page *p, int32_t index, uint32_t cover_w, uint32_
     job->tap = net_tap(frames_diag(p), YONDER_NET_PICTURE, "a picture's bytes are not kept");
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_picture_run, yonder_picture_release, job, PICTURE_RESERVE};
+    job_asker_check(job, frames_diag(p));
     uint64_t id = outlives != 0 ? yonder_outlive_submit(s_outlive, job, 0, outlives)
                                 : os64_work_submit(g.pool, &work);
     if (id == 0) {
@@ -16750,7 +16836,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     job->index = sh->at;
     job->blob = blob;
     os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
-    sh->id = os64_work_submit(g.pool, &work);
+    sh->id = pool_give(&work, frames_diag(p));
     if (sh->id == 0) {
         yonder_sheet_release(job, NULL);    // the pool will not take it: the page goes without it
         sheet_owe(p, sh, true);
@@ -19072,7 +19158,7 @@ static void webfonts_feed(Page *p, WebFonts *t, bool laid)
         } else {
             webfonts_request(p, t, job, w->url);
             os64_work_t work = {yonder_webfont_run, yonder_webfont_release, job, WEBFONT_RESERVE};
-            w->id = os64_work_submit(g.pool, &work);
+            w->id = pool_give(&work, frames_diag(p));
             if (w->id == 0) {
                 yonder_webfont_release(job, NULL);
                 why = "the workers would not take it";
@@ -28055,7 +28141,7 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a script", words, sizeof(words)));
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, diag);
     if (id == 0)
         yonder_script_release(job, NULL);
     return id;
@@ -28829,7 +28915,7 @@ static void script_keep_bytecode(void *opaque, const yonder_bytecode_t *where, u
     os64_strcopy(job->url, sizeof(job->url), where->url);
     os64_strcopy(job->tag, sizeof(job->tag), where->tag);
     os64_work_t work = {yonder_bytecode_keep_run, yonder_bytecode_keep_release, job, BYTECODE_KEEP_RESERVE};
-    if (os64_work_submit(g.pool, &work) == 0) {
+    if (pool_give(&work, NULL) == 0) {
         yonder_bytecode_keep_release(job, NULL);
         return;
     }
@@ -29530,6 +29616,7 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
     // there now: a window kept for its next document starts it afresh.
     if (q->outlives)
         job->outlives = yonder_scripts_document_serial(scripts_for_window(serial));
+    job_asker_check(job, yonder_scripts_diag(scripts_for_window(serial)));
     uint64_t id = q->outlives ? yonder_outlive_submit(s_outlive, job, job->body_len, job->outlives)
                               : os64_work_submit(g.pool, &work);
     if (id == 0) {
@@ -40650,7 +40737,7 @@ static void downloads_feed(void)
         hooks_name(&job->hooks, (Referrer){d->referrer, d->policy});
         job->hooks.metadata = d->asked;
         os64_work_t work = {yonder_download_run, yonder_download_release, job, YONDER_DOWNLOAD_RESERVE};
-        d->id = os64_work_submit(g.pool, &work);
+        d->id = pool_give(&work, g.page.diag);
         if (d->id == 0) {
             yonder_download_release(job, NULL);
             download_failed(d, "the workers would not take it");
@@ -42505,7 +42592,7 @@ static uint64_t workers_fetch(void *opaque, os64_dom_t *owner, os64_dom_link_t t
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a worker's script", words, sizeof(words)));
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, diag);
     if (id == 0)
         yonder_script_release(job, NULL);
     return id;
@@ -42542,7 +42629,7 @@ static uint64_t workers_request(void *opaque, os64_dom_t *owner, os64_dom_link_t
     job->pipe = pipe;
     os64_work_t work = {yonder_fetch_run, yonder_fetch_release, job, YONDER_FETCH_RESERVE};
     job->submitted_us = os64_micros();
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, yonder_scripts_diag(host));
     if (id == 0)
         yonder_fetch_release(job, NULL);
     return id;
@@ -42609,7 +42696,7 @@ static uint64_t workers_import(void *opaque, os64_dom_t *owner, os64_dom_link_t 
     job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a worker's imported script", words, sizeof(words)));
     job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
-    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    os64_work_id_t id = pool_give(&work, diag);
     if (id == 0)
         yonder_script_release(job, NULL);
     return id;

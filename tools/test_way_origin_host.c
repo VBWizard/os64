@@ -218,6 +218,14 @@ static void origins(void)
     expect("11c nobody known asks for no file", way_file_refused(NULL, "file:///x"), NULL);
     memset(&q, 0, sizeof(q));
     expect("11c an origin never filled in reads none", way_file_refused(&q, "file:///x"), NULL);
+    expect("11d and is nobody's", !way_origin_named(&q), NULL);
+    static const char *const somebody[] = {"https://a.test/p", "http://a.test/p", "file:///x", "data:text/html,x",
+                                           "about:blank", "blob:null/1", "", NULL};
+    for (size_t i = 0; i < sizeof(somebody) / sizeof(somebody[0]); i++) {
+        way_origin_t made;
+        way_origin_of(somebody[i], 0, &made);
+        expect("11d one made of any address is somebody's", way_origin_named(&made), somebody[i]);
+    }
     q.file = true;
     expect("11c the mark alone is not enough", way_file_refused(&q, "file:///x"), NULL);
     expect("11b an address with no tuple origin is an answer",
