@@ -6,7 +6,7 @@ Captures of Chrome 159.0.8154.59, headless, on Linux. A row is
 | file | made by | asks |
 |---|---|---|
 | `chrome159_bitmap.txt` | `bitmap_answers.html`, whose questions are `bitmap_answers.js` | the function and the interface, a canvas, an ImageData and an ImageBitmap as the source, the rectangle, the options, closing, and when each settles |
-| `chrome159_pictures.txt` | `bitmap_pictures.html`, whose questions are `bitmap_pictures.js` | an img of each kind and a Blob of the same bytes, damaged ones, and SVGs with every way to say a size or none |
+| `chrome159_pictures.txt` | `bitmap_pictures.html`, whose questions are `bitmap_pictures.js` | an img of each kind and a Blob of the same bytes, damaged ones, and SVGs: every way to say a size or none, a view box of no size, and 16 million pixels |
 | `chrome159_bitmap_detached.txt` | `bitmap_detached.html` | the function of one window called on another, and of a frame that has been taken out: whose the error, the bitmap and the promise are |
 | `chrome159_bitmap_clones.txt` | `bitmap_clones.html`, whose questions are `bitmap_clones.js`, asked of a window and by `bitmap_worker.js` of a worker, and `bitmap_worker_answers.js`, of a worker alone | a bitmap cloned and sent, by `structuredClone`, a port and `postMessage`; what a worker's function and interface answer; and, its realm `both`, a bitmap to a worker and back |
 

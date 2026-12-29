@@ -97,6 +97,18 @@ var kBitmapPictures = [
      'PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIw' +
       'IDAgNCA0Ij48cGF0aCBmaWxsPSIjZjAwIiBkPSJNMCAwaDJ2MmgtMnoiLz48cGF0aCBmaWxsPSIjMGYwIiBkPSJNMiAwaDJ2Mmgt' +
       'MnoiLz48cGF0aCBmaWxsPSIjMDBmIiBkPSJNMCAyaDJ2MmgtMnoiLz48cGF0aCBkPSJNMiAyaDJ2MmgtMnoiLz48L3N2Zz4='],
+    ['svg 4 by 4, a view box of no size', 'image/svg+xml',
+     'PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiIHZpZXdCb3g9IjAgMCAwIDAi' +
+      'PjxwYXRoIGZpbGw9IiNmMDAiIGQ9Ik0wIDBoMnYyaC0yeiIvPjxwYXRoIGZpbGw9IiMwZjAiIGQ9Ik0yIDBoMnYyaC0yeiIvPjxwYXRo' +
+      'IGZpbGw9IiMwMGYiIGQ9Ik0wIDJoMnYyaC0yeiIvPjxwYXRoIGQ9Ik0yIDJoMnYyaC0yeiIvPjwvc3ZnPg=='],
+    ['svg with a view box of no size alone', 'image/svg+xml',
+     'PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAwIDAiPjxwYXRoIGZpbGw9IiNmMDAiIGQ9' +
+      'Ik0wIDBoMnYyaC0yeiIvPjxwYXRoIGZpbGw9IiMwZjAiIGQ9Ik0yIDBoMnYyaC0yeiIvPjxwYXRoIGZpbGw9IiMwMGYiIGQ9Ik0wIDJo' +
+      'MnYyaC0yeiIvPjxwYXRoIGQ9Ik0yIDJoMnYyaC0yeiIvPjwvc3ZnPg=='],
+    ['svg 4000 by 4000, a view box of 4', 'image/svg+xml',
+     'PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MDAwIiBoZWlnaHQ9IjQwMDAiIHZpZXdCb3g9IjAg' +
+      'MCA0IDQiPjxwYXRoIGZpbGw9IiNmMDAiIGQ9Ik0wIDBoMnYyaC0yeiIvPjxwYXRoIGZpbGw9IiMwZjAiIGQ9Ik0yIDBoMnYyaC0yeiIv' +
+      'PjxwYXRoIGZpbGw9IiMwMGYiIGQ9Ik0wIDJoMnYyaC0yeiIvPjxwYXRoIGQ9Ik0yIDJoMnYyaC0yeiIvPjwvc3ZnPg=='],
 ];
 
 function bitmap_pictures(realm, hand) {

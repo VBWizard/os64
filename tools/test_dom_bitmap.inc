@@ -255,6 +255,63 @@ static void bitmap_origin_cases(void)
     fixture_free(&f);
 }
 
+/* An SVG 4 by 2 that draws nothing, or, asked "refused", one its host does
+ * not draw. */
+static uint32_t bitmap_svg_asks, bitmap_svg_draws, bitmap_svg_out;
+static os64_dom_image_status_t bitmap_svg_sized(void *opaque, const os64_html_node_t *node, uint32_t width,
+                                                uint32_t height, os64_dom_image_view_t *out)
+{
+    (void)opaque;
+    bitmap_svg_draws++;
+    bitmap_svg_out++;
+    *out = (os64_dom_image_view_t){.surface = {NULL, width, height, (size_t)width * 4, 0, DRAW2D_ARGB8_STRAIGHT},
+                                   .vector = true};
+    return !strcmp(os64_html_attr(node, "src")->value, "refused") ? OS64_DOM_IMAGE_REFUSED : OS64_DOM_IMAGE_READY;
+}
+static os64_dom_image_status_t bitmap_svg_own(void *opaque, const os64_html_node_t *node, bool pixels,
+                                              os64_dom_image_view_t *out)
+{
+    if (pixels) return bitmap_svg_sized(opaque, node, 4, 2, out);
+    bitmap_svg_asks++;
+    bitmap_svg_out++;
+    *out = (os64_dom_image_view_t){.surface = {NULL, 4, 2, 16, 32, DRAW2D_ARGB8_STRAIGHT}, .vector = true};
+    return OS64_DOM_IMAGE_READY;
+}
+static void bitmap_svg_back(void *opaque, os64_dom_image_view_t *view)
+{ (void)opaque; (void)view; bitmap_svg_out--; }
+static char bitmap_svg_said[80];
+static void bitmap_svg_refused(void *opaque, uint32_t width, uint32_t height, const char *why)
+{ (void)opaque; snprintf(bitmap_svg_said, sizeof bitmap_svg_said, "%ux%u %s", width, height, why); }
+
+/* A picture that draws nothing is a clear bitmap, however it is cut and
+ * resized, and keeps its origin; its pixels are asked for once each time. */
+static void bitmap_clear_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    os64_dom_image_provider_t provider = {.acquire = bitmap_svg_own, .release = bitmap_svg_back,
+        .acquire_sized = bitmap_svg_sized, .bitmap_refused = bitmap_svg_refused};
+    os64_dom_set_images(f.binding, &provider);
+    dom_script(&f, "globalThis.img=new Image();img.src='clear';globalThis.no=new Image();no.src='refused';", "bitmap clear: its imgs");
+    bitmap_svg_asks = bitmap_svg_draws = bitmap_svg_out = 0;
+    dom_script(&f, STORAGE_ASSERT
+        "globalThis.seen=[];[[img],[img,{resizeWidth:8}],[img,{resizeWidth:3,resizeHeight:3}],[img,1,1,2,1],"
+        "[img,1,1,2,1,{resizeWidth:6}],[img,-9,-9,2,2],[img,{imageOrientation:'flipY'}]].forEach((a,i)=>createImageBitmap(...a).then(b=>{"
+        "var c=document.createElement('canvas'),x=c.getContext('2d');x.drawImage(b,0,0);var read='read';"
+        "try{x.getImageData(0,0,1,1)}catch(e){read=e.name}seen[i]=b.width+'x'+b.height+read},e=>seen[i]=e.name))",
+        "bitmap clear: seven asked");
+    check(bitmap_svg_draws == 7 && bitmap_svg_asks == 7, "bitmap clear: each is drawn once");
+    dom_script(&f, STORAGE_ASSERT "assert(seen.join()==='4x2,8x4,3x3,2x1,6x3,2x2,4x2'.replace(/(?=,|$)/g,'SecurityError'),seen.join())",
+               "bitmap clear: seven made, their origin with them");
+    check(bitmap_svg_said[0] == 0, "bitmap clear: none is refused");
+    dom_script(&f, STORAGE_ASSERT "globalThis.seen=[];for(let a of [[no],[no,{resizeWidth:8}]])createImageBitmap(...a).catch(e=>seen.push(e.name))",
+               "bitmap clear: one its host does not draw");
+    dom_script(&f, STORAGE_ASSERT "assert(seen.join()==='InvalidStateError,InvalidStateError',seen.join())", "bitmap clear: is refused");
+    check(!strcmp(bitmap_svg_said, "8x4 an SVG too large to draw"), "bitmap clear: and its host told, with its size");
+    check(bitmap_svg_out == 0, "bitmap clear: every picture is given back");
+    fixture_free(&f);
+}
+
 /* A Blob's decode: answered in the order asked whatever order the decoder
  * ends in, four of them out at once, one the decoder has no room for kept
  * till another comes back, each in a task of its own; and a window with
@@ -493,6 +550,7 @@ static void dom_bitmap_cases(void)
     bitmap_clone_answers_case();
     bitmap_frame_cases();
     bitmap_origin_cases();
+    bitmap_clear_cases();
     bitmap_job_cases();
     bitmap_worker_cases();
     bitmap_shared_cases();
