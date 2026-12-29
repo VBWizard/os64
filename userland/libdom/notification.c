@@ -174,6 +174,17 @@ static int actions_read(os64_dom_t *dom, JSContext *ctx, JSValueConst options, u
     return status;
 }
 
+/* Whether `value`, given for a member that is a number, is of a type that
+ * converts to none: thrown, naming the member. */
+static bool number_refused(JSContext *ctx, const char *member, JSValueConst value)
+{
+    bool symbol = JS_IsSymbol(value);
+    if (!symbol && !JS_IsBigInt(ctx, value)) return false;
+    d_asked_member_refused(ctx, &kNote, member, symbol ? "Cannot convert a Symbol value to a number"
+                                                       : "Cannot convert a BigInt value to a number");
+    return true;
+}
+
 typedef struct {
     uint32_t entries[VIBRATE_ENTRIES];
     size_t count;
@@ -182,10 +193,7 @@ typedef struct {
 static int vibration_entry(void *opaque, JSContext *ctx, JSValueConst item)
 {
     DVibration *pattern = opaque;
-    if (JS_IsSymbol(item)) {
-        d_asked_member_refused(ctx, &kNote, "vibrate", "Cannot convert a Symbol value to a number");
-        return -1;
-    }
+    if (number_refused(ctx, "vibrate", item)) return -1;
     uint32_t ms;
     if (JS_ToUint32(ctx, &ms, item) < 0) return -1;
     if (pattern->count < VIBRATE_ENTRIES)
@@ -227,7 +235,7 @@ static JSValue timestamp_read(JSContext *ctx, JSValueConst options)
     if (JS_IsUndefined(value)) {
         ms = d_now_epoch_ms();
     } else {
-        int status = JS_ToInt64(ctx, &ms, value);
+        int status = number_refused(ctx, "timestamp", value) ? -1 : JS_ToInt64(ctx, &ms, value);
         JS_FreeValue(ctx, value);
         if (status < 0) return JS_EXCEPTION;
     }
@@ -381,8 +389,6 @@ JSValue d_notification_construct(JSContext *ctx, JSValueConst new_target, int ar
     os64_dom_t *dom = d_binding(ctx);
     if (dom == NULL) return JS_EXCEPTION;
     if (argc < 1) return d_asked_too_few(ctx, &kNote, 1, argc);
-    if (dom->realm != NULL && os64_js_realm_is_retired(dom->realm))
-        return d_asked_refused(ctx, &kNote, "Illegal invocation.");
     if (JS_IsSymbol(argv[0])) return d_asked_refused(ctx, &kNote, "Cannot convert a Symbol value to a string");
     JSValue held[D_NOTE_VALUES];
     for (int i = 0; i < D_NOTE_VALUES; i++) held[i] = JS_UNDEFINED;
@@ -397,6 +403,14 @@ JSValue d_notification_construct(JSContext *ctx, JSValueConst new_target, int ar
     }
     if (options_read(dom, ctx, options, held) < 0) goto done;
     JSValue prototype = d_family_constructed(dom, ctx, new_target, "Notification");
+    /* A window whose frame has gone makes none: its error would never be
+     * heard. Asked after every step that runs the page's own code, any of
+     * which may be what removes the frame, so what those steps throw comes
+     * first, as in Chrome. */
+    if (!JS_IsException(prototype) && dom->realm != NULL && os64_js_realm_is_retired(dom->realm)) {
+        JS_FreeValue(ctx, prototype);
+        prototype = d_asked_refused(ctx, &kNote, "Illegal invocation.");
+    }
     if (!JS_IsException(prototype))
         object = JS_NewObjectProtoClass(ctx, prototype, os64_js_class_id(&notification_slot));
     JS_FreeValue(ctx, prototype);

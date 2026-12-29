@@ -73,10 +73,11 @@ typedef struct {
 
 #define FAMILY_ROWS ((int)(sizeof(kFamilyInterfaces) / sizeof(kFamilyInterfaces[0])))
 
-/* The members a family's interfaces answer for, each with its body; any
- * other member is called on an object that cannot exist here (no WebGL
- * context, no GPU device), so its receiver is refused as Chrome refuses
- * a member called on what is not its object. */
+/* The members a family's interfaces answer for, each with its body. An
+ * event handler attribute (D_FAMILY_HANDLER) needs none: event.c's serves
+ * every type. Any other member is called on an object that cannot exist
+ * here (no WebGL context, no GPU device), so its receiver is refused as
+ * Chrome refuses a member called on what is not its object. */
 #define VALUE_MEMBER(member, kind) ((member) | ((kind) << D_TRUSTED_KIND_SHIFT))
 static const struct {
     const char *interface, *member;
