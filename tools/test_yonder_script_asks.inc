@@ -704,6 +704,7 @@ static void script_heard_frame_cases(void) {
  * the script and moves the parse on with no task run, so nothing but the
  * frame asks for the pass that runs what comes next. The passes here are
  * the loop's while a bell is rung and no more. */
+static bool fw_pass(void);
 static void script_heard_bell_cases(void) {
     static const struct { const char *name, *rest, *want; } rows[]={
         {"a script ready behind it","<script type='application/json'>{}</script><script>say('go')</script>","up go load"},
@@ -724,12 +725,7 @@ static void script_heard_bell_cases(void) {
         (void)frames_load_turn();
         settled=frame_land("http://fixture.test/f.html") && settled;
         int passes=0;
-        for(bool rung=true;rung && passes<200;passes++) {
-            bool stepped=frames_load_turn(), ran=script_turn();
-            frames_turn();
-            rung=frames_load_bell(stepped);
-            rung=script_followup(ran,false) || rung;
-        }
+        while(passes<200 && fw_pass()) passes++;
         snprintf(name,sizeof(name),"script heard: the loop comes back for %s: %s",rows[i].name,rows[i].want);
         bool right=settled && passes<200 && probe_text_is("out",rows[i].want);
         if(!right) fprintf(stderr,"%s: heard '%s' in %d passes\n",name,probe_text_of("out"),passes);

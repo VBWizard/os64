@@ -6494,8 +6494,7 @@ static void frame_count_join(Page *c)
 // is owed its `load`
 // (page_load_owe); a frame parent's own load step may be ready, which its
 // turn judges (frame_load_ready). With its tree heard the pass's close
-// rings for that turn (s_frames_look, which a frame's parse going on with
-// no task run sets too: frame_resume); unheard, the root's mark asks the
+// rings for that turn (s_frames_look); unheard, the root's mark asks the
 // frames' turn. A count below zero is a broken rule: counted in
 // s_frames_count_broken, which the host's tripwire reads, and held at
 // zero.
@@ -8561,13 +8560,11 @@ static void frame_load_done(Page *c)
 // load, or free the frame's host; the parse goes on only for the same
 // load, still stopped. True when a task ran.
 //
-// A STEP THAT LEAVES WORK RINGS ONCE: a turn that ran no task and moved the
-// parse on may leave a script ready, or the document's end owed, for this
-// frame, which has had its turn. The page's turn it is part of answers only
-// whether a task ran, so the mark is one the pass's close reads
-// (s_frames_look, BELL_FRAMES). It is spent there, so a pass that leaves
-// nothing sleeps. A turn that ran a task needs none: its answer has the
-// close ask what is owed (script_followup).
+// A step that leaves work rings once (main's loop says the rule): a turn
+// that ran no task and moved the parse on may leave a script ready, or the
+// document's end owed, for this frame, which has had its turn, and the
+// answer of a turn that ran no task asks for nothing. So the pass's close
+// is left the mark (work_left). A turn that ran a task needs none.
 static void frame_goes_on(Page *c);
 static bool frame_stop_due(const Page *c);
 static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
@@ -8591,7 +8588,8 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
         l->undecided = false;
         if (frame_stop(c, os64_html_parser_script(l->parser)) == YONDER_STOP_RESUME) {
             frame_goes_on(c);
-            s_frames_look |= !ran;
+            if (!ran)
+                work_left();
             return ran;
         }
         if (ran || !frame_stop_due(c))
@@ -8607,7 +8605,8 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
             return ran;
     }
     frame_goes_on(c);
-    s_frames_look |= !ran;
+    if (!ran)
+        work_left();
     return ran;
 }
 

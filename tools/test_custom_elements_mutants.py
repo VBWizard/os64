@@ -302,7 +302,7 @@ mutants = [
     ('ce-frame-decided-not-ready', YONDER_C, '        if (ran || !frame_stop_due(c))\n', '        if (ran)\n', [WINDOW]),
     # A turn that decided the script and ran no task rings for what the
     # parse left due.
-    ('ce-frame-moved-on-unheard', YONDER_C, '            frame_goes_on(c);\n            s_frames_look |= !ran;\n',
+    ('ce-frame-moved-on-unheard', YONDER_C, '            frame_goes_on(c);\n            if (!ran)\n                work_left();\n',
      '            frame_goes_on(c);\n', [WINDOW]),
     ('ce-frame-abort-undecided', YONDER_C, '        if (l->undecided)\n            (void)frame_stop(', '        if (false)\n            (void)frame_stop(', [WINDOW]),
     ('ce-census-message', YONDER_C,
