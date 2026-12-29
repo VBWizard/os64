@@ -36,8 +36,11 @@ CASES = {JOBS: 'bash tools/test_bitmap_decode_host.sh', IMAGE: FIGURES, GIF: FIG
 mutants = [
     ('file-not-charged', JOBS, '.reserve = sizeof(*d) + length + memory', '.reserve = sizeof(*d) + memory'),
     ('figure-not-charged', JOBS, '.reserve = sizeof(*d) + length + memory', '.reserve = sizeof(*d) + length'),
-    ('record-not-in-the-limit', JOBS, 'memory > BUDGET - sizeof(Decode) - length', 'memory > BUDGET - length'),
-    ('file-not-in-the-limit', JOBS, 'memory > BUDGET - sizeof(Decode) - length', 'memory > BUDGET - sizeof(Decode)'),
+    ('record-not-in-the-limit', JOBS, '*memory > BUDGET - sizeof(Decode) - *length', '*memory > BUDGET - *length'),
+    ('file-not-in-the-limit', JOBS, '*memory > BUDGET - sizeof(Decode) - *length', '*memory > BUDGET - sizeof(Decode)'),
+    ('worker-decodes-at-submit', JOBS, '    return create(1, bytes, length, memory);',
+     '    Decode *d = create(1, bytes, length, memory);\n    if (d != NULL && d->input != NULL) decode(d);\n    return d;'),
+    ('worker-decodes-nothing', JOBS, '    if (d->input != NULL) decode(d);\n    return decoded', '    return decoded'),
     ('queued-files-unbounded', JOBS, ' || length > BUDGET - s_decoder.inputs', ''),
     ('queued-files-never-settle', JOBS, '    s_decoder.inputs -= d->length;\n', ''),
     ('jobs-uncapped', JOBS, 's_decoder.jobs == MAX_JOBS || ', ''),
@@ -46,7 +49,7 @@ mutants = [
     ('damaged-is-a-picture', JOBS, 'status == OS64_IMAGE_OK && told.why == NULL', 'status == OS64_IMAGE_OK'),
     ('window-hold-kept', JOBS, '    else os64_work_cancel(s_decoder.pool, d->id);\n    let_go(d);\n',
      '    else os64_work_cancel(s_decoder.pool, d->id);\n'),
-    ('one-holder', JOBS, '.holders = 2', '.holders = 1'),
+    ('one-holder', JOBS, 'create(2, bytes', 'create(1, bytes'),
     ('ppm-figure-short', IMAGE, """ppm_header(data, len, &head);
             if (status == OS64_IMAGE_OK)
                 *bytes = (size_t)head.w * head.h * sizeof(uint32_t);""", """ppm_header(data, len, &head);
