@@ -2716,13 +2716,13 @@ serve nothing else, draw their faces — S9b's page uses the preset.
 
 | S9b task | Status | PR |
 |---|---|---|
-| S9b WOFF2 static web fonts | In progress | — |
-| S9b.1 Pin Brotli, review and port the FreeType reader | Done locally | — |
-| S9b.1a Backport dd5a2c3. ADDED 2026-12-29 because upstream corrected reconstructed glyph lengths after the pin | Done locally | — |
-| S9b.2 Add the optional backend operation and bound scratch memory | Done locally | — |
-| S9b.3 Select and decode sources in Yonder and its frames | Done locally | — |
-| S9b.4 Verify licensed fixtures, allocation recovery and native build | Done locally | — |
-| S9b.5 Check the guest gallery and live pages on hardware | Guest passed, hardware pending | — |
+| S9b WOFF2 static web fonts | In review | #1091 |
+| S9b.1 Pin Brotli, review and port the FreeType reader | Done | #1091 |
+| S9b.1a Backport dd5a2c3. ADDED 2026-12-29 because upstream corrected reconstructed glyph lengths after the pin | Done | #1091 |
+| S9b.2 Add the optional backend operation and bound scratch memory | Done | #1091 |
+| S9b.3 Select and decode sources in Yonder and its frames | Done | #1091 |
+| S9b.4 Verify licensed fixtures, allocation recovery and native build | Done | #1091 |
+| S9b.5 Check the guest gallery and live pages on hardware | Passed | #1091 |
 
 The S9b guest checks use the Chrome on Windows preset. Open
 `tools/pages/ligatures.html` with the [three Material Icons copies](TEXT_LIGATURES.md#guest-page).
@@ -2730,8 +2730,14 @@ The WOFF2 row should match the other two. Open `/tests/pages/woff2-live.html`
 in the guest or serve it over HTTP with `tools/pages_serve.py`. Both routes
 loaded Material Icons (128,352 bytes) and Inconsolata (17,664 bytes)
 as WOFF2 from Google Fonts in the December 29 QEMU run. The stylesheet's
-unsupported `direction` property was reported separately. The separate account-menu check needs
-a signed-in profile and the frame's selected-face record.
+unsupported `direction` property was reported separately.
+
+The hardware check on build `9c27f9eef` passed the local WOFF2 icon row,
+the live Google Fonts page, the [Materialize gallery](https://materializecss.com/icons.html)
+and the [MDN typography example](https://mdn.github.io/learning-area/css/web-fonts/web-font-finished.html).
+QEMU records confirmed that Materialize opened Material Icons and MDN
+opened Cicle Fina and Zantroke as WOFF2. The signed-in Google menu
+still falls back because its [Google Symbols face is variable](TEXT_LIGATURES.md#live-menu-with-woff2).
 
 The [layout benchmark](TEXT_LIGATURES.md) on `wikipedia-html.html`
 used six alternating pairs of runs with six warm layouts per process.
@@ -2748,7 +2754,8 @@ costs are outside the timing.
 | `font-variant: small-caps` | 6 declarations on 2 census hosts: a face's small capitals, or capitals made smaller, split a run by case at another size | a page whose small capitals matter |
 | Synthetic bold and oblique (04-web-faces) | a family with only a regular face draws its bold regular | a page that asks a weight its faces lack and looks wrong for it |
 | Weights between 400 and 700, and `font-stretch` | the resolver is asked bold or not; stretch, first in Fonts 4's order, is not read | a page whose 300 or 500 or condensed face matters |
-| Variable fonts (`fvar`) and collections | the backend refuses them; 12 census faces are variable | a page that serves only a variable face |
+| Variable fonts (`fvar`) | The backend refuses them. Twelve census faces are variable. | Triggered by the Google profile menu's Google Symbols face (`FILL` axis). |
+| Font collections | The backend accepts single faces. | A page that requires a collection. |
 | `font-display` honoured — `block` and `optional` | yonder swaps every face (above) | a page that is worse for it |
 | Ligatures beyond the [Western GSUB profile](TEXT_LIGATURES.md) | Static Material Icons works through `rlig`. Contextual rules, lookup flags and script-specific shaping are outside this profile | a face requiring those rules |
 | Faces kept open across pages — keyed by address and content, so a page visited again (danlegt, Chris's check-out page) neither unwraps nor opens its faces again | the disk cache already keeps the bytes across visits and boots (CACHE.md), so what repeats is milliseconds a page, not a download | a session whose page loads measure the faces' open time worth keeping |
