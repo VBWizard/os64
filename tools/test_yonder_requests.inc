@@ -559,7 +559,9 @@ static int late_passes(void) {
 /* The page's one picture, held for the case to answer: the pool's own slot
  * holds the page's trip. */
 static yonder_picture_job_t *late_picture;
+static bool late_pool_full;     /* the pool will not take a picture */
 static os64_work_id_t late_submit(const os64_work_t *work) {
+    if(*(const uint32_t *)work->job==YONDER_JOB_PICTURE && late_pool_full) return 0;
     if(*(const uint32_t *)work->job==YONDER_JOB_PICTURE && late_picture==NULL) {
         late_picture=work->job;
         return ++pool_ids;
@@ -570,36 +572,110 @@ static os64_work_id_t late_submit(const os64_work_t *work) {
     return id;
 }
 static os64_work_id_t late_refuse(const os64_work_t *work) { (void)work; return 0; }
+/* The picture held lands, which wakes the loop. False with none held. */
+static bool late_picture_land(void) {
+    if(late_picture==NULL) return false;
+    void *shown=NULL;
+    (void)yonder_picture_run(late_picture,NULL,NULL,&shown);
+    picture_arrived(late_picture,shown);
+    yonder_picture_release(late_picture,shown);
+    late_picture=NULL;
+    return true;
+}
 static void request_late_case(void) {
-    static const struct { const char *left, *what; } left[]={
-        {"var i=new Image();i.onload=()=>say('done');i.src='data:image/png,SIZED%2080x40'","a picture it made is asked for"},
-        {"onmessage=()=>say('done');postMessage(0,'*')","a message it posted runs"},
-        {"requestIdleCallback(()=>say('done'))","an idle callback it asked for runs"}};
-    char html[1024], name[160];
-    for(size_t k=0;k<sizeof(left)/sizeof(left[0]);k++) {
+    /* `full`: the pool refuses the picture as it is asked for. */
+    static const struct { const char *left, *what; bool full; } left[]={
+        {"var i=new Image();i.onload=()=>say('done');i.src='data:image/png,SIZED%2080x40'","a picture it made is asked for",false},
+        {"var i=new Image();i.onerror=()=>say('done');i.src='odd:thing'","an address no picture can be asked of is told",false},
+        {"var i=new Image();i.onerror=()=>say('done');i.src='data:image/png,SIZED%2080x40'",
+         "a picture the pool will not take is told",true},
+        {"onmessage=()=>say('done');postMessage(0,'*')","a message it posted runs",false},
+        {"requestIdleCallback(()=>say('done'))","an idle callback it asked for runs",false}};
+    char html[1024], name[200];
+    /* Each left by an answer's handler, which comes after the page's turn,
+     * and by a timer's, which runs in it: that turn's close asks the page. */
+    for(size_t k=0;k<2*sizeof(left)/sizeof(left[0]);k++) {
+        bool timer=k%2!=0;
         fake_fetch_reset();
         fake_answer("GET","http://fixture.test/l",200,"Content-Type: text/plain\r\n","late");
         snprintf(html,sizeof(html),"<p id=out>-</p><script>function say(t){document.getElementById('out').textContent=t}"
-            "var x=new XMLHttpRequest();x.open('GET','/l');x.onload=()=>{%s};x.send()</script>",left[k].left);
+            "function go(){%s}%s</script>",left[k/2].left,timer ? "setTimeout(go,30)"
+            : "var x=new XMLHttpRequest();x.open('GET','/l');x.onload=go;x.send()");
         loop_page(html);
-        check(loop_settle() && late_passes()<50 && probe_text_is("out","-"),"late: the page waits for its answer, asleep");
+        check(loop_settle() && late_passes()<50 && probe_text_is("out","-"),
+              timer ? "late: the page waits for its timer, asleep" : "late: the page waits for its answer, asleep");
         pool_submit_hook=late_submit;
-        bool landed=request_land("/l");
+        late_pool_full=left[k/2].full;
+        bool woken=timer || request_land("/l");
+        if(timer) now_ms+=40;
         int passes=late_passes();
         pool_submit_hook=NULL;
-        if(late_picture!=NULL) {
-            void *shown=NULL;
-            (void)yonder_picture_run(late_picture,NULL,NULL,&shown);
-            picture_arrived(late_picture,shown);
-            yonder_picture_release(late_picture,shown);
-            late_picture=NULL;
-            (void)late_passes();
-        }
+        late_pool_full=false;
+        if(late_picture_land()) (void)late_passes();
         script_rebuild();
-        snprintf(name,sizeof(name),"late: an answer's handler, and %s in the passes the loop rings itself",left[k].what);
-        check(landed && passes<50 && probe_text_is("out","done"),name);
+        snprintf(name,sizeof(name),"late: %s handler, and %s in the passes the loop rings itself",
+                 timer ? "a timer's" : "an answer's",left[k/2].what);
+        check(woken && passes<50 && probe_text_is("out","done"),name);
         request_drop();
     }
+
+    /* A picture the page has already: a new Image of it is settled as it is
+     * asked for, so its load is told with no arrival to wake the loop. */
+    fake_fetch_reset();
+    loop_page("<p id=out>-</p><script>function ask(w){var i=new Image();"
+        "i.onload=()=>{document.getElementById('out').textContent=w};i.src='data:image/png,SIZED%2080x40'}"
+        "setTimeout(ask,30,'first');setTimeout(ask,60,'second')</script>");
+    pool_submit_hook=late_submit;
+    check(loop_settle() && late_passes()<50,"late: a page with two timers, asleep");
+    now_ms+=40;
+    bool first=late_passes()<50 && late_picture_land() && late_passes()<50;
+    script_rebuild();
+    check(first && probe_text_is("out","first"),"late: a timer's picture arrives and is told");
+    now_ms+=30;
+    bool second=late_passes()<50 && late_picture==NULL;
+    script_rebuild();
+    check(second && probe_text_is("out","second"),
+          "late: another timer's new Image of the same picture is told in the passes the loop rings itself");
+    pool_submit_hook=NULL;
+    request_drop();
+
+    /* The windows linked to this one are told its document and its address
+     * by a turn before the pass's others, so what comes after rings: a page
+     * shown, with no scripts and nothing else to do, and an address the page
+     * gives itself in its own turn, unless it is the one it has. The passes
+     * here have no such turn, so each case takes one by hand to show that
+     * there was news and that it is told. */
+    for(int linked=0;linked<=1;linked++) {
+        check(!linked || windows_table()!=NULL,"late: a window with windows linked to it");
+        s_cost.passes_left=0;
+        loop_page("<p>plain");
+        check(late_passes()<50 && g.page.tree!=NULL && (s_cost.passes_left>0)==(linked!=0),
+              linked ? "late: a page shown there is rung for" : "late: a page shown with no window linked rings for nothing");
+        if(linked) check(s_document_serial!=g.page.serial,"late: and is news the window's own turn has not told");
+        windows_turn();
+        if(linked) check(s_document_serial==g.page.serial,"late: which its next one tells");
+        request_drop();
+    }
+    for(int moves=0;moves<=1;moves++) {
+        snprintf(html,sizeof(html),"<script>setTimeout(()=>history.pushState(1,''%s),30)</script>",moves ? ",'/moved'" : "");
+        loop_page(html);
+        check(loop_settle() && late_passes()<50,"late: a page in that window, asleep");
+        windows_turn();
+        uint64_t counted=s_cost.passes_left;
+        bool there=has(s_document_sent,"/moved");
+        now_ms+=40;
+        check(!there && late_passes()<50 && (s_cost.passes_left>counted)==(moves!=0),
+              moves ? "late: an address the page gave itself is rung for"
+                    : "late: a state pushed at the same address is no news for them");
+        check((os64_strcmp(s_document_sent,g.page.way.url)!=0)==(moves!=0),
+              moves ? "late: and is news the window's own turn has not told" : "late: they have the page's address already");
+        windows_turn();
+        check(os64_strcmp(s_document_sent,g.page.way.url)==0,"late: which its next one tells, if there was any");
+        request_drop();
+    }
+    links_free(s_links);    /* it holds no link */
+    s_links=NULL;
+    s_document_sent[0]='\0'; s_document_serial=0;
 
     /* One that leaves nothing costs one pass more, and the loop sleeps. */
     fake_fetch_reset();

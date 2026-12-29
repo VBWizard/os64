@@ -33,11 +33,12 @@ typedef struct {
     void *opaque;
     void (*update)(void *);         // task-boundary request submission, without script reentry
     /* A number that moves whenever any acquire's answer could, asked after
-     * update and before each pass os64_dom_image_event makes over the
-     * wrapped image elements, without script reentry. While it and what the
-     * binding saw itself stay the same, a pass that found nothing owed
-     * leaves the next nothing to find, and the next is not made. NULL, or 0
-     * returned, makes every pass. */
+     * each update os64_dom_image_event makes, before a pass over the
+     * wrapped image elements and after one, without script reentry. While
+     * it and what the binding saw itself stay the same, a pass that found
+     * nothing owed leaves the next nothing to find, and the next is not
+     * made; moved by a pass or the update after it, it has the same call
+     * make one more. NULL, or 0 returned, makes one pass a call. */
     uint64_t (*answers)(void *);
 } os64_dom_image_provider_t;
 /* The host resolves its existing font families and lays out a retained run.
