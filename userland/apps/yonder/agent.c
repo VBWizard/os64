@@ -32,8 +32,8 @@
 // Safari's, since connections are kept now and the line says so
 // (a costume says nothing it did not). Each browser's Accept per
 // destination is what it sent, LESS every type yonder cannot decode: JPEG
-// XL, AVIF, SVG as a picture and signed exchanges, which it does not read
-// at all, and WebP and APNG, whose stills it decodes and whose animations
+// XL, AVIF, SVG as a picture, signed exchanges, WebM and Ogg, which it does
+// not read at all, and WebP and APNG, whose stills it decodes and whose animations
 // it does not — an Accept that names a type invites it, and a server
 // that would answer with a working GIF answers an `image/webp` with an
 // animated WebP instead (WEBP.md § Accept). Wildcards stay: they are each
@@ -153,13 +153,16 @@ static const yonder_agent_preset_t kPresets[] = {
      {.hints = s_chrome_hints,
       .language = "en-US,en;q=0.9", .fresh_cache_control = "max-age=0", .keep_alive = true,
       .element_origin = true,   // Chrome 159, captured: scripts, modules, sheets, pictures; not media or fetch()
+      .poster_cors = true,      // Chrome 159, captured
       .post_origin = true,      // Chrome 159, captured: under no-referrer, and from https to loopback http
       .unload_asks = true,      // Chrome 159, captured: no header, and no unload
       // capture-01 (a navigation), -02 (style), -03 (script), -04 (image),
-      // -05 (fetch); a worker's script, workers/capture3.
+      // -05 (fetch); a worker's script, workers/capture3; a media
+      // element's, Chrome 159.
       .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
                  [WAY_DEST_STYLE] = "text/css,*/*;q=0.1", [WAY_DEST_SCRIPT] = "*/*",
-                 [WAY_DEST_IMAGE] = "image/*,*/*;q=0.8", [WAY_DEST_EMPTY] = "*/*", [WAY_DEST_WORKER] = "*/*"},
+                 [WAY_DEST_IMAGE] = "image/*,*/*;q=0.8", [WAY_DEST_EMPTY] = "*/*", [WAY_DEST_WORKER] = "*/*",
+                 [WAY_DEST_AUDIO] = "*/*", [WAY_DEST_VIDEO] = "*/*"},
       .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_BROWSER] = kChromeBrowser,
                 [WAY_ORDER_NO_CORS] = kChromeRequest,
                 [WAY_ORDER_CORS] = kChromeRequest, [WAY_ORDER_PREFLIGHT] = kChromePreflight,
@@ -167,23 +170,30 @@ static const yonder_agent_preset_t kPresets[] = {
       .h2 = &kChromeH2,
       .h2_weight = {[WAY_DEST_DOCUMENT] = 256, [WAY_DEST_STYLE] = 256, [WAY_DEST_SCRIPT] = 220,
                     [WAY_DEST_IMAGE] = 183, [WAY_DEST_EMPTY] = 220, [WAY_DEST_IFRAME] = 220,
-                    [WAY_DEST_BEACON] = 110},
-      // A beacon's line is Chrome 159's, captured; its weight is the one
-      // Chrome's own steps give u=4 (256, 220, 183 for u=0, 1, 2).
+                    [WAY_DEST_BEACON] = 110, [WAY_DEST_AUDIO] = 147, [WAY_DEST_VIDEO] = 147},
+      // A beacon's line and a media element's are Chrome 159's, captured (the
+      // second names no urgency, which is u=3's way of saying itself); their
+      // weights are the ones Chrome's own steps give (256, 220, 183, 147,
+      // 110 for u=0 to 4).
       .h2_priority = {[WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=0", [WAY_DEST_SCRIPT] = "u=1",
                       [WAY_DEST_IMAGE] = "u=2, i", [WAY_DEST_EMPTY] = "u=1, i",
-                      [WAY_DEST_IFRAME] = "u=1, i", [WAY_DEST_BEACON] = "u=4, i"}}},
+                      [WAY_DEST_IFRAME] = "u=1, i", [WAY_DEST_BEACON] = "u=4, i",
+                      [WAY_DEST_AUDIO] = "i", [WAY_DEST_VIDEO] = "i"}}},
     {"Firefox on Windows",
      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0",
      {.language = "en-US,en;q=0.9", .keep_alive = true,
       .priority = {[WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
                    [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
-                   [WAY_DEST_BEACON] = "u=6"},      // Firefox 161, captured
+                   // Firefox 161, captured:
+                   [WAY_DEST_BEACON] = "u=6", [WAY_DEST_AUDIO] = "u=4", [WAY_DEST_VIDEO] = "u=4"},
       // run1-overwritten/capture-09 (a navigation), -02 (style), -03
-      // (script), -04 (image), -05 (fetch).
+      // (script), -04 (image), -05 (fetch); a media element's, Firefox 161
+      // (less WebM and Ogg).
       .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
                  [WAY_DEST_STYLE] = "text/css,*/*;q=0.1", [WAY_DEST_SCRIPT] = "*/*",
-                 [WAY_DEST_IMAGE] = "image/png,image/*;q=0.8,*/*;q=0.5", [WAY_DEST_EMPTY] = "*/*"},
+                 [WAY_DEST_IMAGE] = "image/png,image/*;q=0.8,*/*;q=0.5", [WAY_DEST_EMPTY] = "*/*",
+                 [WAY_DEST_AUDIO] = "audio/wav,audio/*;q=0.9,video/*;q=0.6,*/*;q=0.5",
+                 [WAY_DEST_VIDEO] = "video/*;q=0.9,audio/*;q=0.6,*/*;q=0.5"},
       .order = {[WAY_ORDER_NAVIGATE] = kFirefoxNavigate, [WAY_ORDER_NO_CORS] = kFirefoxNoCors,
                 [WAY_ORDER_CORS] = kFirefoxCors, [WAY_ORDER_PREFLIGHT] = kFirefoxPreflight},
       .h2 = &kFirefoxH2,

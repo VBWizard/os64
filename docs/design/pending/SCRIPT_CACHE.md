@@ -109,8 +109,9 @@ Modules are fetched in mode `default` (HTML's "fetch a single module
 script"), so the measured pages take the first row.
 
 Not cached, booked: a response that came through a redirect (CACHE.md's
-permanent-redirect rule waits for a page that needs it), a range request,
-and anything but GET.
+permanent-redirect rule waits for a page that needs it), a range request
+(but a media element's first, `bytes=0-`: AUDIO_YONDER.md § As built
+(Y.2.3)), and anything but GET.
 
 ## 6. A hit, a stale entry, and the CORS path
 
