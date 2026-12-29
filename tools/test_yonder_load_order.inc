@@ -326,17 +326,19 @@ static void order_sheet_cases(void) {
  * is that instant whatever its scripts wait for. */
 static void order_written_marks_case(void) {
     static const char *const rests[]={"<script defer src=\"data:text/javascript,1\"><\\/script>","<script type=module>1<\\/script>"};
-    static char page[2048];
+    char js[1024];
     for(size_t i=0;i<sizeof(rests)/sizeof(*rests);i++) {
-        snprintf(page,sizeof(page),"<!DOCTYPE html><body><p id=out>-</p><iframe id=f></iframe><script>onload=function(){"
-                 "var d=document.getElementById('f').contentDocument;d.open();d.write('%s<p>x</p>');d.close();"
-                 "var w=d.defaultView,at=w.performance.timing.domInteractive;setTimeout(function(){var t=w.performance.timing;"
-                 "document.getElementById('out').textContent=at>0 && t.domInteractive===at && t.domContentLoadedEventStart>at ? 'once' : "
-                 "at+' '+t.domInteractive+' '+t.domContentLoadedEventStart},200)}</script>",rests[i]);
         fake_fetch_reset();
-        load_open(page);
-        for(int k=0;k<400;k++) { (void)fw_pass(); now_ms++; clock_us=(int64_t)now_ms*1000; }
-        order_is("a document its page wrote, ",i==0 ? "domInteractive, a deferred script" : "domInteractive, a module",true,"once");
+        load_open("<!DOCTYPE html><body><p id=out>-</p><iframe id=f></iframe><script>var at</script>");
+        bool settled=order_settle(0);
+        snprintf(js,sizeof(js),"var d=document.getElementById('f').contentDocument;d.open();d.write('%s<p>x</p>');d.close();"
+                 "at=d.defaultView.performance.timing.domInteractive",rests[i]);
+        (void)frames_js(js);
+        now_ms+=7; clock_us=(int64_t)now_ms*1000;
+        settled=order_settle(0) && settled;
+        (void)frames_js("var t=document.getElementById('f').contentWindow.performance.timing;document.getElementById('out').textContent="
+                        "at>0 && t.domInteractive===at && t.domContentLoadedEventStart>at ? 'once' : at+' '+t.domInteractive+' '+t.domContentLoadedEventStart");
+        order_is("a document its page wrote, ",i==0 ? "domInteractive, a deferred script" : "domInteractive, a module",settled,"once");
         load_drop();
     }
 }
