@@ -163,65 +163,61 @@ static void note_address_cases(void)
 }
 
 /* Each allocation refused in turn, the binding's and the engine's: a
- * refused step throws, leaves no exception behind it and queues no task,
- * and the step after the last refusal answers as one never refused. The
- * runtime's interrupt is off, as in wgpu_sweep_cases. */
+ * refused step throws, leaves no exception behind it and queues no task.
+ * The binding's are refused in one page, whose step after the last refusal
+ * answers as one never refused; the engine's a page each, as every step
+ * here queues a task or rejects a promise (engine_refusals). */
 static void note_sweep_cases(void)
 {
     static const struct { const char *name, *step; } kRows[] = {
         {"the constructor", "new globalThis.Notification('t',{actions:[],badge:'/b',body:'x',data:{a:[1]},dir:'rtl',icon:'/i',"
                             "image:'/m',lang:'fr',renotify:1,tag:'g',timestamp:5,vibrate:[1,2,3]}).vibrate.length"},
         {"a refused constructor", "(()=>{try{new globalThis.Notification('t',{actions:[{action:'a'}]})}catch(e){"
-                                  "if(!/title/.test(e.message))throw e;return 1}})()"},
+                                  "if(!(e instanceof TypeError))throw e;return 1}})()"},
         {"requestPermission", "globalThis.Notification.requestPermission(function(){}).then"},
         {"a refused requestPermission", "globalThis.Notification.requestPermission(5).then"},
     };
     for (size_t row = 0; row < sizeof(kRows) / sizeof(kRows[0]); row++) {
-        for (int side = 0; side < 2; side++) {
-            p2b_ms = 100;
-            os64_dom_options_t options = p2b_options("https://page.test/");
-            DomFixture f = fixture_new(&options);
-            if (!fixture_ready(&f)) return;
-            JSContext *ctx = gpu_context(&f);
-            JS_SetInterruptHandler(JS_GetRuntime(ctx), NULL, NULL);
-            os64_js_outcome_t out;
-            char source[480], label[160];
-            snprintf(source, sizeof(source), "globalThis.held=Object.create(Function.prototype);(function(){return %s})",
-                     kRows[row].step);
-            JSValue step = JS_Eval(ctx, source, strlen(source), "notification sweep", JS_EVAL_TYPE_GLOBAL);
-            size_t refused = 0;
-            bool quiet = true, queued = false, done = false;
-            for (size_t cut = 1; cut < 60000 && !done; cut++) {
-                if (side != 0) cut_arm(&engine_cut, attempts + cut);
-                else cut_arm(&binding_cut, dom_attempts + cut);
-                JSValue value = JS_Call(ctx, step, JS_UNDEFINED, 0, NULL);
-                bool met = side != 0 ? cut_end(&engine_cut) : cut_end(&binding_cut);
-                bool threw = JS_IsException(value);
-                if (threw) JS_FreeValue(ctx, JS_GetException(ctx));
-                if (met) refused++;
-                quiet = quiet && !JS_HasException(ctx);
-                queued = queued || (threw && os64_dom_message_next(f.binding) != UINT64_MAX);
-                JS_FreeValue(ctx, value);
-                for (int i = 0; i < 4 && os64_dom_message_fire(f.binding, &out); i++) {}
-                done = !met;
-            }
-            JSValue last = JS_Call(ctx, step, JS_UNDEFINED, 0, NULL);
-            snprintf(label, sizeof(label), "notification sweep: %s, the %s's allocations refused", kRows[row].name,
-                     side != 0 ? "engine" : "binding");
-            if (!done || !quiet || queued || JS_IsException(last)) {
-                JSValue thrown = JS_GetException(ctx);
-                const char *why = JS_ToCString(ctx, thrown);
-                fprintf(stderr, "%s: done %d quiet %d queued %d last %d %s\n", label, done, quiet, queued,
-                        JS_VALUE_GET_TAG(last), why != NULL ? why : "?");
-                JS_FreeCString(ctx, why);
-                JS_FreeValue(ctx, thrown);
-            }
-            check(done && quiet && !queued && !JS_IsException(last) && !JS_IsUndefined(last), label);
-            printf("%s %zu times\n", label, refused);
-            JS_FreeValue(ctx, last);
-            JS_FreeValue(ctx, step);
-            fixture_free(&f);
+        char source[480], label[160];
+        p2b_ms = 100;
+        os64_dom_options_t options = p2b_options("https://page.test/");
+        snprintf(label, sizeof(label), "notification sweep: %s, the engine's allocations refused", kRows[row].name);
+        engine_refusals(&options, label, kRows[row].step);
+        DomFixture f = fixture_new(&options);
+        if (!fixture_ready(&f)) return;
+        JSContext *ctx = gpu_context(&f);
+        os64_js_outcome_t out;
+        snprintf(source, sizeof(source), "(function(){return %s})", kRows[row].step);
+        JSValue step = JS_Eval(ctx, source, strlen(source), "notification sweep", JS_EVAL_TYPE_GLOBAL);
+        size_t refused = 0;
+        bool quiet = true, queued = false, done = false;
+        for (size_t cut = 1; cut < 60000 && !done; cut++) {
+            cut_arm(&binding_cut, dom_attempts + cut);
+            JSValue value = JS_Call(ctx, step, JS_UNDEFINED, 0, NULL);
+            bool met = cut_end(&binding_cut), threw = JS_IsException(value);
+            if (threw) JS_FreeValue(ctx, JS_GetException(ctx));
+            if (met) refused++;
+            quiet = quiet && !JS_HasException(ctx);
+            queued = queued || (threw && os64_dom_message_next(f.binding) != UINT64_MAX);
+            JS_FreeValue(ctx, value);
+            for (int i = 0; i < 4 && os64_dom_message_fire(f.binding, &out); i++) {}
+            done = !met;
         }
+        JSValue last = JS_Call(ctx, step, JS_UNDEFINED, 0, NULL);
+        snprintf(label, sizeof(label), "notification sweep: %s, the binding's allocations refused", kRows[row].name);
+        if (!done || !quiet || queued || JS_IsException(last)) {
+            JSValue thrown = JS_GetException(ctx);
+            const char *why = JS_ToCString(ctx, thrown);
+            fprintf(stderr, "%s: done %d quiet %d queued %d last %d %s\n", label, done, quiet, queued,
+                    JS_VALUE_GET_TAG(last), why != NULL ? why : "?");
+            JS_FreeCString(ctx, why);
+            JS_FreeValue(ctx, thrown);
+        }
+        check(done && quiet && !queued && !JS_IsException(last) && !JS_IsUndefined(last), label);
+        printf("%s %zu times\n", label, refused);
+        JS_FreeValue(ctx, last);
+        JS_FreeValue(ctx, step);
+        fixture_free(&f);
     }
 }
 

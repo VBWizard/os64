@@ -1,0 +1,31 @@
+# WPT's notifications in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh notifications --update
+# rewrites [passing]. Chrome 159 with notifications blocked, served the same
+# pages, stops in the setup of the excluded ones too. Beyond them it fails
+# two of constructor-basic (`silent` reads false where the test wants null)
+# and historical (it has `vibrate`), and so does this browser, on purpose.
+[required]
+constructor-invalid.https.html	Called the notification constructor with no arguments.
+constructor-non-secure.html	new Notification calls onerror in non-secure contexts
+permission.html	Checked the Notification.permission property.
+permissions-non-secure.html	Notification.permission must be called from a secure context
+permissions-non-secure.html	Notification.requestPermission must be called from a secure context
+[excluded]
+cross-origin-nested.tentative.https.sub.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+cross-origin-same-site-request.tentative.https.sub.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+cross-origin-serviceworker.tentative.https.sub.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+event-onclose.https.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+event-onshow.https.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+fetch-url-resolve.https.window.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+getnotifications-across-processes.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+icon-fetch.tentative.https.window.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+instance.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+lang.https.html	a permission still to be asked for, which this browser never has (NOTIFICATION.md)
+registration-association.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+shownotification-window.https.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+shownotification-without-permission.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+shownotification.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+tag.https.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+worker-gc.https.window.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+[passing]
