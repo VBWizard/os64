@@ -73,7 +73,7 @@ static void module_dynamic_case(void) {
         "<script>var s=document.createElement('script');s.type='module';"
         "s.textContent=\"note('connected ' + (this === undefined ? 'module' : 'classic'))\";"
         "document.body.appendChild(s)</script>");
-    check(loop_settle() && g.page.tree!=NULL && script_rebuild(),"modules: the page with a dynamic import arrives");
+    check(loop_load() && g.page.tree!=NULL && script_rebuild(),"modules: the page with a dynamic import arrives");
     const char *out=element_text("out");
     /* A module's `this` is undefined, a classic script's the window: the
      * connected script ran as the module its `type` property made it. */

@@ -60,9 +60,9 @@ mutants = [
      '(d_timer_number(dom) < message->number || before == 0)', DOM),
     # A page's turn and a frame's
     ('the-turn-does-not-look', YONDER,
-     '    (void)yonder_scripts_task_due(host, now, &number);\n', '    (void)number;\n', PAGE),
+     '    (void)yonder_scripts_task_due(host, now, &number);\n    task_source_t src', '    (void)number;\n    task_source_t src', PAGE),
     ('a-frames-turn-does-not-look', YONDER,
-     '    (void)yonder_frame_task_due(f, now, &number);\n', '    (void)number;\n', PAGE),
+     '    (void)yonder_frame_task_due(f, now, &number);\n    *what = "script";', '    (void)number;\n    *what = "script";', PAGE),
     ('a-window-message-before-every-other', YONDER,
      'if (link < own && link < worker) {', 'if (link < YONDER_NEVER) {', WINDOWS),
     ('a-worker-message-before-the-pages-own', YONDER,

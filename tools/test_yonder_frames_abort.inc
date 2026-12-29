@@ -99,7 +99,7 @@ static void frames_abort_cases(void) {
     fa_settle();
     a=frames_of(&g.page,"a");
     yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
-    check(a!=NULL && a->frame_aborted && m!=NULL && !yonder_scripts_deferring(m) && !yonder_scripts_pending(m) &&
+    check(a!=NULL && a->frame_aborted && m!=NULL && yonder_scripts_deferred(m)==LOAD_SCRIPT_NONE && !yonder_scripts_pending(m) &&
           fa_kid("[w.L.indexOf('m')>=0,w.L.indexOf('d')>=0,w.document.readyState].join()","true,false,complete"),
           "frame abort: the deferred module never runs, the async one does, and nothing waits");
     frames_load_drop();

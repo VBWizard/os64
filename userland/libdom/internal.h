@@ -1519,7 +1519,7 @@ struct os64_dom {
      * carry (members.c). */
     uint32_t nonce_slots;
     /* P1-Da, the document's state (document.c): its readiness, moved by
-     * the host's DOMContentLoaded and load dispatches; the referrer the
+     * the host (os64_dom_interactive, load's dispatch); the referrer the
      * host gave, the binding's own copy (NULL for none); the script
      * element the host says is running, held; and CustomEvent's
      * prototype (event.c). `reopened` counts the document open steps run
