@@ -426,22 +426,40 @@ static void lv_widgets_case(void) {
 }
 
 /* THROUGH A FRAME'S WINDOW a handler finds the same doors shut, a frame it
- * makes there included, and what it sends goes out. */
+ * makes there included, and what it sends goes out: a frame with a script of
+ * its own, whose window is there before the page is left, and one with none,
+ * whose window the handler is the first to ask for. A picture it puts in a
+ * frame goes out although the handler then has the frame laid out, which
+ * gathers the frame's pictures again. */
 static void lv_through_frame_case(void) {
     if (!s_frames_switch) return;
-    lv_page("<iframe id=a srcdoc='<p>f</p>'></iframe><script>"
+    static const char *const kFrames[]={"<iframe id=a srcdoc='<p>f</p>'></iframe>",
+                                        "<iframe id=a srcdoc='<script>var own=1</script><p>f</p>'></iframe>"};
+    for (int i=0;i<2;i++) {
+        char page[1400], rule[200];
+        snprintf(page,sizeof(page),"%s<script>"
             "function tried(w){var x=new w.XMLHttpRequest;x.open('GET','/sync',false);var said;"
             "try{x.send();said='sent'}catch(e){said=e.name}return String(w.open('/popped'))+' '+said}"
             "onpagehide=function(){var w=frames[0],said=tried(w);w.fetch('/ff');"
+            "var p=w.document.createElement('img');p.src='/laid.gif';w.document.body.appendChild(p);"
+            "var wide=w.document.body.offsetWidth>0;"
             "var n=document.createElement('iframe');document.body.appendChild(n);"
-            "navigator.sendBeacon('/b',said+'|'+tried(n.contentWindow))}</script>",&s_window_identity,NULL,NULL);
-    frames_scripts_settle();
-    fake_answer(NULL,"http://fixture.test/ff",200,"","");
-    lv_go("<p>two</p>","http://fixture.test/two",false);
-    lv_is(lv_sent(),"null NetworkError|null NetworkError","a frame's own open and synchronous request");
-    check(ol_sent("GET","http://fixture.test/ff",NULL)==1 && ol_sent("GET","http://fixture.test/sync",NULL)==0,
-          "leaving: a frame's fetch outlives them both");
-    lv_close();
+            "navigator.sendBeacon('/b',said+'|'+tried(n.contentWindow)+'|'+wide)}</script>",kFrames[i]);
+        lv_page(page,&s_window_identity,NULL,NULL);
+        frames_scripts_settle();
+        fake_answer(NULL,"http://fixture.test/ff",200,"","");
+        fake_answer(NULL,"http://fixture.test/laid.gif",200,"Content-Type: image/gif\r\n","GIF89a");
+        lv_go("<p>two</p>","http://fixture.test/two",false);
+        const char *who=i==0 ? "a frame with no script" : "a frame with a script";
+        snprintf(rule,sizeof(rule),"%s: its own open and synchronous request",who);
+        lv_is(lv_sent(),"null NetworkError|null NetworkError|true",rule);
+        snprintf(rule,sizeof(rule),"leaving: %s: its fetch outlives them both",who);
+        check(ol_sent("GET","http://fixture.test/ff",NULL)==1 && ol_sent("GET","http://fixture.test/sync",NULL)==0,rule);
+        snprintf(rule,sizeof(rule),"leaving: %s: a picture put in it and laid out, sent %d times of 1",who,
+                 ol_sent("GET","http://fixture.test/laid.gif",NULL));
+        check(ol_sent("GET","http://fixture.test/laid.gif",NULL)==1,rule);
+        lv_close();
+    }
 }
 
 /* A PAGE NEVER SHOWN hears them when its scripts ran: one still arriving

@@ -16,8 +16,8 @@
  * global's miss). */
 static JSClassID window_names_slot, global_prototype_slot;
 
-/* The first child with a name decides whether that name is supported. A
- * later same-origin duplicate cannot make an earlier foreign child visible. */
+/* The first child called a name decides whether the name gives a child
+ * (window_child_given): one it does not give hides a later duplicate. */
 static DBrowsingContext *window_named_child(os64_dom_t *dom, const char *name, size_t length)
 {
     DBrowsingContext *context = window_document_context(dom);
@@ -28,11 +28,12 @@ static DBrowsingContext *window_named_child(os64_dom_t *dom, const char *name, s
 
 /* Whether the key names something: an element of the document tree (how
  * many, in `count`), or a frame, which comes first (HTML § 7.2.2.3). Without
- * a hook a frame is a child context (in `child`), visible when same-origin.
- * With one it is the document tree's frame of that name
- * (window_frame_by_name): its live context in `child`, under the same rule,
- * or the iframe no context holds yet in `frame`, which is visible, since the
- * context the hook makes for it is the page's to know. The key's text is
+ * a hook a frame is a child context (in `child`). With one it is the
+ * document tree's frame of that name (window_frame_by_name): its live
+ * context in `child`, or the iframe no context holds yet in `frame`, which
+ * is visible, since the context the hook makes for it is the page's to
+ * know. A live child its name does not give (window_child_given) is left
+ * out of `child`, and the elements answer. The key's text is
  * made only for a document that has a child or a frame name to ask. -1 with
  * an exception pending. */
 static int window_names_supplied(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, uint32_t *count,
@@ -56,8 +57,8 @@ static int window_names_supplied(os64_dom_t *dom, JSContext *ctx, DWindowKey *ke
         if (window_frame_by_name(ctx, context, key->text, key->length, child, frame) < 0) return -1;
         if (*frame) return 1;
     }
-    return *count || (*child && dom->binding_origin && (*child)->window->binding_origin &&
-                      way_origin_same(dom->binding_origin, (*child)->window->binding_origin));
+    if (*child && !window_child_given(context, *child)) *child = NULL;
+    return *count || *child;
 }
 
 /* Visibility inspects own descriptors, never getters. Named-properties objects
