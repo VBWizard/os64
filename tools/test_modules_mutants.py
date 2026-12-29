@@ -2,8 +2,8 @@
 """One deliberate break at a time to slice 3's ES modules — libjs's module
 entry, yonder's module map, the script host's ordering and its error
 reporting, the module preloads and the relList a loader asks before it
-preloads — and to the import maps after them, against the harnesses that
-hold each rule: a mutant is CAUGHT
+preloads — to the import maps after them, and to import.meta.resolve,
+against the harnesses that hold each rule: a mutant is CAUGHT
 when one of its harnesses fails, MISSED when they all pass, which means a
 test is missing and gets written. A build failure is neither.
 
@@ -32,6 +32,7 @@ YONDER_C = 'userland/apps/yonder/yonder.c'
 WINDOW_C = 'userland/libdom/window.c'
 REPORT_C = 'userland/libdom/report.c'
 MIXIN_C = 'userland/libdom/mixin.c'
+CLASSIC_C = 'userland/libdom/classic.c'
 IMPORTMAP_C = 'userland/apps/yonder/importmap.c'
 LIBDOM_MAP_C = 'userland/libdom/importmap.c'
 RESOLVE_C = 'userland/libpage/resolve.c'
@@ -47,8 +48,8 @@ mutants = [
     ('compile-resolves', RUNTIME_C,
      'JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY | JS_EVAL_FLAG_NO_RESOLVE);',
      'JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);', (JS,)),
-    ('meta-is-the-name', RUNTIME_C, 'module_meta(runtime->context, JS_VALUE_GET_PTR(value), url != NULL ? url : name) < 0',
-     'module_meta(runtime->context, JS_VALUE_GET_PTR(value), url != NULL ? name : name) < 0', (JS,)),
+    ('meta-is-the-name', RUNTIME_C, 'JS_VALUE_GET_PTR(value), name, url != NULL ? url : name) < 0',
+     'JS_VALUE_GET_PTR(value), name, name) < 0', (JS,)),
     ('module-rejection-unhandled', RUNTIME_C, '    struct os64_js_module *module = handled ? NULL : module_of(runtime, promise);',
      '    struct os64_js_module *module = handled ? NULL : module_of(runtime, promise) != NULL ? NULL : NULL;', (JS,)),
     ('module-failure-unreported', RUNTIME_C,
@@ -295,6 +296,28 @@ mutants = [
      "        for (const char *p = target; *p != '\\0' && at + 4 < 2 * 8192 + 16; p++) {", (SCRIPTS,)),
     ('static-import-url-kept', MODULES_C, '    os64_free(url);\n    if (!depend(m, from, dep))',
      '    if (!depend(m, from, dep))', (SCRIPTS,)),
+    # import.meta.resolve: the function, its words, and the census of import.meta
+    ('meta-resolve-by-its-url', RUNTIME_C, ': JS_NewString(context, name);\n    JSValue resolve',
+     ': JS_NewString(context, url);\n    JSValue resolve', (JS,)),
+    ('meta-resolve-in-the-callers-realm', RUNTIME_C, 'JS_NewCFunctionDataOwnRealm(context, meta_resolve,',
+     'JS_NewCFunctionData(context, meta_resolve,', (SCRIPTS,)),
+    ('meta-resolve-nameless', RUNTIME_C, 'JS_NewString(context, "resolve"), JS_PROP_CONFIGURABLE',
+     'JS_NewString(context, ""), JS_PROP_CONFIGURABLE', (JS,)),
+    ('meta-resolve-nul-ends-it', RUNTIME_C, "        if (text[i] == '\\0') {", "        if (text[i] == '\\0') break;\n        if (false) {", (JS,)),
+    ('meta-resolve-surrogate-kept', RUNTIME_C, '(uint8_t)text[i + 1] >= 0xA0', '(uint8_t)text[i + 1] >= 0xC0', (JS,)),
+    ('meta-resolve-hangul-lost', RUNTIME_C, '(uint8_t)text[i + 1] >= 0xA0', '(uint8_t)text[i + 1] >= 0x80', (JS,)),
+    ('meta-resolve-host-words-lost', RUNTIME_C, '    else if (why != NULL) whole_throw(context, "%s", why);\n', '', (JS,)),
+    ('meta-resolve-no-map', MODULES_C, 'yonder_import_map_resolve_by(m->imports, m->mods[i].base,',
+     'yonder_import_map_resolve_by(NULL, m->mods[i].base,', (SCRIPTS,)),
+    ('meta-resolve-by-its-name', MODULES_C, 'yonder_import_map_resolve_by(m->imports, m->mods[i].base,',
+     'yonder_import_map_resolve_by(m->imports, base,', (SCRIPTS,)),
+    ('meta-resolve-null-is-backtracking', MODULES_C, 'block.null ? OS64_JS_WORDS_META_NULL', 'false ? OS64_JS_WORDS_META_NULL',
+     (SCRIPTS,)),
+    ('meta-resolve-base-unsaid', MODULES_C, ': relative ? OS64_JS_WORDS_META_BASE', ': false ? OS64_JS_WORDS_META_BASE', (SCRIPTS,)),
+    ('meta-resolve-blocker-unnamed', IMPORTMAP_C, '(yonder_specifier_block_t){copy(normalized), by->key,',
+     '(yonder_specifier_block_t){copy(normalized), normalized,', (SCRIPTS,)),
+    ('meta-unmarked', RUNTIME_C, '    if (defined >= 0) JS_SetMemberMissHeard(meta, true);\n', '', (SCRIPTS,)),
+    ('meta-unnamed', CLASSIC_C, '    return none ? &kImportMeta : NULL;', '    return NULL;', (SCRIPTS,)),
 ]
 
 caught, missed, unbuilt = [], [], []
