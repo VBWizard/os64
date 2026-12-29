@@ -5344,17 +5344,93 @@ JS_PUBLIC void os64_js_cancel(os64_js_runtime_t *runtime)
 
 /* ── Modules (CONTRACT.md § Modules) ─────────────────────────────────── */
 
-/* import.meta.url: the module's name, which is its URL. */
-static int module_meta(JSContext *context, JSModuleDef *m, const char *name)
+#include "words.inc"
+
+/* The specifier a page gave, as the host's C string (js_malloc'd, NULL with
+ * the conversion's throw). A lone surrogate, three bytes the engine writes
+ * for it, is U+FFFD, as a URL's parse reads it. A NUL is C0 80, which no
+ * other text makes, since what a parse makes of one depends on where it is:
+ * the host's to say. */
+static char *specifier_text(JSContext *context, JSValueConst value)
+{
+    size_t length, at = 0;
+    const char *text = JS_ToCStringLen(context, &length, value);
+    if (text == NULL) return NULL;
+    size_t nuls = 0;
+    for (size_t i = 0; i < length; i++) nuls += text[i] == '\0';
+    char *out = js_malloc(context, length + nuls + 1);
+    for (size_t i = 0; out != NULL && i < length; i++) {
+        if (text[i] == '\0') {
+            os64_memcpy(out + at, "\xC0\x80", 2);
+            at += 2;
+        } else if ((uint8_t)text[i] == 0xED && i + 2 < length && (uint8_t)text[i + 1] >= 0xA0) {
+            os64_memcpy(out + at, "\xEF\xBF\xBD", 3);
+            at += 3;
+            i += 2;
+        } else {
+            out[at++] = text[i];
+        }
+    }
+    if (out != NULL) out[at] = '\0';
+    JS_FreeCString(context, text);
+    return out;
+}
+
+/* HTML's import.meta.resolve(specifier), for the module whose name `data`
+ * holds: the host's answer (os64_js_module_loader_t's `meta`), asked of
+ * the loader of the realm that made the function, whoever calls it. */
+static JSValue meta_resolve(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                            JSValue *data)
+{
+    (void)self; (void)argc; (void)magic;
+    char *specifier = specifier_text(context, argv[0]);
+    if (specifier == NULL) return JS_EXCEPTION;
+    const char *base = JS_ToCString(context, data[0]);
+    if (base == NULL) {
+        js_free(context, specifier);
+        return JS_EXCEPTION;
+    }
+    /* Looked for after the conversion, which may run a page's toString. */
+    os64_js_realm_t *realm = realm_for_context(JS_GetRuntimeOpaque(JS_GetRuntime(context)), context);
+    char *why = NULL;
+    char *url = realm != NULL && realm->loader.meta != NULL
+        ? realm->loader.meta(realm->loader.opaque, base, specifier, &why) : NULL;
+    JSValue answer = JS_EXCEPTION;
+    if (url != NULL) answer = JS_NewString(context, url);
+    else if (why != NULL) whole_throw(context, "%s", why);
+    else words_throw(context, OS64_JS_WORDS_META_SPECIFIER, specifier);
+    os64_free(url);
+    os64_free(why);
+    JS_FreeCString(context, base);
+    js_free(context, specifier);
+    return answer;
+}
+
+/* The module's import.meta (HTML's host-defined properties, in its order):
+ * `url`, and `resolve`, which answers for the module `name`, the name the
+ * loader knows it by. The object is marked for the member census
+ * (JS_SetMemberMissHeard), so a host that listens hears what a page finds
+ * missing on it. */
+static int module_meta(JSContext *context, JSModuleDef *m, const char *name, const char *url)
 {
     JSValue meta = JS_GetImportMeta(context, m);
     if (JS_IsException(meta)) return -1;
-    int defined = JS_DefinePropertyValueStr(context, meta, "url", JS_NewString(context, name), JS_PROP_C_W_E);
+    int defined = JS_DefinePropertyValueStr(context, meta, "url", JS_NewString(context, url), JS_PROP_C_W_E);
+    JSValue base = defined < 0 ? JS_EXCEPTION : JS_NewString(context, name);
+    JSValue resolve = JS_IsException(base) ? JS_EXCEPTION
+        : JS_NewCFunctionDataOwnRealm(context, meta_resolve, 1, 0, 1, (JSValueConst *)&base);
+    JS_FreeValue(context, base);
+    if (!JS_IsException(resolve) &&
+        JS_DefinePropertyValueStr(context, resolve, "name", JS_NewString(context, "resolve"), JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(context, resolve);
+        resolve = JS_EXCEPTION;
+    }
+    defined = JS_IsException(resolve) ? -1
+        : JS_DefinePropertyValueStr(context, meta, "resolve", resolve, JS_PROP_C_W_E);
+    if (defined >= 0) JS_SetMemberMissHeard(meta, true);
     JS_FreeValue(context, meta);
     return defined < 0 ? -1 : 0;
 }
-
-#include "words.inc"
 
 /* The engine's normaliser: the host's resolve, its answer moved into the
  * engine's allocator, which frees it. A specifier that names nothing
@@ -5440,7 +5516,7 @@ static JSModuleDef *module_load(JSContext *context, const char *name, void *opaq
     js_free(context, copy);
     if (JS_IsException(value)) return NULL;
     JSModuleDef *m = JS_VALUE_GET_PTR(value);
-    int meta = module_meta(context, m, name);
+    int meta = module_meta(context, m, name, name);
     JS_FreeValue(context, value);
     return meta < 0 ? NULL : m;
 }
@@ -5614,7 +5690,7 @@ static os64_js_status_t module_compile(os64_js_realm_t *realm, const char *calle
     ledger_end(runtime);
     js_free_rt(runtime->engine, copy);
     if (!JS_IsException(value) &&
-        module_meta(realm->context, JS_VALUE_GET_PTR(value), url != NULL ? url : name) < 0) {
+        module_meta(realm->context, JS_VALUE_GET_PTR(value), name, url != NULL ? url : name) < 0) {
         JS_FreeValue(realm->context, value);
         value = JS_EXCEPTION;
     }

@@ -5024,9 +5024,15 @@ static void module_cases(void)
     os64_js_outcome_t outcome;
     os64_js_runtime_t *runtime = task_fixture(&config, "globalThis.order = '';");
     if (!runtime) return;
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, NULL};
     check(os64_js_set_module_loader(runtime, "other-abi", &loader, &outcome) == OS64_JS_ABI_MISMATCH &&
           os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK, "a module loader is set");
+    /* The runtime copies the struct whole, so its layout is the identifier's:
+     * a host built when it had no `meta` is refused. */
+    check(sizeof(loader) == 40 &&
+          os64_js_set_module_loader(runtime, "os64-js/9;quickjs=2026-06-04;lp64;value=16;limb=64;atomics=0", &loader,
+                                    &outcome) == OS64_JS_ABI_MISMATCH,
+          "a loader of another layout is of another ABI identifier");
     JSValue raw = JS_Eval(task_context, "1", 1, "raw", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_NO_RESOLVE);
     check(JS_IsException(raw), "the engine refuses NO_RESOLVE outside a compiled-only module");
     JS_FreeValue(task_context, JS_GetException(task_context));
@@ -5320,7 +5326,7 @@ static void import_call_cases(void)
     os64_js_runtime_t *runtime = task_fixture(&config,
         "globalThis.said = ''; globalThis.hear = e => { said += e.name + ': ' + e.message + '|'; };");
     if (!runtime) return;
-    const os64_js_module_loader_t loader = {NULL, import_call_resolve, import_call_source, import_call_baseless};
+    const os64_js_module_loader_t loader = {NULL, import_call_resolve, import_call_source, import_call_baseless, NULL};
     import_realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &outcome);
     os64_js_import_call_t call;
     os64_js_realm_import_call(import_realm, &call);
@@ -5369,6 +5375,98 @@ static void import_call_cases(void)
     task_context = NULL;
     import_realm = NULL;
 }
+/* import.meta.resolve: the function's shape, and what the host's `meta` is
+ * asked for each argument and says back. */
+static char meta_asks[512];
+static char *meta_answer(void *opaque, const char *base, const char *specifier, char **why)
+{
+    check(opaque == module_store, "import.meta.resolve asks with the loader's own opaque");
+    size_t at = strlen(meta_asks);
+    snprintf(meta_asks + at, sizeof(meta_asks) - at, "%s<%s>", strrchr(base, '/'), specifier);
+    if (!strncmp(specifier, "why", 3)) {
+        *why = os64_malloc(strlen(specifier) + 1);
+        if (*why != NULL) strcpy(*why, specifier);
+        return NULL;
+    }
+    return module_resolve(opaque, base, specifier);
+}
+static void module_meta_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = task_fixture(&config,
+        "globalThis.said = ''; globalThis.metas = {};"
+        "globalThis.tell = (m, ...a) => { try { said = 'answers ' + m(...a); } catch (e) { said = e.name + ': ' + e.message; } };");
+    if (!runtime) return;
+    os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, meta_answer};
+    check(os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK, "a loader that answers meta");
+    static const char source[] = "metas[import.meta.url] = import.meta;";
+    os64_js_module_t *a = NULL, *b = NULL;
+    check(os64_js_module_compile(runtime, OS64_JS_ABI_ID, source, strlen(source), "https://m.test/dir/a#1",
+                                 "https://m.test/a", &a, &outcome) == OS64_JS_OK &&
+          os64_js_module_compile(runtime, OS64_JS_ABI_ID, source, strlen(source), "https://m.test/b", NULL, &b,
+                                 &outcome) == OS64_JS_OK &&
+          module_task(runtime, a, &outcome) == OS64_JS_OK && module_task(runtime, b, &outcome) == OS64_JS_OK,
+          "two modules hand out their import.meta");
+    static const struct { const char *run, *said, *asked, *what; } rows[] = {
+        {"const A = metas['https://m.test/a'], R = A.resolve, d = Object.getOwnPropertyDescriptor(A, 'resolve');"
+         "globalThis.A = A; globalThis.R = R;"
+         "said = [Object.getOwnPropertyNames(A), Object.getPrototypeOf(A), d.writable, d.enumerable, d.configurable, "
+         "R.name, R.length, Object.getOwnPropertyNames(R), Object.getPrototypeOf(R) === Function.prototype, "
+         "R === A.resolve, R === metas['https://m.test/b'].resolve, String(R).replace(/\\s+/g, ' ')].join('|')",
+         "url,resolve||true|true|true|resolve|1|length,name|true|true|false|function resolve() { [native code] }", "",
+         "import.meta holds url then resolve, a plain function of one argument, one a module"},
+        {"said = [R, new Proxy(R, {construct: () => ({})})].map(f => { try { new f('./x'); return 'made'; } "
+         "catch (e) { return e.name; } }).join()", "TypeError,TypeError", "", "it is no constructor"},
+        {"tell(R, './x')", "answers https://m.test/dir/x", "/a#1<./x>",
+         "it asks for the module by the name it was compiled under, not its import.meta.url"},
+        {"A.url = 'https://m.test/z/'; tell(s => R.call(metas['https://m.test/b'], s, 'https://m.test/q/'), './x')",
+         "answers https://m.test/dir/x", "/a#1<./x>", "its receiver, a second argument and a written url change nothing"},
+        {"tell(metas['https://m.test/b'].resolve, './x')", "answers https://m.test/x", "/b<./x>", "another module's own"},
+        {"tell(R)", "TypeError: cannot resolve module specifier 'undefined'", "/a#1<undefined>", "no argument is undefined"},
+        {"tell(R, null)", "TypeError: cannot resolve module specifier 'null'", "/a#1<null>", "null is its text"},
+        {"tell(R, {toString() { return './t'; }})", "answers https://m.test/dir/t", "/a#1<./t>", "an object is its toString"},
+        {"tell(R, {toString() { throw RangeError('mine'); }})", "RangeError: mine", "", "a toString's throw is the call's"},
+        {"tell(R, Symbol('./x'))", "TypeError: cannot convert symbol to string", "", "a Symbol is a TypeError"},
+        {"tell(R, './a\\ud800b\\udc00\\ud83d\\ude00')", "answers https://m.test/dir/a\xEF\xBF\xBD" "b\xEF\xBF\xBD\xF0\x9F\x98\x80",
+         "/a#1<./a\xEF\xBF\xBD" "b\xEF\xBF\xBD\xF0\x9F\x98\x80>", "a lone surrogate is U+FFFD and a pair is its character"},
+        {"tell(R, './\\ud7ff\\ue000')", "answers https://m.test/dir/\xED\x9F\xBF\xEE\x80\x80",
+         "/a#1<./\xED\x9F\xBF\xEE\x80\x80>", "the characters either side of the surrogates are themselves"},
+        {"tell(R, './a\\0b\\0')", "answers https://m.test/dir/a\xEF\xBF\xBD" "b\xEF\xBF\xBD", "/a#1<./a\xC0\x80" "b\xC0\x80>",
+         "a NUL is the host's to read, inside and at the end"},
+        {"tell(R, 'why\\0\\0'); said = String(said === 'TypeError: why\\ufffd\\ufffd')", "true", "/a#1<why\xC0\x80\xC0\x80>",
+         "and U+FFFD in the host's words"},
+        {"tell(R, 'why not')", "TypeError: why not", "/a#1<why not>", "the host's words are the TypeError's"},
+        {"const w = 'why ' + 'x'.repeat(400); tell(R, w); said = String(said === 'TypeError: ' + w); ", "true", NULL,
+         "long ones whole"},
+        {"delete A.resolve; said = String('resolve' in A)", "false", "", "it can be deleted"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        meta_asks[0] = '\0';
+        char script[1200];
+        snprintf(script, sizeof(script), "{%s}", rows[i].run);
+        check(os64_js_run(runtime, script, strlen(script), "https://m.test/s.js", &outcome) == OS64_JS_OK &&
+              import_calls_said(runtime, rows[i].said) &&
+              (rows[i].asked == NULL || !strcmp(meta_asks, rows[i].asked)), rows[i].what);
+    }
+    /* A host with no answer to give, and none set. */
+    loader.meta = NULL;
+    static const char ask[] = "tell(R, './x')";
+    check(JS_SetErrorDialect(task_context, JS_ERROR_DIALECT_V8) == 0 &&
+          os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK &&
+          os64_js_run(runtime, ask, strlen(ask), "https://m.test/s.js", &outcome) == OS64_JS_OK &&
+          import_calls_said(runtime, "TypeError: Failed to resolve module specifier ./x: Relative references must "
+                                     "start with either \"/\", \"./\", or \"../\"."),
+          "a loader with no meta answers no specifier");
+    check(os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, NULL, &outcome) == OS64_JS_OK &&
+          os64_js_run(runtime, ask, strlen(ask), "https://m.test/s.js", &outcome) == OS64_JS_OK &&
+          import_calls_said(runtime, "TypeError: Failed to resolve module specifier ./x: Relative references must "
+                                     "start with either \"/\", \"./\", or \"../\"."),
+          "nor does a function kept past its loader");
+    os64_js_destroy(runtime);
+    fixture_runtime = NULL;
+    task_context = NULL;
+}
 /* A graph's every module compiled, uncut: a compile under memory pressure
  * is DEBTS' 0011b row (resolve_labels), which this sweep is not about, so
  * the dynamic import's target is compiled too and the run's loader never
@@ -5376,7 +5474,7 @@ static void import_call_cases(void)
 static void module_scenario_compile(os64_js_runtime_t *runtime, os64_js_module_t **graph)
 {
     os64_js_outcome_t outcome;
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, NULL};
     os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome);
     static const char *const names[] = {"https://m.test/a.js", "https://m.test/b.js", "https://m.test/lazy.js",
                                         "https://m.test/dyn.js", "https://m.test/entry.js"};
@@ -5907,7 +6005,7 @@ static os64_js_runtime_t *module_bytecode_fixture(void)
     os64_js_config_t config = fixture_config();
     os64_js_outcome_t outcome;
     os64_js_runtime_t *runtime = task_fixture(&config, "globalThis.order = '';");
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, NULL};
     if (runtime != NULL) os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome);
     return runtime;
 }
@@ -7563,6 +7661,7 @@ int main(int argc, char **argv)
     script_host_cases();
     module_cases();
     import_call_cases();
+    module_meta_cases();
     module_sweep_cases();
     module_species_cases();
     module_watch_sweep_cases();

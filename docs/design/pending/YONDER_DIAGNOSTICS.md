@@ -169,8 +169,13 @@ name is a missing datum), and the language's own (an array, a promise).
 An object a page made with `Object.create` over a platform prototype is
 heard as an instance, since the engine sees only its immediate prototype;
 a page's subclass's instance, whose immediate prototype is the page's, is
-not. A framed page's
-`location` is an object that forwards its lookups to the one behind it,
+not. **A module's `import.meta` is heard as `import.meta`**: libjs marks
+each as it makes it (`module_meta`), and libdom knows a marked object it
+has no entry for by its having no prototype (`census_named`), so
+`MISSING member import.meta.env` is a page that read what its module's
+`import.meta` lacks, and an `asked-member` line one that asked; a listing
+of it is `import.meta` in the `listed:` line. A framed
+page's `location` is an object that forwards its lookups to the one behind it,
 where the engine hears nothing for it, so that forward tells the miss
 itself (`location_get`), as a window proxy tells a global's. The line is
 `MISSING member Navigator.connection` for

@@ -36,7 +36,9 @@ the context accessor compare each calling unit's identifier before exposing a
 context. A binding built separately from the host must pass its own compiled-in
 identifier, not one supplied by the host. Publish matching os64 and QuickJS
 headers as one port profile. Relevant public configuration changes
-require a new identifier. This detects accidental header/library disagreement;
+require a new identifier, and so does a new layout of a public structure:
+the runtime copies a module loader whole, so a host built with a shorter one
+would have it read past the end. This detects accidental header/library disagreement;
 it does not validate or isolate native code.
 
 Creation installs language built-ins, including Promise and Date, but no host
@@ -1197,7 +1199,19 @@ wrapper's module entry (`js_engine.h`) is built on that:
   dynamic import there). `baseless(base)` may be NULL: it is asked when an
   `import()`'s own specifier resolved to nothing, and says the script named
   `base` has no address to resolve against (a classic script of another
-  site), which the thrown words then say.
+  site), which the thrown words then say. `meta(base, specifier, why)`
+  answers `import.meta.resolve`, and may be NULL, which throws.
+- **`import.meta`** has HTML's two properties, made as the module is
+  compiled: `url`, and `resolve(specifier)`, a function of the module's
+  realm that asks the loader's `meta` what the specifier means in the
+  module it was made for, however and by whomever it is called. It loads
+  nothing. The argument is turned to a string, a lone surrogate in it to
+  U+FFFD, as a URL's parse reads it (Chrome 159 throws, Firefox does not),
+  and a NUL to C0 80, for the host to read as a URL's parse does: nothing
+  at either end, `%00` inside; in the words of a throw it is U+FFFD. No answer is a
+  TypeError in the host's words, or libjs's when it gave none. The object
+  is marked for the member census (patch 0052), so a host that has set
+  those handlers hears of it, a marked object it never marked itself.
 - **Which `import()` is asking** is `os64_js_realm_import_call`'s answer
   (patch 0074), for a loader and at any other time: the call's place in the
   runtime's count, how many calls have been made, and whether the
