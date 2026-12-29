@@ -358,9 +358,17 @@ shows.
 
 The scripted browser fixture uses a synthetic face whose `fi` replacement
 is wider than its source. It checks arrival, emergency wrapping and
-CSS overrides. A live DOM range over the first letter measures 12 px,
-4 px, then 12 px as the script disables and re-enables the substitution.
-The same range continues to refer to the original characters.
+CSS overrides. A live DOM range over the first letter measures 12 px
+when joined, 4 px after copying another element's computed `font-variant`
+of `none`, and 12 px after resetting it to `normal`. Switching off the
+ligature longhand and overriding it with `"liga" on` repeats the change
+without changing the source characters.
+
+The DOM view tests cover both computed shorthand accessors for the eight
+supported caps and ligature pairs. They compare against Chrome 159 and
+reapply each nonempty result to a fresh style. `normal` and `none` stand
+alone. A combined value puts ligatures before caps. With `small-caps`
+and `none`, the shorthand is empty because no value represents both.
 
 The local sanitizer runs included leak checks. The real text suite passed
 20,340 checks, web fonts passed 396, and libflow passed 2,057,523.
@@ -409,6 +417,7 @@ acceptance remains open for S9b.
 | L3.1 Parse, cascade and serialize feature controls | Implemented | #1089 |
 | L3.2 Shape measured and retained fragments consistently | Implemented | #1089 |
 | L3.3 Test host integration and build native binaries | Verified locally | #1089 |
+| L3.4 Round-trip computed `font-variant`. ADDED 2026-12-29 after review found an invalid shorthand could drop a ligature opt-out | Verified on host and in QEMU | #1089 |
 | L4 Product proof | In progress | #1089 |
 | L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | #1089 |
 | L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu blocked on S9b | #1089 |

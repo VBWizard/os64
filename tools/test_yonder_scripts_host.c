@@ -13100,7 +13100,9 @@ static void webfont_cases(void) {
              "r.setStart(el.firstChild,0);r.setEnd(el.firstChild,1);"
              "function width(w){var got=r.getBoundingClientRect().width;"
              "if(got!==w)throw Error('range width '+got+' expected '+w)}"
-             "width(12);el.style.fontVariantLigatures='none';width(4);"
+             "width(12);el.style.fontVariant=getComputedStyle(document.getElementById('on')).fontVariant;"
+             "width(4);el.style.fontVariant='normal';width(12);"
+             "el.style.fontVariantLigatures='none';width(4);"
              "el.style.fontFeatureSettings='\"liga\" on';width(12);"
              "if(el.textContent!=='fi')throw Error('source changed');</script>",true);
     check(fi_run("plain",2,8),"ligatures: fallback before font arrival");
@@ -13113,7 +13115,7 @@ static void webfont_cases(void) {
     {
         os64_js_outcome_t out;
         check(yonder_scripts_step(g.page.scripts,&out) && out.status==OS64_JS_OK && script_rebuild() &&
-              fi_run("plain",1,12),"ligatures: DOM range follows feature changes and the text survives");
+              fi_run("plain",1,12),"ligatures: DOM range follows copied font-variant and feature changes and the text survives");
     }
     web_drop();
     s_ranges=had_ranges;
