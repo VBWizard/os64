@@ -53,6 +53,18 @@ and raster text; asking it for a face outline returns UNSUPPORTED. A NULL visito
 measures bounds under the same budget. The operation neither shapes new text
 nor draws a surface; Canvas and later markup consumers share this boundary.
 
+### WOFF2 reconstruction
+
+S9b appends `unwrap_woff2` after `outline` in v1. Check that the field
+fits in `struct_size` and that its pointer is present. A worker lends
+the input for the duration of the call. Its scratch engine charges
+reconstruction and Brotli work against the engine cap. The caller owns
+the result allocated through the same callbacks and frees it with its
+returned size. The callback context must outlive this copy, which may
+outlive the engine. Compressed input and reconstructed output each have
+a 32 MiB bound. A failed call clears the output pointer and length.
+The page opens the resulting SFNT using the ordinary face contract.
+
 ## Backend semantics and bounds
 
 - An engine copies the allocator descriptor. The callback context remains alive

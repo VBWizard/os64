@@ -74,8 +74,8 @@ this rule. After WOFF2 support, verify that the face opens, supplies the
 glyphs and joins the names. This capture cannot establish the font's
 table profile or whether its substitutions work.
 
-Yonder's `webfont.c` accepts plain SFNT and unwraps WOFF 1.
-`yonder.c` skips advertised WOFF2 and `make_sfnt` rejects a sniffed WOFF2.
+Yonder's font worker accepts plain SFNT and unwraps WOFF 1 and static
+WOFF2. The resolver skips `woff2-variations`.
 The FreeType port rejects collections, `fvar` and CFF2. If the page has
 no usable source, record that as a separate loading dependency
 ([PILE3 web fonts](PILE3.md#web-fonts-slice-s9)). A CSS range excluding
@@ -334,12 +334,24 @@ for f in sys.argv[1:]:
 ### Guest page
 
 Put `tools/pages/ligatures.html`, the digest-checked TTF as `ligatures.ttf`
-and its WOFF copy in the same directory. Build the latter with
-`python3 -I tools/pages/sfnt_to_woff.py ligatures.ttf ligatures.woff`.
+and its two WOFF copies in the same directory. Generate the second
+copy with FontTools 4.69.1 and Brotli 1.2.1.
+
+```sh
+python3 -I tools/pages/sfnt_to_woff.py ligatures.ttf ligatures.woff
+python3 -c 'from fontTools.ttLib.woff2 import compress; compress("ligatures.ttf", "ligatures.woff2")'
+```
+
+The WOFF2 copy is 128,380 bytes, SHA-256
+`edced02982f08040235c666a023485b13b846ba954211fb3f25aa169e553aeb6`.
+In QEMU at 100%, the three rows showed the same icons. With the gallery
+inside an iframe, the record showed `SymbolsW2: open WOFF2 (128380 bytes)`
+and `SymbolsW2 -> Material Icons (joined ASCII)`.
+
 Keep the [upstream license](https://github.com/google/material-design-icons/blob/master/LICENSE)
 with redistributed copies. The offline host suites need neither download.
 
-In QEMU the two rows matched at 90%, 100% and 125%. Chrome 159 at
+In the SFNT and WOFF 1 check the two rows matched at 90%, 100% and 125%. Chrome 159 at
 830 px wide showed the same icon order and spacing, 32 px gear and
 256 px blank control as the guest at 100%. The prose was readable in
 both, with small differences in text metrics. Turning off common

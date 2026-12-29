@@ -159,6 +159,13 @@ typedef struct {
     os64_font_status_t (*outline)(os64_font_face_t *,uint32_t glyph_index,size_t max_commands,
         os64_font_outline_emit_t emit,void *,os64_geometry_bounds_t *);
 
+    /* Optional v1 tail. Check struct_size and the pointer before use.
+     * Borrow WOFF2 for this call. Scratch counts against the engine cap.
+     * Success transfers a plain SFNT allocated separately via memory.alloc,
+     * releasable via memory.free(context, *out, *size) after engine teardown.
+     * Input and result each obey OS64_FONT_FILE_MAX. Failure clears both. */
+    os64_font_status_t (*unwrap_woff2)(os64_font_engine_t *, const uint8_t *bytes,
+                                      size_t length, uint8_t **out, size_t *size);
 } os64_font_backend_t;
 
 /* The FreeType library exports this getter. Consumers check revision and

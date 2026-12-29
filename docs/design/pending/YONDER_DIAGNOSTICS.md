@@ -467,7 +467,7 @@ gets plain lines for its fonts at every write, after `sheets:`:
 
     fonts: 3 faces (0 past the most a page keeps), 2 files: 1 open, 1 failed, 0 coming
     font face 1: Web 400 normal: https://site/w.woff listed (WOFF, 34120 bytes)
-    font face 2: Body 400 italic U+0-7F: format(woff2) not read: b.woff2; https://site/b.ttf failed; https://site/c.ttf coming
+    font face 2: Body 400 italic U+0-7F: format(woff2-variations) not read: b.woff2; https://site/b.ttf failed; https://site/c.ttf coming
     font face 3: Cjk 400 normal U+4E00-9FFF: not needed: its range is not in the page's text
     font family Web: the page's faces
     font family Body: the page's faces, none in the list, which begins with DejaVu Serif

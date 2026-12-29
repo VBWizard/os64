@@ -12,7 +12,7 @@
  * code here that would otherwise look like needless work:
  *
  *   FREE WITH A SIZE. The contract's `free` callback is handed the size that
- *   was requested; FreeType's is handed a pointer alone. So every block
+ *   was requested; FreeType's is handed a pointer alone. So each engine block
  *   carries a header with its own size (`block_header`), and the size the
  *   caller sees on the way out is the one it saw on the way in.
  *
@@ -43,6 +43,7 @@
 #include <freetype/tttables.h>
 #include <freetype/tttags.h>
 #include <freetype/ttnameid.h>
+#include "woff2.h"
 
 /* 26.6: the unit the contract measures in. Spelled here so the conversions
  * below read as arithmetic rather than as a magic 64. */
@@ -91,9 +92,9 @@ struct os64_font_glyph
 
 /* ── allocation, accounting and the block header ───────────────────────── */
 /*
- * Every byte FreeType or this adapter asks for passes through here, which is
- * what makes `engine_stats` a fact rather than an estimate, and what makes the
- * memory cap enforceable at all. The header costs 16 bytes per block: enough
+ * Engine-owned storage, including Brotli scratch, counts toward engine_stats
+ * and the cap. The independent WOFF2 result is caller-owned and separately
+ * bounded by OS64_FONT_FILE_MAX. The header costs 16 bytes per block: enough
  * to record the size the caller must be given back at free, and exactly the
  * alignment `max_align_t` wants on x86-64, so a caller that returns aligned
  * storage still hands aligned storage to FreeType.
@@ -1188,6 +1189,57 @@ static os64_font_status_t outline(os64_font_face_t *face,uint32_t index,size_t l
     return OS64_FONT_OK;
 }
 
+static os64_font_status_t unwrap_woff2( os64_font_engine_t *engine,
+                                        const uint8_t *bytes, size_t length,
+                                        uint8_t **out, size_t *size )
+{
+    FT_Stream stream;
+    FT_Error error;
+    os64_font_status_t status;
+
+    if ( out ) *out = NULL;
+    if ( size ) *size = 0;
+    if ( !engine || !bytes || !out || !size )
+        return OS64_FONT_BAD_ARGUMENT;
+    if ( length > OS64_FONT_FILE_MAX )
+        return OS64_FONT_LIMIT;
+    if ( length < 48 )
+        return OS64_FONT_MALFORMED;
+
+    engine->allocation_failure = OS64_FONT_OK;
+    error = ftport_woff2( &engine->ft_memory, bytes, length, &stream );
+    /* A decoder refusal can surface as a generic stream error. Preserve
+     * the allocator's distinction between budget and callback failure. */
+    status = engine->allocation_failure;
+    if ( status == OS64_FONT_OK )
+        status = error == FT_Err_Array_Too_Large ? OS64_FONT_LIMIT
+                                                 : status_for( engine, error );
+    if ( !stream )
+        return status;
+
+    if ( status == OS64_FONT_OK )
+    {
+        if ( stream->size > OS64_FONT_FILE_MAX )
+            status = OS64_FONT_LIMIT;
+        else if ( stream->size < 12 )
+            status = OS64_FONT_MALFORMED;
+        else
+        {
+            *out = engine->memory.alloc( engine->memory.context, stream->size );
+            if ( !*out )
+                status = OS64_FONT_NO_MEMORY;
+            else
+            {
+                __builtin_memcpy( *out, stream->base, stream->size );
+                *size = stream->size;
+            }
+        }
+    }
+    ftport_woff2_done( stream );
+    return status;
+}
+
+
 /* ── the font table and its exported getter ────────────────────────── */
 
 static const os64_font_backend_t backend = {
@@ -1205,6 +1257,7 @@ static const os64_font_backend_t backend = {
     .glyph_view    = glyph_view,
     .glyph_release = glyph_release,
     .outline       = outline,
+    .unwrap_woff2  = unwrap_woff2,
 };
 
 
