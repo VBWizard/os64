@@ -97,7 +97,8 @@ Text child of a waiting script prepares it once, at the insertion.
 **A script is its parser's** until the parser hands it over: moved or filled
 while it is still being read, or given a `src`, it runs nothing, and runs
 once, whole, at its end tag. That holds through the checkpoint before it is
-prepared (`stream_checkpoint`; `os64_html_script_stopped`), so an observer's
+prepared (`stream_checkpoint`, and in a frame `frame_resume`, whole turns
+later; `os64_html_script_stopped`), so an observer's
 callback there changes what is prepared and starts nothing; it ends as the
 preparing begins (`os64_dom_script_parsed`), so a policy asked about the
 script that moves it prepares it again. One the markup ends inside of is its
