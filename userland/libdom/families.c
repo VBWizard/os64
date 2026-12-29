@@ -10,7 +10,12 @@
  * The table is generated from Chrome 159's captures (family_tables.inc,
  * tools/gen_family_tables.py), so an interface's parent, constructor
  * length and members are Chrome's, and so is which of them a dedicated
- * worker has.
+ * worker has. A row can also be a namespace, a plain object of constants
+ * (GPUBufferUsage).
+ *
+ * WebGPU's names are [SecureContext]: a realm that is not one has none of
+ * them, and its family is GPUCanvasContext alone, since a canvas there
+ * still gives that context, as Chrome's does (row_named_here, row_made).
  *
  * The state, per binding and family:
  *
@@ -39,7 +44,10 @@
  * never reads the record but to call its init. */
 
 typedef enum {
-    D_FAMILY_METHOD, D_FAMILY_GETTER, D_FAMILY_GETSET, D_FAMILY_CONSTANT, D_FAMILY_STATIC_CONSTANT
+    D_FAMILY_METHOD, D_FAMILY_GETTER, D_FAMILY_GETSET, D_FAMILY_CONSTANT, D_FAMILY_STATIC_CONSTANT,
+    /* The named method, already defined, as Symbol.iterator too: the last
+     * of a row's members. */
+    D_FAMILY_ITERATOR
 } DFamilyMemberKind;
 typedef struct {
     const char *name;
@@ -52,6 +60,7 @@ typedef struct {
     const char *name, *parent;   /* parent: a row above, an interface every realm has, or NULL */
     int length;
     bool constructs;
+    bool namespace;              /* a plain object of its constants, no interface */
     DFamilyId family;
     bool workers;                /* a dedicated worker's global names it too */
     int first, count;            /* its members in kFamilyMembers */
@@ -104,7 +113,53 @@ static const struct {
     {"SecurityPolicyViolationEvent", "lineNumber", d_spve_member, D_SPVE_LINE_NUMBER},
     {"SecurityPolicyViolationEvent", "columnNumber", d_spve_member, D_SPVE_COLUMN_NUMBER},
     {"SecurityPolicyViolationEvent", "sample", d_spve_member, D_SPVE_SAMPLE},
+    {"GPU", "requestAdapter", d_gpu_member, D_GPU_REQUEST_ADAPTER},
+    {"GPU", "getPreferredCanvasFormat", d_gpu_member, D_GPU_FORMAT},
+    {"GPU", "wgslLanguageFeatures", d_gpu_member, D_GPU_FEATURES},
+    {"WGSLLanguageFeatures", "size", d_gpu_set_member, D_GPU_SET_SIZE},
+    {"WGSLLanguageFeatures", "has", d_gpu_set_member, D_GPU_SET_HAS},
+    {"WGSLLanguageFeatures", "forEach", d_gpu_set_member, D_GPU_SET_FOR_EACH},
+    {"WGSLLanguageFeatures", "keys", d_gpu_set_member, D_GPU_SET_KEYS},
+    {"WGSLLanguageFeatures", "values", d_gpu_set_member, D_GPU_SET_VALUES},
+    {"WGSLLanguageFeatures", "entries", d_gpu_set_member, D_GPU_SET_ENTRIES},
+    {"GPUError", "message", d_gpu_error_member, D_GPU_ERROR_MESSAGE},
+    {"GPUPipelineError", "reason", d_gpu_error_member, D_GPU_PIPELINE_REASON},
+    {"GPUUncapturedErrorEvent", "error", d_gpu_error_event_member, 0},
+    {"GPUCanvasContext", "canvas", d_gpu_context_member, D_GPU_CONTEXT_CANVAS},
+    {"GPUCanvasContext", "configure", d_gpu_context_member, D_GPU_CONTEXT_CONFIGURE},
+    {"GPUCanvasContext", "unconfigure", d_gpu_context_member, D_GPU_CONTEXT_UNCONFIGURE},
+    {"GPUCanvasContext", "getConfiguration", d_gpu_context_member, D_GPU_CONTEXT_CONFIGURATION},
+    {"GPUCanvasContext", "getCurrentTexture", d_gpu_context_member, D_GPU_CONTEXT_TEXTURE},
 };
+
+/* The refused members that answer a promise, which WebIDL rejects where
+ * another member throws; a member's magic is its row here. */
+static const struct {
+    const char *interface, *member;
+    bool getter;
+} kPromised[] = {
+    {"GPUAdapter", "requestDevice", false},
+    {"GPUBuffer", "mapAsync", false},
+    {"GPUDevice", "createComputePipelineAsync", false},
+    {"GPUDevice", "createRenderPipelineAsync", false},
+    {"GPUDevice", "lost", true},
+    {"GPUDevice", "popErrorScope", false},
+    {"GPUQueue", "onSubmittedWorkDone", false},
+    {"GPUShaderModule", "getCompilationInfo", false},
+};
+
+static JSValue refused_promise(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                               JSValue *data)
+{
+    (void)self; (void)argc; (void)argv;
+    if (d_callback(ctx, data, OS64_JS_ABI_ID) == NULL) return JS_EXCEPTION;
+    if (kPromised[magic].getter && JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8)
+        JS_ThrowTypeError(ctx, "Failed to read the '%s' property from '%s': Illegal invocation",
+                          kPromised[magic].member, kPromised[magic].interface);
+    else
+        d_failed_to(ctx, kPromised[magic].member, kPromised[magic].interface, "Illegal invocation");
+    return d_promise_settled(ctx, JS_EXCEPTION);
+}
 
 static JSValue refused_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                               JSValue *data)
@@ -122,17 +177,44 @@ static int row_named(const char *name)
 }
 
 /* Whether `dom`'s global names row's interface: a dedicated worker's
- * names only the rows the capture gives a worker. */
-static bool row_here(const os64_dom_t *dom, int row)
+ * names only the rows the capture gives a worker, and WebGPU's are a
+ * secure context's. */
+static bool row_named_here(const os64_dom_t *dom, int row)
 {
-    return !d_is_worker(dom) || kFamilyInterfaces[row].workers;
+    return (!d_is_worker(dom) || kFamilyInterfaces[row].workers) &&
+           (kFamilyInterfaces[row].family != D_FAMILY_WEBGPU || dom->family_secure);
+}
+
+/* Whether `dom`'s family makes the row: what its global names, and the
+ * interface of a canvas's 'webgpu' context, which any realm can have. */
+static bool row_made(const os64_dom_t *dom, int row)
+{
+    return row_named_here(dom, row) || os64_strcmp(kFamilyInterfaces[row].name, "GPUCanvasContext") == 0;
 }
 
 static JSCFunction *constructor_of(const char *name)
 {
-    if (os64_strcmp(name, "WebGLContextEvent") == 0) return d_webgl_context_event_construct;
-    if (os64_strcmp(name, "SecurityPolicyViolationEvent") == 0) return d_spve_construct;
+    static const struct { const char *name; JSCFunction *construct; } constructors[] = {
+        {"WebGLContextEvent", d_webgl_context_event_construct},
+        {"SecurityPolicyViolationEvent", d_spve_construct},
+        {"GPUValidationError", d_gpu_validation_error},
+        {"GPUOutOfMemoryError", d_gpu_memory_error},
+        {"GPUInternalError", d_gpu_internal_error},
+        {"GPUPipelineError", d_gpu_pipeline_error},
+        {"GPUUncapturedErrorEvent", d_gpu_error_event_construct},
+    };
+    for (size_t i = 0; i < sizeof(constructors) / sizeof(constructors[0]); i++)
+        if (os64_strcmp(constructors[i].name, name) == 0) return constructors[i].construct;
     return NULL;
+}
+
+/* The interface of `name` a family inherits from outside every family, held
+ * from the install; NULL for a row's name. */
+static const DValue *outside_parent(const os64_dom_t *dom, const char *name)
+{
+    return os64_strcmp(name, "Event") == 0 ? dom->family_event_interface
+         : os64_strcmp(name, "EventTarget") == 0 ? dom->family_target_interface
+         : os64_strcmp(name, "DOMException") == 0 ? dom->family_exception_interface : NULL;
 }
 
 static int member_define(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface *row, JSValueConst prototype,
@@ -145,6 +227,11 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface
             fn = kBodies[i].fn;
             magic = kBodies[i].magic;
         }
+    for (size_t i = 0; i < sizeof(kPromised) / sizeof(kPromised[0]); i++)
+        if (os64_strcmp(kPromised[i].interface, row->name) == 0 && os64_strcmp(kPromised[i].member, member->name) == 0) {
+            fn = refused_promise;
+            magic = (int)i;
+        }
     switch (member->kind) {
     case D_FAMILY_METHOD:
         return d_method(dom, ctx, prototype, member->name, fn, member->length, magic);
@@ -155,8 +242,33 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface
     case D_FAMILY_STATIC_CONSTANT:
         return JS_DefinePropertyValueStr(ctx, member->kind == D_FAMILY_CONSTANT ? prototype : interface, member->name,
                                          JS_NewFloat64(ctx, member->value), JS_PROP_ENUMERABLE) < 0 ? -1 : 0;
+    case D_FAMILY_ITERATOR: {
+        JSAtom key = JS_ValueToAtom(ctx, dom->iterator_symbol->value);
+        JSValue method = key == JS_ATOM_NULL ? JS_EXCEPTION : JS_GetPropertyStr(ctx, prototype, member->name);
+        int defined = JS_IsException(method) ? -1
+            : JS_DefinePropertyValue(ctx, prototype, key, method, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        JS_FreeAtom(ctx, key);
+        return defined < 0 ? -1 : 0;
+    }
     }
     return -1;
+}
+
+/* A namespace row: an object over the realm's Object.prototype with its
+ * constants and its name's tag. */
+static JSValue namespace_make(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface *row, bool entry)
+{
+    JSValue object = JS_NewObject(ctx);
+    bool failed = d_value_failed(ctx, entry, object);
+    for (int i = 0; !failed && i < row->count; i++)
+        failed = d_step_failed(ctx, entry,
+                               member_define(dom, ctx, row, object, object, &kFamilyMembers[row->first + i]));
+    failed = failed || d_step_failed(ctx, entry, JS_DefinePropertyValue(ctx, object, dom->family_tag,
+                                                                        JS_NewString(ctx, row->name),
+                                                                        JS_PROP_CONFIGURABLE));
+    if (!failed) return object;
+    JS_FreeValue(ctx, object);
+    return JS_EXCEPTION;
 }
 
 /* A FAMILY IS PUBLISHED WHOLE OR NOT AT ALL. Its make is a sequence of
@@ -170,7 +282,12 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface
  * |-----------------------|------------------------------------|----------------------|------------------------|
  * | the holder `made`     | JS_NewObjectProto                  | no                   | nothing                |
  * | a prototype           | JS_NewObject / JS_NewObjectProto   | no                   | the parent read for it |
- * | its parent, read back | JS_GetPropertyUint32 on `made`     | no                   | the prototype          |
+ * | its parent, read back | JS_GetPropertyUint32 on `made`, or | no                   | the prototype          |
+ * |                       | the outside interface's            |                      |                        |
+ * |                       | `prototype`, which no page can     |                      |                        |
+ * |                       | write                              |                      |                        |
+ * | a namespace           | JS_NewObject, its constants' and   | no                   | the object             |
+ * |                       | its tag's defines, that say        |                      |                        |
  * | its interface object  | d_interface_tagged: the function   | yes: `length` and    | the function, the      |
  * |                       | constructor, then defines that say | `name`, defined      | prototype              |
  * |                       |                                    | unsaid               |                        |
@@ -179,6 +296,8 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface
  * |                       | that say                           | unsaid               |                        |
  * | a constant            | JS_DefinePropertyValueStr          | no                   | interface and          |
  * |                       |                                    |                      | prototype              |
+ * | the iterator's name   | JS_ValueToAtom, JS_GetPropertyStr, | no                   | interface and          |
+ * |                       | JS_DefinePropertyValue             |                      | prototype              |
  * | the pair into `made`  | JS_DefinePropertyValueUint32       | no                   | the pair, `made` and   |
  * |                       |                                    |                      | all it holds           |
  * | the publish           | d_retain (the binding's quota)     | no                   | `made`, freed by       |
@@ -205,25 +324,30 @@ static int member_define(os64_dom_t *dom, JSContext *ctx, const DFamilyInterface
 /* One interface of a family: its prototype over its parent's, its
  * interface object over its parent's interface, and its members. The pair
  * goes into `made`, row r's interface object at 2r and its prototype at
- * 2r + 1. 0, or -1 with an exception pending. */
+ * 2r + 1; a namespace is its object at 2r, with nothing at 2r + 1. 0, or
+ * -1 with an exception pending. */
 static int interface_make(os64_dom_t *dom, JSContext *ctx, JSValueConst made, int row, bool entry)
 {
     const DFamilyInterface *r = &kFamilyInterfaces[row];
+    if (r->namespace) {
+        JSValue object = namespace_make(dom, ctx, r, entry);
+        return JS_IsException(object) ||
+               d_step_failed(ctx, entry, JS_DefinePropertyValueUint32(ctx, made, (uint32_t)(2 * row), object, 0))
+            ? -1 : 0;
+    }
     JSValue prototype, parent_interface = JS_UNDEFINED;
     if (r->parent == NULL) {
         prototype = JS_NewObject(ctx);
-    } else if (os64_strcmp(r->parent, "Event") == 0) {
-        JSValue parent_prototype = JS_GetClassProto(ctx, dom->event_class);
-        prototype = JS_NewObjectProto(ctx, parent_prototype);
-        JS_FreeValue(ctx, parent_prototype);
-        parent_interface = JS_DupValue(ctx, dom->family_event_interface->value);
     } else {
+        const DValue *outside = outside_parent(dom, r->parent);
         int parent = row_named(r->parent);
-        JSValue parent_prototype = JS_GetPropertyUint32(ctx, made, (uint32_t)(2 * parent + 1));
+        JSValue parent_prototype = outside != NULL ? JS_GetPropertyStr(ctx, outside->value, "prototype")
+            : JS_GetPropertyUint32(ctx, made, (uint32_t)(2 * parent + 1));
         prototype = d_value_failed(ctx, entry, parent_prototype) ? JS_EXCEPTION
             : JS_NewObjectProto(ctx, parent_prototype);
         JS_FreeValue(ctx, parent_prototype);
         parent_interface = d_value_failed(ctx, entry, prototype) ? JS_EXCEPTION
+            : outside != NULL ? JS_DupValue(ctx, outside->value)
             : JS_GetPropertyUint32(ctx, made, (uint32_t)(2 * parent));
     }
     JSValue interface = d_value_failed(ctx, entry, prototype) || d_value_failed(ctx, entry, parent_interface)
@@ -269,7 +393,7 @@ static int family_make(os64_dom_t *dom, JSContext *ctx, DFamily *family)
         return -1;
     }
     for (int row = 0; row < FAMILY_ROWS; row++) {
-        if (kFamilyInterfaces[row].family == family->id && row_here(dom, row) &&
+        if (kFamilyInterfaces[row].family == family->id && row_made(dom, row) &&
             interface_make(dom, ctx, made, row, entry) < 0) {
             JS_FreeValue(ctx, made);
             return -1;
@@ -293,7 +417,7 @@ static JSValue family_init(JSContext *ctx, JSValueConst obj, JSAtom atom, JSAuto
     if (name == NULL) return JS_EXCEPTION;
     int row = row_named(name);
     JS_FreeCString(ctx, name);
-    if (row < 0 || kFamilyInterfaces[row].family != family->id || !row_here(dom, row))
+    if (row < 0 || kFamilyInterfaces[row].family != family->id || !row_named_here(dom, row))
         return JS_ThrowInternalError(ctx, "a family's name is not its own");
     if (family->made == NULL && family_make(dom, ctx, family) < 0) return JS_EXCEPTION;
     return JS_GetPropertyUint32(ctx, family->made->value, (uint32_t)(2 * row));
@@ -308,7 +432,7 @@ int d_family_make(os64_dom_t *dom, JSContext *ctx, DFamilyId id)
 JSValue d_family_prototype(os64_dom_t *dom, JSContext *ctx, const char *name)
 {
     int row = row_named(name);
-    DFamily *family = row >= 0 && row_here(dom, row) ? &dom->families[kFamilyInterfaces[row].family] : NULL;
+    DFamily *family = row >= 0 && row_made(dom, row) ? &dom->families[kFamilyInterfaces[row].family] : NULL;
     if (family == NULL || family->made == NULL)
         return JS_ThrowInternalError(ctx, "%s is not made", name);
     return JS_GetPropertyUint32(ctx, family->made->value, (uint32_t)(2 * row + 1));
@@ -316,17 +440,25 @@ JSValue d_family_prototype(os64_dom_t *dom, JSContext *ctx, const char *name)
 
 /* The Modern Web's row: each family's names on the global, and what a
  * family is made from later that a page could change, taken now, before
- * any page has run: the realm's Event interface and Symbol.toStringTag. */
+ * any page has run: the interfaces outside the families that theirs
+ * inherit, and Symbol.toStringTag. */
 int d_families_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
+    dom->family_secure = d_secure_context(dom);
     dom->family_tag = d_string_tag_key(ctx);
     if (dom->family_tag == JS_ATOM_NULL) return -1;
     dom->family_event_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "Event"));
     if (dom->family_event_interface == NULL) return -1;
+    if (dom->family_secure) {
+        dom->family_target_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "EventTarget"));
+        if (dom->family_target_interface == NULL) return -1;
+        dom->family_exception_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "DOMException"));
+        if (dom->family_exception_interface == NULL) return -1;
+    }
     for (int id = 0; id < D_FAMILY_COUNT; id++)
         dom->families[id] = (DFamily){.host = {family_init}, .dom = dom, .id = (DFamilyId)id};
     for (int row = 0; row < FAMILY_ROWS; row++) {
-        if (!row_here(dom, row)) continue;
+        if (!row_named_here(dom, row)) continue;
         JSAtom atom = JS_NewAtom(ctx, kFamilyInterfaces[row].name);
         if (atom == JS_ATOM_NULL) return -1;
         int result = JS_DefineAutoInitHostProperty(ctx, global, atom, &dom->families[kFamilyInterfaces[row].family].host,

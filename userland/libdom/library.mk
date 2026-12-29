@@ -42,6 +42,9 @@ LIBDOM_SRCS += libdom/families.c
 # trustedTypes getter and the type table, tt_types.inc; and the check its
 # sinks make where a policy asks for one, with the event a refusal raises.
 LIBDOM_SRCS += libdom/trusted_types.c libdom/trusted_check.c
+# WebGPU with no adapter (WEBGPU.md): navigator.gpu, its family's members
+# and a canvas's 'webgpu' context.
+LIBDOM_SRCS += libdom/webgpu.c
 # What a document's metas say of its policies (TRUSTED_TYPES.md § 5.3,
 # ORIGIN.md § 11a).
 LIBDOM_SRCS += libdom/meta_policies.c

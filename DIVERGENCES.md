@@ -645,6 +645,15 @@ page's script can see them.
   `html/dom/reflection-metadata.html` asks for HTML's whole list, `worker`
   and `sharedworker` among it. The attribute keeps what was
   written, and it is the attribute the loaders read.
+- **`navigator.gpu.wgslLanguageFeatures` names thirteen features no shader
+  here uses.** The WebGPU standard has the set say what the browser's WGSL
+  compiler takes, and yonder has none, so the strict answer is an empty set.
+  An empty set is no Chrome's answer, and no page can lean on a feature
+  here, because there is no adapter, so no device and no shader module can
+  ever exist: the set is safely ignored. It is Chrome 159's thirteen, in the
+  order its window gave them in our capture
+  (`tools/gpu_captures/chrome159_webgpu.txt`), in every realm; Chrome's own
+  order differs from realm to realm. (`webgpu.c`, WEBGPU.md.)
 
 ## The console's text (libjs, CHROME_LIKE.md CL.37)
 
