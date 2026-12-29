@@ -474,6 +474,39 @@ static const struct { const char *of, *specifier, *url, *says; } kMeta[] = {
     {"data", "/x", NULL, BASE_WORDS},
     {"data", "unmapped", NULL, RELATIVE_WORDS},
 };
+// What surrounds a specifier and what is inside one: a NUL (written ~ here,
+// and in what is said) is a control like the others to a URL's parse, gone
+// from either end and `%00` inside, and a character of a name that is no URL.
+// A refusal's words show it as U+FFFD.
+static const struct { const char *specifier, *url; } kMetaEnds[] = {
+    {"./x~", "http://fixture.test/x"},          {"./a~x", "http://fixture.test/a%00x"},
+    {"./x ~\\n~", "http://fixture.test/x"},     {"~./x", NULL},
+    {"/a/x~", "http://fixture.test/a/x"},       {"~/a/x", NULL},
+    {"~https://b.test/x", "https://b.test/x"},  {"https://b.test/x~", "https://b.test/x"},
+    {" ~\\thttps://b.test/a~x~ ", "https://b.test/a%00x"},
+    {"~https://a.test/one.css~", "https://a.test/one-9f.css"},
+    {"~mailto:a~", "mailto:a"},                 {"mailto:~a", "mailto:%00a"},
+    {"pre/~f.js", "http://fixture.test/mapped/pre/f.js"},
+    {"bare~", NULL}, {"~bare", NULL}, {"ba~re", NULL}, {"unmapped~", NULL}, {"~", NULL}, {"ht~tps://b.test/x", NULL},
+    {"./x ", "http://fixture.test/x"},          {"./x\\t", "http://fixture.test/x"},
+    {"./x\\n", "http://fixture.test/x"},        {"./a x", "http://fixture.test/a%20x"},
+    {"./a\\tx", "http://fixture.test/ax"},      {"./a\\nx", "http://fixture.test/ax"},
+    {"./a\\x01x\\x01", "http://fixture.test/a%01x"},
+    {" ./x", NULL}, {"\\t./x", NULL}, {"\\n/x", NULL}, {" bare", NULL}, {"bare ", NULL},
+    {" https://b.test/x\\n", "https://b.test/x"}, {"\\n\\thttps://a.test/one.css", "https://a.test/one-9f.css"},
+};
+static void module_meta_ends_rows(void) {
+    for (size_t i=0;i<sizeof(kMetaEnds)/sizeof(kMetaEnds[0]);i++) {
+        char script[512],what[256];
+        snprintf(script,sizeof(script),"{const s='%s'.replaceAll('~','\\0');let w;try{w=metas.page.resolve(s)}"
+                 "catch(e){w=e instanceof TypeError&&e.message===\"cannot resolve module specifier '\"+s.replaceAll('\\0','\\ufffd')+\"'\"?'refused':e.message}"
+                 "document.getElementById('out').textContent=w.replaceAll('\\0','~')}",kMetaEnds[i].specifier);
+        snprintf(what,sizeof(what),"import.meta.resolve: what is around and inside '%s'",kMetaEnds[i].specifier);
+        bool is=frames_js(script) && probe_text_is("out",kMetaEnds[i].url!=NULL ? kMetaEnds[i].url : "refused");
+        check(is,what);
+        if (!is) fprintf(stderr,"said %s\n",element_text("out"));
+    }
+}
 static void module_meta_resolve_rows(bool chrome) {
     for (size_t i=0;i<sizeof(kMeta)/sizeof(kMeta[0]);i++) {
         char script[512],want[512],what[256];
@@ -504,10 +537,24 @@ static void module_meta_resolve_case(void) {
     check(loop_settle() && request_land("/sub/m.js") && loop_settle() && g.page.tree!=NULL && script_rebuild() &&
           probe_text_is("out","in"),"import.meta.resolve: three modules hand out their import.meta");
     module_meta_resolve_rows(false);
+    module_meta_ends_rows();
     agent_use(chrome);
     module_meta_resolve_rows(true);
     request_drop();
     g.way.agent=was; g.way.identity=yonder_agent_identity(was);
+
+    /* An import's specifier is read by the same rule: a space, a tab and a
+     * newline go from the end of a relative one and from either end of an
+     * absolute one, and before a relative one make it a bare name. */
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/ends.js",200,MODULE_JS,"export const url=import.meta.url;");
+    module_page("<script type=module>import {url} from '/ends.js\\t\\n ';note(url);"
+        "import(' \\n\\thttp://fixture.test/ends.js ').then(m=>{note(m.url);return import(' ./ends.js')})"
+        ".catch(e=>note(e instanceof TypeError))</script>");
+    check(loop_settle() && request_land("/ends.js") && loop_settle() && g.page.tree!=NULL && script_rebuild() &&
+          probe_text_is("out","http://fixture.test/ends.js|http://fixture.test/ends.js|true"),
+          "an import's specifier: what is around an address goes, and makes a relative one a bare name");
+    request_drop();
 
     /* The base is the document's when the module was made, a <base> moved
      * later or not, and a map a later script adds is asked too, save for

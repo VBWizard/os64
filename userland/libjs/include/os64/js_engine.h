@@ -370,6 +370,7 @@ typedef struct os64_js_module os64_js_module_t;
  *     `base`, os64_malloc'd, or NULL when it names nothing (the call throws
  *     a TypeError), with the TypeError's message in *why, os64_malloc'd, or
  *     *why left NULL for libjs's own. It is no import: nothing is loaded.
+ *     A NUL in the page's specifier is C0 80 in this one.
  * A NULL loader, or a NULL `resolve` or `source`, throws for every import
  * it would answer, as a NULL `meta` does for every call; a NULL `baseless`
  * is a script with an address. */

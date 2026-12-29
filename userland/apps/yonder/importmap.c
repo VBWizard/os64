@@ -75,6 +75,37 @@ static bool ends_with_slash(const char *text)
     return n != 0 && text[n - 1] == '/';
 }
 
+// Whether `at` begins a specifier's NUL (os64_js_module_loader_t's meta).
+static bool nul_at(const char *at)
+{
+    return (unsigned char)at[0] == 0xC0 && (unsigned char)at[1] == 0x80;
+}
+
+// `input` as a URL's parse reads the NULs in it, in memory of its own: one
+// among the controls and spaces at either end goes with them, and one
+// inside is `%00`. NULL on no memory.
+static char *nuls_read(const char *input)
+{
+    while (*input != '\0' && ((unsigned char)*input <= 0x20 || nul_at(input)))
+        input += nul_at(input) ? 2 : 1;
+    size_t end = os64_strlen(input), at = 0;
+    while (end > 0 && ((unsigned char)input[end - 1] <= 0x20 || (end > 1 && nul_at(input + end - 2))))
+        end -= (unsigned char)input[end - 1] <= 0x20 ? 1 : 2;
+    char *out = os64_malloc(end * 3 / 2 + 1);
+    for (size_t i = 0; out != NULL && i < end; i++) {
+        if (nul_at(input + i)) {
+            os64_memcpy(out + at, "%00", 3);
+            at += 3;
+            i++;
+        } else {
+            out[at++] = input[i];
+        }
+    }
+    if (out != NULL)
+        out[at] = '\0';
+    return out;
+}
+
 // The URL Standard's parse of `input` against `base` (NULL: none),
 // serialized by the page's rule, in memory of its own; NULL when it is no
 // URL (an address with no scheme included), when it is longer than an
@@ -83,7 +114,14 @@ static bool ends_with_slash(const char *text)
 // itself.
 static char *url_parse(const char *input, const char *base)
 {
-    char *out = os64_page_resolve_in_alloc(NULL, base, input);
+    const char *nul = input;
+    while (*nul != '\0' && !nul_at(nul))
+        nul++;
+    char *read = *nul != '\0' ? nuls_read(input) : NULL;
+    if (*nul != '\0' && read == NULL)
+        return NULL;
+    char *out = os64_page_resolve_in_alloc(NULL, base, read != NULL ? read : input);
+    os64_free(read);
     char scheme[OS64_URL_SCHEME_MAX];
     if (out != NULL && !os64_url_scheme_of(out, scheme, sizeof(scheme))) {
         os64_free(out);

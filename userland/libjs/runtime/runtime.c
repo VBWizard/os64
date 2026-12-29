@@ -5347,9 +5347,10 @@ JS_PUBLIC void os64_js_cancel(os64_js_runtime_t *runtime)
 #include "words.inc"
 
 /* The specifier a page gave, as the host's C string (js_malloc'd, NULL with
- * the conversion's throw), with what a URL's parse makes of the two things
- * such a string cannot say: a lone surrogate, three bytes the engine writes
- * for it, is U+FFFD, and a NUL is `%00`. */
+ * the conversion's throw). A lone surrogate, three bytes the engine writes
+ * for it, is U+FFFD, as a URL's parse reads it. A NUL is C0 80, which no
+ * other text makes, since what a parse makes of one depends on where it is:
+ * the host's to say. */
 static char *specifier_text(JSContext *context, JSValueConst value)
 {
     size_t length, at = 0;
@@ -5357,11 +5358,11 @@ static char *specifier_text(JSContext *context, JSValueConst value)
     if (text == NULL) return NULL;
     size_t nuls = 0;
     for (size_t i = 0; i < length; i++) nuls += text[i] == '\0';
-    char *out = js_malloc(context, length + 2 * nuls + 1);
+    char *out = js_malloc(context, length + nuls + 1);
     for (size_t i = 0; out != NULL && i < length; i++) {
         if (text[i] == '\0') {
-            os64_memcpy(out + at, "%00", 3);
-            at += 3;
+            os64_memcpy(out + at, "\xC0\x80", 2);
+            at += 2;
         } else if ((uint8_t)text[i] == 0xED && i + 2 < length && (uint8_t)text[i + 1] >= 0xA0) {
             os64_memcpy(out + at, "\xEF\xBF\xBD", 3);
             at += 3;
