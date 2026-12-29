@@ -250,6 +250,7 @@ static void preloads_start(Page *p)
         if (entry->id == 0) {
             entry->settled = true;
             preload_refused(p, "style preload: request could not be submitted");
+            sheet_failed_note(p, resolved, "no memory to ask for it, or no worker");
         }
     }
     preloads_tell(p);
@@ -273,6 +274,7 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
         job->input_usable = response->usable;
         job->input_len = response->kept_len;
         os64_strcopy(job->input_label, sizeof(job->input_label), response->label);
+        os64_strcopy(job->input_why, sizeof(job->input_why), response->why);
         job->input = os64_malloc(job->input_len != 0 ? job->input_len : 1);
         if (job->input == NULL) { yonder_sheet_release(job, NULL); goto refused; }
         os64_memcpy(job->input, response->kept, job->input_len);
@@ -284,6 +286,9 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
 refused:
     sh->waiting = false;
     if (sh->holds) p->sheets_waiting--;
+    // A preload that did not come has had its line.
+    if (entry->fetched)
+        sheet_failed_note(p, entry->url, "no memory to read it, or no worker");
     sheet_owe(p, sh, true);
 }
 
@@ -347,6 +352,10 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     entry->id = 0;
     entry->settled = true;
     entry->fetched = got != NULL && got->fetched;
+    // Its element is told `error`. One that came and is no CSS is told
+    // `load`, and is the failure of the sheet that uses it, if one does.
+    if (!entry->fetched && !way_file_refused(&job->hooks.metadata.origin, job->url))
+        sheet_failed_note(p, job->url, got != NULL ? got->why : "no memory to fetch it");
     if (got != NULL) {
         entry->response = os64_malloc(sizeof(*entry->response));
         if (entry->response != NULL) {

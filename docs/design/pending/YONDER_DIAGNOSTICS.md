@@ -1695,6 +1695,27 @@ each was a page dying on something that browsers have had since the 2000s.
   written (`yonder_diag_failed_seen`). suckless.org's logo is an SVG; that
   is its "1 of 2".
 
+- **A sheet that failed.** A linked, preloaded or imported sheet that will
+  not style its page is `FAILED sheet: <address>: <why>`, the address
+  without its query or fragment (`sheet_failed_note`), and a line the
+  record did not have writes the record again:
+
+  ```
+  FAILED sheet: https://b.test/a.css: HTTP 404 (1)
+  FAILED sheet: https://b.test/b.css: text/html, not CSS (1)
+  FAILED sheet: http://b.test/c.css: refused: mixed content (1)
+  ```
+
+  The why is what the sheet's job came to (`yonder_sheet_t.why`): the
+  status, the type it came as (`no type` for none), a refusal, or the
+  fetch's own reason when nothing answered. One never handed to a worker
+  says that. A failed sheet is asked for again at each rebuild, so the
+  count is the times it failed. A preload has a line when its element is
+  told `error`; one that came and is no CSS is told `load`, and the line
+  is the sheet's that uses it. A file the page may not read has its
+  `FAILED file` line alone. A frame's sheet is on its page's record, as
+  its pictures are, without the frame's name.
+
 - **A frame's pictures.** The `pictures:` line counts the page's own. Each
   frame that names a picture, one inside another included, has a line of
   its own after `frames:`, with the same counts:

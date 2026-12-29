@@ -1082,7 +1082,8 @@ static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, co
  * keeps its pages; for a preload, fetched, usable (a preload's line says
  * `came` only when its response was CSS) and carrying its bytes, unparsed;
  * or a fetch that failed, which for a preload is also one that came but was
- * not CSS (REPLAY.md § 8). */
+ * not CSS (REPLAY.md § 8). The kept index has no reason for a failure, so
+ * the product says where it failed (§ 5). */
 static void *rp_sheet_product(const yonder_sheet_job_t *job, RpKnown known, const RpAnswer *a) {
     yonder_sheet_t *got=os64_calloc(1,sizeof(*got));
     os64_strcopy(got->url,sizeof(got->url),job->url);
@@ -1100,6 +1101,7 @@ static void *rp_sheet_product(const yonder_sheet_job_t *job, RpKnown known, cons
             got->kept=os64_malloc(a->len ? a->len : 1); memcpy(got->kept,a->bytes,a->len); got->kept_len=a->len;
         }
     }
+    if(!got->ok) os64_strcopy(got->why,sizeof(got->why),known==RP_CAME ? "it would not parse" : "it failed where the page was kept");
     return got;
 }
 /* The address a script's, a sheet's or a request's job carries. */

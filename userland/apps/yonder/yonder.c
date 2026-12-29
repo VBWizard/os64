@@ -1869,9 +1869,9 @@ typedef struct Page {
     int32_t unasked, unasked_cap;
     uint64_t *unasked_seen;
     // The pictures and fonts settled while one had moved the page or
-    // another was still out, or a font failed: the record is written once
-    // the page is laid out again with nothing out (diag_pictures_in,
-    // pictures_settle).
+    // another was still out, or a font or a sheet failed: the record is
+    // written once the page is laid out again with nothing out
+    // (diag_pictures_in, pictures_settle).
     bool record_owed;
     // The departure's look at the elements is taken in page_clear, while
     // the page's frames still are, so the departure write (diag_observe)
@@ -16774,6 +16774,34 @@ static void pictures_outlive(Page *p, uint64_t before)
 
 // ── The page's sheets ───────────────────────────────────────────────────
 
+// A linked, preloaded or imported sheet that will not style the page, on
+// its page's record as FAILED sheet: the address as far as its query, which
+// may hold what is nobody else's to read, and why. A failed sheet is asked
+// for again at each rebuild (LOAD_EVENTS.md § 3.3), so a line's count is the
+// times it failed. A measurement's table asks for nothing, so its sheets
+// failed nothing.
+static void sheet_failed_note(Page *p, const char *url, const char *why)
+{
+    yonder_diag_t *diag = frames_diag(p);
+    if (diag == NULL || p->measuring)
+        return;
+    char name[128], line[OS64_FETCH_URL_MAX + SHEET_WHY_MAX + 8];
+    const char *shown = picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name));
+    size_t n = 0;
+    while (shown[n] != '\0' && (shown == name || (shown[n] != '?' && shown[n] != '#')))
+        n++;
+    os64_snprintf(line, sizeof(line), "%.*s: %s", (int)n, shown, why != NULL && why[0] != '\0' ? why : "no answer came");
+    uint32_t lines = yonder_diag_failed_lines(diag);
+    yonder_diag_failed(diag, "sheet", line);
+    // The shown page's record is written again, and its badge follows, for
+    // a line it did not have (diag_pictures_in), and not for each rebuild's
+    // fetch that failed as the last one did. A rebuild makes its table on a
+    // copy of the page it is for, so the shown page is told as itself; one
+    // not shown yet has its record written as it arrives.
+    if (diag == g.page.diag && yonder_diag_failed_lines(diag) != lines)
+        g.page.record_owed = true;
+}
+
 #include "style_preload.inc"
 
 // Whether the first paint waits for a sheet: its media holds on this glass
@@ -16953,6 +16981,10 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     yonder_sheet_job_t *job = fetchable && g.pool != NULL ? os64_calloc(1, sizeof(*job)) : NULL;
     if (job == NULL) {
         os64_dom_blob_release(blob);
+        sheet_failed_note(p, url, sh->url != NULL && !fetchable
+                                      ? (os64_strlen(url) > 5 && os64_memcmp(url, "blob:", 5) == 0
+                                             ? "no such blob" : "not an address yonder fetches a sheet from")
+                                  : fetchable && g.pool == NULL ? "no worker to fetch it" : "no memory to ask for it");
         sheet_owe(p, sh, true);
         return;
     }
@@ -16964,6 +16996,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     sh->id = pool_give(&work, frames_diag(p));
     if (sh->id == 0) {
         yonder_sheet_release(job, NULL);    // the pool will not take it: the page goes without it
+        sheet_failed_note(p, url, "the workers would not take it");
         sheet_owe(p, sh, true);
         return;
     }
@@ -17337,8 +17370,10 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     Sheet *sh = p->sheets[job->index];
     if (!sh->waiting)
         return;
-    if (sh->preload > 0 && p->preloads != NULL &&
-        !preload_consumer_valid(&p->preloads->entries[sh->preload - 1])) got = NULL;
+    bool link_changed = sh->preload > 0 && p->preloads != NULL &&
+                        !preload_consumer_valid(&p->preloads->entries[sh->preload - 1]);
+    if (link_changed)
+        got = NULL;
     preload_consumed(p, sh);
     // Kept as the page received it, a sheet that failed as a failure,
     // beside the record of the page it is for: the stream's page has none
@@ -17358,10 +17393,16 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     if (sh->holds)
         p->sheets_waiting--;
     if (got == NULL || !got->ok) {
+        // A file this page may not read has its own line, and a preload that
+        // did not come has had one (preload_arrived).
+        if (!(job->input_present && !job->input_fetched) && !way_file_refused(&job->hooks.metadata.origin, job->url))
+            sheet_failed_note(p, sh->asked != NULL ? sh->asked : job->url, got != NULL ? got->why
+                              : link_changed ? "its link changed before it was read" : "no memory to fetch it");
         sheet_owe(p, sh, true);
     } else {
         sh->source = sheet_parse_new();
         if (!sh->source) {
+            sheet_failed_note(p, sh->asked != NULL ? sh->asked : job->url, "no memory to read it");
             sheet_owe(p, sh, true);
             return;
         }
