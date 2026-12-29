@@ -5962,6 +5962,14 @@ static bool loop_settle(void) {
     for(int i=0;i<200;i++) if(!stream_turn() && !coming_turn() && !bodies_turn()) return true;
     return false;
 }
+/* The page arrived, and the shown page's turns until its `load` has run:
+ * its `async` scripts, those a script connected, and what they queued come
+ * between. False when something still holds the load. */
+static bool loop_load(void) {
+    if(!loop_settle()) return false;
+    for(int i=0;i<100 && !g.page.loaded;i++) (void)script_turn();
+    return g.page.loaded;
+}
 static void loop_drop(void) {
     stream_window_drop();
     check(nscript_jobs==0,"loop: every script fetch was landed or cancelled");
@@ -5991,15 +5999,15 @@ static void loop_order(void) {
     check(script_land("/deferred.js","note('deferred')"),"loop: the deferred script's fetch was out");
     check(loop_settle() && !g.stream.active && g.page.tree!=NULL,"loop: the page arrives after its deferred script");
     /* The async script landed while the parse had its next script in hand,
-     * so it runs when the parse next waits: after the parse, before the
-     * deferred script. The inline module is deferred too (HTML defers a
+     * so it waits for the parse's end, and then for DOMContentLoaded
+     * (LOAD_ORDER.md). The inline module is deferred too (HTML defers a
      * parser-inserted module), after the defer script before it. */
-    check(probe_text_is("out","head inline|blocking|body inline|connected|body inline 2|async|deferred|module|"
-        "DOMContentLoaded|load listener|body onload"),
+    check(loop_load() && probe_text_is("out","head inline|blocking|body inline|connected|body inline 2|deferred|module|"
+        "DOMContentLoaded|async|load listener|body onload"),
         "loop: scripts, DOMContentLoaded and load run in the standard's order");
     now_ms=200;
     check(script_turn() && probe_text_is("out","head inline|blocking|body inline|connected|"
-        "body inline 2|async|deferred|module|DOMContentLoaded|load listener|body onload|timer"),
+        "body inline 2|deferred|module|DOMContentLoaded|async|load listener|body onload|timer"),
         "loop: a timer a head script set fires on the shown page, and the page redraws");
     loop_drop();
 }
@@ -9315,7 +9323,7 @@ static void join_every_kind_counts(void) {
         "</script><script async src=a.js></script><script src=b.js></script><p>tail</p>");
     check(loop_settle() && g.stream.stopped && script_land("/a.js","m(17)") && script_land("/b.js","0"),
         "join: every kind of task is on its way");
-    check(loop_settle() && g.page.tree!=NULL,"join: the counting page arrives");
+    check(loop_load() && g.page.tree!=NULL,"join: the counting page arrives");
     now_ms+=50;
     s_diag.on=true;     /* the forced layouts are said with diagnostics on */
     check(script_turn() && status_says("Script forced 1 layouts in"),
@@ -16047,9 +16055,7 @@ static void file_reader_case(void)
               "r.readAsText(new Blob(['read here']));</script>");
     bool settled = loop_settle();
     yonder_scripts_t *host = g.page.scripts != NULL ? g.page.scripts : g.stream.scripts;
-    check(settled && yonder_scripts_message_next(host) != UINT64_MAX, "file reader: its read is queued");
-    for (int i = 0; i < 4 && !probe_text_is("out", "read here"); i++) script_turn();
-    check(probe_text_is("out", "read here"), "file reader: the page's loop runs the read and the result arrives");
+    check(settled && probe_text_is("out", "read here"), "file reader: a read asked for in the parse runs before the page is shown, and its result arrives");
     check(!strcmp(yonder_scripts_message_kind(host), "file reading"), "file reader: the task that ran is named");
     loop_drop();
 }
@@ -19408,8 +19414,9 @@ static uint64_t frames_view_waits(void) {
  * out no settle moves the clock to a wait. */
 static const char *s_frames_slow_url;
 /* The frames' turns, their loads and the root's turn, until a round runs
- * nothing; a frame's view step owed but not yet due is waited for as the
- * loop waits, the clock moved on to it. */
+ * nothing and leaves nothing (script_followup); a frame's view step owed
+ * but not yet due is waited for as the loop waits, the clock moved on to
+ * it. */
 static bool frames_offered_first;   /* each pass's task offered the frames before the page */
 static void frames_scripts_settle(void) {
     for (int round=0;round<400;round++) {
@@ -19421,7 +19428,8 @@ static void frames_scripts_settle(void) {
         }
         bool stepped=frames_load_turn();
         bool ran=script_turn();
-        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) {
+        bool more=script_followup(false,false);
+        if (!stepped && !ran && !more && nframe_jobs==0 && s_frame_queued==0) {
             uint64_t due=frames_view_waits();
             if (due==UINT64_MAX || due<=now_ms) break;
             now_ms=due;
@@ -19819,11 +19827,10 @@ static void frames_script_cases(void) {
     }
     frames_load_drop();
 
-    /* A frame's document: "loading" while it is parsed; a timer due while
-     * its deferred script is out runs before its DOMContentLoaded; its
-     * deferred script runs after the parse, then readystatechange and
-     * DOMContentLoaded, reading "interactive", then readystatechange
-     * reading "complete" as its load begins. */
+    /* A frame's document: "loading" while it is parsed, "interactive" from
+     * its parse's end; a timer due while its deferred script is out runs
+     * before its DOMContentLoaded; its deferred script, DOMContentLoaded,
+     * then readystatechange reading "complete" as its load begins. */
     static const char deferred_frame[]=
         "<p id=x>-</p><script>var heard=document.readyState+',';"
         "document.addEventListener('DOMContentLoaded',function(){heard+='d'+document.readyState+','});"
@@ -19839,15 +19846,15 @@ static void frames_script_cases(void) {
     now_ms+=10;
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED) && os64_streq(frames_text_in(a,"x"),"loading,loading"),
+    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED) && os64_streq(frames_text_in(a,"x"),"loading,rinteractive,interactive"),
           "frame scripts: a timer due after the parse runs while the deferred script is out, and DOMContentLoaded still waits");
     check(script_land("/d.js","heard+='defer'+document.readyState+','"),"frame scripts: the frame's deferred script lands");
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
     check(a!=NULL && !(a->frame_events_owed&FRAME_OWES_DOM_LOADED) &&
           frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
-          probe_text_is("out","loading,deferloading,rinteractive,dinteractive,rcomplete,"),
-          "frame scripts: a frame's deferred script runs, then readystatechange and DOMContentLoaded, reading interactive, "
+          probe_text_is("out","loading,rinteractive,deferinteractive,dinteractive,rcomplete,"),
+          "frame scripts: a frame's readystatechange, then its deferred script and DOMContentLoaded, reading interactive, "
           "then complete");
     frames_load_drop();
 
@@ -19997,8 +20004,8 @@ static void frames_script_cases(void) {
 
     /* What a document is owed goes with it. Navigated with its deferred
      * script out, a parsed document is aborted: before the new one commits
-     * it hears no DOMContentLoaded, and one readystatechange, its abort's,
-     * reading "complete" (chrome_f315.txt b); navigated to about:blank
+     * it hears no DOMContentLoaded, and one readystatechange more, its
+     * abort's, reading "complete" (chrome_f315.txt b); navigated to about:blank
      * while it is owed one, the blank document is dispatched none. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
     fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>new</p>");
@@ -20013,8 +20020,8 @@ static void frames_script_cases(void) {
     a=frames_of(&g.page,"a");
     check(owed && set && a!=NULL && a->load!=NULL &&
           frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
-          probe_text_is("out","loading,rcomplete,"),
-          "frame scripts: a document a navigation aborts hears no DOMContentLoaded it was owed, one readystatechange");
+          probe_text_is("out","loading,rinteractive,rcomplete,"),
+          "frame scripts: a document a navigation aborts hears no DOMContentLoaded it was owed, one readystatechange more");
     }
     frames_scripts_settle();
     frames_load_drop();
@@ -20042,15 +20049,15 @@ static void frames_script_cases(void) {
     }
     frames_load_drop();
 
-    /* Before DOMContentLoaded: a timer due by the parse's end, and an async
-     * script ready at it. */
+    /* After DOMContentLoaded (LOAD_ORDER.md): a timer due by the end of a
+     * parse that did not wait, and an async script ready at it. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
                 "<p id=x>-</p><script>var heard='';setTimeout(function(){heard+='t'},0);"
                 "document.addEventListener('DOMContentLoaded',function(){heard+='d'})</script>");
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
     frames_scripts_settle();
-    check(frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","td"),
-          "frame scripts: a timer due by the parse's end runs before DOMContentLoaded");
+    check(frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","dt"),
+          "frame scripts: a timer due by the end of a parse that did not wait runs after DOMContentLoaded");
     frames_load_drop();
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
                 "<p id=x>-</p><script>var heard='';document.addEventListener('DOMContentLoaded',function(){heard+='d'})"
@@ -20060,8 +20067,8 @@ static void frames_script_cases(void) {
     check(script_land("/as.js","heard+='a'") && script_land("/b.js","heard+='b'"),
           "frame scripts: an async script and a blocking one land together");
     frames_scripts_settle();
-    check(frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","bad"),
-          "frame scripts: an async script ready at the parse's end runs before DOMContentLoaded");
+    check(frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","bda"),
+          "frame scripts: an async script ready at the parse's end runs after DOMContentLoaded");
     frames_load_drop();
 
     /* The root's runtime cannot be made at a frame's first script, on a
@@ -20990,9 +20997,8 @@ static void frames_load_event_cases(void) {
           "frame load: a frame navigated to about:blank loads at once, and its iframe hears load again, uncounted");
     load_drop();
 
-    /* A frame born once the page's load is owed (here, by its iframe's
-     * load handler, which runs after the last frame left the count) never
-     * joins: the page's load does not wait for it. */
+    /* A frame born in the load handler of the last iframe joins the count:
+     * the page's load, judged in the page's next turn, waits for it. */
     fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
     fake_answer(NULL,"http://fixture.test/g.html",200,html_type,"<script src=hold.js></script>");
     load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a');document.getElementById('a')."
@@ -21000,11 +21006,13 @@ static void frames_load_event_cases(void) {
               "document.body.appendChild(b)})</script>");
     fload_settle();
     Page *born=frames_of(load_root(),"b");
-    check(os64_streq(load_log(),"f,a,page") && born!=NULL && born->load!=NULL && !born->frame_counted &&
-          load_root()->frames_loading==0 && load_count_true(load_root()),
-          "frame load: a frame born after the page's load was owed is not counted");
+    check(os64_streq(load_log(),"f,a") && born!=NULL && born->load!=NULL && born->frame_counted &&
+          load_root()->frames_loading==1 && load_count_true(load_root()),
+          "frame load: a frame born in the last iframe's load handler is counted, and holds the page's load");
     check(script_land("/hold.js",""),"frame load: the late frame's held script lands");
     fload_settle();
+    check(os64_streq(load_log(),"f,a,page") && load_root()->frames_loading==0,
+          "frame load: the page's load follows the late frame's");
     load_drop();
 
     /* BORN WHILE THE PAGE STREAMS: a frames' turn during the page's parse
@@ -21269,8 +21277,7 @@ static void frames_load_event_cases(void) {
     check(os64_streq(load_log(),"f,a,page,f2,a") && a!=NULL && !a->frame_counted && load_count_true(load_root()),
           "frame load re-entry: a frame navigated after the page loaded loads again; the page's load does not fire again");
     load_drop();
-    /* A frame added by the last iframe load handler does not hold the
-     * page's load, which was owed before it was born. */
+    /* A frame added by the last iframe load handler holds the page's load. */
     fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
     fake_answer(NULL,"http://fixture.test/f3.html",200,html_type,FRAME_NOTES("n"));
     load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>var e=document.getElementById('a');"
@@ -21278,8 +21285,8 @@ static void frames_load_event_cases(void) {
               "n.src='f3.html';document.body.appendChild(n)})</script>");
     fload_settle();
     Page *n=frames_of(load_root(),"n");
-    check(os64_streq(load_log(),"f,a,page,n") && n!=NULL && !n->frame_counted && load_count_true(load_root()),
-          "frame load re-entry: a frame added in an iframe's load handler does not hold the page's load");
+    check(os64_streq(load_log(),"f,a,n,page") && n!=NULL && !n->frame_counted && load_count_true(load_root()),
+          "frame load re-entry: a frame added in an iframe's load handler holds the page's load");
     load_drop();
 
     /* A frame's load waits for the sheets it asked for, and for their wait

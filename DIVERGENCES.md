@@ -343,6 +343,32 @@ page's script can see them.
   and says which in one FAILED line on the page's record (`frame: not
   admitted: ...`; yonder.c § Frames, IFRAME.md F.7.4 as built). Other
   browsers keep making frames past any such count.
+- **A cross-origin frame is found by the name its iframe gives it.** HTML's
+  set of names a window answers for its frames holds the children whose
+  document is same-origin with the window's own, so by the standard
+  `window["name"]` misses a cross-origin child and `parent["name"]` throws.
+  Chrome 159 and Firefox 161 both give the child, to the window itself and
+  to a frame of any origin asking its parent, and neither passes WPT's
+  `cross-origin-named-access.sub.html` (at a699fb16, served to each: Chrome
+  fails its first two tests and passes the third; Firefox fails all three).
+  libdom gives it as Chrome does: a child is given by its name when it is
+  same-origin with its parent, or while the name it is called is the one its
+  iframe's `name` attribute reads. The two browsers part after a rename: a
+  name a cross-origin child gave itself is given by Firefox to a
+  cross-origin asker and by Chrome to nobody, and a same-origin child whose
+  attribute changed keeps its old name in Chrome and takes the new one in
+  Firefox. Of two children called one name the first decides, given or not.
+  It lets nobody reach a window they could not, since the same child is
+  `parent[0]`. A name a cross-origin child chose for itself is given to
+  nobody, but its parent can learn one it guesses, by writing the guess on
+  the iframe and looking it up; so it can in Chrome and Firefox. The
+  frames-f3 kit's `sibname/` holds the captures (window_proxy.inc
+  `window_child_given`; IFRAME_F4_WINDOW_PROXY.md).
+- **`"name" in parent` answers across origins.** For a parent of another
+  origin, the has-check answers true for a name that gives a frame (the entry
+  above), as Firefox 161 does and as HTML's algorithm reads for a name in its
+  set (its own-property step finds the frame); Chrome 159 throws
+  SecurityError there. For a name that gives none all of them throw.
 - **A frame runs its timers, messages, animation frames and animations'
   update step, and nothing else of its loop.** With `frames = on` a
   frame's window takes turns with the page's in yonder's loop, one task a
@@ -353,6 +379,14 @@ page's script can see them.
   `IntersectionObserver` callbacks are never called; its window hears no `resize`,
   `scroll`, media list change or `popstate`. Each is a DEBTS.md row; other
   browsers deliver all of them.
+- **What a deferred script queues runs after `DOMContentLoaded`.** HTML's
+  text runs the tasks a document's last deferred script queued before
+  `DOMContentLoaded`, which it queues behind them, and the web platform test
+  `html/syntax/parsing/DOMContentLoaded-defer.html` asks for that order. Chrome
+  159 and Firefox 161 both fail it: they fire the event in the task of the
+  last deferred script. yonder does as they do, so it fails the test with
+  them; this is a difference from the text and from no other browser
+  (LOAD_ORDER.md § 7).
 - **A frame sent straight to a sound does not play it.** Whatever the
   scripts setting, the frame shows an empty document of the sound's final
   address's origin and the page's record has a MISSING line, where other
@@ -386,10 +420,7 @@ page's script can see them.
   abort's `readystatechange` inside the act; yonder at the frame's next
   turn, and not at all when the new document commits first (`ab`, `y`)
   or the frame is removed, whose held document reads "complete" all the
-  same (`i2`). A document aborted while its `defer` scripts were out
-  never reads "interactive" in yonder, whose readiness moves there at the
-  `DOMContentLoaded` the defers let go, where Chrome's is "interactive"
-  at the parse's end. A frame of the aborted document is not aborted in
+  same (`i2`). A frame of the aborted document is not aborted in
   either, and loads on, but Chrome fires no `load` in it (`gk`, one
   capture, its cause unknown) and yonder does. A navigation answered 204
   or 205 commits nothing and the frame keeps the aborted document

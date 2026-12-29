@@ -751,8 +751,10 @@ static void script_heard_cases(void) {
 }
 
 #include "test_yonder_script_data.inc"
+#include "test_yonder_load_order.inc"
 
 static void script_ask_cases(void) {
+    load_order_cases();
     script_data_cases();
     script_ask_made_cases();
     script_ask_parsed_cases();
