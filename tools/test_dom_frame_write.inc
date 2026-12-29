@@ -570,7 +570,7 @@ static void dom_frame_write_cases(void)
         realm_script(w.f.parent, STORAGE_ASSERT
                      "var d=kid.document;d.open();d.write('<a id=a href=x.html>a</a>');d.close();"
                      "assert(d.URL==='https://write.example/page'&&d.baseURI===d.URL&&"
-                     "d.getElementById('a').href==='https://write.example/x.html','the opener\'s: '+d.URL+' '+d.baseURI);",
+                     "d.getElementById('a').href==='https://write.example/x.html','the address of its opener: '+d.URL+' '+d.baseURI);",
                      "frame write: and then opened by its parent has the parent's");
         fw_close_fixture(&w);
     }
