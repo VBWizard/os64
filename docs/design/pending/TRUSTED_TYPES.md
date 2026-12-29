@@ -1009,7 +1009,7 @@ section `during`).
 | calls document.write() inside a write | the inner text goes first | the outer text is a string of its own, not the parser's |
 | adopts the element elsewhere | the write happens; the first document judged and hears the event | the deciding document, by its binding, which outlives the script |
 | sets the same sink again, a few deep | each inner sink finishes first; the outermost writes last | nothing shared: the check keeps no state on the element or the binding |
-| the same without end | innerHTML throws RangeError "Maximum call stack size exceeded." (yonder's guard throws InternalError: DEBTS.md), eval throws EvalError (the RangeError is a policy that threw). Never a native overflow: each round passes the engine's own stack check, and a case runs it on a worker's thread too, whose stack is the smaller | |
+| the same without end | innerHTML throws RangeError "Maximum call stack size exceeded." (yonder's words are its error dialect's, with no full stop), eval throws EvalError (the RangeError is a policy that threw). Never a native overflow: each round passes the engine's own stack check, and a case runs it on a worker's thread too, whose stack is the smaller | |
 | changes the script's text at prepare | the text the policy answered runs | the answer, a string of its own |
 | gives the Attr to another element | setAttributeNode throws InUseAttributeError | the Attr, by its wrapper |
 | self.close() in a worker | importScripts loads, eval answers, a timer gives a number and never fires; no later task runs | the worker's runtime: closing is a flag the loop reads after the task |

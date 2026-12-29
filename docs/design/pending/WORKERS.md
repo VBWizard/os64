@@ -1124,8 +1124,6 @@ script) and was terminated before its `error`'s task ran hears none
   HTML would detach it.
 - A worker's script compiles from its source every time: the page's
   bytecode cache is not installed in a worker's runtime.
-- A stack overflow in a worker is libjs's `InternalError`, Chrome's
-  `RangeError`, as on a window.
 - `fetch`, `XMLHttpRequest`, `Request`, `Response`, `Headers`,
   `FileReader`, `ProgressEvent` and `importScripts` in a worker came
   with W2 (§ W2, as built); a `MessagePort` sent to one is W3's.

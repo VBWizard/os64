@@ -426,9 +426,14 @@ so its line names the callers too: up to three, each its function and
 `line:col`, with its file only when that is not the first frame's (named
 as the first frame's file is, a classic script by its address, never the
 engine's private name for it)
-(`InternalError: stack overflow, at deep inline:1:29, called from deep
-1:29, deep 1:29, deep 1:29`). A cycle of the same places is the recursion.
-The parser's `SyntaxError: stack overflow` has no callers to name.
+(`RangeError: stack overflow, at deep inline:1:29, called from deep
+1:29, deep 1:29, deep 1:29`; under the Chrome agent the words are V8's,
+`Maximum call stack size exceeded`). A cycle of the same places is the
+recursion. A script nested deeper than its parser's stack fails with the
+same error. Compiled with no script running (one the page's markup holds
+or names, a module, a timer's string), it has no place and no callers to
+name; compiled by a running script (`eval`, a script it appends), its
+place is that script's call.
 
 **Each failure is said on the console as well** (2026-10-31, Chris's ask),
 the first time a page's record holds it: `yonder: FAILED <what>:

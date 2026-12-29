@@ -266,7 +266,7 @@ static const char kDive[] =
     "function dive(d){if(d){return dive(d-1)+1}"
     "image.setAttribute('width',String(20+layouts++));return image.offsetWidth}"
     "function descend(){for(n=0;n<16384;n+=32){try{recordDepth(n);dive(n)}catch(e){"
-    "if(e.name!=='RangeError'&&e.name!=='InternalError')throw e;break}}}";
+    "if(e.name!=='RangeError')throw e;break}}}";
 
 /* `dispatch`: the descent runs in a listener the host dispatches to, which
  * dispatches to a second listener (D7's path: os64_dom_dispatch, libdom's

@@ -7,10 +7,63 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <os64/os64.h>
+
+// The files' bytes that are alive, whatever the decoder says of them: it
+// allocates nothing else through os64_malloc.
+static void *file_malloc(size_t n);
+static void file_free(void *p);
+#define os64_malloc file_malloc
+#define os64_free file_free
 #include "../userland/apps/yonder/bitmap_decode.c"
+#undef os64_malloc
+#undef os64_free
 
 #define LOAD(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #define STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+
+static pthread_mutex_t s_files_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { void *at; size_t length; } s_files[MAX_JOBS + 1];
+static size_t s_alive;
+
+// On the window's thread, which alone raises both: read in this order, a
+// worker's freeing between the two cannot make a count that covers its bytes
+// look short.
+static void covered(void)
+{
+    size_t counted = LOAD(&s_decoder.inputs), alive = LOAD(&s_alive);
+    assert(alive <= counted && counted <= BUDGET);
+}
+static void *file_malloc(size_t n)
+{
+    void *p = os64_calloc(1, n);
+    assert(p != NULL);
+    pthread_mutex_lock(&s_files_lock);
+    int i = 0;
+    while (s_files[i].at != NULL) i++;
+    s_files[i].at = p;
+    s_files[i].length = n;
+    __atomic_add_fetch(&s_alive, n, __ATOMIC_ACQ_REL);
+    pthread_mutex_unlock(&s_files_lock);
+    // A web worker's file is in none of the window's counts, and its cases
+    // run when the window's pool has gone.
+    if (s_decoder.pool != NULL) covered();
+    return p;
+}
+static void file_free(void *p)
+{
+    size_t length = 0;
+    pthread_mutex_lock(&s_files_lock);
+    for (int i = 0; p != NULL && i <= MAX_JOBS; i++)
+        if (s_files[i].at == p) {
+            length = s_files[i].length;
+            s_files[i].at = NULL;
+        }
+    pthread_mutex_unlock(&s_files_lock);
+    os64_free(p);
+    __atomic_sub_fetch(&s_alive, length, __ATOMIC_ACQ_REL);
+}
 
 // A file is one of these and any bytes after it. A decode takes one pixel for
 // its picture and says the rest of `memory` by being asked for it.
@@ -108,6 +161,13 @@ static bool stays_put(const int *p)
     return !LOAD(p);
 }
 
+// Every job disposed of, which a worker may do a little after its release.
+static void settled(void)
+{
+    for (int i = 0; LOAD(&s_decoder.jobs) != 0 && i < 10000; i++) usleep(1000);
+    assert(LOAD(&s_decoder.jobs) == 0 && LOAD(&s_decoder.inputs) == 0 && LOAD(&s_alive) == 0);
+}
+
 enum { HEAD = sizeof(file_t) };
 #define ALONE (BUDGET - sizeof(Decode) - HEAD)
 
@@ -152,7 +212,7 @@ static void two_at_once(void)
     ops->release(b);
 
     // Two photographs whose sum crosses it: the second waits for the first,
-    // and past its end, until the window has taken it.
+    // past its end, and while the window reads its picture.
     size_t input = 90u << 20, memory = 120u << 20;
     STORE(&s_peak, 0);
     a = give((file_t){.memory = memory, .number = 12, .held = true}, input);
@@ -162,13 +222,15 @@ static void two_at_once(void)
     STORE(&s_open[12], 1);
     until(&s_ended[12]);
     draw2d_surface_t s;
-    // Asking for the one that waits takes nobody else's.
-    assert(ops->poll(b, &s) == 0 && stays_put(&s_started[13]) && !a->reaped);
+    assert(ops->poll(b, &s) == 0 && stays_put(&s_started[13]));
     picture(a, 12);
+    assert(ops->poll(b, &s) == 0 && stays_put(&s_started[13]));
+    picture(a, 12);
+    ops->release(a);
     picture(b, 13);
     assert(LOAD(&s_peak) == input + memory);
-    ops->release(a);
     ops->release(b);
+    settled();
 }
 
 static void waiting_files(void)
@@ -187,12 +249,81 @@ static void waiting_files(void)
     Decode *d = give((file_t){.memory = 1, .number = 23}, input);
     STORE(&s_open[21], 1);
     picture(b, 21);
-    picture(c, 22);
-    picture(d, 23);
     ops->release(b);
+    picture(c, 22);
     ops->release(c);
+    picture(d, 23);
     ops->release(d);
-    assert(s_decoder.inputs == 0 && s_decoder.jobs == 0);
+    settled();
+}
+
+// A page that leaves with its files queued, its workers busy: what it held is
+// charged until a worker has come to each, and the next page's files are
+// refused while there is no room beside them.
+static void page_leaves_waiting(void)
+{
+    size_t input = 50u << 20;
+    Decode *busy[WORKERS];
+    for (int i = 0; i < WORKERS; i++) {
+        busy[i] = give((file_t){.memory = 1, .number = 24 + i, .held = true}, HEAD);
+        until(&s_started[24 + i]);
+    }
+    int taken = 0;
+    for (int page = 0; page < 4; page++) {
+        Decode *queued[2];
+        for (int i = 0; i < 2; i++) queued[i] = give((file_t){.memory = 1, .number = 26}, input);
+        for (int i = 0; i < 2; i++)
+            if (queued[i] != NULL) {
+                taken++;
+                ops->release(queued[i]);
+            }
+        covered();
+    }
+    assert(taken == 5 && LOAD(&s_alive) == 5 * input + WORKERS * HEAD);
+    assert(LOAD(&s_decoder.jobs) == 5 + WORKERS);
+    // The count of jobs is held the same way.
+    int small = 0;
+    for (Decode *d; (d = give((file_t){.memory = 1, .number = 26}, HEAD)) != NULL; small++) ops->release(d);
+    assert(small == MAX_JOBS - 5 - WORKERS);
+    for (int i = 0; i < WORKERS; i++) {
+        STORE(&s_open[24 + i], 1);
+        picture(busy[i], 24 + i);
+        ops->release(busy[i]);
+    }
+    settled();
+    assert(!LOAD(&s_started[26]));
+    Decode *next = give((file_t){.memory = 1, .number = 27}, input);
+    picture(next, 27);
+    ops->release(next);
+    settled();
+}
+
+// One that leaves in the middle of a decode, and one that never takes its
+// picture: neither's memory is lent before it is back.
+static void page_leaves_decoding(void)
+{
+    size_t input = 100u << 20, memory = ALONE - input;
+    Decode *runs = give((file_t){.memory = memory, .number = 28, .held = true}, input);
+    until(&s_started[28]);
+    ops->release(runs);
+    covered();
+    assert(LOAD(&s_decoder.jobs) == 1 && LOAD(&s_alive) == input);
+    Decode *next = give((file_t){.memory = memory, .number = 29}, input);
+    assert(next != NULL && stays_put(&s_started[29]));
+    STORE(&s_open[28], 1);
+    picture(next, 29);
+
+    Decode *after = give((file_t){.memory = memory, .number = 33}, input);
+    draw2d_surface_t s;
+    assert(after != NULL && ops->poll(after, &s) == 0 && stays_put(&s_started[33]));
+    ops->release(next);
+    until(&s_ended[33]);
+    Decode *last = give((file_t){.memory = memory, .number = 34}, input);
+    assert(last != NULL && stays_put(&s_started[34]));
+    ops->release(after);
+    picture(last, 34);
+    ops->release(last);
+    settled();
 }
 
 static void answers(void)
@@ -204,6 +335,7 @@ static void answers(void)
     none(broken);
     ops->release(broken);
     ops->release(damaged);
+    settled();
     Decode *many[MAX_JOBS];
     for (int i = 0; i < MAX_JOBS; i++) many[i] = give((file_t){.memory = 1, .number = 32}, HEAD);
     assert(give((file_t){.memory = 1, .number = 32}, HEAD) == NULL);
@@ -234,7 +366,8 @@ static void let_go_of(void)
     next = give((file_t){.memory = 1, .number = 44}, HEAD);
     until(&s_ended[44]);
     yonder_bitmap_decode_shutdown();
-    let_go(next);
+    ops->release(next);
+    settled();
 }
 
 // A web worker's: no pool, decoded when asked for, under the same limit.
@@ -254,6 +387,7 @@ static void in_a_worker(void)
         void *d = here->submit(&s_owner, s_room, files[i].length);
         draw2d_surface_t s = {0};
         assert(d != NULL && !s_started[files[i].file.number]);
+        assert(s_decoder.jobs == 0 && s_decoder.inputs == 0);
         assert(here->poll(d, &s) == files[i].answer && here->poll(d, &s) == files[i].answer);
         assert((s.pixels != NULL) == (files[i].answer == 1));
         here->release(d);
@@ -261,6 +395,7 @@ static void in_a_worker(void)
     assert(!s_started[52]);
     memcpy(s_room, &files[0].file, sizeof(file_t));
     here->release(here->submit(&s_owner, s_room, HEAD));
+    settled();
 }
 
 int main(void)
@@ -272,6 +407,8 @@ int main(void)
     at_the_budget();
     two_at_once();
     waiting_files();
+    page_leaves_waiting();
+    page_leaves_decoding();
     answers();
     let_go_of();
     in_a_worker();

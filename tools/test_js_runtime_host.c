@@ -2388,10 +2388,10 @@ static void can_compile_cases(void)
     check(host_autoinit_says(ctx, "inner=0;''+eval('6*7')+Function('return inner')()", "421") && record.calls == 4,
           "can compile: a callback that compiles is asked again, and the outer string then compiles");
     record = (CanCompile){.how = COMPILE_ENDLESS};
-    check(host_autoinit_says(ctx, "try{eval('1');'compiled'}catch(e){e.name+': '+e.message}", "InternalError: stack overflow") && record.calls > 4,
+    check(host_autoinit_says(ctx, "try{eval('1');'compiled'}catch(e){e.name+': '+e.message}", "RangeError: stack overflow") && record.calls > 4,
           "can compile: one that compiles without end is stopped by the engine's own stack check");
     record = (CanCompile){.how = COMPILE_ENDLESS};
-    check(host_autoinit_says(ctx, "try{Function('1');'compiled'}catch(e){e.name+': '+e.message}", "InternalError: stack overflow"),
+    check(host_autoinit_says(ctx, "try{Function('1');'compiled'}catch(e){e.name+': '+e.message}", "RangeError: stack overflow"),
           "can compile: from the Function constructor too");
     record = (CanCompile){.how = COMPILE_SCRIPT, .script = "globalThis.s='\"after\"';0"};
     check(host_autoinit_says(ctx, "globalThis.s='\"be'+'fore\"';eval(s)+eval(...[s])+s", "beforeafter\"after\""),
@@ -3455,7 +3455,7 @@ static void error_wording_cases(void)
          "RangeError: invalid number of digits",
          "RangeError: toFixed() digits argument must be between 0 and 100"},
         /* recursion */ {"function r() { return r() + 1; } return r();",
-         "InternalError: stack overflow",
+         "RangeError: stack overflow",
          "RangeError: Maximum call stack size exceeded"},
         /* constAssign */ {"return (new Function('\"use strict\"; const a = 1; a = 2;'))();",
          "TypeError: 'a' is read-only",
@@ -3519,6 +3519,111 @@ static void error_wording_cases(void)
           dialect_says(runtime, "return typeof InternalError+'|'+Object.keys(globalThis).indexOf('InternalError')",
                        "function|-1"),
           "the default again: InternalError is back and not enumerable");
+    os64_js_destroy(runtime);
+}
+
+/* Where a stack runs out, in each dialect, as Chrome 159 answers the same
+ * source except where a row says so. */
+static void stack_overflow_cases(void)
+{
+    enum { DEPTH = 100000 };
+    static const struct { const char *name, *body; } kOverflows[] = {
+        {"a call", "function r(){return r()+1}r()"},
+        {"a getter", "var o={get a(){return this.a}};o.a"},
+        {"toString", "var o={toString(){return ''+this}};''+o"},
+        {"a proxy's trap", "var p=new Proxy({},{get(t,k){return p[k]}});p.x"},
+        {"a prototype chain of proxies", "var o={},p=new Proxy(o,{});Object.setPrototypeOf(o,p);o.nope"},
+        {"a nest joined", "var a=[];for(var i=0;i<N;i++)a=[a];a.join()"},
+        {"a nest flattened", "var a=[];for(var i=0;i<N;i++)a=[a];a.flat(Infinity)"},
+        {"JSON.parse with a reviver", "JSON.parse(R('[',N)+R(']',N),function(k,v){return v})"},
+        {"eval, parentheses", "eval(R('(',N)+'1'+R(')',N))"},
+        {"eval, arrays", "eval(R('[',N)+R(']',N))"},
+        {"eval, objects", "eval('('+R('{a:',N)+'1'+R('}',N)+')')"},
+        {"eval, blocks", "eval(R('{',N)+R('}',N))"},
+        /* The parser's lookahead for an arrow meets the stack's end in the
+         * next three before the parse itself does. */
+        {"eval, functions", "eval(R('(function(){',N)+R('})',N))"},
+        {"eval, a default value", "eval('(function(a='+R('(',N)+'1'+R(')',N)+'){})')"},
+        {"eval, arrows", "eval(R('()=>',N)+'1')"},
+        {"eval, unary", "eval(R('!',N)+'1')"},
+        {"eval, assignments", "eval('var a;'+R('a=',N)+'1')"},
+        {"eval, powers", "eval(R('1**',N)+'1')"},
+        {"eval, else", "eval(R('if(0);else ',N)+';')"},
+        {"a regular expression literal", "eval('/'+R('[',N)+R(']',N)+'/v')"},
+        {"a literal in new Function", "new Function('/'+R('[',N)+R(']',N)+'/v')"},
+        {"a literal met late", "var i=0;function r(){eval('/x'+i+++'/');return r()+1}r()"},
+        {"eval, templates", "eval(R('`${',N)+'1'+R('}`',N))"},
+        {"new Function", "new Function(R('(',N)+'1'+R(')',N))"},
+        {"a comparator", "function f(){[1,2].sort(f)}f()"},
+        {"a replacer", "function f(){'a'.replace('a',f)}f()"},
+        {"a generator", "function*g(){yield*g()}g().next()"},
+        {"a constructor", "class A{constructor(){new A}}new A"},
+        /* Chrome runs these at this depth (DEBTS.md). */
+        {"JSON.parse, arrays", "JSON.parse(R('[',N)+R(']',N))"},
+        {"JSON.parse, objects", "JSON.parse(R('{\"a\":',N)+'1'+R('}',N))"},
+        {"JSON.stringify", "var a=[];for(var i=0;i<N;i++)a=[a];JSON.stringify(a)"},
+        {"eval, conditionals", "eval(R('1?1:',N)+'1')"},
+    };
+    static const char *kMany[] = {
+        "Math.max.apply(null,A)", "Math.max(...A)", "Reflect.apply(Math.max,null,A)",
+        "Reflect.construct(Array,A)", "[].push(...A)", "String.fromCharCode.apply(null,A)",
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    config.limits.memory_bytes = 256u << 20;
+    config.limits.execution_ms = 120000;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    for (int v8 = 0; v8 < 2; v8++) {
+        const char *words = v8 ? "Maximum call stack size exceeded" : "stack overflow";
+        char source[900], expected[200];
+        if (v8) check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for a stack that runs out");
+        /* A RangeError of the realm, and the runtime goes on. */
+        snprintf(expected, sizeof(expected), "true RangeError: %s 42", words);
+        for (size_t i = 0; i < sizeof(kOverflows) / sizeof(kOverflows[0]); i++) {
+            snprintf(source, sizeof(source),
+                     "var N=%d,R=function(s,n){return s.repeat(n)};"
+                     "try{(function(){%s})();return 'no error'}"
+                     "catch(e){return (e instanceof RangeError)+' '+e.name+': '+e.message+' '+eval('6*7')}",
+                     DEPTH, kOverflows[i].body);
+            bool said = dialect_says(runtime, source, expected);
+            if (!said) fprintf(stderr, "stack overflow, %s dialect: %s\n", v8 ? "v8" : "default", kOverflows[i].name);
+            check(said, "a stack that runs out is a RangeError in its dialect's words");
+        }
+        snprintf(expected, sizeof(expected), "true RangeError: %s",
+                 v8 ? words : "too many arguments in function call (only 65534 allowed)");
+        for (size_t i = 0; i < sizeof(kMany) / sizeof(kMany[0]); i++) {
+            snprintf(source, sizeof(source),
+                     "var A=new Array(200000).fill(65);try{%s;return 'no error'}"
+                     "catch(e){return (e instanceof RangeError)+' '+e.name+': '+e.message}", kMany[i]);
+            check(dialect_says(runtime, source, expected), "more arguments than a call takes is a RangeError");
+        }
+        /* RegExp, asked at run time, says a pattern it cannot compile. */
+        static const char *kPatterns[] = {
+            "new RegExp('['.repeat(N)+']'.repeat(N),'v')", "/a/.compile('['.repeat(N)+']'.repeat(N),'v')",
+            "function r(){new RegExp('x'+i++);return r()+1}r()",
+        };
+        for (size_t i = 0; i < sizeof(kPatterns) / sizeof(kPatterns[0]); i++) {
+            snprintf(source, sizeof(source),
+                     "var N=%d,i=0;try{(function(){%s})();return 'no error'}"
+                     "catch(e){return e.name}", DEPTH, kPatterns[i]);
+            check(dialect_says(runtime, source, "SyntaxError"),
+                  "a pattern RegExp's compile has no stack for is a SyntaxError");
+        }
+        check(dialect_says(runtime, "try{eval('/(/')}catch(e){return e.name}", "SyntaxError"),
+              "and the next literal says what is wrong with it");
+        /* What eval throws is of the frames running, with no place in the
+         * text it was given. */
+        snprintf(source, sizeof(source),
+                 "function named(){eval('\\n\\n'+'('.repeat(%d))}try{named()}catch(e){"
+                 "return e.stack.split('\\n').filter(l=>/ at /.test(l)).slice(0,%d).map(l=>/named/.test(l)).join()}",
+                 DEPTH, 2);
+        check(dialect_says(runtime, source, "true,false"),
+              "a parse's overflow has the stack of the call that asked for it");
+        check(dialect_says(runtime, "try{eval('(')}catch(e){return e.name}", "SyntaxError"),
+              "and the next parse says what is wrong with its own source");
+    }
     os64_js_destroy(runtime);
 }
 
@@ -6930,6 +7035,12 @@ int main(int argc, char **argv)
         printf("libjs join: %u checks, %u failures\n", checks, failures);
         return failures != 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--overflow")) {
+        stack_overflow_cases();
+        check(live == 0, "stack overflow: native and engine allocations balance");
+        printf("libjs stack overflow: %u checks, %u failures\n", checks, failures);
+        return failures != 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--retention")) {
         retention_cases();
         printf("libjs retention: %u checks, %u failures\n", checks, failures);
@@ -7166,6 +7277,7 @@ int main(int argc, char **argv)
     nul_cases();
     address_escape_cases();
     error_wording_cases();
+    stack_overflow_cases();
     symbol_dispose_cases();
     legacy_caller_cases();
     regexp_legacy_cases();

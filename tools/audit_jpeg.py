@@ -11,7 +11,7 @@ for n,p in files.items():assert hashlib.sha256(p.read_bytes()).hexdigest()==m['f
 bin=ROOT/'userland/bin'
 def command(*args):return subprocess.check_output(list(map(str,args)),text=True)
 for name,needed,prefix in [('libjpeg.so',['libos64.so'],'os64_jpeg_'),
-                           ('libimage.so',['libpng.so','libjpeg.so','libwebp.so','libos64.so'],'os64_image_')]:
+                           ('libimage.so',['libpng.so','libjpeg.so','libwebp.so','libos64.so'],'os64_(?:image|icon)_')]:
     p=bin/name
     exports={l.split()[-1] for l in command('x86_64-elf-nm','-D','--defined-only',p).splitlines()}
     expect=set(re.findall(r'\b('+prefix+r'\w+);',(ROOT/'userland'/name[:-3]/'exports.map').read_text()))
@@ -24,7 +24,7 @@ for name,needed,prefix in [('libjpeg.so',['libos64.so'],'os64_jpeg_'),
         if l.lstrip().startswith(('LOAD','GNU_STACK')):assert not ('W' in l and 'E' in l),l
     header=ROOT/'userland'/name[:-3]/'include'
     subprocess.run(['x86_64-elf-gcc','-std=c11','-ffreestanding','-Wall','-Wextra','-Werror','-fsyntax-only','-x','c','-I'+str(header),'-'],input=f'#include <{name[3:-3]}/{name[3:-3]}.h>\n',text=True,check=True)
-assert {l.split()[-1] for l in command('x86_64-elf-nm','-D','-u',bin/'libjpeg.so').splitlines()}=={'os64_malloc','os64_free','os64_memcpy','os64_memset'}
+assert {l.split()[-1] for l in command('x86_64-elf-nm','-D','-u',bin/'libjpeg.so').splitlines()}=={'os64_malloc','os64_malloc_from','os64_free','os64_memcpy','os64_memset'}
 assert not re.search(r'\bos64_image_',command('x86_64-elf-nm','-D',bin/'libos64.so'))
 assert not re.search(r'\b(jpeg_CreateCompress|jpeg_stdio_src|jpeg_std_error|jinit_arith_decoder)\b',command('x86_64-elf-nm',bin/'libjpeg.so'))
 assert not re.search(r'\t(?:syscall|sysenter|cpuid)\b',command('x86_64-elf-objdump','-d',bin/'libjpeg.so'))

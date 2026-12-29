@@ -705,11 +705,11 @@ os64_font_status_t __wrap_os64_text_font_open(os64_text_context_t *c, const uint
 static os64_work_id_t (*pool_submit_hook)(const os64_work_t *work);
 static bool (*pool_cancel_hook)(os64_work_id_t id);
 /* bitmap_decode.c's pool, apart from the page's: its jobs run for real, each
- * when it is handed over, and are reaped in that order; one handed over
+ * when it is handed over, and stay until they are cancelled; one handed over
  * while bitmap_pool_held is never run. */
 static char bitmap_pool_is;
 #define BITMAP_POOL ((os64_work_pool_t *)(void *)&bitmap_pool_is)
-static struct { os64_work_id_t id; os64_work_t work; int64_t verdict; } bitmap_jobs[32];
+static struct { os64_work_id_t id; os64_work_t work; } bitmap_jobs[32];
 static int nbitmap_jobs;
 static bool bitmap_pool_held;
 static bool bitmap_never_cancelled(void *ctx) { (void)ctx; return false; }
@@ -757,7 +757,7 @@ os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work)
         if(nbitmap_jobs==32) return 0;
         void *product;
         bitmap_jobs[nbitmap_jobs].id=++pool_ids; bitmap_jobs[nbitmap_jobs].work=*work;
-        bitmap_jobs[nbitmap_jobs].verdict=bitmap_pool_held ? -1 : work->run(work->job,bitmap_never_cancelled,NULL,&product);
+        if(!bitmap_pool_held) work->run(work->job,bitmap_never_cancelled,NULL,&product);
         return bitmap_jobs[nbitmap_jobs++].id;
     }
     if(!pool_open) { check(false,"unexpected background submission"); return 0; }
@@ -810,11 +810,7 @@ os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work)
 }
 bool os64_work_reap(os64_work_pool_t *pool, os64_work_id_t *id, int64_t *verdict, void **job,
                     void **product) {
-    if(pool!=BITMAP_POOL || nbitmap_jobs==0 || bitmap_pool_held) return false;
-    os64_work_t work=bitmap_jobs[0].work;
-    *id=bitmap_jobs[0].id; *verdict=bitmap_jobs[0].verdict; bitmap_job_drop(0);
-    *product=NULL; *job=work.job;
-    return true;
+    (void)pool; (void)id; (void)verdict; (void)job; (void)product; return false;
 }
 int64_t os64_work_pool_error(os64_work_pool_t *pool) { (void)pool; return pool_error; }
 void os64_work_pool_destroy(os64_work_pool_t *pool) { (void)pool; }
@@ -5338,7 +5334,8 @@ static void stream_window(void) {
     yonder_canvas_keeps_free(g.canvas_keeps);       /* as probe_page's */
     os64_memset(&g,0,sizeof(g));
     os64_memset(&s_frames,0,sizeof(s_frames));      /* as probe_page's: the clock goes back between windows */
-    g.scripts_on=false; g.way.agent=YONDER_AGENT; g.way.identity=&s_window_identity; g.way.name="yonder";
+    g.scripts_on=false; g.way.agent=probe_agent!=NULL ? probe_agent : YONDER_AGENT;
+    g.way.identity=&s_window_identity; g.way.name="yonder";
     g.settle_due=YONDER_NEVER;
     g.modern=true;
     g.zoom=g.zoom_default=1000;
