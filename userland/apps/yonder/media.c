@@ -16,9 +16,9 @@
 //             network, or a data: URL), at most LOADERS_MAX at once: runs
 //             the fetch job, whose body goes down the pipe the bytes'
 //             reader drains. The reader begins another for a seek far from
-//             the bytes kept (a Range request, or a plain one from 0), and
-//             to resume, from the window's end, a fetch let go while
-//             nothing played or broken part way.
+//             the bytes kept (a Range request, from 0 again when that is
+//             where the seek goes), and to resume, from the window's end,
+//             a fetch let go while nothing played or broken part way.
 //
 // A FED SESSION (a page's MediaSource) has no bytes of its own, no
 // loader and no `prepare`: its player decodes from the fed media
@@ -100,9 +100,9 @@
 #define STOP_POLL_MS 10u
 
 // What the bytes' reader has heard of the last request, for a failure's
-// record (yonder_media_failure_take): where it began (0: the first, else a
-// Range request), its answer's status and Content-Type (0 and "" before
-// its head), the bytes it brought, and the first of them, which say what
+// record (yonder_media_failure_take): the byte it asked from (0: the start,
+// as the first request does), its answer's status and Content-Type (0 and ""
+// before its head), the bytes it brought, and the first of them, which say what
 // the answer is when libmedia could not read it. Each request begins them
 // again (loader_start).
 typedef struct {
@@ -205,7 +205,7 @@ struct yonder_media {
                                     // + 1, for the record (an index past what is kept fails the open)
     int8_t random_open;             // its container is read at random while opening (an ISO BMFF
                                     // file, whose index may be at its end): 1, 0, or -1 not yet known
-    char validator[128];            // the whole answer's version (yonder_media_validator), "" none
+    char validator[128];            // the kept bytes' version (yonder_media_validator), "" none
     bool held;                      // the fetch was let go on purpose: resume at the window's end
     uint64_t idle_since;            // ms the fetch has been holdable since (store_idle), 0 not
     bool arrived;                   // the resource's end is in the window
@@ -345,10 +345,11 @@ static bool keep(yonder_media_t *m, const uint8_t *data, size_t n)
 }
 
 // The running fetch's head: its status, where its body begins, the
-// resource's length, and whether the server answers ranges. A Range
-// request answered whole (200) is a server that does not: the window
-// begins again at 0, and no seek asks it for a range again. False when
-// the head fails the load (`why` says why).
+// resource's length, and whether the server answers ranges: a 206 says
+// so, and so may a 200's Accept-Ranges. A request for the bytes from past
+// 0 answered whole (200) is a server that does not: the window begins
+// again at 0, and no seek asks it for a range again. False when the head
+// fails the load (`why` says why).
 static bool head_taken(yonder_media_t *m, const yonder_fetched_t *head)
 {
     m->heard.status = head->status;
@@ -375,7 +376,11 @@ static bool head_taken(yonder_media_t *m, const yonder_fetched_t *head)
             os64_strcopy(m->why, sizeof(m->why), "The sound changed on the server while it played");
             return false;
         }
+        // The first answer may be one: it says which resource the rest
+        // must be.
         m->ranges = true;
+        if (m->validator[0] == '\0')
+            os64_strcopy(m->validator, sizeof(m->validator), validator);
         if (total >= 0)
             m->size = total;
         return true;
@@ -435,6 +440,8 @@ static bool pump_ahead(yonder_media_t *m, uint64_t ahead)
                 uint64_t end = m->window.base + m->window.have;
                 // A part a server bounded (206 for less than asked) ends
                 // whole before the resource does: the rest is asked for.
+                // One whose resource has no length told is taken for all
+                // of it (DEBTS.md).
                 bool short_part = m->ranges && m->size >= 0 && end < (uint64_t)m->size;
                 if (state.ok && !short_part) {
                     m->arrived = true;
@@ -575,9 +582,9 @@ static bool fetch_stop(yonder_media_t *m)
     return true;
 }
 
-// The fetch begun again at `from` (a Range request past 0): a resume when
-// the window ends there, else a new window there. False when it could not
-// begin (`why` says why) or the session stopped.
+// The fetch begun again at `from`: a resume when the window ends there,
+// else a new window there. False when it could not begin (`why` says why)
+// or the session stopped.
 static bool fetch_restart(yonder_media_t *m, uint64_t from)
 {
     if (!fetch_stop(m))
@@ -779,11 +786,15 @@ static bool is_scheme(const char *url, const char *scheme)
     return starts_nocase(url, scheme, os64_strlen(scheme));
 }
 
-// The fetch job for a network address, its body from byte `from` on (a
-// Range request past 0; the cache answers none) streamed to the reader,
-// once a loader slot is free. False when the fetch could not begin; then no
-// loader runs, and only the session's side of a pipe already made remains
-// (fetch_stop, session_free let it go).
+// The fetch job for an address, its body from byte `from` on streamed to
+// the reader, once a loader slot is free. Every request a network address
+// gets has a Range line, `bytes=0-` for the first, which is how browsers
+// ask for a media resource and what tells a server that it may answer in
+// parts; the cache answers that one alone (fetch_job.h § range_whole). A
+// blob: or a data: URL is asked for from 0 with no line: no server reads
+// it. False when the fetch could not begin; then no loader runs, and only
+// the session's side of a pipe already made remains (fetch_stop,
+// session_free let it go).
 static bool loader_start(yonder_media_t *m, uint64_t from)
 {
     if (!loader_slot_take(m))
@@ -803,10 +814,12 @@ static bool loader_start(yonder_media_t *m, uint64_t from)
     job->blob = os64_dom_blob_hold(m->blob);
     job->tap = yonder_net_tap_like(m->tap);
     job->headers = os64_calloc(1, 48);
-    if (job->headers != NULL && from > 0) {
+    if (job->headers != NULL && (from > 0 || is_scheme(m->url, "http:") || is_scheme(m->url, "https:"))) {
         os64_snprintf(job->headers, 48, "Range: bytes=%llu-\r\n", (unsigned long long)from);
         job->headers_len = os64_strlen(job->headers);
+        job->range_whole = from == 0;
     }
+    job->video = m->picture;
     m->asked_from = from;
     m->heard = (MediaHeard){.from = from};
     m->headed = false;

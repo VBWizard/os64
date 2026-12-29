@@ -179,6 +179,9 @@ static way_origin_t s_released_origin;
 static bool s_released_prohibits;
 static way_policy_t s_released_policy;
 static char s_referrer_asked[128];
+/* Its own lines, and what it says of itself (fetch_job.h). */
+static char s_released_lines[64];
+static bool s_released_video, s_released_whole;
 static int s_dummy_pipe;
 yonder_fetch_pipe_t *yonder_fetch_pipe_new(void (*ring)(void *), void *ctx)
 { (void)ring; (void)ctx; s_pipes += 2; return (yonder_fetch_pipe_t *)&s_dummy_pipe; }
@@ -193,14 +196,19 @@ void yonder_fetch_release(void *raw, void *product)
     s_released_origin = job->request.origin;
     s_released_prohibits = job->request.prohibits_mixed;
     s_released_policy = job->request.policy;
-    snprintf(s_referrer_asked, sizeof(s_referrer_asked), "%s", job->referrer);
+    snprintf(s_referrer_asked, sizeof(s_referrer_asked), "%.127s", job->referrer);
+    snprintf(s_released_lines, sizeof(s_released_lines), "%s", job->headers != NULL ? job->headers : "");
+    s_released_video = job->video;
+    s_released_whole = job->range_whole;
     if (job->pipe != NULL)
         yonder_fetch_pipe_release(job->pipe);
     free(job->url);
     free(job->headers);
     free(job);
 }
-void yonder_fetch_pipe_look(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_state_t *out) { (void)pipe; memset(out, 0, sizeof(*out)); }
+/* What the pipe says it holds: nothing, except in part_end_case. */
+static yonder_fetch_pipe_state_t s_pipe_state;
+void yonder_fetch_pipe_look(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_state_t *out) { (void)pipe; *out = s_pipe_state; }
 const yonder_fetched_t *yonder_fetch_pipe_headed(yonder_fetch_pipe_t *pipe) { (void)pipe; return NULL; }
 void yonder_fetch_pipe_ask(yonder_fetch_pipe_t *pipe) { (void)pipe; }
 const uint8_t *yonder_fetch_pipe_borrow(yonder_fetch_pipe_t *pipe, size_t max, size_t *length)
@@ -345,6 +353,121 @@ static void request_origin_case(bool sandboxed)
     yonder_media_reap();
     snprintf(what, sizeof(what), "origin (%s): the reap after the close frees the session", which);
     check(session_count() == 0, what);
+}
+
+// The Range line of a media element's request, and the destination: a
+// network address is asked for `bytes=0-` first and `bytes=N-` for a seek,
+// and only the first may use the cache; a data: address has no line, for
+// nobody hears it. The loader is refused, so the job is let go at once.
+static void request_range_case(void)
+{
+    static const struct { const char *url; bool video; uint64_t from; const char *lines; bool whole; } rows[] = {
+        {"http://media.test/a.mp3", false, 0, "Range: bytes=0-\r\n", true},
+        {"https://media.test/a.mp4", true, 0, "Range: bytes=0-\r\n", true},
+        {"HTTPS://media.test/a.mp4", true, 0, "Range: bytes=0-\r\n", true},
+        {"https://media.test/a.mp4", true, 6127616, "Range: bytes=6127616-\r\n", false},
+        {"data:audio/wav;base64,AAAA", false, 0, "", false},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        char what[160];
+        yonder_media_request_t r = request(rows[i].url, rows[i].video);
+        yonder_media_t *m = yonder_media_open(&r);
+        snprintf(what, sizeof(what), "range %zu: the session opens", i);
+        check(m != NULL, what);
+        if (m == NULL)
+            continue;
+        snprintf(s_released_lines, sizeof(s_released_lines), "unset");
+        s_released_video = !rows[i].video;
+        s_released_whole = !rows[i].whole;
+        s_refuse_threads = true;
+        check(!loader_start(m, rows[i].from), "range: the refused loader says so");
+        s_refuse_threads = false;
+        snprintf(what, sizeof(what), "range %zu: its lines (%s)", i, s_released_lines);
+        check(strcmp(s_released_lines, rows[i].lines) == 0, what);
+        snprintf(what, sizeof(what), "range %zu: whether the cache may answer it", i);
+        check(s_released_whole == rows[i].whole, what);
+        snprintf(what, sizeof(what), "range %zu: whose destination it is", i);
+        check(s_released_video == rows[i].video, what);
+        yonder_media_close(m);
+        yonder_media_reap();
+        check(session_count() == 0, "range: the reap after the close frees the session");
+    }
+}
+
+// The heads a server may answer `bytes=0-` with, and what the session knows
+// after each; then a later part of the resource, which must be the same.
+static bool head_says(yonder_media_t *m, uint64_t asked, int32_t status, const char *headers)
+{
+    yonder_fetched_t head = {.ok = true, .status = status, .headers = (char *)headers,
+                             .headers_len = strlen(headers)};
+    m->asked_from = asked;
+    return head_taken(m, &head);
+}
+
+static void first_head_case(void)
+{
+    static const struct { const char *name; int32_t status; const char *headers; bool taken, ranges; int64_t size; } rows[] = {
+        {"200", 200, "content-length: 1000\r\n", true, false, 1000},
+        {"200 with Accept-Ranges", 200, "content-length: 1000\r\naccept-ranges: bytes\r\n", true, true, 1000},
+        {"206 for all of it", 206, "content-length: 1000\r\ncontent-range: bytes 0-999/1000\r\n", true, true, 1000},
+        {"206 of a length not said", 206, "content-range: bytes 0-999/*\r\n", true, true, -1},
+        {"206 for a part", 206, "content-length: 100\r\ncontent-range: bytes 0-99/1000\r\n", true, true, 1000},
+        {"206 for other bytes", 206, "content-range: bytes 5-999/1000\r\n", false, false, -1},
+        {"206 that names none", 206, "content-length: 1000\r\n", false, false, -1},
+        {"416", 416, "content-range: bytes */1000\r\n", false, false, -1},
+        {"404", 404, "", false, false, -1},
+    };
+    char what[160];
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        yonder_media_t m = {.size = -1};
+        bool taken = head_says(&m, 0, rows[i].status, rows[i].headers);
+        snprintf(what, sizeof(what), "first head, %s: %s", rows[i].name, rows[i].taken ? "taken" : "fails the load");
+        check(taken == rows[i].taken, what);
+        snprintf(what, sizeof(what), "first head, %s: its ranges and its length", rows[i].name);
+        check(m.ranges == rows[i].ranges && m.size == rows[i].size, what);
+    }
+    // A 206 that is the first answer names the resource the parts after it
+    // must be of, by version and by length.
+    static const char first[] = "content-range: bytes 0-99/1000\r\netag: \"one\"\r\n";
+    yonder_media_t m = {.size = -1};
+    check(head_says(&m, 0, 206, first) && head_says(&m, 100, 206, "content-range: bytes 100-999/1000\r\netag: \"one\"\r\n"),
+          "later head: the same version is taken");
+    check(!head_says(&m, 100, 206, "content-range: bytes 100-999/1000\r\netag: \"two\"\r\n"),
+          "later head: another version fails the load");
+    check(!head_says(&m, 100, 206, "content-range: bytes 100-999/2000\r\netag: \"one\"\r\n"),
+          "later head: another length fails it too");
+    check(!head_says(&m, 0, 206, "content-range: bytes 0-999/1000\r\netag: \"two\"\r\n"),
+          "later head: another version from the start again as well");
+    check(head_says(&m, 100, 200, "content-length: 1000\r\n") && !m.ranges,
+          "later head: a part answered whole is a server with no ranges");
+}
+
+// The end of an answer that brought bytes 0 to 99: whether it was all of the
+// resource, a part whose rest is asked for when the reader gets there
+// (`held`), or a failure.
+static void part_end_case(void)
+{
+    static const struct { const char *name, *headers; int32_t status; bool ok; uint64_t have; bool arrived, held, failed; } rows[] = {
+        {"all of it, in one part", "content-range: bytes 0-99/100\r\n", 206, true, 100, true, false, false},
+        {"a part of it", "content-range: bytes 0-99/1000\r\n", 206, true, 100, false, true, false},
+        {"a part cut short", "content-range: bytes 0-999/1000\r\n", 206, false, 100, false, true, false},
+        {"a part that brought nothing", "content-range: bytes 0-99/1000\r\n", 206, true, 0, false, false, true},
+        {"a whole answer", "content-length: 100\r\n", 200, true, 100, true, false, false},
+        {"a whole answer cut short, no ranges", "content-length: 1000\r\n", 200, false, 100, false, false, true},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        yonder_media_t m = {.size = -1, .file = -1, .pipe = (yonder_fetch_pipe_t *)&s_dummy_pipe};
+        char what[160];
+        snprintf(what, sizeof(what), "part's end, %s: its head is taken", rows[i].name);
+        check(head_says(&m, 0, rows[i].status, rows[i].headers), what);
+        m.headed = true;
+        m.window.have = rows[i].have;
+        s_pipe_state = (yonder_fetch_pipe_state_t){.headed = true, .ended = true, .ok = rows[i].ok};
+        check(pump(&m), "part's end: the end is news");
+        s_pipe_state = (yonder_fetch_pipe_state_t){0};
+        snprintf(what, sizeof(what), "part's end, %s", rows[i].name);
+        check(m.arrived == rows[i].arrived && m.held == rows[i].held && m.failed == rows[i].failed, what);
+    }
 }
 
 // A zero-rate source stays scheduled across disconnect. The mixer reports
@@ -598,6 +721,9 @@ int main(void)
     refused_helper();
     request_origin_case(false);
     request_origin_case(true);
+    request_range_case();
+    first_head_case();
+    part_end_case();
     disconnected_source();
     repeated_notes();
     int16_t steady[QUANTUM*2], late[QUANTUM*2];

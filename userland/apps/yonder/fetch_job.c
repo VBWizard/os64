@@ -623,7 +623,7 @@ static bool preflight(Hop *h, yonder_fetch_job_t *job, way_request_t *r, const c
 // because a song is played as it comes).
 static bool streams(way_dest_t destination)
 {
-    return destination == WAY_DEST_EMPTY || destination == WAY_DEST_AUDIO;
+    return destination == WAY_DEST_EMPTY || destination == WAY_DEST_AUDIO || destination == WAY_DEST_VIDEO;
 }
 
 // The final response, filtered for the page: from the network (`f`, whose
@@ -824,13 +824,14 @@ static way_cache_mode_t cache_mode_of(const yonder_fetch_job_t *job)
 }
 
 // Whether this request may use the cache at all: a GET with no body, and
-// no Range, whose answer is a part of a reply the cache would keep whole.
+// no Range, whose answer is a part of a reply the cache would keep whole,
+// except a media element's for all of it (fetch_job.h § range_whole).
 static bool cache_wanted(const yonder_fetch_job_t *job, const way_request_t *r)
 {
     bool range = false;
     size_t at = 0, len = job->headers != NULL ? os64_strlen(job->headers) : 0;
     way_header_t h;
-    while (!range && way_header_next(job->headers, len, &at, &h))
+    while (!range && !job->range_whole && way_header_next(job->headers, len, &at, &h))
         range = is_named(h.name, h.name_len, "range");
     return !range && way_cache_enabled(job->cache) && job->cache_mode != WAY_CACHE_NO_STORE &&
            os64_streq(r->method, "GET") && !r->body;
@@ -1033,9 +1034,39 @@ static bool cache_confirmed(const yonder_fetch_job_t *job, way_request_t *r, con
     return ok && got->ok;
 }
 
+// Whether an answer's body is the whole resource's: a 200's, or a 206's
+// whose range is all of it, `bytes 0-(N-1)/N` with N bytes come.
+static bool answer_whole(const Hop *h, const os64_fetch_head_t *head, const yonder_fetched_t *got)
+{
+    uint64_t first;
+    int64_t total;
+    return head->status == 200 ||
+           (head->status == 206 && h->block != NULL && yonder_media_content_range(h->block, h->len, &first, &total) &&
+            first == 0 && total >= 0 && (uint64_t)total == got->body_len);
+}
+
+// `headers` (`len` bytes of whole lines) without its Content-Range lines,
+// in place; the new length.
+static size_t range_line_dropped(char *headers, size_t len)
+{
+    size_t at = 0, kept = 0;
+    while (at < len) {
+        size_t end = at, next = at;
+        way_header_t h;
+        while (end < len && headers[end++] != '\n')
+            ;
+        bool drop = way_header_next(headers, end, &next, &h) && is_named(h.name, h.name_len, "content-range");
+        while (at < end && !drop)
+            headers[kept++] = headers[at++];
+        at = end;
+    }
+    return kept;
+}
+
 // A new answer from the network, at the key's address with no redirect on
-// the way: kept when it is a whole 200 with retained bytes and permits
-// storage. Native consumers retain opaque bytes; script fetches discard
+// the way: kept when it is whole, with retained bytes, and permits
+// storage. A 206 that is whole is kept as the 200 a request with no Range
+// would have had. Native consumers retain opaque bytes; script fetches discard
 // them. Keep its head without cookies, and what the request said of each
 // header it varies on. One the cache may not keep is still newer than
 // whatever the cache holds under the key, read or not (a reload does not
@@ -1044,8 +1075,8 @@ static void cache_store(const yonder_fetch_job_t *job, Cached *c, const way_requ
                         const os64_fetch_head_t *head, const yonder_fetched_t *got)
 {
     // A streamed body past max_body has no copy to keep (fetch_job.h).
-    bool keep = job->cache_mode != WAY_CACHE_ONLY_IF_CACHED && r->urls == 1 && head->status == 200 &&
-                got->has_body && got->body != NULL;
+    bool keep = job->cache_mode != WAY_CACHE_ONLY_IF_CACHED && r->urls == 1 &&
+                got->has_body && got->body != NULL && answer_whole(h, head, got);
     way_entry_t *e = keep ? os64_calloc(1, sizeof(*e)) : NULL;
     char *headers = e != NULL ? os64_malloc(h->len + 1) : NULL;
     char *vary = headers != NULL ? os64_malloc(OS64_FETCH_EXTRA_MAX) : NULL;
@@ -1058,7 +1089,9 @@ static void cache_store(const yonder_fetch_job_t *job, Cached *c, const way_requ
         e->credentials = c->key.credentials;
         os64_strcopy(e->url, sizeof(e->url), c->url);
         os64_strcopy(e->final, sizeof(e->final), c->url);
-        e->status = head->status;
+        e->status = 200;
+        if (head->status == 206)
+            hlen = range_line_dropped(headers, hlen);
         os64_strcopy(e->content_type, sizeof(e->content_type), head->content_type);
         os64_strcopy(e->charset, sizeof(e->charset), head->charset);
         e->referrer_policy = h->referer.heard;
@@ -1450,4 +1483,7 @@ int64_t yonder_fetch_style_run(void *job, bool (*cancelled)(void *), void *ctx, 
 { return fetch_timed(job, cancelled, ctx, out, WAY_DEST_STYLE); }
 
 int64_t yonder_fetch_media_run(void *job, bool (*cancelled)(void *), void *ctx, void **out)
-{ return fetch_timed(job, cancelled, ctx, out, WAY_DEST_AUDIO); }
+{
+    const yonder_fetch_job_t *j = job;
+    return fetch_timed(job, cancelled, ctx, out, j->video ? WAY_DEST_VIDEO : WAY_DEST_AUDIO);
+}

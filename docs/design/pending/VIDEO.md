@@ -878,7 +878,10 @@ interrupts off is heard.
   never touch the picture table) and asks for a new address's picture in
   the media turn (`posters_turn`), so a poster set or changed by script is
   fetched as any picture: it is one of the page's pictures in the record
-  and in its picture memory. A replaced poster's old picture stays in the
+  and in its picture memory. The request is `no-cors` whatever the video's
+  `crossorigin` says, as HTML has it and Firefox 161 does; the Chrome
+  agent's follows the word, as Chrome 159's does (`poster_cors` in the
+  preset, DIVERGENCES). A replaced poster's old picture stays in the
   page's picture table, as an `<img>`'s replaced source does (DEBTS).
   `/tests/pages/video-poster.html`; the flag's cases are
   `tools/test_dom_media.inc`'s poster cases.
