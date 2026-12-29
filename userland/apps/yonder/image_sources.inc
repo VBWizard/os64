@@ -355,11 +355,7 @@ static int32_t image_display(const Page *p, const os64_html_node_t *node, double
                 if(data_address(raw,chosen.length)) {os64_memcpy(raw,"data:",5);url=raw;}
                 else if(os64_dom_resolve(page_doc(p),image_base(p,inherited,sizeof(inherited)),raw,resolved,
                                          sizeof(resolved)))url=resolved;
-                const os64_html_attr_t *cors=os64_html_attr(node,"crossorigin");
-                unsigned mode=!cors?0:os64_streq_nocase(cors->value,"use-credentials")?5:4;
-                if(url && (data_address(url,os64_strlen(url)) ||
-                           (os64_strlen(url)>=7 && !os64_memcmp(url,"file://",7))))mode=0;
-                int32_t k=url && p->pic_slot?p->pic_slot[picture_slot(p,url,os64_strlen(url),mode)]:-1;
+                int32_t k=url?picture_find_mode(p,url,picture_said_mode(node,url)):-1;
                 os64_free(raw);
                 if(k>=0) {
                     if(p->pics[k].state==PIC_SHOWN || p->pics[k].state==PIC_NOT_KEPT) {

@@ -134,8 +134,9 @@ typedef way_said_t (*way_request_value_t)(void *ctx, const char *name, size_t nl
 
 // What the request said of each header `vary` (a response's Vary value)
 // names, as lines into `out`: "name: =value\r\n" for one it sent, "name:
-// -\r\n" for one it did not — but Accept-Encoding, which libfetch asks for
-// the same way every time. The length written; SIZE_MAX when `vary` is `*`,
+// -\r\n" for one it did not — but Accept-Encoding, which makes no
+// difference to a body kept decoded: a request with a Range asks for no
+// encoding, and any other for gzip. The length written; SIZE_MAX when `vary` is `*`,
 // or names a header `value_of` cannot say, or the lines do not fit.
 size_t way_vary_lines(const char *vary, way_request_value_t value_of, void *ctx, char *out, size_t cap);
 // Whether a request says, of each header `lines` (way_vary_lines') names,

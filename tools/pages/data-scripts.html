@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html><head><meta charset="windows-1252"><title>Scripts written in their own address</title>
+<style>
+body { font-family: sans-serif; margin: 24px; max-width: 760px; color: #222; background: #fff }
+.row { margin: 6px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
+.good { background: #d8f0d8 } .bad { background: #f6d0d0 }
+.row small { display: block; color: #444; margin-top: 3px }
+#total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
+</style></head><body>
+<h1>Scripts written in their own address</h1>
+<p>A script's address can hold the script itself: <code>data:</code> and then its
+words. Nothing is fetched for it.</p>
+<p><b>What to do:</b> wait two seconds. The box below says <b>PASS, 3 of 3</b> and
+every line under it is green. Then press Reload: the same again. A red line
+says what this browser did instead.</p>
+<div id="total">Working...</div>
+<div id="rows"></div>
+<script>
+var got = {};
+function heard(what, value) { got[what] = value; }
+</script>
+<script src="data:text/javascript,heard('runs','yes')"></script>
+<!-- This page is not UTF-8. Its letter after a question mark in a data:
+     address goes out as UTF-8 all the same. -->
+<script src="data:text/javascript;charset=utf-8,heard('letter',1?'&eacute;':'')"></script>
+<!-- A data: address has no folder, so a name beside it means nothing. -->
+<script src="data:text/javascript,import('./beside.js').then(function(){heard('beside','it was loaded')},function(e){heard('beside','refused, '+e.name)})"></script>
+<script>
+var rows = [
+    ['A script in a data: address runs', 'runs', 'yes'],
+    ['An e with an accent after a question mark arrives as one letter', 'letter', '\u00e9'],
+    ['A file named beside such a script is refused, for its address has no folder', 'beside', 'refused, TypeError']
+];
+setTimeout(function () {
+    var good = 0;
+    rows.forEach(function (row) {
+        var saw = got[row[1]], right = saw === row[2], line = document.createElement('div');
+        var note = document.createElement('small');
+        if (right) good++;
+        line.className = 'row ' + (right ? 'good' : 'bad');
+        line.textContent = row[0];
+        note.textContent = right ? 'Right: ' + saw : 'Wrong: ' + (saw === undefined ? 'the script did not run' : saw);
+        line.appendChild(note);
+        document.getElementById('rows').appendChild(line);
+    });
+    var total = document.getElementById('total');
+    total.textContent = (good === rows.length ? 'PASS, ' : 'FAIL, ') + good + ' of ' + rows.length;
+    total.className = good === rows.length ? 'good' : 'bad';
+}, 1000);
+</script>
+</body></html>
