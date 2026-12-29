@@ -31328,13 +31328,15 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out);
 // the walk may have passed already: frame_count_leave rings for it
 // (s_frames_look). At most five steps a turn: that cap, not the owed bits,
 // bounds it, since a step whose deferred scripts are still to run goes on
-// owing the same bit. A frame the cap stops with a step still due leaves it
-// for the next pass (work_left): the turn ran no script, so its answer
-// asks for none.
+// owing the same bit. A turn whose owed steps ran no script can leave
+// something due: a step the cap stopped before, or a timer that waited for
+// the load that step gave. It asks for another pass (work_left), since its
+// answer asks for none, and hands this one on: a load that quiet step let
+// go in another realm comes before what waited behind it here.
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
     yonder_scripts_t *realm = NULL;
-    bool ran = false;
+    bool ran = false, quiet = false;
     yonder_scripts_t *member = yonder_frame_member(frame->frame_host);
     if (yonder_scripts_births_due(member) && yonder_frame_births_fire(frame->frame_host, out)) {
         *what = "load";
@@ -31345,7 +31347,7 @@ static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char *
         bool stop = frame_stop_due(frame);
         bool owed = !stop && frame_owed_due(frame, pass_ms(clock));
         if (step > 0 && !owed)
-            return false;
+            break;
         // The realm of the bit frame_owed_task runs: its abort's
         // readystatechange, owed beside an iframe's load, goes first.
         uint8_t bits = frame->frame_events_owed;
@@ -31358,11 +31360,13 @@ static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char *
                            frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
         if (!owed)
             break;
-        if (!ran && step == 4 && frame_owed_due(frame, pass_ms(clock)))
-            work_left();
+        quiet = !ran;
     }
-    if (!ran)
+    if (!ran) {
+        if (quiet && frame_task_due(frame, pass_ms(clock)))
+            work_left();
         return false;
+    }
     s_task_realm = realm;
     root->turn_last = frame->identity;
     pass_after_task(clock);

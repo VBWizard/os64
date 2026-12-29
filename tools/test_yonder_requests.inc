@@ -211,7 +211,7 @@ static void request_redirected_page_case(void) {
         "setTimeout(()=>get('timer'),10);</script>");
     loop_asked=loop_final=NULL; loop_encrypted=false;
     check(loop_settle() && g.page.tree!=NULL && os64_streq(g.page.way.url,"https://fixture.test/") &&
-          nrequest_jobs==3,"requests: a redirected page's fetches at parse, DOMContentLoaded and load are out");
+          nrequest_jobs==2,"requests: a redirected page's fetches at parse and DOMContentLoaded are out");
     bool late=false;
     for(int i=0;i<nscript_jobs;i++) {
         const yonder_script_job_t *job=script_jobs[i].job;
@@ -219,6 +219,8 @@ static void request_redirected_page_case(void) {
             late=os64_streq(job->hooks.referrer,"https://fixture.test/");
     }
     check(late,"requests: a script its DOMContentLoaded adds is fetched with the page's own address as Referer");
+    /* The script it added holds the page's load. */
+    check(script_land("/late.js","") && loop_load() && nrequest_jobs==3,"requests: and its load's");
     now_ms+=20;
     check(script_turn() && nrequest_jobs==4,"requests: and its timer's");
     for(int i=0;i<nrequest_jobs;i++) {

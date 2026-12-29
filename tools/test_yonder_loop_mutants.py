@@ -179,6 +179,9 @@ mutants = [
     # The page's load is judged in its turn, after its last frame's load.
     ('load-begun-with-the-last-frame', YONDER, '    p->frames_wait_due = 0;\n    if (p->parent == NULL && p->frames_wait_set != 0',
      '    p->frames_wait_due = 0;\n    p->load_begun = true;\n    if (p->parent == NULL && p->frames_wait_set != 0', ASKS),
+    ('load-quiet-frame-leaves-its-timer', YONDER, '        if (quiet && frame_task_due(frame, pass_ms(clock)))\n            work_left();',
+     '        if (quiet && frame_owed_due(frame, pass_ms(clock)))\n            work_left();', ASKS),
+    ('load-quiet-frame-runs-its-timer', YONDER, '        if (step > 0 && !owed)\n            break;\n', '', ASKS),
     ('load-of-a-frame-listened-late', YONDER, '        if (c->load_order.stage == LOAD_ORDER_LISTENED ||\n            (act', '        if (((act', ASKS),
     ('load-interactive-marked-again', YONDER, "            if (!c->frame_written)\n                frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);",
      "            frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);", ASKS),

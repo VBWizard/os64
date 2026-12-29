@@ -124,6 +124,11 @@ more, and a frame's stage run after the page's turn is a task, which already
 has the pass's close ring once (`s_task_ran`). A stage adds no bell of its own, but where the page is shown with its `load`
 still held (`arrive_now`), which leaves the pass's mark for a turn that has work
 and ran no task (`work_left`).
+A frame's stage that nobody hears runs no script, so its turn answers that it
+did nothing: when that leaves the frame a task due, a timer that waited behind
+its `load`, the turn leaves the same mark and hands the pass on, so a page's
+`load` that the frame let go comes before the timer (Chrome 159: `load`, then
+the frame's timer, 20 loads of 20 for a fetched frame and for `srcdoc`).
 
 **Parts of this that already exist.** `written_end` (libdom window.c) and
 `d_made_close` (implementation.c) move the readiness to "interactive" before

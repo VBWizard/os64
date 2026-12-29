@@ -284,6 +284,23 @@ static void order_listener_cases(void) {
     }
 }
 
+/* A frame that hears neither its DOMContentLoaded nor its load, with a timer
+ * due by its parse's end: the timer waits behind its load and the page's, and
+ * then runs with nothing else to wake the loop. */
+static void order_unheard_case(void) {
+    static const char *const how[]={"over the network","srcdoc"};
+    for(int i=0;i<2;i++) {
+        fake_fetch_reset();
+        load_open(i==0 ? ORDER_PRELUDE "</script><iframe src=" ORDER_FRAME "></iframe>"
+                       : ORDER_PRELUDE "</script><iframe srcdoc=\"<script>setTimeout(function(){parent.say('t')},0)</script>\"></iframe>");
+        bool settled=order_passes(NULL);
+        if(i==0) settled=frame_land_part(ORDER_FRAME,"",0) &&
+                         order_frame_rest("<script>setTimeout(function(){parent.say('t')},0)</script>") && order_passes(NULL) && settled;
+        order_is("a frame that hears nothing, its timer due, ",how[i],settled,"rsc(i) DCL(i) rsc(c) load(c) t(c)");
+        load_drop();
+    }
+}
+
 /* An `async` script that lands after DOMContentLoaded runs as it lands, in a
  * frame as in a page: ahead of what was queued while it was out. */
 static void order_lands_case(void) {
@@ -525,6 +542,7 @@ static void load_order_cases(void) {
         order_reopened_case();
         order_written_cases();
         order_listener_cases();
+        order_unheard_case();
         order_written_marks_case();
     }
     order_lands_case();
