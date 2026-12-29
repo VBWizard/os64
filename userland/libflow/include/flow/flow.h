@@ -168,6 +168,14 @@ struct garb_val;
 bool flow_family_from_value(const struct garb_val *v, flow_family_name_t *names,
                             flow_family_written_t *written, flow_family_list_t *out);
 
+typedef enum {
+    FLOW_LIGATURES_NORMAL, FLOW_LIGATURES_NONE, FLOW_LIGATURES_COMMON, FLOW_LIGATURES_NO_COMMON
+} flow_ligatures_t;
+typedef struct {
+    char tag[4];
+    uint32_t value;
+} flow_font_feature_t;
+
 typedef enum { FLOW_FONT_NORMAL = 0, FLOW_FONT_ITALIC } flow_font_style_t;
 
 typedef enum {
@@ -789,6 +797,9 @@ typedef struct {
     flow_family_list_t family;
     uint16_t font_weight;           // 1..1000: 400 normal, 700 bold
     flow_font_style_t font_style;
+    flow_ligatures_t ligatures;
+    uint32_t nfeatures;
+    const flow_font_feature_t *features; // font-feature-settings, in declaration order
     flow_unit_t font_size;
 
     uint32_t color;                 // a colour (above)

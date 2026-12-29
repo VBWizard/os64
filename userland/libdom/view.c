@@ -734,7 +734,8 @@ static JSValue transition_value(os64_dom_t *dom, JSContext *ctx, const char *con
  * a layer at a time (`background-position: 0% 0%, 50% 100%`); grid lines
  * `auto` when every one is; corners never when one is an ellipse (its two
  * radii take a slashed form, so four equal `10px 5px` corners are not the
- * shorthand `10px 5px`); otherwise one value when every longhand agrees
+ * shorthand `10px 5px`); `font-variant` omits initial parts and writes
+ * ligatures before caps; otherwise one value when every longhand agrees
  * (`overflow: visible`, `margin: 0px`); a box's sides or corners in the
  * one-to-four value form; a pair's two values in its order
  * (`overflow: hidden auto`, `gap: 8px 16px`); `transition` an item at a
@@ -760,6 +761,19 @@ static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, 
         text[i] = snapshot_value(dom, s->props[i], &length[i]);
         same = same && same_text(text[i], length[i], text[0], length[0]);
         spaced = spaced || os64_memchr(text[i], ' ', length[i]) != NULL;
+    }
+    if (s->n == 2 && s->props[0] == GARB_FONT_VARIANT_CAPS && s->props[1] == GARB_FONT_VARIANT_LIGATURES) {
+        // Both normal and none must stand alone. With noninitial caps,
+        // none has no shorthand spelling that preserves both longhands.
+        if (!length[0] || !length[1]) return JS_NewString(ctx, "");
+        if (same_text(text[0], length[0], "normal", 6)) return JS_NewStringLen(ctx, text[1], length[1]);
+        if (same_text(text[1], length[1], "normal", 6)) return JS_NewStringLen(ctx, text[0], length[0]);
+        if (same_text(text[1], length[1], "none", 4)) return JS_NewString(ctx, "");
+        // The canonical order is the reverse of libgarb's expansion.
+        const char *caps = text[0];
+        size_t caps_len = length[0];
+        text[0] = text[1]; length[0] = length[1];
+        text[1] = caps; length[1] = caps_len;
     }
     if (short_is_position(s)) return position_value(dom, ctx, text, length);
     if (short_is_transition(s)) return transition_value(dom, ctx, text, length);

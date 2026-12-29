@@ -519,6 +519,30 @@ static void dom_view_computed_cases(void)
     dom_script(&f, VIEW_ASSERT "var cs=getComputedStyle(document.body);"
         "assert(cs.borderRadius==='','four equal ellipses are not one value: '+cs.borderRadius);",
         "computed: four equal elliptical corners");
+    // The supported caps and ligature pairs, as serialized by Chrome 159.
+    // A nonempty shorthand must reconstruct both longhands when copied.
+    static const struct { const char *caps, *ligatures, *want; } kVariant[] = {
+        {"normal", "normal", "normal"},
+        {"normal", "none", "none"},
+        {"normal", "common-ligatures", "common-ligatures"},
+        {"normal", "no-common-ligatures", "no-common-ligatures"},
+        {"small-caps", "normal", "small-caps"},
+        {"small-caps", "none", ""},
+        {"small-caps", "common-ligatures", "common-ligatures small-caps"},
+        {"small-caps", "no-common-ligatures", "no-common-ligatures small-caps"},
+    };
+    for (size_t i = 0; i < sizeof(kVariant) / sizeof(kVariant[0]); i++) {
+        c.body_value[GARB_FONT_VARIANT_CAPS] = kVariant[i].caps;
+        c.body_value[GARB_FONT_VARIANT_LIGATURES] = kVariant[i].ligatures;
+        char script[768];
+        snprintf(script, sizeof(script), VIEW_ASSERT
+                 "var cs=getComputedStyle(document.body),v=cs.fontVariant;"
+                 "assert(v==='%s'&&cs.getPropertyValue('font-variant')===v,'font-variant: '+v);"
+                 "if(v){var copy=document.createElement('span').style;copy.fontVariant=v;"
+                 "assert(copy.fontVariantCaps==='%s'&&copy.fontVariantLigatures==='%s','copy: '+v)}",
+                 kVariant[i].want, kVariant[i].caps, kVariant[i].ligatures);
+        dom_script(&f, script, "computed: font-variant round trip");
+    }
     /* `transition` an item at a time, as Chrome 159 writes it
      * (TRANSITIONS.md § 9): the initial parts left out, the duration kept
      * where a delay is written, `all` kept only when nothing else is. */

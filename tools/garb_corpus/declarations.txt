@@ -246,11 +246,11 @@ OUT: line-height: 120%
 IN: line-height: -1
 OUT: invalid
 IN: font: 12px Arial
-OUT: font-style: normal; font-variant: normal; font-weight: normal; font-size: 12px; line-height: normal; font-family: "Arial"
+OUT: font-style: normal; font-variant-caps: normal; font-weight: normal; font-size: 12px; line-height: normal; font-family: "Arial"; font-variant-ligatures: normal; font-feature-settings: normal
 IN: font: bold italic 13px/1.4 "MS Sans Serif", Tahoma, sans-serif
-OUT: font-style: italic; font-variant: normal; font-weight: bold; font-size: 13px; line-height: 1.4; font-family: "MS Sans Serif", "Tahoma", sans-serif
+OUT: font-style: italic; font-variant-caps: normal; font-weight: bold; font-size: 13px; line-height: 1.4; font-family: "MS Sans Serif", "Tahoma", sans-serif; font-variant-ligatures: normal; font-feature-settings: normal
 IN: font: italic small-caps 700 condensed 16px serif
-OUT: font-style: italic; font-variant: small-caps; font-weight: 700; font-size: 16px; line-height: normal; font-family: serif
+OUT: font-style: italic; font-variant-caps: small-caps; font-weight: 700; font-size: 16px; line-height: normal; font-family: serif; font-variant-ligatures: normal; font-feature-settings: normal
 IN: font: 12px
 OUT: invalid
 IN: font: Arial 12px
@@ -258,9 +258,9 @@ OUT: invalid
 IN: font: bold bold 12px x
 OUT: invalid
 IN: font: menu
-OUT: font-family: system-ui; font-size: medium; font-weight: normal; font-style: normal; font-variant: normal; line-height: normal
+OUT: font-family: system-ui; font-size: medium; font-weight: normal; font-style: normal; font-variant-caps: normal; line-height: normal; font-variant-ligatures: normal; font-feature-settings: normal
 IN: font: inherit
-OUT: font-style: inherit; font-variant: inherit; font-weight: inherit; font-size: inherit; line-height: inherit; font-family: inherit
+OUT: font-style: inherit; font-variant-caps: inherit; font-weight: inherit; font-size: inherit; line-height: inherit; font-family: inherit; font-variant-ligatures: inherit; font-feature-settings: inherit
 
 # ── Text ──
 IN: text-align: center
@@ -1842,4 +1842,24 @@ OUT: invalid
 IN: alignment-baseline: text-bottom
 OUT: invalid
 IN: alignment-baseline: middle central
+OUT: invalid
+IN: font-variant: no-common-ligatures
+OUT: font-variant-caps: normal; font-variant-ligatures: no-common-ligatures
+IN: font-variant-ligatures: none
+OUT: font-variant-ligatures: none
+IN: font-feature-settings: 'liga' off, 'rlig', 'ABcD' 3, 'liga' on
+OUT: font-feature-settings: "liga" 0, "rlig" 1, "ABcD" 3, "liga" 1
+IN: -webkit-font-feature-settings: "liga"
+OUT: font-feature-settings: "liga" 1
+IN: font-feature-settings: "liga" 1, "bad"
+OUT: invalid
+IN: font-feature-settings: "liga" -1
+OUT: invalid
+IN: font-feature-settings: "liga" 1.5
+OUT: invalid
+IN: font-feature-settings: "liga",
+OUT: invalid
+IN: font-variant: small-caps common-ligatures
+OUT: font-variant-caps: small-caps; font-variant-ligatures: common-ligatures
+IN: font-variant: none small-caps
 OUT: invalid

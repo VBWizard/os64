@@ -586,7 +586,8 @@ typedef struct WebFonts {
 } WebFonts;
 
 // The shown root's web fonts, and its character sets; the record's parts
-// above are this table's alone (a frame's fonts on a record are F.11's).
+// above belong to this table. Frame snapshots read the frame's cascade,
+// files and retained placements directly (diag_frame_fonts).
 static WebFontSets s_web_sets;
 static WebFonts s_web = {.sets = &s_web_sets};
 // The answer page_fonts lends until its next call, whichever table made it.
@@ -13678,8 +13679,10 @@ static void diag_frame_pictures(Page *p)
     }
 }
 
+static void diag_frame_fonts(Page *root);
+
 // The record's FRAMES LINE (F.7.8), as the page's frames stand when it is
-// written, nested ones included, and their pictures' lines after it
+// written, nested ones included, and picture and font details after it
 // (diag_frame_pictures): how many are loaded, how many ended in a
 // refusal or a failure, how many are still loading, how many keep the
 // document they showed after a navigation that made none, with no load in
@@ -13727,6 +13730,7 @@ static void diag_frames(Page *p)
                       (unsigned)s_frames_abort_inside);
     yonder_diag_fact(p->diag, "frames", v);
     diag_frame_pictures(p);
+    diag_frame_fonts(p);
 }
 
 static void diag_windows(Page *p);
@@ -16300,8 +16304,8 @@ static bool data_address(const char *text, size_t n)
            (text[2] | 0x20) == 't' && (text[3] | 0x20) == 'a' && text[4] == ':';
 }
 
-// How a line of the page's record about a picture of `p`'s ends: nothing
-// for the page's own, or which frame's it is, by its number
+// A frame label for picture and font diagnostics. The suffix is empty
+// for the root, otherwise it identifies the frame by number
 // (Page.frame_number) and its document's origin ("null" for an opaque one).
 static const char *picture_frame(Page *p, char *buf, size_t cap)
 {
@@ -18961,8 +18965,8 @@ static WebFonts *page_web(const Page *p)
 // another size of a file the text context already holds, as the system's
 // sizes are the provider's. During layout, what served each name is on
 // the record (webfonts_served), and a name with neither is MISSING there:
-// the shown page's, or a page arriving (s_arriving); a frame's names are
-// on no record (F.11). The metrics are the first font's, as
+// the shown page's, or a page arriving (s_arriving). Frame samples
+// use retained runs without collecting these per-lookup answers. The metrics are the first font's, as
 // an empty run would report them: a line at least as tall as its ascent
 // and descent.
 // page_fonts at a hinting of the caller's choosing: the page's faces and the
@@ -20888,6 +20892,151 @@ static void diag_paint_reading(Page *p, uint32_t n)
     os64_free(u.s);
     os64_free(v.s);
     os64_free(w.s);
+}
+
+// Frame font diagnostics are a snapshot of the cascade, file table and
+// retained runs. Do not call page_fonts here: resolving a name could queue
+// a file, open a size or evict a handle just to report what was drawn.
+// Bound the work across the frame tree and keep text and URL data out.
+static bool frame_font_source(const Page *p, const garb_font_face_t *face,
+                              const garb_face_src_t *src, char *out, size_t cap)
+{
+    if (src->kind == GARB_FACE_LOCAL) {
+        os64_strcopy(out, cap, "local skipped");
+        return false;
+    }
+    if (!webfonts_readable(src)) {
+        os64_snprintf(out, cap, "format(%.*s) skipped", (int)(src->format_len < 32 ? src->format_len : 32),
+                      src->format);
+        return false;
+    }
+    char url[OS64_FETCH_URL_MAX];
+    if (page_model(p) == NULL || !webfonts_url(p, false, face, src, url, sizeof(url))) {
+        os64_strcopy(out, cap, "unresolved");
+        return false;
+    }
+    int32_t file = p->web ? webfonts_find(p->web, url) : -1;
+    if (file < 0) {
+        os64_strcopy(out, cap, "no file in table");
+        return false;
+    }
+    const WebFontFile *w = &p->web->files[file];
+    const char *status = w->state == WF_READY ? "open" : w->state == WF_HELD ? "held" :
+                         w->state == WF_FAILED ? "failed" : "pending";
+    if (w->got)
+        os64_snprintf(out, cap, "%s %s (%lu bytes)", status, webfonts_container(w->container),
+                      (unsigned long)w->got);
+    else
+        os64_strcopy(out, cap, status);
+    return w->state != WF_FAILED;
+}
+
+// Sample the first placement of each retained text run. Collapse equal
+// samples within a frame. A multibyte UTF-8 scalar is not a joined name.
+static void frame_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsigned *boxes,
+                               const garb_font_face_t *faces, int32_t count, bool *preferred)
+{
+    char seen[12][288];
+    unsigned n = 0;
+    const flow_box_t *b = p->tree ? flow_root(p->tree) : NULL;
+    while (b && *boxes && *room && n < 12) {
+        (*boxes)--;
+        os64_text_run_view_t v;
+        if (b->run && b->style && b->style->family.count &&
+            os64_text_run_view(b->run, &v) == OS64_FONT_OK && v.glyph_count) {
+            const flow_family_name_t *asked = b->style->family.names;
+            const os64_text_placement_t *g0 = v.glyphs;
+            bool joined = g0->byte_end - g0->byte_begin > 1;
+            for (size_t j = g0->byte_begin; joined && j < g0->byte_end; j++)
+                joined = v.bytes[j] < 128;
+            os64_font_face_info_t info;
+            const char *drawn = os64_text_glyph_font_info(b->run, 0, &info) == OS64_FONT_OK
+                              ? info.family : "(marker)";
+            os64_snprintf(seen[n], sizeof(seen[n]), "%.*s -> %s%s",
+                          (int)(asked->len < 96 ? asked->len : 96), asked->name, drawn,
+                          joined ? " (joined ASCII)" : "");
+            unsigned i = 0;
+            while (i < n && os64_strcmp(seen[i], seen[n])) i++;
+            if (i == n) {
+                char key[64];
+                os64_snprintf(key, sizeof(key), "frame font %u sample %u", (unsigned)p->frame_number, n + 1);
+                yonder_diag_fact(d, key, seen[n++]);
+                (*room)--;
+
+                // A family may have dozens of script subsets. Give the
+                // rules that could serve this sample first use of the
+                // source budget. These are candidates, not proof of use.
+                WebFontPick pick;
+                bool bold = b->style->font_weight >= 600;
+                if (webfonts_match(faces, count, asked, b->style->font_style == FLOW_FONT_ITALIC, bold, &pick))
+                    for (int32_t j = 0; j < count; j++)
+                        if (webfonts_chosen(&faces[j], asked, bold, &pick) &&
+                            faces[j].nranges <= (int32_t)OS64_TEXT_RANGES_MAX &&
+                            (!p->web || webfonts_meet(p->web, &faces[j])))
+                            preferred[j] = true;
+            }
+        }
+        if (b->first) {
+            b = b->first;
+        } else {
+            while (b && !b->next) b = b->parent;
+            if (b) b = b->next;
+        }
+    }
+}
+
+static void diag_frame_fonts(Page *root)
+{
+    yonder_diag_t *d = root->diag;
+    yonder_diag_forget(d, "frame font ");
+    unsigned frames = 24, sources = 64, samples = 48, boxes = 4096;
+    for (Page *p = root; (p = (Page *)frames_next_in(root, p)) != NULL;) {
+        if (!p->tree && !p->cascade) continue;
+        if (!frames) break;
+        frames--;
+        const garb_font_face_t *faces = NULL;
+        int32_t n = p->cascade ? garb_cascade_font_faces(p->cascade, &faces, NULL) : 0;
+        char key[64], value[PICTURE_FRAME_SAID + 256], frame[PICTURE_FRAME_SAID];
+        os64_snprintf(key, sizeof(key), "frame font %u", (unsigned)p->frame_number);
+        os64_snprintf(value, sizeof(value), "%d faces, %d files%s", (int)n, p->web ? (int)p->web->nfiles : 0,
+                      picture_frame(p, frame, sizeof(frame)));
+        yonder_diag_fact(d, key, value);
+        bool preferred[GARB_FONT_FACES_MAX] = {0};
+        frame_font_samples(d, p, &samples, &boxes, faces, n, preferred);
+
+        // A document with many font rules must leave room for a sibling.
+        // Preserve cascade indices in the report even when visiting the
+        // preferred rules first, in the resolver's last-to-first order.
+        int32_t order[GARB_FONT_FACES_MAX], at = 0;
+        for (int32_t i = n - 1; i >= 0; i--)
+            if (preferred[i]) order[at++] = i;
+        for (int32_t i = 0; i < n; i++)
+            if (!preferred[i]) order[at++] = i;
+        unsigned left = 24;
+        for (int32_t j = 0; j < n && sources && left; j++) {
+            int32_t i = order[j];
+            const garb_font_face_t *f = &faces[i];
+            for (int32_t k = 0; k < f->nsrc && sources && left; k++) {
+                char status[96];
+                bool stop = frame_font_source(p, f, &f->src[k], status, sizeof(status));
+                os64_snprintf(key, sizeof(key), "frame font %u face %d source %d",
+                              (unsigned)p->frame_number, (int)i + 1, (int)k + 1);
+                os64_snprintf(value, sizeof(value), "%.*s: %s%s", (int)(f->family_len < 96 ? f->family_len : 96),
+                              f->family, status, f->nranges && p->web && !webfonts_meet(p->web, f)
+                              ? " (range not met)" : "");
+                yonder_diag_fact(d, key, value);
+                sources--;
+                left--;
+                if (stop) break;
+            }
+        }
+        if (!left) {
+            os64_snprintf(key, sizeof(key), "frame font %u limits", (unsigned)p->frame_number);
+            yonder_diag_fact(d, key, "source budget reached");
+        }
+    }
+    if (!frames || !sources || !samples || !boxes)
+        yonder_diag_fact(d, "frame font limits", "frame, source, sample or box budget reached");
 }
 
 // A page's fonts on its record, at each write: how many faces and files
