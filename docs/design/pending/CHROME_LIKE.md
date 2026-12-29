@@ -553,7 +553,7 @@ the engine's own words (`JS_V8_*`), and each site tests the dialect
 | A Symbol as a string or a number | V8's two |
 | Anything on a revoked proxy | `Cannot perform 'get' on a proxy that has been revoked` |
 | A length or a digits argument out of range | `Invalid array length`, `toFixed() digits argument must be between 0 and 100` and its siblings |
-| The stack runs out | `RangeError: Maximum call stack size exceeded` (QuickJS's is an `InternalError`) |
+| The stack runs out | `RangeError: Maximum call stack size exceeded` (a `RangeError` in the default dialect too, in QuickJS's words, `stack overflow`) |
 | JSON that does not parse | V8's words, with V8's position, line and column; a word that begins `true`, `false` or `null` is that literal and what follows it the next token (`truex`: `Unexpected non-whitespace character after JSON at position 4`), as V8's `ScanLiteral` reads it |
 | A pattern that does not compile | `Invalid regular expression: /(/: Unterminated group` |
 

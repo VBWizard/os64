@@ -242,7 +242,7 @@ static void dom_clone_hostile_cases(void)
         "let c=structuredClone(o),depth=0;while(typeof c.a==='object'){c=c.a;depth++}"
         "assert(depth===20&&c.a==='end','a clone inside a getter is a clone of its own: '+depth);"
         "let e;const forever={get a(){return structuredClone(forever)}};try{structuredClone(forever)}catch(x){e=x}"
-        "assert(e instanceof RangeError||e instanceof InternalError,'endless re-entry ends as the engine ends recursion: '+e);"
+        "assert(e instanceof RangeError,'endless re-entry ends as the engine ends recursion: '+e);"
         "globalThis.order=[];addEventListener('message',m=>order.push(m.data.tag));"
         "postMessage({tag:'outer',get x(){postMessage({tag:'inner'},'*');return 1}},'*');"
         "const buf=new ArrayBuffer(4);throws('DataCloneError',()=>structuredClone({get x(){structuredClone(buf,{transfer:[buf]});return 1}},{transfer:[buf]}));"

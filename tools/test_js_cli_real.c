@@ -234,7 +234,7 @@ int main(void)
     // The library reports LIMIT/STACK only on a reliable engine signal
     // (CONTRACT.md § Results), and QuickJS's is an ordinary exception.
     st = JS("recursion", NULL, "-e", "function r() { return r() + 1 } r()");
-    check(st == 1 && has(s_err, "js: -e: InternalError: stack overflow\n    at r") &&
+    check(st == 1 && has(s_err, "js: -e: RangeError: stack overflow\n    at r") &&
           has(s_err, "    [truncated]\n"),
           "runaway recursion is an exception, not a fault, and its long trace is marked cut");
 

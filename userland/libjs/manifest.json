@@ -448,6 +448,11 @@
       "path": "patches/0074-import-call.patch",
       "sha256": "d3f17bcd71955b3d5b9072e4168c2de411e3d9591a7bce3126c8c3b3782b2dda",
       "reason": "Two facts of an import() a host's module loader cannot learn from what it is asked, kept by the engine and read through JS_GetImportCall: the name the call's own specifier resolved to, while that module and its imports are asked for (a module three imports down that cannot be had fails the call with the address the call named), and the call's number in the order import() was called, with the count so far (a call made before a module's failure shares the failure, a later one asks again). The number is taken where the call's job is enqueued and travels in the job's arguments; JS_LoadModuleInternal publishes both only while the call's module and its imports are resolved. No language behaviour changes."
+    },
+    {
+      "path": "patches/0075-stack-overflow-range-error.patch",
+      "sha256": "717b0ff4a6fa8cfed561f9813915aab3a9bc3464a0d5339dde6212a15274bfde",
+      "reason": "A stack that runs out is a RangeError in both error dialects, where a call or a builtin threw an InternalError in the default one and the parser and JSON.parse threw a SyntaxError in both: JS_ThrowStackOverflow makes a RangeError and picks its words by the dialect, and next_token and json_next_token throw through it, in the frames running rather than at a place in the source. A parse whose stack ran out is marked (JSParseState.stack_overflow): it takes no further token and js_parse_error_v says nothing more, since js_parse_skip_parens_token's callers read its answer without looking for the error it left. Under the v8 dialect the refusal of more than JS_MAX_LOCAL_VARS arguments has V8's words for arguments past its stack; the limit is upstream's. A regular expression literal whose compile meets the end of the stack is the parse's overflow too, told by a mark lre_check_stack_overflow leaves on the runtime; the RegExp constructor's and compile()'s stays the SyntaxError it is in V8."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

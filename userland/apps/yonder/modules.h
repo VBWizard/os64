@@ -13,8 +13,8 @@
 // compiled; FAILED when any of them could
 // not be fetched or was not JavaScript, and then nothing of it runs. A
 // module whose compile threw, and an import that names no module, do not
-// fail the graph: its run throws the SyntaxError or TypeError, which the
-// window hears as a script's error (HTML's error to rethrow).
+// fail the graph: its run throws the compile's error or a TypeError, which
+// the window hears as a script's error (HTML's error to rethrow).
 //
 // A specifier means what the window's import map says (importmap.h), which
 // the map holds: every import, static or dynamic, resolves through it.

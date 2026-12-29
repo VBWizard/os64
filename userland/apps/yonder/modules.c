@@ -28,8 +28,8 @@ typedef enum {
     MOD_LOADED,
     // Fetched and typed, and its compile threw: HTML's "error to rethrow".
     // A graph that reaches it is complete; when its entry runs, the engine
-    // asks the loader for it, compiles its source again and throws the
-    // SyntaxError, which the window hears as a script's error.
+    // asks the loader for it, compiles its source again and throws what
+    // that compile throws, which the window hears as a script's error.
     MOD_BROKEN,
     // Not fetched, or not JavaScript: nothing runs. With `again`, a new ask
     // makes it FETCHING again (raise, engine_source).

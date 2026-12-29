@@ -639,13 +639,12 @@ static void case_close_in_handler(void)
 }
 
 /* Recursion past the script stack on the worker's own 4 MiB thread is the
- * engine's stack error, as on a window's (its InternalError, where Chrome
- * throws a RangeError), and not a fault. */
+ * engine's RangeError, as on a window's, and not a fault. */
 static void case_deep_recursion(void)
 {
     Pair p;
     pair_init(&p, ASSERT_JS "var depth=0;function f(){depth++;return f()+1}var threw=false;"
-                  "try{f()}catch(e){threw=e instanceof RangeError||e.name==='InternalError'}assert(threw&&depth>1000,'depth '+depth);"
+                  "try{f()}catch(e){threw=e instanceof RangeError}assert(threw&&depth>1000,'depth '+depth);"
                   "postMessage(depth)");
     Window w;
     bool made = window_make(&w, &p);

@@ -3452,7 +3452,7 @@ kept records said `MISSING script module`.
 - **Errors as HTML reports them.** A module not fetched or not JavaScript
   fails its graph and runs nothing. A syntax error is BROKEN, not failed:
   the run reaches it, the engine compiles it again from its source and
-  throws, and the window hears the SyntaxError; an entry that is itself
+  throws, and the window hears what the compile threw; an entry that is itself
   broken runs a one-line `import '<entry>'` in its place. A bare
   specifier throws its TypeError at the run. Each is on the record by its
   module's address.

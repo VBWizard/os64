@@ -5334,7 +5334,8 @@ static void stream_window(void) {
     yonder_canvas_keeps_free(g.canvas_keeps);       /* as probe_page's */
     os64_memset(&g,0,sizeof(g));
     os64_memset(&s_frames,0,sizeof(s_frames));      /* as probe_page's: the clock goes back between windows */
-    g.scripts_on=false; g.way.agent=YONDER_AGENT; g.way.identity=&s_window_identity; g.way.name="yonder";
+    g.scripts_on=false; g.way.agent=probe_agent!=NULL ? probe_agent : YONDER_AGENT;
+    g.way.identity=&s_window_identity; g.way.name="yonder";
     g.settle_due=YONDER_NEVER;
     g.modern=true;
     g.zoom=g.zoom_default=1000;
