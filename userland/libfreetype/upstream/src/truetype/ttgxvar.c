@@ -830,6 +830,7 @@
         FT_TRACE2(( "outerIndex[%lu] == %u out of range\n",
                     i,
                     outerIndex ));
+        FT_FRAME_EXIT();
         error = FT_THROW( Invalid_Table );
         goto Exit;
       }
@@ -843,6 +844,7 @@
         FT_TRACE2(( "innerIndex[%lu] == %u out of range\n",
                     i,
                     innerIndex ));
+        FT_FRAME_EXIT();
         error = FT_THROW( Invalid_Table );
           goto Exit;
       }
@@ -853,6 +855,14 @@
     FT_FRAME_EXIT();
 
   Exit:
+    /* don't leave a partially loaded map behind */
+    if ( error )
+    {
+      FT_FREE( map->innerIndex );
+      FT_FREE( map->outerIndex );
+      map->mapCount = 0;
+    }
+
     return error;
   }
 
@@ -2014,6 +2024,7 @@
 
   Fail:
     FT_FREE( blend->glyphoffsets );
+    FT_FREE( blend->tuplecoords );
     blend->gv_glyphcnt = 0;
     goto Exit;
   }
@@ -2856,6 +2867,8 @@
       }
 
       ft_var_load_mvar( ttface );
+
+      need_init = FALSE;
     }
 
     /* fill the output array if requested */
@@ -2910,6 +2923,10 @@
     }
 
   Exit:
+    /* don't leave a partially initialized blend behind */
+    if ( error && need_init )
+      tt_done_blend( face );
+
     return error;
   }
 
@@ -2940,14 +2957,10 @@
 
     if ( !face->blend )
     {
-      face->doblend = FALSE;
       for ( i = 0; i < num_coords; i++ )
         if ( coords[i] )
-	{
-	  face->doblend = TRUE;
-	  break;
-	}
-      if ( !face->doblend )
+          break;
+      if ( i == num_coords )
         goto Exit;
 
       if ( FT_SET_ERROR( TT_Get_MM_Var( FT_FACE( face ), NULL ) ) )
@@ -4025,13 +4038,13 @@
   /* modeled after `af_iup_shift' */
 
   static void
-  tt_delta_shift( int         p1,
-                  int         p2,
-                  int         ref,
+  tt_delta_shift( FT_UInt     p1,
+                  FT_UInt     p2,
+                  FT_UInt     ref,
                   FT_Vector*  in_points,
                   FT_Vector*  out_points )
   {
-    int        p;
+    FT_UInt    p;
     FT_Vector  delta;
 
 
@@ -4062,14 +4075,14 @@
   /* modeled after `af_iup_interp', `_iup_worker_interpolate', and   */
   /* `Ins_IUP' with spec differences in handling ill-defined cases.  */
   static void
-  tt_delta_interpolate( int         p1,
-                        int         p2,
-                        int         ref1,
-                        int         ref2,
+  tt_delta_interpolate( FT_UInt     p1,
+                        FT_UInt     p2,
+                        FT_UInt     ref1,
+                        FT_UInt     ref2,
                         FT_Vector*  in_points,
                         FT_Vector*  out_points )
   {
-    int  p, i;
+    FT_UInt  p, i;
 
     FT_Pos  out, in1, in2, out1, out2, d1, d2;
 
@@ -4135,24 +4148,18 @@
                          FT_Vector*   in_points,
                          FT_Bool*     has_delta )
   {
-    FT_Int  first_point;
-    FT_Int  end_point;
+    FT_UInt  first_point;
+    FT_UInt  end_point;
 
-    FT_Int  first_delta;
-    FT_Int  cur_delta;
+    FT_UInt  first_delta;
+    FT_UInt  cur_delta;
 
-    FT_Int    point;
-    FT_Short  contour;
+    FT_UInt  point;
+    FT_UInt  contour;
 
 
-    /* ignore empty outlines */
-    if ( !outline->n_contours )
-      return;
-
-    contour = 0;
-    point   = 0;
-
-    do
+    for ( point = 0, contour = 0;
+          contour < outline->n_contours; contour++ )
     {
       end_point   = outline->contours[contour];
       first_point = point;
@@ -4213,9 +4220,7 @@
                                   out_points );
         }
       }
-      contour++;
-
-    } while ( contour < outline->n_contours );
+    }
   }
 
 
@@ -4829,8 +4834,7 @@
       FT_UInt  i, num_axes;
 
 
-      /* blend->num_axis might not be set up yet */
-      num_axes = blend->mmvar->num_axis;
+      num_axes = blend->num_axis;
 
       FT_FREE( blend->coords );
       FT_FREE( blend->normalizedcoords );
@@ -4888,6 +4892,9 @@
       FT_FREE( blend->tuplecoords );
       FT_FREE( blend->glyphoffsets );
       FT_FREE( blend );
+
+      /* the face may outlive its blend (e.g., after a failed setup) */
+      ttface->blend = NULL;
     }
   }
 

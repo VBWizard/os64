@@ -1303,91 +1303,71 @@
   {
     FT_UShort  num_glyphs;
     FT_UShort  index_format;
-    FT_ULong   glyf_offset;
-    FT_UShort  glyf_offset_short;
-    FT_ULong   loca_offset;
-    FT_Int     i;
-    FT_Error   error = FT_Err_Ok;
+    FT_ULong   previous = 0;
     FT_ULong   offset_size;
+    FT_UInt    i;
+    FT_Error   error = FT_Err_Ok;
 
-    /* At this point of time those tables might not have been read yet. */
-    const WOFF2_Table  maxp_table = find_table( tables, num_tables,
-                                                TTAG_maxp );
-    const WOFF2_Table  head_table = find_table( tables, num_tables,
-                                                TTAG_head );
+    const WOFF2_Table  maxp = find_table( tables, num_tables, TTAG_maxp );
+    const WOFF2_Table  head = find_table( tables, num_tables, TTAG_head );
+    const WOFF2_Table  glyf = info->glyf_table;
+    const WOFF2_Table  loca = info->loca_table;
 
 
-    if ( !maxp_table )
-    {
-      FT_ERROR(( "`maxp' table is missing.\n" ));
+    if ( !maxp || maxp->src_length < 6 || !head || head->src_length < 52 ||
+         !glyf || !loca )
       return FT_THROW( Invalid_Table );
-    }
 
-    if ( !head_table )
-    {
-      FT_ERROR(( "`head' table is missing.\n" ));
-      return FT_THROW( Invalid_Table );
-    }
-
-    if ( !info->loca_table )
-    {
-      FT_ERROR(( "`loca' table is missing.\n" ));
-      return FT_THROW( Invalid_Table );
-    }
-
-    /* Read `numGlyphs' field from `maxp' table. */
-    if ( FT_STREAM_SEEK( maxp_table->src_offset ) || FT_STREAM_SKIP( 8 ) )
-      return error;
-
-    if ( FT_READ_USHORT( num_glyphs ) )
+    if ( FT_STREAM_SEEK( maxp->src_offset + 4 )  ||
+         FT_READ_USHORT( num_glyphs )            ||
+         FT_STREAM_SEEK( head->src_offset + 50 ) ||
+         FT_READ_USHORT( index_format ) )
       return error;
 
     info->num_glyphs = num_glyphs;
-
-    /* Read `indexToLocFormat' field from `head' table. */
-    if ( FT_STREAM_SEEK( head_table->src_offset ) ||
-         FT_STREAM_SKIP( 50 )                     )
-      return error;
-
-    if ( FT_READ_USHORT( index_format ) )
-      return error;
-
     offset_size = index_format ? 4 : 2;
+    if ( index_format > 1 ||
+         loca->src_length < ( num_glyphs + 1UL ) * offset_size )
+      return FT_THROW( Invalid_Table );
 
-    /* Create `x_mins' array. */
-    if ( FT_QNEW_ARRAY( info->x_mins, num_glyphs ) )
+    /* Empty glyphs share an offset with their successor and have zero
+     * bearing.  Read the sentinel too so this works for the last glyph. */
+    if ( FT_NEW_ARRAY( info->x_mins, num_glyphs ) )
       return error;
 
-    loca_offset = info->loca_table->src_offset;
-
-    for ( i = 0; i < num_glyphs; ++i )
+    for ( i = 0; i <= num_glyphs; ++i )
     {
-      if ( FT_STREAM_SEEK( loca_offset ) )
+      FT_ULong  offset;
+
+
+      if ( FT_STREAM_SEEK( loca->src_offset + i * offset_size ) )
         return error;
-
-      loca_offset += offset_size;
-
       if ( index_format )
       {
-        if ( FT_READ_ULONG( glyf_offset ) )
+        if ( FT_READ_ULONG( offset ) )
           return error;
       }
       else
       {
-        if ( FT_READ_USHORT( glyf_offset_short ) )
-          return error;
+        FT_UShort  short_offset;
 
-        glyf_offset = (FT_ULong)( glyf_offset_short );
-        glyf_offset = glyf_offset << 1;
+
+        if ( FT_READ_USHORT( short_offset ) )
+          return error;
+        offset = 2UL * short_offset;
       }
 
-      glyf_offset += info->glyf_table->src_offset;
-
-      if ( FT_STREAM_SEEK( glyf_offset ) || FT_STREAM_SKIP( 2 ) )
-        return error;
-
-      if ( FT_READ_SHORT( info->x_mins[i] ) )
-        return error;
+      if ( offset < previous || offset > glyf->src_length )
+        return FT_THROW( Invalid_Table );
+      if ( i && offset != previous )
+      {
+        if ( offset - previous < 10 )
+          return FT_THROW( Invalid_Table );
+        if ( FT_STREAM_SEEK( glyf->src_offset + previous + 2 ) ||
+             FT_READ_SHORT( info->x_mins[i - 1] ) )
+          return error;
+      }
+      previous = offset;
     }
 
     return error;
@@ -1396,6 +1376,7 @@
 
   static FT_Error
   reconstruct_hmtx( FT_Stream  stream,
+                    FT_ULong   length,
                     FT_UShort  num_glyphs,
                     FT_UShort  num_hmetrics,
                     FT_Short*  x_mins,
@@ -1439,8 +1420,10 @@
          ( num_hmetrics < 1 )          )
       goto Fail;
 
-    /* Must have at least one entry. */
-    if ( num_hmetrics < 1 )
+    /* The input stream also contains the following tables. */
+    if ( length != 1UL + 2UL * num_hmetrics +
+                   ( has_proportional_lsbs ? 2UL * num_hmetrics : 0 ) +
+                   ( has_monospace_lsbs ? 2UL * ( num_glyphs - num_hmetrics ) : 0 ) )
       goto Fail;
 
     if ( FT_QNEW_ARRAY( advance_widths, num_hmetrics ) ||
@@ -1686,7 +1669,12 @@
 
         else if ( table.Tag == TTAG_hmtx )
         {
-          /* If glyf is not transformed and hmtx is, handle separately. */
+          const WOFF2_Table  hhea = find_table( indices, num_tables, TTAG_hhea );
+
+
+          if ( !hhea || hhea->src_length < 36 || !table.src_length )
+            goto Fail;
+          /* Reading xMin from plain glyphs moves the shared cursor. */
           if ( !is_glyf_xform )
           {
             if ( get_x_mins( stream, indices, num_tables, info, memory ) )
@@ -1695,7 +1683,12 @@
 
           table.dst_offset = dest_offset;
 
+          if ( table.dst_length != 2UL * ( info->num_glyphs + info->num_hmetrics ) ||
+               FT_STREAM_SEEK( table.src_offset ) )
+            goto Fail;
+
           if ( reconstruct_hmtx( stream,
+                                 table.src_length,
                                  info->num_glyphs,
                                  info->num_hmetrics,
                                  info->x_mins,
@@ -1921,14 +1914,20 @@
       }
 
       flags = 0;
-      /* Refuse variable fonts before allocating the decode buffers. */
-      if ( table->Tag == TTAG_fvar || table->Tag == TTAG_CFF2 )
+      /* TrueType axes are checked when opening the resulting SFNT. */
+      if ( table->Tag == TTAG_CFF2 )
       {
         error = FT_THROW( Unimplemented_Feature );
         goto Exit;
       }
 
       xform_version = ( table->FlagByte >> 6 ) & 0x03;
+
+      if ( table->Tag == TTAG_hmtx && xform_version > 1 )
+      {
+        error = FT_THROW( Invalid_Table );
+        goto Exit;
+      }
 
       /* 0 means xform for glyph/loca, non-0 for others. */
       if ( table->Tag == TTAG_glyf || table->Tag == TTAG_loca )

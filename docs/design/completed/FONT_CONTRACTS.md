@@ -63,7 +63,35 @@ the result allocated through the same callbacks and frees it with its
 returned size. The callback context must outlive this copy, which may
 outlive the engine. Compressed input and reconstructed output each have
 a 32 MiB bound. A failed call clears the output pointer and length.
-The page opens the resulting SFNT using the ordinary face contract.
+Reconstruction passes `fvar` through. A successful decode leaves face
+validation to the opener.
+
+### Immutable instances
+
+S9c.2 appends `face_open_instance` after `unwrap_woff2` in v1. Check
+both field extent and pointer. Ordinary `face_open` refuses `fvar`.
+The optional entry accepts static files and TrueType variable SFNTs
+with ordered directory tags, `glyf`, `loca`, `fvar` and `gvar`. The
+variable profile allows 4,095 tables, 16 axes, 256 named records
+and optional `avar` v1. Preflight runs before FreeType can inspect
+the axes. A malformed variable directory cannot fall back to static.
+An orphan variation table without `fvar` does not select the GX path.
+
+Supply up to 16 unique tags of four printable ASCII bytes, packed
+most significant byte first. Borrow the settings for the call, with
+NULL permitted for an empty request. Absent axes stay at their defaults,
+unknown tags have no effect and known values clamp to the file range.
+Both output pointers are required and both outputs clear on failure.
+On success the metadata lists axes in file order, zero for a static
+face. Limits, defaults, applied and normalized values are signed 16.16.
+FreeType applies the full vector before sizing. The opener verifies
+the applied vector and reports the resulting blend after `avar`.
+
+When the pinned driver ignores an unknown optional metric version,
+advances can come from `gvar` phantom points and line metrics from
+the base face. The opener loads glyph zero on variable faces with
+HVAR or VVAR to trigger lazy metric setup before publishing the face.
+An allocation refusal discards that face and its cached fallback.
 
 ## Backend semantics and bounds
 
@@ -78,7 +106,7 @@ The page opens the resulting SFNT using the ordinary face contract.
   Engine creation must fail if required module initialization runs out of memory;
   it must not return a partially initialized engine. Reallocation
   is implemented privately with failure preserving the original allocation.
-- One face handle binds immutable input bytes, nominal pixel height and hinting.
+- One face handle binds immutable input bytes, coordinates, nominal pixel height and hinting.
   Changing size creates a new handle; no exposed mutable size switch. Borrowed
   bytes must remain immutable until face_close; F2 owns their retained copy.
   Face/glyph handles belong to the engine that created them. Pointers to foreign,
@@ -88,10 +116,8 @@ The page opens the resulting SFNT using the ordinary face contract.
   pixel height 1..1280 (raised from 256, Chris 2026-10-04: a 256 px heading
   zoomed to yonder's 500% must still be shaped at the size it is laid out
   at; the memory cap bounds what large glyphs cost). Enforce these before
-  expensive work. Reject collections,
-  variable fonts and fonts lacking a usable Unicode charmap with UNSUPPORTED in
-  this profile. Detect `fvar` and `CFF2` tables explicitly: disabling upstream
-  variation support also removes flags that might otherwise identify them.
+  expensive work. Reject collections, CFF2, VARC and fonts lacking a usable
+  Unicode charmap with UNSUPPORTED.
   Accept static SFNT TrueType outlines and OpenType/CFF1 outlines. Select
   a Unicode charmap capable of the broadest supported scalar coverage. Do not
   silently fall back to a symbol/legacy charmap. Reject invalid scalar values
@@ -192,10 +218,19 @@ allocator and serialization rules match the backend; getters and painting also
 require serialization with release on that context. All non-NULL failure outputs
 are cleared; destruction returns BUSY with external font/run references.
 
-Each successful font open owns a copy of its source and receives a new nonzero
+A base open copies the source. Each successful open receives a new nonzero
 64-bit identity within the context, even if a pathname or pointer was reused.
 Reject identity wrap. Cache keys include that identity, glyph ID, immutable
-pixel size and hinting; this renderer has no variable transform/variation state.
+pixel size and hinting. Different coordinates receive different identities.
+
+`os64_text_font_open_base` opts into default instances. A ranged
+`os64_text_font_open_instance` shares the file and applies a fresh request
+relative to file defaults. `os64_text_font_open_like` preserves its source
+coordinates. If the backend lacks the optional operation, an empty request
+uses ordinary open and a nonempty request returns UNSUPPORTED.
+Variable handles own a charged copy of the resolved axes. Queries
+`os64_text_font_instance` and `os64_text_glyph_instance` copy metadata
+from the font or the font retained by the selected placement.
 Runs retain font instances and images. Releasing the caller's font reference
 does not invalidate runs. Externally held runs keep the context alive/BUSY.
 The bitmap font instance is fixed at 8x16 and keeps existing charset mappings.

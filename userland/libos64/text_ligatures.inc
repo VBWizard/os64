@@ -14,7 +14,7 @@ typedef struct text_ligatures {
     LigRule rules[];
 } LigPlan;
 
-enum { LIG_RULES = 8192, LIG_COMPONENTS = 65536, LIG_DEPTH = 64 };
+enum { LIG_RULES = 16384, LIG_COMPONENTS = 131072, LIG_DEPTH = 64 };
 _Static_assert(3*(sizeof(LigPlan)+LIG_RULES*sizeof(LigRule)) <= 2*1024*1024,
                "bound the three cached feature masks together");
 

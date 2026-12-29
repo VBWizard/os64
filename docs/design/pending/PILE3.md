@@ -2618,8 +2618,8 @@ nothing until it does (booked below). The test is the whole document's,
 not the family's, so it fetches early, never late. Each face is fetched once a page, through
 the pool as a picture is, under the disk cache, from its first `src`
 yonder can read: a `format()` it cannot read is passed over unfetched
-(Fonts 4 § 4.3) — `woff2-variations` among them, since the backend
-refuses `fvar` — and a `url()` with no `format()` is fetched and known by
+(Fonts 4 § 4.3) — `woff2-variations` among them, since Yonder uses
+the static face opener — and a `url()` with no `format()` is fetched and known by
 its signature (`wOFF`, `wOF2`, `0x00010000`, `OTTO`, `true`). A fetch
 that fails, or bytes refused (a variable font, a collection, a broken
 container), go on to the next `src`.
@@ -2673,9 +2673,9 @@ does not become the tree's second private copy of it.
 its Brotli option off. The port builds the WOFF2 reader separately in
 `port/woff2.c`, with the adapter and patches documented in
 [UPSTREAM_REVIEW.md](../../../userland/libfreetype/UPSTREAM_REVIEW.md#woff2-source-selection-2026-12-29).
-The reader checks the single-face flavor and rejects `fvar` and `CFF2`
-in the cleartext directory before calling Brotli. This also catches a
-variable face delivered without a format hint.
+The reader checks the single-face flavor and rejects `CFF2` before Brotli.
+It retains `fvar` for the face opener. An unhinted variable source can
+therefore reconstruct successfully and still fail a static open.
 
 The decoder uses `BrotliDecoderCreateInstance` with callbacks over
 `FT_Memory`. The stream must consume the compressed block and emit the
@@ -2723,7 +2723,7 @@ serve nothing else, draw their faces — S9b's page uses the preset.
 | S9b.3 Select and decode sources in Yonder and its frames | Done | #1091 |
 | S9b.4 Verify licensed fixtures, allocation recovery and native build | Done | #1091 |
 | S9b.5 Check the guest gallery and live pages on hardware | Passed | #1091 |
-| S9b.6 Test transformed `hmtx` reconstruction. ADDED 2026-12-29 because the four fixtures use untransformed metrics ([review](https://github.com/VBWizard/os64/pull/1091#discussion_r5090710110)). Check advances and side bearings for flags 1, 2 and 3, and rejection of flags 0 and a truncated array. | Deferred to variable WOFF2 | — |
+| S9b.6 Test transformed `hmtx` reconstruction. ADDED 2026-12-29 because the four fixtures use untransformed metrics ([review](https://github.com/VBWizard/os64/pull/1091#discussion_r5090710110)). Check advances and side bearings for flags 1, 2 and 3, and rejection of flags 0 and a truncated array. | Verified locally in S9c.2 | — |
 
 The S9b guest checks use the Chrome on Windows preset. Open
 `tools/pages/ligatures.html` with the [three Material Icons copies](TEXT_LIGATURES.md#guest-page).
@@ -2757,11 +2757,20 @@ costs are outside the timing.
 
 | Task | Status | PR |
 |---|---|---|
-| S9c TrueType variable instances through layout and paint, including the signed-in profile menu | [Design revision 2](VARIABLE_FONTS.md) | — |
-| S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Revision 2 ready for review | — |
+| S9c TrueType variable instances through layout and paint, including the signed-in profile menu | In progress | — |
+| S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Design accepted | — |
 | S9c.1a Capture computed settings, weight matching and capability checks. ADDED 2026-12-29 because review requested browser evidence for the CSS contract | [Chrome 159 and Firefox 161 captured](VARIABLE_FONTS_CAPTURES.md) | — |
 | S9c.1b Pin WPT targets and exclusions. ADDED 2026-12-29 because the shared sparse checkout omits css-fonts | [Targets pinned](VARIABLE_FONTS_WPT.md) | — |
-| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | Planned | — |
+| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | [Local checks](VARIABLE_FONTS.md#s9c2-host-evidence--2026-12-29), review pending | — |
+| S9c.2a Exercise transformed horizontal metrics and malformed streams (S9b.6) | Verified locally | — |
+| S9c.2a.1 Bound transformed metrics and read plain glyph offsets correctly. ADDED 2026-12-29 because the short and extra arrays passed and the plain outline path read the wrong fields | Verified locally | — |
+| S9c.2b Revisit upstream GX changes and verify the import | Verified locally | — |
+| S9c.2b.1 Backport the matching blend cleanup hunk. ADDED 2026-12-29 because an allocation denial left the axis metadata absent during cleanup | Verified locally | — |
+| S9c.2c Preflight variable SFNT and add the backend instance operation | Verified locally | — |
+| S9c.2c.1 Handle lazy variation metrics under memory pressure. ADDED 2026-12-29 because four denied allocations still returned an outline | Verified locally | — |
+| S9c.2d Add immutable text handles, coordinate queries and lifetime tests | Verified locally | — |
+| S9c.2e Verify hosted and native builds, memory pressure and real font opens | Local sample passed, census unavailable | — |
+| S9c.2f Raise the static ligature limits too. ADDED 2026-12-29 because a pinned static instance carries the same name set | Verified locally | — |
 | S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | Planned | — |
 | S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Ship with S9c.5 | — |
 | S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Ship with S9c.4 | — |
@@ -2774,7 +2783,7 @@ costs are outside the timing.
 | `font-variant: small-caps` | 6 declarations on 2 census hosts: a face's small capitals, or capitals made smaller, split a run by case at another size | a page whose small capitals matter |
 | Synthetic bold and oblique (04-web-faces) | a family with only a regular face draws its bold regular | a page that asks a weight its faces lack and looks wrong for it |
 | Weights between 400 and 700, and `font-stretch` | the resolver is asked bold or not; stretch, first in Fonts 4's order, is not read | a page whose 300 or 500 or condensed face matters |
-| Variable fonts (`fvar`) | The backend refuses them. Twelve census faces are variable. | [S9c](VARIABLE_FONTS.md) covers the Google profile menu's Google Symbols face (`FILL` axis). |
+| Variable fonts (`fvar`) | Yonder uses the static opener. Twelve census faces are variable. | [S9c](VARIABLE_FONTS.md) covers the Google profile menu's Google Symbols face (`FILL` axis). |
 | Font collections | The backend accepts single faces. | A page that requires a collection. |
 | `font-display` honoured — `block` and `optional` | yonder swaps every face (above) | a page that is worse for it |
 | Ligatures beyond the [Western GSUB profile](TEXT_LIGATURES.md) | Static Material Icons works through `rlig`. Contextual rules, lookup flags and script-specific shaping are outside this profile | a face requiring those rules |

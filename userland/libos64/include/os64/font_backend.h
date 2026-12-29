@@ -67,6 +67,21 @@ typedef struct {
     os64_font_hint_t hint;
 } os64_font_face_options_t;
 
+/* OpenType tag in big-endian numeric order. All coordinates are signed
+ * 16.16. normalized is the blend after avar, in [-1,1]. */
+#define OS64_FONT_AXES_MAX 16u
+typedef struct {
+    uint32_t tag;
+    int32_t minimum, def, maximum, value, normalized;
+} os64_font_axis_t;
+
+typedef struct {
+    uint32_t count;
+    os64_font_axis_t axes[OS64_FONT_AXES_MAX];
+} os64_font_instance_t;
+
+typedef struct { uint32_t tag; int32_t value; } os64_font_setting_t;
+
 typedef struct os64_font_engine os64_font_engine_t;
 typedef struct os64_font_face os64_font_face_t;
 typedef struct os64_font_glyph os64_font_glyph_t;
@@ -166,6 +181,16 @@ typedef struct {
      * Input and result each obey OS64_FONT_FILE_MAX. Failure clears both. */
     os64_font_status_t (*unwrap_woff2)(os64_font_engine_t *, const uint8_t *bytes,
                                       size_t length, uint8_t **out, size_t *size);
+
+    /* Optional v1 tail. An empty request uses file defaults. Ignore unknown
+     * tags and clamp known ones. The immutable result describes every axis
+     * in fvar order, or zero axes for static outlines. Both outputs required.
+     * The setting array is borrowed for this call and must have unique tags. */
+    os64_font_status_t (*face_open_instance)(
+        os64_font_engine_t *, const uint8_t *, size_t,
+        const os64_font_face_options_t *,
+        const os64_font_setting_t *, size_t,
+        os64_font_instance_t *, os64_font_face_t **);
 } os64_font_backend_t;
 
 /* The FreeType library exports this getter. Consumers check revision and

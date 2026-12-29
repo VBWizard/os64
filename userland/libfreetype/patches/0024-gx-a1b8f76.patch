@@ -1,0 +1,45 @@
+From a1b8f761665dd5f746cd25a8a076f71a0c7a87a1 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Behdad=20Esfahbod=20=28=D8=A8=D9=87=D8=AF=D8=A7=D8=AF=20?=
+ =?UTF-8?q?=D8=A7=D8=B3=D9=81=D9=87=D8=A8=D8=AF=29?= <behdad@behdad.org>
+Date: Sat, 26 Dec 2026 12:53:13 -0600
+Subject: [PATCH] [truetype] Fix crash after a failed allocation of blend
+ coordinates.
+
+If a face has no blend yet, `tt_set_mm_blend` set `doblend` before it
+allocated the blend and its coordinates.  If one of these allocations
+failed, `doblend` stayed set while `normalizedcoords` was missing.  A
+following call to `FT_Get_Var_Blend_Coordinates` then dereferenced a
+null pointer.  Loading a 'VARC' glyph calls this function, too.
+
+Leave `doblend` alone at this point.  It is always false as long as
+there is no blend, and it gets set at the end, when the coordinates
+exist.
+
+* src/truetype/ttgxvar.c (tt_set_mm_blend): Do it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/truetype/ttgxvar.c | 8 ++------
+ 1 file changed, 2 insertions(+), 6 deletions(-)
+
+diff --git a/src/truetype/ttgxvar.c b/src/truetype/ttgxvar.c
+index 9212866..7287eb5 100644
+--- a/src/truetype/ttgxvar.c
++++ b/src/truetype/ttgxvar.c
+@@ -3478,14 +3478,10 @@
+ 
+     if ( !face->blend )
+     {
+-      face->doblend = FALSE;
+       for ( i = 0; i < num_coords; i++ )
+         if ( coords[i] )
+-	{
+-	  face->doblend = TRUE;
+-	  break;
+-	}
+-      if ( !face->doblend )
++          break;
++      if ( i == num_coords )
+         goto Exit;
+ 
+       if ( FT_SET_ERROR( TT_Get_MM_Var( FT_FACE( face ), NULL ) ) )

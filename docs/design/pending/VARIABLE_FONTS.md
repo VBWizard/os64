@@ -1,6 +1,6 @@
 # Variable web fonts in Yonder
 
-**S9c · revision 2 · 2026-12-29 · integration-1211 `1e6f67e7b`**
+**S9c · reviewed design · 2026-12-29 · integration-1211 `1e6f67e7b`**
 
 Review evidence is in the [browser and coordinate captures](VARIABLE_FONTS_CAPTURES.md)
 and [WPT expectations](VARIABLE_FONTS_WPT.md). The implementation gates
@@ -29,8 +29,8 @@ CSS axis values still need to be measured on hardware.
 
 There are three separate decisions in this file.
 
-1. The worker rejects `fvar` in the WOFF2 directory. The face opener
-   separately refuses it in the reconstructed SFNT. Both decisions matter.
+1. At the S9b baseline the worker rejected `fvar` in the WOFF2 directory.
+   S9c.2 passes it through to the face opener. Yonder still uses the static opener.
 2. FreeType can interpolate the outline at the requested coordinate.
    A scratch build with GX enabled and a coordinate set before sizing
    still produced eight placements for `settings`. The current GSUB reader
@@ -73,8 +73,8 @@ requires running the original variable file through Os64.
   has been measured.
 - **One bounded shaping extension.** Support axis-conditioned feature
   tables and single substitutions in the existing Western span engine.
-  Double the variable plan counts for growth and keep single mappings
-  separate. Retain the static limits and the per-file memory ceiling.
+  Use the same growth allowance for static and variable ligatures.
+  Count single mappings separately and retain the per-file memory ceiling.
 - **Ship web selection last.** Build the backend, text path and CSS plumbing
   in independently testable steps. Keep variable sources on today's
   fallback path until all three work together. **S9c.4 and S9c.5 are one
@@ -121,7 +121,7 @@ the result and implementing PR on S9b.6.
 - Revisit [the FreeType pin review](../../../userland/libfreetype/UPSTREAM_REVIEW.md)
   before enabling `TT_CONFIG_OPTION_GX_VAR_SUPPORT` and adding `ftmm.c`
   to the common source list. Resolve the skipped `0d45c7f`, `6d9fc45`
-  and `5178bda` rows and review later applicable upstream fixes, including
+  and `5178bdc` rows and review later applicable upstream fixes, including
   code reached at face creation. Record applicability or backports, patch
   provenance and manifest verification. Keep bytecode, embedded bitmaps
   and colour disabled. Verify native and hosted builds use the same list.
@@ -145,7 +145,7 @@ the result and implementing PR on S9b.6.
   status on the full S9 census, by digest and container.
   Record unavailable bytes as missing evidence. Require zero changed static
   outcomes and synthetic cases for each orphan and a static `STAT` face.
-- Proposed profile limits are 16 axes and 256 named records in `fvar`.
+- Profile limits are 16 axes and 256 named records in `fvar`.
   Validate version 1.0, record sizes, offsets, count products, unique
   printable tags and ordered signed 16.16 minima/defaults/maxima. Check
   `gvar` header axis and glyph counts against `fvar` and `maxp`. Support
@@ -156,12 +156,12 @@ the result and implementing PR on S9b.6.
   data, specify and test the resulting behavior before enabling that path.
   A declined instance must never reappear as a successful default open.
 
-### Proposed v1 tail and text API
+### Optional v1 tail and text API
 
 Keep the required v1 prefix, `os64_font_face_options_t`, `face_info`,
 and the static semantics of `face_open` unchanged. Append a single
 optional function after `unwrap_woff2`. Check both field extent and pointer.
-The following names describe the proposed C interface.
+The following names describe the C interface.
 
 ```c
 typedef struct {
@@ -217,6 +217,48 @@ Keep shared bytes in `text_file`, release the face before its file, and
 use the existing monotonically assigned font identity for glyph images.
 Update FONT_CONTRACTS, configuration comments, fixtures and ABI tests
 with this step.
+
+### S9c.2 host evidence · 2026-12-29
+
+The [generated fixtures](../../../userland/libfreetype/fixtures/FIXTURES.md#generated-inputs)
+cover the three transformed bearing modes and plain glyph offsets.
+Before patch 0015 all three short arrays and an extra byte were accepted.
+The hosted tests compare the complete metric bytes and check recovery
+after refusal. The [GX review](../../../userland/libfreetype/UPSTREAM_REVIEW.md#s9c2-truetype-variations)
+records the backports. The [contract](../completed/FONT_CONTRACTS.md#immutable-instances)
+covers optional metric fallback and the old backend table.
+
+A separate host comparison pinned the generated face with fontTools
+at weights 100, 400, 650 and 900, with LIFT 1 except at the default.
+At 100 px, in both hint modes, advances, ascent, descent, mask origins
+and dimensions agreed. At 650, the interpolated triangle is 387.5
+units wide and the pinned outline rounds to 388. The right edge
+differed by 3/64 px. Maximum coverage differences were 12/255
+unhinted and 2/255 hinted at 650, and 1/255 at the other weights.
+
+The original Google file opened through the opt-in API. At 24 px
+with normal hinting, the reference glyphs 6743, 6743 and 6744 gave
+262, 254 and 288 nonzero pixels at FILL 0, 0.5 and 1. These IDs were
+supplied directly. Automatic selection belongs to S9c.3. The static
+FILL 0 WOFF2 produced one visible glyph of the expected ID for all
+5,143 spellings with the increased static limits.
+
+The original S9 census bytes were unavailable. A smaller comparison
+against `1e6f67e7b` covered 91 SHA-256-distinct files (18 original
+fixtures, four external WOFF2s and 69 installed files). The ordinary
+opener agreed on 83 successes and eight variable refusals. At 24 px,
+render status, advance and coverage checksums of glyph IDs 1–4 agreed
+for the accepted files. This leaves the full census comparison open.
+
+The [layout benchmark](TEXT_LIGATURES.md#layout-cost) on CPU 6 used six
+alternating pairs of six measured layouts after three warmups per
+process. Both builds produced 7,098 runs, 81,751 glyphs and 197 Latin
+f ligatures. This measures warm static layout on the Wikipedia input.
+
+| Build | Median ms (36) | Middle 50% ms |
+|---|---:|---:|
+| `1e6f67e7b` | 52.40 | 52.06–52.88 |
+| S9c.2 | 50.88 | 50.47–51.57 |
 
 ## S9c.3 · Select substitutions for the instance
 
@@ -280,12 +322,12 @@ Evict least recently used entries before a build to keep total plans
 and scratch within 2 MiB per file and the text context budget.
 Release remaining entries with the file.
 
-**Work and retained size.** Keep static limits unchanged. Variable files
+**Work and retained size.** Static and variable files both
 get twice the original proposed counts, rounded to powers of two. That
 leaves roughly another font's worth of growth at the current density.
 A table byte cap alone cannot bound repeated offsets or expanded coverage.
 
-| Resource | Google v478 | Variable limit | Cost at the limit |
+| Resource | Google v478 | Plan limit | Cost at the limit |
 |---|---:|---:|---|
 | GSUB bytes | 164,470 | 1,048,576 | Borrowed once from the file |
 | Ligature rules | 5,143 | 16,384 | 256 KiB at 16 bytes per rule, in-place heap sort |
@@ -303,7 +345,7 @@ costs O(N log N) comparisons of up to 64 IDs. A run of L eligible
 clusters costs at most 16 passes of L starts with 64 prefix steps each
 and two binary searches per step. Measure cold and warm costs for
 the real face, a growing generated face and the ceilings before merging.
-Test each limit and one beyond it without raising the static budgets.
+Test each limit and one beyond it on both paths where applicable.
 
 **Failure isolation.** Record the feature origins of selected lookups.
 If an unsupported lookup is reached exclusively via the extra `rclt` bit,
@@ -331,7 +373,7 @@ Keep low-level variation values separate from integer feature switches.
   specified CSS, serialize tags double quoted. For computed CSS keep the
   rightmost occurrence of each case-sensitive tag, sort by tag bytes and
   retain unknown axes. Match the [captured values](VARIABLE_FONTS_CAPTURES.md).
-  Limit each list to 32 entries before deduplication. Reject an invalid
+  The 32-entry limit before deduplication is local to Yonder. Reject an invalid
   or oversized value as a whole. The inherited property participates in
   CSS-wide keywords, custom property substitution and the reset from
   `font`. Remove the undrawn-property entry when supported. Cover
@@ -386,7 +428,7 @@ the rounded intermediate weight. For a linear 300 ms 400→700 transition
 on one ranged web face, check 0, 149, 150 and 300 ms and sample each
 frame. Require two distinct instance opens at most, excluding the base,
 with the switch at 150 ms. Check the computed midpoint still reads 550.
-Check reverse direction, explicit list keyframes and inherited text too.
+Check reverse direction, explicit list keyframes and inherited `bolder` text too.
 Automatic `opsz`, width and slant remain deferred in [DEBTS](../../../DEBTS.md#browser-layout)
 alongside continuous axis motion and static `rclt`. Keep `font-stretch`
 and `font-optical-sizing` in the undrawn table.

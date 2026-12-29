@@ -442,6 +442,52 @@ static void glyph_outlines_match_run(const os64_text_run_t *run)
 }
 #include "test_text_ligatures.inc"
 #ifdef TEXT_REAL
+static void real_instances(const char *dir)
+{
+    current="retained variable instances";
+    char path[1024];snprintf(path,sizeof(path),"%s/axes.ttf",dir);
+    FILE *file=fopen(path,"rb");CHECK(file && !fseek(file,0,SEEK_END));
+    long length=ftell(file);CHECK(length>0);rewind(file);
+    uint8_t *bytes=malloc(length);CHECK(bytes && fread(bytes,1,length,file)==(size_t)length);fclose(file);
+    os64_text_options_t options={.memory={NULL,alloc,release},.backend=os64_freetype_backend_v1(),.cache_cap=1};
+    CHECK(!os64_text_create(&options,&c));
+    os64_text_font_t *base=NULL,*heavy=NULL,*small=NULL,*reset=NULL;
+    os64_font_face_options_t fo={100,OS64_FONT_HINT_NORMAL};
+    CHECK(os64_text_font_open(c,bytes,length,&fo,&base)==OS64_FONT_UNSUPPORTED && !base);
+    CHECK(!os64_text_font_open_base(c,bytes,length,&fo,&base));free(bytes);
+    os64_font_setting_t setting={0x77676874,900*65536};
+    os64_text_range_t range={'A','A'};
+    size_t start=allocations;
+    CHECK(!os64_text_font_open_instance(base,&fo,&range,1,&setting,1,&heavy));
+    /* The last allocation copies the resolved axes onto the text handle. */
+    size_t cost=allocations-start, held=live;
+    deny=allocations+cost;
+    CHECK(os64_text_font_open_instance(base,&fo,&range,1,&setting,1,&reset)==OS64_FONT_NO_MEMORY &&
+          !reset && live==held);
+    deny=0;
+    CHECK(base->file==heavy->file && base->identity!=heavy->identity && heavy->range_count==1);
+    setting.value=0;
+    os64_text_run_t *a=layout(c,base,(const uint8_t *)"A",1,0,0);
+    os64_text_run_t *b=layout(c,heavy,(const uint8_t *)"A",1,0,0);
+    CHECK(a->images[0]!=b->images[0] && a->view.advance_x==60*64 && b->view.advance_x==85*64);
+    CHECK(!os64_text_font_open_instance(heavy,&fo,NULL,0,NULL,0,&reset));
+    os64_font_instance_t instance;
+    CHECK(!os64_text_font_instance(reset,&instance) && instance.count==2 &&
+          instance.axes[0].value==400*65536);
+    fo.pixel_height=50;
+    CHECK(!os64_text_font_open_like(heavy,&fo,NULL,0,&small));
+    CHECK(!os64_text_font_instance(small,&instance) && instance.axes[0].value==900*65536);
+    os64_text_font_release(reset);os64_text_font_release(small);
+    os64_text_font_release(heavy);os64_text_font_release(base);
+    CHECK(os64_text_destroy(c)==OS64_FONT_BUSY);
+    CHECK(!os64_text_glyph_instance(b,0,&instance) && instance.axes[0].value==900*65536);
+    CHECK(!os64_text_glyph_instance(a,0,&instance) && instance.axes[0].value==400*65536);
+    CHECK(os64_text_glyph_instance(a,1,&instance)==OS64_FONT_BAD_ARGUMENT && !instance.count);
+    glyph_outlines_match_run(a);glyph_outlines_match_run(b);
+    os64_text_run_release(a);os64_text_run_release(b);
+    CHECK(!os64_text_destroy(c) && !live);
+}
+
 static void real_fonts(const char *dir)
 {
     current="real FreeType integration";
@@ -643,7 +689,12 @@ static void outline_compatibility(void)
     CHECK(os64_text_run_outline(run,1,NULL,NULL,&bounds)==OS64_FONT_LIMIT&&bounds.empty);
     glyph_outlines_match_run(run);
     os64_text_run_release(run);os64_text_font_release(font);
-    font=open_font(c,'P');run=layout(c,font,(const uint8_t *)"A",1,0,0);
+    os64_font_face_options_t fo={16,OS64_FONT_HINT_NORMAL};
+    os64_font_setting_t setting={0x77676874,400*65536};
+    os64_text_font_t *instance=NULL;
+    CHECK(!os64_text_font_open_base(c,(const uint8_t *)"P",1,&fo,&font));
+    CHECK(os64_text_font_open_instance(font,&fo,NULL,0,&setting,1,&instance)==OS64_FONT_UNSUPPORTED && !instance);
+    run=layout(c,font,(const uint8_t *)"A",1,0,0);
     CHECK(os64_text_run_outline(run,4096,NULL,NULL,&bounds)==OS64_FONT_UNSUPPORTED&&bounds.empty);
     CHECK(os64_text_glyph_outline(run,0,4096,NULL,NULL,&bounds)==OS64_FONT_UNSUPPORTED&&bounds.empty);
     os64_text_run_release(run);os64_text_font_release(font);
@@ -656,7 +707,7 @@ int main(int argc,char **argv)
     c=create(0,0);frozen_vectors();CHECK(os64_text_destroy(c)==OS64_FONT_OK);CHECK(live==0);
     ligature_cases();lifetimes();shared_runs();warm_run_allocations();failures();backend_limits();geometry();unicode_profile();bitmap();ranges();outline_compatibility();
 #ifdef TEXT_REAL
-    CHECK(argc==2);real_fonts(argv[1]);
+    CHECK(argc==2);real_instances(argv[1]);real_fonts(argv[1]);
 #endif
     printf("PASS: %zu checks, F2 vectors, ownership, failure, drawing, profile and ranges\n",checks);return 0;
 }

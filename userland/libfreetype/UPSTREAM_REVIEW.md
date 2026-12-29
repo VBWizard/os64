@@ -82,12 +82,13 @@ The compiled source inventory is in `sources.mk`: the font engine plus
 `ftstroke.c`, `ftglyph.c` and `ftbitmap.c` for the geometry adapter.
 `src/base/ftsystem.c` is imported but NOT compiled: `port/ftsystem.c` replaces
 it, which is upstream's documented arrangement (`docs/CUSTOMIZE` §III).
-`base/ftbbox.c` supplies outline bounds. The port omits `ftmm.c`. `ftglyph.c` and `ftbitmap.c` satisfy the stroker's glyph-helper
+`base/ftbbox.c` supplies outline bounds. `base/ftmm.c` supplies the axis API.
+`ftglyph.c` and `ftbitmap.c` satisfy the stroker's glyph-helper
 link dependencies; the operation tables do not expose bitmap manipulation.
 
 ## Upstream fixes since the tag
 
-At review time `master` was **107 commits ahead** of the tagged commit, with
+At the initial review `master` was **107 commits ahead** of the tagged commit, with
 no newer release. Every one was read; the ones landing in code this
 configuration compiles are classified below. There are no published CVE
 identifiers for any of them in the repository, and `docs/CHANGES` for 2.14.3
@@ -100,7 +101,7 @@ would be new attack surface accepted to get fixes for old surface.
 ### Backported patches in `patches/`
 
 Upstream backports preserve the original commit SHA in their headers.
-The manifest records these patches and the local adaptation separately.
+The manifest records these patches and the local adaptations separately.
 
 | Patch | Upstream | What it fixes |
 |---|---|---|
@@ -128,7 +129,7 @@ The post-tag histories of `src/sfnt/sfwoff2.c` and `woff2tags.c` through
 December 29 showed one change, [dd5a2c3](https://github.com/freetype/freetype/commit/dd5a2c3f20cbef64106561d1c4a83da67bb92efb).
 Patch 0013 backports it. The WOFF fix `656cb77` below concerns WOFF 1.
 
-Local patch 0014 checks the signature and static single-face policy at
+Local patch 0014 checks the signature and single-face policy at
 the reader entry, uses the WOFF2 minimum directory record size, and
 runs the Brotli stream API with the engine allocator. The reader must
 consume the compressed block and fill the directory-sized buffer.
@@ -145,6 +146,38 @@ library grew from 531,064 to 720,120 bytes on the integration build,
 including the static dictionary. The two exported getters and lack of
 dynamic dependencies are unchanged.
 
+### S9c.2 TrueType variations
+
+The GX review covers the pinned modules through upstream
+[`4f3f5cb`](https://github.com/freetype/freetype/commit/4f3f5cbab74405377918fc6df3178cb741a9402b).
+The patches apply after the S9b import. Replaying 0015–0025 with zero
+fuzz reproduced the checked-in sources. `tools/import_freetype.py --verify`
+checks 334 files and 25 patches.
+
+| Patch | Source | Reason |
+|---|---|---|
+| 0015 | local | Pass indexed and explicit `fvar` through reconstruction. Keep the early collection and CFF2 refusals. Check transformed metric lengths, recover plain glyph bearings using `maxp`, `head` and `loca`, then seek back to the metrics. |
+| 0016 | `0d45c7f` | Avoid signed overflow in interpolation. |
+| 0017 | `6d9fc45` | Use unsigned references for delta shifts. |
+| 0018 | `5178bdc` | Correct HVAR/VVAR advances for named instances. |
+| 0019 | `032c3c5` | Clear the blend pointer on teardown after failed gvar setup. |
+| 0020 | `504159f` | Release tuple storage on failed setup. |
+| 0021 | `5a0ff8f` | Initialize the variation table length during SFNT open. |
+| 0022 | `f0d3620` | Discard a partially initialized blend on failure to obtain axis metadata. |
+| 0023 | `73f1d0f` | Discard partially read delta-set index maps. |
+| 0024 | `a1b8f76` | Publish blend state after coordinate allocation. |
+| 0025 | `a69e39a` excerpt | Use the blend's axis count during cleanup. Denying an allocation reproduced a null metadata access under UBSan. This takes the teardown hunk alone from the VARC work. |
+
+The port supplies a full vector of exactly the axis count, so excess
+coordinate handling (`5a280ec`) is unnecessary. The frame sizing changes
+(`f1f3f7d`, `8f4b128`, `7244854`, `95968bb`) concern narrower arithmetic
+or larger dimensions. The pin widens the products to 64 bits here and
+the preflight limits the axis count to 16. The axis region array fits
+in 16 × 32,768 × 6 bytes. Revisit these assumptions for another ABI.
+The port refuses avar v2 (`0436cf3`), leaves bytecode off (`f239e09`),
+links the TrueType MM service (`0de64f4`) and omits the post-tag
+variation caches (`2b26365`, `1caa16a`).
+
 ### Not backported, and why
 
 | Upstream | Reason |
@@ -155,7 +188,6 @@ dynamic dependencies are unchanged.
 | `cbe1276` `Protect FT_LOAD_COLOR` | Unreachable: colour layers are compiled out and the backend never sets `FT_LOAD_COLOR`. |
 | `b6bcd21`, `9a4751a`, `2c041d3` (`FT_Bitmap_Blend`) | `ftbitmap.c` is linked for the stroker's glyph-helper dependencies. Neither the font nor geometry operation table calls bitmap blending. Reassess before exposing bitmap operations. |
 | `12f5eb3` (TrueType GS leak), `287206a` (`Ins_WCVTF` CVT copy-on-write), `1803559`/`7d600a0`/`6d0ae3a` (`Ins_SHZ`), `7974be7` (`Ins_IUP`) | All in `ttinterp.c`, the bytecode interpreter, which is compiled out entirely. |
-| `0d45c7f`, `6d9fc45`, `5178bda` (GX variations, HVAR/VVAR) | Variation support is compiled out. |
 | `867c296` (`sbix`), `b6c6934` (`ttbdf` OOB read) | Embedded bitmaps and the SFNT BDF table are compiled out. |
 | `3221895` (LCD clip box) | Subpixel rendering is not enabled. |
 | `50ef529` (autofit pointer wrap-around) | 32-bit only; os64 is 64-bit. |
@@ -189,7 +221,7 @@ consequences.
 
 **Off — parsers and renderers:** embedded bitmap strikes (`EBDT`/`CBDT`/`sbix`),
 colour layers (`COLR`/`CPAL`), SVG glyph documents, the SFNT `BDF` property
-table, font variations (`fvar`/`gvar`/`HVAR`/`avar`), the monochrome and SDF
+table, the monochrome and SDF
 renderers, and every standalone Type 1 / CID / PFR / Windows FON / BDF / PCF
 driver.
 
@@ -199,7 +231,7 @@ and the engine has no way to open anything), environment properties, zlib and
 LZW compression wrappers, legacy Macintosh containers and resource-fork
 guessing, the incremental-face interface, and upstream's inline assembly.
 
-**On:** SFNT + TrueType + CFF outlines, the smooth grayscale rasterizer, the
+**On:** SFNT + TrueType (including GX) + CFF1 outlines, the smooth grayscale rasterizer, the
 autofitter's Latin module (which hints TrueType), the three PostScript
 helpers CFF requires (`pshinter` among them, which hints CFF), GPOS pair
 kerning alongside the legacy `kern` table, and error strings.

@@ -424,6 +424,15 @@ os64_font_status_t os64_text_glyph_font_info(const os64_text_run_t *run, size_t 
     return font?os64_text_font_info(font,out):OS64_FONT_MISSING;
 }
 
+os64_font_status_t os64_text_glyph_instance(const os64_text_run_t *run, size_t glyph,
+    os64_font_instance_t *out)
+{
+    if (out) *out=(os64_font_instance_t){0};
+    if (!run || !out || glyph>=run->view.glyph_count) return OS64_FONT_BAD_ARGUMENT;
+    const os64_text_font_t *font=glyph_font(run,glyph);
+    return font?os64_text_font_instance(font,out):OS64_FONT_MISSING;
+}
+
 /* Glyph `i` of the run, its contours offset by v->x, v->y, its bounds
  * united into *bounds. */
 static os64_font_status_t text_glyph_contours(const os64_text_run_t *run,size_t i,TextOutline *v,

@@ -82,14 +82,14 @@ For a separate host check, FontTools instantiated the default `FILL=0`
 and repackaged the result as static WOFF2. At 24 px the production
 decoder and text engine produced one visible glyph with the expected ID
 for each of 5,143 required ligatures. The type 7 lookup wraps five
-type 4 subtables. Together they use 65,328 of the 65,536 input components
+type 4 subtables. Together they use 65,328 of the 131,072 input components
 allowed per plan. Recheck that margin when testing another font version.
 The signed-in menu still needs verification of the selected face,
 spacing and actions after variable fonts are supported.
 
-Yonder's font worker accepts plain SFNT and unwraps WOFF 1 and static
+Yonder's font worker accepts plain SFNT and unwraps WOFF 1 and
 WOFF2. The resolver skips `woff2-variations`.
-The FreeType port rejects collections, `fvar` and CFF2. If the page has
+The static face opener rejects collections, `fvar` and CFF2. If the page has
 no usable source, record that as a separate loading dependency
 ([PILE3 web fonts](PILE3.md#web-fonts-slice-s9)). A CSS range excluding
 the name's letters, or a face needed solely by generated content that
@@ -166,7 +166,7 @@ and [standard ligature feature](https://learn.microsoft.com/en-us/typography/ope
    without repeatedly moving the suffix.
 
 Ceilings per plan are 1 MiB of GSUB, 4,095 SFNT entries,
-16 active lookups, 256 selected subtables, 8,192 rules, 65,536 total
+16 active lookups, 256 selected subtables, 16,384 rules, 131,072 total
 components and 64 components per rule. Charge repeated references and
 expanded ranges as work. Bound directory, language, feature and lookup
 index visits together to 65,536. Cap plan plus builder scratch at 2 MiB
@@ -321,7 +321,7 @@ A separate optimized host probe built and released the two-feature plan
 `maxp`. Material Icons averaged 326 µs per build and release and retained
 35,896 charged bytes while live. DejaVu Sans used 0.23 µs and 216 bytes.
 The hosted text test checks reuse across sizes and a 4,096-character
-repeated prefix at the 64-component and 65,536-total-component limits.
+repeated prefix at the 64-component and 131,072-total-component limits.
 
 From the implementation tree, choose an available CPU for `taskset`.
 

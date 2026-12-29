@@ -11,8 +11,8 @@
 #
 # `base/ftsystem.c` is upstream's platform layer and is DELIBERATELY ABSENT:
 # port/ftsystem.c stands in its place so no process-wide heap and no file
-# reader can reach the library. `base/ftmm.c` is absent:
-# the adapters do not call those entry points. The stroker's glyph helpers
+# reader can reach the library. The instance operation uses ftmm.c.
+# The stroker's glyph helpers
 # require ftglyph.c, which in turn requires ftbitmap.c.
 FREETYPE_UPSTREAM_SRCS := \
     libfreetype/brotli/c/common/constants.c \
@@ -30,6 +30,7 @@ FREETYPE_UPSTREAM_SRCS := \
     libfreetype/upstream/src/autofit/autofit.c \
     libfreetype/upstream/src/base/ftbase.c \
     libfreetype/upstream/src/base/ftdebug.c \
+    libfreetype/upstream/src/base/ftmm.c \
     libfreetype/upstream/src/base/ftinit.c \
     libfreetype/upstream/src/base/ftstroke.c \
     libfreetype/upstream/src/base/ftglyph.c \

@@ -90,18 +90,9 @@
  * not a smaller library. It is worth having anyway: a synthesized Unicode
  * charmap is the difference between serving such a face and refusing it. */
 
-/* Font variations (`fvar`/`gvar`/`HVAR`/`avar`) are out of scope: a variable
- * font's instance is part of a face's IDENTITY, so supporting it means
- * variation coordinates in the configuration syntax, in the backend contract
- * and in every cache key.
- *
- * AND TURNING IT OFF IS NOT THE SAME AS REFUSING SUCH A FONT. Without this
- * option FreeType does not set FT_FACE_FLAG_MULTIPLE_MASTERS either, so a
- * variable font would open quietly at its default instance and answer to a
- * cache key that does not describe it. port/backend.c refuses one by probing
- * for the `fvar` and `CFF2` tables itself — which is why that probe is not
- * the redundant belt-and-braces it looks like. */
-#undef TT_CONFIG_OPTION_GX_VAR_SUPPORT
+/* The opt-in instance operation sets design coordinates before sizing.
+ * The ordinary v1 opener refuses fvar before the driver sees it. */
+#define TT_CONFIG_OPTION_GX_VAR_SUPPORT
 
 /* THE TRUETYPE BYTECODE INTERPRETER IS OFF, so the autofitter hints TRUETYPE
  * faces. It is a stack virtual machine that runs instructions out of the font

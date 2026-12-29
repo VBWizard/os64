@@ -11,7 +11,7 @@
 
 typedef struct text_image text_image;
 /* A font file's bytes, kept once per context however many faces are opened
- * from them: a face is one file at one size, and a page asks for many sizes
+ * from them: a face fixes size, hinting and axes, and a page asks for many sizes
  * of a few files. Freed with the last face. */
 typedef struct text_file text_file;
 struct text_file {
@@ -40,6 +40,7 @@ struct os64_text_font {
     os64_font_face_t *face;
     os64_font_face_info_t info;
     os64_font_face_options_t options;
+    os64_font_instance_t *instance; /* owned, NULL for static and bitmap fonts */
     text_file *file;                /* NULL for the bitmap face */
     os64_text_range_t *ranges;      /* sorted, merged; NULL for every scalar */
     size_t range_count;
