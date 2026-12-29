@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames found by name</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
+main{max-width:900px;margin:12px auto;padding:0 16px}
+h1{font-size:25px;margin:0 0 6px}p{margin:8px 0}
+.row{display:flex;align-items:center;gap:14px;margin:8px 0;padding:8px 12px;background:#f7fafb}
+.row p{flex:1;margin:0}
+iframe{border:0;width:250px;height:52px}
+#sender{width:1px;height:1px}
+#said{padding:8px 12px;background:#f7fafb;font-weight:bold}
+</style>
+<main>
+<h1>Frames found by name</h1>
+<p><b>What to do:</b> with scripts and frames on, nothing but look. Each coloured
+box is a small page of its own inside this one, a frame. Somebody looks each
+frame up by a name and sends a word to what the name finds.</p>
+<p><b>What you should see:</b> four green boxes within two seconds, and
+<i>4 of 4 are right</i> at the foot. Boxes 1 to 3 turn green when the word comes,
+so one that stays red was not found. Box 4 must <i>not</i> be found, and turns
+green once everybody has looked in vain.</p>
+<div class="row"><p><b>1.</b> A frame of this same site, looked up by this page.</p>
+<iframe name="near" srcdoc=""></iframe></div>
+<div class="row"><p><b>2.</b> A frame shut off from this page, as one from another
+site is, looked up by this page.</p>
+<iframe name="far" sandbox="allow-scripts" srcdoc=""></iframe></div>
+<div class="row"><p><b>3.</b> Another such frame, looked up by a third frame this
+page cannot read either.</p>
+<iframe name="sibling" sandbox="allow-scripts" srcdoc=""></iframe></div>
+<div class="row"><p><b>4.</b> A frame that gave itself a name this page never gave
+it, looked up by that name by this page and by the third frame. The name must
+find nothing.</p>
+<iframe name="plain" sandbox="allow-scripts" srcdoc=""></iframe></div>
+<p id="said">Looking...</p>
+<iframe id="sender" sandbox="allow-scripts" srcdoc=""></iframe>
+</main>
+<script>
+// A frame's own page: red until `hear`, a function of the word that came, says
+// what makes it right; it tells this page then, once.
+function box(number, waiting, hear) {
+  return '<body style="margin:0;font:15px sans-serif;background:#f0c8c4;color:#24303a;padding:15px 10px">' +
+    waiting + '<script>var done=false;function end(good,words){if(done)return;done=true;document.body.textContent=words;' +
+    'if(!good)return;document.body.style.background="#cfe8cf";parent.postMessage({right:' + number + '},"*")}' +
+    'onmessage=function(e){' + hear + '};<\/script>';
+}
+var right = [];
+function said() {
+  document.getElementById('said').textContent = right.length + ' of 4 are right';
+}
+function find(name) {
+  try { window[name].postMessage('found', '*'); } catch (e) {}
+}
+addEventListener('message', function (e) {
+  if (e.data.right && right.indexOf(e.data.right) < 0) { right.push(e.data.right); said(); }
+  // Everybody has looked: the fourth frame, found by its place, is told so.
+  if (e.data === 'looked') frames[3].postMessage('looked', '*');
+});
+var frame = document.querySelectorAll('iframe');
+frame[0].srcdoc = box(1, 'not found', 'if(e.data==="found")end(true,"found by name")');
+frame[1].srcdoc = box(2, 'not found', 'if(e.data==="found")end(true,"found by name")');
+frame[2].srcdoc = box(3, 'not found', 'if(e.data==="found")end(true,"found by its sibling")');
+frame[3].srcdoc = box(4, 'nobody has looked', 'if(e.data==="found")end(false,"its own name was found");' +
+  'else end(name==="chosen",name==="chosen"?"its own name finds nothing":"it could not name itself")')
+  .replace('var done', 'name="chosen";var done');
+setTimeout(function () {
+  find('near');
+  find('far');
+  find('chosen');
+  frame[4].srcdoc = '<script>["sibling","chosen"].forEach(function(n){' +
+    'try{parent.frames[n].postMessage("found","*")}catch(e){}});parent.postMessage("looked","*")<\/script>';
+  setTimeout(said, 1000);
+}, 700);
+</script>
