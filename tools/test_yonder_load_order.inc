@@ -108,7 +108,9 @@ static const order_row_t kOrderRows[]={
     {"one connected by a DOMContentLoaded listener","document.addEventListener('DOMContentLoaded',function(){"
      "var s=document.createElement('script');s.src='/w1.js';document.body.appendChild(s)});","",
      "rsc(i) DCL(i) js1(i) rsc(c) load(c)",NULL,0},
-    /* What makes a frame's parser wait. */
+    /* What makes a frame's parser wait. A script in hand does not. */
+    {"a parser-blocking script in hand",ORDER_TM,"<script src=\"data:text/javascript,say('js1')\"></script>",
+     "js1(l) t0(l) m(l) port(l) " ORDER_ENDS " t5(c)","js1(l) " ORDER_ENDS " t0(c) m(c) port(c) t5(c)",0},
     {"a script the parse waits for",ORDER_TM,"<script src=/w1.js></script>" ORDER_LATE,
      "t0(l) m(l) port(l) t5(l) js1(l) s2(l) u0(l) m2(l) " ORDER_ENDS,NULL,0},
     {"an empty write",ORDER_TM,"<script>document.write('');say('after')</script>","after(l) t0(l) m(l) port(l) " ORDER_ENDS " t5(c)",
@@ -170,6 +172,135 @@ static void order_srcdoc_open(const char *html) {
     load_open(page);
 }
 
+/* A frame's answer from the network, `html` cut at `cut` (0 for whole): the
+ * passes between the two parts find the parser with nothing to read. */
+#define ORDER_FRAME "http://fixture.test/f.html"
+static void order_fetched_open(void) {
+    fake_fetch_reset();
+    load_open("<!DOCTYPE html><body><p id=out>-</p><iframe id=f src=" ORDER_FRAME "></iframe>");
+    (void)order_passes(NULL);
+}
+static bool order_frame_rest(const char *rest) {
+    for(int i=0;i<nframe_jobs;i++) {
+        if(!os64_streq(frame_jobs[i].job->url,ORDER_FRAME)) continue;
+        os64_work_id_t id=frame_jobs[i].id; yonder_trip_t *job=frame_jobs[i].job;
+        frame_jobs[i]=frame_jobs[--nframe_jobs];
+        yonder_verdict_t v; memset(&v,0,sizeof(v));
+        v.page=true; v.fetch=OS64_FETCH_OK;
+        bool posted=yonder_mail_post(job->mail,rest,strlen(rest),frames_never_cancelled,NULL);
+        yonder_mail_post_verdict(job->mail,&v);
+        reaped(id,job,NULL);
+        return posted;
+    }
+    return false;
+}
+
+/* What sets the bit that a frame's parser waited, and what does not (§ 2),
+ * for a frame that comes over the network. */
+static void order_waited_cases(void) {
+    static const struct { const char *name, *first, *rest, *want; } rows[]={
+        {"whole, in one part","",ORDER_PRELUDE ORDER_TM "</script><p>x</p>",ORDER_ENDS " t0(c) m(c) port(c) t5(c)"},
+        {"its tasks before a wait for bytes",ORDER_PRELUDE ORDER_TM "</script>","<p>x</p>",
+         "t0(l) m(l) port(l) t5(l) " ORDER_ENDS},
+        {"its tasks after a wait for bytes","<!DOCTYPE html><body><p>y</p>",
+         "<script>" ORDER_TM "</script><p>x</p>","t0(l) m(l) port(l) " ORDER_ENDS " t5(c)"},
+        {"a deferred script in hand, after a wait for bytes",ORDER_PRELUDE "</script><script defer src=/h1.js></script>",
+         "<script>" ORDER_Q "</script>","t0(l) m(l) rsc(i) js1(i) DCL(i) rsc(c) load(c)"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        order_fetched_open();
+        bool sent=true;
+        if(rows[i].first[0]!=0) {
+            /* The second part's log is the first part's. */
+            char first[4096];
+            snprintf(first,sizeof(first),"%s%s",strstr(rows[i].first,"var got")!=NULL ? "" : ORDER_PRELUDE "</script>",rows[i].first);
+            sent=frame_land_part(ORDER_FRAME,first,strlen(first)) && order_passes(NULL);
+            now_ms+=10; clock_us=(int64_t)now_ms*1000;
+            sent=order_passes(NULL) && sent && order_frame_rest(rows[i].rest);
+        } else sent=frame_land_part(ORDER_FRAME,"",0) && order_frame_rest(rows[i].rest);
+        order_is("a fetched frame, ",rows[i].name,order_settle(0) && sent,rows[i].want);
+        load_drop();
+    }
+}
+
+/* document.open() in a frame whose parse waited starts the bit again: the
+ * new document's queued tasks do not come before its load. */
+static void order_reopened_case(void) {
+    order_fetched_open();
+    bool sent=frame_land_part(ORDER_FRAME,"<!DOCTYPE html><body><p>y</p>",29) && order_passes(NULL);
+    const Page *f=frames_next_in(load_root(),load_root());
+    bool waited=f!=NULL && f->load_order.waited;
+    (void)frames_js("var d=document.getElementById('f').contentDocument;d.open();window.opened=1");
+    f=frames_next_in(load_root(),load_root());
+    check(sent && waited && f!=NULL && !f->load_order.waited,"load order: document.open() clears the bit that its parser waited");
+    (void)order_settle(0);
+    load_drop();
+}
+
+/* A script that does not come holds `load`, and no other task, until its
+ * request ends; then the element's error, what that queued, and `load`. */
+static void order_never_case(void) {
+    static const char page[]=ORDER_PRELUDE ORDER_TM
+        "</script><script async src=/n.js onerror=\"say('err');setTimeout(function(){say('et')},0)\"></script>";
+    for(int place=0;place<=(s_frames_switch ? 1 : 0);place++) {
+        const char *where=place==0 ? "" : "in a frame, ";
+        fake_fetch_reset();
+        if(place==0) load_open(page); else order_srcdoc_open(page);
+        bool settled=order_settle(0);
+        now_ms+=60000; clock_us=(int64_t)now_ms*1000;
+        settled=order_passes(NULL) && settled;
+        order_is(where,"an async script that has not come, a minute on",settled,
+                 place==0 ? "t0(l) m(l) port(l) rsc(i) DCL(i) t5(i)" : "rsc(i) DCL(i) t0(i) m(i) port(i) t5(i)");
+        bool ended=script_land("/n.js",NULL);
+        order_is(where,"and its request ended",order_settle(0) && ended,
+                 place==0 ? "t0(l) m(l) port(l) rsc(i) DCL(i) t5(i) err(i) et(i) rsc(c) load(c)"
+                          : "rsc(i) DCL(i) t0(i) m(i) port(i) t5(i) err(i) et(i) rsc(c) load(c)");
+        load_drop();
+    }
+}
+
+/* Scripts in hand that each connect the next (a fetch answered as soon as
+ * it is asked for): none runs in the queued tasks' stage, and `load` waits
+ * for the last. */
+static void order_chain_case(void) {
+    static const char page[]=ORDER_PRELUDE ORDER_Q
+        "var n=0;function next(){var s=document.createElement('script');s.src='/hc.js';document.body.appendChild(s)}next();</script>"
+        ORDER_STOP "<p>x</p>";
+    for(int place=0;place<=(s_frames_switch ? 1 : 0);place++) {
+        fake_fetch_reset();
+        if(place==0) load_open(page); else order_srcdoc_open(page);
+        bool settled=true, ran=true;
+        for(int i=0;i<12 && ran;i++) {
+            settled=order_passes(NULL) && settled;
+            ran=script_land("/hc.js","if(n++<6)next();else say('chain')");
+        }
+        settled=order_settle(0) && settled;
+        order_is(place==0 ? "" : "in a frame, ","scripts that each connect the next",settled && !ran,
+                 place==0 ? "t0(l) m(l) rsc(i) DCL(i) chain(i) rsc(c) load(c)" : "rsc(i) DCL(i) t0(i) m(i) chain(i) rsc(c) load(c)");
+        load_drop();
+    }
+}
+
+/* The doors that end a parse otherwise (§ 4): each passes every stage. */
+static void order_doors_cases(void) {
+    static const char loads[]=ORDER_PRELUDE ORDER_Q "</script><script defer src=/h1.js></script><p>y</p>";
+    if(!s_frames_switch) return;
+    /* A frame's load stopped mid-body: what was read is the document. */
+    order_fetched_open();
+    bool sent=frame_land_part(ORDER_FRAME,loads,strlen(loads)) && order_passes(NULL);
+    sent=script_land("/h1.js","say('js1')") || sent;
+    frames_pool_breaks();
+    frames_orphaned();
+    order_is("a fetched frame, ","stopped before its end",order_settle(0) && sent,"t0(l) m(l) rsc(i) js1(i) DCL(i) rsc(c) load(c)");
+    load_drop();
+    /* A javascript: address's document. */
+    fake_fetch_reset();
+    load_open("<!DOCTYPE html><body><p id=out>-</p><iframe id=f></iframe><template id=t>" ORDER_PRELUDE ORDER_Q
+              "</script></template><script>f.src='javascript:parent.t.innerHTML'</script>");
+    order_is("a javascript: address, ","timer, message",order_settle(0),ORDER_ENDS " t0(c) m(c)");
+    load_drop();
+}
+
 static void load_order_cases(void) {
     static char html[4096];
     for(size_t i=0;i<sizeof(kOrderRows)/sizeof(*kOrderRows);i++) {
@@ -184,4 +315,11 @@ static void load_order_cases(void) {
         order_is("in a frame, ",row->name,order_settle(row->advance),row->frame!=NULL ? row->frame : row->page);
         load_drop();
     }
+    order_never_case();
+    order_chain_case();
+    if(s_frames_switch) {
+        order_waited_cases();
+        order_reopened_case();
+    }
+    order_doors_cases();
 }
