@@ -4,7 +4,12 @@
  * follows it, and the life of a Blob's decode. The decoders themselves are
  * yonder's scripts host's (test_yonder_bitmap.inc). */
 
+/* The engine's own words for a call that never reaches the function, and the
+ * canvas's for drawImage's count of arguments. */
 static const AnswerDiffers kBitmapDiffer[] = {
+    {NULL, "new createImageBitmap", "throws TypeError: createImageBitmap is not a constructor"},
+    {NULL, "ImageBitmap()", "throws TypeError: must be called with new"},
+    {NULL, "drawn with 4 arguments", "rejects TypeError: drawImage requires three, five or nine arguments"},
 };
 
 static void bitmap_answers_case(void)
@@ -72,7 +77,8 @@ static int bitmap_fire(os64_dom_t *dom)
 /* The rows of tools/bitmap_captures/bitmap_detached.html asked again: the
  * windows here are one cluster's, C the frame. A function called with no
  * receiver acts for the window it is of, as every one of yonder's does and
- * as WebIDL says; Chrome 159 refuses this one. */
+ * as WebIDL says; Chrome 159 refuses this one. The refusal of a receiver
+ * that is no window is in the binding's own words. */
 #define BITMAP_REFUSED(kind, words) \
     "rejects " kind ": Failed to execute 'createImageBitmap' on 'Window': " words " frame promise frame"
 #define BITMAP_NOT_ONE \
@@ -91,6 +97,7 @@ static const AnswerDiffers kBitmapFrameDiffer[] = {
     {NULL, "removed frame, its alone, no width", BITMAP_REFUSED("RangeError", "The crop rect width is 0.")},
     {NULL, "removed frame, its alone, undefined", BITMAP_REFUSED("TypeError", BITMAP_NOT_ONE)},
     {NULL, "its blob, removed while it decodes", "waits"},
+    {NULL, "ours on an object", "rejects TypeError: Expected a Window receiver here promise here"},
 };
 
 static void bitmap_frame_cases(void)
@@ -128,7 +135,11 @@ static void bitmap_frame_cases(void)
         free(capture);
         return;
     }
-    for (int i = 0; i < 5; i++) os64_dom_set_bitmap_decode(f.bindings[i], &kBitmapProbe);
+    chrome_agent = GPU_AGENT;
+    for (int i = 0; i < 5; i++) {
+        os64_dom_set_user_agent(f.bindings[i], chrome_agent_of, NULL);
+        os64_dom_set_bitmap_decode(f.bindings[i], &kBitmapProbe);
+    }
     bitmap_probe_reset("a", 32);
     realm_script(ce_realms[0], kAsk, "bitmap frames: a live frame asked");
     bitmap_fire(f.bindings[2]);
@@ -211,8 +222,12 @@ static void bitmap_origin_cases(void)
  * some out leaves them unanswered and gives every one back. */
 static void bitmap_job_cases(void)
 {
-    DomFixture f = fixture_new(NULL);
-    if (!fixture_ready(&f)) return;
+    os64_dom_blob_store_t *store = os64_dom_blob_store_new(0);
+    DomFixture f = blob_fixture("https://page.test/", store, NULL);
+    if (!fixture_ready(&f)) {
+        os64_dom_blob_store_free(store);
+        return;
+    }
     os64_js_outcome_t out;
     static const char kHeard[] =
         "globalThis.heard=[];globalThis.b=n=>createImageBitmap(new Blob([n])).then(v=>heard.push(n+v.width),e=>heard.push(n+e.name));";
@@ -266,7 +281,7 @@ static void bitmap_job_cases(void)
 
     bitmap_probe_reset("", 2);
     dom_script(&f, "heard=[];b('a');b('b');b('c');", "bitmap jobs: a window is left with three out");
-    fixture_free(&f);
+    blob_done(&f, store);
     check(bitmap_taken == 2 && bitmap_given_back == 2, "bitmap jobs: and gives back what it had out");
 }
 
