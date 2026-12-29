@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>How a sound or a video asks</title>
+<style>
+body{margin:0;background:#edeaf2;color:#2b2735;font:17px sans-serif}
+main{max-width:980px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#6a6080;font-size:13px;letter-spacing:3px}
+button{font:17px sans-serif;padding:6px 14px}
+#said{padding:8px 14px;background:#fff;font-weight:bold}
+table{border-collapse:collapse;margin:14px 0;font-size:15px}
+td,th{border:1px solid #bdb4cc;padding:6px 9px;text-align:left;vertical-align:top}
+#said.good,td.good{background:#cfe8cf}#said.bad,td.bad{background:#f0c8c4}
+.others{color:#6a6080;font-size:13px}
+#stage video{width:96px;height:54px;margin-right:8px}
+</style>
+<main>
+<p class="eyebrow">YONDER / SOUND AND VIDEO / HOW THEY ARE ASKED FOR</p>
+<h1>What a server hears when a page has a sound or a video</h1>
+<p>Other browsers ask for a sound or a video as a range from the start,
+which tells the server that a later part may be asked for by itself. Some
+servers send parts only to a browser that asked so. This page asks for a few,
+and then asks the server what it heard.</p>
+<p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> on a
+port and again on the port after it, open this page from the first, and have
+scripts on.</p>
+
+<h2>What to do</h2>
+<ol>
+<li><button id="go">Ask for them</button></li>
+<li>In a few seconds this box should be green and say
+<em>PASS: 5 of 5</em>:<p id="said">not pressed</p></li>
+<li>The big video at the foot of the page should show a plain red picture.
+Press play, then click near the right end of its strip: it should go on from
+there.</li>
+</ol>
+<table id="table"><tr><th>What was asked for<th>What the server heard</tr></table>
+<p>Row 5 is one the browsers do not agree on. Chrome says which page asks for
+a video's first picture when the video has <code>crossorigin</code>; Firefox
+does not. yonder does as the browser it says it is, and the row wants
+that.</p>
+<div id="stage"></div>
+<p><video id="play" controls width="480" height="270"></video></p>
+</main>
+<script>
+var here = location.origin, there = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
+var said = document.getElementById('said'), table = document.getElementById('table'), stage = document.getElementById('stage');
+var allowed = '&cors=' + encodeURIComponent(here), red = 'poster-red.png';
+var ranged = 'It was asked for as a range from the start', names = ', saying which page asks', silent = ', not saying which page asks';
+
+// `want` is how other browsers' answer reads, which the row's own is held to.
+var rows = [
+    {say: 'A sound from this server', tag: 'audio', file: 'audio-tone.mp3', server: here,
+     want: ranged + silent + '. It loaded.'},
+    {say: 'A video from this server', tag: 'video', file: 'video-tiny.mp4', server: here,
+     want: ranged + silent + '. It loaded.'},
+    {say: 'A video with crossorigin from another server, which says yes', tag: 'video', file: 'video-tiny.mp4',
+     server: there, cross: true, want: ranged + names + '. It loaded.'},
+    {say: 'The first picture (the poster) of a video, from another server', tag: 'video', file: red,
+     server: there, poster: true, want: 'It was asked for' + silent + '.'},
+    {say: 'The same, of a video with crossorigin', tag: 'video', file: red, server: there, poster: true, cross: true,
+     want: 'It was asked for' + (/Chrome\//.test(navigator.userAgent) ? names : silent) + '.'}
+];
+
+// What `server` heard under `name`, asked for until it has heard something
+// or ten seconds are up.
+function heard(server, name, tell) {
+    var asks = 0;
+    (function again() {
+        fetch(server + '/?kept=' + name, {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (got) {
+            if (got.length || ++asks === 20) tell(got);
+            else setTimeout(again, 500);
+        }, function () { tell(null); });
+    })();
+}
+
+function ask(row, name, tell) {
+    var media = document.createElement(row.tag), address = row.server + '/' + row.file + '?heard=' + name + allowed;
+    var waiting = !row.poster, clock;
+    function ended(word) {
+        if (!waiting) return;
+        waiting = false;
+        clearTimeout(clock);
+        look(word);
+    }
+    function look(word) {
+        heard(row.server, name, function (got) {
+            if (got === null) { tell('No answer from ' + row.server + '.'); return; }
+            if (!got.length) { tell('Nothing was asked for.'); return; }
+            tell((row.poster || got[0].range === 'bytes=0-' ? (row.poster ? 'It was asked for' : ranged)
+                    : got[0].range ? 'It was asked for as ' + got[0].range : 'It was asked for with no range')
+                + (got[0].origin === here ? names : got[0].origin ? ', saying ' + got[0].origin : silent) + '.' + word);
+        });
+    }
+    if (row.cross) media.crossOrigin = 'anonymous';
+    if (row.poster) {
+        media.preload = 'none';
+        media.poster = address;
+        stage.appendChild(media);
+        look('');
+        return;
+    }
+    media.preload = 'auto';
+    media.onloadedmetadata = function () { ended(' It loaded.'); };
+    media.onerror = function () { ended(' It failed to load.'); };
+    clock = setTimeout(function () { ended(' It had not loaded after ten seconds.'); }, 10000);
+    media.src = address;
+    stage.appendChild(media);
+}
+
+document.getElementById('go').onclick = function () {
+    var run = String(Date.now()), good = 0, play = document.getElementById('play');
+    while (table.rows.length > 1) table.deleteRow(1);
+    stage.textContent = '';
+    said.className = '';
+    said.textContent = 'asking';
+    (function next(n) {
+        if (n === rows.length) {
+            said.className = good === n ? 'good' : 'bad';
+            said.textContent = (good === n ? 'PASS: ' : 'NOT RIGHT: ') + good + ' of ' + n;
+            play.crossOrigin = 'anonymous';
+            play.preload = 'none';
+            play.poster = there + '/' + red + '?run=' + run + allowed;
+            play.src = there + '/sync-720p60.mp4?run=' + run + allowed;
+            return;
+        }
+        ask(rows[n], 'media' + run + n, function (got) {
+            var row = table.insertRow(), cell, others = document.createElement('div');
+            row.insertCell().textContent = (n + 1) + '. ' + rows[n].say;
+            cell = row.insertCell();
+            cell.textContent = got;
+            cell.className = got === rows[n].want ? 'good' : 'bad';
+            others.className = 'others';
+            others.textContent = 'others: ' + rows[n].want;
+            cell.appendChild(others);
+            if (got === rows[n].want) good++;
+            next(n + 1);
+        });
+    })(0);
+};
+</script>
