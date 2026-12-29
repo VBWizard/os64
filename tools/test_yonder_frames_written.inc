@@ -156,6 +156,68 @@ static void written_itself_cases(void) {
 #undef KEPT_AT
 }
 
+/* THE MODE OF A DOCUMENT OPENED AGAIN, and its base after the page moved
+ * its own (Chrome 159, 35 rows): five kinds of document, each left as it
+ * is, opened by its own timer or by the page, the text written with a
+ * doctype or without, and the page's `<base href>` moved before that or
+ * not. A srcdoc document is in no-quirks mode in every row; the others are
+ * in quirks mode without a doctype. The base is the one the document was
+ * made with, until the page opens it. */
+static void written_mode_cases(void) {
+    static const struct { const char *name, *frame, *setup, *base; bool standard; } kinds[]={
+        {"srcdoc","srcdoc='<p>x</p>'","","https://fixture.test/other/dir/",true},
+        {"srcdoc with a doctype","srcdoc='<!DOCTYPE html><p>x</p>'","","https://fixture.test/other/dir/",true},
+        {"about:blank","","","https://fixture.test/other/dir/",false},
+        {"blob:","","f.src=URL.createObjectURL(new Blob(['<p>x</p>'],{type:'text/html'}))",NULL,false},
+        {"fetched","src=/dir/f.html","","https://fixture.test/dir/f.html",false},
+    };
+    enum { NOBODY, ITSELF, THE_PAGE };
+    static const struct { const char *name, *text; int opener; bool moved; } rows[]={
+        {"left as it is","",NOBODY,false},
+        {"opened by itself","<p>y</p>",ITSELF,false},
+        {"opened by the page","<p>y</p>",THE_PAGE,false},
+        {"opened by itself with a doctype","<!DOCTYPE html><p>y</p>",ITSELF,false},
+        {"left as it is, the page's base moved","",NOBODY,true},
+        {"opened by itself, the page's base moved","<p>y</p>",ITSELF,true},
+        {"opened by the page, the page's base moved","<p>y</p>",THE_PAGE,true},
+    };
+    static char page[512], code[1024], name[256], want[1024], url[256];
+    for (size_t k=0;k<sizeof(kinds)/sizeof(*kinds);k++) for (size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        fake_answer(NULL,"https://fixture.test/dir/f.html",200,"text/html; charset=utf-8","<p>x</p>");
+        snprintf(page,sizeof(page),"<!DOCTYPE html><base id=b href=/other/dir/><p id=out>-</p><iframe id=a %s></iframe>",
+                 kinds[k].frame);
+        frames_load_page(page,"https://fixture.test/dir/top",true);
+        frames_turn(); (void)frames_load_settle(NULL); frames_scripts_settle();
+        if (kinds[k].setup[0]!=0) {
+            (void)written_run(kinds[k].setup);
+            frames_turn(); (void)frames_load_settle(NULL); frames_scripts_settle();
+        }
+        /* The document is asked its base before the page's moves (DEBTS: an
+         * about:blank frame takes its base when it first needs one). */
+        os64_strcopy(url,sizeof(url),written_run("d.baseURI;r=d.URL"));
+        if (rows[i].moved) (void)written_run("document.getElementById('b').href='/moved/dir/'");
+        if (rows[i].opener!=NOBODY) {
+            snprintf(code,sizeof(code),rows[i].opener==ITSELF
+                         ? "w.setTimeout(\"document.open();document.write('%s');document.close()\",0)"
+                         : "d.open();d.write('%s');d.close()",rows[i].text);
+            (void)written_run(code);
+            frames_scripts_settle(); frames_turn(); frames_scripts_settle();
+        }
+        const char *base=rows[i].opener==THE_PAGE ? "https://fixture.test/dir/top" : kinds[k].base!=NULL ? kinds[k].base : url;
+        bool standard=kinds[k].standard || !strncmp(rows[i].text,"<!DOCTYPE",9);
+        bool none=kinds[k].base==NULL && rows[i].opener!=THE_PAGE;
+        snprintf(want,sizeof(want),"%s|%s|%s|%.*srel.js|%.*srel.png",standard ? "CSS1Compat" : "BackCompat",
+                 rows[i].opener==THE_PAGE ? base : url,base,none ? 0 : (int)(strrchr(base,'/')-base)+1,base,
+                 none ? 0 : (int)(strrchr(base,'/')-base)+1,base);
+        snprintf(name,sizeof(name),"frames written: %s, %s: its mode, address and base",kinds[k].name,rows[i].name);
+        written_is(written_run("var l=d.createElement('a');l.href='rel.js';d.body.append(l);"
+                               "var g=d.createElement('img');g.src='rel.png';d.body.append(g);"
+                               "r=[d.compatMode,d.URL,d.baseURI,l.href,g.src].join('|')"),want,name);
+        frames_scripts_settle();
+        frames_load_drop();
+    }
+}
+
 static void frames_written_cases(void) {
     if (!s_frames_switch) return;
     const char *html_type="Content-Type: text/html\r\n";
@@ -328,6 +390,7 @@ static void frames_written_cases(void) {
     frames_load_drop();
 
     written_itself_cases();
+    written_mode_cases();
 
     /* What the old document had in flight does not belong to the new one
      * (Q9): a deferred script and an async one still fetching never run,
