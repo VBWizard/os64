@@ -3,10 +3,13 @@
 # (65,534) bounded it. The list was on the heap already, and a callee copies
 # to the stack only the arguments it declares. A bound function copied every
 # one there: past 1,024 it joins its values and the call's on the heap,
-# which is what keeps a list of a page's length off the stack.
+# which is what keeps a list of a page's length off the stack. The lists of
+# the calls under way are bounded together, at 480,000 values, and a call past
+# that is refused as a stack that ran out: a recursion that hands a long list
+# on would end the heap first, and a refused allocation ends a page's scripts.
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -208,6 +208,13 @@
+@@ -208,6 +208,21 @@
  /* the variable and scope indexes must fit on 16 bits. The (-1) and
     ARG_SCOPE_END values are reserved. */
  #define JS_MAX_LOCAL_VARS 65534
@@ -17,17 +20,35 @@
 +/* os64: a bound function joins its values and the call's on the stack up to
 +   this many, and on the heap past it. */
 +#define JS_BOUND_STACK_ARGS 1024
++/* os64: how many values the lists of the calls under way may hold together.
++   V8 keeps a call's arguments on its stack, which ends near 124,600 of them,
++   so four full lists is past what it runs; and at about 50 bytes of heap a
++   value in a recursion that spreads its rest array, it is some 24 MB, which
++   a worker's heap has. Past it a call is refused as one the stack has no
++   room for, before the heap ends: a refused allocation costs a page its
++   scripts. */
++#define JS_MAX_HELD_ARGS 480000
  #define JS_STACK_SIZE_MAX 65534
  #define JS_STRING_LEN_MAX ((1 << 30) - 1)
  
-@@ -20968,15 +20975,27 @@
+@@ -360,6 +375,8 @@
+     uintptr_t stack_size; /* in bytes, 0 if no limit */
+     uintptr_t stack_top;
+     uintptr_t stack_limit; /* lower stack limit */
++    uint32_t held_args; /* os64: values in the argument lists of the calls
++                           under way (JS_MAX_HELD_ARGS) */
+ 
+     JSValue current_exception;
+     /* true if the current exception cannot be catched */
+@@ -20968,15 +20985,33 @@
  {
      JSObject *p;
      JSBoundFunction *bf;
 -    JSValueConst *arg_buf, new_target;
+-    int arg_count, i;
 +    JSValueConst *arg_buf, *arg_heap, new_target;
 +    JSValue ret;
-     int arg_count, i;
++    int arg_count, own_count, i;
  
      p = JS_VALUE_GET_OBJ(func_obj);
      bf = p->u.bound_function;
@@ -35,14 +56,20 @@
 -    if (js_check_stack_overflow(ctx->rt, sizeof(JSValue) * arg_count))
 -        return JS_ThrowStackOverflow(ctx);
 -    arg_buf = alloca(sizeof(JSValue) * arg_count);
++    own_count = 0;
 +    arg_heap = NULL;
 +    if (unlikely(arg_count > JS_BOUND_STACK_ARGS)) {
-+        /* A chain of bound functions meets no other check on its way. */
-+        if (js_check_stack_overflow(ctx->rt, 0))
++        /* A chain of bound functions meets no other check on its way. Only
++           the function's own values are counted: the call's are its
++           caller's, on its stack or counted in its list. */
++        own_count = bf->argc;
++        if (js_check_stack_overflow(ctx->rt, 0) ||
++            ctx->rt->held_args + own_count > JS_MAX_HELD_ARGS)
 +            return JS_ThrowStackOverflow(ctx);
 +        arg_heap = js_malloc(ctx, sizeof(JSValue) * arg_count);
 +        if (!arg_heap)
 +            return JS_EXCEPTION;
++        ctx->rt->held_args += own_count;
 +        arg_buf = arg_heap;
 +    } else {
 +        if (js_check_stack_overflow(ctx->rt, sizeof(JSValue) * arg_count))
@@ -52,7 +79,7 @@
      for(i = 0; i < bf->argc; i++) {
          arg_buf[i] = bf->argv[i];
      }
-@@ -20987,12 +21006,15 @@
+@@ -20987,12 +21022,17 @@
          new_target = this_obj;
          if (js_same_value(ctx, func_obj, new_target))
              new_target = bf->func_obj;
@@ -66,13 +93,23 @@
 +        ret = JS_Call(ctx, bf->func_obj, bf->this_val,
 +                      arg_count, arg_buf);
      }
-+    if (unlikely(arg_heap != NULL))
++    if (unlikely(arg_heap != NULL)) {
++        ctx->rt->held_args -= own_count;
 +        js_free(ctx, arg_heap);
++    }
 +    return ret;
  }
  
  /* argument of OP_special_object */
-@@ -45435,13 +45457,12 @@
+@@ -45414,6 +45454,7 @@
+ static void free_arg_list(JSContext *ctx, JSValue *tab, uint32_t len)
+ {
+     uint32_t i;
++    ctx->rt->held_args -= len;
+     for(i = 0; i < len; i++) {
+         JS_FreeValue(ctx, tab[i]);
+     }
+@@ -45435,20 +45476,25 @@
      }
      if (js_get_length64(ctx, &len64, array_arg))
          return NULL;
@@ -88,3 +125,24 @@
          return NULL;
      }
      len = len64;
++    if (ctx->rt->held_args + len > JS_MAX_HELD_ARGS) {
++        JS_ThrowStackOverflow(ctx);
++        return NULL;
++    }
+     /* avoid allocating 0 bytes */
+     tab = js_mallocz(ctx, sizeof(tab[0]) * max_uint32(1, len));
+     if (!tab)
+         return NULL;
++    /* Held from here, since a getter of the list may call in turn. */
++    ctx->rt->held_args += len;
+     p = JS_VALUE_GET_OBJ(array_arg);
+     if ((p->class_id == JS_CLASS_ARRAY || p->class_id == JS_CLASS_ARGUMENTS || p->class_id == JS_CLASS_MAPPED_ARGUMENTS) &&
+         p->fast_array &&
+@@ -45466,6 +45512,7 @@
+         for(i = 0; i < len; i++) {
+             ret = JS_GetPropertyUint32(ctx, array_arg, i);
+             if (JS_IsException(ret)) {
++                ctx->rt->held_args -= len - i;
+                 free_arg_list(ctx, tab, i);
+                 return NULL;
+             }

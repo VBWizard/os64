@@ -153,10 +153,16 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('    if (len64 > JS_MAX_CALL_ARGS) {\n', source)
         self.assertNotIn('len64 > JS_MAX_LOCAL_VARS', source)
         self.assertIn('    if (unlikely(arg_count > JS_BOUND_STACK_ARGS)) {\n'
-                      '        /* A chain of bound functions meets no other check on its way. */\n'
-                      '        if (js_check_stack_overflow(ctx->rt, 0))\n'
+                      '        /* A chain of bound functions meets no other check on its way. Only\n', source)
+        self.assertIn('        if (js_check_stack_overflow(ctx->rt, 0) ||\n'
+                      '            ctx->rt->held_args + own_count > JS_MAX_HELD_ARGS)\n'
                       '            return JS_ThrowStackOverflow(ctx);\n'
                       '        arg_heap = js_malloc(', source)
+        # The lists of the calls under way are counted together: each list
+        # built is taken off where it is freed.
+        self.assertEqual(source.count('held_args += '), 2)
+        self.assertEqual(source.count('held_args -= '), 3)
+        self.assertEqual(source.count(' = build_arg_list('), 3)
         self.assertEqual(source.count('alloca('), 4)
         self.assertIn('                    JS_ThrowTypeError(caller_ctx, js_v8(caller_ctx) ? JS_V8_DERIVED_RETURN :\n',
                       source)

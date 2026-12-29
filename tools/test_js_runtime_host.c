@@ -3636,6 +3636,16 @@ static JSValue heap_during_call(JSContext *ctx, JSValueConst this_value, int arg
     return JS_NewInt64(ctx, usage.malloc_size);
 }
 
+/* What the argument lists of the calls under way hold together, asked of the
+ * bound itself: four full lists fit when nothing else is held and one value
+ * more does not, so a list a call kept, or took off twice, shows. */
+static const char kHeld[] =
+    "function L(n){return new Array(n).fill(65)}var A=L(120000);"
+    "function hold(){'use strict';var i=0,lists=arguments;"
+    "function go(){return i===lists.length?'held':go.apply(null,lists[i++])}return go()}"
+    "function none(){try{if(hold(A,A,A,A)!=='held')return false;hold(A,A,A,A,[1]);return false}"
+    "catch(e){return e instanceof RangeError}}";
+
 /* How many arguments a call takes, each way a page hands it a list. */
 static void argument_limit_cases(void)
 {
@@ -3797,6 +3807,11 @@ static void argument_limit_cases(void)
             if (!ran) fprintf(stderr, "refused list %zu, cut %zu of %zu: then answered %d\n", i, cut, count, (int)got);
             check(ran, "and the same call runs after it");
             JS_FreeValue(context, answer);
+            static const char kNone[] = "none()";
+            JS_FreeValue(context, JS_Eval(context, kHeld, sizeof(kHeld) - 1, "held.js", JS_EVAL_TYPE_GLOBAL));
+            answer = JS_Eval(context, kNone, sizeof(kNone) - 1, "none.js", JS_EVAL_TYPE_GLOBAL);
+            check(JS_ToBool(context, answer) == 1, "and no list is held after it");
+            JS_FreeValue(context, answer);
             JS_FreeValue(context, bound);
             JS_FreeValue(context, callee);
             JS_FreeValue(context, list);
@@ -3809,6 +3824,112 @@ static void argument_limit_cases(void)
         }
         check(refused == count, "each of the call's allocations was refused once");
     }
+}
+
+/* A recursion passing ten values by apply, ten thousand calls deep. */
+enum { WRAPPER_STACK_BYTES = 400 << 20 };
+static void *wrapper_recursion_thread(void *unused)
+{
+    os64_js_config_t config = fixture_config();
+    config.limits.stack_bytes = WRAPPER_STACK_BYTES;
+    config.limits.memory_bytes = 256u << 20;
+    config.limits.execution_ms = 120000;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (runtime != NULL) {
+        check(dialect_says(runtime, "function w(n){return n===0?arguments.length:w.apply(this,[n-1,1,2,3,4,5,6,7,8,9])}"
+                           "return w(10000,1,2,3,4,5,6,7,8,9)", "10"),
+              "ten thousand calls passing ten values by apply are under the bound");
+        os64_js_destroy(runtime);
+    }
+    return unused;
+}
+
+static void held_argument_cases(void)
+{
+    static const struct { const char *name, *body, *expected; } kCases[] = {
+        {"four full lists", "return hold(A,A,A,A)", "held"},
+        {"a value short of them", "return hold(A,A,A,L(119999))", "held"},
+        {"a call that throws", "try{(function(){throw 1}).apply(null,A)}catch(e){return e}", "1"},
+        {"a generator left suspended", "globalThis.g=(function*(...r){yield r.length;yield 0})(...A);return g.next().value", "120000"},
+        {"an async function left waiting", "var n=0;(async function(...r){n=r.length;await new Promise(function(){})})(...A);return n", "120000"},
+        {"an async function that throws", "var n=0;(async function(...r){n=r.length;throw 1})(...A).catch(function(){});return n", "120000"},
+        {"a constructor that throws", "try{new (class{constructor(){throw 2}})(...A)}catch(e){return e}", "2"},
+        {"super, its parent throwing",
+         "try{new (class extends class{constructor(){throw 3}}{constructor(...r){super(...r)}})(...A)}catch(e){return e}", "3"},
+        {"Reflect.construct, throwing", "try{Reflect.construct(function(){throw 4},A)}catch(e){return e}", "4"},
+        {"a list whose getter throws",
+         "try{Math.max.apply(null,{length:5,0:1,1:1,get 2(){throw 5}})}catch(e){return e}", "5"},
+        {"a list whose getter calls with a list",
+         "return Math.max.apply(null,{length:2,get 0(){return Math.max.apply(null,A)},1:7})", "65"},
+        {"a spread into eval", "return eval(...['6*7',A])", "42"},
+        {"a spread into eval that throws", "try{eval(...['throw 6'])}catch(e){return e}", "6"},
+        {"a proxy's trap that throws", "try{new Proxy(function(){},{apply(){throw 7}})(...A)}catch(e){return e}", "7"},
+        {"a list past a call's limit", "try{Math.max(...L(120001))}catch(e){return e.name}", "RangeError"},
+        {"a bound function's own values", "return (function(){return arguments.length}).bind(null,...L(5000))()", "5000"},
+        {"a bound function that throws", "try{(function(){throw 8}).bind(null,...L(5000))(...A)}catch(e){return e}", "8"},
+        {"a bound constructor that throws", "try{new (function(){throw 9}.bind(null,...L(5000)))}catch(e){return e}", "9"},
+        {"twenty binds over a full list",
+         "var c=function(){return arguments.length};for(var i=0;i<20;i++)c=c.bind(null,i);return c(...A)", "120020"},
+    };
+    /* Each is a recursion without end, refused in the words of a stack that
+     * ran out. Those with a long list would end the heap first, and with it
+     * the runtime. */
+    static const char *const kEndless[] = {
+        "function f(...a){return f(...a)}f(...L(1000))",
+        "function f(...a){return f(...a)}f(...L(60000))",
+        "function f(...a){return f(...a)}f(...L(100000))",
+        "function f(){return f.apply(null,arguments)}f(...L(100000))",
+        "function f(){return Reflect.apply(f,null,A)}f()",
+        "function F(){return new F(...A)}new F",
+        "function F(){return Reflect.construct(F,A)}new F",
+        "class B{constructor(){new C}}class C extends B{constructor(){super(...A)}}new C",
+        "var b=function(){return b()}.bind(null,...L(100000));b()",
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    config.limits.memory_bytes = 512u << 20;
+    config.limits.stack_bytes = 2u << 20;
+    config.limits.execution_ms = 120000;
+    char source[900], expected[200];
+    for (int v8 = 0; v8 < 2; v8++) {
+        for (size_t i = 0; i < sizeof(kEndless) / sizeof(kEndless[0]); i++) {
+            os64_js_runtime_t *runtime = create_fixture(&config);
+            if (!runtime) return;
+            JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+            if (v8) check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for held arguments");
+            check(execute_fixture(runtime, kHeld, &outcome) == OS64_JS_OK, "the held arguments' lists");
+            snprintf(source, sizeof(source), "try{%s}catch(e){return (e instanceof RangeError)+' '+e.name+': '+e.message}",
+                     kEndless[i]);
+            snprintf(expected, sizeof(expected), "true RangeError: %s", v8 ? "Maximum call stack size exceeded" : "stack overflow");
+            bool said = dialect_says(runtime, source, expected);
+            if (!said) fprintf(stderr, "held arguments, without end: %s\n", kEndless[i]);
+            check(said, "a recursion without end that hands a list on is a stack that ran out");
+            check(execute_fixture(runtime, "globalThis.later=6*7", &outcome) == OS64_JS_OK &&
+                  dialect_says(runtime, "return later", "42"), "and later scripts run");
+            check(dialect_says(runtime, "return none()", "true"), "and no list is held after it");
+            os64_js_destroy(runtime);
+        }
+    }
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    check(execute_fixture(runtime, kHeld, &outcome) == OS64_JS_OK, "the held arguments' lists");
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        bool said = dialect_says(runtime, kCases[i].body, kCases[i].expected);
+        bool none = dialect_says(runtime, "return none()", "true");
+        if (!said || !none) fprintf(stderr, "held arguments: %s\n", kCases[i].name);
+        check(said, "a call under the bound");
+        check(none, "no list is held after it");
+    }
+    os64_js_destroy(runtime);
+
+    pthread_attr_t attributes;
+    pthread_t thread;
+    bool ran = pthread_attr_init(&attributes) == 0 &&
+               pthread_attr_setstacksize(&attributes, (size_t)WRAPPER_STACK_BYTES + (16u << 20)) == 0 &&
+               pthread_create(&thread, &attributes, wrapper_recursion_thread, NULL) == 0;
+    if (ran) pthread_join(thread, NULL);
+    pthread_attr_destroy(&attributes);
+    check(ran, "the wrapper recursion's thread runs");
 }
 
 static void output_cases(void)
@@ -7220,7 +7341,7 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--overflow")) {
-        stack_overflow_cases(); argument_limit_cases();
+        stack_overflow_cases(); argument_limit_cases(); held_argument_cases();
         check(live == 0, "stack overflow: native and engine allocations balance");
         printf("libjs stack overflow: %u checks, %u failures\n", checks, failures);
         return failures != 0;
@@ -7463,6 +7584,7 @@ int main(int argc, char **argv)
     error_wording_cases();
     stack_overflow_cases();
     argument_limit_cases();
+    held_argument_cases();
     symbol_dispose_cases();
     legacy_caller_cases();
     regexp_legacy_cases();
