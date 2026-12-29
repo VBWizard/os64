@@ -186,6 +186,11 @@ static void sheet_off_stream(void) {
     check(sheet_land("/a.css","#a{width:21px}") && loop_settle() && g.page.tree!=NULL &&
           attr_is(probe_id("s"),"title","20,30,10,21,10") && rules_w("a")==21 && rules_w("b")==10,
           "sheet off (stream): each script's widths, and the first tree has the new sheet and nothing of the old");
+    if (g.page.diag==NULL) g.page.diag=diag_new_claimed("http://fixture.test/sheet-off",1);
+    diag_observe(&g.page,"test");
+    const char *line=g.page.diag!=NULL ? yonder_diag_fact_value(g.page.diag,"sheets") : NULL;
+    check(g.page.nsheets==4 && line!=NULL && strcmp(line,"2, 2 ready")==0,
+          "sheet off (stream): the record counts neither the old sheet nor its import");
     check(load_settle() && nsheet_jobs==0 && sheet_submits==submits+3 && rules_w("a")==21 &&
           probe_text_is("out","load s|load s"),"sheet off (stream): told again, and asked for no more");
     loop_drop();
