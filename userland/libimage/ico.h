@@ -13,4 +13,6 @@ bool image_is_ico(const uint8_t *data, size_t len);
 // image_decode_png's, for the picture the answer is about.
 os64_image_status_t image_decode_ico(const uint8_t *data, size_t len, uint32_t want, os64_image_t *out,
                                      os64_image_told_t *told);
+// The most that decode holds with `told`, whatever the file.
+size_t image_ico_memory(void);
 #endif

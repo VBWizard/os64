@@ -166,6 +166,59 @@ static os64_webp_status_t translate(VP8StatusCode status)
     if (status == VP8_STATUS_UNSUPPORTED_FEATURE) return OS64_WEBP_UNSUPPORTED;
     return OS64_WEBP_MALFORMED;
 }
+/* The framing and the raster's own header, and the limits on its size. No
+ * allocation, and nothing the gate guards: WebPGetFeatures only parses. */
+static os64_webp_status_t header(const uint8_t *data, size_t length, uint64_t pixel_cap,
+    framing *f, WebPBitstreamFeatures *seen)
+{
+    if (!data) return OS64_WEBP_BAD_ARGUMENT;
+    if (length < 12 || !tag(data, "RIFF") || !tag(data + 8, "WEBP")) return OS64_WEBP_NOT_WEBP;
+    if (length > OS64_WEBP_INPUT_MAX) return OS64_WEBP_LIMIT;
+    os64_webp_status_t status = frame(data, length, f);
+    if (status != OS64_WEBP_OK) return status;
+    /* After validating the public RIFF file, pass its reconstruction span to
+     * upstream's internal ALPH+VP8 / VP8(L) reader. This borrows the input and
+     * avoids interpreting ignored metadata or future VP8X extension fields. */
+    status = translate(WebPGetFeatures(data + f->start, f->end - f->start, seen));
+    if (status != OS64_WEBP_OK) return status;
+    uint32_t w = seen->width, h = seen->height;
+    if (!w || !h || (f->extended && (f->width != w || f->height != h))) return OS64_WEBP_MALFORMED;
+    if (!pixel_cap) pixel_cap = OS64_WEBP_PIXEL_CAP_DEFAULT;
+    if (w > OS64_WEBP_DIM_MAX || h > OS64_WEBP_DIM_MAX || (uint64_t)w * h > pixel_cap ||
+        (uint64_t)w * h > SIZE_MAX / 4) return OS64_WEBP_LIMIT;
+    return OS64_WEBP_OK;
+}
+/* What a decode of this header is given. Every raster has its picture, rows
+ * and libwebp's fixed state. A lossless one, and a lossy one's alpha, which is
+ * coded the same way, hold besides: the raster as words, a plane of alpha, and
+ * three images of a sixteenth of the pixels (two transforms and the choice of
+ * prefix codes), under six bytes a pixel in all; and the prefix codes' tables.
+ * There may be a group of tables for each 4 by 4 block and each is some 20 KiB
+ * (vp8l_dec.c, kTableSize), hundreds of bytes a pixel, so their room stops at
+ * TABLES. webp_port_malloc refuses what goes over the sum. */
+#define TABLE_GROUP (21u * 1024u)
+#define TABLES (56u * 1024u * 1024u)
+static size_t header_memory(const framing *f, const WebPBitstreamFeatures *seen)
+{
+    size_t w = seen->width, h = seen->height;
+    size_t bytes = w * h * 4 + w * 256 + (1u << 20);
+    if (f->lossless || seen->has_alpha) {
+        size_t tables = ((w + 3) / 4) * ((h + 3) / 4) * TABLE_GROUP;
+        bytes += w * h * 6 + (tables < TABLES ? tables : TABLES);
+    }
+    return bytes < OS64_WEBP_MEMORY_DEFAULT ? bytes : OS64_WEBP_MEMORY_DEFAULT;
+}
+os64_webp_status_t os64_webp_memory(const uint8_t *data, size_t length,
+    uint64_t pixel_cap, size_t *bytes)
+{
+    if (!bytes) return OS64_WEBP_BAD_ARGUMENT;
+    *bytes = 0;
+    framing f = {0};
+    WebPBitstreamFeatures seen;
+    os64_webp_status_t status = header(data, length, pixel_cap, &f, &seen);
+    if (status == OS64_WEBP_OK) *bytes = header_memory(&f, &seen);
+    return status;
+}
 #ifdef OS64_WEBP_BENCH
 os64_webp_status_t webp_bench_decode(const uint8_t *data, size_t length,
     uint64_t pixel_cap, size_t memory_cap, os64_webp_image_t *out,
@@ -180,18 +233,17 @@ os64_webp_status_t os64_webp_decode(const uint8_t *data, size_t length,
 #endif
     if (!out) return OS64_WEBP_BAD_ARGUMENT;
     *out = (os64_webp_image_t){0};
-    if (!data) return OS64_WEBP_BAD_ARGUMENT;
-    if (length < 12 || !tag(data, "RIFF") || !tag(data + 8, "WEBP")) return OS64_WEBP_NOT_WEBP;
-    if (length > OS64_WEBP_INPUT_MAX) return OS64_WEBP_LIMIT;
     framing f = {0};
-    os64_webp_status_t status = frame(data, length, &f);
+    WebPBitstreamFeatures seen;
+    os64_webp_status_t status = header(data, length, pixel_cap, &f, &seen);
     if (status != OS64_WEBP_OK) return status;
-    if (!pixel_cap) pixel_cap = OS64_WEBP_PIXEL_CAP_DEFAULT;
     if (!memory_cap) memory_cap = OS64_WEBP_MEMORY_DEFAULT;
     decoder d = {.cap = memory_cap};
     WebPDecoderConfig config;
     uint32_t *pixels = NULL;
-    size_t bytes = 0;
+    uint32_t w = seen.width, h = seen.height;
+    size_t bytes = (size_t)w * h * 4;
+    if (bytes > d.cap) return OS64_WEBP_LIMIT;
 #ifdef OS64_WEBP_BENCH
     d.profile = profile;
     int64_t gate_start = os64_micros();
@@ -201,21 +253,9 @@ os64_webp_status_t os64_webp_decode(const uint8_t *data, size_t length,
     profile->gate_us = os64_micros() - gate_start;
 #endif
     if (!WebPInitDecoderConfig(&config)) { status = OS64_WEBP_UNSUPPORTED; goto done; }
-    /* After validating the public RIFF file, pass its reconstruction span to
-     * upstream's internal ALPH+VP8 / VP8(L) reader. This borrows the input and
-     * avoids interpreting ignored metadata or future VP8X extension fields. */
     const uint8_t *encoded = data + f.start;
     size_t encoded_size = f.end - f.start;
-    status = translate(WebPGetFeatures(encoded, encoded_size, &config.input));
-    if (status != OS64_WEBP_OK) goto done;
-    uint32_t w = config.input.width, h = config.input.height;
-    if (!w || !h || (f.extended && (f.width != w || f.height != h))) {
-        status = OS64_WEBP_MALFORMED; goto done;
-    }
-    if (w > OS64_WEBP_DIM_MAX || h > OS64_WEBP_DIM_MAX || (uint64_t)w * h > pixel_cap ||
-        (uint64_t)w * h > SIZE_MAX / 4) { status = OS64_WEBP_LIMIT; goto done; }
-    bytes = (size_t)w * h * 4;
-    if (bytes > d.cap) { status = OS64_WEBP_LIMIT; goto done; }
+    config.input = seen;
 #ifdef OS64_WEBP_BENCH
     int64_t output_start = os64_micros();
 #endif

@@ -31,6 +31,8 @@ typedef enum {
 // byte. The decoder owns a 32 KiB history window and no other allocation.
 // NULL means the state could not be allocated.
 os64_inflate_t *os64_inflate_create(uint64_t output_limit);
+// The bytes that allocation is.
+size_t os64_inflate_memory(void);
 
 // Return an existing decoder to the start of a new, independent DEFLATE
 // stream. Its history and byte count are discarded.

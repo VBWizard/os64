@@ -109,3 +109,26 @@ it, and it is kept from a clone.
 - Blobs are decoded on two threads of their own, made at the first, so a
   page's own pictures never wait for them. A page that never asks has neither
   the threads nor any other cost.
+- A decode is charged what it holds at its peak, asked of the file's header
+  before anything of the picture's size is allocated (libimage's
+  `os64_image_decode_memory`), and is run within that figure
+  (`os64_image_decode_within`). The decodes under way hold 256 MiB together:
+  one that fits waits its turn, and one over it alone is no picture. The files
+  handed over and not yet settled hold 256 MiB together as well: one more
+  waits for another of its page's to settle, and is no picture when its page
+  has none out.
+
+What each format is charged, beside its own bytes, for a picture of `w` by `h`:
+
+| format | charged | what stops a header that lies |
+|---|---|---|
+| PPM | `4wh` | the header is refused when the file is shorter than `3wh` says |
+| BMP | `4wh` | the same, of its rows |
+| GIF | `4wh` of its screen, and the tables | rows are written into the screen; a frame outside it is refused; at most 4096 by 4096 |
+| PNG | `4wh`, two rows and the inflater | rows are counted against the header's; at most 16777216 pixels |
+| ICO | a PNG's most at 1048576 pixels, whichever picture is taken | the PNG inside is held to that many pixels, a bitmap inside to 1024 a side |
+| JPEG | `4wh`, a row of blocks and 1 MiB, and with several scans every coefficient | libjpeg's allocations are counted against the charge; at most 16777216 pixels |
+| WebP | `4wh`, `256w` and 1 MiB, and lossless or with alpha `6wh` and up to 56 MiB of code tables | libwebp's allocations are counted against the charge; at most 16777216 pixels |
+
+`tools/test_image_memory_host.py` holds each to what its decoder allocates,
+and `tools/test_bitmap_decode_host.sh` the threads to the budget.

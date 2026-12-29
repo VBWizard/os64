@@ -121,8 +121,12 @@ static bool ppm_read_uint(const uint8_t *d, size_t len, size_t *i,
     return true;
 }
 
-static os64_image_status_t decode_ppm(const uint8_t *d, size_t len,
-                                      os64_image_t *out)
+typedef struct {
+    uint32_t w, h, maxval;
+    size_t at;          // the first sample; the whole raster is in the file
+} ppm_t;
+
+static os64_image_status_t ppm_header(const uint8_t *d, size_t len, ppm_t *out)
 {
     size_t i = 2;   // past "P6"
     uint32_t w, h, maxval;
@@ -186,11 +190,22 @@ static os64_image_status_t decode_ppm(const uint8_t *d, size_t len,
     if (len - i < need)
         return OS64_IMAGE_MALFORMED;            // the header promised more than
                                                 // the file contains
-    os64_image_status_t st = alloc_pixels(w, h, out);
+    *out = (ppm_t){w, h, maxval, i};
+    return OS64_IMAGE_OK;
+}
+
+static os64_image_status_t decode_ppm(const uint8_t *d, size_t len,
+                                      os64_image_t *out)
+{
+    ppm_t head;
+    os64_image_status_t st = ppm_header(d, len, &head);
+    if (st == OS64_IMAGE_OK)
+        st = alloc_pixels(head.w, head.h, out);
     if (st != OS64_IMAGE_OK)
         return st;
 
-    const uint8_t *p = d + i;
+    uint32_t w = head.w, h = head.h, maxval = head.maxval;
+    const uint8_t *p = d + head.at;
     uint32_t *px = out->pixels;
     size_t count = (size_t)w * (size_t)h;
     if (maxval == 255) {
@@ -251,8 +266,14 @@ static uint32_t rd32(const uint8_t *d)
 #define BMP_FILE_HEADER  14u
 #define BMP_INFO_MIN     40u
 
-static os64_image_status_t decode_bmp(const uint8_t *d, size_t len,
-                                      os64_image_t *out)
+typedef struct {
+    uint32_t w, h, bytes_pp;
+    size_t stride;
+    bool bottom_up;
+    const uint8_t *base;    // its first row; every row is in the file
+} bmp_t;
+
+static os64_image_status_t bmp_header(const uint8_t *d, size_t len, bmp_t *out)
 {
     // Enough bytes to READ the DIB size field — and no more than that, yet
     // (Codex #30 rd11). This used to demand a full BITMAPINFOHEADER before
@@ -326,12 +347,24 @@ static os64_image_status_t decode_bmp(const uint8_t *d, size_t len,
     if (stride != 0 && h > avail / stride)
         return OS64_IMAGE_MALFORMED;   // truncated — checked by DIVISION so
                                        // the multiplication never happens
+    *out = (bmp_t){w, h, bytes_pp, stride, bottom_up, d + data_off};
+    return OS64_IMAGE_OK;
+}
 
-    os64_image_status_t st = alloc_pixels(w, h, out);
+static os64_image_status_t decode_bmp(const uint8_t *d, size_t len,
+                                      os64_image_t *out)
+{
+    bmp_t head;
+    os64_image_status_t st = bmp_header(d, len, &head);
+    if (st == OS64_IMAGE_OK)
+        st = alloc_pixels(head.w, head.h, out);
     if (st != OS64_IMAGE_OK)
         return st;
 
-    const uint8_t *base = d + data_off;
+    uint32_t w = head.w, h = head.h, bytes_pp = head.bytes_pp;
+    size_t stride = head.stride;
+    bool bottom_up = head.bottom_up;
+    const uint8_t *base = head.base;
     for (uint32_t y = 0; y < h; y++) {
         // Destination row: y counts down the picture. A bottom-up file's
         // first stored row is the picture's LAST row.
@@ -369,6 +402,17 @@ static const char *png_colour(uint8_t color_type)
     return "no colour type PNG has";
 }
 
+static os64_image_status_t png_status(os64_png_status_t status)
+{
+    switch (status) {
+        case OS64_PNG_OK:          return OS64_IMAGE_OK;
+        case OS64_PNG_UNSUPPORTED: return OS64_IMAGE_UNSUPPORTED;
+        case OS64_PNG_LIMIT:       return OS64_IMAGE_LIMIT;
+        case OS64_PNG_NO_MEMORY:   return OS64_IMAGE_NO_MEMORY;
+        default:                   return OS64_IMAGE_MALFORMED;
+    }
+}
+
 os64_image_status_t image_decode_png(const uint8_t *data, size_t len, uint64_t pixel_cap,
                                      os64_image_t *out, os64_image_told_t *told)
 {
@@ -387,14 +431,58 @@ os64_image_status_t image_decode_png(const uint8_t *data, size_t len, uint64_t p
         *out = (os64_image_t){image.width, image.height, image.pixels};
         return OS64_IMAGE_OK;
     }
-    if (status == OS64_PNG_UNSUPPORTED) return OS64_IMAGE_UNSUPPORTED;
-    if (status == OS64_PNG_LIMIT) return OS64_IMAGE_LIMIT;
-    if (status == OS64_PNG_NO_MEMORY) return OS64_IMAGE_NO_MEMORY;
-    return OS64_IMAGE_MALFORMED;
+    return png_status(status);
 }
 
-// `told` not NULL is a web page's picture (os64_image_decode_told).
-static os64_image_status_t decode_any(const uint8_t *data, size_t len, uint32_t want,
+static os64_image_status_t jpeg_status(os64_jpeg_status_t status)
+{
+    switch (status) {
+        case OS64_JPEG_OK:          return OS64_IMAGE_OK;
+        case OS64_JPEG_UNSUPPORTED: return OS64_IMAGE_UNSUPPORTED;
+        case OS64_JPEG_LIMIT:       return OS64_IMAGE_LIMIT;
+        case OS64_JPEG_NO_MEMORY:   return OS64_IMAGE_NO_MEMORY;
+        default:                    return OS64_IMAGE_MALFORMED;
+    }
+}
+
+static os64_image_status_t webp_status(os64_webp_status_t status)
+{
+    switch (status) {
+        case OS64_WEBP_OK:          return OS64_IMAGE_OK;
+        case OS64_WEBP_UNSUPPORTED: return OS64_IMAGE_UNSUPPORTED;
+        case OS64_WEBP_LIMIT:       return OS64_IMAGE_LIMIT;
+        case OS64_WEBP_NO_MEMORY:   return OS64_IMAGE_NO_MEMORY;
+        default:                    return OS64_IMAGE_MALFORMED;
+    }
+}
+
+typedef enum { KIND_NONE, KIND_PNG, KIND_JPEG, KIND_WEBP, KIND_GIF, KIND_PPM, KIND_BMP, KIND_ICO } kind_t;
+
+// By the file's signature, regardless of any name.
+static kind_t kind_of(const uint8_t *data, size_t len)
+{
+    static const uint8_t png_magic[] = {137,80,78,71,13,10,26,10};
+    if (data == NULL || len < 2)
+        return KIND_NONE;
+    if (len >= sizeof(png_magic) && os64_memcmp(data, png_magic, sizeof(png_magic)) == 0)
+        return KIND_PNG;
+    if (data[0] == 255 && data[1] == 216)
+        return KIND_JPEG;
+    if (len >= 12 && os64_memcmp(data, "RIFF", 4) == 0 && os64_memcmp(data + 8, "WEBP", 4) == 0)
+        return KIND_WEBP;
+    if (len >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' &&
+        data[3] == '8' && (data[4] == '7' || data[4] == '9') && data[5] == 'a')
+        return KIND_GIF;
+    if (data[0] == 'P' && data[1] == '6')
+        return KIND_PPM;
+    if (data[0] == 'B' && data[1] == 'M')
+        return KIND_BMP;
+    return image_is_ico(data, len) ? KIND_ICO : KIND_NONE;
+}
+
+// `told` not NULL is a web page's picture (os64_image_decode_told). `memory`
+// is for the decoders that count what they allocate, 0 for their own limit.
+static os64_image_status_t decode_any(const uint8_t *data, size_t len, uint32_t want, size_t memory,
                                       os64_image_t *out, os64_image_told_t *told)
 {
     if (out == NULL)
@@ -403,59 +491,95 @@ static os64_image_status_t decode_any(const uint8_t *data, size_t len, uint32_t 
     out->height = 0;
     out->pixels = NULL;
 
-    if (data == NULL || len < 2)
-        return OS64_IMAGE_UNKNOWN_FORMAT;
-
-    static const uint8_t png_magic[] = {137,80,78,71,13,10,26,10};
-    bool png = len >= sizeof png_magic;
-    for (size_t i = 0; png && i < sizeof png_magic; i++) png = data[i] == png_magic[i];
-    if (png)
-        return image_decode_png(data, len, 0, out, told);
-    if (data[0] == 255 && data[1] == 216) {
-        os64_jpeg_image_t image;
-        os64_jpeg_status_t status = os64_jpeg_decode(data, len, 0, 0, &image);
-        if (status == OS64_JPEG_OK) {
-            *out = (os64_image_t){image.width, image.height, image.pixels};
-            return OS64_IMAGE_OK;
+    switch (kind_of(data, len)) {
+        case KIND_PNG:
+            return image_decode_png(data, len, 0, out, told);
+        case KIND_JPEG: {
+            os64_jpeg_image_t image;
+            os64_image_status_t status = jpeg_status(os64_jpeg_decode(data, len, 0, memory, &image));
+            if (status == OS64_IMAGE_OK)
+                *out = (os64_image_t){image.width, image.height, image.pixels};
+            return status;
         }
-        if (status == OS64_JPEG_UNSUPPORTED) return OS64_IMAGE_UNSUPPORTED;
-        if (status == OS64_JPEG_LIMIT) return OS64_IMAGE_LIMIT;
-        if (status == OS64_JPEG_NO_MEMORY) return OS64_IMAGE_NO_MEMORY;
-        return OS64_IMAGE_MALFORMED;
-    }
-
-    if (len >= 12 && os64_memcmp(data, "RIFF", 4) == 0 && os64_memcmp(data + 8, "WEBP", 4) == 0) {
-        os64_webp_image_t image;
-        os64_webp_status_t status = os64_webp_decode(data, len, 0, 0, &image);
-        if (status == OS64_WEBP_OK) {
-            *out = (os64_image_t){image.width, image.height, image.pixels};
-            return OS64_IMAGE_OK;
+        case KIND_WEBP: {
+            os64_webp_image_t image;
+            os64_image_status_t status = webp_status(os64_webp_decode(data, len, 0, memory, &image));
+            if (status == OS64_IMAGE_OK)
+                *out = (os64_image_t){image.width, image.height, image.pixels};
+            return status;
         }
-        if (status == OS64_WEBP_UNSUPPORTED) return OS64_IMAGE_UNSUPPORTED;
-        if (status == OS64_WEBP_LIMIT) return OS64_IMAGE_LIMIT;
-        if (status == OS64_WEBP_NO_MEMORY) return OS64_IMAGE_NO_MEMORY;
-        return OS64_IMAGE_MALFORMED;
+        case KIND_GIF:
+            return image_decode_gif(data, len, out);
+        case KIND_PPM:
+            return decode_ppm(data, len, out);
+        case KIND_BMP:
+            return decode_bmp(data, len, out);
+        case KIND_ICO:
+            return image_decode_ico(data, len, want, out, told);
+        case KIND_NONE:
+            break;
     }
+    return OS64_IMAGE_UNKNOWN_FORMAT;
+}
 
-    if (len >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' &&
-        data[3] == '8' && (data[4] == '7' || data[4] == '9') && data[5] == 'a')
-        return image_decode_gif(data, len, out);
-
-    // Detect by file signature, regardless of filename.
-    if (data[0] == 'P' && data[1] == '6')
-        return decode_ppm(data, len, out);
-    if (data[0] == 'B' && data[1] == 'M')
-        return decode_bmp(data, len, out);
-    if (image_is_ico(data, len))
-        return image_decode_ico(data, len, want, out, told);
-
+// Each arm asks the parser its decoder allocates by, so the two cannot
+// differ about a size.
+os64_image_status_t os64_image_decode_memory(const uint8_t *data, size_t len, size_t *bytes)
+{
+    *bytes = 0;
+    switch (kind_of(data, len)) {
+        case KIND_PNG:
+            return png_status(os64_png_told_memory(data, len, 0, bytes));
+        case KIND_JPEG:
+            return jpeg_status(os64_jpeg_memory(data, len, 0, bytes));
+        case KIND_WEBP:
+            return webp_status(os64_webp_memory(data, len, 0, bytes));
+        case KIND_GIF:
+            return image_gif_memory(data, len, bytes);
+        case KIND_PPM: {
+            ppm_t head;
+            os64_image_status_t status = ppm_header(data, len, &head);
+            if (status == OS64_IMAGE_OK)
+                *bytes = (size_t)head.w * head.h * sizeof(uint32_t);
+            return status;
+        }
+        case KIND_BMP: {
+            bmp_t head;
+            os64_image_status_t status = bmp_header(data, len, &head);
+            if (status == OS64_IMAGE_OK)
+                *bytes = (size_t)head.w * head.h * sizeof(uint32_t);
+            return status;
+        }
+        case KIND_ICO:
+            *bytes = image_ico_memory();
+            return OS64_IMAGE_OK;
+        case KIND_NONE:
+            break;
+    }
     return OS64_IMAGE_UNKNOWN_FORMAT;
 }
 
 os64_image_status_t os64_image_decode_near(const uint8_t *data, size_t len, uint32_t want,
                                            os64_image_t *out)
 {
-    return decode_any(data, len, want, out, NULL);
+    return decode_any(data, len, want, 0, out, NULL);
+}
+
+os64_image_status_t os64_image_decode_within(const uint8_t *data, size_t len, size_t memory,
+                                             os64_image_t *out, os64_image_told_t *told)
+{
+    os64_image_told_t unread;
+    if (told == NULL)
+        told = &unread;
+    *told = (os64_image_told_t){0};
+    if (out != NULL)
+        *out = (os64_image_t){0};
+    size_t most;
+    os64_image_status_t status = os64_image_decode_memory(data, len, &most);
+    if (status != OS64_IMAGE_OK)
+        return status;
+    // `most` is not zero, which the decoders would take for their own limit.
+    return most > memory ? OS64_IMAGE_LIMIT : decode_any(data, len, 0, most, out, told);
 }
 
 os64_image_status_t os64_image_decode_told(const uint8_t *data, size_t len, uint32_t want,
@@ -465,7 +589,7 @@ os64_image_status_t os64_image_decode_told(const uint8_t *data, size_t len, uint
     if (told == NULL)
         told = &unread;
     *told = (os64_image_told_t){0};
-    return decode_any(data, len, want, out, told);
+    return decode_any(data, len, want, 0, out, told);
 }
 
 os64_image_status_t os64_image_decode(const uint8_t *data, size_t len, os64_image_t *out)

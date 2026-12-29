@@ -92,6 +92,22 @@ typedef struct {
 os64_image_status_t os64_image_decode_told(const uint8_t *data, size_t len, uint32_t want,
                                            os64_image_t *out, os64_image_told_t *told);
 
+// For a caller that accounts for a decode's memory before it is done.
+// *bytes is what os64_image_decode_within is to be given for this file: all a
+// decode of it may hold at once besides `data` itself, the picture among it.
+// It is read from the file's headers and no picture is made. OK says nothing
+// of the rest of the file; any other status is why the file has no picture,
+// and *bytes is then zero.
+os64_image_status_t os64_image_decode_memory(const uint8_t *data, size_t len, size_t *bytes);
+
+// os64_image_decode_told, holding at most `memory` bytes at once besides
+// `data`. A file whose os64_image_decode_memory is more is OS64_IMAGE_LIMIT
+// before anything of its size is allocated. Where the header alone does not
+// settle what a decode takes (JPEG and WebP) the decoder counts its own
+// allocations and gives the same answer when the next would go over.
+os64_image_status_t os64_image_decode_within(const uint8_t *data, size_t len, size_t memory,
+                                             os64_image_t *out, os64_image_told_t *told);
+
 // Release an image's pixels and zero it. NULL is a no-op; calling it twice
 // is safe (the zeroing is what makes that true).
 void os64_image_free(os64_image_t *img);

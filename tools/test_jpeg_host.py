@@ -43,8 +43,8 @@ def fixtures(work):
     # A small fixture also becomes the ring-3 oracle, without a runtime host decoder.
     d=raw[:2]+exif(6,'<')+raw[2:];img=ImageOps.exif_transpose(Image.open(io.BytesIO(d))).convert('RGBA')
     return paths,d,struct.pack('<II',*img.size)+img.tobytes('raw','BGRA')
-def run(work):
-    paths,fixture,expected=fixtures(work)
+def build_wrapper_objects(work):
+    """libjpeg and its port as sanitized objects, with the flags that made them."""
     core=(ROOT/'userland/libjpeg/sources.mk').read_text().replace('JPEG_CORE_SRCS :=','').replace('\\','').split()
     common=['cc','-pthread','-std=c11','-O2','-g','-fno-builtin','-fno-pie','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-sanitize-recover=all']
     includes=['-I'+str(ROOT/p) for p in ('userland/libjpeg/include','userland/libos64/include','abi/include')]
@@ -54,6 +54,10 @@ def run(work):
     for source in core+['libjpeg/port/decode.c']:
         obj=work/(Path(source).stem+'.o');objects.append(obj)
         subprocess.run(common+includes+private+['-I'+str(work),'-include',str(ROOT/'userland/libjpeg/port/config.h'),'-Wno-unused-parameter','-Wno-sign-compare','-c',str(ROOT/'userland'/source),'-o',str(obj)],check=True)
+    return objects,common,includes
+def run(work):
+    paths,fixture,expected=fixtures(work)
+    objects,common,includes=build_wrapper_objects(work)
     subprocess.run(common+includes+['-no-pie',str(ROOT/'tools/test_jpeg_host.c'),*map(str,objects),'-o',str(work/'test')],check=True)
     env = os.environ.copy()
     env.setdefault("ASAN_OPTIONS", "detect_leaks=1")

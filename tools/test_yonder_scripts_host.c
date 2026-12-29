@@ -705,11 +705,11 @@ os64_font_status_t __wrap_os64_text_font_open(os64_text_context_t *c, const uint
 static os64_work_id_t (*pool_submit_hook)(const os64_work_t *work);
 static bool (*pool_cancel_hook)(os64_work_id_t id);
 /* bitmap_decode.c's pool, apart from the page's: its jobs run for real, each
- * when the window reaps, in the order handed over, or wait while
- * bitmap_pool_held. */
+ * when it is handed over, and are reaped in that order; one handed over
+ * while bitmap_pool_held is never run. */
 static char bitmap_pool_is;
 #define BITMAP_POOL ((os64_work_pool_t *)(void *)&bitmap_pool_is)
-static struct { os64_work_id_t id; os64_work_t work; } bitmap_jobs[32];
+static struct { os64_work_id_t id; os64_work_t work; int64_t verdict; } bitmap_jobs[32];
 static int nbitmap_jobs;
 static bool bitmap_pool_held;
 static bool bitmap_never_cancelled(void *ctx) { (void)ctx; return false; }
@@ -755,7 +755,9 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
 os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work) {
     if(pool==BITMAP_POOL) {
         if(nbitmap_jobs==32) return 0;
+        void *product;
         bitmap_jobs[nbitmap_jobs].id=++pool_ids; bitmap_jobs[nbitmap_jobs].work=*work;
+        bitmap_jobs[nbitmap_jobs].verdict=bitmap_pool_held ? -1 : work->run(work->job,bitmap_never_cancelled,NULL,&product);
         return bitmap_jobs[nbitmap_jobs++].id;
     }
     if(!pool_open) { check(false,"unexpected background submission"); return 0; }
@@ -810,8 +812,8 @@ bool os64_work_reap(os64_work_pool_t *pool, os64_work_id_t *id, int64_t *verdict
                     void **product) {
     if(pool!=BITMAP_POOL || nbitmap_jobs==0 || bitmap_pool_held) return false;
     os64_work_t work=bitmap_jobs[0].work;
-    *id=bitmap_jobs[0].id; bitmap_job_drop(0);
-    *product=NULL; *job=work.job; *verdict=work.run(work.job,bitmap_never_cancelled,NULL,product);
+    *id=bitmap_jobs[0].id; *verdict=bitmap_jobs[0].verdict; bitmap_job_drop(0);
+    *product=NULL; *job=work.job;
     return true;
 }
 int64_t os64_work_pool_error(os64_work_pool_t *pool) { (void)pool; return pool_error; }
@@ -1032,6 +1034,18 @@ os64_image_status_t os64_image_decode_told(const uint8_t *bytes,size_t len,uint3
         }
     }
     return OS64_IMAGE_UNKNOWN_FORMAT;
+}
+/* What a decode takes is not this host's subject (test_image_memory_host.c):
+ * a picture it knows has the bytes of one, and the others none. */
+os64_image_status_t os64_image_decode_memory(const uint8_t *bytes,size_t len,size_t *memory) {
+    bool png=len>=8 && bytes[0]==137 && !memcmp(bytes+1,"PNG",3), gif=len>=6 && !memcmp(bytes,"GIF8",4);
+    *memory=png || gif ? 1u<<20 : 0;
+    return png || gif ? OS64_IMAGE_OK : OS64_IMAGE_UNKNOWN_FORMAT;
+}
+os64_image_status_t os64_image_decode_within(const uint8_t *bytes,size_t len,size_t memory,
+                                             os64_image_t *out,os64_image_told_t *told) {
+    check(memory==1u<<20,"a decode is run within what it was charged");
+    return os64_image_decode_told(bytes,len,0,out,told);
 }
 /* A program's own door, which libimage's sequences link and yonder does not
  * come through: a page's picture asks what the decoder says of it. */

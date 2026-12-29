@@ -35,5 +35,5 @@ for n in ('LICENSE.md','README.ijg'):
     text=(base/'upstream'/n).read_bytes()
     assert text in (bin/'libjpeg.so').read_bytes()
     assert text in (ROOT/'license/libjpeg-turbo-LICENSE').read_bytes()
-print(f'PASS JPEG: {len(files)} pristine imported files, four exports, four OS imports, hidden decoder, notices and ELF protection')
+print(f'PASS JPEG: {len(files)} pristine imported files, the exports its map names, four OS imports, hidden decoder, notices and ELF protection')
 print('PASS image dependency direction, consumer loading and public-only headers')

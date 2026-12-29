@@ -24,6 +24,15 @@ typedef struct { uint32_t width, height; uint32_t *pixels; } os64_webp_image_t;
 __attribute__((visibility("default")))
 os64_webp_status_t os64_webp_decode(const uint8_t *data, size_t length,
     uint64_t pixel_cap, size_t memory_cap, os64_webp_image_t *out);
+/* A memory_cap for this file, from its header, allocating nothing and never
+ * waiting for a decode in progress: never over the default cap. A lossless
+ * raster's prefix-code tables are sized inside its bitstream and not by the
+ * header, so they are given a fixed room (decode.c, header_memory), and a file
+ * wanting more is OS64_WEBP_LIMIT when decoded under this. A header the decode
+ * refuses is refused with the same status, and then *bytes is zero. */
+__attribute__((visibility("default")))
+os64_webp_status_t os64_webp_memory(const uint8_t *data, size_t length,
+    uint64_t pixel_cap, size_t *bytes);
 __attribute__((visibility("default"))) void os64_webp_free(os64_webp_image_t *image);
 __attribute__((visibility("default"))) const char *os64_webp_status_name(os64_webp_status_t status);
 __attribute__((visibility("default"))) const char *os64_webp_license(void);

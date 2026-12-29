@@ -64,6 +64,11 @@ static os64_zlib_status_t map_inflate_status(os64_inflate_status_t status)
     return OS64_ZLIB_MALFORMED;
 }
 
+size_t os64_zlib_memory(void)
+{
+    return sizeof(os64_zlib_t) + os64_inflate_memory();
+}
+
 os64_zlib_t *os64_zlib_create(uint64_t output_limit)
 {
     os64_zlib_t *stream = os64_malloc(sizeof(*stream));
