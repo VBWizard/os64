@@ -61,7 +61,9 @@ int d_asked_enum(JSContext *ctx, const DAsked *asked, const char *member, const 
         if (os64_strlen(words[i]) == length && os64_memcmp(words[i], text, length) == 0) found = i;
     if (found < 0) {
         char failed[192];
-        if (asked->op == NULL)
+        if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8)
+            os64_snprintf(failed, sizeof(failed), "%s", within(asked));
+        else if (asked->op == NULL)
             os64_snprintf(failed, sizeof(failed), "Failed to construct '%s': %s", asked->interface, within(asked));
         else
             os64_snprintf(failed, sizeof(failed), "Failed to execute '%s' on '%s': %s", asked->op, asked->interface,

@@ -32,8 +32,8 @@ static const AnswerDiffers kWgpuDiffer[] = {
 /* A page that is no secure context, one of a plain http address: no name
  * of WebGPU's and no navigator.gpu, and a canvas that still gives the
  * context, of an interface nothing names (Chrome 159's, the capture in
- * WEBGPU.md). The install pays for none of it: a window's engine bytes are
- * printed for both. */
+ * WEBGPU.md). The install makes none of it there but the runtime's
+ * classes: a window's engine bytes are printed for both. */
 static void wgpu_insecure_cases(void)
 {
     size_t bytes[2];
@@ -62,7 +62,11 @@ static void wgpu_insecure_cases(void)
                 "assert(Object.prototype.toString.call(x)==='[object GPUCanvasContext]'&&x.canvas===c&&"
                 "x.getConfiguration()===null&&x.constructor.name==='GPUCanvasContext','the context');"
                 "assert(c.getContext('webgpu')===x&&c.getContext('2d')===null,'its kind');"
-                "assert(!('GPUCanvasContext' in window),'still unnamed');",
+                "assert(!('GPUCanvasContext' in window),'still unnamed');"
+                "try{document.createElement('canvas').getContext('webgpu',{colorSpace:'x'});assert(false,'taken')}"
+                "catch(e){assert(e instanceof TypeError&&e.message==='Failed to read the \\'colorSpace\\' property from "
+                "\\'CanvasContextCreationAttributesModule\\': The provided value \\'x\\' is not a valid enum value of type "
+                "PredefinedColorSpace.',e.message)}",
                 "webgpu: an insecure page's canvas");
             check(d_families_made == before + 1, "webgpu: an insecure page's canvas makes the family");
         }
@@ -185,6 +189,55 @@ static void wgpu_retired_cases(void)
     realm_script(ce_realms[0], GPU_ASSERT "assert(heard.join()==='before null,TypeError',heard.join())",
                  "webgpu retired: the ask is never answered");
     ce_close(&f);
+    /* tools/gpu_captures/chrome159_webgpu_detached.txt's rows. */
+    if (!authority_open(&f, OS64_JS_TEARDOWN_FATAL, 0)) {
+        check(false, "webgpu retired: a second fixture");
+        ce_close(&f);
+        return;
+    }
+    realm_script(ce_realms[0], GPU_ASSERT
+        "var ask=C.GPU.prototype.requestAdapter,p=[ask.call(navigator.gpu),ask.call(navigator.gpu,5),"
+        "ask.call(navigator.gpu,{powerPreference:'x'})];p.forEach(q=>q.catch(()=>{}));"
+        "assert(p.map(q=>q instanceof Promise?'object':q instanceof C.Promise?'function':'?').join()==="
+        "'object,function,function','whose promise')", "webgpu: a refused argument's promise is the function's realm's");
+    ce_close(&f);
+    if (!authority_open(&f, OS64_JS_TEARDOWN_FATAL, 0)) {
+        check(false, "webgpu retired: a third fixture");
+        ce_close(&f);
+        return;
+    }
+    realm_script(ce_realms[0], GPU_ASSERT
+        "globalThis.called=0;var nav=C.navigator,window3=C,hand=C.Function('parent.called++'),thrown='';"
+        "retireC();var gpu=nav.gpu;"
+        "assert(Object.prototype.toString.call(gpu)==='[object GPU]'&&nav.gpu===gpu&&"
+        "gpu.wgslLanguageFeatures.size===13&&window3.GPU===undefined,'made after its frame has gone');"
+        "try{navigator.gpu.wgslLanguageFeatures.forEach(hand)}catch(e){thrown=e.name}"
+        "assert(thrown==='Error'&&called===0,'its function handed over: '+thrown+called)",
+        "webgpu retired: navigator.gpu first read once its frame has gone");
+    ce_close(&f);
+}
+
+/* What a page has changed by the time something is first made: the
+ * iterators' tag is under the key the install read, and a message is the
+ * page's whole text. */
+static void wgpu_changed_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://page.test/";
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, GPU_ASSERT
+        "var real=Symbol,read=0;Object.defineProperty(globalThis,'Symbol',{configurable:true,get(){read++;return {}}});"
+        "var it=navigator.gpu.wgslLanguageFeatures.keys();"
+        "assert(Object.prototype.toString.call(it)==='[object WGSLLanguageFeatures Iterator]'&&read===0&&"
+        "it.next().value==='packed_4x8_integer_dot_product','read '+read);"
+        "Object.defineProperty(globalThis,'Symbol',{value:real,configurable:true,writable:true,enumerable:false})",
+        "webgpu: an iterator first made once Symbol is replaced");
+    dom_script(&f, GPU_ASSERT
+        "var e=new GPUPipelineError('a\\0b',{reason:'internal'}),d=new DOMException('c\\0d','e\\0f');"
+        "assert(e.message==='a\\0b'&&d.message==='c\\0d'&&d.name==='e\\0f',JSON.stringify([e.message,d.message,d.name]))",
+        "webgpu: a message with a NUL in it");
+    fixture_free(&f);
 }
 
 /* Each of the engine's allocations refused in turn, a page a refusal: a
@@ -241,13 +294,14 @@ static void engine_refusals(const os64_dom_options_t *options, const char *label
  * each (engine_refusals). */
 static void wgpu_sweep_cases(void)
 {
-    static const struct { const char *name, *step; bool rejects; } kRows[] = {
+    static const char rejects[] = "a refused requestAdapter";
+    static const struct { const char *name, *step; } kRows[] = {
         {"the family", "globalThis.GPUTexture"},
         {"every name of the family", "[globalThis.GPUBufferUsage,globalThis.GPUPipelineError].length"},
         {"navigator.gpu", "navigator.gpu"},
         {"the features", "[...navigator.gpu.wgslLanguageFeatures.entries()].length"},
         {"requestAdapter", "navigator.gpu.requestAdapter({powerPreference:'low-power'})"},
-        {"a refused requestAdapter", "navigator.gpu.requestAdapter(5)", true},
+        {rejects, "navigator.gpu.requestAdapter(5)"},
         {"getContext", "document.createElement('canvas').getContext('webgpu',{alpha:1,colorSpace:'srgb'})"},
         {"GPUInternalError", "new globalThis.GPUInternalError('m').message"},
         {"GPUPipelineError", "new globalThis.GPUPipelineError('m',{reason:'internal'}).reason"},
@@ -257,8 +311,9 @@ static void wgpu_sweep_cases(void)
         for (int side = 0; side < 2; side++) {
             os64_dom_options_t options = os64_dom_default_options();
             options.url = "https://page.test/";
-            if (side != 0 && kRows[row].rejects) {
-                engine_refusals(&options, "webgpu sweep: a rejection, the engine's allocations refused", kRows[row].step);
+            if (side != 0 && kRows[row].name == rejects) {
+                engine_refusals(&options, "webgpu sweep: a refused requestAdapter, the engine's allocations refused",
+                                kRows[row].step);
                 continue;
             }
             DomFixture f = fixture_new(&options);
@@ -316,5 +371,6 @@ static void dom_webgpu_cases(void)
     wgpu_reader_cases();
     wgpu_collector_cases();
     wgpu_retired_cases();
+    wgpu_changed_cases();
     wgpu_sweep_cases();
 }

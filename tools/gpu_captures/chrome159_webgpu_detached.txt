@@ -1,0 +1,11 @@
+a frame's requestAdapter on this window's gpu, answered: the promise is	the object's
+the same, its argument refused	the function's
+the same, its enum refused	the function's
+removed, gpu never read	[object GPU]
+and again the same	true
+its features	13
+its window's GPU	undefined
+removed, gpu read before	true
+forEach of a removed frame's function	throws Error: Failed to execute 'forEach' on 'WGSLLanguageFeatures': The provided callback is no longer runnable.
+calls	0
+keys() once Symbol is replaced	[object WGSLLanguageFeatures Iterator]
