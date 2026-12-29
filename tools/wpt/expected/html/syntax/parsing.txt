@@ -1,0 +1,12 @@
+# WPT's html/syntax/parsing in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/syntax/parsing --update
+# rewrites [passing].
+[required]
+# The order at the end of a parse (LOAD_ORDER.md): DOMContentLoaded comes
+# before a task a deferred script queues. DOMContentLoaded-defer.html wants
+# the opposite and fails, as it does in Chrome 159 and Firefox 161
+# (DIVERGENCES.md).
+DOMContentLoaded-defer-task-order.tentative.html	DOMContentLoaded fires before a task queued from a defer script
+[excluded]
+[passing]

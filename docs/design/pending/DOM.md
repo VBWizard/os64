@@ -2262,13 +2262,12 @@ timer of the arriving page. One task a turn. So
 `<script>setTimeout(f,0)</script><script>g()</script>` runs g before f, as a
 browser does, where a parser-blocking script runs inside the parser's own
 task. A wait for a fetch rings no bell; the pool's reap does. `end` replaces
-the blind `finish`, the deferred scripts run one a turn after it, then the
-ready scripts and the timers that were due when the parse ended (HTML queues
-`DOMContentLoaded` behind them; a timer set later waits for arrival, so a 0 ms
-chain cannot hold the page back), then `finish`, the model (adopting the
-scripts' control state, so a value a script set mid-parse is the one the
-widget shows), `DOMContentLoaded`, and arrival. `load` is dispatched at
-window when the page is shown. A navigation a task asks for is performed
+the blind `finish`, and what runs from there to `load`, and in what order, is
+LOAD_ORDER.md's: the tasks queued before the parse ended, `readyState`
+"interactive", the deferred scripts one a turn, then `finish`, the model
+(adopting the scripts' control state, so a value a script set mid-parse is the
+one the widget shows), `DOMContentLoaded`, and arrival; `load` is dispatched at
+window once the page is shown and its `async` scripts have run. A navigation a task asks for is performed
 after the task; asked at `DOMContentLoaded`, it replaces the page before it
 is ever shown. One that changes only the fragment of the asking page's own
 address is no navigation, on any of the three hosts: the page on screen

@@ -170,7 +170,6 @@ struct yonder_scripts {
     // itself tells the new binding where the focus goes, so ensure_runtime
     // hands it nothing first.
     bool focus_moving;
-    bool parse_ended;
     Item *items;
     uint32_t count, cap;
     int32_t blocking;               // the item the parse is stopped at, or -1
@@ -202,6 +201,7 @@ struct yonder_scripts {
     uint32_t defer_next;            // the next `defer` item to consider, by index
     uint32_t inline_count;          // names an inline script: #inline-<n>
     uint32_t address_count;         // names a link's script: javascript:#inline-<n>
+    uint32_t async_runs;            // MODE_ASYNC items run or failed (yonder_scripts_async_runs)
     uint64_t tasks;
     // The blocking script is running: its document.write reaches the
     // parser. `written` is what the last task handed over, for the audit.
@@ -248,7 +248,8 @@ struct yonder_scripts {
     // from the script's kept bytecode rather than compiled.
     int64_t task_us;
     bool task_from_bytecode;
-    // The document's readiness, moved by the dispatches this host makes
+    // The document's readiness, moved at the parse's end
+    // (yonder_scripts_interactive) and by the dispatches this host makes
     // (os64_dom_readiness_after) whether or not a binding hears them yet:
     // a binding made late, at the first script after the page's load, is
     // made with it. And the options' referrer, the host's own copy.
@@ -1089,7 +1090,6 @@ static void reopen_release(yonder_scripts_t *s)
     for (uint32_t i = s->owed_next; i < s->owed_count; i++)
         os64_html_release(s->doc, s->owed[i].node);
     s->owed_next = s->owed_count = 0;
-    s->parse_ended = false;
 }
 
 static int64_t reopen_prepare(void *opaque)
@@ -2870,7 +2870,6 @@ static void member_renew(yonder_scripts_t *m, const char *url, bool inherits, co
     yonder_modules_drop(m->modules);
     yonder_modules_free(m->modules);
     m->modules = m->options.modern ? module_map_new(m) : NULL;
-    m->parse_ended = false;
     m->writing = false;
     m->handlers_scanned = false;
     m->media_scanned = false;
@@ -3139,6 +3138,16 @@ bool yonder_frame_dispatch_fire(yonder_frame_t *f, const os64_html_node_t *node,
         return false;
     judged(m, out);
     return true;
+}
+
+bool yonder_frame_interactive_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_interactive(f->own, out);
+}
+
+bool yonder_frame_deferred_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_step_deferred(f->own, out);
 }
 
 bool yonder_frame_aborted_fire(yonder_frame_t *f, os64_js_outcome_t *out)
@@ -4013,6 +4022,7 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
     os64_js_string_result_t answer = {.cap = SCRIPT_SOURCE_MAX};
     // A link's script has no element: it is the page's own code, and runs
     // while the page does.
+    s->async_runs += it->mode == MODE_ASYNC;
     bool ours = it->mode == MODE_ADDRESS || it->settled || os64_html_node_document(it->node) == s->doc->document;
     bool runs = it->state == STATE_READY && ours;
     char name[OS64_JS_SOURCE_NAME_CAP];
@@ -4196,12 +4206,6 @@ bool yonder_scripts_run_blocking(yonder_scripts_t *s, os64_js_outcome_t *out)
     return ran;
 }
 
-void yonder_scripts_parse_ended(yonder_scripts_t *s)
-{
-    if (s != NULL)
-        s->parse_ended = true;
-}
-
 bool yonder_scripts_complete(yonder_scripts_t *s)
 {
     if (s == NULL || s->dead || s->readiness == OS64_DOM_COMPLETE)
@@ -4238,9 +4242,32 @@ static Item *next_defer(yonder_scripts_t *s)
     return s->defer_next < s->count ? &s->items[s->defer_next] : NULL;
 }
 
-bool yonder_scripts_deferring(const yonder_scripts_t *s)
+load_script_t yonder_scripts_deferred(const yonder_scripts_t *s)
 {
-    return s != NULL && !s->dead && next_defer((yonder_scripts_t *)s) != NULL;
+    const Item *d = s != NULL && !s->dead ? next_defer((yonder_scripts_t *)s) : NULL;
+    if (d == NULL)
+        return LOAD_SCRIPT_NONE;
+    if (d->state == STATE_FETCHING)
+        return LOAD_SCRIPT_OUT;
+    return d->module && !d->external ? LOAD_SCRIPT_READY_INLINE : LOAD_SCRIPT_READY;
+}
+
+load_script_t yonder_scripts_async(const yonder_scripts_t *s)
+{
+    load_script_t found = LOAD_SCRIPT_NONE;
+    for (uint32_t i = 0; s != NULL && !s->dead && i < s->count; i++) {
+        if (s->items[i].mode != MODE_ASYNC || s->items[i].state == STATE_DONE || (int32_t)i == s->running)
+            continue;
+        if (s->items[i].state != STATE_FETCHING)
+            return LOAD_SCRIPT_READY;
+        found = LOAD_SCRIPT_OUT;
+    }
+    return found;
+}
+
+uint32_t yonder_scripts_async_runs(const yonder_scripts_t *s)
+{
+    return s != NULL ? s->async_runs : 0;
 }
 
 bool yonder_scripts_pending(const yonder_scripts_t *s)
@@ -4250,10 +4277,7 @@ bool yonder_scripts_pending(const yonder_scripts_t *s)
     // What a running script left owed to the module map (a compile, or a
     // walk of the graphs after an import() took a fetch over) is the next
     // step's.
-    if (s->ready_count != 0 || yonder_modules_owed(s->modules))
-        return true;
-    Item *d = s->parse_ended ? next_defer((yonder_scripts_t *)s) : NULL;
-    return d != NULL && d->state != STATE_FETCHING;
+    return s->ready_count != 0 || yonder_modules_owed(s->modules);
 }
 
 bool yonder_scripts_fetching(const yonder_scripts_t *s)
@@ -4279,13 +4303,20 @@ bool yonder_scripts_step(yonder_scripts_t *s, os64_js_outcome_t *out)
         if (!yonder_scripts_pending(s))
             return false;
     }
-    if (s->ready_count != 0) {
-        uint32_t index = s->ready[s->ready_head];
-        s->ready_head = (s->ready_head + 1) % s->cap;
-        s->ready_count--;
-        return run_item(s, index, out);
-    }
-    return run_item(s, (uint32_t)(next_defer(s) - s->items), out);
+    if (s->ready_count == 0)
+        return false;
+    uint32_t index = s->ready[s->ready_head];
+    s->ready_head = (s->ready_head + 1) % s->cap;
+    s->ready_count--;
+    return run_item(s, index, out);
+}
+
+bool yonder_scripts_step_deferred(yonder_scripts_t *s, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    load_script_t next = yonder_scripts_deferred(s);
+    return next != LOAD_SCRIPT_NONE && next != LOAD_SCRIPT_OUT &&
+           run_item(s, (uint32_t)(next_defer(s) - s->items), out);
 }
 
 // The ring position of the first ready MODE_INLINE script (an import map a
@@ -4566,7 +4597,7 @@ static bool dispatch_event(yonder_scripts_t *s, const os64_html_node_t *node, co
     // readystatechange, so a move is dispatched even when nothing listens
     // to the event itself.
     os64_dom_readiness_t was = s->readiness;
-    s->readiness = os64_dom_readiness_after(was, s->doc, node, event->type);
+    s->readiness = os64_dom_readiness_after(was, node, event->type);
     // A page that never ran a script still runs its handler attributes:
     // their runtime is made by the first event one of them names.
     if (s->dom == NULL) {
@@ -4583,6 +4614,31 @@ static bool dispatch_event(yonder_scripts_t *s, const os64_html_node_t *node, co
     if (!heard && !moved)
         return false;
     os64_dom_dispatch(s->dom, node, event, prevented, out);
+    return heard;
+}
+
+bool yonder_scripts_interactive_heard(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->readiness == OS64_DOM_LOADING && s->options.modern &&
+           os64_dom_listens(s->dom, "readystatechange");
+}
+
+bool yonder_scripts_interactive(yonder_scripts_t *s, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || s->dead || s->readiness != OS64_DOM_LOADING)
+        return false;
+    bool heard = yonder_scripts_interactive_heard(s);
+    s->readiness = OS64_DOM_INTERACTIVE;
+    s->task_address = NULL;
+    s->task_us = -1;
+    s->written = 0;
+    // A document written and closed inside a call moved there already.
+    if (s->dom != NULL && !os64_dom_interactive(s->dom, out))
+        heard = false;
+    // A move nothing heard ran no task, and is not counted as one.
+    if (heard)
+        judged(s, out);
     return heard;
 }
 

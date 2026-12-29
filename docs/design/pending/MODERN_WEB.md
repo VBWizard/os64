@@ -2439,20 +2439,19 @@ address its navigation was asked from, and for a Reload the reloaded
 page's own referrer, which the page replacing it keeps though the Reload's
 request names nothing; a Reload is always of the page on screen).
 
-**How readyState tracks the host's dispatches.** One rule, one copy:
-`os64_dom_readiness_after` (dom.h) says DOMContentLoaded at the document
-moves `loading` to `interactive` and load at window moves either to
-`complete`. `os64_dom_dispatch` moves the binding's readiness by it before
-anything else, heard or not, and with the switch on fires
-`readystatechange` at the document as a task of its own just before the
-event, folding the two outcomes into one. yonder's host would not call the
-binding for an event nothing listens to, so it moves its own readiness by
-the same rule at every dispatch it is asked for, calls the binding when
-the readiness moved even if nothing hears the event, and hands the
-readiness to a binding it makes late (a page whose first script is a click
-after its load is born `complete`). The divergence, booked: yonder runs a
-page's deferred scripts before its DOMContentLoaded, so they read
-`loading` where HTML's are `interactive`.
+**How readyState moves.** The parse's end moves `loading` to `interactive`
+by a call of its own (`os64_dom_interactive`, yonder's
+`yonder_scripts_interactive`), because the deferred scripts run after it and
+before DOMContentLoaded (LOAD_ORDER.md). Load at window moves either to
+`complete`, by one rule with one copy, `os64_dom_readiness_after` (dom.h):
+`os64_dom_dispatch` moves the binding's readiness by it before anything
+else, heard or not. With the switch on each move fires `readystatechange` at
+the document as a task of its own, load's just before the event, the two
+outcomes folded into one. yonder's host would not call the binding for an
+event nothing listens to, so it moves its own readiness by the same rule,
+calls the binding when the readiness moved even if nothing hears the event,
+and hands the readiness to a binding it makes late (a page whose first
+script is a click after its load is born `complete`).
 
 **createEvent's table, as built** (DOM § 4.5, matched without regard to
 ASCII case, with the switch on):
@@ -2478,7 +2477,8 @@ setter is a classic fix, every page's.
 | Seam | What it is now |
 |---|---|
 | `os64_dom_options_t.readiness` | where the document stands as the binding is made; `LOADING`, the zero value, during the parse |
-| `os64_dom_readiness_after` (dom.h) | the readiness rule, pure; the binding's dispatch and yonder's host both move by it |
+| `os64_dom_interactive` (dom.h) | the parse is over: `loading` to `interactive`, with its readystatechange |
+| `os64_dom_readiness_after` (dom.h) | what a dispatch does to the readiness, pure; the binding's dispatch and yonder's host both move by it |
 | `os64_dom_options_t.referrer` | `document.referrer`, copied as the binding is made (`d_document_setup`) |
 | `os64_dom_options_t.last_modified` | the response's Last-Modified in epoch seconds, `OS64_DOM_NO_DATE` for none |
 | `os64_dom_options_t.focus` | the host's focused element in the window's document and whether the document has focus, asked at every read |

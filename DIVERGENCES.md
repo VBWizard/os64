@@ -379,6 +379,14 @@ page's script can see them.
   `IntersectionObserver` callbacks are never called; its window hears no `resize`,
   `scroll`, media list change or `popstate`. Each is a DEBTS.md row; other
   browsers deliver all of them.
+- **What a deferred script queues runs after `DOMContentLoaded`.** HTML's
+  text runs the tasks a document's last deferred script queued before
+  `DOMContentLoaded`, which it queues behind them, and the web platform test
+  `html/syntax/parsing/DOMContentLoaded-defer.html` asks for that order. Chrome
+  159 and Firefox 161 both fail it: they fire the event in the task of the
+  last deferred script. yonder does as they do, so it fails the test with
+  them; this is a difference from the text and from no other browser
+  (LOAD_ORDER.md § 7).
 - **A frame sent straight to a sound does not play it.** Whatever the
   scripts setting, the frame shows an empty document of the sound's final
   address's origin and the page's record has a MISSING line, where other
@@ -412,10 +420,7 @@ page's script can see them.
   abort's `readystatechange` inside the act; yonder at the frame's next
   turn, and not at all when the new document commits first (`ab`, `y`)
   or the frame is removed, whose held document reads "complete" all the
-  same (`i2`). A document aborted while its `defer` scripts were out
-  never reads "interactive" in yonder, whose readiness moves there at the
-  `DOMContentLoaded` the defers let go, where Chrome's is "interactive"
-  at the parse's end. A frame of the aborted document is not aborted in
+  same (`i2`). A frame of the aborted document is not aborted in
   either, and loads on, but Chrome fires no `load` in it (`gk`, one
   capture, its cause unknown) and yonder does. A navigation answered 204
   or 205 commits nothing and the frame keeps the aborted document

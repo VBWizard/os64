@@ -326,7 +326,7 @@ static int written_readiness(os64_dom_t *window, os64_dom_readiness_t to)
 /* The end reached inside the call, in Chrome's order, which is not HTML's
  * "the end": readiness "interactive"; DOMContentLoaded, unless the host
  * holds it (deferred scripts); readiness "complete" whatever is held; then,
- * unless the host holds the load (a sheet, a picture, a frame), the
+ * unless the host holds the load (an async script, a sheet, a frame), the
  * window's load and the frame element's. What the host holds it owes as
  * the frame's tasks, whose dispatches find the readiness already
  * "complete" and move nothing a second time (os64_dom_readiness_after).

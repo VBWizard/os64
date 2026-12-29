@@ -940,10 +940,6 @@ order/req req|window|worker-queue|file read, refusal|orders
 order/req req|window|worker-queue|file read, message|orders
   file read, message x20
 
-= **A message a script posts while its document is parsed can wait until after `load`**
-order/req req|window|parsed|a refusal and a timer 0 while the document is parsed|orders
-  refusal, timer, DOMContentLoaded, load x20
-
 = **A replay's clock stands while its page has more to do, and its workers run between the page's turns**
 order/req req|window|queue|worker message, timer 0|orders
   *

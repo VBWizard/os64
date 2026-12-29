@@ -196,8 +196,8 @@ mutants = [
     ('close-leaves-the-end-to-the-stop', YONDER,
      '    if (r == OS64_HTML_SCRIPT && (l->stopped || l->inside))\n        return OS64_HTML_OK;\n', '', WRITTEN),
     ('end-holds-for-frames-and-style', YONDER,
-     '    if (!frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {',
-     '    if (!frame_load_ready(c, now) || (frame_written_holds(c->way.doc) && c == NULL)) {', WRITTEN),
+     '!frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {',
+     '!frame_load_ready(c, now)) {', WRITTEN),
     ('end-element-load-muted-in-yonder', YONDER,
      '    out->element = c->frame_load_muted ? NULL : c->frame;',
      '    out->element = c->frame;', WRITTEN),
@@ -227,9 +227,9 @@ mutants = [
      '        frame_owe(c, FRAME_OWES_LOAD);\n        return;\n    }\n    out->end |= OS64_DOM_WRITTEN_DOM_LOADED;',
      WRITTEN),
     ('held-unheard-on-the-held-path', YONDER,
-     '    if (!frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {\n        frame_owe(c, FRAME_OWES_LOAD);\n'
+     '        load_order_listened(&c->load_order, yonder_scripts_async_runs(m));\n        frame_owe(c, FRAME_OWES_LOAD);\n'
      '        c->frame_load_unheard = out->window_loading;\n',
-     '    if (!frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {\n        frame_owe(c, FRAME_OWES_LOAD);\n',
+     '        load_order_listened(&c->load_order, yonder_scripts_async_runs(m));\n        frame_owe(c, FRAME_OWES_LOAD);\n',
      WRITTEN),
     ('unheard-load-fires-nothing', YONDER,
      '    if (c->frame_load_unheard) {\n        c->frame_load_unheard = false;\n',
