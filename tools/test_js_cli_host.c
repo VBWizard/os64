@@ -306,9 +306,9 @@ static void outcomes(void)
                                .truncated = true},
             1, "js: tool.js: Error: long [truncated]\n");
     outcome("truncated trace", "js tool.js",
-            (js_fake_answer_t){.status = OS64_JS_EXCEPTION, .message = "InternalError: stack overflow",
+            (js_fake_answer_t){.status = OS64_JS_EXCEPTION, .message = "RangeError: stack overflow",
                                .stack_trace = "    at r (tool.js:1:24)\n    at r (tool", .truncated = true},
-            1, "js: tool.js: InternalError: stack overflow\n    at r (tool.js:1:24)\n    at r (tool\n    [truncated]\n");
+            1, "js: tool.js: RangeError: stack overflow\n    at r (tool.js:1:24)\n    at r (tool\n    [truncated]\n");
     outcome("library names the source", "js tool.js",
             (js_fake_answer_t){.status = OS64_JS_EXCEPTION, .line = 3, .column = 1,
                                .message = "Error: in a job", .source_name = "lib.js"},

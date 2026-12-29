@@ -400,9 +400,9 @@ unexpected token as V8 does (`js_json_v8_unexpected`), reading a word
 that begins `true`, `false` or `null` as that literal alone
 (`js_json_v8_literal_len`), as V8's `ScanLiteral` does; a regular
 expression's refusal is translated where libregexp's reason and V8's name
-one fault (`js_v8_regexp_reason`). `JS_ThrowStackOverflow` throws a
-RangeError under `v8`, and `js_internal_error_global` takes away or gives
-back the global `InternalError` as `JS_SetErrorDialect` changes the
+one fault (`js_v8_regexp_reason`). `JS_ThrowStackOverflow` has V8's words
+under `v8` (patch 0075 has its kind), and `js_internal_error_global` takes
+away or gives back the global `InternalError` as `JS_SetErrorDialect` changes the
 dialect. No public structure changes, so the ABI identifier stays. Covered
 by the runtime host suite's wording cases and the DOM host suite's Chrome
 cases, and pinned by `tools/test_js_prepare.py`.
@@ -728,3 +728,17 @@ with this patch's user (`baseless`), so the ABI identifier is os64-js/9.
 Covered by the runtime host suite's import-call cases (the address a call
 named, from a module two imports down; calls made together and one made
 after) and pinned by `tools/test_js_prepare.py`.
+
+Patch 0075 makes a stack that ran out a RangeError in both dialects and
+throws it from the parser. To be re-read at every engine update:
+- `next_token` and `json_next_token` are where the parsers check the stack.
+  A check upstream adds elsewhere in them must throw through
+  `js_parse_stack_overflow`.
+- `js_parse_skip_parens_token` leaves an error pending that its callers do
+  not look for ("should clear the exception", upstream says there), so a
+  parse goes on for a while after its stack ran out. The mark in
+  `JSParseState` keeps the first error the one thrown: no later token is
+  read and `js_parse_error_v` adds nothing.
+- libregexp has a stack check of its own, whose `SyntaxError` is left.
+Covered by the runtime host suite's stack overflow cases and pinned by
+`tools/test_js_prepare.py`.

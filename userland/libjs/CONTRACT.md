@@ -1859,12 +1859,19 @@ derived constructor, a constant assigned, a read-only or getter-only
 property written in strict code, iteration of what is not iterable, `in`
 on a primitive, BigInt and Symbol conversions, a revoked proxy, lengths and
 digit and radix ranges, JSON's errors with V8's position, line and column,
-and a regular expression's refusals. A stack that runs out is a
-`RangeError: Maximum call stack size exceeded`. The global `InternalError`
+and a regular expression's refusals. A stack that runs out says `Maximum
+call stack size exceeded`. The global `InternalError`
 is taken away while the dialect is `v8`, if it is still the realm's own,
 and given back, not enumerable, where the global has none when the default
 returns. Under the default every message is QuickJS's (CHROME_LIKE.md § 5
 CL.11).
+
+A stack that runs out is a `RangeError` in both dialects (patch 0075),
+wherever it is found: in a call or a builtin, or in the parser, for
+`eval`, `Function`, a script, a module and `JSON.parse`. Its stack is that of the
+frames running, so a script that overflowed as it was compiled by the host
+has no place in it. A pattern nested past the regular expression
+compiler's stack is a `SyntaxError`, as in V8.
 
 ### Well-known symbols of explicit resource management
 

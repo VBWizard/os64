@@ -279,6 +279,49 @@ static void window_idle_case(void) {
     loop_drop();
 }
 
+/* The Chrome agent's words for a stack that ran out are V8's, and its line
+ * on the record names the callers as the default's does. */
+static void window_overflow_under_chrome(void) {
+    const char *chrome=NULL;
+    for(size_t i=0;i<yonder_agent_npresets();i++)
+        if(way_chrome_major(yonder_agent_preset(i)->agent)!=0) chrome=yonder_agent_preset(i)->agent;
+    check(chrome!=NULL,"window: a Chrome agent among the presets");
+    probe_agent=chrome;
+    loop_page("<script>function deep(n){return deep(n+1)+1}\ndeep(0)</script>");
+    probe_agent=NULL;
+    check(loop_settle(),"window: the same page under the Chrome agent settles");
+    check(window_record_has("FAILED script http://fixture.test/final#inline-1: RangeError: Maximum call stack size "
+                            "exceeded, at deep inline:1:") &&
+          window_record_has(", called from deep 1:29, deep 1:29, deep 1:29 (1)"),
+        "window: under the Chrome agent a stack overflow names the callers that recurse too");
+    loop_drop();
+}
+
+/* A script nested past the parser's stack: a RangeError the page hears with
+ * the script's address and no place in it, as Chrome 159 gives an external
+ * script's and a timer's string, and the scripts after it run. */
+static void window_overflow_in_a_parse(void) {
+    enum { DEPTH = 50000 };
+    static char html[2*DEPTH+600];
+    char nest[2*DEPTH+2];
+    memset(nest,'(',DEPTH); nest[DEPTH]='1'; memset(nest+DEPTH+1,')',DEPTH); nest[2*DEPTH+1]='\0';
+    snprintf(html,sizeof(html),"<p id=out>-</p><script>var heard=[];addEventListener('error',function(e){"
+        "heard.push([e.message,e.error instanceof RangeError,e.filename,e.lineno,e.colno].join(' '))})</script>"
+        "<script>\n\n%s</script>"
+        "<script>setTimeout('('.repeat(%d),0);setTimeout(function(){"
+        "document.getElementById('out').textContent=heard.join('; ')},0)</script>",nest,DEPTH);
+    loop_page(html);
+    check(loop_settle(),"window: a page with a script nested past the parser's stack settles");
+    now_ms+=20;
+    check(loop_settle() && probe_text_is("out",
+            "Uncaught RangeError: stack overflow true http://fixture.test/final 0 0; "
+            "Uncaught RangeError: stack overflow true http://fixture.test/final 0 0"),
+        "window: a parse's overflow is a RangeError at the script's address, with no place in it");
+    check(window_record_has("FAILED script http://fixture.test/final#inline-2: RangeError: stack overflow (1)"),
+        "window: and the record has it with no place and no callers");
+    loop_drop();
+}
+
 /* A stack overflow says where it recursed: its place, and the callers that
  * show the cycle (scripts.c's yonder_scripts_failure). Every new failure is
  * said on the console too, once, prefixed "yonder:" (diag.c). */
@@ -286,11 +329,11 @@ static void window_overflow_case(void) {
     yonder_host_console_clear();
     loop_page("<script>function deep(n){return deep(n+1)+1}\ndeep(0)</script>");
     check(loop_settle(),"window: a page whose script recurses without end settles");
-    check(window_record_has("FAILED script http://fixture.test/final#inline-1: InternalError: stack overflow, "
+    check(window_record_has("FAILED script http://fixture.test/final#inline-1: RangeError: stack overflow, "
                             "at deep inline:1:") &&
           window_record_has(", called from deep 1:29, deep 1:29, deep 1:29 (1)"),
         "window: a stack overflow names its place and the callers that recurse");
-    check(strstr(yonder_host_console,"yonder: FAILED script http://fixture.test/final#inline-1: InternalError: "
+    check(strstr(yonder_host_console,"yonder: FAILED script http://fixture.test/final#inline-1: RangeError: "
                                      "stack overflow, at deep inline:1:")!=NULL &&
           strstr(yonder_host_console,", called from deep 1:29, deep 1:29, deep 1:29\n")!=NULL,
         "window: and says it on the console, prefixed yonder:");
@@ -300,6 +343,9 @@ static void window_overflow_case(void) {
                                              "cannot read property 'a' of null, at inline:1:5 (1)"),
         "window: another failure's place is its first frame alone");
     loop_drop();
+
+    window_overflow_under_chrome();
+    window_overflow_in_a_parse();
 
     // Once a page: the same failure twice is one console line.
     yonder_diag_t *d=yonder_diag_new("https://fixture.test/twice",1,0);
@@ -323,11 +369,11 @@ static void window_overflow_case(void) {
         "window: a long address is cut on the console to its host and last part, its place kept");
     // A comma after the address (a stack overflow's callers) is not the
     // address's: the first frame's place survives the cut (Codex #437 rd1).
-    snprintf(message,sizeof(message),"InternalError: stack overflow, at https://cdn.test/%s/bundle.js?v=1:777:731, "
+    snprintf(message,sizeof(message),"RangeError: stack overflow, at https://cdn.test/%s/bundle.js?v=1:777:731, "
              "called from deep 1:29",long_path);
     yonder_host_console_clear();
     yonder_diag_failed(d,"script z",message);
-    check(strcmp(yonder_host_console,"yonder: FAILED script z: InternalError: stack overflow, at "
+    check(strcmp(yonder_host_console,"yonder: FAILED script z: RangeError: stack overflow, at "
                                      "https://cdn.test/.../bundle.js:777:731, called from deep 1:29\n")==0,
         "window: a place before a stack overflow's callers survives the cut");
     // A control byte or one past ASCII in a page's error text is escaped

@@ -129,9 +129,18 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('    ctx->error_ctor = obj;\n', source)
         # 0055 words errors in V8's words under the v8 dialect, a stack
         # that ran out included, and takes the global InternalError away.
-        self.assertIn('    if (js_v8(ctx))\n'
-                      '        return JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);\n'
-                      '    return JS_ThrowInternalError(ctx, "stack overflow");\n', source)
+        self.assertIn('    return JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_STACK_OVERFLOW : "stack overflow");\n', source)
+        # 0075: the parser and JSON.parse throw it too, once a parse, and
+        # say nothing of the source after it.
+        self.assertEqual(source.count('    if (s->stack_overflow || js_check_stack_overflow(s->ctx->rt, 0)) {\n'
+                                      '        return js_parse_stack_overflow(s);\n'), 2)
+        self.assertNotIn('js_parse_error(s, "stack overflow")', source)
+        self.assertIn('    if (s->stack_overflow)\n        return -1;\n'
+                      '    line_num = get_line_col(&col_num, s->buf_start, ptr - s->buf_start);\n', source)
+        self.assertIn('        if (js_v8(ctx))\n'
+                      '            JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);\n'
+                      '        else\n'
+                      '            JS_ThrowRangeError(ctx, "too many arguments in function call (only %d allowed)",\n', source)
         self.assertIn('                    JS_ThrowTypeError(caller_ctx, js_v8(caller_ctx) ? JS_V8_DERIVED_RETURN :\n',
                       source)
         self.assertIn('    js_internal_error_global(ctx, FALSE);\n', source)

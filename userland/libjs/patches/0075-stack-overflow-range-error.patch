@@ -1,0 +1,97 @@
+# A stack that runs out is a RangeError in both error dialects and from
+# every place that finds it out: a call, a builtin and the parser, which
+# answered an InternalError and a SyntaxError. The kind is what a page tests
+# with instanceof; the words stay each dialect's (0055). A parse that ran out
+# throws that and nothing else: its lookahead leaves an error behind for the
+# parse to meet again, so the parse takes no further token and what it would
+# say next is not said. Under the v8 dialect a call with more arguments than
+# the engine takes is worded as V8 words one that does not fit its stack.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -10251,9 +10251,8 @@
+ 
+ static JSValue JS_ThrowStackOverflow(JSContext *ctx)
+ {
+-    if (js_v8(ctx))
+-        return JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);
+-    return JS_ThrowInternalError(ctx, "stack overflow");
++    /* os64: a RangeError, as in the other engines, in each dialect's words. */
++    return JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_STACK_OVERFLOW : "stack overflow");
+ }
+ 
+ static JSValue JS_ThrowTypeErrorNotAnObject(JSContext *ctx)
+@@ -25661,6 +25660,7 @@
+     BOOL is_module; /* parsing a module */
+     BOOL allow_html_comments;
+     BOOL ext_json; /* JSON parsing: true if accepting JSON superset */
++    BOOL stack_overflow; /* os64: the stack ran out in this parse, and that is thrown */
+     GetLineColCache get_line_col_cache;
+ } JSParseState;
+ 
+@@ -25908,6 +25908,10 @@
+ {
+     JSContext *ctx = s->ctx;
+     int line_num, col_num;
++    /* os64: what a parse says after its stack ran out is not about the
++       source; the overflow is what it throws. */
++    if (s->stack_overflow)
++        return -1;
+     line_num = get_line_col(&col_num, s->buf_start, ptr - s->buf_start);
+     JS_ThrowError2(ctx, JS_SYNTAX_ERROR, fmt, ap, FALSE);
+     build_backtrace(ctx, ctx->rt->current_exception, s->filename,
+@@ -25937,6 +25941,19 @@
+     return ret;
+ }
+ 
++/* os64: the parse ran out of stack: a RangeError of the running frames, as
++   in V8, thrown once. The parse takes no token after it, since a lookahead
++   (js_parse_skip_parens_token) leaves an error for the parse to meet
++   again. */
++static __exception int js_parse_stack_overflow(JSParseState *s)
++{
++    if (!s->stack_overflow) {
++        s->stack_overflow = TRUE;
++        JS_ThrowStackOverflow(s->ctx);
++    }
++    return -1;
++}
++
+ static int js_parse_expect(JSParseState *s, int tok)
+ {
+     if (s->token.val != tok) {
+@@ -26404,8 +26421,8 @@
+     BOOL ident_has_escape;
+     JSAtom atom;
+ 
+-    if (js_check_stack_overflow(s->ctx->rt, 0)) {
+-        return js_parse_error(s, "stack overflow");
++    if (s->stack_overflow || js_check_stack_overflow(s->ctx->rt, 0)) {
++        return js_parse_stack_overflow(s);
+     }
+ 
+     free_token(s, &s->token);
+@@ -27226,8 +27243,8 @@
+     size_t ident_len;
+     JSAtom atom;
+ 
+-    if (js_check_stack_overflow(s->ctx->rt, 0)) {
+-        return js_parse_error(s, "stack overflow");
++    if (s->stack_overflow || js_check_stack_overflow(s->ctx->rt, 0)) {
++        return js_parse_stack_overflow(s);
+     }
+ 
+     free_token(s, &s->token);
+@@ -45414,8 +45431,11 @@
+         return NULL;
+     if (len64 > JS_MAX_LOCAL_VARS) {
+         // XXX: check for stack overflow?
+-        JS_ThrowRangeError(ctx, "too many arguments in function call (only %d allowed)",
+-                           JS_MAX_LOCAL_VARS);
++        if (js_v8(ctx))
++            JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);
++        else
++            JS_ThrowRangeError(ctx, "too many arguments in function call (only %d allowed)",
++                               JS_MAX_LOCAL_VARS);
+         return NULL;
+     }
+     len = len64;
