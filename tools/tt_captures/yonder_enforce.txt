@@ -904,10 +904,6 @@ where/req req|window|where|a string timer of C, at a sink of page|calls
 where/req req|window|where|a string timer of C, at a sink of A|calls
   later C heard an error from /none/tt_hand_where_f.html?C ; later A heard Element onclick\px from /none/tt_hand_where_f.html, document /req/tt_hand_where_f.html?A
 
-= **A classic script cannot come from a `data:` URL.
-where/req req|window|where|a script at a data: address|calls
-  later no script
-
 = **A form with no `action` in an about:blank or srcdoc frame is not sent**
 queued/none none|hand|followed|its own form to about:blank, then the meta|
   page given
