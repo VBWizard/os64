@@ -431,9 +431,9 @@ static os64_dom_t *entry_binding(os64_dom_t *caller)
 
 /* The document open steps from the origin check on (HTML § 8.4.1), asked
  * of `window`'s document by a method of `caller`'s, the entry document
- * giving the address: 1 when the document was left as it is (a script of
- * its parser is running), 0 when it was reopened, -1 with an exception
- * thrown. A table with no prepare reopens nothing: InvalidStateError at
+ * giving the address when it is another: 1 when the document was left as
+ * it is (a script of its parser is running), 0 when it was reopened, -1
+ * with an exception thrown. A table with no prepare reopens nothing: InvalidStateError at
  * once, before anything is readied. A refusal before the erase (the
  * origin, no memory, the host's prepare) leaves the document, its
  * listeners and its load as they were. One while emptying it (no memory)

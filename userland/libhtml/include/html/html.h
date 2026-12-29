@@ -481,7 +481,9 @@ int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t 
  * its own's input: UTF-8 text appended at the end (`append`), no encoding
  * to sniff, a `<meta charset>` inert, starting in the initial insertion
  * mode, so the mode is no-quirks until its first token and then what that
- * token makes of it (a doctype's mode, quirks for anything else). Its
+ * token makes of it (a doctype's mode, quirks for anything else), except
+ * that a document parsed as an iframe srcdoc document (`srcdoc`) stays one
+ * and in no-quirks mode, whatever `options` says, as in Chrome 159. Its
  * limits are the arena's own parser's, counted from zero at the promote,
  * and its nodes are charged to the arena's budget. OS64_HTML_BAD_ARGUMENT
  * for an XML arena, a fragment's staging arena, and an arena with an

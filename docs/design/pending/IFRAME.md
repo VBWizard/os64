@@ -2799,7 +2799,9 @@ ask goes on, as in Chrome 159 (the frames-f3 kit's `h3`, `g3`, `h4`,
 `topopen`). It then erases and empties the document, its address the entry document's without its fragment (a
 document its own script opens keeps its own, and its base, as below), its
 readiness `loading`. (5) The host promotes the
-parse (`frame_reopen_commit`), drops what it gathered and laid out of the
+parse (`frame_reopen_commit`), which libhtml keeps an iframe srcdoc
+document's, in no-quirks mode with no doctype, whoever opened it (Chrome
+159), drops what it gathered and laid out of the
 old document (its sheets and pictures still out are cancelled, and a new
 serial keeps one arriving anyway out of the new document's), forgets what
 the frame owed of the old load, keeps its timers and session entries, takes

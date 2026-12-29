@@ -946,12 +946,13 @@ document the host never reopens, as yonder's root) throws
 still refuse with nothing changed; the listeners and handlers of the
 document and of its window erased (`d_handlers_erase`,
 `d_window_handlers_erase`), the document emptied, its address the entry
-document's (its fragment dropped unless it is this document) and its
-fallback base that address (a base inherited from its creator,
-`options.base_url`, is let go), its readiness `loading`; then the host's
-`commit`, told whether the frame element is hearing a load this binding
-fired for the document's end, so the host can keep HTML's mute iframe
-load flag on the document. An emptying that failed is thrown after the
+document's without its fragment and its fallback base that address (a base
+inherited from its creator, `options.base_url`, is let go), or, when the
+entry document is this one, both as they were, its readiness `loading`;
+then the host's `commit`, told that address (NULL when it is kept) and
+whether the frame element is hearing a load this binding fired for the
+document's end, so the host can keep HTML's mute iframe load flag on the
+document. An emptying that failed is thrown after the
 commit. A classic inline script the
 written parse stops at runs inside the call that wrote it (the inner run,
 `d_script_connected`), and the parse resumes. When a call reaches the end
