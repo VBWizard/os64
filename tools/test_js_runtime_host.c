@@ -3602,7 +3602,7 @@ static void stack_overflow_cases(void)
                  "function named(){eval('\\n\\n'+'('.repeat(%d))}try{named()}catch(e){"
                  "return e.stack.split('\\n').filter(l=>/ at /.test(l)).slice(0,%d).map(l=>/named/.test(l)).join()}",
                  DEPTH, 2);
-        check(dialect_says(runtime, source, v8 ? "true,false" : "false,true"),
+        check(dialect_says(runtime, source, "true,false"),
               "a parse's overflow has the stack of the call that asked for it");
         check(dialect_says(runtime, "try{eval('(')}catch(e){return e.name}", "SyntaxError"),
               "and the next parse says what is wrong with its own source");
