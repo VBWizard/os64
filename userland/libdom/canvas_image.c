@@ -411,7 +411,9 @@ bool os64_dom_image_event(os64_dom_t *dom,const os64_html_node_t **node,bool *fa
     // submits that before an idle host sleeps. The provider may settle it
     // there and then (a picture it holds already, an address it refuses),
     // with no arrival to come, so the second look answers with the event a
-    // host that sleeps on "none" would never be asked for.
+    // host that sleeps on "none" would never be asked for. Its own update
+    // comes first though one has just run: a provider refused as it sent a
+    // picture off tells its selections so at the update after.
     for(int look=0;look<2;look++) {
         image_update(dom);
         if(!d_delivery_active(dom))return false;

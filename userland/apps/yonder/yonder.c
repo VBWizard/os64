@@ -12264,7 +12264,7 @@ static struct {
     // deadlines handed the ticker already past.
     uint64_t bells, past[PAST_COUNT];
     // The main loop's passes, and the closes that rang for work a step left
-    // a page (s_task_ran, s_work_left). A close that rang for another cause
+    // (s_task_ran, s_work_left). A close that rang for another cause
     // first is not counted (script_followup is not asked), and one that is
     // may have had a bell of another kind beside it: close to every pass is
     // a loop that never sleeps.
@@ -32295,6 +32295,8 @@ static bool session_traverse(int32_t delta)
             left = arrived;
     }
     os64_strcopy(g.page.way.url, sizeof(g.page.way.url), arrived.url);
+    if (!os64_streq(old, g.page.way.url))
+        linked_windows_owe();
     g.page.entry = arrived.entry;
     g.page.entry_state = arrived.state;
     g.page.entry_skip = arrived.skip;
@@ -34036,9 +34038,9 @@ static bool script_turn(void)
 // the bell now. It is asked only after a turn that ran (`scripts_ready`)
 // or a painted frame; a pass with neither reads no clock. A turn that
 // stopped asking a document's sources with some left (s_queued_left) has
-// another whatever it ran, and so has a pass that left a page work
-// (s_task_ran, s_work_left), once a pass: that page may not be the shown
-// one, and nothing here asks what another page owes.
+// another whatever it ran, and so has a pass that left work (s_task_ran,
+// s_work_left), once a pass: the work may be another page's or the linked
+// windows', and nothing here asks what they are owed.
 static bool script_followup(bool scripts_ready, bool painted_frame)
 {
     if (s_queued_left || s_task_ran || s_work_left) {

@@ -6,21 +6,22 @@ body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
 main{max-width:900px;margin:12px auto;padding:0 16px}
 h1{font-size:25px;margin:0 0 6px}h2{font-size:18px;margin:14px 0 4px}p{margin:8px 0}
 .rows{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
-.row{width:110px;height:92px;box-sizing:border-box;padding:6px;background:#f7fafb;text-align:center}
-.row img{display:block;margin:0 auto 4px;width:52px;height:52px}
+.row{width:200px;height:40px;box-sizing:border-box;padding:6px;background:#f7fafb}
+.row img{margin-right:10px;width:28px;height:28px;vertical-align:middle}
 .good{background:#cfe8cf}.bad{background:#f0c8c4}
 #said{padding:8px 12px;background:#f7fafb;font-weight:bold}
-#had{width:52px;height:52px;vertical-align:middle}
+#had{width:28px;height:28px;vertical-align:middle}
 </style>
 <main>
 <h1>A picture asked for by a timer</h1>
-<p><b>What to do:</b> take your hand off the mouse and the keyboard now, since
-moving the pointer wakes the browser too, and count slowly to ten.</p>
+<p><b>What to do:</b> with scripts on, load this page, take your hand off the
+mouse and the keyboard, since moving the pointer wakes the browser too, and
+count slowly to ten.</p>
 <p><b>What you should see:</b> six boxes, one after another, each green with a
-number of milliseconds under 1000, and then <i>6 of 6 answers came at once</i>.
-A box that waits several seconds and turns red is the fault this page is
-for.</p>
-<p id="said">Hands off: asking...</p>
+number of milliseconds under 1000, and then <i>6 of 6 answers came at once</i>,
+all before you reach ten. One box that waits several seconds and turns red is
+the fault this page is for: you need not wait for the rest.</p>
+<p id="said">Scripts are off: turn them on and load this page again.</p>
 <h2>A picture the page has already</h2>
 <p>This one: <img id="had" src="poster-red.png" alt="a red picture">. Each box
 asks for it again, and should show it.</p>
@@ -29,11 +30,10 @@ asks for it again, and should show it.</p>
 <p>Each box asks for a picture at an address of a kind that does not exist, and
 should say it was refused.</p>
 <div class="rows" id="refused"></div>
-<p>Each box waits half a second and then asks from a timer. Nothing has to come
-from the network for the answer, so nothing else wakes the browser to give
-it.</p>
 </main>
 <script>
+// Each box waits half a second and then asks from a timer. Nothing has to come
+// from the network for the answer, so nothing else wakes the browser to give it.
 var at_once = 0, slowest = 0;
 function next(n) {
   if (n === 6) return;
@@ -41,10 +41,11 @@ function next(n) {
   row.className = 'row';
   document.getElementById(again ? 'again' : 'refused').appendChild(row);
   setTimeout(function () {
-    var asked = performance.now(), over = false, picture = new Image();
+    var asked = performance.now(), over = false, picture = new Image(), given_up;
     function end(right, words) {
       if (over) return;
       over = true;
+      clearTimeout(given_up);           // left waiting, it would wake the browser for a later box
       var took = Math.round(performance.now() - asked), good = right && took < 1000;
       row.className = 'row ' + (good ? 'good' : 'bad');
       row.append(words + took + ' ms');
@@ -56,10 +57,11 @@ function next(n) {
     }
     picture.onload = function () { row.prepend(picture); end(again, ''); };
     picture.onerror = function () { end(!again, 'refused, '); };
-    setTimeout(function () { end(false, 'nothing in '); }, 4000);
+    given_up = setTimeout(function () { end(false, 'nothing in '); }, 4000);
     picture.src = again ? document.getElementById('had').src : 'nosuchkind:picture';
   }, 500);
 }
+document.getElementById('said').textContent = 'Hands off: asking...';
 // The page's own picture has come, so what a box asks for is had already.
 addEventListener('load', function () { next(0); });
 </script>

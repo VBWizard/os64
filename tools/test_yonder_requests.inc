@@ -642,14 +642,20 @@ static void request_late_case(void) {
     /* The windows linked to this one are told its document and its address
      * by a turn before the pass's others, so what comes after rings: a page
      * shown, with no scripts and nothing else to do, and an address the page
-     * gives itself in its own turn, unless it is the one it has. */
-    check(windows_table()!=NULL,"late: a window with windows linked to it");
-    s_cost.passes_left=0;
-    loop_page("<p>plain");
-    check(late_passes()<50 && g.page.tree!=NULL && s_cost.passes_left>0,"late: a page shown there is rung for");
-    windows_turn();
-    check(s_document_serial==g.page.serial,"late: and the linked windows are told it");
-    request_drop();
+     * gives itself in its own turn, unless it is the one it has. The passes
+     * here have no such turn, so each case takes one by hand to show that
+     * there was news and that it is told. */
+    for(int linked=0;linked<=1;linked++) {
+        check(!linked || windows_table()!=NULL,"late: a window with windows linked to it");
+        s_cost.passes_left=0;
+        loop_page("<p>plain");
+        check(late_passes()<50 && g.page.tree!=NULL && (s_cost.passes_left>0)==(linked!=0),
+              linked ? "late: a page shown there is rung for" : "late: a page shown with no window linked rings for nothing");
+        if(linked) check(s_document_serial!=g.page.serial,"late: and is news the window's own turn has not told");
+        windows_turn();
+        if(linked) check(s_document_serial==g.page.serial,"late: which its next one tells");
+        request_drop();
+    }
     for(int moves=0;moves<=1;moves++) {
         snprintf(html,sizeof(html),"<script>setTimeout(()=>history.pushState(1,''%s),30)</script>",moves ? ",'/moved'" : "");
         loop_page(html);
@@ -661,8 +667,10 @@ static void request_late_case(void) {
         check(!there && late_passes()<50 && (s_cost.passes_left>counted)==(moves!=0),
               moves ? "late: an address the page gave itself is rung for"
                     : "late: a state pushed at the same address is no news for them");
+        check((os64_strcmp(s_document_sent,g.page.way.url)!=0)==(moves!=0),
+              moves ? "late: and is news the window's own turn has not told" : "late: they have the page's address already");
         windows_turn();
-        check(has(s_document_sent,"/moved")==(moves!=0),"late: and they know the page's address");
+        check(os64_strcmp(s_document_sent,g.page.way.url)==0,"late: which its next one tells, if there was any");
         request_drop();
     }
     links_free(s_links);    /* it holds no link */
