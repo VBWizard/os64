@@ -1,4 +1,4 @@
-/* A CLASSIC SCRIPT AT A data: ADDRESS (script_job.h's `data`): what each row
+/* A CLASSIC SCRIPT AT A data: ADDRESS (scripts.c data_source): what each row
  * hears, in Chrome 159 and Firefox 161. The page's `error` listener says an
  * error's words, address and line, and whether it was given the error
  * itself. When DOMContentLoaded and load come among these is every script's
@@ -74,17 +74,6 @@ static const DataRow kDataTypedRows[]={
      "ran onload"},
 };
 
-/* The pool's answer to every script whose job carries its bytes. */
-static void script_carried_land(void) {
-    for(int i=0;i<nscript_jobs;) {
-        yonder_script_job_t *job=script_jobs[i].job;
-        if(job->blob==NULL && strncmp(job->url,"data:",5)!=0) { i++; continue; }
-        os64_work_id_t id=script_jobs[i].id;
-        script_jobs[i]=script_jobs[--nscript_jobs];
-        reaped(id,job,script_carried(job));
-    }
-}
-
 typedef enum { DATA_ROOT, DATA_SRCDOC, DATA_SANDBOX, DATA_DOCUMENT, DATA_PLACES } data_place_t;
 static const char *const kDataPlaces[]={"","in a srcdoc frame, ","in a sandboxed frame, ","in a data: document, "};
 
@@ -109,29 +98,38 @@ static void script_data_row(data_place_t place, const DataRow *row, const char *
     for(int i=0;i<8;i++) {
         settled=script_ask_settle() && settled;
         if(place!=DATA_ROOT) fload_settle();
-        script_carried_land();
         (void)request_land("/m.js");
         now_ms+=20; clock_us=(int64_t)now_ms*1000;
     }
     snprintf(name,sizeof(name),"data: script: %s%s: %s",kDataPlaces[place],row->name,row->want);
-    bool right=settled && probe_text_is("out",row->want);
+    /* None is a job of the pool's: its source came with its address. */
+    bool right=settled && nscript_jobs==0 && probe_text_is("out",row->want);
     if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
     check(right,name);
     load_drop();
 }
 
-/* A page left while one is on the pool: the job is the pool's to free. */
-static void script_data_left_case(void) {
-    load_open("<!DOCTYPE html><body>" DATA_SRC(DATA_RUN,"async"));
-    bool settled=script_ask_settle();
-    unsigned before=script_cancels;
-    check(settled && nscript_jobs==1 && script_jobs[0].job->data!=NULL,"data: script: its job has its address whole");
+/* What the page's record says of one that failed: its line, with the address
+ * shortened (YONDER_DIAGNOSTICS.md § the FAILED lines), not the script. */
+static void script_data_record_case(const char *what, const char *made) {
+    static char record[262144]; char html[2048], name[128];
+    snprintf(html,sizeof(html),"<!DOCTYPE html><body>" DATA_MADE "s.src=%s;document.body.append(s)</script>",made);
+    probe_diag=true; load_open(html); probe_diag=false;
+    bool settled=true;
+    for(int i=0;i<4;i++) { settled=script_ask_settle() && settled; }
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    const char *line=strstr(record,"FAILED script data:text/javascript");
+    const char *end=line!=NULL ? strchr(line,'\n') : NULL;
+    snprintf(name,sizeof(name),"data: script: the record of one %s",what);
+    bool right=settled && end!=NULL && end-line<900 && strstr(line,"more bytes)...")!=NULL && strstr(line,"more bytes)...")<end;
+    if(!right) fprintf(stderr,"%s: '%.*s'\n",name,line!=NULL ? 1000 : 0,line!=NULL ? line : "");
+    check(right,name);
     load_drop();
-    check(script_cancels==before+1,"data: script: the page left, its job is cancelled");
 }
 
 static void script_data_cases(void) {
-    script_data_left_case();
+    script_data_record_case("that throws","'" DATA_JS "/*'+'x'.repeat(5000)+\"*/throw%20new%20Error('boom')\"");
+    script_data_record_case("that does not decode","'data:text/javascript;base64,'+'!'.repeat(5000)");
     for(int place=DATA_ROOT;place<(s_frames_switch ? DATA_PLACES : DATA_SRCDOC);place++) {
         for(size_t i=0;i<sizeof(kDataRows)/sizeof(*kDataRows);i++)
             script_data_row((data_place_t)place,&kDataRows[i],"");

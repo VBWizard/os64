@@ -501,22 +501,6 @@ int main(void)
     void *dout = NULL;
     expect("data: base64 that is not fails", yonder_script_run(dj, never, NULL, &dout) == 0);
     yonder_script_release(dj, dout);
-    // A page's script has its address whole beside the start of it.
-    char *whole = os64_malloc(100064);
-    size_t start = (size_t)snprintf(whole, 100064, "data:,");
-    memset(whole + start, ' ', 100000);
-    strcpy(whole + start + 100000, "end()");
-    dj = os64_calloc(1, sizeof(*dj));
-    dj->kind = YONDER_JOB_SCRIPT;
-    snprintf(dj->url, sizeof(dj->url), "%.100s", whole);
-    snprintf(dj->fallback, sizeof(dj->fallback), "utf-8");
-    dj->data = whole;
-    dout = NULL;
-    bool ran = yonder_script_run(dj, never, NULL, &dout) == 1;
-    got = dout;
-    expect("data: an address longer than the job's field is read whole",
-           ran && got->length == 100005 && strcmp(got->source + 100000, "end()") == 0);
-    yonder_script_release(dj, got);
     expect("data: no cache was asked", s_gets == gets);
 
     expect("everything let go", live == 0);

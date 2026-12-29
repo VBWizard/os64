@@ -40,10 +40,6 @@ typedef struct {
     uint64_t relay;
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
-    // A page's script at a data: address: that address whole, however long
-    // (`url` has what fits of it, for the record). The job's own. NULL for
-    // every other script, a worker's data: one among them.
-    char *data;
     // What a source that names no encoding of its own is read in: the
     // element's charset attribute, else the document's (HTML's "fetch a
     // classic script").
@@ -84,12 +80,6 @@ typedef struct {
     // page's record (yonder_fetched_t.why); "" for anything else.
     char why[256];
 } yonder_script_t;
-
-// The address the job reads its source from, whole.
-static inline const char *yonder_script_address(const yonder_script_job_t *job)
-{
-    return job->data != NULL ? job->data : job->url;
-}
 
 int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);
 void yonder_script_release(void *job, void *product);

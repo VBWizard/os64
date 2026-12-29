@@ -28038,20 +28038,16 @@ static yonder_scripts_t *scripts_for_request(uint64_t serial, bool module)
 // when it has a crossorigin attribute (`said`), which yonder_script_run
 // makes. A blob: address's entry is taken here, which
 // is inside the verb that connected the script or the parser's reaching it
-// (BLOB_URLS.md § 1.8). A data: address is decoded on the pool and asks
-// nobody. 0, not begun, for a page that is gone, an address that is not
-// http, https, file or data: nor a blob: URL naming an entry, a data: one
-// longer than one may be (fetch_job.h), no pool, no memory for the job, or
-// a pool that will not take it.
+// (BLOB_URLS.md § 1.8). 0, not begun, for a page that is gone, an address
+// that is not http, https or file nor a blob: URL naming an entry, no
+// pool, no memory for the job, or a pool that will not take it.
 static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, const char *url,
                              const char *fallback, const os64_dom_script_options_t *said)
 {
     (void)opaque;
     yonder_scripts_t *host = scripts_for_document(serial);
     os64_dom_blob_t *blob = yonder_scripts_blob_take(host, url, NULL);
-    size_t length = os64_strlen(url);
-    bool data = length > 5 && length <= YONDER_FETCH_DATA_URL_MAX && os64_memcmp(url, "data:", 5) == 0;
-    yonder_script_job_t *job = host != NULL && (fetchable(url) || blob != NULL || data) && g.pool != NULL
+    yonder_script_job_t *job = host != NULL && (fetchable(url) || blob != NULL) && g.pool != NULL
         ? os64_calloc(1, sizeof(*job)) : NULL;
     if (job == NULL) {
         os64_dom_blob_release(blob);
@@ -28059,10 +28055,6 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     }
     job->blob = blob;
     job->kind = YONDER_JOB_SCRIPT;
-    if (data && (job->data = copy_text(url)) == NULL) {
-        yonder_script_release(job, NULL);
-        return 0;
-    }
     job->page = serial;
     job->token = token;
     job->agent = g.way.agent;
@@ -28832,10 +28824,9 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
     yonder_bytecode_t *bytecode = came ? got->bytecode : NULL;
     if (came)
         got->bytecode = NULL;
-    // A data: address leads nowhere else, and the script has it whole.
     if (host != NULL)
         yonder_scripts_fetched(host, job->token, came ? got->source : NULL, got != NULL ? got->length : 0,
-                               came && job->data == NULL ? got->url : NULL, bytecode);
+                               came ? got->url : NULL, bytecode);
     else
         yonder_bytecode_free(bytecode);
 }

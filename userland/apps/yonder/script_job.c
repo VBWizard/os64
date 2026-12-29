@@ -97,14 +97,13 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
         s->ok = s->source != NULL;
         return s->ok ? 1 : 0;
     }
-    // A data: address is its own body, its label the charset its type
-    // names. Any type is a script's, as any response's is.
-    const char *data = yonder_script_address(j);
-    if (os64_strlen(data) > 5 && os64_memcmp(data, "data:", 5) == 0) {
+    // A data: address (a worker's script may be one) is its own body, its
+    // label the charset its type names.
+    if (os64_strlen(j->url) > 5 && os64_memcmp(j->url, "data:", 5) == 0) {
         uint8_t *bytes = NULL;
         size_t len = 0;
         char type[WAY_MIME_SERIALIZED_MAX];
-        if (!yonder_fetch_data_url(data, SCRIPT_SOURCE_MAX, &bytes, &len, type, sizeof(type)))
+        if (!yonder_fetch_data_url(j->url, SCRIPT_SOURCE_MAX, &bytes, &len, type, sizeof(type)))
             return 0;
         s->source = yonder_script_decode_typed(bytes, len, type, j->fallback, &s->length);
         os64_free(bytes);
@@ -175,7 +174,6 @@ void yonder_script_release(void *job, void *product)
     }
     if (job != NULL) {
         os64_dom_blob_release(((yonder_script_job_t *)job)->blob);
-        os64_free(((yonder_script_job_t *)job)->data);
         yonder_net_tap_done(((yonder_script_job_t *)job)->tap);
     }
     os64_free(job);
