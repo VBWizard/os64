@@ -55,21 +55,14 @@ static void dom_document_readiness_cases(void)
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     const os64_html_node_t *root = f.document->document, *body = native_id(f.document->document, "box");
-    check(os64_dom_readiness_after(OS64_DOM_LOADING, f.document, root, "DOMContentLoaded") == OS64_DOM_INTERACTIVE,
-          "readiness: DOMContentLoaded at the document makes it interactive");
-    check(os64_dom_readiness_after(OS64_DOM_LOADING, f.document, NULL, "load") == OS64_DOM_COMPLETE &&
-              os64_dom_readiness_after(OS64_DOM_INTERACTIVE, f.document, NULL, "load") == OS64_DOM_COMPLETE,
+    check(os64_dom_readiness_after(OS64_DOM_LOADING, NULL, "load") == OS64_DOM_COMPLETE &&
+              os64_dom_readiness_after(OS64_DOM_INTERACTIVE, NULL, "load") == OS64_DOM_COMPLETE,
           "readiness: load at window makes it complete, from either");
-    check(os64_dom_readiness_after(OS64_DOM_LOADING, f.document, body, "DOMContentLoaded") == OS64_DOM_LOADING &&
-              os64_dom_readiness_after(OS64_DOM_LOADING, f.document, NULL, "DOMContentLoaded") == OS64_DOM_LOADING &&
-              os64_dom_readiness_after(OS64_DOM_LOADING, f.document, body, "load") == OS64_DOM_LOADING &&
-              os64_dom_readiness_after(OS64_DOM_LOADING, f.document, root, "click") == OS64_DOM_LOADING &&
-              os64_dom_readiness_after(OS64_DOM_LOADING, f.document, root, NULL) == OS64_DOM_LOADING,
-          "readiness: nothing else moves it");
-    check(os64_dom_readiness_after(OS64_DOM_COMPLETE, f.document, root, "DOMContentLoaded") == OS64_DOM_COMPLETE &&
-              os64_dom_readiness_after(OS64_DOM_INTERACTIVE, f.document, root, "DOMContentLoaded") ==
-                  OS64_DOM_INTERACTIVE,
-          "readiness: it never moves back");
+    check(os64_dom_readiness_after(OS64_DOM_LOADING, root, "DOMContentLoaded") == OS64_DOM_LOADING &&
+              os64_dom_readiness_after(OS64_DOM_LOADING, body, "load") == OS64_DOM_LOADING &&
+              os64_dom_readiness_after(OS64_DOM_LOADING, root, "click") == OS64_DOM_LOADING &&
+              os64_dom_readiness_after(OS64_DOM_LOADING, NULL, NULL) == OS64_DOM_LOADING,
+          "readiness: no other dispatch moves it");
     /* The binding's: loading by default, moved by the host's dispatches,
      * readystatechange just before each, heard through the window too. */
     dom_script(&f, STORAGE_ASSERT
@@ -84,12 +77,17 @@ static void dom_document_readiness_cases(void)
         "document.readyState='complete';assert(document.readyState==='loading','read-only');",
         "readiness: listeners set");
     os64_js_outcome_t outcome;
+    check(os64_dom_interactive(f.binding, &outcome) && outcome.status == OS64_JS_OK,
+          "readiness: the parse is over");
+    check(!os64_dom_interactive(f.binding, &outcome) && outcome.status == OS64_JS_OK,
+          "readiness: it is over once");
     os64_dom_event_t loaded = {.type = "DOMContentLoaded", .bubbles = true};
     check(os64_dom_dispatch(f.binding, root, &loaded, NULL, &outcome) == OS64_JS_OK,
           "readiness: DOMContentLoaded dispatched");
     os64_dom_event_t load = {.type = "load"};
     check(os64_dom_dispatch(f.binding, NULL, &load, NULL, &outcome) == OS64_JS_OK, "readiness: load dispatched");
     check(os64_dom_dispatch(f.binding, NULL, &load, NULL, &outcome) == OS64_JS_OK, "readiness: load again");
+    check(!os64_dom_interactive(f.binding, &outcome), "readiness: it never moves back");
     dom_script(&f, STORAGE_ASSERT
         "assert(seen.join()==='loading,window-capture,rsc:interactive:true:false:false:true,dcl:interactive,"
         "window-capture,rsc:complete:true:false:false:true,load:complete,load:complete',seen.join());"
@@ -103,8 +101,7 @@ static void dom_document_readiness_cases(void)
     if (!fixture_ready(&f)) return;
     check(os64_dom_listens(f.binding, "readystatechange") == false && os64_dom_listens(f.binding, "DOMContentLoaded") == false,
           "readiness: nothing listens");
-    check(os64_dom_dispatch(f.binding, f.document->document, &loaded, NULL, &outcome) == OS64_JS_OK,
-          "readiness: an unheard DOMContentLoaded");
+    check(os64_dom_interactive(f.binding, &outcome), "readiness: an end of the parse nobody hears");
     dom_script(&f, STORAGE_ASSERT "assert(document.readyState==='interactive')", "readiness: moved unheard");
     fixture_free(&f);
     os64_dom_options_t options = os64_dom_default_options();
@@ -124,16 +121,19 @@ static void dom_document_readiness_cases(void)
     f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     dom_script(&f, STORAGE_ASSERT
-        "document.onreadystatechange=()=>{throw new Error('rsc threw')};globalThis.dcl=0;"
-        "document.addEventListener('DOMContentLoaded',()=>dcl++);"
+        "document.onreadystatechange=()=>{throw new Error('rsc threw')};globalThis.loads=0;"
+        "addEventListener('load',()=>loads++);"
         "assert(!('onreadystatechange' in window)&&!('onreadystatechange' in document.body),'the document\\'s alone');"
-        "document.body.setAttribute('onreadystatechange','dcl+=100');"
-        "document.documentElement.setAttribute('onvisibilitychange','dcl+=100');",
+        "document.body.setAttribute('onreadystatechange','loads+=100');"
+        "document.documentElement.setAttribute('onvisibilitychange','loads+=100');",
         "readiness: a throwing handler");
-    check(os64_dom_dispatch(f.binding, f.document->document, &loaded, NULL, &outcome) == OS64_JS_EXCEPTION &&
+    check(os64_dom_interactive(f.binding, &outcome) && outcome.status == OS64_JS_EXCEPTION &&
+              strstr(outcome.message, "rsc threw") != NULL,
+          "readiness: readystatechange's throw is the move's outcome");
+    check(os64_dom_dispatch(f.binding, NULL, &load, NULL, &outcome) == OS64_JS_EXCEPTION &&
               strstr(outcome.message, "rsc threw") != NULL,
           "readiness: readystatechange's throw is the dispatch's outcome");
-    dom_script(&f, STORAGE_ASSERT "assert(dcl===1,'DOMContentLoaded still ran, and no content attribute: '+dcl)",
+    dom_script(&f, STORAGE_ASSERT "assert(loads===1,'the load still ran, and no content attribute: '+loads)",
                "readiness: the event after it ran");
     check(os64_dom_handler_bit("readystatechange") == 0 && os64_dom_handler_bit("visibilitychange") == 0 &&
               os64_dom_handler_bit("prerenderingchange") == 0,
@@ -150,9 +150,9 @@ static void dom_document_readiness_cases(void)
         "assert(!('readyState' in document)&&!('onreadystatechange' in document)&&typeof CustomEvent==='undefined');"
         "globalThis.heard=0;document.addEventListener('readystatechange',()=>heard++);",
         "readiness: switch off");
-    check(os64_dom_dispatch(f.binding, f.document->document, &loaded, NULL, &outcome) == OS64_JS_OK &&
+    check(os64_dom_interactive(f.binding, &outcome) && outcome.status == OS64_JS_OK &&
               os64_dom_dispatch(f.binding, NULL, &load, NULL, &outcome) == OS64_JS_OK,
-          "readiness: switch off, dispatched");
+          "readiness: switch off, moved");
     dom_script(&f, STORAGE_ASSERT "assert(heard===0,'nothing fires it')", "readiness: switch off, nothing fired");
     fixture_free(&f);
 }

@@ -29,6 +29,7 @@
 #include <dom/windows.h>
 
 #include "diag.h"
+#include "load_order.h"
 #include "slow_task.h"
 #include "census.h"
 #include "script_job.h"
@@ -692,6 +693,10 @@ bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // true when the frame heard it, which is when it is counted and judged.
 bool yonder_frame_dispatch_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
                                 os64_js_outcome_t *out);
+// The frame's document parsed (yonder_scripts_interactive), and its next
+// deferred script (yonder_scripts_step_deferred), as those fires run one.
+bool yonder_frame_interactive_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+bool yonder_frame_deferred_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The readystatechange the frame's document's abort fired
 // (yonder_scripts_abort), dispatched at that document as a task of the
 // frame's, on a modern page alone, as a readiness's move fires it
@@ -845,9 +850,13 @@ bool yonder_scripts_bind(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 // failed fetch is said in the outcome and runs nothing.
 bool yonder_scripts_run_blocking(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 
-// The parse has ended (`os64_html_parser_end` answered OK): the `defer`
-// scripts may run, in order.
-void yonder_scripts_parse_ended(yonder_scripts_t *scripts);
+// The document's parse is over: its readiness goes from "loading" to
+// "interactive", in the host's mirror and in its binding, with
+// readystatechange fired on a modern page (os64_dom_interactive). True when
+// something heard it, which is when it is counted as a task and judged. One
+// past "loading" moves nothing. `heard` asks beforehand, and moves nothing.
+bool yonder_scripts_interactive(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
+bool yonder_scripts_interactive_heard(const yonder_scripts_t *scripts);
 // The host's document ABORTED (a navigation of its frame started, as in
 // Chrome 159: yonder.c frame_abort): what waits for its parse is released
 // and never runs (the script the parse is stopped at, and every `defer`
@@ -867,12 +876,21 @@ bool yonder_scripts_complete(yonder_scripts_t *scripts);
 // (yonder.c s_frames_abort_inside): a document is never aborted under its
 // own script.
 bool yonder_scripts_running(const yonder_scripts_t *scripts);
-// Whether a `defer` script has yet to run (DOMContentLoaded waits for it).
-bool yonder_scripts_deferring(const yonder_scripts_t *scripts);
+// What the document's load still waits for (load_order.h): the next `defer`
+// script or deferred module, in document order, which DOMContentLoaded waits
+// for; and the scripts that run as they land, which `load` waits for: an
+// `async` one, a module so marked, and what a script connected with a `src`
+// or as a module, but the one running. NONE for a host that is dead.
+// async_runs counts those that have run or been failed.
+load_script_t yonder_scripts_deferred(const yonder_scripts_t *scripts);
+load_script_t yonder_scripts_async(const yonder_scripts_t *scripts);
+uint32_t yonder_scripts_async_runs(const yonder_scripts_t *scripts);
+// The next deferred script run, or failed, as one task: the load's order
+// says when. False when none is in hand.
+bool yonder_scripts_step_deferred(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 
 // One ready script, if there is one: an async or connected script whose
-// source is in hand, else the next `defer` script once the parse has ended.
-// False when nothing is ready (a fetch may still be out).
+// source is in hand. False when nothing is ready (a fetch may still be out).
 bool yonder_scripts_step(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 bool yonder_scripts_pending(const yonder_scripts_t *scripts);
 // Whether a script of the page is still being fetched: a `src` script, or

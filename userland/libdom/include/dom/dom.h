@@ -411,8 +411,9 @@ typedef struct {
      * the window's document's; a document of its own answers what HTML
      * gives a document with no browsing context.
      * readiness: what the document's readiness is as the binding is made;
-     * from then on the host's own DOMContentLoaded and load dispatches
-     * move it (os64_dom_readiness_after), as does an abort (os64_dom_abort).
+     * from then on the host moves it: the parse's end
+     * (os64_dom_interactive), load's dispatch (os64_dom_readiness_after)
+     * and an abort (os64_dom_abort).
      * A binding made during the parse
      * is LOADING, the zero value; one made after the page's load, COMPLETE.
      * referrer: document.referrer, the Referer the document's own request
@@ -1889,14 +1890,20 @@ os64_js_status_t os64_dom_form_validate(os64_dom_t *dom, const os64_html_node_t 
  * message, judged with the page's engine, which a pattern needs. False,
  * and `out` empty, when the last report was not of `node`. */
 bool os64_dom_report_message(const os64_dom_t *dom, const os64_html_node_t *node, char *out, size_t cap);
-/* HTML's readiness steps as the host's dispatches make them: DOMContentLoaded
- * at `doc`'s document node moves LOADING to INTERACTIVE, and load at window
- * (node NULL) moves either to COMPLETE; anything else leaves `now` as it is.
+/* HTML's readiness as a dispatch of the host's leaves it: load at window
+ * (node NULL) moves it to COMPLETE; anything else leaves `now` as it is.
  * Pure, and the one copy of the rule: os64_dom_dispatch moves the binding's
  * readiness by it, and a host that makes its binding late (a page's first
  * script after its load) keeps the readiness it hands over by it. */
-os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os64_html_document_t *doc,
-                                              const os64_html_node_t *node, const char *type);
+os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os64_html_node_t *node,
+                                              const char *type);
+/* The window's document has been parsed: LOADING moves to INTERACTIVE, and
+ * with the Modern Web switch on readystatechange fires at the document, as
+ * one task whose outcome is `outcome`. It is a call of its own and no
+ * dispatch's, because the document's deferred scripts run after it and
+ * before DOMContentLoaded. True when the readiness moved; one past LOADING
+ * moves nothing. Owner thread, between tasks. */
+bool os64_dom_interactive(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* The window's document ABORTED (HTML's "abort a document", as Chrome 159
  * makes it: the frames-f3 kit's chrome_f315.txt): its readiness moves to
  * COMPLETE and its navigation timing entry counts as queued, so a
