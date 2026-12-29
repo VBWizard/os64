@@ -19,7 +19,12 @@ window-properties.https.html	Window attribute: oninvalid
 # [LegacyUnforgeable] members. Fails with the switch off.
 proxy-getOwnPropertyDescriptor.html	Location target, no trap, [LegacyUnforgeable] "hash" attribute
 [excluded]
-named-access-on-the-window-object/cross-origin-named-access.sub.html	asks that a cross-origin frame's name give nothing; Chrome 159 and Firefox 161 give the frame and fail it, and so does this browser (DIVERGENCES.md, "A cross-origin frame is found by the name its iframe gives it")
+# Run, and not expected whole: named-access-on-the-window-object/
+# cross-origin-named-access.sub.html needs --frames. With it this browser
+# answers as Chrome 159 does: its first two tests fail, which ask that a
+# cross-origin frame's name give nothing, and the third (a name the frame
+# took for itself) passes. Firefox 161 fails all three (DIVERGENCES.md, "A
+# cross-origin frame is found by the name its iframe gives it").
 [passing]
 Document-defaultView.html	Document created with HTML DOMParser
 Document-defaultView.html	Document created with createDocument

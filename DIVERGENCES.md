@@ -356,14 +356,17 @@ page's script can see them.
   cross-origin asker and by Chrome to nobody, and a same-origin child whose
   attribute changed keeps its old name in Chrome and takes the new one in
   Firefox. Of two children called one name the first decides, given or not.
-  It lets nobody reach a window they could not: the same child is
-  `parent[0]`, and a name the child chose for itself stays unread. The
+  It lets nobody reach a window they could not, since the same child is
+  `parent[0]`. A name a cross-origin child chose for itself is given to
+  nobody, but its parent can learn one it guesses, by writing the guess on
+  the iframe and looking it up; so it can in Chrome and Firefox. The
   frames-f3 kit's `sibname/` holds the captures (window_proxy.inc
   `window_child_given`; IFRAME_F4_WINDOW_PROXY.md).
 - **`"name" in parent` answers across origins.** For a parent of another
-  origin with a frame of that name, the has-check answers true, as Firefox
-  161 does and as HTML's algorithm reads (its own-property step finds the
-  frame); Chrome 159 throws SecurityError there.
+  origin, the has-check answers true for a name that gives a frame (the entry
+  above), as Firefox 161 does and as HTML's algorithm reads for a name in its
+  set (its own-property step finds the frame); Chrome 159 throws
+  SecurityError there. For a name that gives none all of them throw.
 - **A frame runs its timers, messages, animation frames and animations'
   update step, and nothing else of its loop.** With `frames = on` a
   frame's window takes turns with the page's in yonder's loop, one task a

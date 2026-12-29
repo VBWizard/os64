@@ -175,17 +175,20 @@ static void frames_sandbox_cases(void) {
         #define NAMED_ASK(w) "['far','board','own','none'].map(function(n){var v;try{v=" w "[n]}catch(e){}" \
             "if(!v)return '-';for(var i=0;i<" w ".length;i++)if(" w "[i]===v)return i;return '?'}).join('')"
         fake_answer(NULL,"https://fixture.test/f.html",200,SANDBOX_HTML,"<p id=x>f</p>");
-        fake_answer(NULL,"https://fixture.test/own.html",200,SANDBOX_HTML,"<script>window.name='own'</script>");
+        fake_answer(NULL,"https://fixture.test/own.html",200,SANDBOX_HTML,
+                    "<p id=x>-</p><script>window.name='own';document.getElementById('x').textContent=window.name</script>");
         fake_answer(NULL,"https://fixture.test/ask.html",200,SANDBOX_HTML,"<p id=x>-</p><script>onmessage=function(){"
                     "document.getElementById('x').textContent=" NAMED_ASK("parent.frames") "}</script>");
         frames_load_page("<p id=out>-</p><iframe name=far sandbox src=f.html></iframe>"
                          "<iframe name=board sandbox='allow-scripts' src=f.html></iframe>"
-                         "<iframe sandbox='allow-scripts' src=own.html></iframe>"
+                         "<iframe id=unnamed sandbox='allow-scripts' src=own.html></iframe>"
                          "<iframe id=ask sandbox='allow-scripts' src=ask.html></iframe>","https://fixture.test/page",true);
         frames_scripts_settle();
         (void)frames_js("frames[3].postMessage('go','*')");
         frames_scripts_settle();
-        Page *ask=frames_of(&g.page,"ask");
+        Page *own=frames_of(&g.page,"unnamed"), *ask=frames_of(&g.page,"ask");
+        check(own!=NULL && sandbox_is(frames_text_in(own,"x"),"own","the name it took"),
+              "frames sandbox: a frame with no name attribute took a name");
         check(ask!=NULL && sandbox_is(frames_text_in(ask,"x"),"01--","a sibling's names"),
               "frames sandbox: a sibling finds each frame by the name its iframe gives it");
         check(sandbox_is(sandbox_read(NAMED_ASK("window")),"01--","the page's names"),

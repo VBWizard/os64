@@ -190,8 +190,8 @@ static int window_frame_at(JSContext *ctx, DBrowsingContext *context, uint32_t i
  * called the name, whoever asks: a child whose document is same-origin with
  * the parent's, by whatever name it is called; one of another origin while
  * the name it is called is the one its iframe's name attribute reads, which
- * the parent's own document wrote. A name such a child took for itself is
- * its own and gives nothing. Chrome 159's rule; HTML's document-tree child
+ * is the parent's own document's to write. A name such a child took for
+ * itself gives nothing unless the attribute says it too. Chrome 159's rule; HTML's document-tree child
  * navigable target name property set holds same-origin children alone
  * (DIVERGENCES.md, "A cross-origin frame is found by the name its iframe
  * gives it"). */
@@ -427,7 +427,9 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
      * does not give hides a later child of the name, same-origin or not.
      * This compares target names only, never document IDs or arbitrary nodes.
      * While the cluster has a hook the children are the document tree's
-     * frames (window_cross_frame); without one, the child contexts. */
+     * frames (window_cross_frame); without one, the child contexts. A
+     * removed frame's window has none of either, though its contexts stand
+     * until the host discards it (window_frame_at keeps the same rule). */
     if (d_frames_counted(proxy->context)) {
         DBrowsingContext *child;
         int found = window_cross_frame(ctx, proxy->context, key, desc != NULL, &child);
@@ -437,7 +439,8 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
         if (found && !child) return 1;
         if (found && window_child_given(proxy->context, child))
             return window_child_descriptor(ctx, desc, child, false);
-    } else for (DBrowsingContext *child = proxy->context->first_child; child; child = child->next_sibling) {
+    } else for (DBrowsingContext *child = proxy->context->frame_removed ? NULL : proxy->context->first_child;
+                child; child = child->next_sibling) {
         if (!child->name_length) continue;
         JSAtom name = JS_NewAtomLen(ctx, child->name, child->name_length);
         if (name == JS_ATOM_NULL) return -1;

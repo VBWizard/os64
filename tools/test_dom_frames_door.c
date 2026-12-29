@@ -2829,7 +2829,7 @@ static void door_reader_name_cases(door_settled_fn settled)
     door_run(page.realm,
         "assert(frames.length===4&&window.length===4,'four frames, three untouched');"
         "assert('f' in window&&'second' in window&&'far' in window,'untouched frames are named by their attribute');"
-        "assert(!('x' in window),'a cross-origin frame is not visible by name');",
+        "assert(!('x' in window),'a cross-origin frame whose iframe does not say its name is not named');",
         "frames door readers, names: length and has-checks on untouched frames");
     door_check(r.calls == 0, "frames door readers, names: counting and has-checks make nothing");
     door_run(foreign.realm,
@@ -2957,11 +2957,42 @@ static void door_reader_given_cases(door_settled_fn settled, bool hooked)
     door_run(page.realm, "assert(window.hers===document.querySelector('[name=hers]')&&window.far===undefined)",
         "frames door names given: and the name goes on giving the element");
     door_run(asker, "denied(()=>parent.hers)", "frames door names given: which another origin is not given");
+    door_run(page.realm, "const k=document.getElementById('k1');k.setAttribute('name','hers');assert(window.hers===window[1]);"
+        "k.setAttribute('name','far');assert(window.hers===document.querySelector('[name=hers]'))",
+        "frames door names given: unless the page writes that name on its iframe");
     door_run(far, "window.name='far'", "frames door names given: the child takes its attribute's name back");
     door_run(asker, "assert(parent.far===parent[1])", "frames door names given: and is given by it again");
     door_check(r.calls == 0, "frames door names given: every frame had its context");
     door_close(&page);
     door_check(settled(), "frames door names given: teardown returns every allocation");
+}
+
+/* A REMOVED FRAME'S WINDOW GIVES NO CHILD, by name or by index, to a page it
+ * is another origin to: its children's contexts stand until the host
+ * discards it, and go unseen until then. */
+static void door_reader_given_removed_case(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, "<!doctype html><html><head><title>holder</title></head><body>"
+        "<iframe id=outer name=outer></iframe></body></html>") && door_root(&page), "frames door removed names: parent");
+    os64_html_document_t *inside = NULL;
+    os64_dom_child_t outer = door_child_showing(&page, &page.b, "https://b.test/outer",
+        "<!doctype html><html><head><title>outer</title></head><body><iframe id=inner name=inner></iframe></body></html>", &inside);
+    os64_dom_context_t *context = os64_dom_context_create(page.cluster, page.context, outer.binding,
+        door_find(page.document->document, "outer"), "outer", &out).context;
+    os64_dom_child_t inner = door_child(&page, &page.b, "https://b.test/inner");
+    door_check(context && os64_dom_context_create(page.cluster, context, inner.binding,
+        door_find(inside->document, "inner"), "inner", &out).context, "frames door removed names: a frame in a frame");
+    DoorReader r = {.page = &page, .refuse = true};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door removed names: the hook, which hears of the removal");
+    door_run(page.realm, "const f=document.getElementById('outer'),w=f.contentWindow;"
+        "assert(w.inner!==undefined&&w.inner===w[0]&&'inner' in w,'given while the frame stands');f.remove();"
+        "denied(()=>w[0]);denied(()=>w.inner);denied(()=>'inner' in w);denied(()=>Object.getOwnPropertyDescriptor(w,'inner'));",
+        "frames door removed names: none once the frame is removed");
+    door_close(&page);
+    door_check(settled(), "frames door removed names: teardown returns every allocation");
 }
 
 static const char door_reader_html[] =
@@ -7844,6 +7875,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_reader_name_cases(settled);
     door_reader_given_cases(settled, false);
     door_reader_given_cases(settled, true);
+    door_reader_given_removed_case(settled);
     door_reader_removal_cases(settled);
     door_reader_nested_cases(settled);
     door_reader_move_cases(settled);
