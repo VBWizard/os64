@@ -7,7 +7,7 @@
  * (test_dom_notification.inc). */
 
 static void notification_asks_nothing_case(void) {
-    frames_load_page("<p id=out>-</p>","https://fixture.test/page",true);
+    fpic_page("<p id=out>-</p>");
     frames_scripts_settle();
     os64_work_id_t jobs=pool_ids;
     int sent=nfake_requests, pictures=g.page.npics;
@@ -23,7 +23,7 @@ static void notification_asks_nothing_case(void) {
     check(frames_js("window.kept=new Image();kept.src='/i.png'"),"notification: an Image of the icon's address");
     frames_scripts_settle();
     check(pool_ids!=jobs && g.page.npics==pictures+1,"notification: and that one is asked for");
-    frames_load_drop();
+    fpic_drop();
 }
 
 static void notification_cases(void) {
