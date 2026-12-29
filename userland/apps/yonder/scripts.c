@@ -3402,7 +3402,8 @@ static bool data_source(Item *it, const char *fallback)
 }
 
 // A `src` script's fetch, its address resolved against the document's base.
-// False when there is no address to fetch (an empty `src` among them): the
+// False when there is no address to fetch (an empty `src` among them, and a
+// data: one that cannot be read): the
 // caller fails the item, which then fires `error` at its element in its
 // turn, and runs nothing.
 static bool src_fetch(yonder_scripts_t *s, Item *it)
