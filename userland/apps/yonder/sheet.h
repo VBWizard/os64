@@ -27,8 +27,13 @@
 
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_SHEET
-    uint64_t page;                  // stylesheet table serial, or stable preload account ID
-    int32_t index;                  // stylesheet or preload entry within that owner
+    // A preload's alone (`preload`): its map's stable account ID, and its
+    // entry there. A sheet table's entry knows its job by the job's work ID
+    // instead (sheet_of_work): a table that replaces another takes over the
+    // jobs still out, and a job belongs to the pool until it is reaped, so
+    // the window writes nothing in it.
+    uint64_t page;
+    int32_t index;
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
     // The document's encoding: what a sheet that names none of its own is

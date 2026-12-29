@@ -943,6 +943,14 @@ mutants = [
      'else if (false && (k >= 0 || count == GARB_DECL_HELD)) {'),
     ('split-read-long-value-lost', 'scroll', 'style',
      'held = into == stack ? NULL : into;', 'held = NULL;'),
+    # The scroll position is read with the layout the host put off made.
+    ('scroll-is-read-before-its-layout', 'scroll', 'view',
+     '    if (magic <= V_PAGE_Y_OFFSET) {', '    if (false) {'),
+    ('every-view-member-asks-for-the-layout', 'scroll', 'view',
+     '    if (magic <= V_PAGE_Y_OFFSET) {', '    if (true) {'),
+    ('the-scrolls-layout-is-not-charged', 'scroll', 'view',
+     '        dom->view.scroll_current(dom->view.opaque, &cost);\n        d_provider_leave(dom);\n        charge(dom, cost.layouts, cost.elapsed_us);',
+     '        dom->view.scroll_current(dom->view.opaque, &cost);\n        d_provider_leave(dom);'),
     ('split-shorthand-as-alias', 'scroll', 'view',
      'if (name_at < 0 || garb_prop_shorthand_at(name_at)) return -1;', 'if (name_at < 0) return -1;'),
     # A background whose split is refused at its image leaves no longhand

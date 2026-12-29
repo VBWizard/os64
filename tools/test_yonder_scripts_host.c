@@ -5983,10 +5983,15 @@ static void loop_page(const char *rest) {
     stream_post_verdict(true,OS64_FETCH_OK,"");
     free(html);
 }
-/* Turns until one says there is nothing more to do now; false if the
- * stream never said so (a loop that rings itself for ever). */
+/* Turns until one says there is nothing more to do now, the page on screen
+ * laid out in each with the sheets that came to it; false if the stream
+ * never said so (a loop that rings itself for ever). */
 static bool loop_settle(void) {
-    for(int i=0;i<200;i++) if(!stream_turn() && !coming_turn() && !bodies_turn()) return true;
+    for(int i=0;i<200;i++) {
+        bool more=stream_turn() || coming_turn();
+        sheets_settle();
+        if(!more && !bodies_turn()) return true;
+    }
     return false;
 }
 /* The page arrived, and the shown page's turns until its `load` has run:
@@ -11162,8 +11167,9 @@ static void no_sheet_cases(void) {
     g.page.sheets_waiting=1;
     css_pictures(&g.page);
     check(g.page.npics==0,"no sheet: nothing is asked for while one is waited for");
-    yonder_sheet_job_t failed={.page=g.page.serial,.index=late->at};
-    sheet_arrived(&failed,NULL);
+    late->id=++pool_ids;
+    yonder_sheet_job_t failed={.kind=YONDER_JOB_SHEET};
+    sheet_arrived(late->id,&failed,NULL);
     check(g.page.sheets_waiting==0 && g.page.npics==1,
           "no sheet: the one waited for failed, and the picture is asked for");
     probe_drop();
@@ -16450,6 +16456,7 @@ static void style_preload_cases(void)
               "style preload: onload activation queues parsing without another fetch");
         check(style_worker_land("/s.css", false), "style preload: activation worker consumes retained bytes");
         script_turn();
+        sheets_settle();
         box = g.page.tree ? flow_box_for(g.page.tree, probe_id("box")) : NULL;
         check(box && box->rect.w == 160 && g.page.preloads->bytes == 0 && nfake_requests == 1,
               "style preload: image fits after activation and retained response storage is released");
@@ -16637,6 +16644,7 @@ static void style_preload_limits(void)
           "style preload: dropped body still delivers load and activation requests cache bytes");
     check(style_worker_land("/overflow.css",false),"style preload: overflow activation completes");
     script_turn();
+    sheets_settle();
     const flow_box_t *box=g.page.tree?flow_box_for(g.page.tree,probe_id("box")):NULL;
     check(box && box->rect.w==160 && nfake_requests==1,
           "style preload: activation after retention refusal applies cached CSS without another network fetch");
@@ -19499,6 +19507,7 @@ static void frames_scripts_settle(void) {
         }
         bool stepped=frames_load_turn();
         bool ran=script_turn();
+        sheets_settle();
         bool more=script_followup(false,false);
         if (!stepped && !ran && !more && nframe_jobs==0 && s_frame_queued==0) {
             uint64_t due=frames_view_waits();
@@ -22555,13 +22564,13 @@ static void frames_resource_cases(void) {
         frames_resources();
         const yonder_sheet_job_t *sj=frames_sheet_job("s.css");
         check(a!=NULL && a->load!=NULL && a->load->parser!=NULL && sj!=NULL && sheet_submits==submits+1 &&
-              os64_streq(sj->url,"https://fixture.test/s.css") && sj->page==a->serial &&
+              os64_streq(sj->url,"https://fixture.test/s.css") && a->nsheets==1 && a->sheets[0]->waiting &&
               frames_origin_is(&sj->request.origin,"https","fixture.test") &&
               frames_origin_is(&sj->hooks.metadata.origin,"https","fixture.test") &&
               os64_streq(sj->hooks.referrer,"https://fixture.test/f.html") &&
               a->way.model==NULL && frames_picture_out()==NULL && g.page.nsheets==0,
-              "frames resources: mid-parse, the sheet the parse has revealed is asked for under the frame's serial, "
-              "from its document; no model yet");
+              "frames resources: mid-parse, the sheet the parse has revealed is asked for from the frame's document "
+              "and waited for in its table; no model yet");
         a->frame_owed=false;
         check(sheet_land("s.css","p{color:red}") && a->nsheets==1 && a->sheets[0]->source!=NULL && a->frame_owed &&
               g.page.nsheets==0,
@@ -24866,6 +24875,8 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_sheet_failed.inc"
 #include "test_yonder_sheet_rules.inc"
 #include "test_yonder_sheet_disabled.inc"
+#include "test_yonder_sheets_together.inc"
+#include "test_yonder_sheets_handed.inc"
 #include "test_yonder_workers_page.inc"
 #include "test_yonder_workers_secure.inc"
 
@@ -25197,11 +25208,15 @@ int main(void)
     if (getenv("YONDER_SHEET_RULES_ONLY")) {
         /* The page's sheets alone: one that failed, on the record
          * (test_yonder_sheet_failed.inc), a `style`'s sheet following its
-         * rules (test_yonder_sheet_rules.inc), and a sheet turned off
-         * (test_yonder_sheet_disabled.inc). */
+         * rules (test_yonder_sheet_rules.inc), a sheet turned off
+         * (test_yonder_sheet_disabled.inc), sheets that arrive together
+         * (test_yonder_sheets_together.inc), and sheets still on their way
+         * at a rebuild (test_yonder_sheets_handed.inc). */
         sheet_failed_cases();
         sheet_rules_cases();
         sheet_disabled_cases();
+        sheets_together_cases();
+        sheets_handed_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"sheet rules: text released");
         check(live==0,"sheet rules: host heap empty");
@@ -25518,6 +25533,8 @@ int main(void)
     sheet_failed_cases();
     sheet_rules_cases();
     sheet_disabled_cases();
+    sheets_together_cases();
+    sheets_handed_cases();
     worker_page_cases();
     workers_secure_cases();
     geometry_publish_cases();

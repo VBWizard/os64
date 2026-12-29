@@ -1110,13 +1110,18 @@ static const char *rp_job_url(const RpJob *j) {
     return j->kind==YONDER_JOB_SCRIPT ? ((const yonder_script_job_t *)j->work.job)->url
                                       : ((const yonder_sheet_job_t *)j->work.job)->url;
 }
-/* The identity a script's or a sheet's job carries, which the kept index
- * records beside its address: a script's token, a sheet's
- * yonder_diag_sheet_identity, as the keeper writes it. */
+/* The identity of a script's or a sheet's job, which the kept index records
+ * beside its address: a script's token, a sheet's
+ * yonder_diag_sheet_identity, as the keeper writes it: a preload's place in
+ * its map, a stylesheet's in the table that waits for it now (0 when none
+ * does, whose answer goes nowhere). */
 static uint32_t rp_job_id(const RpJob *j) {
     if(j->kind==YONDER_JOB_SCRIPT) return ((const yonder_script_job_t *)j->work.job)->token;
     const yonder_sheet_job_t *s=j->work.job;
-    return yonder_diag_sheet_identity(s->index,s->preload);
+    if(s->preload) return yonder_diag_sheet_identity(s->index,true);
+    Page *owner=NULL;
+    const Sheet *sh=sheet_of_work(j->id,&owner);
+    return yonder_diag_sheet_identity(sh!=NULL ? sh->at : 0,false);
 }
 static bool rp_names(const RpEntry *e, const RpJob *j) { return rp_entry_is(e,j->kind,rp_job_url(j),rp_job_id(j)); }
 /* THE KEPT ORDER, when the answers come from a kept index (NULL when they
@@ -1410,6 +1415,7 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         more=coming_turn() || more;
         settled=settled && rp_workers_settle(NULL);
         more=script_turn() || more;
+        sheets_settle();
         settled=settled && rp_workers_settle(NULL);
         more=bodies_turn() || more;
         frame_close();

@@ -268,8 +268,6 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
     const yonder_sheet_t *response = entry->response;
     style_job_request(p, &sh->request,
                       response != NULL && !entry->body_dropped ? response->url : entry->url, job);
-    job->page = p->serial;
-    job->index = sh->at;
     job->input_present = !entry->body_dropped;
     if (response != NULL && job->input_present) {
         job->input_fetched = response->fetched;
