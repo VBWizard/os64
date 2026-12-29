@@ -9,8 +9,8 @@
  * link are told in their own cases too. Included by
  * test_yonder_scripts_host.c, whose helpers it uses. */
 
-/* A document that asks by the three doors a pool's job reads a file for
- * and a page is told nothing of but that it failed: a script, a font, and
+/* A document that asks by three doors whose jobs a case lands by hand, and
+ * of which a page is told nothing but that it failed: a script, a font, and
  * a worker's importScripts. `who` is in each address, so a job says whose
  * it is. No double quote, number sign or percent: it is a srcdoc's value,
  * a data: address and a template's text as it stands. */
@@ -180,8 +180,8 @@ static void door_askers(const char *html, const char *url, const door_asker_t *a
     door_end();
 }
 
-/* The doors that read no file for a network page before there was one rule
- * for them, each beside the file: page the same markup reads one for (or,
+/* The other ways a page can name a file, each asked by a page from the
+ * network beside the file: page the same markup reads one for (or,
  * `never`, that reads none either, as in Chrome). */
 typedef struct {
     const char *what, *html, *script;   // put in the page once it is there: its markup, then its script
@@ -194,6 +194,8 @@ static const door_shut_t kDoorsShut[]={
     {"a picture's srcset","<img srcset='file:///doors/p.svg 1x'>",NULL,"FAILED picture",false},
     {"a <picture>'s source","<picture><source srcset=file:///doors/p.svg><img></picture>",NULL,"FAILED picture",false},
     {"a background attribute","<table background=file:///doors/p.svg><tr><td>-</table>",NULL,"FAILED picture",false},
+    {"an image button's picture","<input type=image src=file:///doors/p.svg>",NULL,"FAILED picture",false},
+    {"a mask","<p style=\"mask-image:url(file:///doors/p.svg)\">-</p>",NULL,"FAILED picture",false},
     {"a video's poster","<video poster=file:///doors/p.svg width=90 height=60></video>",NULL,"FAILED picture",false},
     {"an SVG's use","<svg width=60 height=60><use href='file:///doors/p.svg#a'/></svg>",NULL,NULL,true},
     {"an SVG's image","<svg width=60 height=60><image href='file:///doors/p.svg' width=60 height=60 /></svg>",NULL,NULL,true},
@@ -202,6 +204,7 @@ static const door_shut_t kDoorsShut[]={
     {"a preloaded sheet","<link rel=preload as=style href=file:///doors/c.css>",NULL,
      "a preloaded style sheet: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/c.css",false},
     {"an iframe","<iframe src=file:///doors/h.html></iframe>",NULL,"local-file-refused",false},
+    {"an iframe that is a picture","<iframe src=file:///doors/p.svg></iframe>",NULL,"local-file-refused",false},
     {"a frame's location","<iframe id=f></iframe>","document.getElementById('f').contentWindow.location='file:///doors/h.html'",
      "local-file-refused",false},
     {"a srcdoc frame's own location","<iframe srcdoc=\"<script>location='file:///doors/h.html'</script>\"></iframe>",NULL,
@@ -213,6 +216,8 @@ static const door_shut_t kDoorsShut[]={
     {"a module","","var s=document.createElement('script');s.type='module';s.src='file:///doors/m.js';document.body.appendChild(s)",
      NULL,true},
     {"a worker's own script","","try{new Worker('file:///doors/m.js')}catch(e){}",NULL,true},
+    {"a beacon","","try{navigator.sendBeacon('file:///doors/t.txt','x')}catch(e){}",NULL,true},
+    {"a download link","<a id=a download href=file:///doors/t.txt>a</a>","document.getElementById('a').click()",NULL,false},
 };
 /* `markup` put at the end of the page on screen, then `script` run in it. */
 static bool door_put(const char *markup, const char *script) {
@@ -264,6 +269,29 @@ static void door_shut(void) {
     }
 }
 
+/* A worker's own fetch of a file, the worker being one either page may
+ * start (a data: address's). */
+static void door_worker_fetches(void) {
+    char what[160];
+    for (int file=0;file<2;file++) {
+        const char *who=file ? "a file: page" : "a page from the network";
+        door_begin("<p id=x>-</p>",file ? "file:///home/page.html" : "https://fixture.test/page");
+        int before=slurps;
+        check(door_put("","window.w=new Worker('data:text/javascript,1');"
+                       "w.onmessage=function(e){document.getElementById('x').textContent=e.data}"),"file door: the page starts a worker");
+        snprintf(what,sizeof(what),"file door: %s's worker is given its script",who);
+        check(script_land("data:text/javascript,1","fetch('file:///doors/t.txt').then(function(){postMessage('read')},"
+                          "function(){postMessage('refused')})"),what);
+        const char *said="";
+        for (int spin=0;spin<20000 && strcmp(said=frames_text_in(&g.page,"x"),"-")==0;spin++) {
+            (void)request_land("/t.txt"); windows_turn(); workers_turn(); (void)script_turn(); link_nap();
+        }
+        snprintf(what,sizeof(what),"file door: %s's worker fetches a file, and is refused it",who);
+        check(strcmp(said,"refused")==0 && slurps==before,what);
+        door_end();
+    }
+}
+
 /* A network address that answers with a file's: the job that followed it
  * opens nothing, whoever asked. */
 static void door_redirected(void) {
@@ -294,6 +322,7 @@ static void door_navigations(void) {
     static const struct { const char *what, *html, *script; bool goes; } kGo[]={
         {"its location","","location='file:///doors/h.html'",true},
         {"a link","<a id=a href=file:///doors/h.html>a</a>","document.getElementById('a').click()",true},
+        {"a link to a picture","<a id=a href=file:///doors/p.svg>a</a>","document.getElementById('a').click()",true},
         {"a form","<form id=a action=file:///doors/h.html></form>","document.getElementById('a').submit()",false},
         {"its refresh",NULL,NULL,true},
     };
@@ -307,7 +336,7 @@ static void door_navigations(void) {
             if (kGo[i].html!=NULL) check(door_put(kGo[i].html,kGo[i].script),"file door: the page goes");
             else refresh_if_declared();
             for (int k=0;k<8;k++) door_settle();
-            bool went=pool_work.job!=NULL || slurps!=before || door_tail(g.page.way.url,"/h.html");
+            bool went=pool_work.job!=NULL || slurps!=before || strstr(g.page.way.url,"/doors/")!=NULL;
             snprintf(what,sizeof(what),"file door: %s takes %s to a file: %s",kGo[i].what,
                      file ? "a file: page" : "a page from the network",goes ? "it goes" : "it stays");
             check(went==goes,what);
@@ -447,6 +476,7 @@ static void file_door_cases(void) {
     door_askers(DOOR_IN_FRAMES "<iframe id=f src=f.html></iframe><iframe id=y sandbox=allow-scripts src=y.html></iframe>"
                 DOOR_FONT("p"),"file:///home/page.html",kFile,sizeof(kFile)/sizeof(kFile[0]));
     door_shut();
+    door_worker_fetches();
     door_redirected();
     door_navigations();
     door_stays();
