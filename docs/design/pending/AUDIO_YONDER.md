@@ -693,21 +693,33 @@ above:
   reader; the rest waits on the pipe's backpressure.
 - **A seek far from the window asks for the bytes from there**: more than
   a quarter of a mebibyte past it, or anywhere before it, begins a new
-  window with `Range: bytes=N-` (the cache answers no Range request). A
+  window with `Range: bytes=N-` (the cache answers no such request). A
   seek a little past it waits for the fetch already bringing it. Whether
   the server answers ranges is its first answer's `Accept-Ranges: bytes`
-  (or any 206); a 206 whose `Content-Range` starts elsewhere fails the
-  load, and a Range request answered whole (200) is a server that has no
-  ranges after all: the window starts again at 0, and seeks past what has
-  come wait from then on, as they do on a server that never said it had
-  them. A part that ends before the resource does (a server that answers
-  ranges in pieces) is followed by a request for the rest. Every 206 must
+  (or any 206); a 206 whose `Content-Range` starts elsewhere, or that has
+  none, fails the load, and a request from past 0 answered whole (200) is
+  a server that has no ranges after all: the window starts again at 0, and
+  seeks past what has come wait from then on, as they do on a server that
+  never said it had them. A part that ends before the resource does (a
+  server that answers ranges in pieces) is followed by a request for the
+  rest; one whose server does not say how long the resource is
+  (`bytes 0-99/*`) is taken for all of it (DEBTS). Every 206 must
   be the same resource the kept bytes are: the first answer's ETag (else
   its Last-Modified) and length are kept, and an answer that differs fails
   the load ("The sound changed on the server") rather than splicing two
   files under an open decoder. `buffered` begins where the window does
   (`arrived_from` in the facts and the player's view), and the player
   shades only that run.
+- **The first request has a Range line too, `bytes=0-`**, under every
+  agent: Chrome 159 and Firefox 161 both send it (the frames-f3 kit's
+  `workerscope/cors`, `md1` and `mf1`), and a server that hears none may
+  not answer in parts at all. It asks for all of the resource, so unlike
+  any other Range request it uses the HTTP cache as a plain GET does
+  (`fetch_job.h`, `range_whole`): what is kept answers it, and what comes
+  is kept when it is whole, which a 206 is whose range is every byte
+  (stored as the 200 a request with no Range would have had). A 206 that
+  is less is not kept, and drops what was. A page's own `fetch()` with the
+  same line uses no cache.
 - **A seek over the network goes to an estimated byte.** FFmpeg's MP3
   reader seeks exactly by reading every byte before the target (an MP3
   has no index), which on a network is a download of everything up to
@@ -737,7 +749,7 @@ above:
   again; paused for ten seconds the fetch closes, and "Near what has
   arrived" resumes it with `Range: bytes=4587520-`, the window's end;
   with `--no-ranges` the same seek waits for the download and plays,
-  with no Range request made; with `--part 300000` (ranges in pieces)
+  with no request made for it; with `--part 300000` (ranges in pieces)
   the sound plays on across each piece's end, every next one asked from
   where the last stopped.
 
