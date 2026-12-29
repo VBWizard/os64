@@ -341,7 +341,32 @@ static void order_long_case(void) {
 /* The doors that end a parse otherwise (§ 4): each passes every stage. */
 static void order_doors_cases(void) {
     static const char loads[]=ORDER_PRELUDE ORDER_Q "</script><script defer src=/h1.js></script><p>y</p>";
+    /* A page the parser refuses to go on with, too deep: a whole page as far
+     * as it was read. */
+    static char deep[64*1024];
+    size_t n=(size_t)snprintf(deep,sizeof(deep),"%s",loads);
+    while(n+8<sizeof(deep)) n+=(size_t)snprintf(deep+n,sizeof(deep)-n,"<div>");
+    fake_fetch_reset();
+    load_open(deep);
+    order_is("a page cut short, ","timer, message and a deferred script",order_settle(0),"t0(l) m(l) rsc(i) js1(i) DCL(i) rsc(c) load(c)");
+    static char record[64*1024];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    check(strstr(record,"the page could not be read to its end")!=NULL,"load order: that page was cut short");
+    load_drop();
+    /* A page whose first script is a handler attribute's: its host is made
+     * once the page is whole. */
+    fake_fetch_reset();
+    load_open("<!DOCTYPE html><body onload=\"document.getElementById('out').textContent='load('+document.readyState+')'\"><p id=out>-</p>");
+    order_is("a page with no script, ","its onload attribute",order_settle(0),"load(complete)");
+    load_drop();
     if(!s_frames_switch) return;
+    /* A frame with no script, given a window when its page first asks. */
+    fake_fetch_reset();
+    load_open("<!DOCTYPE html><body><p id=out>-</p><iframe id=f srcdoc='<p>x</p>'></iframe>"
+              "<script>onload=function(){setTimeout(function(){document.getElementById('out').textContent="
+              "document.getElementById('f').contentDocument.readyState},20)}</script>");
+    order_is("in a frame with no script, ","asked for after its load",order_settle(0),"complete");
+    load_drop();
     /* A frame's load stopped mid-body: what was read is the document. */
     order_fetched_open();
     bool sent=order_frame_first(loads);
