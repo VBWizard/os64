@@ -18690,7 +18690,7 @@ static bool webfonts_newly_met(WebFonts *t, Page *p, const garb_font_face_t *fac
 // with no hint is fetched and known by its signature (webfont.c).
 static bool webfonts_readable(const garb_face_src_t *s)
 {
-    static const char *const kRead[] = {"truetype", "opentype", "woff", NULL};
+    static const char *const kRead[] = {"truetype", "opentype", "woff", "woff2", NULL};
     if (s->format == NULL)
         return true;
     for (int k = 0; kRead[k] != NULL; k++)

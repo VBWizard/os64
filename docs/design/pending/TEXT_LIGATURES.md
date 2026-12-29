@@ -69,13 +69,26 @@ that rule. A retained run requested `Google Symbols` and drew in
 `DejaVu Sans`. That fallback explains the visible names. The format check
 runs before fetch, so the skipped source produces no fetch error.
 
-[PILE3 S9b](PILE3.md#web-fonts-slice-s9) is a loading prerequisite for
-this rule. After WOFF2 support, verify that the face opens, supplies the
-glyphs and joins the names. This capture cannot establish the font's
-table profile or whether its substitutions work.
+### Live menu with WOFF2
 
-Yonder's `webfont.c` accepts plain SFNT and unwraps WOFF 1.
-`yonder.c` skips advertised WOFF2 and `make_sfnt` rejects a sniffed WOFF2.
+On 2026-12-29, build `9c27f9eef` fetched a 574,820-byte Google Symbols
+WOFF2. The profile frame recorded a failed source and a retained run
+using DejaVu Sans. The matching public Google Symbols v478 file
+(SHA-256 `2008387b34a0db5c53209bffd978121a6aa6cf3ea7d4ff059aa5fddd0fb5ef6c`)
+has a `FILL` axis from 0 to 1. The [S9b](PILE3.md#web-fonts-slice-s9)
+reader returned UNSUPPORTED for that file on the host.
+
+For a separate host check, FontTools instantiated the default `FILL=0`
+and repackaged the result as static WOFF2. At 24 px the production
+decoder and text engine produced one visible glyph with the expected ID
+for each of 5,143 required ligatures. The type 7 lookup wraps five
+type 4 subtables. Together they use 65,328 of the 65,536 input components
+allowed per plan. Recheck that margin when testing another font version.
+The signed-in menu still needs verification of the selected face,
+spacing and actions after variable fonts are supported.
+
+Yonder's font worker accepts plain SFNT and unwraps WOFF 1 and static
+WOFF2. The resolver skips `woff2-variations`.
 The FreeType port rejects collections, `fvar` and CFF2. If the page has
 no usable source, record that as a separate loading dependency
 ([PILE3 web fonts](PILE3.md#web-fonts-slice-s9)). A CSS range excluding
@@ -334,12 +347,24 @@ for f in sys.argv[1:]:
 ### Guest page
 
 Put `tools/pages/ligatures.html`, the digest-checked TTF as `ligatures.ttf`
-and its WOFF copy in the same directory. Build the latter with
-`python3 -I tools/pages/sfnt_to_woff.py ligatures.ttf ligatures.woff`.
+and its two WOFF copies in the same directory. Generate the second
+copy with FontTools 4.69.1 and Brotli 1.2.1.
+
+```sh
+python3 -I tools/pages/sfnt_to_woff.py ligatures.ttf ligatures.woff
+python3 -c 'from fontTools.ttLib.woff2 import compress; compress("ligatures.ttf", "ligatures.woff2")'
+```
+
+The WOFF2 copy is 128,380 bytes, SHA-256
+`edced02982f08040235c666a023485b13b846ba954211fb3f25aa169e553aeb6`.
+In QEMU at 100%, the three rows showed the same icons. With the gallery
+inside an iframe, the record showed `SymbolsW2: open WOFF2 (128380 bytes)`
+and `SymbolsW2 -> Material Icons (joined ASCII)`.
+
 Keep the [upstream license](https://github.com/google/material-design-icons/blob/master/LICENSE)
 with redistributed copies. The offline host suites need neither download.
 
-In QEMU the two rows matched at 90%, 100% and 125%. Chrome 159 at
+In the SFNT and WOFF 1 check the two rows matched at 90%, 100% and 125%. Chrome 159 at
 830 px wide showed the same icon order and spacing, 32 px gear and
 256 px blank control as the guest at 100%. The prose was readable in
 both, with small differences in text metrics. Turning off common
@@ -400,7 +425,7 @@ Unicode column. All 239 rows matched in both the unpacked WOFF and the
 site's TrueType alternative. With features off, the first four names
 gave 5, 4, 3 and 9 placements respectively. On hardware, the independent
 visual check of the live page passed for every symbol. Google Symbols
-acceptance remains open for S9b.
+acceptance remains open for variable fonts.
 
 ## Implementation board
 
@@ -420,9 +445,10 @@ acceptance remains open for S9b.
 | L3.4 Round-trip computed `font-variant`. ADDED 2026-12-29 after review found an invalid shorthand could drop a ligature opt-out | Verified on host and in QEMU | #1089 |
 | L4 Product proof | In progress | #1089 |
 | L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | #1089 |
-| L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu blocked on S9b | #1089 |
+| L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu blocked on variable fonts | #1089 |
 | L4.3 Measure full layout before and after with real fonts. ADDED 2026-12-29 for review of heavy-page cost | Verified locally | #1089 |
 | L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Verified on hardware, WOFF2 skipped and DejaVu Sans used | #1089 |
 | L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | #1089 |
 | L4.6 Prioritize sources for sampled families across frames. ADDED 2026-12-29 because 73 faces in an earlier frame exhausted the source report before the menu | Passed on host and in QEMU | #1089 |
 | L4.7 Check an independent live icon font. ADDED 2026-12-29 to verify standard ligatures while the profile menu awaits WOFF2 | Passed on hardware, in QEMU and on host | #1089 |
+| L4.8 Identify the remaining menu dependency. ADDED 2026-12-29 because the frame fetched WOFF2 and still fell back | Variable face confirmed on host, static instance passed | #1091 |

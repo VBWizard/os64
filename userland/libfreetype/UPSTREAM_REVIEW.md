@@ -82,8 +82,7 @@ The compiled source inventory is in `sources.mk`: the font engine plus
 `ftstroke.c`, `ftglyph.c` and `ftbitmap.c` for the geometry adapter.
 `src/base/ftsystem.c` is imported but NOT compiled: `port/ftsystem.c` replaces
 it, which is upstream's documented arrangement (`docs/CUSTOMIZE` §III).
-`base/ftbbox.c` and `ftmm.c` are not compiled: the adapters do not call those
-entry points. `ftglyph.c` and `ftbitmap.c` satisfy the stroker's glyph-helper
+`base/ftbbox.c` supplies outline bounds. The port omits `ftmm.c`. `ftglyph.c` and `ftbitmap.c` satisfy the stroker's glyph-helper
 link dependencies; the operation tables do not expose bitmap manipulation.
 
 ## Upstream fixes since the tag
@@ -100,9 +99,8 @@ would be new attack surface accepted to get fixes for old surface.
 
 ### Backported patches in `patches/`
 
-The patches address memory safety and integer arithmetic in the font port
-and geometry backend. Each patch file is upstream's own `.patch` with its
-commit SHA in the header; the import manifest records the resulting bytes.
+Upstream backports preserve the original commit SHA in their headers.
+The manifest records these patches and the local adaptation separately.
 
 | Patch | Upstream | What it fixes |
 |---|---|---|
@@ -118,10 +116,34 @@ commit SHA in the header; the import manifest records the resulting bytes.
 | 0010 | `b08a2eb` | `autofit/afgsub.c` `af_validate_coverage`: unsigned counters |
 | 0011 | `0db9eca` | `truetype/ttgload.c` `TT_Load_Simple_Glyph`: unsigned point counts |
 | 0012 | `5c79d6c` | `base/ftstroke.c` `FT_Stroker_EndSubPath`: empty subpath guard; the geometry proof reproduced null-pointer arithmetic under UBSan before this backport |
+| 0013 | `dd5a2c3` | Use the reconstructed glyph length in the table directory and its consistency check. |
 
 The first four are the Adobe CFF charstring interpreter, which runs a stack
 machine out of every `.otf` file this backend opens; they are the most
 directly reachable of the set.
+
+### WOFF2 source selection, 2026-12-29
+
+The post-tag histories of `src/sfnt/sfwoff2.c` and `woff2tags.c` through
+December 29 showed one change, [dd5a2c3](https://github.com/freetype/freetype/commit/dd5a2c3f20cbef64106561d1c4a83da67bb92efb).
+Patch 0013 backports it. The WOFF fix `656cb77` below concerns WOFF 1.
+
+Local patch 0014 checks the signature and static single-face policy at
+the reader entry, uses the WOFF2 minimum directory record size, and
+runs the Brotli stream API with the engine allocator. The reader must
+consume the compressed block and fill the directory-sized buffer.
+[WOFF2 §§3–5](https://www.w3.org/TR/WOFF2/) distinguish these sizes
+from the reconstructed SFNT. The ordinary SFNT module has Brotli disabled.
+`port/woff2.c` builds the reader separately for the worker operation.
+
+[Google Brotli 1.2.1](https://github.com/google/brotli/releases/tag/v1.2.1)
+is MIT licensed. `tools/import_brotli.py` checks the archive pin and
+`brotli/manifest.json` records the common and decoder sources and their
+headers. The target's compat layer refuses default heap allocation.
+`c/dec/state.c` enables adaptive ring-buffer allocation. The stripped
+library grew from 531,064 to 720,120 bytes on the integration build,
+including the static dictionary. The two exported getters and lack of
+dynamic dependencies are unchanged.
 
 ### Not backported, and why
 
@@ -153,7 +175,7 @@ listed above. The configuration rationale follows below.
   module list. A fix whose subject does not say what it touches could have
   been miscategorised.
 - **Allocation is bounded; CPU time is not.** The engine's memory cap is
-  enforced at every allocation, and the harness proves the engine survives a
+  enforced for engine allocations, and the harness proves the engine survives a
   refusal at each. Nothing here bounds how long a pathological outline can
   spend in the rasterizer. `TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES` — upstream's
   only work limit — governs the bytecode interpreter, which is off. Malformed

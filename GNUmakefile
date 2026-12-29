@@ -564,7 +564,7 @@ SYSTEM_CONFIG := $(addprefix etc/,husk.rc logd.conf os64get.conf hosts crontab \
                  mouse.conf icons.conf roam.conf file-associations.conf bootenv.conf \
                  sshd.conf vncd.conf fonts.conf porter.conf)
 BOOT_MODULES := $(wildcard external/*)
-SYSTEM_LICENSES := $(foreach n,libjpeg-turbo libwebp libpage-numeric freetype unicode \
+SYSTEM_LICENSES := $(foreach n,libjpeg-turbo libwebp libpage-numeric freetype brotli unicode \
                      libmath speexdsp ffmpeg big-buck-bunny android-sbc public-suffix-list v8,$(n).txt:license/$(n)-LICENSE) \
                    intel-bluetooth.txt:$(BT_FIRMWARE_LICENSE) intel-wifi.txt:$(WIFI_FIRMWARE_LICENSE) \
                    quickjs.txt:$(QUICKJS_LICENSE) \

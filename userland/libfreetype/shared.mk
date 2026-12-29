@@ -35,9 +35,9 @@ ifeq ($(filter -fno-tree-loop-distribute-patterns,$(FREETYPE_FLAGS)),)
 $(error FreeType private runtime requires -fno-tree-loop-distribute-patterns)
 endif
 
-# Upstream's sources want FT2_BUILD_LIBRARY; the port must NOT have it — the
-# adapter is a CONSUMER of the public headers, and building it as library
-# internals would let it reach past the interface it is supposed to hide.
+# FreeType modules need FT2_BUILD_LIBRARY. The reconstruction unit in
+# port/woff2.c opts in locally. The operation tables use public headers.
+# Keep the decoder's private C library shims off FreeType's include path.
 #
 # The -Wno- pair applies to UPSTREAM FILES ONLY, and only because trimming the
 # module set leaves locals behind that a fuller build uses: with the bytecode
@@ -49,7 +49,8 @@ $(OBJ)/freetype/libfreetype/%.c.o: libfreetype/%.c libfreetype/shared.mk \
         libfreetype/port/os64_ftoption.h libfreetype/port/os64_ftmodule.h \
         libfreetype/port/os64_ftstdlib.h libfreetype/port/ft2build.h
 	@mkdir -p "$(dir $@)"
-	$(CC) $(FREETYPE_FLAGS) $(if $(findstring /upstream/,$<),$(FREETYPE_UPSTREAM_FLAGS)) -c $< -o $@
+	$(CC) $(FREETYPE_FLAGS) $(if $(findstring /upstream/,$<),$(FREETYPE_UPSTREAM_FLAGS)) \
+	    $(if $(findstring /brotli/,$<),-Ilibfreetype/port/compat) -c $< -o $@
 
 $(OBJ)/freetype/libfreetype/%.S.o: libfreetype/%.S libfreetype/shared.mk
 	@mkdir -p "$(dir $@)"

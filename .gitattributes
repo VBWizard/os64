@@ -23,3 +23,8 @@ userland/libjs/patches/*.patch -text -whitespace
 
 # A PDF's cross-reference table is byte offsets and rows of a fixed width.
 *.pdf binary
+
+# Keep the pinned decoder and the context lines of the FreeType diffs intact.
+userland/libfreetype/brotli/** -text -whitespace linguist-vendored
+userland/libfreetype/patches/*.patch -text -whitespace
+userland/libfreetype/fixtures/*.woff2 binary

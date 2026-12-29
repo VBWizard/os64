@@ -2494,7 +2494,7 @@ Chrome's gets WOFF2, yonder's own (`yonder/1.0 (os64)`) TrueType — so
 the Settings window's Chrome preset is a WOFF2 reader's or nothing.
 danlegt's six faces are `.ttf`.
 
-### What is there
+### Starting point before S9
 
 Nothing of web fonts, and most of what they need. libgarb reads an
 `@font-face` for its family name alone and counts it skipped
@@ -2668,51 +2668,30 @@ two-byte header and Adler-32 — is HOISTED into libgzip as the zlib door
 beside the raw one, and libpng calls it, in this slice: the unwrapper
 does not become the tree's second private copy of it.
 
-**WOFF2.** FreeType's own reader, which reconstructs the transformed
-tables, with Google's Brotli decoder vendored beneath it. Not "beside
-it, with the option on": `woff2_decompress` calls the one-shot
-`BrotliDecoderDecompress`, whose state takes no allocator, so every
-allocation it makes goes to libc `malloc` — and libfreetype.so is a
-leaf with no `DT_NEEDED`, built `--no-undefined`, whose port POISONS
-`malloc` so that no process-wide heap reaches the engine. So the port
-carries a PATCH to `woff2_decompress`:
-`BrotliDecoderCreateInstance(alloc, free, stream->memory)` and
-`BrotliDecoderDecompressStream` over the whole input into a buffer of
-exactly the declared size, with two thunks over `FT_Memory`'s alloc and
-free. Brotli's working set is then charged to the engine's budget; a
-refused allocation surfaces as FreeType's `Out_Of_Memory`, so the
-backend's allocation accounting and the host harness's denial sweep
-reach inside the decoder; and a stream longer than `totalSfntSize`
-declares (`NEEDS_MORE_OUTPUT` with the buffer full) is `Invalid_Table`,
-which is what the one-shot's length check meant. It is the port's FIRST
-os64-authored patch — `patches/` holds upstream's own fixes by SHA, and
-the README's policy row changes with it. Brotli's `<stdlib.h>` and
-`<string.h>` map onto `ftport_*` through compat headers under `port/`
-(libwebp's and libjpeg's `port/compat/` are the precedent), built under
-the leaf's own flags (`-fno-builtin -fno-tree-loop-distribute-patterns
--fvisibility=hidden`), with nothing new in `exports.map`. Brotli is
-pinned as FreeType is — version, archive sha256 and per-file digests in
-the import tool and `manifest.json`, `--verify` re-hashing them, the
-decoder's `c/common` and `c/dec` only, no encoder — its MIT licence
-recorded beside FreeType's; its 122 KB static dictionary lands in
-`.rodata`, and the library's growth is said. The post-tag
-`sfwoff2.c` and `woff2tags.c` fixes UPSTREAM_REVIEW skipped as "modules
-this build does not compile" are walked again by the audit's own
-method, since this build compiles them. A variable face that arrives
-without its hint is refused before the decode: WOFF2's table directory
-is not compressed, and names `fvar`.
+**WOFF2.** The worker creates a scratch engine and calls the optional
+`unwrap_woff2` backend operation. FreeType's ordinary face loader keeps
+its Brotli option off. The port builds the WOFF2 reader separately in
+`port/woff2.c`, with the adapter and patches documented in
+[UPSTREAM_REVIEW.md](../../../userland/libfreetype/UPSTREAM_REVIEW.md#woff2-source-selection-2026-12-29).
+The reader checks the single-face flavor and rejects `fvar` and `CFF2`
+in the cleartext directory before calling Brotli. This also catches a
+variable face delivered without a format hint.
 
-**What it costs.** At most 256 faces a page known; each face's SFNT
-once in the text context however many sizes draw it, the containers
-unwrapped on the worker and let go there. The worker's transient for a
-WOFF2 face: the compressed bytes, Brotli's ring buffer — the smallest
-power of two holding the output when its canny allocation is on
-(`BrotliCalculateRingBufferSize`; whether `BrotliDecoderStateInit` turns
-it on by default is checked against `c/dec/state.c` when it is
-vendored), so a 40 KB Latin face is no 16 MiB window — the glyf and loca
-rebuild buffers, and the SFNT, up to `WOFF2_DEFAULT_MAX_SIZE` (30 MiB).
-The record says each face: fetched, from which `src`, its format, its
-open time, refused and why.
+The decoder uses `BrotliDecoderCreateInstance` with callbacks over
+`FT_Memory`. The stream must consume the compressed block and emit the
+sum of the directory's transformed lengths. The header's
+`totalSfntSize` estimates a different quantity, the reconstructed SFNT.
+The size of a reconstructed `glyf` table may differ from its original
+length ([WOFF2 §§3–5](https://www.w3.org/TR/WOFF2/)).
+
+**What it costs.** At most 256 faces a page known. The text context keeps
+one SFNT per content across sizes. A font job reserves 192 MiB for a
+32 MiB input, a 128 MiB scratch engine and a 32 MiB independent result.
+Within the scratch budget the reader limits transformed data to 64 MiB
+and uses `WOFF2_DEFAULT_MAX_SIZE` (30 MiB) for SFNT writes. Brotli
+enables adaptive ring-buffer sizing. The worker frees the engine before
+returning. The page owns the result until it opens or discards it.
+The record reports the source, container and failures.
 
 ### Slices
 
@@ -2735,6 +2714,45 @@ Brotli vendored and pinned, the port's patch, the backend's verb, the
 audit rows walked again; then the Chrome preset, and the 24 hosts that
 serve nothing else, draw their faces — S9b's page uses the preset.
 
+| S9b task | Status | PR |
+|---|---|---|
+| S9b WOFF2 static web fonts | Done | #1091 |
+| S9b.1 Pin Brotli, review and port the FreeType reader | Done | #1091 |
+| S9b.1a Backport dd5a2c3. ADDED 2026-12-29 because upstream corrected reconstructed glyph lengths after the pin | Done | #1091 |
+| S9b.2 Add the optional backend operation and bound scratch memory | Done | #1091 |
+| S9b.3 Select and decode sources in Yonder and its frames | Done | #1091 |
+| S9b.4 Verify licensed fixtures, allocation recovery and native build | Done | #1091 |
+| S9b.5 Check the guest gallery and live pages on hardware | Passed | #1091 |
+| S9b.6 Test transformed `hmtx` reconstruction. ADDED 2026-12-29 because the four fixtures use untransformed metrics ([review](https://github.com/VBWizard/os64/pull/1091#discussion_r5090710110)). Check advances and side bearings for flags 1, 2 and 3, and rejection of flags 0 and a truncated array. | Deferred to variable WOFF2 | — |
+
+The S9b guest checks use the Chrome on Windows preset. Open
+`tools/pages/ligatures.html` with the [three Material Icons copies](TEXT_LIGATURES.md#guest-page).
+The WOFF2 row should match the other two. Open `/tests/pages/woff2-live.html`
+in the guest or serve it over HTTP with `tools/pages_serve.py`. Both routes
+loaded Material Icons (128,352 bytes) and Inconsolata (17,664 bytes)
+as WOFF2 from Google Fonts in the December 29 QEMU run. The stylesheet's
+unsupported `direction` property was reported separately.
+
+On 2026-12-29 one QEMU guest stopped responding after closing the
+kudakurage.com WOFF 1 page. Yonder had exited with status 0. A fresh
+guest repeated the visit, exit and sync, then passed `fonttest` and
+`texttest`. The cause remains unknown.
+
+The hardware check on build `9c27f9eef` passed the local WOFF2 icon row,
+the live Google Fonts page, the [Materialize gallery](https://materializecss.com/icons.html)
+and the [MDN typography example](https://mdn.github.io/learning-area/css/web-fonts/web-font-finished.html).
+QEMU records confirmed that Materialize opened Material Icons and MDN
+opened Cicle Fina and Zantroke as WOFF2. The signed-in Google menu
+still falls back because its [Google Symbols face is variable](TEXT_LIGATURES.md#live-menu-with-woff2).
+
+The [layout benchmark](TEXT_LIGATURES.md) on `wikipedia-html.html`
+used six alternating pairs of runs with six warm layouts per process.
+Median CPU time was 53.16 ms before S9b and 52.33 ms with it.
+The middle halves overlapped (52.58–54.05 ms and 52.01–53.49 ms).
+Both produced 7,098 runs, 81,751 glyphs and 197 Latin f ligatures.
+This measures layout with an open face. Network and reconstruction
+costs are outside the timing.
+
 ### Booked
 
 | Debt | Why it waits | Trigger |
@@ -2742,7 +2760,8 @@ serve nothing else, draw their faces — S9b's page uses the preset.
 | `font-variant: small-caps` | 6 declarations on 2 census hosts: a face's small capitals, or capitals made smaller, split a run by case at another size | a page whose small capitals matter |
 | Synthetic bold and oblique (04-web-faces) | a family with only a regular face draws its bold regular | a page that asks a weight its faces lack and looks wrong for it |
 | Weights between 400 and 700, and `font-stretch` | the resolver is asked bold or not; stretch, first in Fonts 4's order, is not read | a page whose 300 or 500 or condensed face matters |
-| Variable fonts (`fvar`) and collections | the backend refuses them; 12 census faces are variable | a page that serves only a variable face |
+| Variable fonts (`fvar`) | The backend refuses them. Twelve census faces are variable. | Triggered by the Google profile menu's Google Symbols face (`FILL` axis). |
+| Font collections | The backend accepts single faces. | A page that requires a collection. |
 | `font-display` honoured — `block` and `optional` | yonder swaps every face (above) | a page that is worse for it |
 | Ligatures beyond the [Western GSUB profile](TEXT_LIGATURES.md) | Static Material Icons works through `rlig`. Contextual rules, lookup flags and script-specific shaping are outside this profile | a face requiring those rules |
 | Faces kept open across pages — keyed by address and content, so a page visited again (danlegt, Chris's check-out page) neither unwraps nor opens its faces again | the disk cache already keeps the bytes across visits and boots (CACHE.md), so what repeats is milliseconds a page, not a download | a session whose page loads measure the faces' open time worth keeping |
@@ -2780,15 +2799,15 @@ laid out before it was shown laid out again on screen to learn its
 faces, with a linked sheet's face resolved against the sheet; style then
 weight choosing the one face each ask wants, italic falling to normal; a
 composite's latest rules all wanted, later first; a range the text does
-not meet not fetched and one it meets fetched; `format('woff2')` passed
-over; a failed file on the record and the next source wanted; bytes the
+not meet not fetched and one it meets fetched; `woff2-variations` skipped
+and `woff2` selected; a failed file on the record and the next source wanted; bytes the
 engine refuses failing too; at most four files out; eight faces and a
 name written twice still one list a layout takes; another page drawing
 none of the shown page's faces; a stale arrival let go; leaving
 cancelling and clearing; `MISSING font` for a family nothing serves and
 not for the system's own name. The worker's own suite
 (`tools/test_webfont_host.sh`): a file read, an SFNT and a WOFF fetched,
-a broken WOFF, a WOFF2, bytes that are no font, an error's body, an empty
+a broken WOFF, valid and truncated WOFF2, bytes that are no font, an error's body, an empty
 reply, a failed and a cancelled fetch, each to its reason, and every
 allocation refused in turn with nothing leaked. WOFF's container is os64's own code, not FreeType's, so its
 walk is the unwrapper's own (`tools/test_font_unwrap_host.sh`, S9a): WOFF
@@ -2801,15 +2820,15 @@ libgzip's zlib door against Python's zlib across chunk shapes with each
 part of its container broken, and libpng's own suite on it unchanged.
 WOFF2 (S9b) is FreeType's reader, so it goes through
 `tools/test_freetype_host.py`'s own walk — truncation at its ten
-lengths, the byte-by-byte corruption sweep, and allocation denial
-requiring recovery with no leak — with WOFF2 fixtures made from the four
-licensed faces, their derivation recorded as `fixtures/FIXTURES.md`
-records the rest; the host has neither `woff2_compress` nor Python's
-`brotli`, so the fixture generator is S9b's to bring.
+lengths, byte checks of the signature and file length, transformed
+length mismatches, and allocation denial requiring recovery with no leak.
+The four licensed WOFF2 fixtures and generator are recorded in
+`userland/libfreetype/fixtures/FIXTURES.md`. Compare glyph indices,
+metrics and rendered coverage with the original faces.
 Brotli's and FreeType's fuzzing upstream (OSS-Fuzz) is support, not the
 proof. In the guest, `tools/pages/pile3-fonts.html` (its fonts put beside it by
 `tools/pages/fonts.sh`): a `.otf`, a `.woff`, a face in two
-`unicode-range` halves, a `woff2` source passed over, a face never
+`unicode-range` halves, a variable source passed over, two WOFF2 faces, a face never
 served, a range the page never uses, a family with no face and the
 system's own family by name, each beside its name; then danlegt and a Google
 Fonts page on the P5, by yonder's own agent (S9a) and the Chrome preset

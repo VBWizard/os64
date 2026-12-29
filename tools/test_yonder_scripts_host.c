@@ -13095,7 +13095,7 @@ static void webfont_cases(void) {
     s_faces.text=probe_text;
     bool had_ranges=s_ranges;
     s_ranges=true;
-    web_page_scripted("<style>@font-face{font-family:Joined;src:url(join.ttf)}"
+    web_page_scripted("<style>@font-face{font-family:Joined;src:url(join.woff2) format('woff2')}"
              "body{font:16px Joined}#off{font-feature-settings:'liga' off}"
              "#variant{font-variant:no-common-ligatures}#space{letter-spacing:1px}"
              "#on{font-variant-ligatures:none;font-feature-settings:'liga' 0,'liga' on}"
@@ -13112,7 +13112,7 @@ static void webfont_cases(void) {
              "el.style.fontFeatureSettings='\"liga\" on';width(12);"
              "if(el.textContent!=='fi')throw Error('source changed');</script>",true);
     check(fi_run("plain",2,8),"ligatures: fallback before font arrival");
-    check(font_land_bytes("join.ttf",flow_test_ligatures,sizeof(flow_test_ligatures),NULL),
+    check(font_land_bytes("join.woff2",flow_test_ligatures,sizeof(flow_test_ligatures),NULL),
           "ligatures: the page face lands");
     pictures_settle();
     check(fi_run("plain",1,12) && fi_run("wrap",1,12),"ligatures: replacement survives emergency wrap");
@@ -14003,7 +14003,7 @@ static void webfont_cases(void) {
         for(int i=0;i<30;i++) {
             at+=(size_t)snprintf(page+at,sizeof(page)-at,"url(");
             for(int k=0;k<120;k++) page[at++]='a';
-            at+=(size_t)snprintf(page+at,sizeof(page)-at,"%d.woff2) format('woff2'),",i);
+            at+=(size_t)snprintf(page+at,sizeof(page)-at,"%d.woff2) format('woff2-variations'),",i);
         }
         snprintf(page+at,sizeof(page)-at,"url(last.ttf)}p{font-family:Web}</style><p>hello");
         web_page(page);
@@ -14090,14 +14090,14 @@ static void webfont_cases(void) {
     web_drop();
     /* A format() yonder does not read is passed over; a failed file sends
      * the next layout to the next source. */
-    web_page("<style>@font-face{font-family:Web;src:url(a.woff2) format('woff2'),url(b.ttf),url(c.ttf)}"
+    web_page("<style>@font-face{font-family:Web;src:url(a.woff2) format('woff2-variations'),url(b.woff2) format('woff2'),url(c.ttf)}"
              "p{font-family:Web}</style><p>hello");
-    check(s_web.nfiles==1 && web_file("https://fixture.test/b.ttf")==0,
+    check(s_web.nfiles==1 && web_file("https://fixture.test/b.woff2")==0,
           "web fonts: an unread format is passed over unfetched");
-    check(font_land("b.ttf",NULL,"HTTP 404") && s_web.files[0].state==WF_FAILED && s_web.moved,
+    check(font_land("b.woff2",NULL,"HTTP 404") && s_web.files[0].state==WF_FAILED && s_web.moved,
           "web fonts: a failed file");
     yonder_diag_render(g.page.diag,record,sizeof(record));
-    check(strstr(record,"FAILED font-fetch: https://fixture.test/b.ttf: HTTP 404")!=NULL,
+    check(strstr(record,"FAILED font-fetch: https://fixture.test/b.woff2: HTTP 404")!=NULL,
           "web fonts: the failure is on the record");
     pictures_settle();
     check(web_file("https://fixture.test/c.ttf")==1 && s_web.files[1].state==WF_WAITING,
@@ -14106,7 +14106,7 @@ static void webfont_cases(void) {
           "web fonts: bytes the engine will not open fail too");
     diag_fonts(&g.page);
     yonder_diag_render(g.page.diag,record,sizeof(record));
-    check(strstr(record,"\nfont face 1: Web 400 normal: format(woff2) not read: a.woff2; https://fixture.test/b.ttf failed; "
+    check(strstr(record,"\nfont face 1: Web 400 normal: format(woff2-variations) not read: a.woff2; https://fixture.test/b.woff2 failed; "
                         "https://fixture.test/c.ttf failed\n")!=NULL,
           "web fonts: the record walks a face's sources to where it stands");
     web_drop();
@@ -14444,7 +14444,7 @@ static void webfont_cases(void) {
     /* Rules that differ only by where an address ends and its format()
      * begins are different rules: one is readable, the other not. */
     {
-        garb_face_src_t cut={GARB_FACE_URL,"font.",5,"woff2",5}, whole={GARB_FACE_URL,"font.woff2",10,NULL,0};
+        garb_face_src_t cut={GARB_FACE_URL,"font.",5,"woff2-variations",16}, whole={GARB_FACE_URL,"font.woff2-variations",21,NULL,0};
         garb_font_face_t a={.family="F",.family_len=1,.src=&cut,.nsrc=1,.weight_min=400,.weight_max=400};
         garb_font_face_t b=a;
         b.src=&whole;
@@ -14472,7 +14472,7 @@ static void webfont_cases(void) {
      * yonder cannot read moves nothing when met. */
     web_page("<!doctype html><style>"
         "@font-face{font-family:Web;src:url(cjk.ttf);unicode-range:U+4E00-9FFF}"
-        "@font-face{font-family:Web;src:url(cyr.woff2) format(\"woff2\");unicode-range:U+0400-04FF}"
+        "@font-face{font-family:Web;src:url(cyr.woff2) format(\"woff2-variations\");unicode-range:U+0400-04FF}"
         "p{font-family:Web}</style>"
         "<p id=late>latin only</p><p id=still>still here</p><p>padding</p><p>padding</p>");
     check(web_file("https://fixture.test/cjk.ttf")<0 && nfont_jobs==0,

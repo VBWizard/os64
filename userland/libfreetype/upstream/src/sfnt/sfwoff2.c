@@ -304,31 +304,50 @@
   }
 
 
+  static void*
+  woff2_alloc( void* opaque, size_t size )
+  {
+    FT_Memory memory = (FT_Memory)opaque;
+
+    if ( !size || size > FT_LONG_MAX )
+      return NULL;
+    return memory->alloc( memory, (FT_Long)size );
+  }
+
+
+  static void
+  woff2_free( void* opaque, void* block )
+  {
+    FT_Memory memory = (FT_Memory)opaque;
+
+    if ( block )
+      memory->free( memory, block );
+  }
+
+
   static FT_Error
-  woff2_decompress( FT_Byte*        dst,
+  woff2_decompress( FT_Memory       memory,
+                    FT_Byte*        dst,
                     FT_ULong        dst_size,
                     const FT_Byte*  src,
                     FT_ULong        src_size )
   {
-    /* this cast is only of importance on 32bit systems; */
-    /* we don't validate it                              */
-    FT_Offset            uncompressed_size = (FT_Offset)dst_size;
+    size_t               in_left = src_size, out_left = dst_size;
     BrotliDecoderResult  result;
+    BrotliDecoderState*  state;
 
+    state = BrotliDecoderCreateInstance( woff2_alloc, woff2_free, memory );
+    if ( !state )
+      return FT_THROW( Out_Of_Memory );
 
-    result = BrotliDecoderDecompress( src_size,
-                                      src,
-                                      &uncompressed_size,
-                                      dst );
-
-    if ( result != BROTLI_DECODER_RESULT_SUCCESS ||
-         uncompressed_size != dst_size           )
-    {
-      FT_ERROR(( "woff2_decompress: Stream length mismatch.\n" ));
+    /* The directory sizes the transformed stream.  totalSfntSize is
+     * an estimate for the separate SFNT reconstructed from it. */
+    result = BrotliDecoderDecompressStream( state, &in_left, &src,
+                                           &out_left, &dst, NULL );
+    BrotliDecoderDestroyInstance( state );
+    if ( result != BROTLI_DECODER_RESULT_SUCCESS || in_left || out_left )
       return FT_THROW( Invalid_Table );
-    }
 
-    FT_TRACE2(( "woff2_decompress: Brotli stream decompressed.\n" ));
     return FT_Err_Ok;
   }
 
@@ -1222,7 +1241,7 @@
       info->x_mins[i] = (FT_Short)x_min;
     }
 
-    info->glyf_table->dst_length = dest_offset - info->glyf_table->dst_offset;
+    info->glyf_table->dst_length = dest_offset - glyf_start;
     info->loca_table->dst_offset = dest_offset;
 
     /* `loca[n]' will be equal to the length of the `glyf' table. */
@@ -1656,6 +1675,9 @@
                                  memory ) )
             goto Fail;
 
+          /* Adjust to the value as set by `reconstruct_glyf`. */
+          table.dst_length = info->glyf_table->dst_length;
+
           FT_TRACE4(( "Checksum = %09lx.\n", checksum ));
         }
 
@@ -1836,15 +1858,17 @@
     FT_TRACE4(( "privOffset    -> %lu\n", woff2.privOffset ));
     FT_TRACE4(( "privLength    -> %lu\n", woff2.privLength ));
 
-    /* Make sure we don't recurse back here. */
-    if ( woff2.flavor == TTAG_wOF2 )
+    if ( woff2.signature != TTAG_wOF2 )
       return FT_THROW( Invalid_Table );
+    if ( woff2.flavor != 0x00010000UL && woff2.flavor != TTAG_true &&
+         woff2.flavor != TTAG_OTTO )
+      return FT_THROW( Unimplemented_Feature );
 
     /* Miscellaneous checks. */
     if ( woff2.length != stream->size                               ||
          woff2.num_tables == 0                                      ||
          woff2.num_tables >  0xFFFU                                 ||
-         48 + woff2.num_tables * 20UL >= woff2.length               ||
+         48 + woff2.num_tables * 2UL >= woff2.length                ||
          ( woff2.metaOffset == 0 && ( woff2.metaLength != 0     ||
                                       woff2.metaOrigLength != 0 ) ) ||
          ( woff2.metaLength != 0 && woff2.metaOrigLength == 0 )     ||
@@ -1897,6 +1921,13 @@
       }
 
       flags = 0;
+      /* Refuse variable fonts before allocating the decode buffers. */
+      if ( table->Tag == TTAG_fvar || table->Tag == TTAG_CFF2 )
+      {
+        error = FT_THROW( Unimplemented_Feature );
+        goto Exit;
+      }
+
       xform_version = ( table->FlagByte >> 6 ) & 0x03;
 
       /* 0 means xform for glyph/loca, non-0 for others. */
@@ -2262,7 +2293,7 @@
       goto Exit;
 
     /* Uncompress the stream. */
-    error = woff2_decompress( uncompressed_buf,
+    error = woff2_decompress( memory, uncompressed_buf,
                               woff2.uncompressed_size,
                               stream->cursor,
                               woff2.totalCompressedSize );

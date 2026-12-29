@@ -426,6 +426,9 @@ static void test_face_open_bounds( void )
 }
 
 
+static const double cuts[] = { 0.001, 0.01, 0.05, 0.1, 0.25, 0.5,
+                               0.75, 0.9, 0.99, 0.999 };
+
 /* A font truncated at every one of a spread of lengths. None may crash, none
  * may succeed by accident at a length that cannot hold the tables. */
 static void test_truncation( void )
@@ -434,9 +437,6 @@ static void test_truncation( void )
     os64_font_engine_options_t options;
     os64_font_engine_t        *engine = NULL;
     os64_font_face_options_t   fo     = { 16, OS64_FONT_HINT_NORMAL };
-    static const double        cuts[] = { 0.001, 0.01, 0.05, 0.1, 0.25, 0.5,
-                                          0.75, 0.9, 0.99, 0.999 };
-
     begin( "face/truncation" );
 
     alloc_init( &a );
@@ -2230,6 +2230,142 @@ static void test_container_review( void )
     check(ft->engine_destroy(engine)==OS64_FONT_OK && !a.live,"container cleanup");
 }
 
+static void compare_woff2_glyph(os64_font_engine_t *engine, const fixture *plain,
+                                const uint8_t *sfnt, size_t length)
+{
+    os64_font_face_options_t opts = {24, OS64_FONT_HINT_NORMAL};
+    os64_font_face_t *a = NULL, *b = NULL;
+    os64_font_glyph_t *ga = NULL, *gb = NULL;
+    os64_font_glyph_view_t va, vb;
+    uint32_t ia, ib;
+
+    check(ft->face_open(engine, plain->bytes, plain->length, &opts, &a) == OS64_FONT_OK &&
+          ft->face_open(engine, sfnt, length, &opts, &b) == OS64_FONT_OK &&
+          ft->lookup(a, 'R', &ia) == OS64_FONT_OK && ft->lookup(b, 'R', &ib) == OS64_FONT_OK &&
+          ia == ib && ft->render(a, ia, &ga) == OS64_FONT_OK && ft->render(b, ib, &gb) == OS64_FONT_OK &&
+          ft->glyph_view(ga, &va) == OS64_FONT_OK && ft->glyph_view(gb, &vb) == OS64_FONT_OK &&
+          va.advance_x == vb.advance_x && va.left == vb.left && va.top == vb.top &&
+          va.width == vb.width && va.height == vb.height &&
+          !memcmp(va.coverage, vb.coverage, (size_t)va.width * va.height),
+          "%s: WOFF2 altered glyph, metrics or coverage", plain->label);
+    ft->glyph_release(ga);
+    ft->glyph_release(gb);
+    ft->face_close(a);
+    ft->face_close(b);
+}
+
+static void test_woff2(const char *dir)
+{
+    const char *names[] = {"DejaVuSans.woff2", "DejaVuSansMono.woff2",
+                           "SourceSans3-Regular.woff2", "SourceCodePro-Regular.woff2"};
+    begin("WOFF2/worker");
+    for (size_t i = 0; i < 4; i++) {
+        fixture w = {0};
+        test_alloc a;
+        alloc_init(&a);
+        os64_font_engine_options_t options = options_for(&a, OS64_FONT_MEMORY_MAX);
+        os64_font_engine_t *engine = NULL;
+        if (!load_fixture(&w, dir, names[i], names[i], 0) ||
+            ft->engine_create(&options, &engine) != OS64_FONT_OK) {
+            check(0, "setup for %s", names[i]);
+            free(w.bytes);
+            free((void *)w.path);
+            continue;
+        }
+        size_t idle = a.live, length = 0;
+        uint8_t *sfnt = NULL;
+        long start = a.allocations;
+        os64_font_status_t status = ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length);
+        long count = a.allocations - start;
+        printf("WOFF2 %s: %zu -> %zu, peak %zu, %ld allocations\n",
+               names[i], w.length, length, a.peak, count);
+        check(status == OS64_FONT_OK && sfnt && length > 12 && a.live == idle + length,
+              "%s: status %d, live %zu", names[i], status, a.live);
+        if (sfnt) {
+            compare_woff2_glyph(engine, &fixtures[i], sfnt, length);
+            test_free_fn(&a, sfnt, length);
+        }
+        for (size_t c = 0; c < sizeof(cuts)/sizeof(*cuts); c++) {
+            size_t n = (size_t)(w.length * cuts[c]);
+            sfnt = w.bytes;
+            length = w.length;
+            check(ft->unwrap_woff2(engine, w.bytes, n, &sfnt, &length) != OS64_FONT_OK &&
+                  !sfnt && !length && a.live == idle, "%s: truncation %zu", names[i], n);
+        }
+        /* The worker calls the reader directly. Check each signature and
+         * file-length byte here, independently of the browser's sniff. */
+        for (size_t offset = 0; offset < 12; offset++) {
+            if (offset >= 4 && offset < 8)
+                continue;
+            w.bytes[offset] ^= 1;
+            check(ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_MALFORMED &&
+                  !sfnt && !length && a.live == idle, "%s: header byte %zu", names[i], offset);
+            w.bytes[offset] ^= 1;
+        }
+        if (i == 0) {
+            /* This fixture starts with an explicit FFTM tag. Both directory
+             * encodings of fvar must stop before a decoder is allocated. */
+            uint8_t saved[5];
+            memcpy(saved, w.bytes + 48, 5);
+            memcpy(w.bytes + 49, "fvar", 4);
+            for (int explicit_tag = 1; explicit_tag >= 0; explicit_tag--) {
+                w.bytes[48] = explicit_tag ? 63 : 47;
+                start = a.allocations;
+                check(ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_UNSUPPORTED &&
+                      !sfnt && !length && a.allocations - start == 2 && a.live == idle,
+                      "variable face must stop in directory");
+            }
+            memcpy(w.bytes + 48, saved, 5);
+            memcpy(w.bytes + 4, "ttcf", 4);
+            check(ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_UNSUPPORTED &&
+                  !sfnt && !length && a.live == idle, "collection refused");
+            memcpy(w.bytes + 4, fixtures[i].bytes, 4);
+            check(ft->unwrap_woff2(engine, w.bytes, OS64_FONT_FILE_MAX + 1, &sfnt, &length) ==
+                  OS64_FONT_LIMIT && !sfnt && !length, "compressed input bound");
+
+            /* DejaVu Sans's transformed glyf entry starts at byte 80. A
+             * longer original outline encoding can shrink on reconstruction. */
+            check(w.bytes[80] == 10 && w.bytes[81] == 0xa1, "pinned glyf directory entry");
+            w.bytes[81] += 4;
+            uint32_t hint = read_be32(w.bytes + 16);
+            put_be32(w.bytes + 16, hint + 65536);
+            status = ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length);
+            check(status == OS64_FONT_OK && length < hint + 65536, "original lengths are estimates");
+            test_free_fn(&a, sfnt, length);
+            w.bytes[81] -= 4;
+            put_be32(w.bytes + 16, hint);
+            for (int d = -1; d <= 1; d += 2) {
+                w.bytes[86] += d;
+                check(ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_MALFORMED &&
+                      !sfnt && !length && a.live == idle, "transformed length mismatch %d", d);
+                w.bytes[86] -= d;
+            }
+        }
+        /* Deny each request in the decoder, reconstruction and result copy.
+         * A subsequent success on this same engine proves recovery. */
+        for (long n = 0; n < count; n++) {
+            a.fail_at = a.allocations + n;
+            status = ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length);
+            a.fail_at = -1;
+            check(status == OS64_FONT_NO_MEMORY && !sfnt && !length && a.live == idle,
+                  "%s: denial %ld returned %d, live %zu", names[i], n, status, a.live);
+        }
+        check(ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_OK &&
+              sfnt && length && a.live == idle + length, "recovery after denials");
+        check(ft->engine_destroy(engine) == OS64_FONT_OK && a.live == length,
+              "scratch released before SFNT");
+        test_free_fn(&a, sfnt, length);
+        options.memory_cap = idle + 4096;
+        check(ft->engine_create(&options, &engine) == OS64_FONT_OK &&
+              ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_LIMIT &&
+              !sfnt && !length, "scratch budget");
+        ft->engine_destroy(engine);
+        check(!a.live && !a.size_mismatches, "%s: cleanup", names[i]);
+        free(w.bytes);
+        free((void *)w.path);
+    }
+}
+
 int main( int argc, char **argv )
 {
     const char *dir = argc > 1 ? argv[1] : "userland/libfreetype/fixtures";
@@ -2255,6 +2391,7 @@ int main( int argc, char **argv )
 
     test_engine_bounds();
     test_face_open_bounds();
+    test_woff2(dir);
 
     for ( size_t f = 0; f < sizeof( fixtures ) / sizeof( fixtures[0] ); f++ )
     {
