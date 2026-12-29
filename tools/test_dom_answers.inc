@@ -51,8 +51,12 @@ static void answers_case(const AnswersRun *run, const char *url, bool worker, co
     DomFixture f = {0};
     os64_js_outcome_t out;
     p2b_ms = 100;
+    /* A script that asks one question after another does all of it in the
+     * jobs of the turn it was called in. */
+    os64_js_config_t config = fixture_config();
+    config.limits.jobs_per_turn = 100000;
+    config.limits.execution_ms = 20000;
     if (worker) {
-        os64_js_config_t config = fixture_config();
         os64_dom_options_t options = worker_options_for_test();
         options.url = url;
         os64_dom_worker_settings_t settings = {&options, "", 0, OS64_DOM_NO_LINK, !strncmp(url, "https:", 6)};
@@ -62,7 +66,9 @@ static void answers_case(const AnswersRun *run, const char *url, bool worker, co
     } else {
         os64_dom_options_t options = p2b_options(url);
         options.shadow_trees = options.ranges = true;
-        f = fixture_new(&options);
+        f = fixture_configured(0, 0, &config);
+        if (f.runtime != NULL && f.state != NULL)
+            f.binding = os64_dom_create(f.runtime, f.document, f.state, &options, &out);
         if (!fixture_ready(&f)) return;
     }
     if (f.binding != NULL) {
