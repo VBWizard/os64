@@ -94,6 +94,7 @@ static void queue(os64_dom_t *dom, const os64_html_node_t *node, JSValue wrapper
     else
         f->head = t;
     f->tail = t;
+    d_view_step_owe(dom);
 }
 
 static JSValue dup_rt(os64_dom_t *dom, JSValue v)
@@ -303,6 +304,11 @@ bool d_fullscreen_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
     JS_FreeValueRT(dom->engine, t->wrapper);
     d_free(dom, t);
     return true;
+}
+
+bool d_fullscreen_owed(const os64_dom_t *dom)
+{
+    return dom->fullscreen != NULL && (dom->fullscreen->head != NULL || dom->fullscreen->check);
 }
 
 bool d_fullscreen_held(const os64_dom_t *dom)
