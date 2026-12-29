@@ -50,7 +50,8 @@ typedef struct {
     bool fetched;                   // bytes came, whatever they were
     size_t got;                     // how many, as fetched or read
     // Why there is no SFNT, for the page's record: "HTTP 404", "did not
-    // fetch (tls-failed)", "an empty reply", "could not be read", "a WOFF2,
+    // fetch (tls-failed)", "an empty reply", "could not be read",
+    // YONDER_LOCAL_REFUSED_WHY for a file the page may not read, "a WOFF2,
     // not read yet", "not a font", "a broken WOFF (malformed container)".
     char why[64];
 } yonder_webfont_t;

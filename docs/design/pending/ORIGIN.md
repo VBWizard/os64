@@ -144,6 +144,20 @@ file; F, every row named above.
   makes to `http(s)` is cross-origin, goes out in `cors` mode with
   `Origin: null`, and is readable only when the server answers
   `Access-Control-Allow-Origin: *` or `null` (Chrome's behaviour too).
+- **A file on this machine is for a document whose own origin is a file's**
+  (`way_file_refused`; Chrome's rule). The origin is marked `file`, still
+  opaque and still `null` when serialized. A local page, its srcdoc and
+  about:blank frames and its frames of files have the mark. A page from the
+  network has not, nor has a `data:`, `blob:` or sandboxed document, a local
+  page's included. Whatever would read a `file:` address for a page asks
+  the rule of the address it is about to open; one refused is told to the
+  page as any failure is, and named on the page's record.
+- **A job names whose it is.** An origin nobody filled in is refused a
+  file, which from the page looks like any failure, so yonder
+  looks at each job as it hands it over and puts one that names nobody on
+  the page's record as `FAILED asker` (`job_asker_check`,
+  `way_origin_named`). What is the browser's own (an address typed, a
+  favourite) says so in its metadata, `WAY_SITE_NONE`.
 - **"Same site"** (HTML § same site) is answered by the public-suffix list
   libway carries (PUBLIC_SUFFIX.md, `way/suffix.h`): two tuple origins are
   same site when their schemes are the same and their hosts are the same

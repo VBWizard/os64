@@ -3,10 +3,10 @@
 
 #include "webfont.h"
 #include "dom/dom.h"
+#include "local_read.h"
 #include "net_record.h"
 #include "os64/fmt.h"
 #include "os64/mem.h"
-#include "os64/slurp.h"
 #include "os64/str.h"
 
 // The containers read, then anything: a font is often served as
@@ -65,16 +65,17 @@ int64_t yonder_webfont_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
         return f->ok ? 1 : 0;
     }
     // A font on a page read from disk is a file beside it.
-    if (os64_strlen(j->url) > 7 && os64_memcmp(j->url, "file://", 7) == 0) {
-        size_t len = 0;
-        uint8_t *bytes = NULL;
-        if (os64_slurp(j->url + 7, OS64_FONT_FILE_MAX, &bytes, &len) == OS64_SLURP_OK && len > 0) {
-            make_sfnt(bytes, len, f);
-            os64_free(bytes);
-        } else {
-            os64_free(bytes);
+    uint8_t *file = NULL;
+    size_t file_len = 0;
+    yonder_local_t local = yonder_local_read(&j->hooks, j->url, OS64_FONT_FILE_MAX, &file, &file_len);
+    if (local != YONDER_LOCAL_NONE) {
+        if (local == YONDER_LOCAL_REFUSED)
+            os64_strcopy(f->why, sizeof(f->why), YONDER_LOCAL_REFUSED_WHY);
+        else if (local != YONDER_LOCAL_READ || file_len == 0)
             os64_strcopy(f->why, sizeof(f->why), "could not be read");
-        }
+        else
+            make_sfnt(file, file_len, f);
+        os64_free(file);
         return f->ok ? 1 : 0;
     }
     os64_fetch_options_t opt = {0};

@@ -111,7 +111,7 @@ const char *way_frame_verdict_name(way_frame_verdict_t verdict)
     case WAY_FRAME_SRCDOC:          return "about-srcdoc";
     case WAY_FRAME_JAVASCRIPT:      return "javascript-address";
     case WAY_FRAME_LOCAL:           return "local-file";
-    case WAY_FRAME_LOCAL_REFUSED:   return "local-file-under-web-page";
+    case WAY_FRAME_LOCAL_REFUSED:   return "local-file-refused";
     case WAY_FRAME_RECURSION:       return "recursion";
     case WAY_FRAME_UNSUPPORTED:     return "unsupported-scheme";
     case WAY_FRAME_DATA:            return "data-address";
@@ -176,14 +176,6 @@ static bool same_address(const char *a, const os64_url_t *pa, bool a_parsed, con
            effective_port(pa) == effective_port(pb) && os64_streq(pa->path, pb->path);
 }
 
-// Whether `url`, an address of a document of the chain, is positively a
-// local file's.
-static bool local_address(const char *url)
-{
-    char scheme[OS64_URL_SCHEME_MAX];
-    return url != NULL && os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "file");
-}
-
 // Whether `rest`, what follows "about:", is the path `path` exactly,
 // whatever query or fragment follows: HTML's "matches about:blank" and
 // "matches about:srcdoc".
@@ -230,15 +222,10 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
         return WAY_FRAME_DATA;
     if (os64_streq(scheme, "blob"))
         return WAY_FRAME_BLOB;
-    // A file is LOCAL only under documents that are each positively local,
-    // their address present and a file's, and whose origin is no web
-    // page's; anything the caller did not say counts against it.
     if (os64_streq(scheme, "file")) {
-        for (size_t i = 0; i < n; i++) {
-            bool web_origin = !ancestors[i].opaque && web_scheme(ancestors[i].scheme);
-            if (urls == NULL || !local_address(urls[i]) || web_origin)
+        for (size_t i = 0; i < n; i++)
+            if (way_file_refused(&ancestors[i], url))
                 return WAY_FRAME_LOCAL_REFUSED;
-        }
         return WAY_FRAME_LOCAL;
     }
     if (web_scheme(scheme))
