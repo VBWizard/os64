@@ -439,7 +439,7 @@ static os64_dom_t *entry_binding(os64_dom_t *caller)
  * listeners and its load as they were. One while emptying it (no memory)
  * is thrown after the commit, which the host is still given: the document
  * is as far as the emptying got, its listeners erased and its address
- * changed; with an element left the host's promote is refused, so no
+ * changed if another document gave one; with an element left the host's promote is refused, so no
  * written parse is in hand and a later write() opens again, and with only
  * children that are no element left the parse is promoted and builds
  * after them (html.h, A REOPEN). */
@@ -463,13 +463,17 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
         return -1;
     }
     const os64_html_node_t *document = window->document->document;
-    /* The entry document's address, its fragment dropped unless it is this
-     * document's own. */
-    const char *from = page_url(entry);
-    char *address = copy_text(window, from, entry == window ? os64_strlen(from) : before_fragment(from));
-    if (address == NULL) {
-        d_error(ctx, "QuotaExceededError", "document.open quota exceeded");
-        return -1;
+    /* The entry document's address without its fragment. A document its own
+     * script opens keeps its address and its fallback base, a srcdoc's or an
+     * about:blank's inherited one included, as in Chrome 159. */
+    char *address = NULL;
+    if (entry != window) {
+        const char *from = page_url(entry);
+        address = copy_text(window, from, before_fragment(from));
+        if (address == NULL) {
+            d_error(ctx, "QuotaExceededError", "document.open quota exceeded");
+            return -1;
+        }
     }
     if (d_handlers_erase_ready(window, ctx, document) < 0 || d_reactions_push(caller, ctx) < 0) {
         d_free(window, address);
@@ -508,15 +512,17 @@ static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
             failed = true;
             break;
         }
-    d_free(window, window->url);
-    window->url = address;
-    /* The document's fallback base is its own new address: a base it
-     * inherited from its creator went with the document it was born as. */
-    d_free(window, window->base_url);
-    window->base_url = NULL;
+    if (address != NULL) {
+        d_free(window, window->url);
+        window->url = address;
+        /* The document's fallback base is its own new address: a base it
+         * inherited from its creator went with the document it was born as. */
+        d_free(window, window->base_url);
+        window->base_url = NULL;
+    }
     window->readiness = OS64_DOM_LOADING;
     if (d_provider_enter(window)) {
-        reopen->commit(window->options.host_opaque, page_url(window),
+        reopen->commit(window->options.host_opaque, address,
                        window->written_muted || d_birth_hearing(window));
         d_provider_leave(window);
     }

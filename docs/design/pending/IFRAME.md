@@ -2796,13 +2796,14 @@ the request waiting on its context (`d_navigation_cancel`) and a `src` or
 `srcdoc` set and not yet followed (`os64_html_iframe_navigate_clear`), so
 nothing navigates after the written document; a top-level window's own
 ask goes on, as in Chrome 159 (the frames-f3 kit's `h3`, `g3`, `h4`,
-`topopen`). It then erases and empties the document, its address the entry document's (its fragment dropped unless it
-is this document), its readiness `loading`. (5) The host promotes the
+`topopen`). It then erases and empties the document, its address the entry document's without its fragment (a
+document its own script opens keeps its own, and its base, as below), its
+readiness `loading`. (5) The host promotes the
 parse (`frame_reopen_commit`), drops what it gathered and laid out of the
 old document (its sheets and pictures still out are cancelled, and a new
 serial keeps one arriving anyway out of the new document's), forgets what
 the frame owed of the old load, keeps its timers and session entries, takes
-the new address, which is its fallback base from then on (a base the born
+the new address when another document's script gave it one, which is its fallback base from then on (a base the born
 `about:blank` inherited from its creator, or an asked `about:blank` kept
 from its asker, `Page.frame_base`, goes, in the binding, `dom->base_url`,
 and in the member, its `base`; the born document is no
@@ -2810,7 +2811,11 @@ longer keepable, an asked one is asked no more, `Page.frame_asked`, and a
 srcdoc document is a srcdoc one no more,
 `Page.frame_srcdoc`, so a reload loads the new address and not the
 iframe's `srcdoc`), asks for cookies as that address (the member's
-`requester`, its creator's or its holder's address, goes), keeps the
+`requester`, its creator's or its holder's address, goes); told no address,
+as for a document its own script opened, all of that stays as it was: a
+srcdoc document's relative addresses still resolve against its creator's
+base (Chrome 159, a srcdoc, a born and an asked `about:blank`, a
+`javascript:` address's string, a `blob:` and a fetched document); keeps the
 encryption it had (inherited, or an asked one's asker's, kept at its
 commit) so an `about:blank` frame inside it inherits the same, keeps its
 `document.referrer` (`Page.frame_referrer`), and is

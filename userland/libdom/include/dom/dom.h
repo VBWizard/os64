@@ -146,7 +146,9 @@ typedef struct {
  * throw InvalidStateError before anything is readied (a write the
  * insertion answers NONE_IGNORED is still ignored).
  * commit: after the binding has erased the listeners and emptied the
- * document, its address `url` from now on (copied): the host promotes
+ * document, its address `url` from now on (copied), or NULL when its own
+ * script opened it: it keeps its address, its fallback base and what goes
+ * with them. The host promotes
  * the parse, which is the document's from then on. `muted`: the frame
  * element is hearing a load the binding fires for this document's end, or
  * its birth load (frames.h § THE BORN BLANK'S LOAD) (HTML's iframe load in

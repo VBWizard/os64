@@ -259,7 +259,7 @@ struct yonder_scripts {
     // replaced): that fallback base, a copy (yonder_frame_document_t.base),
     // which its scripts' addresses and its binding resolve against
     // (fallback_base); NULL for any other host, whose fallback base is its
-    // own address, for a member whose document was reopened
+    // own address, for a member whose document another's script reopened
     // (reopen_commit), whose base is its new address, and for an
     // inheriting member whose creator's base could not be read or kept,
     // which then resolves only absolute references.
@@ -269,8 +269,8 @@ struct yonder_scripts {
     // cookies are of, or the root's, a copy, which its
     // document.cookie is of (requester_address, member_asks_as); NULL for
     // any other host, whose cookies are its own address's, and for a member
-    // whose document was reopened (reopen_commit), whose cookies are its
-    // new address's.
+    // whose document another's script reopened (reopen_commit), whose
+    // cookies are its new address's.
     char *requester;
     // The document's module map when the Modern Web surface is on, its
     // realm's loader (modules.h): a root's made with its runtime, a
@@ -1107,14 +1107,16 @@ static void reopen_commit(void *opaque, const char *url, bool muted)
     if (s->dead || s->options.reopen == NULL || s->options.reopen->commit == NULL)
         return;
     s->readiness = OS64_DOM_LOADING;
-    s->url_cut = os64_strcopy(s->url, sizeof(s->url), url) >= sizeof(s->url);
-    // The new document's fallback base is its address, as the binding's
-    // is, and its cookies are its address's: what it inherited from its
-    // creator went with the document it was born as.
-    os64_free(s->base);
-    s->base = NULL;
-    os64_free(s->requester);
-    s->requester = NULL;
+    if (url != NULL) {
+        s->url_cut = os64_strcopy(s->url, sizeof(s->url), url) >= sizeof(s->url);
+        // The new document's fallback base is its address, as the binding's
+        // is, and its cookies are its address's: what it inherited from its
+        // creator went with the document it was born as.
+        os64_free(s->base);
+        s->base = NULL;
+        os64_free(s->requester);
+        s->requester = NULL;
+    }
     s->options.reopen->commit(s->options.opaque, url, muted);
 }
 

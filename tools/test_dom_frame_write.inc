@@ -61,7 +61,7 @@ static void fw_commit(void *opaque, const char *url, bool muted)
 {
     (void)opaque;
     char line[600];
-    snprintf(line, sizeof(line), "commit %s%s", url, muted ? " muted" : "");
+    snprintf(line, sizeof(line), "commit %s%s", url != NULL ? url : "itself", muted ? " muted" : "");
     fw_log(line);
     check(s_fw.doc->document->first_child == NULL, "frame write: the binding emptied the document before the commit");
     s_fw.promoted = os64_html_document_promote(s_fw.doc, s_fw.parser) == OS64_HTML_OK;
@@ -180,6 +180,8 @@ static const os64_dom_reopen_t kFwInsertionOnly = {fw_insertion, NULL, NULL, NUL
 
 /* The child's address when a case sets one (NULL: the parent's origin). */
 static const char *s_fw_kid_url;
+/* And the base its creator gave it (NULL: none). */
+static const char *s_fw_kid_base;
 
 /* The parent page (child_install_open's, its document kept so the end can
  * name its #box as the frame element), and the child `kid` (at
@@ -222,6 +224,7 @@ static bool fw_open(FrameWriteFixture *w, const os64_dom_reopen_t *table)
     f->installation.timing.origin_epoch_us = 1234000000;
     for (unsigned i = 0; i < OS64_DOM_TIMING_COUNT; ++i) f->installation.timing.at[i] = OS64_DOM_TIMING_NOT_YET;
     os64_dom_options_t options = p2b_options(s_fw_kid_url != NULL ? s_fw_kid_url : "https://write.example/kid.html");
+    options.base_url = s_fw_kid_base;
     options.modern = true;
     options.readiness = OS64_DOM_COMPLETE;
     if (table != NULL) {
@@ -549,6 +552,29 @@ static void dom_frame_write_cases(void)
         if (strcmp(s_fw.ends, closes ? "nL" : "n")) fprintf(stderr, "frame write: ends %s\n", s_fw.ends);
         fw_close_fixture(&w);
     }
+
+    /* Opened by its own script a document keeps its address and the base
+     * its creator gave it, and the host is told no address; the parent's
+     * open() gives it the parent's address, which is then its base. */
+    s_fw_kid_url = "about:srcdoc";
+    s_fw_kid_base = "https://write.example/dir/";
+    if (fw_open(&w, &kFwReopen)) {
+        realm_script(w.child.realm, STORAGE_ASSERT
+                     "document.open();document.write('<a id=a href=x.html>a</a>');document.close();"
+                     "assert(document.URL==='about:srcdoc'&&document.baseURI==='https://write.example/dir/'&&"
+                     "document.getElementById('a').href==='https://write.example/dir/x.html',"
+                     "'kept: '+document.URL+' '+document.baseURI);",
+                     "frame write: a document its own script opens keeps its address and base");
+        check(!strcmp(s_fw.log, "prepare,commit itself,append,close"), "frame write: and its host is told no address");
+        if (strcmp(s_fw.log, "prepare,commit itself,append,close")) fprintf(stderr, "frame write: verbs %s\n", s_fw.log);
+        realm_script(w.f.parent, STORAGE_ASSERT
+                     "var d=kid.document;d.open();d.write('<a id=a href=x.html>a</a>');d.close();"
+                     "assert(d.URL==='https://write.example/page'&&d.baseURI===d.URL&&"
+                     "d.getElementById('a').href==='https://write.example/x.html','the opener\'s: '+d.URL+' '+d.baseURI);",
+                     "frame write: and then opened by its parent has the parent's");
+        fw_close_fixture(&w);
+    }
+    s_fw_kid_url = s_fw_kid_base = NULL;
 
     /* The parent's own methods applied to the child's document go to the
      * child's host, as the child's methods do. */
