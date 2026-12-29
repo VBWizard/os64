@@ -648,8 +648,8 @@ static bool engine_baseless(void *opaque, const char *base)
 
 // What import.meta.resolve answers in the module named `base`
 // (os64_js_module_loader_t's meta): the specifier resolved as an import
-// written there would be. A page's end does not stop it, as nothing is
-// fetched.
+// written there would be. A map that has ended still answers, as nothing is
+// fetched, until yonder_modules_drop takes the loader away.
 static char *engine_meta(void *opaque, const char *base, const char *specifier, char **why)
 {
     yonder_modules_t *m = opaque;

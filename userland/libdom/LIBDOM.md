@@ -1368,7 +1368,8 @@ did not find on one of the platform's own objects: `navigator`, `screen`,
 `performance`, `history`, `location` and the document, and every
 constructor on `window` and its `prototype`, the objects there when the
 hook is installed (before a page runs, so the platform's and the
-language's, and none of the page's). The hook hears the interface's name
+language's, and none of the page's); and on a module's `import.meta`,
+heard as `import.meta`, whenever its module was compiled. The hook hears the interface's name
 (`Navigator`, the constructor's name on window), the member's, and
 whether the object was the constructor itself. An instance of a platform
 interface (an object whose immediate prototype is a watched prototype, a
@@ -1391,7 +1392,10 @@ The answer is unchanged, the hook must
 not enter JS, and it is heard only while the global-miss hook is set.
 libdom marks each watched object for the engine (libjs patch 0052) and
 keeps a table, sorted by address, of what each is heard as (`DCensus`,
-classic.c), holding only objects its own realm made; installing the hook
+classic.c), holding only objects its own realm made. An `import.meta` is
+in no table: libjs marks each, and libdom knows it as the one marked
+object of its realm with no entry and no prototype (`census_named`).
+Installing the hook
 again makes a new table, a departure's finish clears every hook and the
 table (`d_member_census_detach`), and the binding's end frees it. A framed
 window's `location` forwards its lookups to the object behind it, where
@@ -1442,7 +1446,7 @@ set, must not enter JS, and are cleared when the binding ends.
 
 `os64_dom_set_member_listed` tells an owner-thread hook each time a page's
 script lists the own names of `window` (heard as `Window`) or of an object
-the member census watches (named as its table names it, and whether it
+the member census watches (named as that census names it, and whether it
 is the constructor itself): `Object.keys` and its kin, `for-in`, a spread,
 `Object.assign`, `JSON.stringify`, and a serialization libdom makes with
 the language's JSON for a page's call (`Response.json(navigator)`), which

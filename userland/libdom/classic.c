@@ -650,7 +650,8 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * handler of its own, on an object libdom marked (JS_SetMemberMissHeard,
  * libjs patches 0052 and 0063) and gives the object back, or for an
  * instance of a prototype marked for its instances (THE INSTANCES, below)
- * that prototype; this table says which interface it is heard as.
+ * that prototype; this table says which interface it is heard as. libjs
+ * marks each module's import.meta, which is in no table (census_named).
  * The engine hands each hearing to the handlers of the realm that MADE the
  * object (patch 0064), whichever window's script asked, so a frame reading
  * `parent.navigator.x` is heard in the parent's table, and the table holds
@@ -666,7 +667,9 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * installed and holds no reference. An entry whose object the page let go
  * is otherwise asked for only if an object this realm made at its address
  * is marked: one starts unmarked, and this binding marks only as it makes a
- * new table, which replaces the whole of the old one.
+ * new table, which replaces the whole of the old one. An import.meta made
+ * at such an address is the exception (DEBTS.md): it is heard by the gone
+ * object's name.
  * A question or listing about the global or an entry is heard only for an
  * asker that may reach it (census_asker_may).
  * A window proxy is marked from birth (d_window_proxy) and is no entry: a

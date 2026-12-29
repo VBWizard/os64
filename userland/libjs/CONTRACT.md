@@ -1204,7 +1204,8 @@ wrapper's module entry (`js_engine.h`) is built on that:
   realm that asks the loader's `meta` what the specifier means in the
   module it was made for, however and by whomever it is called. It loads
   nothing. The argument is turned to a string, a lone surrogate in it to
-  U+FFFD and a NUL to `%00`, as a URL's parse writes them. No answer is a
+  U+FFFD and a NUL to `%00`, as a URL's parse writes them (Chrome 159
+  throws for the surrogate, Firefox does not). No answer is a
   TypeError in the host's words, or libjs's when it gave none. The object
   is marked for the member census (patch 0052), so a host that has set
   those handlers hears of it, a marked object it never marked itself.

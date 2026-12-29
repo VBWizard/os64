@@ -153,6 +153,13 @@ static void fmod_meta_resolve_case(void) {
                     "said instanceof TypeError,Object.getPrototypeOf(meta.resolve)===w.Function.prototype].join()") &&
           probe_text_is("out","https://fixture.test/f/x,https://fixture.test/f/engine.js,true,false,true"),
           "frame modules: import.meta.resolve answers by the frame's base and map, in the frame's realm");
+    /* The function outlives the frame, and its map does not (DEBTS.md § ES
+     * modules): it throws, where other browsers still answer. */
+    check(frames_js("meta=meta.resolve;document.getElementById('a').remove()"),"frame modules: the frame is removed");
+    frames_scripts_settle();
+    check(frames_js("try{out.textContent=meta('./x')}catch(e){out.textContent=e.name+': '+e.message}") &&
+          probe_text_is("out","TypeError: cannot resolve module specifier './x'"),
+          "frame modules: import.meta.resolve kept from a removed frame is a TypeError");
     frames_load_drop();
 }
 
