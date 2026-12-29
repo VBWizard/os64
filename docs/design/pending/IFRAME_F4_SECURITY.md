@@ -183,7 +183,9 @@ The existing exotic-table null-prototype constraint applies.
 
 Named access needs a correction to the broad design: the cross-origin
 WindowProxy algorithm includes a restricted child-target-name case. Implement
-the specified name set and duplicate ordering, not arbitrary ID/name lookup.
+that name set (as built, Chrome's, which is wider than HTML's:
+[the proxy's property boundary](IFRAME_F4_WINDOW_PROXY.md)) and duplicate
+ordering, not arbitrary ID/name lookup.
 This does not authorize reading a returned child's document. Existing page
 named access remains behind the appropriate gate.
 
