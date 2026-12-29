@@ -2029,8 +2029,8 @@ void os64_dom_timer_counts(const os64_dom_t *dom, os64_dom_timer_counts_t *out);
  * no microtask checkpoint coming to deliver them. They are OWED until the
  * host runs them: os64_dom_reactions_run runs both, the reactions first, as
  * one task named "custom element reactions" and answers whether it ran one
- * (outcome filled), false when none were owed. The host calls it after
- * every parser call and, at a script's end tag, before the script is
+ * (outcome filled), false when none were owed. The host calls it at a
+ * script's end tag, before the script is
  * prepared (HTML's checkpoint there), so a script sees the elements above
  * it upgraded and an observer can change what the script is. While any are
  * owed, os64_dom_timer_next answers 0 and os64_dom_timer_fire runs them as
