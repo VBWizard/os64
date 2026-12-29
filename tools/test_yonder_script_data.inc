@@ -1,7 +1,9 @@
 /* A CLASSIC SCRIPT AT A data: ADDRESS (scripts.c data_source): what each row
- * hears, in Chrome 159 and Firefox 161. The page's `error` listener says an
- * error's words, address and line, and whether it was given the error
- * itself. When DOMContentLoaded and load come among these is every script's
+ * hears, as Chrome 159 has it (the words of an error the parser throws are
+ * the engine's own). Firefox 161 gives the same but for an error's words and
+ * for the rejection, which it did not report. The page's `error` listener
+ * says an error's words, address and line, and whether it was given the
+ * error itself. When DOMContentLoaded and load come among these is every script's
  * business and not asked here. */
 #define DATA_JS "data:text/javascript,"
 #define DATA_HEAR "<script>var got=[];function say(w){got.push(w);tell(got.join(' '))}" \
@@ -32,10 +34,13 @@ static const DataRow kDataRows[]={
     {"its type's charset",DATA_SRC("data:text/javascript;charset=iso-8859-1,say('%C3%A9'.length)",""),"2 onload next"},
     {"no charset in its type, the element's of two",DATA_SRC(DATA_JS "say('%C3%A9'.length)","charset=iso-8859-1"),"2 onload next"},
     {"the same, of one",DATA_SRC(DATA_JS "say('%C3%A9'.length)","charset=utf-8"),"1 onload next"},
+    {"no charset but its document's",DATA_SRC(DATA_JS "say(('%C3%A9'.length===1)===(document.characterSet==='UTF-8'))",""),"true onload next"},
+    {"a letter after a question mark",DATA_SRC("data:text/javascript;charset=utf-8,say((1?'&eacute;':'').length)",""),"1 onload next"},
     {"no type, so US-ASCII whatever the element says",DATA_SRC("data:,say('%C3%A9'.length)","charset=utf-8"),"2 onload next"},
     {"throwing",DATA_SRC(DATA_THROW,""),DATA_BOOM},
     {"throwing, crossorigin",DATA_SRC(DATA_THROW,"crossorigin"),DATA_BOOM},
     {"throwing, crossorigin with credentials",DATA_SRC(DATA_THROW,"crossorigin=use-credentials"),DATA_BOOM},
+    {"that does not parse",DATA_SRC(DATA_JS "say('ran'",""),"ERR[Uncaught SyntaxError: expecting ','|data:text/javascript,say|1|error] onload next"},
     {"a timer of its throwing",DATA_SRC(DATA_JS "setTimeout(function(){throw%20new%20Error('late')},0)",""),
      "onload next ERR[Uncaught Error: late|data:text/javascript,set|1|error]"},
     {"rejecting","<script src=\"" DATA_JS "Promise.reject(1)\"></script>","REJ"},
