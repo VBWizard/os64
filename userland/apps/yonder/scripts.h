@@ -1439,6 +1439,12 @@ size_t yonder_scripts_adopted(const yonder_scripts_t *scripts, const os64_html_n
 // them, and for no host.
 bool yonder_scripts_sheet_text(const yonder_scripts_t *scripts, const os64_html_node_t *node,
                                os64_dom_adopted_sheet_t *out);
+// Whether a script turned a `style`'s or `link`'s sheet off
+// (os64_dom_sheet_disabled); false for no host.
+bool yonder_scripts_sheet_disabled(const yonder_scripts_t *scripts, const os64_html_node_t *node);
+// The document's version when a link's `disabled` attribute was last taken
+// off (os64_dom_link_enabled); 0 for no host.
+uint64_t yonder_scripts_link_enabled(const yonder_scripts_t *scripts, const os64_html_node_t *link);
 // The page's storage (dom.h § Web storage): every task the host runs ends
 // with os64_dom_storage_settle, which commits what is due; `due` is when
 // the next commit is (UINT64_MAX for none, yonder_now_ms' clock), and
