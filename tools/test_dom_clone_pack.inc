@@ -5,7 +5,9 @@
  * (the form has one spelling for each value), and only then read.
  *
  * The seam is libdom's internal calls (internal.h, which an earlier case
- * file includes). */
+ * file includes); the record's own shape (clone.h) is read only to say what
+ * a refused allocation left in it. */
+#include "../userland/libdom/clone.h"
 typedef DUnpackRefusal PackRefusal;
 #define PR_NONE D_UNPACK_NONE
 #define PR_TOO_LONG D_UNPACK_TOO_LONG
@@ -1201,6 +1203,16 @@ static PackSent pack_sweep_send(size_t i, PackCut cut, size_t at)
     return sent;
 }
 
+/* Whether `clone` holds a picture of some size and no pixels. */
+static bool pack_picture_unkept(const DClone *clone)
+{
+    for (size_t i = 0; i < clone->transfer_count; i++)
+        if (clone->transfers[i].picture.width != 0 && clone->transfers[i].picture.pixels == NULL) return true;
+    for (size_t i = 0; i < clone->count; i++)
+        if (clone->items[i].kind == K_IMAGE_BITMAP && clone->items[i].data->picture.pixels == NULL) return true;
+    return false;
+}
+
 /* `bytes` unpacked in a receiver of its own, its `at`th engine allocation
  * refused (0: none), which makes no record, names no rule and leaves the
  * engine's exception pending, or makes the whole record; the attempts the
@@ -1220,14 +1232,22 @@ static size_t pack_sweep_unpack(const uint8_t *bytes, size_t length, size_t at, 
         cut_disarm(&engine_cut);
         points = attempts - before;
         /* The engine may survive a refusal it can do without (a string's
-         * buffer not shrunk); then the record is whole and packs to itself. */
+         * buffer not shrunk); then the record is whole and packs to itself.
+         * One whose picture was refused its pixels is made without them,
+         * and is a DataCloneError to pack. */
         bool right = clone == NULL ? at != 0 && refusal.rule == PR_NONE && JS_HasException(ctx)
                                    : refusal.rule == PR_NONE && !JS_HasException(ctx);
         if (clone != NULL && at != 0) {
             size_t again_length;
             uint8_t *again = d_clone_pack(ctx, clone, NULL, &again_length);
-            right = right && again != NULL && again_length == length && memcmp(again, bytes, length) == 0;
-            if (again != NULL) d_clone_pack_free(again);
+            if (again != NULL) {
+                right = right && again_length == length && memcmp(again, bytes, length) == 0;
+                d_clone_pack_free(again);
+            } else {
+                char thrown[64];
+                pack_exception_name(ctx, thrown, sizeof(thrown));
+                right = right && pack_picture_unkept(clone) && strcmp(thrown, "DataCloneError") == 0;
+            }
         }
         if (!right)
             fprintf(stderr, "%s: unpack with allocation %zu refused: %s, rule %s, %s\n", name, at,
