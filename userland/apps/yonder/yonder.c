@@ -37301,8 +37301,7 @@ static void canvas_bitmap_refused(void *opaque,uint32_t width,uint32_t height,co
     Page *p=page_of_doc(opaque);
     if(!p)return;
     char said[192];
-    if(width||height)os64_snprintf(said,sizeof(said),"%ux%u: %s",width,height,why);
-    else os64_snprintf(said,sizeof(said),"%s",why);
+    yonder_bitmap_refusal(said,sizeof(said),width,height,why);
     yonder_diag_failed(frames_diag(p),"image bitmap",said);
 }
 // What canvas_source's answers stand on, as one number (the image

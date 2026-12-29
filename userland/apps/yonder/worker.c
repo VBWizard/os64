@@ -985,6 +985,17 @@ static void serving_failed(void *opaque, const char *task, const char *message, 
     serving_tell(s->r, ITEM_NOTE, message, NULL, 0, 0);
 }
 
+// An image bitmap this browser would not make, a FAILED line of the
+// worker's.
+static void serving_bitmap_refused(void *opaque, uint32_t width, uint32_t height, const char *why)
+{
+    Serving *s = opaque;
+    char reason[192], said[224];
+    yonder_bitmap_refusal(reason, sizeof(reason), width, height, why);
+    os64_snprintf(said, sizeof(said), "image bitmap: %s", reason);
+    serving_tell(s->r, ITEM_NOTE, said, NULL, 0, 0);
+}
+
 static void serving_broken(void *opaque, const char *sentence)
 {
     Serving *s = opaque;
@@ -1513,6 +1524,9 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
                                         .release = relay_release, .opaque = s, .more = relay_more};
     os64_dom_set_network(dom, &network);
     os64_dom_set_bitmap_decode(dom, &yonder_bitmap_decode_here_ops);
+    // A worker has no image elements: nothing is lent to it.
+    const os64_dom_image_provider_t images = {.opaque = s, .bitmap_refused = serving_bitmap_refused};
+    os64_dom_set_images(dom, &images);
     if (r->agent != NULL)
         os64_dom_set_user_agent(dom, serving_agent, s);
     os64_dom_set_global_miss(dom, serving_global_miss, s);

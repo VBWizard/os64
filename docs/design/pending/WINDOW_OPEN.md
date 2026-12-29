@@ -704,9 +704,8 @@ Depth has no bound of its own (§ 7). The suite's 200,000-deep list and
 200,000-long cause chain cross in both profiles.
 
 **What a pack costs.** Pack walks the record once into one buffer whose
-first size is 64 bytes, 16 an item and every buffer's, blob's, key's and
-bitmap's bytes,
-so the common message is one allocation (the suite counts exactly one for
+first size is 64 bytes, 16 an item and a transfer slot, and every buffer's,
+blob's, key's and bitmap's bytes, so the common message is one allocation (the suite counts exactly one for
 a hundred numbers). It makes no engine allocation but a temporary for each
 string the engine does not hold as one piece of ASCII and for each BigInt
 beyond 64 bits. Unpack allocates the record's items and a table of

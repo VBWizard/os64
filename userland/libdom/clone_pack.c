@@ -29,9 +29,10 @@
  * - Every value has one spelling. Pack writes a float64 holding an int32 as
  *   the int32, a BigInt int64 holds in 8 bytes, an array index key as its
  *   number, a pixel's colour no greater than its alpha; unpack refuses
- *   every other spelling. So for each pack it takes,
- *   packing the record again gives the same bytes, which is what the test
- *   corpus checks every accepted mutant against.
+ *   every other spelling. So for each pack it takes, packing the record
+ *   again gives the same bytes, which is what the test corpus checks
+ *   every accepted mutant against. A record whose picture found no room
+ *   for its pixels is not packed again.
  *
  * THE FORM. Little-endian scalars; a v32 is an unsigned LEB128 of at most 5
  * bytes, minimal, at most 2^32-1; a text is a v32 length and the engine's

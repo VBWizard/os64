@@ -186,12 +186,16 @@ static void bitmap_worker_blob_cases(void) {
         "document.getElementById('out').textContent=all.join()}</script>");
     check(script_land("/blob.js","var tell=function(b){postMessage(b,[b])},told=function(e){postMessage(e.name)};"
         "createImageBitmap(" BITMAP_WORKER_BLOB ").then(tell,told);createImageBitmap(new Blob(['x'])).then(tell,told);"
-        "createImageBitmap(" BITMAP_WORKER_BLOB ",1,1,2,1).then(tell,told);postMessage('asked')"),
+        "createImageBitmap(" BITMAP_WORKER_BLOB ",1,1,2,1).then(tell,told);"
+        "createImageBitmap(new ImageData(1,1),{resizeWidth:3000,resizeHeight:3000}).then(tell,told);postMessage('asked')"),
         "bitmap worker: a script with Blobs is landed");
     check(workers_settle(),"bitmap worker: its Blobs come to rest");
-    if (!probe_text_is("out","asked,3x3,InvalidStateError,2x1"))
+    if (!probe_text_is("out","asked,InvalidStateError,3x3,InvalidStateError,2x1"))
         fprintf(stderr,"bitmap worker: heard %s\n",frames_text_in(&g.page,"out"));
-    check(probe_text_is("out","asked,3x3,InvalidStateError,2x1"),"bitmap worker: each is decoded, in the order asked");
+    check(probe_text_is("out","asked,InvalidStateError,3x3,InvalidStateError,2x1"),
+        "bitmap worker: each is decoded, in the order asked, after a picture refused at once");
+    check(javascript_record_has("FAILED worker https://fixture.test/blob.js: image bitmap: 3000x3000: "),
+        "bitmap worker: the page's record says which bitmap this browser would not make");
     workers_page_drop();
     static const struct { const char *name, *page, *worker; } ends[]={
         {"closes itself","","close()"},

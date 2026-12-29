@@ -10,6 +10,7 @@
 // thread's to reap. The worker's next task waits for the decode.
 #include "bitmap_decode.h"
 #include <image/image.h>
+#include <os64/fmt.h>
 #include <os64/os64.h>
 #include <os64/work.h>
 
@@ -140,6 +141,12 @@ void yonder_bitmap_decode_shutdown(void)
 }
 
 const os64_dom_bitmap_decode_t yonder_bitmap_decode_ops = {submit, poll, release};
+
+void yonder_bitmap_refusal(char *out, size_t cap, uint32_t width, uint32_t height, const char *why)
+{
+    if (width || height) os64_snprintf(out, cap, "%ux%u: %s", width, height, why);
+    else os64_snprintf(out, cap, "%s", why);
+}
 
 static void *here_submit(uint64_t *owner, const uint8_t *bytes, size_t length)
 {

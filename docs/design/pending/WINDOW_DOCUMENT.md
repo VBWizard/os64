@@ -802,7 +802,7 @@ scan pages.
 | `status` | attr | html | classic, stub | 3.41 | 8 |  |  | reads '' whatever was assigned; HTML keeps the last string set (a one-line fix, P1-W); counter is window.defaultStatus, the legacy twin |
 | `self` | ro attr | html | classic | 3.02 | 114 |  |  |  |
 | `focus` | method | html | modern, constant | 2.00 | 27 |  |  | does nothing (the window is the person's to raise; HTML allows it) |
-| `createImageBitmap` | method | html | modern | 1.76 | 7 |  |  | IMAGE_BITMAP.md; a video as its source and a worker's own are slices of it; counter `CreateImageBitmap` |
+| `createImageBitmap` | method | html | modern | 1.76 | 7 |  |  | IMAGE_BITMAP.md; a worker has it too; a video as its source is a slice of it; counter `CreateImageBitmap` |
 | `launchQueue` | ro attr | web-app-launch | absent | 1.32 W |  |  | e | Chromium-only or near-zero usage, meaningless for one user on one machine; webstatus.dev feature `app-launch-handler` (feature-level) |
 | `cancelAnimationFrame` | method | html | absent | 1.31 | 207 | 19/33 | c slice 5d | RELAYOUT.md 5d; proxy: a frame cancelled within its frame; lower bound |
 | `close` | method | html | absent | 0.52 | 14 |  | a P1-W | no-op: no page closes the person's window, where HTML would let one close a window with a single history entry (DIVERGENCES.md) |

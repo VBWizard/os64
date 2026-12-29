@@ -341,9 +341,9 @@ static DomFixture bitmap_worker(void)
 }
 
 /* A worker's Blobs, whose decoder ends inside its poll: each answered in a
- * message's turn, in the order asked; a worker that ends with some asked
- * gives every one back; and one with no memory for the message is refused,
- * its bytes and promise let go. */
+ * message's turn, in the order asked, the oldest alone with the decoder; a
+ * worker that ends with some asked gives that one back; and one with no
+ * memory for the message is refused, its bytes and promise let go. */
 static void bitmap_worker_cases(void)
 {
     static const char kHeard[] =
@@ -355,7 +355,9 @@ static void bitmap_worker_cases(void)
     dom_script(&f, kHeard, "bitmap worker: one asks");
     dom_script(&f, "b('a');b('n');b('b');b('c');b('d');b('e');setTimeout(()=>heard.push('timer'),0)", "bitmap worker: six Blobs");
     check(!os64_dom_media_due(f.binding), "bitmap worker: no media queue holds them");
+    check(bitmap_taken == 1, "bitmap worker: the decoder has the first, and no copy of the rest");
     check(os64_dom_message_fire(f.binding, &out), "bitmap worker: the first is a message's turn");
+    check(bitmap_taken == 2 && bitmap_given_back == 1, "bitmap worker: the second follows the first");
     dom_script(&f, WORKER_ASSERT "assert(heard.join()==='a2',heard.join())", "bitmap worker: which answers one");
     answers_pump(f.binding, p2b_ms + 100);
     dom_script(&f, WORKER_ASSERT "assert(heard.join()==='a2,nInvalidStateError,b2,c2,d2,e2,timer',heard.join())",
@@ -364,7 +366,7 @@ static void bitmap_worker_cases(void)
     bitmap_probe_reset("ab", 32);
     dom_script(&f, "b('a');b('b')", "bitmap worker: ends with two asked");
     worker_fixture_free(&f);
-    check(bitmap_taken == 2 && bitmap_given_back == 2, "bitmap worker: and gives them back");
+    check(bitmap_taken == 1 && bitmap_given_back == 1, "bitmap worker: and gives back the one it had out");
     size_t refused = 0;
     bool done = false, quiet = true;
     for (size_t cut = 1; cut < 200 && !done; cut++) {

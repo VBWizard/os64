@@ -27,8 +27,10 @@
 /* A bitmap past its source's own size, by a crop or a resize, holds at
  * most what a canvas may (canvas_options_default). */
 #define BITMAP_PIXELS ((uint64_t)8 << 20)
-/* Blobs with the host's decoder at once: each holds a whole picture from
- * its decode until its task runs. */
+/* A window's Blobs with the host's decoder at once: each holds a whole
+ * picture from its decode until its task runs. A worker's go one at a
+ * time: its decoder does nothing until it is asked for the oldest's, and
+ * another out would be a copy of its bytes that waits. */
 #define JOBS_OUT 4
 
 static JSClassID bitmap_slot;
@@ -545,7 +547,7 @@ static JSValue from_bitmap(os64_dom_t *dom, JSContext *ctx, JSContext *made, JSV
     return bitmap_from(dom, ctx, made, &source, asked);
 }
 
-/* ── A Blob's, on the host's threads ───────────────────────────────── */
+/* ── A Blob's, by the host's decoder ───────────────────────────────── */
 
 void os64_dom_set_bitmap_decode(os64_dom_t *dom, const os64_dom_bitmap_decode_t *provider)
 {
@@ -568,8 +570,8 @@ static void job_drop(os64_dom_t *dom, DBitmapJob *job)
  * picture. */
 static void jobs_submit(os64_dom_t *dom)
 {
-    unsigned at = 0, out = 0;
-    for (DBitmapJob *job = dom->bitmap_jobs; job != NULL && at < JOBS_OUT; job = job->next, at++) {
+    unsigned at = 0, out = 0, most = d_is_worker(dom) ? 1 : JOBS_OUT;
+    for (DBitmapJob *job = dom->bitmap_jobs; job != NULL && at < most; job = job->next, at++) {
         if (job->handle != NULL) out++;
         if (job->handle != NULL || job->status != 0) continue;
         size_t length = d_kept_length(job->bytes);

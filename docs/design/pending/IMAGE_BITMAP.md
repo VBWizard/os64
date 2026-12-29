@@ -106,9 +106,10 @@ pixels, which nobody writes to: no pixel is copied, whether cloned or sent.
 To a worker or to another yonder the pixels are bytes of the packed clone, a
 copy into it and one out of it, so a bitmap is held to that form's 16 MiB: a
 little over 4 million pixels, refused past it with DataCloneError at the
-sender (DEBTS.md). The receiver holds width times height to the bytes that
-are there before it allocates, and a colour above its alpha to the alpha. One
-whose page has no room for the pixels refuses the read, a `messageerror`.
+sender (DEBTS.md). The sender lowers a colour above its alpha to the alpha.
+The receiver holds width times height to the bytes that are there before it
+allocates, and refuses a pack with a colour above its alpha. One whose page
+has no room for the pixels refuses the read, a `messageerror`.
 
 ## In a worker
 
@@ -124,7 +125,7 @@ two decoding threads have no part in it.
 |---|---|---|
 | asked, of a Blob, waiting | a reference to the Blob's bytes | the decoder taking it (four of a window's are out at once), or finding none can |
 | asked, of a Blob, out | the decoder's job, which has a copy of the bytes, then the picture | its task: resolved, or ISE; or the window's end, which cancels the job |
-| asked, of a Blob, in a worker | a reference to the Blob's bytes, and a message of the worker's queue | that message: decoded and answered; or the worker's end |
+| asked, of a Blob, in a worker | a message of the worker's queue and a reference to the Blob's bytes, or for the oldest the decoder's copy of them | that message: decoded and answered; or the worker's end |
 | open | its pixels, one block of 4 bytes each, premultiplied, written once and shared with its clones | `close()`, sent away, the object collected, the window's end; the block goes with the last bitmap or message that holds it |
 | closed | nothing; 0 by 0 | - |
 
@@ -137,9 +138,9 @@ two decoding threads have no part in it.
 - A bitmap larger than its source holds at most 8 million pixels, a canvas's
   own limit; Chrome's is larger. One that this or the bound refuses rejects as
   Chrome's own refusal does, and the page's record has a line `image bitmap`
-  with its size and the reason.
+  with its size and the reason, a worker's under the worker's own address.
 - A draw of one borrows its pixels: no copy and no allocation, whatever its
   size.
-- Blobs are decoded on two threads of their own, made at the first, so a
+- A window's Blobs are decoded on two threads of their own, made at the first, so a
   page's own pictures never wait for them. A page that never asks has neither
   the threads nor any other cost.
