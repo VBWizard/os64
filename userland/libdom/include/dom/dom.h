@@ -2029,11 +2029,13 @@ void os64_dom_timer_counts(const os64_dom_t *dom, os64_dom_timer_counts_t *out);
  * no microtask checkpoint coming to deliver them. They are OWED until the
  * host runs them: os64_dom_reactions_run runs both, the reactions first, as
  * one task named "custom element reactions" and answers whether it ran one
- * (outcome filled), false when none were owed. The host calls it after every parser call and before a
- * parser-blocking script runs, so a classic script sees the elements above
- * it upgraded. While any are owed, os64_dom_timer_next answers 0 and
- * os64_dom_timer_fire runs them as its task: the backstop for a change no
- * parser call made. Owner thread, between tasks. */
+ * (outcome filled), false when none were owed. The host calls it after
+ * every parser call and, at a script's end tag, before the script is
+ * prepared (HTML's checkpoint there), so a script sees the elements above
+ * it upgraded and an observer can change what the script is. While any are
+ * owed, os64_dom_timer_next answers 0 and os64_dom_timer_fire runs them as
+ * its task: the backstop for a change no parser call made. Owner thread,
+ * between tasks. */
 bool os64_dom_reactions_owed(const os64_dom_t *dom);
 bool os64_dom_reactions_run(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* The first failure of the constructor `name` defines (its exception's
@@ -2629,13 +2631,23 @@ bool os64_dom_script_ended(os64_dom_t *dom, const char *name, os64_js_outcome_t 
 os64_dom_script_kind_t os64_dom_script_kind(const os64_html_node_t *node);
 int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node);
 /* The first of HTML's prepare steps for a script a page's parser has read
- * to its end, asked by the host before it does anything else with one:
- * with no `async` attribute its `async` reads true from here, as in other
+ * to its end, asked by the host before it does anything else with one, but
+ * after the reactions the parse left owed (os64_dom_reactions_run): the
+ * parser holds the script no longer (os64_html_script_taken), and with no
+ * `async` attribute its `async` reads true from here, as in other
  * browsers. False when it has no `src` and no text, or is of no script
  * type: the host then does nothing with it and never marks it, and it runs
  * if a script fills it, or connects it again, later. It needs no
  * binding, so a host that has made none yet asks it too. */
 bool os64_dom_script_parsed(const os64_html_node_t *node);
+/* The same step for a script a write read to its end, asked while the
+ * writer still runs, so before any reaction that write left owed. True
+ * when it has something to run and is connected: it is left as it is, for
+ * the host to ask about when its turn comes. False otherwise: it has been
+ * through os64_dom_script_parsed, as HTML prepares it inside the write, and
+ * the host passes it by there (os64_html_parser_pass), so that filled or
+ * connected next it runs as any script a script fills or connects. */
+bool os64_dom_script_written(const os64_html_node_t *node);
 /* The text to run `script` with, asked inside options.script_connected:
  * NULL for its own child text, or the text the document's default policy
  * answered for it (TRUSTED_TYPES.md § 5.10), `*length` bytes ending in a NUL

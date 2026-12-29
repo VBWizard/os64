@@ -4,13 +4,13 @@
 #include "diag.h"
 #include "dom/dom.h"
 #include "fetch_job.h"
+#include "local_read.h"
 #include "net_record.h"
 #include "outlive.h"
 #include "scale.h"
 #include "os64/fmt.h"
 #include "os64/mem.h"
 #include "os64/proc.h"
-#include "os64/slurp.h"
 #include "os64/str.h"
 
 yonder_picture_backing_t *yonder_picture_backing_new(void)
@@ -369,19 +369,21 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
         return p->status == OS64_IMAGE_OK ? 1 : 0;
     }
     // A picture on a page read from disk is a file beside it.
-    if (os64_strlen(j->url) > 7 && os64_memcmp(j->url, "file://", 7) == 0) {
-        size_t len = 0;
-        uint8_t *bytes = NULL;
+    uint8_t *file = NULL;
+    size_t file_len = 0;
+    yonder_local_t local = yonder_local_read(&j->hooks, j->url, OS64_IMAGE_CAP_DEFAULT, &file, &file_len);
+    if (local != YONDER_LOCAL_NONE) {
         p->status = OS64_IMAGE_IO_ERROR;
-        if (os64_slurp(j->url + 7, OS64_IMAGE_CAP_DEFAULT, &bytes, &len) == OS64_SLURP_OK) {
-            p->status = decode_observed(bytes, len, NULL, j, cancelled, ctx, p);
-            /* Local pages may sample local fixtures; a network page may not
-             * acquire file pixels through this worker's Canvas request. */
+        if (local == YONDER_LOCAL_READ) {
+            p->status = decode_observed(file, file_len, NULL, j, cancelled, ctx, p);
+            // A canvas may sample a file's pixels only for a document whose
+            // Referer source is itself a file.
             p->origin_clean=(os64_strlen(j->hooks.referrer)>=7&&!os64_memcmp(j->hooks.referrer,"file://",7));
-            preserve_body(j,p,&bytes,len);
-            os64_free(bytes);
+            preserve_body(j,p,&file,file_len);
+            os64_free(file);
         } else {
-            os64_strcopy(p->why, sizeof(p->why), "could not be read");
+            os64_strcopy(p->why, sizeof(p->why),
+                         local == YONDER_LOCAL_REFUSED ? YONDER_LOCAL_REFUSED_WHY : "could not be read");
         }
         return p->status == OS64_IMAGE_OK ? 1 : 0;
     }

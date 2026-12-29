@@ -101,12 +101,21 @@ index, which lies beyond W and beyond everything S wrote before, so its
 text waits behind W as the hold does. A write while stopped at W answers
 `OS64_HTML_SCRIPT` again, as a `feed` while stopped does.
 
+**A W with nothing to run is no stop** (`os64_html_parser_pass`). HTML
+prepares W inside the write, and a script that is empty, of no script type
+or not connected comes back from that unstarted. So the host asks as the write answers
+(`os64_dom_script_written`) and passes it by there: `p->script` is S again,
+the pump goes on to S's insertion index, and S finds what it wrote after W
+in the tree. What S does to W next runs it as any script a script fills or connects: its
+text at once, inside S; its `src` when it arrives, blocking nothing. Left
+for the stop after S, W would run late and its `src` would hold the parse.
+
 **`resume` is the host saying "the script I was running is done."** Today
 it clears `p->script` and pumps. After D9:
 
 1. If `running` is set, the run is over: `running = NULL`. If `p->script`
    is still that script (it wrote, and nothing it wrote stopped the
-   parse), clear it as today. If `p->script` is another (a written W found
+   parse, or all that did was passed by), clear it as today. If `p->script` is another (a written W found
    during its writes), leave it: W is the parse's next stop and the call
    answers `OS64_HTML_SCRIPT` at once, pumping nothing, so the host runs W
    through the same door it ran S.

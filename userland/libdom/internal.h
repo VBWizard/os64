@@ -2761,8 +2761,9 @@ const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os
  * marked nor run. 0 otherwise. */
 int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
 /* HTML prepares a script again while it waits: connected, not started, and
- * not its parser's (script_held: an open one is prepared at its end, one
- * the input ended inside of never).
+ * not its parser's (script_held: one being read, or that the parse is
+ * stopped at, is prepared when the parser hands it over; one the input
+ * ended inside of never).
  * What prepares it is a child put into it or a `src` given it, never a
  * removal or a change of a child's data, which is Chrome's rule
  * (SCRIPT_INSIDE.md § A connected script filled later). d_script_filled is

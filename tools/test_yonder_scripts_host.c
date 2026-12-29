@@ -732,6 +732,13 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
 os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work) {
     (void)pool;
     if(!pool_open) { check(false,"unexpected background submission"); return 0; }
+    /* Whatever a case is about, a job its page hands over says whose it is. */
+    const char *asks_url; const way_origin_t *asker;
+    const char *asks=job_asks(work->job,&asks_url,&asker);
+    if(asks!=NULL && !way_origin_named(asker)) {
+        fprintf(stderr,"%s names no document as its asker: %s\n",asks,asks_url);
+        check(false,"a job handed to the pool names its asker");
+    }
     if(pool_submit_hook!=NULL) return pool_submit_hook(work);
     if(*(const uint32_t *)work->job==YONDER_JOB_SCRIPT) {
         if(nscript_jobs==32) return 0;
@@ -1046,7 +1053,9 @@ static const char *slurp_path, *slurp_bytes;
 static size_t slurp_length;
 static int64_t slurp_us;
 static bool fake_slurp_fail;
+static int slurps;      /* the files asked for under /doors/, there or not */
 os64_slurp_status_t os64_slurp(const char *path, size_t cap, uint8_t **bytes, size_t *length) {
+    if(strncmp(path,"/doors/",7)==0) slurps++;
     *bytes=NULL; *length=0;
     int f=fake_file(path);
     if(f>=0) {
@@ -16627,7 +16636,8 @@ static void sheet_worker_cases(void)
         if (!j) continue;
         os64_strcopy(j->url, sizeof(j->url), scenario == 5 ? "https://a.test/same.css"
                       : (scenario == 6 || scenario == 9) ? "file:///test.css" : "https://a.test/start.css");
-        way_origin_of("https://a.test/page", 1, &j->request.origin);
+        way_origin_of(scenario == 6 ? "file:///page.html" : "https://a.test/page", 1, &j->request.origin);
+        j->hooks.metadata.origin = j->request.origin;
         j->request.mode = scenario == 7 ? WAY_MODE_CORS : WAY_MODE_NO_CORS;
         j->request.credentials = WAY_CREDENTIALS_INCLUDE;
         os64_strcopy(j->request.method, sizeof(j->request.method), "GET");
@@ -24797,6 +24807,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
 #include "test_yonder_frames_javascript.inc"
+#include "test_yonder_file_door.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -24841,6 +24852,7 @@ int main(void)
          * for, =sandbox an iframe's sandbox and a response's, =csp a
          * response's sandbox alone, =blob whose a blob URL is in a page's
          * tree of frames, =local a frame given a data: or blob: address,
+         * =filedoor who may read a file of this machine and by which door,
          * =files a file aimed at a frame,
          * =policy the referrer policy each kind of request goes under,
          * =pictures what a frame's scripts are told of its pictures,
@@ -24891,6 +24903,8 @@ int main(void)
             frames_blob_cases();
         } else if (os64_streq(only,"local")) {
             frames_local_cases();
+        } else if (os64_streq(only,"filedoor")) {
+            file_door_cases();
         } else if (os64_streq(only,"pictures")) {
             frames_pictures_cases();
         } else if (os64_streq(only,"svg")) {
@@ -25522,6 +25536,7 @@ int main(void)
     leaving_cases();
     frames_blob_cases();
     frames_local_cases();
+    file_door_cases();
     frame_file_cases();
     frames_pictures_cases();
     frames_svg_measure_cases();
