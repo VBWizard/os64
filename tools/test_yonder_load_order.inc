@@ -519,6 +519,81 @@ static void order_cost_cases(void) {
     }
 }
 
+/* What the page's record says of its load (diag_navigation): when it fired,
+ * the last `async` script it waited for, and while it has not, what holds
+ * it. A script's address has its query cut. */
+static bool order_record_says(const char *want) {
+    static char record[64*1024];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    const char *line=strstr(record,"\nnavigation: "), *end=line!=NULL ? strchr(line+1,'\n') : NULL;
+    if(end==NULL) return false;
+    static char said[1024];
+    snprintf(said,sizeof(said),"%.*s",(int)(end-line-1),line+1);
+    size_t n=strlen(said), w=strlen(want);
+    bool right=n>=w && strcmp(said+n-w,want)==0;
+    if(!right) fprintf(stderr,"the record says '%s', wanted its end '%s'\n",said,want);
+    return right;
+}
+static void order_record_cases(void) {
+    /* Nothing holds it. */
+    fake_fetch_reset();
+    load_open(ORDER_PRELUDE "</script><p>x</p>");
+    check(order_settle(0) && g.page.loaded && order_record_says(", load 0 ms"),"load record: fired as the page arrived");
+    load_drop();
+    /* An `async` script does, for 2,400 ms, and is named once it has run. */
+    fake_fetch_reset();
+    load_open(ORDER_PRELUDE "</script><script async src='/n.js?key=secret'></script><p>x</p>");
+    bool settled=order_passes(NULL);
+    check(settled && !g.page.loaded &&
+          order_record_says(", load -, held by an async script still out: http://fixture.test/n.js"),
+          "load record: held by a script that is out, its query cut, as the page arrived");
+    now_ms+=2400; clock_us=(int64_t)now_ms*1000;
+    bool landed=script_land("/n.js?key=secret","say('js')");
+    settled=order_passes(NULL) && landed;
+    check(settled && g.page.loaded && order_record_says(", load 2400 ms, its last async script 2400 ms after "
+                                                        "DOMContentLoaded: http://fixture.test/n.js"),
+          "load record: fired after the arrival, and the script it waited for");
+    /* One that comes after the load held nothing. */
+    now_ms+=100; clock_us=(int64_t)now_ms*1000;
+    (void)frames_js("var s=document.createElement('script');s.src='/late.js';document.body.appendChild(s)");
+    landed=order_passes(NULL) && script_land("/late.js","1") && order_passes(NULL);
+    diag_observe(&g.page,"when asked");
+    check(landed && order_record_says("DOMContentLoaded: http://fixture.test/n.js"),"load record: a script after the load is not named");
+    load_drop();
+    /* Two are out as the page departs: what was so then stays said, whatever
+     * is looked at after. */
+    fake_fetch_reset();
+    load_open(ORDER_PRELUDE "</script><script async src=/n.js></script><script async src=/n2.js></script>");
+    settled=order_passes(NULL);
+    page_departs();
+    diag_observe(&g.page,"when the page was left");
+    check(settled && !g.page.loaded &&
+          order_record_says(", load -, held by 2 async scripts, one still out: http://fixture.test/n.js"),
+          "load record: left with its load held");
+    load_drop();
+    /* A task a script queued comes before the load. */
+    fake_fetch_reset();
+    load_open(ORDER_PRELUDE "</script><script async src=/n.js></script><p>x</p>");
+    settled=order_passes(NULL) && script_land("/n.js","setTimeout(function(){say('t')},0)");
+    bool task=false;
+    for(int i=0;i<20 && !g.page.loaded;i++) {
+        diag_observe(&g.page,"when asked");
+        static char record[64*1024];
+        yonder_diag_render(g.page.diag,record,sizeof(record));
+        task=task || strstr(record,", load -, held by a queued task: a timer\n")!=NULL;
+        (void)fw_pass();
+    }
+    check(settled && task && g.page.loaded,"load record: held by a timer an async script set");
+    load_drop();
+    if(!s_frames_switch) return;
+    fake_fetch_reset();
+    load_open(ORDER_PRELUDE "</script><iframe src=" ORDER_FRAME "></iframe><script async src=/n.js></script>");
+    check(order_passes(NULL) && !g.page.loaded &&
+          order_record_says(", load -, held by 1 frame loading; an async script still out: http://fixture.test/n.js"),
+          "load record: held by a frame and a script");
+    load_drop();
+}
+
 static void load_order_cases(void) {
     static char html[4096];
     for(size_t i=0;i<sizeof(kOrderRows)/sizeof(*kOrderRows);i++) {
@@ -536,6 +611,7 @@ static void load_order_cases(void) {
     order_never_case();
     order_chain_case();
     order_cost_cases();
+    order_record_cases();
     if(s_frames_switch) {
         order_waited_cases();
         order_long_case();

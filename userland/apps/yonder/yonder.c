@@ -13771,10 +13771,12 @@ static void diag_referrer_policy(Page *p)
     yonder_diag_fact(p->diag, "referrer policy", v);
 }
 
+static void diag_navigation(Page *p);
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
+    diag_navigation(p);
     diag_referrer_policy(p);
     diag_frames(p);
     diag_quiet_acts(p);
@@ -13863,7 +13865,14 @@ static void diag_observe(Page *p, const char *when)
 // Where an arrival's time went, from performance.timing's milestones,
 // each after the navigation began: the document's first byte and its last,
 // its parse done, DOMContentLoaded (after the deferred scripts and the
-// module graphs have run), and load's end. "-" for one not reached.
+// module graphs have run), and load's end. "-" for one not reached. Then, of
+// the load: the last `async` script done before it, and how long after
+// DOMContentLoaded that was; or, not fired yet, what holds it
+// (load_held_text). It is made at each look at the page and as its load
+// ends, and once more as the page departs, whose scripts, tasks and frames
+// a look after that would not find.
+static size_t load_held_text(Page *p, char *v, size_t cap);
+static size_t script_address_text(const char *name, char *v, size_t cap);
 static void diag_navigation(Page *p)
 {
     static const struct {
@@ -13874,9 +13883,9 @@ static void diag_navigation(Page *p)
                   {OS64_DOM_TIMING_DOM_CONTENT_LOADED_START, "DOMContentLoaded"},
                   {OS64_DOM_TIMING_LOAD_END, "load"}};
     const os64_dom_timing_t *t = yonder_scripts_timing(p->scripts);
-    if (t == NULL)
+    if (t == NULL || p->diag == NULL || p->frames_departed)
         return;
-    char v[256];
+    char v[768];
     size_t at = 0;
     for (size_t i = 0; i < sizeof(kMarks) / sizeof(kMarks[0]) && at < sizeof(v); i++) {
         uint64_t us = t->at[kMarks[i].which];
@@ -13887,6 +13896,16 @@ static void diag_navigation(Page *p)
         if (n < 0)
             return;
         at += (size_t)n;
+    }
+    uint64_t loaded = t->at[OS64_DOM_TIMING_LOAD_END], listened = t->at[OS64_DOM_TIMING_DOM_CONTENT_LOADED_START], done;
+    const char *last = yonder_scripts_async_last(p->scripts, &done);
+    if (loaded == OS64_DOM_TIMING_NOT_YET) {
+        at += (size_t)os64_snprintf(v + at, sizeof(v) - at, ", held by ");
+        (void)load_held_text(p, v + at, sizeof(v) - at);
+    } else if (last != NULL && listened != OS64_DOM_TIMING_NOT_YET && done >= listened) {
+        at += (size_t)os64_snprintf(v + at, sizeof(v) - at, ", its last async script %lu ms after DOMContentLoaded: ",
+                                    (unsigned long)((done - listened) / 1000));
+        (void)script_address_text(last, v + at, sizeof(v) - at);
     }
     yonder_diag_fact(p->diag, "navigation", v);
 }
@@ -13908,7 +13927,6 @@ static void diag_arrived(Page *p, uint64_t laid_ms)
     yonder_diag_fact(p->diag, "arrived after", v);
     lt_mark(p->diag, YONDER_LT_MARK_ARRIVED);
     diag_wire(p->diag);
-    diag_navigation(p);
     os64_snprintf(v, sizeof(v), "%dx%d px in %lu ms", (int)p->laid_width, (int)p->laid_height,
                   (unsigned long)laid_ms);
     yonder_diag_head_fact(p->diag, "laid out at", v);
@@ -14860,6 +14878,7 @@ static void page_departs(void)
     // Consume that physical tail even after the old document is gone.
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
     page_told_left(&g.page, false, leaving_deadline());
+    diag_navigation(&g.page);
     census_depart(&g.page);
     // Its frames' hosts first: the root's retire ends them (scripts.c,
     // children_end).
@@ -14935,6 +14954,7 @@ static void page_load_fire(Page *p, bool shown)
         yonder_scripts_mark(host, OS64_DOM_TIMING_LOAD_START, loaded.at_us);
         yonder_scripts_dispatch(host, NULL, &loaded, NULL, &out);
         page_mark(host, OS64_DOM_TIMING_LOAD_END);
+        diag_navigation(p);
         task_said(host, true, "load", &out, began);
         // The document is shown to its scripts: `pageshow`, after the load's
         // tasks and microtasks, never from a cache of left pages, since
@@ -30894,6 +30914,54 @@ static load_act_t page_load_act(const Page *p)
         return LOAD_DOES_LOAD;
     load_facts_t facts = root_load_facts(page_scripts((Page *)p));
     return load_order_peek(&p->load_order, &facts);
+}
+
+// A script's name as this line of a record gives it: its address without
+// the query, and its fragment, which is an inline script's number.
+static size_t script_address_text(const char *name, char *v, size_t cap)
+{
+    size_t stem = 0;
+    while (name[stem] != '\0' && name[stem] != '?' && name[stem] != '#' && stem < 200)
+        stem++;
+    const char *hash = os64_strchr(name, '#');
+    int n = os64_snprintf(v, cap, "%.*s%.40s", (int)stem, name, hash != NULL ? hash : "");
+    return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
+}
+
+// What a root's `load`, not fired yet, waits for, in a record's words: the
+// frames it counts, its `async` scripts, one of them named, and the queued
+// task that comes before it, by its source.
+static size_t load_held_text(Page *p, char *v, size_t cap)
+{
+    yonder_scripts_t *host = page_scripts(p);
+    size_t at = 0;
+    if (p->load_order.stage != LOAD_ORDER_NONE && p->load_order.stage < LOAD_ORDER_LISTENED)
+        return (size_t)os64_snprintf(v, cap, "its DOMContentLoaded");
+    if (p->frames_loading > 0)
+        at = (size_t)os64_snprintf(v, cap, "%d frame%s loading", (int)p->frames_loading,
+                                   p->frames_loading == 1 ? "" : "s");
+    uint32_t scripts;
+    bool out;
+    const char *name = yonder_scripts_async_waits(host, &scripts, &out);
+    if (name != NULL) {
+        const char *also = at != 0 ? "; " : "", *where = out ? "still out" : "in hand";
+        at += (size_t)(scripts == 1
+                           ? os64_snprintf(v + at, cap - at, "%san async script %s: ", also, where)
+                           : os64_snprintf(v + at, cap - at, "%s%u async scripts, one %s: ", also, (unsigned)scripts, where));
+        at += script_address_text(name, v + at, cap - at);
+    }
+    if (p->load_order.stage != LOAD_ORDER_NONE && page_load_act(p) == LOAD_DOES_TASK) {
+        uint64_t own, link = YONDER_NEVER, worker = YONDER_NEVER;
+        os64_dom_task_t next = yonder_scripts_task_due(host, 0, &own);
+        if (host == page_scripts(&g.page))
+            (void)windows_message_at(NULL, &link);
+        (void)workers_at(yonder_scripts_binding(host), &worker);
+        at += (size_t)os64_snprintf(v + at, cap - at, "%sa queued task: a %s", at != 0 ? "; " : "",
+                                    link < own && link < worker ? "window message"
+                                    : worker < own              ? "worker message"
+                                    : next == OS64_DOM_TASK_MESSAGE ? "message" : "timer");
+    }
+    return at != 0 ? at : (size_t)os64_snprintf(v, cap, "nothing, its turn is next");
 }
 
 // Whether the page on screen's `load`, held as it arrived

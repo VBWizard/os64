@@ -885,6 +885,13 @@ bool yonder_scripts_running(const yonder_scripts_t *scripts);
 load_script_t yonder_scripts_deferred(const yonder_scripts_t *scripts);
 load_script_t yonder_scripts_async(const yonder_scripts_t *scripts);
 uint32_t yonder_scripts_async_runs(const yonder_scripts_t *scripts);
+// For a record. async_waits: how many of those `load` waits for, and one of
+// them, by its name: the first still out, or the first in hand (`out` says
+// which). async_last: the last that ran, or was failed, before `load` began,
+// and when, on the navigation timing's clock. The names are the host's,
+// NULL for none.
+const char *yonder_scripts_async_waits(const yonder_scripts_t *scripts, uint32_t *count, bool *out);
+const char *yonder_scripts_async_last(const yonder_scripts_t *scripts, uint64_t *at_us);
 // The next deferred script run, or failed, as one task: the load's order
 // says when. False when none is in hand.
 bool yonder_scripts_step_deferred(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
