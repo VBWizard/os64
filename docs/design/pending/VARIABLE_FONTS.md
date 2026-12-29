@@ -1,6 +1,10 @@
 # Variable web fonts in Yonder
 
-**S9c · design for review · 2026-12-29 · integration-1211 `1e6f67e7b`**
+**S9c · revision 2 · 2026-12-29 · integration-1211 `1e6f67e7b`**
+
+Review evidence is in the [browser and coordinate captures](VARIABLE_FONTS_CAPTURES.md)
+and [WPT expectations](VARIABLE_FONTS_WPT.md). The implementation gates
+below cover the nine review questions raised against `b849186f7`.
 
 Give each open TrueType variable instance its own immutable face. Let two spans
 use the same downloaded file at the same size with different axis values.
@@ -17,6 +21,7 @@ in force until their implementing changes land.
 The [public face used for the host check](TEXT_LIGATURES.md#live-menu-with-woff2) is
 Google Symbols v478, 574,820 bytes, SHA-256
 `2008387b34a0db5c53209bffd978121a6aa6cf3ea7d4ff059aa5fddd0fb5ef6c`.
+The GSUB table occupies 164,470 of 1,048,576 bytes (15.7%).
 It has 7,885 glyphs, TrueType outlines, one axis named `FILL` with
 minimum and default 0 and maximum 1, and an identity `avar` mapping.
 We have evidence for the downloaded file. The signed-in frame's effective
@@ -68,11 +73,21 @@ requires running the original variable file through Os64.
   has been measured.
 - **One bounded shaping extension.** Support axis-conditioned feature
   tables and single substitutions in the existing Western span engine.
-  Keep the existing ligature bounds. Give single substitutions a separate
-  allowance. The Google ligatures already consume 65,328 of 65,536 inputs.
+  Double the variable plan counts for growth and keep single mappings
+  separate. Retain the static limits and the per-file memory ceiling.
 - **Ship web selection last.** Build the backend, text path and CSS plumbing
   in independently testable steps. Keep variable sources on today's
-  fallback path until all three work together.
+  fallback path until all three work together. **S9c.4 and S9c.5 are one
+  integration change.** Keep the libgarb property, the Chrome style member
+  change from inert to functional, both forms of `CSS.supports`, stylesheet
+  `@supports`, `font-tech`, `font-format`, and source hints together.
+  In the scripted host, start with a static family and override it inside
+  a variation query with a legacy variable source. Before the change the
+  query must stay false and the static family must draw. After it the
+  query must succeed and the variable family must draw in root and frame.
+  Check the [exact answers](VARIABLE_FONTS_CAPTURES.md#capability-answers)
+  including negative quoted format queries. Test the pre-change behavior
+  on the S9c.3 head.
 
 The first profile covers single-face `glyf`/`loca` variable fonts with
 `fvar` and `gvar`, whether delivered as plain SFNT, WOFF 1 or WOFF2.
@@ -115,13 +130,21 @@ the result and implementing PR on S9b.6.
   and indexed `fvar` tags. Preserve early CFF2 and collection refusals.
   Successful reconstruction promises an SFNT. The page still has to open it.
 - GX can inspect variation data during `FT_New_Memory_Face`. Before that
-  call, use a checked SFNT directory scan common to **both** face entry
-  points. Enforce the file limit, at most 4,095 entries, complete directory,
-  in-bounds table extents and unambiguous tags. Reject unsupported containers,
-  CFF2, VARC and mixed outline formats before driver dispatch. Preserve
-  existing status distinctions for static fixtures and malformed inputs.
-  Reject orphan variation data such as `gvar` without `fvar`. Keep the
-  post-open scalable, single-face and Unicode checks.
+  call, classify the directory at **both** entry points. Keep today's
+  early size and collection checks. Scan within the available directory
+  bytes using checked offsets. Refuse CFF2 and VARC. A present `fvar` tag,
+  including a broken one, requires the variable path or an explicit
+  refusal. Never downgrade a broken variable directory to static.
+  On that path require at most 4,095 complete entries, in-bounds extents,
+  unique tags and an unambiguous TrueType outline set. Preserve existing
+  static admission rules, including FreeType's directory tolerance.
+  Without `fvar`, ignore orphan `gvar`, `avar`, `cvar`, `HVAR`, `VVAR` and
+  `MVAR` for classification. `STAT` describes static faces too. Keep
+  the scalable, single-face and Unicode checks. Verify the enabled driver
+  stays off the variation path for those orphans. Compare old and new
+  status on the full S9 census, by digest and container.
+  Record unavailable bytes as missing evidence. Require zero changed static
+  outcomes and synthetic cases for each orphan and a static `STAT` face.
 - Proposed profile limits are 16 axes and 256 named records in `fvar`.
   Validate version 1.0, record sizes, offsets, count products, unique
   printable tags and ordered signed 16.16 minima/defaults/maxima. Check
@@ -205,18 +228,25 @@ conversion per character.
 
 1. Use FreeType's final normalized blend coordinates after `avar`.
    Convert signed 16.16 to F2DOT14 as floor((value + 2) / 4), including
-   negative values. Test a nonlinear mapping and both sides of a
-   half-step. Use the original axis index order, never tag sort order.
+   negative values. A tie goes toward positive infinity. Do not use C
+   division truncating toward zero. The [measured order](VARIABLE_FONTS_CAPTURES.md#coordinate-order)
+   matches OpenType steps 2–5. Keep the full 16.16 blend for outlines
+   and metrics. Compare the selection result against an independent
+   fixed-point reference over the full 2.14 domain on each fixture axis
+   and probe adjacent 16.16 steps at boundaries, including negative ties.
+   Record HarfBuzz differences separately. Use original axis index order.
 2. In GSUB 1.1 walk FeatureVariations 1.0 records in order. A null
    condition offset or empty set matches universally. AND the format 1
    ranges, inclusive. An unknown condition format or invalid axis index
    makes that record ineligible. A null substitution offset selects the
-   base tables and stops. Skip unsupported substitution versions. Use the
-   first matching supported record, or base tables if none match.
+   base tables and stops. For unsupported substitution versions continue
+   to later records per OpenType, even where HarfBuzz drops the table.
+   Use the first matching supported record, or base tables if none match.
    Validate all accessed bounds relative to the containing table,
    including the 32-bit offsets. Check feature indices and sorted order.
-   For each reachable feature index use its first matching alternate
-   **in place of** the original, even if the alternate is empty.
+   Within that one chosen record, replace each reachable feature with
+   its first matching alternate, even if empty. Keep unmatched features
+   unchanged. Never search later records for another feature.
 3. Keep default LangSys selection, required-feature handling and lookup
    ordering from [the ligature reader](TEXT_LIGATURES.md#reading-and-applying-the-rules).
    Add a checked `OS64_TEXT_RCLT` bit for web layouts on variable faces.
@@ -250,17 +280,43 @@ Evict least recently used entries before a build to keep total plans
 and scratch within 2 MiB per file and the text context budget.
 Release remaining entries with the file.
 
-Keep the 1 MiB GSUB bound, 16 selected lookups, 256 subtables, 8,192
-ligature rules, 65,536 ligature inputs, depth 64 and 65,536 index visits.
-Allow up to 4,096 expanded single mappings **in addition**, charging
-duplicates and repeated references. Cap variation records at 256,
-conditions per set at 16 and substitution records per selected table at
-256. Charge condition and feature probes to the visit limit, including
-repeated offsets. Size the second walk from validated counts. Unsupported
-selected lookups, malformed offsets or structural limits disable the
-plan as a unit and record the reason for that key. A bad high-fill plan
-must leave the default plan usable. Propagate allocation and context
-failures without caching them. Test eviction under alternating requests.
+**Work and retained size.** Keep static limits unchanged. Variable files
+get twice the original proposed counts, rounded to powers of two. That
+leaves roughly another font's worth of growth at the current density.
+A table byte cap alone cannot bound repeated offsets or expanded coverage.
+
+| Resource | Google v478 | Variable limit | Cost at the limit |
+|---|---:|---:|---|
+| GSUB bytes | 164,470 | 1,048,576 | Borrowed once from the file |
+| Ligature rules | 5,143 | 16,384 | 256 KiB at 16 bytes per rule, in-place heap sort |
+| Ligature inputs | 65,328 | 131,072 | Borrowed tails, up to 131,072 components per validation or fill walk |
+| Single mappings | 3,055 | 8,192 | 128 KiB using the same 16-byte records, charge each expanded input |
+
+Assert the record size and a 16-bit priority fit for 24,576 records.
+At most 384 KiB of records per plan plus header. Count headers, cache
+entries and scratch against 2 MiB. Eight is a slot ceiling, so a sixth
+maximum plan requires eviction. Each walk also bounds index visits at
+65,536, selected lookups at 16, subtables at 256 and depth at 64.
+At most 256 variation records, 16 conditions per set and 256 replacements
+in the selected table. Charge repeated references. Sorting N records
+costs O(N log N) comparisons of up to 64 IDs. A run of L eligible
+clusters costs at most 16 passes of L starts with 64 prefix steps each
+and two binary searches per step. Measure cold and warm costs for
+the real face, a growing generated face and the ceilings before merging.
+Test each limit and one beyond it without raising the static budgets.
+
+**Failure isolation.** Record the feature origins of selected lookups.
+If an unsupported lookup is reached exclusively via the extra `rclt` bit,
+retry once with that bit removed, using the same variation record and
+the ordinary reduced-mask cache key. Cache the reason and a retry marker
+for the original key. Do not retain a pointer to an evictable entry.
+Never drop a LangSys required feature or a lookup shared with a retained
+feature. If no active bits remain use ordinary layout. A retry that fails
+uses the existing whole-plan rule. Do not retry malformed data, structural
+limits or allocation failures this way. Cache deterministic refusals per
+key, propagate transient failures uncached. Test base and alternate type 6
+`rclt` beside a working `fi` ligature, a shared unsupported lookup, a
+required index, and a successful Google single substitution.
 
 ## S9c.4 · From CSS to a design vector
 
@@ -270,18 +326,24 @@ Keep low-level variation values separate from integer feature switches.
 
 - Parse `font-variation-settings` on elements and in `@font-face`.
   Accept `normal` or a comma list of quoted four-character printable
-  ASCII tags and finite unitless numbers, including negatives and
-  fractions. Preserve order, duplicates, case and unknown tags in
-  computed CSS. Limit each list to 32 entries. Reject an invalid or
-  oversized value as a whole. The inherited property participates in
+  ASCII tags and finite unitless numbers, including negatives, fractions
+  and numeric calc expressions. Keep order and duplicates in
+  specified CSS, serialize tags double quoted. For computed CSS keep the
+  rightmost occurrence of each case-sensitive tag, sort by tag bytes and
+  retain unknown axes. Match the [captured values](VARIABLE_FONTS_CAPTURES.md).
+  Limit each list to 32 entries before deduplication. Reject an invalid
+  or oversized value as a whole. The inherited property participates in
   CSS-wide keywords, custom property substitution and the reset from
   `font`. Remove the undrawn-property entry when supported. Cover
   CSSOM, shorthand serialization, style copies, motion snapshots,
   equality and layout invalidation. No borrowed list survives its arena.
 - Replace the boolean weight at the libflow resolver boundary with a
-  request carrying the existing computed integer weight (1–1000),
-  italic choice and a borrowed variation list. Keep the current integer
-  precision for high-level weight. Explicit axis values retain fractions.
+  request carrying computed and web selection weights (signed 16.16,
+  1–1000), italic choice and a borrowed variation list. Both weights
+  agree outside the motion case below. Retain fractions through style, inheritance,
+  motion, rule ranking, diagnostics and serialization. Use wide arithmetic
+  for relative weights, accumulation and comparisons. Check 410.5 and
+  distinct values on either side of a descriptor boundary.
   Update `fonts_for`, every resolver and test double, public-tree replay,
   frame diagnostics, synthetic content and measurement callers. Translate
   older bold-only callers into 400/700 with an empty list. System family
@@ -295,7 +357,8 @@ Keep low-level variation values separate from integer feature switches.
   constrains the implied `wght` value. Low-level settings do not reselect
   the rule.
 - Start with the file defaults. Apply the implied weight if present,
-  then face settings, then the element's computed settings. Within one
+  then face settings, reserve the automatic optical sizing step here
+  (inactive in this profile), then apply element settings. Within one
   list the last occurrence wins. `normal` contributes no overrides at
   that step. Ignore unavailable tags for rendering. Clamp to actual axis
   limits before conversion to signed 16.16, rounding nearest with ties
@@ -308,6 +371,25 @@ request of 700 implies 600. A face setting of 450 overrides that.
 An element setting of 720.5 wins and yields 720.5. An explicit 1100
 yields 900. With an omitted descriptor and no overrides the same request
 yields 700. Verify each step with two competing rules as well as one.
+
+### Motion and deferred mappings
+
+Keep the existing numeric `font-weight` interpolation for computed style
+and the system provider. For web rule selection and axis requests carry
+a separate sampled endpoint weight through inheritance, copies and reuse.
+For an active interpolation take the start below 0.5 eased segment
+progress and the end from 0.5. Apply the same endpoint rule to animated
+variation lists. A new discrete-only property with no eligible CSS
+transition changes immediately under the existing transition policy.
+Hold the endpoint through measurement and paint. Never derive it from
+the rounded intermediate weight. For a linear 300 ms 400→700 transition
+on one ranged web face, check 0, 149, 150 and 300 ms and sample each
+frame. Require two distinct instance opens at most, excluding the base,
+with the switch at 150 ms. Check the computed midpoint still reads 550.
+Check reverse direction, explicit list keyframes and inherited text too.
+Automatic `opsz`, width and slant remain deferred in [DEBTS](../../../DEBTS.md#browser-layout)
+alongside continuous axis motion and static `rclt`. Keep `font-stretch`
+and `font-optical-sizing` in the undrawn table.
 
 ## S9c.5 · Source selection, lifetime and diagnostics
 
@@ -346,6 +428,11 @@ documents with the implemented scope.
 
 ## S9c.6 · Acceptance
 
+Use the [pinned WPT targets and exclusions](VARIABLE_FONTS_WPT.md).
+Before adding licensed fixture bytes obtain project approval and add the
+licence and provenance to THIRD_PARTY.md. Prefer generated fixtures.
+Give the GX backend and GSUB changes individual code reviews.
+
 | Check | Evidence required before closing |
 |---|---|
 | Offline fixtures | Reproducible licensed or generated faces, including two axes in nonalphabetical order, a nonlinear `avar`, changing widths and an axis-conditioned single substitution. Compare plain, WOFF 1 and WOFF2 instances. Keep the Google file outside the tree. |
@@ -361,7 +448,10 @@ tables into stored Brotli blocks. Its current checks reach reconstruction,
 static face opening, rendering and allocator balance. Keep its transformed
 `hmtx` mode alongside the exact S9b.6 comparisons. Add a variable seed
 and exercise the opt-in instance opener at default and nondefault values
-and the text layout API. Count successful variable opens and substitutions
+and the text layout API. Exercise shared tuples, tuple headers, packed
+points and deltas in `gvar`, plus `avar`, HVAR and MVAR. Include inputs
+passing preflight and load glyphs at nondefault coordinates to reach lazy
+variation work. Count successful variable opens, glyphs and substitutions
 so an early refusal cannot masquerade as coverage. Keep leak detection
 enabled. Use real compressed fixtures separately.
 

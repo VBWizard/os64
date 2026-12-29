@@ -2757,12 +2757,14 @@ costs are outside the timing.
 
 | Task | Status | PR |
 |---|---|---|
-| S9c TrueType variable instances through layout and paint, including the signed-in profile menu | [Design ready for review](VARIABLE_FONTS.md) | — |
-| S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Ready for review | — |
+| S9c TrueType variable instances through layout and paint, including the signed-in profile menu | [Design revision 2](VARIABLE_FONTS.md) | — |
+| S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Revision 2 ready for review | — |
+| S9c.1a Capture computed settings, weight matching and capability checks. ADDED 2026-12-29 because review requested browser evidence for the CSS contract | [Chrome 159 and Firefox 161 captured](VARIABLE_FONTS_CAPTURES.md) | — |
+| S9c.1b Pin WPT targets and exclusions. ADDED 2026-12-29 because the shared sparse checkout omits css-fonts | [Targets pinned](VARIABLE_FONTS_WPT.md) | — |
 | S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | Planned | — |
 | S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | Planned | — |
-| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Planned | — |
-| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Planned | — |
+| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Ship with S9c.5 | — |
+| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Ship with S9c.4 | — |
 | S9c.6 Verify reference glyphs, layout cost, guest fixtures, hardware and the live menu | Planned | — |
 
 ### Booked
