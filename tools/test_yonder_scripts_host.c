@@ -708,7 +708,7 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
     (void)pool;
     if(pool_cancel_hook!=NULL && pool_cancel_hook(id)) return;
     for(int i=0;i<nscript_jobs;i++) if(script_jobs[i].id==id) {
-        os64_free(script_jobs[i].job); script_jobs[i]=script_jobs[--nscript_jobs]; script_cancels++; return;
+        yonder_script_release(script_jobs[i].job,NULL); script_jobs[i]=script_jobs[--nscript_jobs]; script_cancels++; return;
     }
     for(int i=0;i<nsheet_jobs;i++) if(sheet_jobs[i].id==id) {
         yonder_sheet_release(sheet_jobs[i].job,NULL); sheet_jobs[i]=sheet_jobs[--nsheet_jobs]; return;
@@ -877,12 +877,36 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *), void *ctx, void 
     (void)job; (void)cancelled; (void)ctx; (void)out;
     check(false,"unexpected worker execution"); return -1;
 }
-/* As script_job.c releases a script job and its blob: entry. */
+/* As script_job.c releases a script job, its blob: entry and its data:
+ * address. */
 void yonder_script_release(void *job, void *product) {
     yonder_script_t *got=product;
     if(got) { os64_free(got->source); yonder_bytecode_free(got->bytecode); os64_free(got); }
-    if(job) os64_dom_blob_release(((yonder_script_job_t *)job)->blob);
+    if(job) {
+        os64_dom_blob_release(((yonder_script_job_t *)job)->blob);
+        os64_free(((yonder_script_job_t *)job)->data);
+    }
     os64_free(job);
+}
+/* The product of a script whose job carries its bytes, as script_job.c
+ * makes it: the blob entry's bytes, or the data: URL's body, read as text
+ * under the charset its type names. */
+static void *script_carried(const yonder_script_job_t *job) {
+    yonder_script_t *got=os64_calloc(1,sizeof(*got));
+    os64_strcopy(got->url,sizeof(got->url),job->url);
+    size_t len=0;
+    uint8_t *body=NULL; char type[WAY_MIME_SERIALIZED_MAX];
+    if(job->blob!=NULL) {
+        len=os64_dom_blob_length(job->blob);
+        if(len<=SCRIPT_SOURCE_MAX)
+            got->source=yonder_script_decode_typed(os64_dom_blob_bytes(job->blob),len,os64_dom_blob_type(job->blob),
+                                                   job->fallback,&got->length);
+    } else if(yonder_fetch_data_url(yonder_script_address(job),SCRIPT_SOURCE_MAX,&body,&len,type,sizeof(type))) {
+        got->source=yonder_script_decode_typed(body,len,type,job->fallback,&got->length);
+    }
+    got->ok=got->source!=NULL;
+    os64_free(body);
+    return got;
 }
 /* The worker's answer to the script job whose address ends with `tail`:
  * its source, or NULL for a fetch that failed. False when no such job is

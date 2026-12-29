@@ -973,41 +973,27 @@ static bool wpt_answer(void) {
     while(nscript_jobs>0) {
         os64_work_id_t id=script_jobs[0].id; yonder_script_job_t *job=script_jobs[0].job;
         script_jobs[0]=script_jobs[--nscript_jobs];
-        size_t len=0;
-        /* A blob: script is its entry's bytes and a data: script its URL's
-         * body, as the script job reads them (a worker's may be either);
-         * every other is the checkout's. */
-        char *bytes=NULL;
-        uint8_t *body=NULL;
-        char type[128];
-        if(job->blob!=NULL) {
-            len=os64_dom_blob_length(job->blob);
-            bytes=wpt_must(malloc(len+1));
-            if(len) memcpy(bytes,os64_dom_blob_bytes(job->blob),len);
-            bytes[len]='\0';
-        } else if(strncmp(job->url,"data:",5)==0) {
-            if(yonder_fetch_data_url(job->url,SCRIPT_SOURCE_MAX,&body,&len,type,sizeof(type))) {
-                bytes=wpt_must(malloc(len+1));
-                if(len) memcpy(bytes,body,len);
-                bytes[len]='\0';
-                os64_free(body);
+        /* A blob: script and a data: one (a worker's may be either) bring
+         * their own; every other is the checkout's. */
+        yonder_script_t *got;
+        if(job->blob!=NULL || strncmp(job->url,"data:",5)==0) got=script_carried(job);
+        else {
+            size_t len=0;
+            char *bytes=wpt_serve(job->url,&len);
+            got=wpt_product(sizeof(*got));
+            if(bytes!=NULL) {
+                got->ok=true; got->length=len; got->source=wpt_product(len+1);
+                memcpy(got->source,bytes,len+1);
+                /* A worker's own script brings what its response names. */
+                if(job->worker!=0 && !job->import) {
+                    char *lines=wpt_headers(job->url);
+                    got->policies=wpt_policies(lines,NULL);
+                    free(lines);
+                }
             }
-        } else {
-            bytes=wpt_serve(job->url,&len);
+            free(bytes);
+            os64_strcopy(got->url,sizeof(got->url),job->url);
         }
-        yonder_script_t *got=wpt_product(sizeof(*got));
-        if(bytes!=NULL) {
-            got->ok=true; got->length=len; got->source=wpt_product(len+1);
-            memcpy(got->source,bytes,len+1);
-            /* A worker's own script brings what its response names. */
-            if(job->worker!=0 && !job->import && job->blob==NULL && strncmp(job->url,"data:",5)!=0) {
-                char *lines=wpt_headers(job->url);
-                got->policies=wpt_policies(lines,NULL);
-                free(lines);
-            }
-        }
-        free(bytes);
-        os64_strcopy(got->url,sizeof(got->url),job->url);
         reaped(id,job,got);
         any=true;
     }

@@ -3391,19 +3391,19 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
 {
     const os64_html_attr_t *src = os64_html_attr_ns(it->node, NULL, "src");
     it->external = true;
-    char url[OS64_DOM_URL_MAX];
     os64_strcopy(it->name, sizeof(it->name), src != NULL ? src->value : "script");
     it->address = keep(src != NULL ? src->value : NULL);
     // The base as the tree stands at preparation: a script before this one
-    // may have added or moved it.
-    if (src == NULL || src->value[0] == '\0' ||
-        !os64_dom_resolve(s->doc, fallback_base(s), src->value, url, sizeof(url))) {
+    // may have added or moved it. A data: address is as long as it is.
+    char *url = src != NULL && src->value[0] != '\0'
+        ? os64_page_resolve_in_alloc(s->doc, fallback_base(s), src->value) : NULL;
+    if (url == NULL) {
         it->settled = true;
         return false;
     }
     os64_strcopy(it->name, sizeof(it->name), url);
     os64_free(it->address);
-    it->address = keep(url);
+    it->address = url;
     const os64_html_attr_t *charset = os64_html_attr_ns(it->node, NULL, "charset");
     const char *fallback = charset != NULL ? charset->value : s->doc->charset;
     it->state = STATE_FETCHING;

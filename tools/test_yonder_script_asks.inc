@@ -750,7 +750,10 @@ static void script_heard_cases(void) {
     frames_offered_first=false;
 }
 
+#include "test_yonder_script_data.inc"
+
 static void script_ask_cases(void) {
+    script_data_cases();
     script_ask_made_cases();
     script_ask_parsed_cases();
     script_ask_map_cases();

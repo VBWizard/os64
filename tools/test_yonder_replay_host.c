@@ -1126,7 +1126,7 @@ static RpIndex *rp_order;
 
 /* A script whose bytes its job carries, a blob: entry's or a data: URL's
  * (a worker's may be either): the script job reads them and fetches
- * nothing, so the replay answers it from what it carries (rp_fed_script)
+ * nothing, so the replay answers it from what it carries (script_carried)
  * and its kept line is no network's answer: it takes no turn in the kept
  * order and is never owed one. A blob: address is a fresh one each time
  * the page makes it, so it could not be named again in any case. */
@@ -1153,26 +1153,6 @@ static bool rp_line_left(const RpJob *j) {
 static bool rp_fed(const RpJob *j) {
     if(j->kind==YONDER_JOB_SCRIPT) return rp_carried(j->kind,rp_job_url(j));
     return j->kind==YONDER_JOB_SHEET && ((const yonder_sheet_job_t *)j->work.job)->input_present;
-}
-/* A carried script's product as script_job.c makes it from what it carries
- * (rp_carried): the blob entry's bytes, or the data: URL's body, read as
- * text under the charset its type names. */
-static void *rp_fed_script(const yonder_script_job_t *job) {
-    yonder_script_t *got=os64_calloc(1,sizeof(*got));
-    os64_strcopy(got->url,sizeof(got->url),job->url);
-    size_t len=0;
-    uint8_t *body=NULL; char type[WAY_MIME_SERIALIZED_MAX];
-    if(job->blob!=NULL) {
-        len=os64_dom_blob_length(job->blob);
-        if(len<=SCRIPT_SOURCE_MAX)
-            got->source=yonder_script_decode_typed(os64_dom_blob_bytes(job->blob),len,os64_dom_blob_type(job->blob),
-                                                   job->fallback,&got->length);
-    } else if(yonder_fetch_data_url(job->url,SCRIPT_SOURCE_MAX,&body,&len,type,sizeof(type))) {
-        got->source=yonder_script_decode_typed(body,len,type,job->fallback,&got->length);
-    }
-    got->ok=got->source!=NULL;
-    os64_free(body);
-    return got;
 }
 /* Whether job `j` may be answered now: a navigation's, a fed sheet's, a
  * carried script's and a refused request's at once; a script's or a
@@ -1205,7 +1185,7 @@ static void rp_answer(void) {
         if(rp_refused(j)) {
             (void)j->work.run(j->work.job,NULL,NULL,&product);
         } else if(rp_fed(j) && j->kind==YONDER_JOB_SCRIPT) {
-            product=rp_fed_script(j->work.job);
+            product=script_carried(j->work.job);
         } else if(rp_fed(j)) {
             (void)yonder_sheet_run(j->work.job,NULL,NULL,&product);
         } else if(j->kind!=YONDER_JOB_TRIP) {
