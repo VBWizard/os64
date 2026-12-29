@@ -1,15 +1,15 @@
 # OpenType ligatures in Os64 text and Yonder
 
-**Proposed design against userland `3f08cc95b`.** The product test is the
+**Implementation based on integration-1211 `097b57572`.** The product test is the
 Google profile menu. The engineering test is that a font can turn a sequence
 of glyphs into one, with the same result in measurement, drawing and hit
-testing. The page keeps its original text. No icon names, class names,
-family names or site checks belong in the renderer.
+testing. The page keeps its original text. The renderer uses the selected
+font's rules independently of the site, class, family name or icon spelling.
 
 ## What fails and what we measured
 
 At 24 px the word `settings` in Google's static Material Icons font takes
-192 px in the current Os64 text engine and paints **zero** pixels. Supply
+192 px on the unshaped path and paints **zero** pixels. Supply
 the font's replacement glyph ID to the same Os64 rasterizer and it paints
 a gear with a 24 px advance. A fallback face can instead show the literal word.
 These symptoms call for different checks.
@@ -34,8 +34,7 @@ Reproduction inputs and method
   normal hinting, one face, UTF-8 Western v1, no tracking. Read the layout
   view and count nonzero coverage bytes of the pinned images. Independently
   pass the reference ID to `text_image_get` on that face and unpin it.
-  These measurements exercise rendering by ID. Os64 did not perform
-  the substitution.
+  These measurements exercise rendering by ID. The baseline ran with substitution disabled.
 - HarfBuzz 8.3.0, default OpenType functions, scale 1536 on each axis,
   guessed segment properties. For `settings`, `liga=0` still gives 908.
   `rlig=0` gives 32 18 33 33 22 27 20 32. The font uses **required**
@@ -60,7 +59,7 @@ feature settings, the selected source format, and the face that supplied
 the input glyphs. A listed face does not prove which glyphs won. Use a scoped host
 trace at resolution if needed. Keep account data and private URLs out of
 fixtures. If the menu uses a different table profile, revisit these bounds
-before committing to the implementation.
+before widening the supported profile.
 
 Yonder's `webfont.c` accepts plain SFNT and unwraps WOFF 1.
 `yonder.c` skips advertised WOFF2 and `make_sfnt` rejects a sniffed WOFF2.
@@ -89,14 +88,15 @@ unknown bits and nonzero features outside proportional UTF-8 Western v1.
 Existing terminal cells, native editors, controls and Canvas calls keep
 their current behavior. Consumers opting in get the same immutable run,
 mask drawing and outline APIs. Deploy an opting-in libflow with the
-matching libos64.
+matching libos64. The property inventory and `flow_style_t` also change.
+Rebuild libgarb, libflow, libdom and Yonder together.
 
 Compile a read-only plan lazily on the context's `text_file`
 (`text_internal.h`, `text_cache.c`). This object already owns the
 immutable SFNT bytes and is shared across sizes. The supported backend
 opens one static face per file. Verify the glyph count against the opened
-face before using a plan. Keep face identity, CSS ranges, size, masks,
-enabled features and per-run scratch out of the shared index. Initialize
+face before using a plan. Keep face identity, CSS ranges, size, raster masks and per-run scratch
+out of the shared index. Cache each nonzero feature mask independently. Initialize
 the new state in `file_take`, release it in `file_release`. No global
 cache or page pointers. The caller already serializes the context.
 
@@ -116,9 +116,10 @@ and [standard ligature feature](https://learn.microsoft.com/en-us/typography/ope
    (including digits and underscore) or a decoded W1 Latin letter
    (`os64_w1_latin`). Split at other scripts and whitespace. No cross-language
    search for a feature tag. Read the listed indices and include the
-   required feature index when it differs from 0xFFFF. A required feature outside the
-   supported set makes this profile inapplicable. An indexed required
-   feature stays active when the optional feature is off.
+   required feature index when it differs from 0xFFFF. A required feature
+   outside the supported set makes this profile inapplicable. For a nonzero
+   mask an indexed required feature stays active even when its tag is off.
+   A zero mask bypasses GSUB entirely.
 3. Select reachable `rlig` and `liga` lookups by tag and mask, deduplicate
    shared indices, and run them in LookupList order in one stage. Preserve
    subtable order and LigatureSet order. Support zero flags, type 4
@@ -128,16 +129,17 @@ and [standard ligature feature](https://learn.microsoft.com/en-us/typography/ope
    at least two and nonzero in-range glyph IDs. Reject unsupported
    selected behavior as a unit. Do not approximate lookup flags.
    Unselected scripts and features do not veto a Latin lookup.
-4. Index each lookup by a prefix tree over glyph IDs. Store original
-   subtable and rule priority at terminals. At each position choose the
+4. Sort each lookup's rule references by glyph sequence with a heap
+   sort. Each prefix occupies a contiguous range narrowed by two binary
+   searches per component. Store original subtable and rule priority.
+   A 256-bit filter skips lookahead for IDs that cannot begin a rule.
+   Collisions pass through to the full search. At each position choose the
    earliest matching rule, even if a later one is longer. Keep the first
    duplicate. Advance past the replacement in this pass. A subsequent
    lookup can consume it. Compact left to right with read/write cursors,
-   without repeatedly moving the suffix. Use sorted edges and bounded
-   search, including during construction (sort bounded rule references
-   with their original priorities, then build from common prefixes).
+   without repeatedly moving the suffix.
 
-Proposed initial ceilings per file are 1 MiB of GSUB, 4,095 SFNT entries,
+Ceilings per plan are 1 MiB of GSUB, 4,095 SFNT entries,
 16 active lookups, 256 selected subtables, 8,192 rules, 65,536 total
 components and 64 components per rule. Charge repeated references and
 expanded ranges as work. Bound directory, language, feature and lookup
@@ -150,9 +152,11 @@ high end before increasing caps. The measured icon font has 13,847 distinct none
 
 Cache deterministic absence, invalid data and structural refusals with
 distinct internal reasons. Discard a partial plan and use ordinary layout
-for that face and feature mask. Store validated lookups once with their
-feature membership and keep a status per mask. An unsupported optional
-lookup must leave a required-only request usable. Charge allocations to `text_alloc`
+for that face and feature mask. Each mask has a status and one reference
+per rule borrowing the validated component bytes. The same lookup can
+occur in more than one mask. This keeps allocation and cleanup local to
+one request. An unsupported optional lookup must leave a required-only
+request usable. Charge allocations to `text_alloc`
 and free scratch on all exits. Propagate actual memory or context-limit
 failures through the existing retry and failure contract. Do not cache
 transient refusals or let cache pressure silently change the measured width.
@@ -212,9 +216,9 @@ and [CSS Text 3](https://www.w3.org/TR/css-text-3/#letter-spacing-property).
   last, including explicit re-enabling. Parse normal or a comma list
   of quoted four-character printable ASCII tags with omitted value,
   on, off or nonnegative integer. Last occurrence wins. Validate the
-  whole declaration before publication. Preserve valid unknown tags
+  whole declaration before publication. The list limit is 64 tags. Preserve valid unknown tags
   for computed style without acting on them. Honor explicit low-level
-  `"rlig" 0` in this profile unless required by the LangSys index.
+  `"rlig" 0` subject to the mask and required-index rules above.
   Neither variant none nor tracking turns off `rlig`.
 - Cover CSS-wide keywords, `font` resets, `font-variant` shorthand,
   inheritance through pseudo-elements, declaration replacement, style
@@ -235,8 +239,7 @@ and [CSS Text 3](https://www.w3.org/TR/css-text-3/#letter-spacing-property).
 
 ## Delivery and acceptance
 
-These are proposed implementation slices. No implementation status or
-hardware pass is implied.
+The implementation board separates local evidence from hardware acceptance.
 
 | Slice | Evidence required to close it |
 |---|---|
@@ -252,3 +255,116 @@ bytes across sizes, repeated layout time and ordinary prose cost against
 the same build without shaping. Exercise a long repeated-prefix input and
 a no-GSUB face. A timing regression needs measurement before widening
 default use.
+
+## Verification on integration-1211
+
+The hosted FreeType path agreed with HarfBuzz on all 2,234 distinct names
+in the pinned static font. At 24 px each returned one placement, a 24 px
+advance, the original bytes and two caret stops. The gear (908) painted
+272 nonzero pixels. The offline tests use synthetic tables and the
+repository's DejaVu Sans. Run `python3 -I tools/test_text_host.py --real`,
+`bash tools/test_garb_host.sh`, `bash tools/test_libflow_host.sh`,
+`bash tools/test_webfont_host.sh`, `bash tools/test_dom_host.sh --members`,
+`bash tools/test_dom_host.sh --canvas` and `bash tools/test_yonder_scripts_host.sh`.
+Set `YONDER_GRAFT_FONTS_ONLY=1` for the focused Yonder font cases.
+
+### Layout cost
+
+The same driver on both revisions timed fresh `flow_layout` calls against
+the Wikipedia HTML corpus (797,390 bytes) at 800 × 600, using the hosted
+Os64 FreeType port and a single DejaVu Sans regular face at each requested
+size. The document and cascade were prepared once per process. The timer
+counts process CPU time and excludes teardown, painting, scripts and I/O.
+Six pairs of launches alternated order on one CPU. Each discarded three
+warmups and kept six samples. Both builds produced 7,098 text runs.
+
+| Host build | Median ms (36) | Middle 50% ms | Glyphs | Joined Latin f sequences |
+|---|---:|---:|---:|---:|
+| `097b57572` | 54.59 | 54.33–55.52 | 81,953 | 0 |
+| With ligatures | 53.61 | 52.88–54.12 | 81,751 | 197 |
+
+The observed difference was −1.8%. This includes the W1 fast path for
+ASCII punctuation and spaces. Host load varied between trials. Treat
+this as a check for layout regressions on this page. A full browser load
+includes work outside this measurement. A control with the GSUB
+directory tag masked in a temporary copy of the same face returned
+81,953 glyphs on both builds (medians 56.12 and 53.55 ms).
+
+A separate optimized host probe built and released the two-feature plan
+1,000 times from resident bytes using the font's glyph count from
+`maxp`. Material Icons averaged 326 µs per build and release and retained
+35,896 charged bytes while live. DejaVu Sans used 0.23 µs and 216 bytes.
+The hosted text test checks reuse across sizes and a 4,096-character
+repeated prefix at the 64-component and 65,536-total-component limits.
+
+From the implementation tree, choose an available CPU for `taskset`.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/base"
+git archive 097b57572 userland tools abi shared | tar -xC "$work/base"
+python3 -I tools/bench_ligatures.py "$work/base" "$work/before"
+python3 -I tools/bench_ligatures.py . "$work/after"
+for order in 'before after' 'after before' 'before after' 'after before' 'before after' 'after before'
+do
+    for build in $order
+    do
+        taskset -c 6 "$work/$build" tools/html_corpus/wikipedia-html.html \
+            userland/libfreetype/fixtures/DejaVuSans.ttf 6 >>"$work/$build.ms"
+    done
+done
+python3 -c 'import statistics as s, sys
+for f in sys.argv[1:]:
+    print(f, s.quantiles(list(map(float, open(f))), n=4))' "$work/"*.ms
+```
+
+### Guest page
+
+Put `tools/pages/ligatures.html`, the digest-checked TTF as `ligatures.ttf`
+and its WOFF copy in the same directory. Build the latter with
+`python3 -I tools/pages/sfnt_to_woff.py ligatures.ttf ligatures.woff`.
+Keep the [upstream license](https://github.com/google/material-design-icons/blob/master/LICENSE)
+with redistributed copies. The offline host suites need neither download.
+
+In QEMU the two rows matched at 90%, 100% and 125%. Chrome 159 at
+830 px wide showed the same icon order and spacing, 32 px gear and
+256 px blank control as the guest at 100%. The prose was readable in
+both, with small differences in text metrics. Turning off common
+ligatures left the required gear visible. Explicitly disabling `rlig`
+left eight blank advances. Clicking the first gear navigated to `#hit`.
+This checks a local link, leaving signed-in account actions to the
+separate live test.
+
+The scripted browser fixture uses a synthetic face whose `fi` replacement
+is wider than its source. It checks arrival, emergency wrapping and
+CSS overrides. A live DOM range over the first letter measures 12 px,
+4 px, then 12 px as the script disables and re-enables the substitution.
+The same range continues to refer to the original characters.
+
+The local sanitizer runs included leak checks. The real text suite passed
+20,331 checks, web fonts passed 396, and libflow passed 2,057,523.
+The CSS declaration suite passed 862 cases. Both target and sanitized
+JavaScript engines passed 1,937 DOM member and 653 Canvas checks each.
+The scripted Yonder suite passed 37,061 checks with frames off and
+78,306 with frames on. The native build and guest used a matched set
+of libraries from the same worktree.
+
+## Implementation board
+
+| Slice and tasks | Status | PR |
+|---|---|---|
+| L1 Rule reader and plan | Verified locally | — |
+| L1.1 Validate the SFNT, default language, features and coverage | Implemented | — |
+| L1.2 Index ordered substitutions and bound allocation and work | Implemented | — |
+| L1.3 Exercise synthetic tables and the reference corpus | Verified locally | — |
+| L2 Opt-in text layout | Verified locally | — |
+| L2.1 Resolve eligible spans and place replacements | Implemented | — |
+| L2.2 Verify fallback, carets, masks, outlines and lifetime | Verified locally | — |
+| L3 CSS and Yonder | Verified locally | — |
+| L3.1 Parse, cascade and serialize feature controls | Implemented | — |
+| L3.2 Shape measured and retained fragments consistently | Implemented | — |
+| L3.3 Test host integration and build native binaries | Verified locally | — |
+| L4 Product proof | In progress | — |
+| L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | — |
+| L4.2 Check hardware and the live menu separately | Pending | — |
+| L4.3 Measure full layout before and after with real fonts. ADDED 2026-12-29 for review of heavy-page cost | Verified locally | — |

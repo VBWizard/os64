@@ -2156,6 +2156,8 @@ static void copy_prop(garb_prop_t p, flow_style_t *d, const flow_style_t *s)
     case GARB_OVERFLOW_X: d->overflow_x = s->overflow_x; break;
     case GARB_OVERFLOW_Y: d->overflow_y = s->overflow_y; break;
     case GARB_FONT_FAMILY: d->family = s->family; break;
+    case GARB_FONT_VARIANT_LIGATURES: d->ligatures = s->ligatures; break;
+    case GARB_FONT_FEATURE_SETTINGS: d->features = s->features; d->nfeatures = s->nfeatures; break;
     case GARB_FONT_SIZE: d->font_size = s->font_size; break;
     case GARB_FONT_WEIGHT: d->font_weight = s->font_weight; break;
     case GARB_FONT_STYLE: d->font_style = s->font_style; break;
@@ -2455,6 +2457,9 @@ static bool same_value(garb_prop_t p, const flow_style_t *a, const flow_style_t 
 {
     switch (p) {
     case GARB_FONT_FAMILY: return families_same(&a->family, &b->family);
+    case GARB_FONT_FEATURE_SETTINGS:
+        return a->nfeatures == b->nfeatures &&
+               (!a->nfeatures || !os64_memcmp(a->features, b->features, a->nfeatures * sizeof(*a->features)));
     case GARB_TRANSFORM:
         if (a->ntransform != b->ntransform)
             return false;

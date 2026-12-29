@@ -1645,7 +1645,30 @@ size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, siz
         if (!declared(c, prop, &o))
             puts_(&o, "auto");
         break;
-    case GARB_FONT_VARIANT:
+    case GARB_FONT_VARIANT_LIGATURES: {
+        static const char *const keywords[] = {"normal", "none", "common-ligatures", "no-common-ligatures"};
+        WORD(&o, keywords, s->ligatures);
+        break;
+    }
+    case GARB_FONT_FEATURE_SETTINGS:
+        if (!s->nfeatures)
+            puts_(&o, "normal");
+        for (uint32_t i = 0; i < s->nfeatures; i++) {
+            const flow_font_feature_t *f = &s->features[i];
+            puts_(&o, i ? ", \"" : "\"");
+            for (int j = 0; j < 4; j++) {
+                if (f->tag[j] == '"' || f->tag[j] == '\\')
+                    puts_(&o, "\\");
+                put(&o, f->tag + j, 1);
+            }
+            puts_(&o, "\"");
+            if (f->value != 1) {
+                puts_(&o, " ");
+                integer(&o, f->value);
+            }
+        }
+        break;
+    case GARB_FONT_VARIANT_CAPS:
         if (!declared(c, prop, &o))
             puts_(&o, "normal");
         break;

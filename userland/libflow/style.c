@@ -481,6 +481,9 @@ static flow_style_t inherit(const Ctx *c, const flow_style_t *parent)
     if (parent == NULL)
         return s;
     s.family = parent->family;
+    s.ligatures = parent->ligatures;
+    s.features = parent->features;
+    s.nfeatures = parent->nfeatures;
     s.font_weight = parent->font_weight;
     s.font_style = parent->font_style;
     s.font_size = parent->font_size;
@@ -2131,6 +2134,8 @@ static void take(Spec *dst, const Spec *src, garb_prop_t prop)
     case GARB_OVERFLOW_X: d->overflow_x = s->overflow_x; break;
     case GARB_OVERFLOW_Y: d->overflow_y = s->overflow_y; break;
     case GARB_FONT_FAMILY: d->family = s->family; break;
+    case GARB_FONT_VARIANT_LIGATURES: d->ligatures = s->ligatures; break;
+    case GARB_FONT_FEATURE_SETTINGS: d->features = s->features; d->nfeatures = s->nfeatures; break;
     case GARB_FONT_SIZE:
         dst->fs_kind = src->fs_kind;
         dst->fs_v = src->fs_v;
@@ -3678,6 +3683,28 @@ static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
         s->box_sizing = is_word(v, "border-box") ? FLOW_BORDER_BOX : FLOW_CONTENT_BOX;
         break;
     case GARB_FONT_FAMILY: return author_family(a, v, &s->family);
+    case GARB_FONT_VARIANT_LIGATURES:
+        s->ligatures = is_word(v, "none") ? FLOW_LIGATURES_NONE :
+                       is_word(v, "common-ligatures") ? FLOW_LIGATURES_COMMON :
+                       is_word(v, "no-common-ligatures") ? FLOW_LIGATURES_NO_COMMON : FLOW_LIGATURES_NORMAL;
+        break;
+    case GARB_FONT_FEATURE_SETTINGS: {
+        flow_font_feature_t *items = NULL;
+        if (v->nitems) {
+            bool spent;
+            items = list_alloc(a->c, (size_t)v->nitems * sizeof(*items), &spent);
+            if (!items)
+                return spent;
+            for (int32_t i = 0; i < v->nitems; i++) {
+                const garb_val_t *pair = v->items[i].items;
+                os64_memcpy(items[i].tag, pair[0].text, 4);
+                items[i].value = (uint32_t)pair[1].number;
+            }
+        }
+        s->features = items;
+        s->nfeatures = (uint32_t)v->nitems;
+        break;
+    }
     case GARB_FONT_SIZE: break;         // read first, by author()
     case GARB_FONT_WEIGHT: author_font_weight(a, sp, v); break;
     case GARB_FONT_STYLE:
@@ -4940,7 +4967,8 @@ static bool may_hold_length(garb_prop_t p)
     case GARB_BORDER_TOP_STYLE: case GARB_BORDER_RIGHT_STYLE: case GARB_BORDER_BOTTOM_STYLE:
     case GARB_BORDER_LEFT_STYLE: case GARB_BORDER_TOP_COLOR: case GARB_BORDER_RIGHT_COLOR:
     case GARB_BORDER_BOTTOM_COLOR: case GARB_BORDER_LEFT_COLOR: case GARB_BOX_SIZING:
-    case GARB_FONT_FAMILY: case GARB_FONT_WEIGHT: case GARB_FONT_STYLE: case GARB_FONT_VARIANT:
+    case GARB_FONT_VARIANT_LIGATURES: case GARB_FONT_FEATURE_SETTINGS:
+    case GARB_FONT_FAMILY: case GARB_FONT_WEIGHT: case GARB_FONT_STYLE: case GARB_FONT_VARIANT_CAPS:
     case GARB_TEXT_ALIGN: case GARB_WHITE_SPACE: case GARB_TEXT_DECORATION_LINE: case GARB_TEXT_TRANSFORM:
     case GARB_VISIBILITY: case GARB_LIST_STYLE_TYPE: case GARB_LIST_STYLE_POSITION: case GARB_LIST_STYLE_IMAGE:
     case GARB_BORDER_COLLAPSE: case GARB_CAPTION_SIDE: case GARB_TABLE_LAYOUT: case GARB_FLOAT: case GARB_CLEAR:

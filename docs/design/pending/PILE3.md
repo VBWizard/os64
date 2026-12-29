@@ -2744,13 +2744,13 @@ serve nothing else, draw their faces — S9b's page uses the preset.
 | Weights between 400 and 700, and `font-stretch` | the resolver is asked bold or not; stretch, first in Fonts 4's order, is not read | a page whose 300 or 500 or condensed face matters |
 | Variable fonts (`fvar`) and collections | the backend refuses them; 12 census faces are variable | a page that serves only a variable face |
 | `font-display` honoured — `block` and `optional` | yonder swaps every face (above) | a page that is worse for it |
-| Glyphs chosen by ligature — Google's Material Icons, where the text `menu` becomes one glyph | Without substitution a fallback face can show the word, while the icon face can advance through blank glyphs | [OpenType ligatures](TEXT_LIGATURES.md) |
+| Ligatures beyond the [Western GSUB profile](TEXT_LIGATURES.md) | Static Material Icons works through `rlig`. Contextual rules, lookup flags and script-specific shaping are outside this profile | a face requiring those rules |
 | Faces kept open across pages — keyed by address and content, so a page visited again (danlegt, Chris's check-out page) neither unwraps nor opens its faces again | the disk cache already keeps the bytes across visits and boots (CACHE.md), so what repeats is milliseconds a page, not a download | a session whose page loads measure the faces' open time worth keeping |
 | A downloaded face installed for the system (`/home/fonts`, fonts.conf) | a web font is licensed to the site that serves it, and many licences forbid it: only ever the person's own act, never automatic — a ruling for Chris | Chris asks for it |
 | The text context dropping a container's copy | moot while the worker hands the window's thread an SFNT; a `face_open` contract question if it ever opens a container | a context that opens WOFF itself |
 | Icon fonts whose characters are only in `content:` (Glyphicons, Font Awesome) | nothing lays out generated content (GARB.md's G5), so neither the running set nor a run ever holds those characters | G5's generated content, which adds them to the running set |
 | The CSS Font Loading API (`document.fonts`) | scripts' surface (Platform waits for its arc) | a page whose script waits on `document.fonts.ready` |
-| `font-feature-settings`, `font-variation-settings` | not read | a page whose ligatures or figures matter |
+| Additional OpenType features and `font-variation-settings` | `font-feature-settings` acts on `liga` and `rlig`. Other valid tags are retained. Variation settings are not read | a page relying on other features or axes |
 
 ### Proof
 

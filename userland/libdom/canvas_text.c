@@ -39,7 +39,7 @@ static int parse_font(JSContext *ctx,const char *text,size_t n,Font *f)
         case GARB_FONT_SIZE:f->size=v;break;
         case GARB_FONT_WEIGHT:f->weight=v;break;
         case GARB_FONT_STYLE:f->style=v;break;
-        case GARB_FONT_VARIANT:f->variant=v;break;
+        case GARB_FONT_VARIANT_CAPS:f->variant=v;break;
         default:break;
         }
     }

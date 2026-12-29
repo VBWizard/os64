@@ -12503,7 +12503,7 @@ static void diag_keep_cases(void) {
 
 /* The font job whose address ends with `tail` answered: an SFNT of
  * `bytes`, or no file and `why`. False when no such job is out. */
-static bool font_land(const char *tail, const char *bytes, const char *why) {
+static bool font_land_bytes(const char *tail, const void *bytes, size_t length, const char *why) {
     for(int i=0;i<nfont_jobs;i++) {
         yonder_webfont_job_t *job=font_jobs[i].job;
         size_t a=strlen(job->url),b=strlen(tail);
@@ -12512,7 +12512,7 @@ static bool font_land(const char *tail, const char *bytes, const char *why) {
         font_jobs[i]=font_jobs[--nfont_jobs];
         yonder_webfont_t *got=os64_calloc(1,sizeof(*got));
         if(bytes!=NULL) {
-            got->ok=true; got->len=got->got=strlen(bytes); got->sfnt=os64_malloc(got->len);
+            got->ok=true; got->len=got->got=length; got->sfnt=os64_malloc(got->len);
             memcpy(got->sfnt,bytes,got->len); got->container=YONDER_FONT_SFNT; got->fetched=true;
         } else {
             os64_strcopy(got->why,sizeof(got->why),why);
@@ -12521,6 +12521,9 @@ static bool font_land(const char *tail, const char *bytes, const char *why) {
         return true;
     }
     return false;
+}
+static bool font_land(const char *tail, const char *bytes, const char *why) {
+    return font_land_bytes(tail,bytes,bytes?strlen(bytes):0,why);
 }
 /* The font a page's first text box was drawn in: the identity of its
  * first glyph's face, 0 for none. */
@@ -13063,6 +13066,15 @@ static void cascade_swap_case(void) {
     s_animations=was_run; s_reduce_motion=was_reduce;
 }
 
+static bool fi_run(const char *id, size_t glyphs, int width) {
+    const flow_box_t *box=flow_box_for(g.page.tree,probe_id(id));
+    while(box && box->kind!=FLOW_BOX_TEXT) box=box->first;
+    os64_text_run_view_t v;
+    return box && box->run && os64_text_run_view(box->run,&v)==OS64_FONT_OK &&
+           v.byte_count==2 && !memcmp(v.bytes,"fi",2) && v.glyph_count==glyphs &&
+           v.caret_count==glyphs+1 && v.glyphs[0].glyph_index==(glyphs==1?'W':'f') &&
+           box->rect.w==width;
+}
 static void webfont_cases(void) {
     /* Serif and mono are Test Serif; sans is Test Sans, a system family a
      * page can name apart from the generic. */
@@ -13075,6 +13087,36 @@ static void webfont_cases(void) {
     check(os64_font_family_cache_create(probe_text,specs,&s_faces.families,NULL,NULL)==OS64_FONT_OK,
           "web fonts: the system's families");
     s_faces.text=probe_text;
+    bool had_ranges=s_ranges;
+    s_ranges=true;
+    web_page_scripted("<style>@font-face{font-family:Joined;src:url(join.ttf)}"
+             "body{font:16px Joined}#off{font-feature-settings:'liga' off}"
+             "#variant{font-variant:no-common-ligatures}#space{letter-spacing:1px}"
+             "#on{font-variant-ligatures:none;font-feature-settings:'liga' 0,'liga' on}"
+             "#wrap{width:10px;word-break:break-all}</style>"
+             "<div id=plain>fi</div><div id=off>fi</div><div id=variant>fi</div>"
+             "<div id=on>fi</div><div id=space>fi</div><div id=wrap>fi</div>"
+             "<script>var el=document.getElementById('plain'),r=document.createRange();"
+             "r.setStart(el.firstChild,0);r.setEnd(el.firstChild,1);"
+             "function width(w){var got=r.getBoundingClientRect().width;"
+             "if(got!==w)throw Error('range width '+got+' expected '+w)}"
+             "width(12);el.style.fontVariantLigatures='none';width(4);"
+             "el.style.fontFeatureSettings='\"liga\" on';width(12);"
+             "if(el.textContent!=='fi')throw Error('source changed');</script>",true);
+    check(fi_run("plain",2,8),"ligatures: fallback before font arrival");
+    check(font_land_bytes("join.ttf",flow_test_ligatures,sizeof(flow_test_ligatures),NULL),
+          "ligatures: the page face lands");
+    pictures_settle();
+    check(fi_run("plain",1,12) && fi_run("wrap",1,12),"ligatures: replacement survives emergency wrap");
+    check(fi_run("off",2,8) && fi_run("variant",2,8),"ligatures: low and high level opt-out");
+    check(fi_run("on",1,12) && fi_run("space",2,9),"ligatures: last tag overrides, tracking suppresses");
+    {
+        os64_js_outcome_t out;
+        check(yonder_scripts_step(g.page.scripts,&out) && out.status==OS64_JS_OK && script_rebuild() &&
+              fi_run("plain",1,12),"ligatures: DOM range follows feature changes and the text survives");
+    }
+    web_drop();
+    s_ranges=had_ranges;
     char record[4096];
     /* A face wanted, fetched, opened and drawn: its address against the
      * page's base, the text laid out first in the system's face. */
