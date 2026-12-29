@@ -63,7 +63,8 @@ function row(number, w, h, plain, held) {
 }
 var whole = picture();
 row(1, 120, 80, function (x) { x.drawImage(whole, 0, 0); }, function () {
-  return new Promise(function (done) { whole.toBlob(done); }).then(function (file) { return createImageBitmap(file); });
+  var file = atob(whole.toDataURL().split(',')[1]);
+  return createImageBitmap(new Blob([Uint8Array.from(file, function (c) { return c.charCodeAt(0); })]));
 });
 row(2, 48, 44, function (x) { x.drawImage(whole, 16, 23, 48, 44, 0, 0, 48, 44); },
     function () { return createImageBitmap(whole, 16, 23, 48, 44); });
