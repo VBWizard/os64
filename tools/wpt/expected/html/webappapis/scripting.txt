@@ -7,7 +7,7 @@
 # rejectionhandled and the PromiseRejectionEvent, reportError. Each fails
 # with the switch off. What still fails: an inline script's line counted
 # from the script, not the document; a thrown non-Error's line;
-# body.onerror as a property (no element has onerror); data: scripts; the
+# body.onerror as a property (no element has onerror); the
 # rejection tests that queue a task with <details> toggle or a microtask
 # with MutationObserver; readystatechange; requestAnimationFrame;
 # createImageBitmap; frames and workers (MODERN_WEB.md § P2a, as built).

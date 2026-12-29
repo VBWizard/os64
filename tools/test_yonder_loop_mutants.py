@@ -32,6 +32,8 @@ ACTIVATE = 'userland/libpage/activate.c'
 WINDOW = 'tools/test_yonder_scripts_host.sh'
 # The loop's own cases alone, which end well inside a case's time.
 LOOP = 'YONDER_FRAMES=off YONDER_LOOP_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+# What a script asks for, and scripts at a data: address, alone.
+ASKS = 'YONDER_ASKS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 FOCUS = 'userland/libdom/focus.c'
 LIBUI = 'tools/test_ui_text_host.py --real'
 PAGE = 'tools/test_libpage_host.sh'
@@ -49,6 +51,20 @@ mutants = [
     ('host-blocking-src-blocks', SCRIPTS,
      '    s->blocking = (int32_t)(it - s->items);\n    return YONDER_STOP_BLOCK;\n}',
      '    s->blocking = (int32_t)(it - s->items);\n    return YONDER_STOP_RESUME;\n}', WINDOW),
+    # A data: script's source is in hand as it is prepared.
+    ('data-script-fetched', SCRIPTS, '    if (os64_strlen(url) > 5 && os64_memcmp(url, "data:", 5) == 0) {',
+     '    if (false && os64_memcmp(url, "data:", 5) == 0) {', ASKS),
+    ('data-script-unread-runs', SCRIPTS,
+     '        if (!data_source(it, fallback != NULL ? fallback : ""))\n            return false;',
+     '        (void)data_source(it, fallback != NULL ? fallback : "");', ASKS),
+    ('data-script-never-ready', SCRIPTS, '        make_ready(s, it);\n        return true;\n    }\n    it->state = STATE_FETCHING;',
+     '        return true;\n    }\n    it->state = STATE_FETCHING;', ASKS),
+    ('data-script-charset-unread', SCRIPTS, 'yonder_script_decode_typed(bytes, length, type, fallback, &it->length)',
+     'yonder_script_decode_typed(bytes, length, "", fallback, &it->length)', ASKS),
+    ('data-script-element-charset-unread', SCRIPTS, 'yonder_script_decode_typed(bytes, length, type, fallback, &it->length)',
+     'yonder_script_decode_typed(bytes, length, type, "", &it->length)', ASKS),
+    # An opaque address's query is UTF-8, whatever the document's encoding.
+    ('data-script-query-in-1252', 'userland/libpage/resolve.c', 'part == QUERY && query_1252 && !opaque && c', 'part == QUERY && query_1252 && c', PAGE),
     ('host-defer-after-the-parse', SCRIPTS,
      '    Item *d = s->parse_ended ? next_defer((yonder_scripts_t *)s) : NULL;',
      '    Item *d = next_defer((yonder_scripts_t *)s);', WINDOW),
