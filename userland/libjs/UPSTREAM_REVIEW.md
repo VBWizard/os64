@@ -739,6 +739,10 @@ throws it from the parser. To be re-read at every engine update:
   parse goes on for a while after its stack ran out. The mark in
   `JSParseState` keeps the first error the one thrown: no later token is
   read and `js_parse_error_v` adds nothing.
-- libregexp has a stack check of its own, whose `SyntaxError` is left.
+- libregexp asks `lre_check_stack_overflow`, which marks the runtime
+  (`regexp_stack_overflow`) when it says yes. The parser clears the mark
+  before it compiles a literal and reads it after a failure; the
+  constructor's and `compile()`'s `SyntaxError` is left. A new caller of
+  `compile_regexp` in the parser needs the same two lines.
 Covered by the runtime host suite's stack overflow cases and pinned by
 `tools/test_js_prepare.py`.

@@ -135,6 +135,13 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(source.count('    if (s->stack_overflow || js_check_stack_overflow(s->ctx->rt, 0)) {\n'
                                       '        return js_parse_stack_overflow(s);\n'), 2)
         self.assertNotIn('js_parse_error(s, "stack overflow")', source)
+        # A literal's compile that ran out is the parse's overflow too, told
+        # by the mark libregexp's check leaves.
+        self.assertIn('            s->ctx->rt->regexp_stack_overflow = FALSE;\n'
+                      '            str = s->ctx->compile_regexp(', source)
+        self.assertIn('                if (s->ctx->rt->regexp_stack_overflow)\n'
+                      '                    return js_parse_stack_overflow(s);\n', source)
+        self.assertIn('    ctx->rt->regexp_stack_overflow = TRUE;\n    return TRUE;\n', source)
         self.assertIn('    if (s->stack_overflow)\n        return -1;\n'
                       '    line_num = get_line_col(&col_num, s->buf_start, ptr - s->buf_start);\n', source)
         self.assertIn('        if (js_v8(ctx))\n'

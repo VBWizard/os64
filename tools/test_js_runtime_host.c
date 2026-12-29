@@ -3540,7 +3540,8 @@ static void stack_overflow_cases(void)
         {"eval, arrays", "eval(R('[',N)+R(']',N))"},
         {"eval, objects", "eval('('+R('{a:',N)+'1'+R('}',N)+')')"},
         {"eval, blocks", "eval(R('{',N)+R('}',N))"},
-        /* What follows ran past an error left by the parser's lookahead. */
+        /* The parser's lookahead for an arrow meets the stack's end in the
+         * next three before the parse itself does. */
         {"eval, functions", "eval(R('(function(){',N)+R('})',N))"},
         {"eval, a default value", "eval('(function(a='+R('(',N)+'1'+R(')',N)+'){})')"},
         {"eval, arrows", "eval(R('()=>',N)+'1')"},
@@ -3548,6 +3549,9 @@ static void stack_overflow_cases(void)
         {"eval, assignments", "eval('var a;'+R('a=',N)+'1')"},
         {"eval, powers", "eval(R('1**',N)+'1')"},
         {"eval, else", "eval(R('if(0);else ',N)+';')"},
+        {"a regular expression literal", "eval('/'+R('[',N)+R(']',N)+'/v')"},
+        {"a literal in new Function", "new Function('/'+R('[',N)+R(']',N)+'/v')"},
+        {"a literal met late", "var i=0;function r(){eval('/x'+i+++'/');return r()+1}r()"},
         {"eval, templates", "eval(R('`${',N)+'1'+R('}`',N))"},
         {"new Function", "new Function(R('(',N)+'1'+R(')',N))"},
         {"a comparator", "function f(){[1,2].sort(f)}f()"},
@@ -3575,8 +3579,7 @@ static void stack_overflow_cases(void)
         const char *words = v8 ? "Maximum call stack size exceeded" : "stack overflow";
         char source[900], expected[200];
         if (v8) check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for a stack that runs out");
-        /* A RangeError of the realm, whose own properties are any error's,
-         * and the runtime goes on. */
+        /* A RangeError of the realm, and the runtime goes on. */
         snprintf(expected, sizeof(expected), "true RangeError: %s 42", words);
         for (size_t i = 0; i < sizeof(kOverflows) / sizeof(kOverflows[0]); i++) {
             snprintf(source, sizeof(source),
@@ -3596,6 +3599,20 @@ static void stack_overflow_cases(void)
                      "catch(e){return (e instanceof RangeError)+' '+e.name+': '+e.message}", kMany[i]);
             check(dialect_says(runtime, source, expected), "more arguments than a call takes is a RangeError");
         }
+        /* RegExp, asked at run time, says a pattern it cannot compile. */
+        static const char *kPatterns[] = {
+            "new RegExp('['.repeat(N)+']'.repeat(N),'v')", "/a/.compile('['.repeat(N)+']'.repeat(N),'v')",
+            "function r(){new RegExp('x'+i++);return r()+1}r()",
+        };
+        for (size_t i = 0; i < sizeof(kPatterns) / sizeof(kPatterns[0]); i++) {
+            snprintf(source, sizeof(source),
+                     "var N=%d,i=0;try{(function(){%s})();return 'no error'}"
+                     "catch(e){return e.name}", DEPTH, kPatterns[i]);
+            check(dialect_says(runtime, source, "SyntaxError"),
+                  "a pattern RegExp's compile has no stack for is a SyntaxError");
+        }
+        check(dialect_says(runtime, "try{eval('/(/')}catch(e){return e.name}", "SyntaxError"),
+              "and the next literal says what is wrong with it");
         /* What eval throws is of the frames running, with no place in the
          * text it was given. */
         snprintf(source, sizeof(source),
@@ -7016,6 +7033,12 @@ int main(int argc, char **argv)
         join_cycle_cases();
         check(live == 0, "join: native and engine allocations balance");
         printf("libjs join: %u checks, %u failures\n", checks, failures);
+        return failures != 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--overflow")) {
+        stack_overflow_cases();
+        check(live == 0, "stack overflow: native and engine allocations balance");
+        printf("libjs stack overflow: %u checks, %u failures\n", checks, failures);
         return failures != 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--retention")) {

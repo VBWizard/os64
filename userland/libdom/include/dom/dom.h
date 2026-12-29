@@ -2693,7 +2693,7 @@ bool os64_dom_javascript_mime(const char *value, size_t length);
  * value when it is a string and NULL when it is anything else; a key, or
  * a string, holding a NUL is passed over and a NUL value is NULL. An entry
  * the walk cannot keep (false) fails the parse with a RangeError. What
- * the parse throws (a SyntaxError for the JSON; a TypeError for a
+ * the parse throws (JSON.parse's own error for the JSON; a TypeError for a
  * top-level value that is no object, an "imports", "scopes" or "integrity"
  * that is none, or a scope that is none; each thrown before any entry is
  * walked) is reported at the window as a task's exception is, and is the

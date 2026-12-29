@@ -297,9 +297,10 @@ static void window_overflow_under_chrome(void) {
     loop_drop();
 }
 
-/* A script nested past the parser's stack: a RangeError the page hears with
- * the script's address and no place in it, as Chrome 159 gives an external
- * script's and a timer's string, and the scripts after it run. */
+/* A script nested past the parser's stack, compiled with no script running:
+ * a RangeError the page hears with the script's address and no place in it,
+ * as Chrome 159 gives an external script's and a timer's string, and the
+ * scripts after it run. */
 static void window_overflow_in_a_parse(void) {
     enum { DEPTH = 50000 };
     static char html[2*DEPTH+600];

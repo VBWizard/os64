@@ -430,7 +430,10 @@ engine's private name for it)
 1:29, deep 1:29, deep 1:29`; under the Chrome agent the words are V8's,
 `Maximum call stack size exceeded`). A cycle of the same places is the
 recursion. A script nested deeper than its parser's stack fails with the
-same error and has no place and no callers to name.
+same error. Compiled with no script running (one the page's markup holds
+or names, a module, a timer's string), it has no place and no callers to
+name; compiled by a running script (`eval`, a script it appends), its
+place is that script's call.
 
 **Each failure is said on the console as well** (2026-10-31, Chris's ask),
 the first time a page's record holds it: `yonder: FAILED <what>:

@@ -734,9 +734,9 @@ policies/none hand|policies|header|script-src 'trusted-types-eval' alone|6
 policies/none hand|policies|header|script-src 'trusted-types-eval' alone|7
   -
 
-= **A recursion without end throws InternalError**
+= **A recursion through a member of the browser's own ends in Chrome with a full stop**
 during/req req|window|during|innerHTML: the same sink, without end|calls
-  later html(x) ; later html(x) ; later html(x) ; later html(x) ; later html(x) ; later many calls false ; later answer: throws InternalError: stack overflow
+  later html(x) ; later html(x) ; later html(x) ; later html(x) ; later html(x) ; later many calls false ; later answer: throws RangeError: stack overflow
 
 = **A frame performs only the last `src` set of a task
 births/none none|hand|window|the meta, then a frame with a srcdoc set to an address|

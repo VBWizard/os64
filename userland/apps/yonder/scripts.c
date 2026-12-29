@@ -5518,8 +5518,10 @@ static void frame_file(const yonder_scripts_t *s, const char *own, const os64_do
     }
 }
 
-// Whether `message` ends in the words of the engine's RangeError for a stack
-// that ran out: QuickJS's, or V8's under its error dialect.
+// Whether `message` ends in the engine's words for a stack that ran out:
+// QuickJS's, or V8's under its error dialect. The error's kind is not looked
+// at: `new RegExp` in a recursion says the same words in a SyntaxError, and
+// its callers are worth naming too.
 static bool overflow_words(const char *message)
 {
     static const char *const kWords[] = {"stack overflow", "Maximum call stack size exceeded"};

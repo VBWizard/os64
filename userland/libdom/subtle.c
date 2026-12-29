@@ -1866,7 +1866,7 @@ static JSValue unwrap_key(os64_dom_t *dom, JSContext *ctx, SubtleCall *c, Subtle
         /* § 9's "parse a JWK": the bytes as UTF-8 JSON, the value the
          * JsonWebKey dictionary converted as a new global would (THE
          * JSONWEBKEY DICTIONARY), which needs a kty. JSON.parse's own
-         * SyntaxError answers what is no JSON. */
+         * error answers what it cannot parse. */
         uint8_t *text = js_malloc(ctx, plain_length + 1);
         if (text == NULL) goto out;
         os64_memcpy(text, plain, plain_length);

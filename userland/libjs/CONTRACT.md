@@ -1866,12 +1866,13 @@ and given back, not enumerable, where the global has none when the default
 returns. Under the default every message is QuickJS's (CHROME_LIKE.md § 5
 CL.11).
 
-A stack that runs out is a `RangeError` in both dialects (patch 0075),
-wherever it is found: in a call or a builtin, or in the parser, for
-`eval`, `Function`, a script, a module and `JSON.parse`. Its stack is that of the
-frames running, so a script that overflowed as it was compiled by the host
-has no place in it. A pattern nested past the regular expression
-compiler's stack is a `SyntaxError`, as in V8.
+A stack that runs out is a `RangeError` in both dialects (patch 0075), in
+a call or a builtin, or in the parser, for `eval`, `Function`, a script, a
+module and `JSON.parse`. Its stack is that of the frames running, so a
+script the host compiles with no script running has no place in it. A
+regular expression whose compile runs out of stack is the parse's
+`RangeError` when it is a literal in the source, and a `SyntaxError` from
+the `RegExp` constructor and `compile()`, as in V8.
 
 ### Well-known symbols of explicit resource management
 
