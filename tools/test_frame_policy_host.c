@@ -449,8 +449,16 @@ static const row_t kRows[] = {
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {A}},
     {"N5 a file under a web page whose origin is opaque (sandboxed)", ADDRESS, .chain = {"https://a.test/s"},
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {"data:text/html,x"}},
-    {"N5 a file under about:blank in a local page", ADDRESS, .chain = {"about:blank", "file:///a.html"},
+    {"N5 a file under a local page's about:blank", ADDRESS, .chain = {"about:blank", "file:///a.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL, .origins = {"file:///a.html"}},
+    {"N5 a file under a local page's srcdoc", ADDRESS, .chain = {"about:srcdoc", "file:///a.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL, .origins = {"file:///a.html"}},
+    {"N5 a file under a local page's data: frame", ADDRESS, .chain = {"data:text/html,x", "file:///a.html"},
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED},
+    {"N5 a file under a local page's sandboxed frame of a file", ADDRESS, .chain = {"file:///b.html", "file:///a.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {"opq"}},
+    {"N5 a file under a file two down a sandboxed one", ADDRESS, .chain = {"file:///c.html", "file:///b.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {NULL, "opq"}},
     {"N5 a file under a local address holding a web origin", ADDRESS, .chain = {"file:///a.html"},
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {A}},
     {"N5 a file in a local page", ADDRESS, .chain = {"file:///tests/pages/a.html"}, .url = "file:///tests/pages/b.html",
@@ -699,8 +707,8 @@ static void fuzz(uint32_t rounds)
 }
 
 // An address the caller did not give (a NULL one, or no list at all) is
-// compared with nothing, and counts against a file: a file is local only
-// under documents each positively local. The table cannot spell either.
+// compared with nothing, and says nothing of a file, which the origins
+// decide. The table cannot spell either.
 static void addresses_unsaid(void)
 {
     way_origin_t up[2];
@@ -709,8 +717,10 @@ static void addresses_unsaid(void)
     const char *const unsaid[2] = {NULL, "file:///a.html"};
     expect("N5 a file under a sandboxed document whose address is not given",
            way_frame_address("file:///x", unsaid, up, 2) == WAY_FRAME_LOCAL_REFUSED, NULL);
-    expect("N5 a file with no addresses given", way_frame_address("file:///x", NULL, up, 2) == WAY_FRAME_LOCAL_REFUSED,
-           NULL);
+    expect("N5 a file with no addresses given, under a sandboxed document",
+           way_frame_address("file:///x", NULL, up, 2) == WAY_FRAME_LOCAL_REFUSED, NULL);
+    expect("N5 a file with no addresses given, under a local page",
+           way_frame_address("file:///x", NULL, up + 1, 1) == WAY_FRAME_LOCAL, NULL);
     expect("N5 a file with no chain and no addresses", way_frame_address("file:///x", NULL, up, 0) == WAY_FRAME_LOCAL,
            NULL);
     expect("N3 an address not given recurses with nothing",

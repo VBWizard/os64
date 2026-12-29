@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "file_askers.h"
 #include "way/origin.h"
 
 // ── Allocation, and failing it on purpose ───────────────────────────────
@@ -200,6 +201,33 @@ static void origins(void)
     expect("11 nor a blob: of a file", q.opaque && !q.file, NULL);
     way_origin_of("http://a.test/", 0, &q);
     expect("11 nor a tuple", !q.opaque && !q.file, NULL);
+    // Who may read a file of this machine, by each spelling of its address;
+    // what is no file is nobody's here to refuse.
+    static const char *const files[] = {"file:///etc/hosts", "FILE:///etc/hosts", "File:/etc/hosts",
+                                        "file://localhost/etc/hosts", "file:///../etc/hosts", "file:"};
+    static const char *const others[] = {"https://a.test/", "http://a.test/file:///x", "data:text/html,file:///x",
+                                         "blob:file:///x", "about:blank", "files:///x", "/etc/hosts", ""};
+    for (size_t i = 0; i < FILE_ASKERS; i++) {
+        way_origin_of(kFileAskers[i].url, 9, &q);
+        for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); f++)
+            expect("11c who may read a file", way_file_refused(&q, files[f]) == !kFileAskers[i].may,
+                   kFileAskers[i].who);
+        for (size_t f = 0; f < sizeof(others) / sizeof(others[0]); f++)
+            expect("11c what is no file is not refused", !way_file_refused(&q, others[f]), others[f]);
+    }
+    expect("11c nobody known asks for no file", way_file_refused(NULL, "file:///x"), NULL);
+    memset(&q, 0, sizeof(q));
+    expect("11c an origin never filled in reads none", way_file_refused(&q, "file:///x"), NULL);
+    expect("11d and is nobody's", !way_origin_named(&q), NULL);
+    static const char *const somebody[] = {"https://a.test/p", "http://a.test/p", "file:///x", "data:text/html,x",
+                                           "about:blank", "blob:null/1", "", NULL};
+    for (size_t i = 0; i < sizeof(somebody) / sizeof(somebody[0]); i++) {
+        way_origin_t made;
+        way_origin_of(somebody[i], 0, &made);
+        expect("11d one made of any address is somebody's", way_origin_named(&made), somebody[i]);
+    }
+    q.file = true;
+    expect("11c the mark alone is not enough", way_file_refused(&q, "file:///x"), NULL);
     expect("11b an address with no tuple origin is an answer",
            way_origin_of("http://a b/", 0, &q) && way_origin_of("data:,x", 0, &q) &&
            way_origin_of("file:///x", 0, &q) && way_origin_of(NULL, 0, &q), NULL);
