@@ -197,9 +197,10 @@ static void together_events(void) {
     }
 
     /* A script that changes the page at every sheet's `load`, the sheets
-     * coming one a pass: it ends, with each load told once and at most one
-     * rebuild and one sheet's layout a sheet. */
+     * coming one a pass: it ends, with each sheet asked for once, each load
+     * told once and at most one rebuild and one sheet's layout a sheet. */
     together_page(TOGETHER_FIVE,5);
+    unsigned submits=sheet_submits;
     check(frames_js("window.loads='';came=i=>{loads+=i;document.getElementById('c4').style.marginLeft=(i+1)+'px'}"),
           "together: the page changes itself at every load");
     together_from();
@@ -213,6 +214,7 @@ static void together_events(void) {
     check(together_passes(20)>0 && nsheet_jobs==0 && came==5 && together_applied(0,5),
           "together: every sheet is answered once and laid in, and the page settles");
     check(together_layouts()<=10,"together: with no more than two layouts a sheet");
+    check(sheet_submits==submits,"together: and no sheet asked for a second time");
     check(together_said("loads.length+':'+loads.split('').sort().join('')","5:01234"),"together: each load is told once");
     together_drop();
 }

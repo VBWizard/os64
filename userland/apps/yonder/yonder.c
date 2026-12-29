@@ -1115,6 +1115,13 @@ typedef struct Sheet {
     // readiness then is no sheet arriving.
     bool parser, kept_ready;
     os64_work_id_t id;
+    // A table made to replace another asks nothing for a sheet still out in
+    // that one (sheet_claim). `takes`: the older table's entry whose job
+    // this one gets when it replaces it (sheets_take_over), plus one, 0 for
+    // none; until then it waits with no `id`. `claimed_by`: the serial of
+    // the last table an entry of which claimed this one's job.
+    int32_t takes;
+    uint64_t claimed_by;
     const os64_html_node_t *node;   // a sheet the page names: its element, held; NULL otherwise
     const char *media;              // a sheet the page names: its element's; NULL otherwise
     int32_t importer, import_index; // -1 for a sheet the page names; else its @import
@@ -1808,7 +1815,7 @@ typedef struct Page {
     LayoutSettings laid_settings;
     // The page's sheets, and their cascade at the size the tree was laid
     // out at; it is judged again when the size or the sheets change. The
-    // tree points into both. `serial` names the page to a sheet's job.
+    // tree points into both. `serial` names the table.
     // `sheets_waiting` counts the sheets out that the first paint waits for
     // (Sheet.holds), not every sheet out.
     Preloads *preloads;             // document-owned; staged tables borrow it
@@ -4937,14 +4944,18 @@ static Page *page_walk_first(PageWalk *w)
     return page_walk_next(w);
 }
 
-// The Page whose sheet table `serial` names (Page.serial; the stream's own
-// while its page arrives), NULL for none: a sheet's job's owner.
-static Page *page_of_serial(uint64_t serial)
+// The entry waiting for the sheet job `id`, and in `owner` the Page whose
+// table holds it; NULL for a job nothing waits for any more. A sheet is
+// looked for in every table there is, once for each that arrives.
+static Sheet *sheet_of_work(os64_work_id_t id, Page **owner)
 {
     PageWalk w;
-    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
-        if ((p == &g.stream.page ? g.stream.serial : p->serial) == serial)
-            return p;
+    for (Page *p = id != 0 ? page_walk_first(&w) : NULL; p != NULL; p = page_walk_next(&w))
+        for (int32_t e = 0; e < p->nsheets; e++)
+            if (p->sheets[e]->waiting && p->sheets[e]->id == id) {
+                *owner = p;
+                return p->sheets[e];
+            }
     return NULL;
 }
 
@@ -9294,10 +9305,10 @@ static bool frames_load_bell(bool stepped)
 // ── A frame's subresources (IFRAME.md § The Page tree, F.9.1) ───────────
 //
 // A frame's Page fetches and holds its own document's sheets and pictures
-// as the page on screen holds its own, under its own serial and identity,
-// so what arrives finds the frame (page_of_serial, page_of_identity) and
-// marks it (frame_owes), never its root. While the document is parsed, the
-// sheets the parse has revealed are sent for, as the stream's are
+// as the page on screen holds its own, in its own table and under its own
+// identity, so what arrives finds the frame (sheet_of_work,
+// page_of_identity) and marks it (frame_owes), never its root. While the
+// document is parsed, the sheets the parse has revealed are sent for, as the stream's are
 // (stream_sheets); once it is parsed, its model is built (frame_model) and
 // its pictures gathered (pictures_start); a later change to the document
 // rebuilds the model and restages the sheet table from it (sheets_restage):
@@ -9752,9 +9763,8 @@ static void frame_forms_count(Page *c)
 // cascade, tree and timeline hold nodes of it): what is out is cancelled,
 // its web fonts' table freed (webfonts_table_free), the tree, then the
 // cascade it borrows from, the timeline the tree points into, then the
-// tables whose sheets the cascade names, freed, and a new serial keeps a
-// finished sheet job of the old table out of the next (sheets_restage's
-// reason). The next document is gathered and laid out from nothing, at its
+// tables whose sheets the cascade names, freed, and a new serial names the
+// next. The next document is gathered and laid out from nothing, at its
 // top, with no fragment until its commit keeps one (frame_open), no target
 // element until its fragment names one (Page.targeted), and no animation
 // frame's cost (Motion), layout's time (Page.laid_ticks, least_ticks) or
@@ -17026,8 +17036,8 @@ static void sheets_tell(Page *p)
 // page is on its way here: each link is then asked for as one just found,
 // its request holds the stopped script and the first paint as any does, and
 // until it lands its sheet styles nothing. The entry stays, naming nothing
-// (sheet_gone), since a job knows its entry by its number and a cancelled
-// one can still answer.
+// (sheet_gone), since the others name each other by number (an import and
+// its importer).
 static void sheets_let_go_asked_again(Page *p)
 {
     bool any = false;
@@ -17059,15 +17069,70 @@ static void sheets_let_go_asked_again(Page *p)
     measured_forget(page_doc(p));
 }
 
-// A linked sheet's address sent to a worker, or its parse taken from the
-// table this one replaces, but not from an entry of its own link that was
-// asked for again since. One yonder will not fetch (a scheme it does not
-// fetch sheets from, no memory, a pool that will not take it) stays out of
-// the cascade, the page is drawn without it, and its element is told
-// `error`, since no verdict would ever come for it.
+// `sh`'s sheet, wanted at `url`, claimed from the table this one replaces
+// when it is still on its way there: the same link's, or for an @import
+// (no element names it) any import's, by the same address and request
+// policy, the link not asked for again since. One job is claimed once, so
+// each of two links to one address keeps its own answer. A claim changes
+// nothing in the older table, which goes on if this one is thrown away
+// (sheets_take_over). A preload's bytes being read are read again, which
+// asks the network for nothing (preload_parse).
+static bool sheet_claim(Page *p, Sheet *sh, const char *url)
+{
+    Page *old = p->reuse_sheets;
+    if (old == NULL || p->measuring || g.pool == NULL)
+        return false;
+    for (int32_t e = 0; e < old->nsheets; e++) {
+        Sheet *was = old->sheets[e];
+        const char *asked = was->asked != NULL ? was->asked : was->url;
+        if (!was->waiting || was->id == 0 || was->preload > 0 || was->claimed_by == p->serial ||
+            was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||
+            !style_request_same(&was->request, &sh->request) || link_asked_again(p, was))
+            continue;
+        was->claimed_by = p->serial;
+        sh->takes = e + 1;
+        sh->waiting = true;
+        // A script that has waited its time for this request waits no more.
+        sh->lapsed = was->lapsed;
+        if (sh->lapsed)
+            sh->holds = false;
+        if (sh->holds)
+            p->sheets_waiting++;
+        return true;
+    }
+    return false;
+}
+
+// `next`'s table is to replace `p`'s: the jobs its entries claimed are
+// theirs from here. What is left out in `p`'s is wanted by nobody
+// (sheets_leave).
+static void sheets_take_over(Page *p, Page *next)
+{
+    for (int32_t e = 0; e < next->nsheets; e++) {
+        Sheet *sh = next->sheets[e];
+        if (sh->takes == 0)
+            continue;
+        Sheet *was = p->sheets[sh->takes - 1];
+        sh->id = was->id;
+        sh->takes = 0;
+        was->id = 0;
+        was->waiting = false;
+    }
+}
+
+// A linked sheet's address sent to a worker, or its request or its parse
+// taken from the table this one replaces, but not from an entry of its own
+// link that was asked for again since. A link's own request comes before
+// another link's parse of the same address; an @import, which has nothing
+// of its own to be told by, takes a parse first. One yonder will not fetch
+// (a scheme it does not fetch sheets from, no memory, a pool that will not
+// take it) stays out of the cascade, the page is drawn without it, and its
+// element is told `error`, since no verdict would ever come for it.
 static void sheet_fetch(Page *p, Sheet *sh, const char *url)
 {
     sh->url = copy_text(url);
+    if (sh->url != NULL && sh->node != NULL && sheet_claim(p, sh, url))
+        return;
     if (sh->url != NULL && p->reuse_sheets != NULL) {
         Page *old = p->reuse_sheets;
         for (int32_t i = 0; i < old->nsheets; i++) {
@@ -17093,6 +17158,8 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             return;
         }
     }
+    if (sh->url != NULL && sh->node == NULL && sheet_claim(p, sh, url))
+        return;
     if (!p->measuring && sh->url != NULL && preload_join(p, sh, url))
         return;
     // A blob: address's entry is taken as its sheet is sent for: later than
@@ -17114,8 +17181,6 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
         return;
     }
     style_job_request(p, &sh->request, url, job);
-    job->page = p->serial;
-    job->index = sh->at;
     job->blob = blob;
     os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
     sh->id = pool_give(&work, frames_diag(p));
@@ -17487,7 +17552,7 @@ static void coming_drop(void)
 // pass lays out again with it (sheets_settle), to the stream's page, whose
 // stopped script the next turn looks at again, or to a frame of one of
 // them, whose sheet is kept; a page that is gone has it let go.
-static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
+static void sheet_arrived(os64_work_id_t id, const yonder_sheet_job_t *job, yonder_sheet_t *got)
 {
     // A preload's job is placed by its preloads table, not a sheet table:
     // preload_arrived finds its page, keeps it and retains its response.
@@ -17495,13 +17560,11 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         preload_arrived(job, got);
         return;
     }
-    Page *p = page_of_serial(job->page);
-    if (p == NULL || job->index < 0 || job->index >= p->nsheets)
+    Page *p = NULL;
+    Sheet *sh = sheet_of_work(id, &p);
+    if (sh == NULL)
         return;
     diag_cookies_short(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks.cookies_short);
-    Sheet *sh = p->sheets[job->index];
-    if (!sh->waiting)
-        return;
     if (sh->preload > 0 && p->preloads != NULL &&
         !preload_consumer_valid(&p->preloads->entries[sh->preload - 1])) got = NULL;
     preload_consumed(p, sh);
@@ -17514,7 +17577,7 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     if (!job->input_present) {
         local_refused_note(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks, job->url, "a style sheet");
         diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
-                  yonder_diag_sheet_identity(job->index, false), job->url, came ? got->url : job->url,
+                  yonder_diag_sheet_identity(sh->at, false), job->url, came ? got->url : job->url,
                   came ? got->label : "",
                   came ? (got->kept != NULL ? (const void *)got->kept : "") : NULL, came ? got->kept_len : 0);
     }
@@ -17542,7 +17605,7 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
             os64_free(sh->url);
             sh->url = url;
         }
-        sheet_ready(p, job->index);
+        sheet_ready(p, sh->at);
     }
     if (p == &g.coming.page) {
         if (p->sheets_waiting == 0)
@@ -27442,17 +27505,17 @@ static SheetTable sheets_swap(Page *p, SheetTable t)
 
 // A Page whose model was just refreshed takes its sheet table from that
 // model, as script_rebuild's staged page does: parses already in are
-// shared, waits on the old table are cancelled, and a new serial keeps an
-// old table's job out of the new one. Sheets the scripts linked are fetched
-// and join when they arrive; the first paint does not wait for them. With
-// no `kept` the old table is freed, which only a Page with no cascade may
-// ask: a cascade names its sheets' objects, and its tree names its inputs
-// by number, which the table turns into entries (Sheet.input_entry): the
-// new table has none of that until a layout is made over it. Given `kept`,
-// the old table is handed
-// back there, still whole, for the caller to free once a new cascade has
-// replaced the one built from it, or that cascade and its tree are freed
-// (frame_lay_out).
+// shared, the sheets still on their way are the new table's to wait for
+// (sheets_take_over), and what it does not name is cancelled. Sheets the
+// scripts linked are fetched and join when they arrive; the first paint
+// does not wait for them. With no `kept` the old table is freed, which only
+// a Page with no cascade may ask: a cascade names its sheets' objects, and
+// its tree names its inputs by number, which the table turns into entries
+// (Sheet.input_entry): the new table has none of that until a layout is
+// made over it. Given `kept`, the old table is handed back there, its
+// parses and entries still whole, for the caller to free once a new cascade
+// has replaced the one built from it, or that cascade and its tree are
+// freed (frame_lay_out).
 static void sheets_restage(Page *p, SheetTable *kept)
 {
     Page next = *p;
@@ -27462,6 +27525,7 @@ static void sheets_restage(Page *p, SheetTable *kept)
     next.sheets_changed = true;
     next.serial = ++g.pages_made;
     sheets_start(&next);
+    sheets_take_over(p, &next);
     sheets_leave(p);
     SheetTable was = sheets_swap(p, (SheetTable){next.sheets, next.nsheets, next.sheets_waiting, next.sheets_ready,
                                                  next.sheets_changed, next.serial});
@@ -28348,6 +28412,7 @@ static bool script_rebuild(void)
         // Read while the shown tree is alive: page_show frees it.
         const char *whole = change_parts(p, &next, zoom_changed);
         bool tree_kept = next.tree == p->tree;
+        sheets_take_over(p, &next);
         sheets_leave(p);
         page_show(p, next.tree);
         g.script_painting = true;
@@ -36390,7 +36455,7 @@ static void reaped(os64_work_id_t id, void *job, void *product)
         return;
     }
     if (*(const uint32_t *)job == YONDER_JOB_SHEET) {
-        sheet_arrived(job, product);
+        sheet_arrived(id, job, product);
         yonder_sheet_release(job, product);
         return;
     }
@@ -36721,8 +36786,8 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
             yonder_diag_head_fact(fresh.diag, "scripts", "off");
     }
     // The sheets the stream sent for move with it, still out or landed,
-    // and keep their jobs, which name this serial: no sheet is fetched
-    // twice in one page's life (arrive adds the rest).
+    // and keep their jobs: no sheet is fetched twice for it (arrive adds
+    // the rest).
     Page *found = &g.stream.page;
     // Its place in the session moves with it: its document's name, the
     // current entry's state, the entries its scripts made, the events it

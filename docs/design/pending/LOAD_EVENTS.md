@@ -137,12 +137,30 @@ sheets were a hundred layouts in one turn that heard no input. A pass is
 the bound: there is no timer and no waiting for more, so sheets that
 trickle in show as they come. What needs the layout before the settle pays
 for it: a script's read, a listener's of the `load` among them, by
-`script_current`; a script's change by its rebuild, whose table takes the
-sheets that are ready; a focus, a report, a submit, a scroll to a fragment
-and the reading chord by asking `sheets_settle` first. A try there is no
+`script_current`, and of where the window is scrolled to by
+`view_scroll_current`, since a sheet that makes the page shorter scrolls it
+back; a script's change by its rebuild; a focus, a report, a submit, a
+scroll to a fragment and the reading chord by asking `sheets_settle` first. A try there is no
 memory for is not made again at every pass; the next read, rebuild or
 arrival makes it. A frame's sheet marks its frame (`frame_owes`), which the
 frames' layout step lays out once a pass.
+
+**A sheet is asked for once, however often its page is rebuilt.** A table
+made to replace another (`script_rebuild`, `sheets_restage`) shares the
+parses that are in and takes over the jobs still out. An entry that finds
+its sheet on the way in the older table claims it (`sheet_claim`: the same
+link, or an `@import`, with the same address and request policy, not asked
+for again since) and waits; when the new table replaces the old one,
+`sheets_take_over` gives it the job, and `sheets_leave` cancels what nobody
+claimed. Until then the older table is as it was, so a rebuild refused for
+memory loses nothing. An arrival finds its entry by the job's work ID
+(`sheet_of_work`) and the job itself says nothing of a table: it is the
+pool's until it is reaped, and a pool that breaks frees its jobs from its
+own threads, so the window could not safely write a new owner in it. Two
+links to one address have a job each and each keeps its own. So a page that
+changes itself at every sheet's `load` still ends: N sheets are N requests,
+N loads and at most N rebuilds. A sheet that a preload feeds has its bytes
+read again by the new table's own job, which asks the network for nothing.
 
 - **Where the ring lives:** `yonder_scripts_t`, as `owed[]` of
   `{node, load|error}`, growable like the item table. The host already
@@ -215,9 +233,9 @@ frames' layout step lays out once a pass.
 `sheets_restage` and the script rebuild throw the sheet table away and
 build a new one from the refreshed model, and their reuse paths call
 `sheet_ready` again for the same elements: `sheet_inline`'s reuse branch
-by node (and by the text it parses), `sheet_fetch`'s by URL. A sheet whose fetch failed is not reused;
-it is fetched again and fails again. Owing at every `sheet_ready` would
-fire `load` once per rebuild on any page that rebuilds, which a
+by node (and by the text it parses), `sheet_fetch`'s by URL. A sheet whose
+fetch failed is not reused; it is fetched again and fails again. Owing at
+every `sheet_ready` would fire `load` once per rebuild on any page that rebuilds, which a
 script-heavy page does constantly.
 
 So each Sheet carries **`told`**: its element has had its event for the

@@ -296,7 +296,7 @@ root's. The visit is `PageWalk`: the roots in their roles (on screen,
 `stream_finish`'s local during its DOMContentLoaded, waiting for its
 sheets, arriving), each depth first by the links, with no allocation and
 no stack. `page_of_host`, `scripts_for`, `scripts_doc`,
-`page_of_serial` (sheets), `page_of_identity` (pictures and fonts) and
+`sheet_of_work` (sheets), `page_of_identity` (pictures and fonts) and
 the preload lookup walk it, and so do the timer and storage scans
 (`pictures_schedule`, `storage_turn`, `storage_clear`); `page_of_doc`
 compares the roots and reads a frame's document's slot (F.9.5.1, As
@@ -647,9 +647,9 @@ settings, and an opaque origin's sibling admitted), and
 objects) read in Chrome 159 and in yonder under QEMU.
 
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
-pictures.** A frame's Page gathers what its own document names, under its
-own serial and identity, so every arrival finds the frame
-(`page_of_serial`, `page_of_identity`) and marks it (`frame_owed`), never
+pictures.** A frame's Page gathers what its own document names, in its own
+table and under its own identity, so every arrival finds the frame
+(`sheet_of_work`, `page_of_identity`) and marks it (`frame_owed`), never
 the page on screen (`yonder.c` § A frame's subresources). While its
 document is parsed, the sheets the parse has revealed are sent for as the
 stream's are (`os64_page_sheets_in`, the `style` still arriving skipped);

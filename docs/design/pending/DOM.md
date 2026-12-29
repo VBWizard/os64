@@ -2510,9 +2510,9 @@ ends" and the D7b departure "sheets are not awaited at a script's stop".
 **The stream's page.** `g.stream.page` is a `Page` with the stream's
 document, address and serial (`stream_page`) and a sheet table of its own.
 `stream_sheets` adds to it every `link` and `style` element the tree holds
-that the table has no entry for: a `style` parsed at once, a `link` fetched
-under the stream's serial, so `sheet_arrived` finds the stream's page as a
-third home beside the coming page and the page on screen. At
+that the table has no entry for: a `style` parsed at once, a `link`
+fetched, whose entry `sheet_arrived` finds in the stream's page as a third
+home beside the coming page and the page on screen. At
 `stream_finish` the table MOVES to the arriving page with its jobs still
 out, and `sheets_start` adds only the rest the arrival model lists: one job
 per sheet in a page's life. `stream_drop` cancels the stream's jobs

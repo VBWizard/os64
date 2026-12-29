@@ -11167,8 +11167,9 @@ static void no_sheet_cases(void) {
     g.page.sheets_waiting=1;
     css_pictures(&g.page);
     check(g.page.npics==0,"no sheet: nothing is asked for while one is waited for");
-    yonder_sheet_job_t failed={.page=g.page.serial,.index=late->at};
-    sheet_arrived(&failed,NULL);
+    late->id=++pool_ids;
+    yonder_sheet_job_t failed={.kind=YONDER_JOB_SHEET};
+    sheet_arrived(late->id,&failed,NULL);
     check(g.page.sheets_waiting==0 && g.page.npics==1,
           "no sheet: the one waited for failed, and the picture is asked for");
     probe_drop();
@@ -24875,6 +24876,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_sheet_rules.inc"
 #include "test_yonder_sheet_disabled.inc"
 #include "test_yonder_sheets_together.inc"
+#include "test_yonder_sheets_handed.inc"
 #include "test_yonder_workers_page.inc"
 #include "test_yonder_workers_secure.inc"
 
@@ -25207,12 +25209,14 @@ int main(void)
         /* The page's sheets alone: one that failed, on the record
          * (test_yonder_sheet_failed.inc), a `style`'s sheet following its
          * rules (test_yonder_sheet_rules.inc), a sheet turned off
-         * (test_yonder_sheet_disabled.inc), and sheets that arrive together
-         * (test_yonder_sheets_together.inc). */
+         * (test_yonder_sheet_disabled.inc), sheets that arrive together
+         * (test_yonder_sheets_together.inc), and sheets still on their way
+         * at a rebuild (test_yonder_sheets_handed.inc). */
         sheet_failed_cases();
         sheet_rules_cases();
         sheet_disabled_cases();
         sheets_together_cases();
+        sheets_handed_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"sheet rules: text released");
         check(live==0,"sheet rules: host heap empty");
@@ -25530,6 +25534,7 @@ int main(void)
     sheet_rules_cases();
     sheet_disabled_cases();
     sheets_together_cases();
+    sheets_handed_cases();
     worker_page_cases();
     workers_secure_cases();
     geometry_publish_cases();
