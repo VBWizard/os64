@@ -107,7 +107,10 @@ remaining gates before recommending scripts for ordinary browsing.
   Metadata, `way/origin.h`).
 - **Apply** changes it for this window, from the next fetch on; **Save as
   default** writes `agent =` to `yonder.conf` at the top of the
-  configuration ladder, where every yonder reads it at start. An agent
+  configuration ladder, where every yonder reads it at start. There, and in
+  the window's field, a preset's name spelled exactly as the list spells it
+  (`agent = Chrome on Windows`) is that preset, lines and all
+  (`yonder_agent_named`); any other text is the agent itself. An agent
   that is not valid there is ignored, and yonder's own is used.
 - **It is said while it is in force**: the status line ends `- asking as
   Chrome on Windows` (or `a typed agent`), so a page answering an assumed

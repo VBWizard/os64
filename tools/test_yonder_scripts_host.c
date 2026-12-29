@@ -1084,6 +1084,8 @@ static char saved_scripts[8], saved_zoom[8], saved_seconds[8], saved_diagnostics
     saved_page_memory[16], saved_script_memory[16], saved_diagnostics_network[16], settings_report[256];
 /* yonder.conf's saved agent, "" for none. */
 static char saved_agent[300];
+/* yonder.conf holds `agent =` with nothing after it. */
+static bool saved_agent_blank;
 /* What reading yonder.conf's profile answers instead, when not 0. */
 static int64_t profile_conf_failure;
 int64_t os64_conf_get(const char *file, const char *key, char *out, size_t cap) {
@@ -1098,6 +1100,7 @@ int64_t os64_conf_get(const char *file, const char *key, char *out, size_t cap) 
         os64_streq(key,"script_memory_mb") ? saved_script_memory :
         os64_streq(key,"diagnostics_network") ? saved_diagnostics_network : "";
     if(os64_streq(key,"profile") && profile_conf_failure!=0) return profile_conf_failure;
+    if(os64_streq(key,"agent") && saved_agent_blank) { out[0]=0; return 0; }
     if(!value[0]) return OS64_CONF_NO_KEY;
     /* A value too long for `out` is TRUNCATED, as the real reader says. */
     return os64_strcopy(out,cap,value)<cap ? 0 : OS64_CONF_TRUNCATED;
@@ -1933,7 +1936,26 @@ static void switch_cases(void) {
     started=starting_agent();
     check(started!=NULL && os64_streq(started,"Mozilla/3.0 (compatible)") && yonder_agent_identity(started)==NULL,
           "agent: a typed one starts as typed");
+    /* A preset's name in yonder.conf is that preset; one spelled another way
+     * is the agent itself, and an empty value is none. */
+    for(size_t i=0;i<yonder_agent_npresets();i++) {
+        const yonder_agent_preset_t *p=yonder_agent_preset(i);
+        strcpy(saved_agent,p->name);
+        started=starting_agent();
+        check(started==p->agent && yonder_agent_identity(started)==&p->identity,
+              "agent: a preset's name saved starts as that preset, its lines with it");
+    }
+    static const char *const kNearly[]={"chrome on windows","Chrome on Windows 11"};
+    for(size_t i=0;i<sizeof(kNearly)/sizeof(kNearly[0]);i++) {
+        strcpy(saved_agent,kNearly[i]);
+        started=starting_agent();
+        check(started!=NULL && os64_streq(started,kNearly[i]) && yonder_agent_identity(started)==NULL,
+              "agent: a name spelled another way starts as typed");
+    }
     saved_agent[0]=0;
+    saved_agent_blank=true;
+    check(os64_streq(starting_agent(),YONDER_AGENT),"agent: an empty value starts as yonder's own");
+    saved_agent_blank=false;
     settings_fixture.scripts.checked=true;
     settings_fixture.limit.value=12;
     check(yonder_settings_saved_script_seconds()==5,"a missing script time limit is the 5 s lean");
@@ -1964,6 +1986,11 @@ static void switch_cases(void) {
     check(settings_seconds==12 && saved_seconds[0]==0,"Apply hands this window the slider's limit without saving it");
     check(settings_applied && os64_streq(saved_scripts,"bogus"),"Apply enables this window without saving default");
     check(settings_zoom==1250 && saved_zoom[0]==0,"Apply keeps zoom independent of saved default");
+    /* The name of yonder's own preset, typed: settings_capture's check says
+     * which agent the window was handed. */
+    strcpy(settings_fixture.field_buf,yonder_agent_preset(0)->name);
+    apply(&settings_fixture.d,false);
+    strcpy(settings_fixture.field_buf,YONDER_AGENT);
     apply(&settings_fixture.d,true);
     check(settings_applied && yonder_settings_saved_scripts(),"Save as default persists on for new windows");
     check(yonder_settings_saved_zoom()==1250,"Save persists zoom alongside script switch");

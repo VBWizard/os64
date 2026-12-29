@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""One deliberate break at a time to keep-alive and the presets' asking
+"""One deliberate break at a time to keep-alive, the presets' asking and
+naming a preset
 (docs/design/pending/WIRE.md § 2), against the harnesses that hold each
 rule: a mutant is CAUGHT when its harness fails, MISSED when it passes,
 which means a test is missing and gets written. A build failure is neither.
@@ -30,12 +31,14 @@ ORIGIN_C = 'userland/libway/origin.c'
 LOAD_C = 'userland/libway/load.c'
 JOB_C = 'userland/apps/yonder/fetch_job.c'
 AGENT_C = 'userland/apps/yonder/agent.c'
+SETTINGS_C = 'userland/apps/yonder/settings.c'
 FETCH = 'tools/test_fetch_host.sh'
 POOL = 'tools/test_fetch_pool_host.sh'
 WAYO = 'tools/test_way_origin_host.sh'
 WAYF = 'tools/test_way_fetch_host.sh'
 JOB = 'tools/test_yonder_fetch_job_host.sh'
 YONDER = 'tools/test_yonder_host.sh'
+SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule the design states;
 # none supplies a replacement expectation.
@@ -307,6 +310,16 @@ mutants = [
      YONDER),
     ('table-chrome-silent', AGENT_C,
      '.fresh_cache_control = "max-age=0", .keep_alive = true,', '.fresh_cache_control = "max-age=0",', YONDER),
+    # A preset named in yonder.conf or typed in the Settings window
+    ('agent-name-is-literal', AGENT_C,
+     '        if (os64_streq(text, kPresets[i].name))\n            return kPresets[i].agent;', '        ;', YONDER),
+    ('agent-name-any-is-the-first', AGENT_C,
+     '        if (os64_streq(text, kPresets[i].name))\n', '        if (os64_streq(text, kPresets[i].name) || text[0] != 0)\n', YONDER),
+    ('agent-name-not-in-the-file', AGENT_C, '    return yonder_agent_named(agent);', '    return agent;', YONDER),
+    ('agent-retired-is-its-name', AGENT_C, '            return yonder_agent_named(kRetired[i].now);',
+     '            return kRetired[i].now;', YONDER),
+    ('agent-name-typed-is-literal', SETTINGS_C, 'yonder_agent_keep(yonder_agent_named(typed))',
+     'yonder_agent_keep(typed)', SCRIPTS),
 ]
 
 caught, missed, unbuilt = [], [], []
