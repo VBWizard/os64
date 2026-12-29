@@ -2753,6 +2753,18 @@ Both produced 7,098 runs, 81,751 glyphs and 197 Latin f ligatures.
 This measures layout with an open face. Network and reconstruction
 costs are outside the timing.
 
+### S9c Variable web fonts
+
+| Task | Status | PR |
+|---|---|---|
+| S9c TrueType variable instances through layout and paint, including the signed-in profile menu | [Design ready for review](VARIABLE_FONTS.md) | — |
+| S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Ready for review | — |
+| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | Planned | — |
+| S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | Planned | — |
+| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Planned | — |
+| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Planned | — |
+| S9c.6 Verify reference glyphs, layout cost, guest fixtures, hardware and the live menu | Planned | — |
+
 ### Booked
 
 | Debt | Why it waits | Trigger |
@@ -2760,7 +2772,7 @@ costs are outside the timing.
 | `font-variant: small-caps` | 6 declarations on 2 census hosts: a face's small capitals, or capitals made smaller, split a run by case at another size | a page whose small capitals matter |
 | Synthetic bold and oblique (04-web-faces) | a family with only a regular face draws its bold regular | a page that asks a weight its faces lack and looks wrong for it |
 | Weights between 400 and 700, and `font-stretch` | the resolver is asked bold or not; stretch, first in Fonts 4's order, is not read | a page whose 300 or 500 or condensed face matters |
-| Variable fonts (`fvar`) | The backend refuses them. Twelve census faces are variable. | Triggered by the Google profile menu's Google Symbols face (`FILL` axis). |
+| Variable fonts (`fvar`) | The backend refuses them. Twelve census faces are variable. | [S9c](VARIABLE_FONTS.md) covers the Google profile menu's Google Symbols face (`FILL` axis). |
 | Font collections | The backend accepts single faces. | A page that requires a collection. |
 | `font-display` honoured — `block` and `optional` | yonder swaps every face (above) | a page that is worse for it |
 | Ligatures beyond the [Western GSUB profile](TEXT_LIGATURES.md) | Static Material Icons works through `rlig`. Contextual rules, lookup flags and script-specific shaping are outside this profile | a face requiring those rules |
