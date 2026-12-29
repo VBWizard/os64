@@ -22564,13 +22564,13 @@ static void frames_resource_cases(void) {
         frames_resources();
         const yonder_sheet_job_t *sj=frames_sheet_job("s.css");
         check(a!=NULL && a->load!=NULL && a->load->parser!=NULL && sj!=NULL && sheet_submits==submits+1 &&
-              os64_streq(sj->url,"https://fixture.test/s.css") && sj->page==a->serial &&
+              os64_streq(sj->url,"https://fixture.test/s.css") && a->nsheets==1 && a->sheets[0]->waiting &&
               frames_origin_is(&sj->request.origin,"https","fixture.test") &&
               frames_origin_is(&sj->hooks.metadata.origin,"https","fixture.test") &&
               os64_streq(sj->hooks.referrer,"https://fixture.test/f.html") &&
               a->way.model==NULL && frames_picture_out()==NULL && g.page.nsheets==0,
-              "frames resources: mid-parse, the sheet the parse has revealed is asked for under the frame's serial, "
-              "from its document; no model yet");
+              "frames resources: mid-parse, the sheet the parse has revealed is asked for from the frame's document "
+              "and waited for in its table; no model yet");
         a->frame_owed=false;
         check(sheet_land("s.css","p{color:red}") && a->nsheets==1 && a->sheets[0]->source!=NULL && a->frame_owed &&
               g.page.nsheets==0,

@@ -77,7 +77,7 @@ static void members_reveal_prototype_cases(void)
         if (!fixture_ready(&f)) return;
         RevealFake r = {.view = {.view = {800, 457, 800, 500, 0, 0, false, false}}};
         os64_dom_view_provider_t provider = {fake_reveal_read, fake_reveal_scroll, &r, NULL, false, NULL, fake_reveal,
-                                             fake_reveal_owed};
+                                             fake_reveal_owed, NULL};
         if (with_view) os64_dom_set_view(f.binding, &provider);
         for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
             char script[2048];
@@ -120,7 +120,7 @@ static void members_reveal_cases(void)
     dom_script(&f, MEMBERS_ASSERT "assert(got.join()==='true',got.join());", "members: settled with no view");
     RevealFake r = {.view = {.view = {800, 457, 800, 500, 0, 0, false, false}}};
     os64_dom_view_provider_t provider = {fake_reveal_read, fake_reveal_scroll, &r, NULL, false, NULL, fake_reveal,
-                                         fake_reveal_owed};
+                                         fake_reveal_owed, NULL};
     os64_dom_set_view(f.binding, &provider);
     while (reveal_step(&f)) {}
     check(!os64_dom_view_owed(f.binding), "members: no step owed before a call");
