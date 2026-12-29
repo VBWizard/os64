@@ -406,28 +406,36 @@ static bool image_owed(os64_dom_t *dom,DValue *e,const os64_html_node_t **node,b
 bool os64_dom_image_event(os64_dom_t *dom,const os64_html_node_t **node,bool *failed,bool consume)
 {
     if(!d_delivery_active(dom)||!dom->options.modern||!dom->image_provider.acquire)return false;
-    image_update(dom);
-    if(!d_delivery_active(dom))return false;
-    // Read before the pass, so a change the pass itself causes (a source
-    // read for the first time, a request the update below submits) moves
-    // the key the next pass reads.
-    uint64_t quiet=image_quiet_key(dom);
-    if(quiet && quiet==dom->image_quiet)return false;
-    uint64_t visited=0;
-    bool owed=false,stop=false;
-    // Each member's wrapped images, the newest first, as `values` holds them.
-    size_t members=dom->cluster?dom->cluster->count:1;
-    for(size_t i=0;i<members && !owed && !stop;++i) {
-        os64_dom_t *storage=dom->cluster?dom->cluster->members[i]:dom;
-        for(size_t k=storage->nimages;k>0 && !owed && !stop;--k,visited++)
-            owed=image_owed(dom,storage->images[k-1],node,failed,consume,&stop);
+    // Two looks at most. The first can discover a detached new Image whose
+    // source was never read by script or layout, and the update after it
+    // submits that before an idle host sleeps. The provider may settle it
+    // there and then (a picture it holds already, an address it refuses),
+    // with no arrival to come, so the second look answers with the event a
+    // host that sleeps on "none" would never be asked for.
+    for(int look=0;look<2;look++) {
+        image_update(dom);
+        if(!d_delivery_active(dom))return false;
+        // Read before the look, so a change the look itself causes (a source
+        // read for the first time, a request the update after it submits)
+        // moves the key the next one reads.
+        uint64_t quiet=image_quiet_key(dom);
+        if(quiet && quiet==dom->image_quiet)return false;
+        uint64_t visited=0;
+        bool owed=false,stop=false;
+        // Each member's wrapped images, the newest first, as `values` holds them.
+        size_t members=dom->cluster?dom->cluster->count:1;
+        for(size_t i=0;i<members && !owed && !stop;++i) {
+            os64_dom_t *storage=dom->cluster?dom->cluster->members[i]:dom;
+            for(size_t k=storage->nimages;k>0 && !owed && !stop;--k,visited++)
+                owed=image_owed(dom,storage->images[k-1],node,failed,consume,&stop);
+        }
+        dom->checks_visited+=visited;
+        if(owed||stop)return owed;
+        image_update(dom);
+        dom->image_quiet=quiet;
+        // The same key, or a provider that gives none: nothing was found.
+        if(!d_delivery_active(dom)||image_quiet_key(dom)==quiet)return false;
     }
-    dom->checks_visited+=visited;
-    if(owed||stop)return owed;
-    // The probes above can discover a detached new Image whose source was
-    // never read by script or layout. Submit it before an idle host sleeps.
-    image_update(dom);
-    dom->image_quiet=quiet;
     return false;
 }
 void os64_dom_images_read(os64_dom_t *dom)

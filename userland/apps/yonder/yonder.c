@@ -5221,15 +5221,25 @@ static uint64_t s_frames_gather_walks;
 // `s_task_ran`: a task ran, and what it left is not known. Dropped where
 // the shown page's turn ends (script_turn): that turn's answer has the
 // close ask the page itself.
-// `s_work_left`: work was queued for a page or a frame by a door outside
-// its scripts (work_left), whoever called it and whenever. It stands until
-// the close, whatever turn it was set in: a turn that ran no task answers
-// that it did nothing, though a step of it queued some.
+// `s_work_left`: work was queued that the shown page, asked, may not answer
+// for (work_left): an event for a page or a frame by a door outside its
+// scripts, news for the linked windows, whoever queued it and whenever. It
+// stands until the close, whatever turn it was set in: a turn that ran no
+// task answers that it did nothing, though a step of it queued some.
 static bool s_task_ran, s_work_left;
 
 static void work_left(void)
 {
     s_work_left = true;
+}
+
+// The window's document or its address is another: the windows linked to
+// this one are told by a turn that comes before the pass's others
+// (windows_document).
+static void linked_windows_owe(void)
+{
+    if (s_links != NULL)
+        work_left();
 }
 
 // `p`'s document's version, 0 with no document.
@@ -14961,6 +14971,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     // After the departure write (page_clear), which names the page's fonts.
     webfonts_leave();
     page_move(&g.page, fresh);
+    linked_windows_owe();
     // The entries its scripts made before it was shown join the session:
     // those behind it each a new way, as a pushState is, and those ahead
     // of it (a Back before it was shown made them) where Forward goes. A
@@ -32154,8 +32165,9 @@ static bool traverse_pending(void)
 // `state` (NULL for none), the entry that was current kept behind it when
 // `push`; told to the page's binding when `tell` (the binding did not make
 // the move itself), after everything that could fail on the window's side
-// and before any of it changes, so the two agree. Nothing is owed. False
-// on no memory, with nothing changed on either side.
+// and before any of it changes, so the two agree. The page is owed no
+// event; the linked windows are owed the shown page's new address. False on
+// no memory, with nothing changed on either side.
 static bool page_update(Page *p, const char *url, const char *state, size_t length, bool push, bool tell)
 {
     size_t cap;
@@ -32200,6 +32212,8 @@ static bool page_update(Page *p, const char *url, const char *state, size_t leng
     }
     os64_free(p->entry_state);
     p->entry_state = kept;
+    if (p == &g.page && !os64_streq(address, url))
+        linked_windows_owe();
     os64_strcopy(address, cap, url);
     page_address_moved(p);
     return true;

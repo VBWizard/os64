@@ -8,6 +8,12 @@
  * checks visit. */
 static uint64_t turn_answers = 1;
 static unsigned turn_acquires;
+/* An image of `held` waits until an update settles it, once it was asked
+ * for, as a provider that has the picture already does. turn_settles says
+ * what an update does: 1, that; -1, the answers move at every one; 0,
+ * nothing. */
+static int turn_settles;
+static bool turn_held_asked, turn_held_done;
 static os64_dom_image_status_t turn_image(void *opaque, const os64_html_node_t *node, bool pixels,
                                           os64_dom_image_view_t *out)
 {
@@ -15,7 +21,9 @@ static os64_dom_image_status_t turn_image(void *opaque, const os64_html_node_t *
     turn_acquires++;
     const os64_html_attr_t *src = os64_html_attr(node, "src");
     *out = (os64_dom_image_view_t){.generation = 1};
-    if (!src || !strcmp(src->value, "pending")) {
+    bool held = src && !strcmp(src->value, "held");
+    turn_held_asked |= held;
+    if (!src || !strcmp(src->value, "pending") || (held && !turn_held_done)) {
         out->pending = true;
         return OS64_DOM_IMAGE_PENDING;
     }
@@ -26,6 +34,14 @@ static os64_dom_image_status_t turn_image(void *opaque, const os64_html_node_t *
 }
 static void turn_image_return(void *opaque, os64_dom_image_view_t *view) { (void)opaque; (void)view; }
 static uint64_t turn_image_answers(void *opaque) { (void)opaque; return turn_answers; }
+static void turn_image_update(void *opaque)
+{
+    (void)opaque;
+    if (turn_settles < 0) turn_answers++;
+    if (turn_settles <= 0 || !turn_held_asked || turn_held_done) return;
+    turn_held_done = true;
+    turn_answers++;
+}
 
 static unsigned turn_damaged;
 static void turn_damage(void *opaque, const os64_html_node_t *node, uint32_t w, uint32_t h,
@@ -174,6 +190,26 @@ static void dom_turn_check_cases(void)
     check(!turn_poll(&f, true, &node, &visited) && visited > 0,
           "turn checks: a picture source's change makes the next check walk");
 
+    /* A provider that settles an image by the update the check itself has it
+     * make: the same check answers with its event. One whose answers move
+     * at every update is looked at twice and no more. */
+    provider.update = turn_image_update;
+    os64_dom_set_images(f.binding, &provider);
+    dom_script(&f, "var kept=new Image();kept.id='kept';kept.src='held';", "turn checks: an image the provider holds");
+    turn_held_asked = turn_held_done = false;
+    turn_settles = 1;
+    check(turn_poll(&f, false, &node, &visited) && !strcmp(turn_id(node), "kept"),
+          "turn checks: an image settled by the check's own asking is that check's answer");
+    check(turn_poll(&f, true, &node, &visited) && !strcmp(turn_id(node), "kept") &&
+          !turn_poll(&f, true, &node, &visited), "turn checks: and is told once");
+    uint64_t walked = visited;
+    turn_settles = -1;
+    check(!turn_poll(&f, false, &node, &visited) && walked > 0 && visited == 2 * walked,
+          "turn checks: answers that never stand still are looked at twice a check");
+    turn_settles = 0;
+    provider.update = NULL;
+    os64_dom_set_images(f.binding, &provider);
+
     /* The canvas damage visit walks the canvases that may have something to
      * tell: a new context's whole bitmap until it is painted, then a drawn
      * one until it is painted again. */
@@ -274,8 +310,8 @@ static void dom_turn_check_cases(void)
     /* A provider with no answers makes every pass, as before. */
     provider.answers = NULL;
     os64_dom_set_images(f.binding, &provider);
-    check(!turn_poll(&f, false, &node, &visited) && visited == 8 &&
-          !turn_poll(&f, false, &node, &visited) && visited == 8,
+    check(!turn_poll(&f, false, &node, &visited) && visited == walked &&
+          !turn_poll(&f, false, &node, &visited) && visited == walked,
           "turn checks: with no answers every pass walks the images");
 
     /* A listener removed under a dispatch is swept from its record when the
