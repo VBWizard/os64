@@ -28757,6 +28757,7 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
 static bool view_reveal(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
                         os64_dom_geometry_stats_t *cost);
 static void view_step_owed(void *opaque);
+static void view_scroll_current(void *opaque, os64_dom_geometry_stats_t *cost);
 static size_t script_hit(void *, double, double, const os64_html_node_t **, size_t, os64_dom_geometry_stats_t *);
 static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t dx, int32_t dy,
                                           const os64_html_node_t **link, const os64_html_node_t **boxed);
@@ -29249,7 +29250,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .kept_module = script_kept_module,
         .activate = script_activate, .write = script_write, .reopen = &kFrameReopen, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .svg_measure = script_svg_measure, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
-        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed}, .computed = script_computed, .text_style = script_text_style,
+        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed, view_scroll_current}, .computed = script_computed, .text_style = script_text_style,
         .style_generation = script_style_generation,
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
@@ -33370,6 +33371,19 @@ static void view_read(void *opaque, os64_dom_view_t *out)
         out->scroll_x = p->ask_x;
         out->scroll_y = p->ask_y;
     }
+}
+
+// The scroll position a script asks for, on the page on screen, is the one
+// it has with the sheets that have come laid in: a sheet can make the page
+// shorter, and the pass has put its layout off (sheets_settle), so a link's
+// `load` would read a place the page is no longer at. A script's own change
+// is not laid out for this read (DEBTS.md).
+static void view_scroll_current(void *opaque, os64_dom_geometry_stats_t *cost)
+{
+    if (opaque != page_doc(&g.page) || !g.sheets_owed || !g.page.sheets_changed)
+        return;
+    flow_env_t env;
+    (void)layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us);
 }
 
 // The page whose document is `doc` laid out as it stands, for a script:

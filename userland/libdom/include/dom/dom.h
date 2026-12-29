@@ -1371,6 +1371,14 @@ typedef struct {
      * for this binding after it, and does not enter JS here. NULL: the
      * host asks os64_dom_view_owed. */
     void (*step_owed)(void *opaque);
+    /* Asked before `read` when a script asks where the page is scrolled to:
+     * scrollX, scrollY and their old names, and a scroll counted from there
+     * (scrollBy, a scrollTo naming one axis). A layout that makes the page
+     * shorter scrolls it back, so a host that owes one it has put off lays
+     * the page out here; what it cost goes in `cost`, as scroll's does. The
+     * view's other members ask for no layout. NULL: `read` answers as the
+     * page stands. */
+    void (*scroll_current)(void *opaque, os64_dom_geometry_stats_t *cost);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter

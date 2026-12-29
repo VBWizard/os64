@@ -1421,7 +1421,8 @@ and a tenth the new cases found) and read for design. Four rows in
   scrollbars, what a media query reads), `outerWidth`/`outerHeight` (the
   window's frame, unzoomed), `scroll`/`scrollTo`/`scrollBy` (two numbers
   or a ScrollToOptions; `smooth` done at once; non-finite is 0; the
-  host clamps), `document.scrollingElement` (CSSOM View's, quirks
+  host clamps; a read of the scroll position has the host make a layout
+  it put off first, `scroll_current`), `document.scrollingElement` (CSSOM View's, quirks
   included), `onscroll`/`onresize`, and window's `focus()` and `blur()`,
   which do nothing (the window is the person's to raise; added when the
   corpus replay showed a site's analytics script reaching

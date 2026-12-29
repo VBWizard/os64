@@ -176,6 +176,26 @@ static void together_events(void) {
     check(together_said("seen","0:100 1:101 2:102 "),"together: each load finds its sheet applied");
     together_drop();
 
+    /* The first thing a `load` reads is where the page is scrolled to, and
+     * its sheet makes the page shorter: the place it is at with the sheet
+     * in, in one layout. The window's size asks for none. */
+    static const char *const kPlaces[]={"scrollY","pageYOffset"};
+    for (size_t i=0;i<sizeof(kPlaces)/sizeof(kPlaces[0]);i++) {
+        char code[256];
+        together_page("<div id=c0></div><div id=tall style='height:5000px'></div>",1);
+        snprintf(code,sizeof(code),"scrollTo(0,3000);window.was=scrollY;came=i=>{window.w=innerWidth;now=%s;"
+                 "document.documentElement.offsetHeight;after=scrollY}",kPlaces[i]);
+        check(frames_js(code) && together_passes(20)>0,"together: a tall page is scrolled down");
+        together_from();
+        check(sheet_land("/0.css","#tall{height:1200px !important}"),"together: a sheet makes it shorter");
+        check(frames_js("window.w=innerWidth") && together_layouts()==0,"together: the window's size lays nothing out");
+        (void)together_passes(20);
+        check(together_layouts()==1,"together: one layout serves its load's reads and the pass");
+        check(together_said("[was===3000,now<1300,now===after].join()","true,true,true"),
+              "together: its load reads the scroll the page has with it");
+        together_drop();
+    }
+
     /* A script that changes the page at every sheet's `load`, the sheets
      * coming one a pass: it ends, with each load told once and at most one
      * rebuild and one sheet's layout a sheet. */
