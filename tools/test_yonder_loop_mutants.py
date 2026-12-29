@@ -63,6 +63,8 @@ mutants = [
      'yonder_script_decode_typed(bytes, length, "", fallback, &it->length)', ASKS),
     ('data-script-element-charset-unread', SCRIPTS, 'yonder_script_decode_typed(bytes, length, type, fallback, &it->length)',
      'yonder_script_decode_typed(bytes, length, type, "", &it->length)', ASKS),
+    # An opaque address's query is UTF-8, whatever the document's encoding.
+    ('data-script-query-in-1252', 'userland/libpage/resolve.c', 'part == QUERY && query_1252 && !opaque && c', 'part == QUERY && query_1252 && c', PAGE),
     ('host-sticky-retires', SCRIPTS,
      '    if (sticky(out->status))\n        retire(root);',
      '    if (sticky(out->status) && false)\n        retire(root);', LOOP),

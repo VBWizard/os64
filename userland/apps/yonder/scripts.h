@@ -203,7 +203,8 @@ typedef struct {
     size_t dom_bytes;               // libdom's share of the page's document side (page_memory_mb); 0: libdom's own
     uint64_t serial;                // names the page to its jobs (yonder_scripts_document_serial)
     void (*alert)(void *opaque, const char *utf8, size_t length);
-    // A `src` script's fetch: the host submits it and answers its job id, 0
+    // A `src` script's fetch, for any address but a data: one, whose source
+    // is read in place: the host submits it and answers its job id, 0
     // when it could not; the source comes back through yonder_scripts_fetched.
     // `said` is what the element's crossorigin and referrerpolicy say.
     uint64_t (*fetch)(void *opaque, uint64_t serial, uint32_t token, const char *url,
@@ -830,7 +831,7 @@ void yonder_scripts_free(yonder_scripts_t *scripts);
 // waits for this script, which runs
 // once yonder_scripts_blocking_ready says its source is in hand (an inline
 // script's is already, an import map's too; a `src` script's comes with
-// its fetch).
+// its fetch, or out of its data: address as it is prepared).
 typedef enum { YONDER_STOP_RESUME, YONDER_STOP_BLOCK } yonder_stop_t;
 yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *scripts, os64_html_node_t *script);
 // Whether the script the parse is stopped at can run now: its source is in
@@ -904,7 +905,7 @@ bool yonder_scripts_connected_pending(const yonder_scripts_t *scripts);
 // page's this way; libdom's notice queues every kind but a classic inline
 // script, which it runs inside the verb, SCRIPT_INSIDE.md): a classic
 // inline one is ready at once, and so is an import map, a `src` one is
-// fetched, and a module is prepared as a parser's would be, but runs when
+// fetched (one at a data: address is ready at once), and a module is prepared as a parser's would be, but runs when
 // its graph is ready.
 void yonder_scripts_connected(yonder_scripts_t *scripts, const os64_html_node_t *script);
 // The record's key for a script: `script <address>` for a `src` script's
