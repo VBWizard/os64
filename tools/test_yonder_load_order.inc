@@ -180,6 +180,13 @@ static void order_fetched_open(void) {
     load_open("<!DOCTYPE html><body><p id=out>-</p><iframe id=f src=" ORDER_FRAME "></iframe>");
     (void)order_passes(NULL);
 }
+/* The first part, long enough that the parser does not hold it back for its
+ * look at the encoding (the comment's 1,100 bytes). */
+static bool order_frame_first(const char *html) {
+    char part[8192];
+    snprintf(part,sizeof(part),"<!--%1100s-->%s","",html);
+    return frame_land_part(ORDER_FRAME,part,strlen(part)) && order_passes(NULL);
+}
 static bool order_frame_rest(const char *rest) {
     for(int i=0;i<nframe_jobs;i++) {
         if(!os64_streq(frame_jobs[i].job->url,ORDER_FRAME)) continue;
@@ -214,7 +221,7 @@ static void order_waited_cases(void) {
             /* The second part's log is the first part's. */
             char first[4096];
             snprintf(first,sizeof(first),"%s%s",strstr(rows[i].first,"var got")!=NULL ? "" : ORDER_PRELUDE "</script>",rows[i].first);
-            sent=frame_land_part(ORDER_FRAME,first,strlen(first)) && order_passes(NULL);
+            sent=order_frame_first(first);
             now_ms+=10; clock_us=(int64_t)now_ms*1000;
             sent=order_passes(NULL) && sent && order_frame_rest(rows[i].rest);
         } else sent=frame_land_part(ORDER_FRAME,"",0) && order_frame_rest(rows[i].rest);
@@ -227,7 +234,7 @@ static void order_waited_cases(void) {
  * new document's queued tasks do not come before its load. */
 static void order_reopened_case(void) {
     order_fetched_open();
-    bool sent=frame_land_part(ORDER_FRAME,"<!DOCTYPE html><body><p>y</p>",29) && order_passes(NULL);
+    bool sent=order_frame_first("<p>y</p>");
     const Page *f=frames_next_in(load_root(),load_root());
     bool waited=f!=NULL && f->load_order.waited;
     (void)frames_js("var d=document.getElementById('f').contentDocument;d.open();window.opened=1");
@@ -287,11 +294,19 @@ static void order_doors_cases(void) {
     if(!s_frames_switch) return;
     /* A frame's load stopped mid-body: what was read is the document. */
     order_fetched_open();
-    bool sent=frame_land_part(ORDER_FRAME,loads,strlen(loads)) && order_passes(NULL);
-    sent=script_land("/h1.js","say('js1')") || sent;
+    bool sent=order_frame_first(loads);
     frames_pool_breaks();
     frames_orphaned();
     order_is("a fetched frame, ","stopped before its end",order_settle(0) && sent,"t0(l) m(l) rsc(i) js1(i) DCL(i) rsc(c) load(c)");
+    load_drop();
+    /* A frame navigated again, its window made for its first document. */
+    fake_fetch_reset();
+    fake_answer(NULL,ORDER_FRAME,200,"Content-Type: text/html\r\n",ORDER_PRELUDE "say('js1');" ORDER_Q "</script><p>x</p>");
+    load_open("<!DOCTYPE html><body><p id=out>-</p><iframe id=f srcdoc='<script>var one</script>'></iframe>");
+    (void)order_settle(0);
+    (void)frames_js("document.getElementById('f').removeAttribute('srcdoc');document.getElementById('f').src='" ORDER_FRAME "'");
+    fload_settle();
+    order_is("a frame navigated again, ","a script, then timer, message",order_settle(0),"js1(l) " ORDER_ENDS " t0(c) m(c)");
     load_drop();
     /* A javascript: address's document. */
     fake_fetch_reset();

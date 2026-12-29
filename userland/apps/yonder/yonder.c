@@ -6744,6 +6744,9 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
         yonder_frame_document_t document;
         frame_document_text_t text;
         frame_document_of(c, &document, &text);
+        // A commit with a head begins a parse, whose parser its caller has
+        // not given the load yet.
+        document.parsed = head == NULL;
         yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url,
                                                            frame_bound_origin(c), &document);
         c->frame_doc_cluster = a.consumed;
@@ -9064,8 +9067,6 @@ static void frame_load_step(Page *c)
     }
     if (l->has_verdict && !l->stopped && !frame_left(l))
         frame_load_done(c);
-    else if (!l->has_verdict && !l->stopped && l->parser != NULL && !frame_left(l))
-        c->load_order.waited = true;        // the parser waits for bytes
 }
 
 // THE FRAMES' LOADS, a step of the loop's beside the stream's turn: the
@@ -9113,8 +9114,14 @@ static bool frames_load_turn(void)
             stepped = spent = true;
             continue;
         }
-        if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))
+        if (c->load->stopped)
             continue;
+        if (c->load->mail != NULL && !frame_left(c->load)) {
+            // The parser waits for bytes, wherever its last step left it.
+            if (c->load->parser != NULL)
+                c->load_order.waited = true;
+            continue;
+        }
         bool in_memory = c->load->srcdoc || c->load->memory;
         s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
         frame_load_step(c);
@@ -30828,7 +30835,7 @@ static bool frame_owed_due(const Page *c, uint64_t now)
         if (act != LOAD_DOES_NOTHING && (act != LOAD_DOES_LOAD || frame_load_ready(c, now)))
             return true;
     }
-    return            ((owed & FRAME_OWES_RELEASE) && frame_release_ready(c, now));
+    return (owed & FRAME_OWES_RELEASE) && frame_release_ready(c, now);
 }
 
 // Whether a frame has a task due now: the born blanks' loads its document
