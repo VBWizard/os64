@@ -11,11 +11,11 @@ body { font-family: sans-serif; margin: 24px; max-width: 760px; color: #222; bac
 <p>A page can listen for each piece of itself as it arrives, and take a
 script out, or give it other words, before that script runs. A page can also
 write an empty script and fill it a moment later; that script runs once.</p>
-<p><b>What to do:</b> wait two seconds. Every line below turns green and the
-box under them says <b>PASS, 5 of 5</b>. Then press Reload: the same again.
-A red line says what this browser did instead.</p>
-<div id="rows"></div>
+<p><b>What to do:</b> wait two seconds. The box below says <b>PASS, 5 of 5</b> and
+every line under it is green. Then press Reload: the same again. A red line
+says what this browser did instead.</p>
 <div id="total">Working...</div>
+<div id="rows"></div>
 <script>
 var ran = {}, order = [];
 function mark(what) { ran[what] = (ran[what] || 0) + 1; order.push(what); }
