@@ -167,6 +167,7 @@ static const ParseRow kParse[] = {
     {"R22 a display string with no quote", "Cross-Origin-Opener-Policy: same-origin;x=%a\r\n", NULL,
      "https://a.test/", C_UN},
     {"R23 a tab is no space", "Cross-Origin-Opener-Policy: same-origin\t;x\r\n", NULL, "https://a.test/", C_UN},
+    {"R23 a tab after a semicolon", "Cross-Origin-Opener-Policy: same-origin;\tx\r\n", NULL, "https://a.test/", C_UN},
     {"R24 a byte past ASCII in a string", "Cross-Origin-Opener-Policy: same-origin;x=\"\xc3\xa9\"\r\n", NULL,
      "https://a.test/", C_UN},
     // Lines not read.
