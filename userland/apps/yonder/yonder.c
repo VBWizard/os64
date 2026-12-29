@@ -28100,7 +28100,14 @@ static int64_t script_write(void *opaque, const char *utf8, size_t length)
                                  : frame_parser_of(opaque);
     if (parser == NULL)
         return OS64_HTML_BAD_ARGUMENT;
-    return os64_html_parser_write(parser, utf8, length);
+    const os64_html_node_t *at = os64_html_parser_script(parser);
+    int64_t r = os64_html_parser_write(parser, utf8, length);
+    // A stop this write made at a script with nothing to run is no stop:
+    // the parse goes on inside the write.
+    while (r == OS64_HTML_SCRIPT && os64_html_parser_script(parser) != at &&
+           !os64_dom_script_written(os64_html_parser_script(parser)))
+        r = os64_html_parser_pass(parser);
+    return r;
 }
 
 static const char *script_user_agent(void *opaque)
@@ -36132,8 +36139,9 @@ static yonder_stop_t stream_stop(os64_html_node_t *script)
 }
 
 // The custom element reactions a parser call left owed (an element it
-// inserted, upgraded), run as their own task now: after every parser call,
-// and so before the script a parse stopped at, which then finds the
+// inserted, upgraded) and the mutation records its insertions queued, run
+// as their own task now: after every parser call, and so before the script
+// a parse stopped at is prepared (stream_checkpoint), which then finds the
 // elements above it upgraded (CUSTOM_ELEMENTS.md, decision 6). What they
 // ask for (a navigation) waits for the turn's next task to perform.
 static void stream_reactions(void)
@@ -36165,17 +36173,31 @@ static void stream_births(void)
         yonder_slow_cancel();
 }
 
+// THE CHECKPOINT AT A SCRIPT'S END TAG: HTML performs one there before it
+// prepares the script, so what the parser's insertions left owed runs
+// first, and a callback may take the script out, move it or change what it
+// is; stream_stop then reads the script as they left it. A page that is
+// owed nothing pays two tests. The parse is not looked over for sheets
+// here: a callback that measures gathers its own (measured_layout).
+static void stream_checkpoint(void)
+{
+    stream_births();
+    stream_reactions();
+}
+
 // A parser call's answer, acted on: a stop at a script the page does not
 // run is resumed at once, as D4 resumed every stop; one it runs leaves the
-// stream STOPPED, for this turn or a later one to run.
+// stream STOPPED, for this turn or a later one to run. The births are
+// asked for again once the script is decided: the first script that runs
+// makes the page's host, and the iframes above it are owed theirs then.
 static int64_t stream_parsed(int64_t r)
 {
     while (r == OS64_HTML_SCRIPT) {
+        stream_checkpoint();
         if (stream_stop(os64_html_parser_script(g.stream.parser)) != YONDER_STOP_RESUME) {
             g.stream.stopped = true;
             stream_sheets();
             stream_births();
-            stream_reactions();
             return r;
         }
         int64_t lt_from = s_lt.on ? os64_micros() : 0;

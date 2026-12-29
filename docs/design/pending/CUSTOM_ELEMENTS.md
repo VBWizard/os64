@@ -45,8 +45,11 @@ and tests.*
    upgraded before any script can see them.** An element the document
    parser makes after its definition exists goes on the backup element
    queue. yonder drains that queue (`os64_dom_reactions_run`) after every
-   parser feed and before every parser-blocking script, so the classic
-   pattern of `define` in `<head>` and use in `<body>` works. What remains
+   parser feed and, at a script's end tag, before the script is prepared
+   (HTML's checkpoint there, which delivers mutation records too), so the
+   classic pattern of `define` in `<head>` and use in `<body>` works. In a
+   frame's document nothing drains it at a script yet (DEBTS.md). What
+   remains
    is a divergence with a DEBTS row: such an element is UPGRADED (its
    constructor runs with its attributes present and the element
    connected, and `attributeChangedCallback` fires once per attribute)
@@ -332,8 +335,9 @@ compare over the list. GitHub defines about a hundred.
   - Inside an open task, that request is a microtask (`JS_EnqueueJob`,
     as `queueMicrotask` does).
   - Outside one, which is the parser's case, yonder calls
-    `os64_dom_reactions_run(dom, outcome)` after every parser feed and
-    before every parser-blocking script. That call runs the queue as a
+    `os64_dom_reactions_run(dom, outcome)` after every parser feed and,
+    in the page's own document, before a script the parse stopped at is
+    prepared (`stream_checkpoint`). That call runs the queue as a
     task named "custom element reactions".
   - A due-now entry that `os64_dom_timer_next` answers is the backstop,
     for an insertion that came from no task and no feed.

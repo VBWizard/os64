@@ -3822,6 +3822,11 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *s, os64_html_node_t *
     Item *map;
     if (s == NULL || s->dead)
         return YONDER_STOP_RESUME;
+    // One no longer in a tree of a document, taken out while it was read or
+    // by a callback of the checkpoint before this, is not prepared, and not
+    // marked: it runs if it is put back.
+    if (os64_html_shadow_including_root(script)->kind != OS64_HTML_DOCUMENT)
+        return YONDER_STOP_RESUME;
     // One a script moved into another document's tree before the parser
     // finished it is over (HTML's prepare: the parser's document is not the
     // element's): marked started, so it never runs wherever it goes next,

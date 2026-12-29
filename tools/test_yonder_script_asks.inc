@@ -177,9 +177,453 @@ static void script_ask_lifetime_cases(void) {
     }
 }
 
+/* THE CHECKPOINT BEFORE A PARSER'S SCRIPT IS PREPARED (yonder.c
+ * stream_checkpoint): a MutationObserver hears of the script at its end
+ * tag, before anything has read what the script is, and what its callback
+ * did to it is what is prepared. Each kind against each act; the answers
+ * are Chrome 159's, "<" on what ran before the parse reached the end. */
+#define SCRIPT_HEARD_PAGE "<!DOCTYPE html><body><p id=out>-</p><script>var got=[];" \
+    "function say(w){got.push(w+(document.getElementById('z')?'':'<'));document.getElementById('out').textContent=got.join(' ')}" \
+    "['load','error'].forEach(function(t){document.addEventListener(t,function(e){if(e.target.id=='x')say(t)},true)});" \
+    "new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){" \
+    "if(n.id=='x'&&!n.seen){n.seen=1;say('mo');%s}})})}).observe(document.documentElement,{childList:true,subtree:true})</script>" \
+    "<div>%s</div><script>say('next')</script><p id=z>x</p>"
+
+static const struct { const char *name, *markup; } kHeardKinds[]={
+    {"an inline script","<script id=x>say('ran')</script>"},
+    {"an empty script","<script id=x></script>"},
+    {"a script of no script type","<script id=x type=text/plain>say('ran')</script>"},
+    {"a script the parse waits for","<script id=x src=\"/ran.js\"></script>"},
+    {"an async script","<script id=x async src=\"/ran.js\"></script>"},
+    {"a deferred script","<script id=x defer src=\"/ran.js\"></script>"},
+    {"an inline module","<script id=x type=module>say('ran')</script>"},
+    {"a module","<script id=x type=module src=\"/ran.js\"></script>"},
+};
+#define HEARD_KINDS (sizeof(kHeardKinds)/sizeof(*kHeardKinds))
+
+static const struct { const char *name, *code, *want[HEARD_KINDS]; } kHeardActs[]={
+    {"left alone","",
+     {"mo< ran< next<","mo< next<","mo< next<","mo< ran< load< next<","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran","mo< next< ran load"}},
+    {"given a type that is no script","n.setAttribute('type','text/plain')",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+    {"that type taken off again by a timer","n.setAttribute('type','text/plain');setTimeout(function(){n.removeAttribute('type')},0)",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+    {"taken out","n.remove()",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+    {"taken out and put back by a timer","n.remove();setTimeout(function(){document.body.appendChild(n)},0)",
+     {"mo< next< ran","mo< next<","mo< next<","mo< next< ran load","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran","mo< next< ran load"}},
+    {"moved within the page","document.head.appendChild(n)",
+     {"mo< ran< next<","mo< next<","mo< next<","mo< ran< load< next<","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran","mo< next< ran load"}},
+    {"moved to another document","document.implementation.createHTMLDocument('').body.appendChild(n)",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+    {"given other text","n.textContent=\"say('new text')\"",
+     {"mo< new text< next<","mo< new text< next<","mo< next<","mo< ran< load< next<","mo< next< ran load",
+      "mo< next< ran load","mo< next< new text","mo< next< ran load"}},
+    {"emptied","n.textContent=''",
+     {"mo< next<","mo< next<","mo< next<","mo< ran< load< next<","mo< next< ran load","mo< next< ran load",
+      "mo< next<","mo< next< ran load"}},
+    {"its src taken off","n.removeAttribute('src')",
+     {"mo< ran< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next< ran",
+      "mo< next<"}},
+    {"given another src","n.setAttribute('src','/new.js')",
+     {"mo< new< load< next<","mo< new< load< next<","mo< next<","mo< new< load< next<","mo< next< new load",
+      "mo< next< new load","mo< next< new load","mo< next< new load"}},
+    {"made async","n.async=true",
+     {"mo< ran< next<","mo< next<","mo< next<","mo< next< ran load","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran","mo< next< ran load"}},
+    {"made a module","n.type='module'",
+     {"mo< next< ran","mo< next<","mo< next< ran","mo< next< ran load","mo< next< ran load",
+      "mo< next< ran load","mo< next< ran","mo< next< ran load"}},
+    {"made classic","n.type=''",
+     {"mo< ran< next<","mo< next<","mo< ran< next<","mo< ran< load< next<","mo< next< ran load",
+      "mo< next< ran load","mo< ran< next<","mo< ran< load< next<"}},
+    {"marked nomodule","n.noModule=true",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next< ran",
+      "mo< next< ran load"}},
+    {"the callback throwing","say('throwing');throw 1",
+     {"mo< throwing< ran< next<","mo< throwing< next<","mo< throwing< next<","mo< throwing< ran< load< next<",
+      "mo< throwing< next< ran load","mo< throwing< next< ran load","mo< throwing< next< ran",
+      "mo< throwing< next< ran load"}},
+    {"its parent taken out","n.parentNode.remove()",
+     {"mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<","mo< next<"}},
+};
+
+/* A callback of that checkpoint that writes: no script is running, so there
+ * is no insertion point, the write is refused (other browsers open the
+ * document anew: DEBTS.md) and the script goes on as it was read. */
+static void script_heard_write_cases(void) {
+    static const struct { const char *name, *markup, *want; } rows[]={
+        {"an inline script","<script id=x>say('ran')</script>","mo< InvalidStateError< ran< next<"},
+        {"a script of no script type","<script id=x type=text/plain>say('ran')</script>","mo< InvalidStateError< next<"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char html[4096], name[256];
+        snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,"try{document.write('<p id=w>w</p>')}catch(e){say(e.name)}",rows[i].markup);
+        load_open(html);
+        bool settled=script_ask_settle();
+        snprintf(name,sizeof(name),"script heard: %s, the callback writing: %s",rows[i].name,rows[i].want);
+        bool right=settled && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+        check(right,name);
+        load_drop();
+    }
+}
+
+/* A script a timer changes while the parser is still reading it, no
+ * observer listening: what is at its end tag is what is prepared, and one
+ * out of the tree there runs when it is put back. */
+static void script_changed_unread_cases(void) {
+    static const struct { const char *name, *act, *want; } rows[]={
+        {"left alone","","first,second,end"},
+        {"taken out","held.remove()","end"},
+        {"taken out and put back after","held.remove();setTimeout(function(){document.body.append(held)},60)","end,first,second"},
+        {"moved","document.head.append(held)","first,second,end"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char rest[1024], name[160];
+        snprintf(rest,sizeof(rest),"<body><p id=out>-</p><script>var log=[],held;"
+            "function note(w){log.push(w);out.textContent=log.join()}"
+            "setTimeout(function(){held=changed;%s},0)</script><script id=changed>note('first');",rows[i].act);
+        stream_window();
+        g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
+        start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+        char *html=pad_page(rest);
+        way_head_t h=stream_head("text/html","",false);
+        yonder_mail_post_head(g.stream.mail,&h);
+        stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+        free(html);
+        bool rested=loop_settle();
+        now_ms+=20;
+        rested=loop_settle() && rested && g.stream.active;
+        const char *tail="note('second')</script><script>note('end')</script>";
+        stream_post_body((const uint8_t *)tail,strlen(tail),YONDER_STREAM_CHUNK);
+        stream_post_verdict(true,OS64_FETCH_OK,"");
+        rested=script_ask_settle() && rested;
+        now_ms+=100; clock_us=(int64_t)now_ms*1000;
+        rested=script_ask_settle() && rested;
+        snprintf(name,sizeof(name),"script changed as it is read: %s",rows[i].name);
+        bool right=rested && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+        check(right,name);
+        loop_drop();
+    }
+}
+
+/* An import map connected before the module after it is prepared, by an
+ * earlier script or by that callback, is the module's. The answers are
+ * Chrome 159's. */
+static void script_heard_map_cases(void) {
+    static const char kMap[]="var m=document.createElement('script');m.type='importmap';"
+        "m.textContent='{\"imports\":{\"bare\":\"/dep.js\"}}';document.head.appendChild(m);say('map')";
+    static const struct { const char *name; bool heard; const char *module, *want; } rows[]={
+        {"by a script, a static import",false,"import {d} from 'bare';say('mod '+d)","map, mo, next, mod dep"},
+        {"by a script, a dynamic import",false,"import('bare').then(function(n){say('mod '+n.d)},function(e){say(e.name)})",
+         "map, mo, next, mod dep"},
+        {"by the callback, a static import",true,"import {d} from 'bare';say('mod '+d)","mo, map, next, mod dep"},
+        {"by the callback, a dynamic import",true,"import('bare').then(function(n){say('mod '+n.d)},function(e){say(e.name)})",
+         "mo, map, next, mod dep"},
+    };
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        char html[4096], name[256];
+        fake_fetch_reset();
+        fake_answer("GET","http://fixture.test/dep.js",200,MODULE_JS,"export var d='dep'");
+        snprintf(html,sizeof(html),"<!DOCTYPE html><head></head><body><p id=out>-</p><script>var got=[];"
+            "function say(w){got.push(w);document.getElementById('out').textContent=got.join(', ')}"
+            "new MutationObserver(function(ms){ms.forEach(function(r){r.addedNodes.forEach(function(n){"
+            "if(n.id=='x'&&!n.seen){n.seen=1;say('mo');%s}})})}).observe(document.documentElement,{childList:true,subtree:true})</script>"
+            "<script>%s</script><script id=x type=module>%s</script><script>say('next')</script>",
+            rows[i].heard?kMap:"",rows[i].heard?"":kMap,rows[i].module);
+        load_open(html);
+        bool settled=true;
+        for(int k=0;k<4;k++) {
+            settled=script_ask_settle() && settled;
+            now_ms+=20; clock_us=(int64_t)now_ms*1000;
+            (void)request_land("/dep.js");
+        }
+        snprintf(name,sizeof(name),"script heard: an import map connected %s: %s",rows[i].name,rows[i].want);
+        bool right=settled && probe_text_is("out",rows[i].want);
+        if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+        check(right,name);
+        load_drop();
+    }
+}
+
+/* A script document.write wrote with nothing to run, or into a tree that is
+ * not connected, then filled, connected, moved or taken out: by its writer,
+ * or by what the write made run. Each row is what ran and when, once each,
+ * as Chrome 159 runs it, in the page, in a frame's own document and in one
+ * reopened from outside, whose observers hear once the opener is done. Two
+ * differences from Chrome are not these rows' business (DEBTS.md): a writer
+ * that was itself written runs after its own writer, so "end" comes before
+ * its words, and the window's `load`, left out here, waits for no script
+ * still on its way. */
+static void script_written_empty_cases(void) {
+#define WROTE_EMPTY "<script id=x></'+'script>"
+#define WROTE_FULL "<script id=x>say(\"ran\")</'+'script>"
+#define WROTE_NO_TYPE "<script id=x type=text/plain>say(\"ran\")</'+'script>"
+#define WROTE_TWO WROTE_EMPTY "<p id=q>q</p><script id=y></'+'script><p>r</p>"
+#define WROTE_WRITER(act) "<script>document.write(\"<script id=x></scr\"+\"ipt>\");" act ";say(\"inner\")</'+'script>"
+#define WRITES(wrote,act) "<script>document.write('" wrote "');" act ";say('end')</script>"
+#define UNCONNECTED(wrote,act) "<div id=d><script>var d=document.getElementById('d');d.remove();" \
+    "document.write('" wrote "');" act ";say('end')</script></div>"
+#define REACTS(act) "<script>customElements.define('c-a',class extends HTMLElement{connectedCallback(){say('ce');" act "}});" \
+    "document.write('" WROTE_EMPTY "<c-a></c-a>');say('end')</script>"
+#define OBSERVED(act) "<script>new MutationObserver(function(){if(window.x&&!x.seen){x.seen=1;say('mo');" act "}})" \
+    ".observe(document,{childList:true,subtree:true});document.write('" WROTE_EMPTY "');say('end')</script>"
+#define IFRAMED(act) "<script>function hear(){say('if');" act "}document.write('" WROTE_EMPTY "<iframe onload=hear()></iframe>');say('end')</script>"
+    static const struct { const char *name, *body, *want, *reopened; } rows[]={
+        {"left alone",WRITES(WROTE_EMPTY,""),
+         "end next",NULL},
+        {"given a src",WRITES(WROTE_EMPTY,"x.src='/js.js'"),
+         "end next js",NULL},
+        {"given text",WRITES(WROTE_EMPTY,"x.text='say(\"ran\")'"),
+         "ran end next",NULL},
+        {"given a src, then text",WRITES(WROTE_EMPTY,"x.src='/js.js';x.text='say(\"ran\")'"),
+         "end next js",NULL},
+        {"given text, then a src",WRITES(WROTE_EMPTY,"x.text='say(\"ran\")';x.src='/js.js'"),
+         "ran end next",NULL},
+        {"given a src and text, the src taken off by a timer",WRITES(WROTE_EMPTY,"x.src='/js.js';x.text='say(\"ran\")';setTimeout(function(){x.removeAttribute('src')},50)"),
+         "end next js",NULL},
+        {"made async, then given a src",WRITES(WROTE_EMPTY,"x.async=true;x.src='/js.js'"),
+         "end next js",NULL},
+        {"made a module, then given text",WRITES(WROTE_EMPTY,"x.type='module';x.text='say(\"ran\")'"),
+         "end next ran",NULL},
+        {"given a src, then moved",WRITES(WROTE_EMPTY,"x.src='/js.js';document.head.appendChild(x)"),
+         "end next js",NULL},
+        {"moved, then given a src",WRITES(WROTE_EMPTY,"document.head.appendChild(x);x.src='/js.js'"),
+         "end next js",NULL},
+        {"removed",WRITES(WROTE_EMPTY,"x.remove()"),
+         "end next",NULL},
+        {"removed, then given text",WRITES(WROTE_EMPTY,"var n=x;n.remove();n.text='say(\"ran\")'"),
+         "end next",NULL},
+        {"removed, given text, put back by a timer",WRITES(WROTE_EMPTY,"var n=x;n.remove();n.text='say(\"ran\")';setTimeout(function(){document.body.append(n)},50)"),
+         "end next ran",NULL},
+        {"removed, given a src, put back by a timer",WRITES(WROTE_EMPTY,"var n=x;n.remove();n.src='/js.js';setTimeout(function(){document.body.append(n)},50)"),
+         "end next js",NULL},
+        {"given text, then removed",WRITES(WROTE_EMPTY,"x.text='say(\"ran\")';x.remove()"),
+         "ran end next",NULL},
+        {"given a src, then removed",WRITES(WROTE_EMPTY,"x.src='/js.js';x.remove()"),
+         "end next js",NULL},
+        {"given a src, then a write",WRITES(WROTE_EMPTY,"x.src='/js.js';document.write('<p>a</p>')"),
+         "end next js",NULL},
+        {"given text, then a write",WRITES(WROTE_EMPTY,"x.text='say(\"ran\")';document.write('<p>a</p>')"),
+         "ran end next",NULL},
+        {"a write, then given a src",WRITES(WROTE_EMPTY,"document.write('<p>a</p>');x.src='/js.js'"),
+         "end next js",NULL},
+        {"a write, then given text",WRITES(WROTE_EMPTY,"document.write('<p>a</p>');x.text='say(\"ran\")'"),
+         "ran end next",NULL},
+        {"given a src by a timer",WRITES(WROTE_EMPTY,"setTimeout(function(){x.src='/js.js'},50)"),
+         "end next js",NULL},
+        {"given text by a timer",WRITES(WROTE_EMPTY,"setTimeout(function(){x.text='say(\"ran\")'},50)"),
+         "end next ran",NULL},
+        {"of no script type, its type taken off",WRITES(WROTE_NO_TYPE,"x.removeAttribute('type')"),
+         "end next",NULL},
+        {"of no script type, its type taken off, then moved",WRITES(WROTE_NO_TYPE,"x.removeAttribute('type');document.head.appendChild(x)"),
+         "ran end next",NULL},
+        {"of no script type, its type taken off, then given a src",WRITES(WROTE_NO_TYPE,"x.removeAttribute('type');x.src='/js.js'"),
+         "end next js",NULL},
+        {"what the write has after it is in the tree",WRITES(WROTE_TWO,"say(document.getElementById('q')?'there':'gone')"),
+         "there end next",NULL},
+        {"two in one write, given text in order",WRITES(WROTE_TWO,"x.text='say(\"one\")';y.text='say(\"two\")'"),
+         "one two end next",NULL},
+        {"two in one write, given text last first",WRITES(WROTE_TWO,"y.text='say(\"two\")';x.text='say(\"one\")'"),
+         "two one end next",NULL},
+        {"by a written writer, left alone",WRITES(WROTE_WRITER(""),""),
+         "end inner next",NULL},
+        {"by a written writer, given text",WRITES(WROTE_WRITER("x.text=\"say(1)\""),""),
+         "end 1 inner next",NULL},
+        {"by a written writer, given a src",WRITES(WROTE_WRITER("x.src=\"/js.js\""),""),
+         "end inner next js",NULL},
+        {"by a written writer, given a src and text",WRITES(WROTE_WRITER("x.src=\"/js.js\";x.text=\"say(1)\""),""),
+         "end inner next js",NULL},
+        {"by a written writer, removed",WRITES(WROTE_WRITER("x.remove()"),""),
+         "end inner next",NULL},
+        {"by a written writer, given a src, then removed",WRITES(WROTE_WRITER("x.src=\"/js.js\";x.remove()"),""),
+         "end inner next js",NULL},
+        {"its async read",WRITES(WROTE_EMPTY,"say(x.async)"),
+         "true end next",NULL},
+        {"async taken off, then given a src",WRITES(WROTE_EMPTY,"x.async=false;x.src='/js.js'"),
+         "end next js",NULL},
+        {"whole but not connected, then connected",UNCONNECTED(WROTE_FULL,"document.body.append(d)"),
+         "ran end next",NULL},
+        {"whole and never connected",UNCONNECTED(WROTE_FULL,""),
+         "end next",NULL},
+        {"whole but not connected, connected by a timer",UNCONNECTED(WROTE_FULL,"setTimeout(function(){document.body.append(d)},50)"),
+         "end next ran",NULL},
+        {"with a src but not connected, then connected",UNCONNECTED("<script id=x src=/js.js></'+'script>","document.body.append(d)"),
+         "end next js",NULL},
+        {"deferred but not connected, then connected",UNCONNECTED("<script id=x src=/js.js defer></'+'script>","document.body.append(d)"),
+         "end next js",NULL},
+        {"a module not connected, then connected",UNCONNECTED("<script id=x type=module>say(\"ran\")</'+'script>","document.body.append(d)"),
+         "end next ran",NULL},
+        {"empty and not connected, given text, then connected",UNCONNECTED(WROTE_EMPTY,"d.querySelector('#x').text='say(\"ran\")';document.body.append(d)"),
+         "ran end next",NULL},
+        {"not connected, with more after it in the write",UNCONNECTED(WROTE_FULL "<p id=q>q</p>","say(d.querySelector('#q')?'there':'gone');document.body.append(d)"),
+         "there ran end next",NULL},
+        {"given text by a reaction to the same write",REACTS("x.text='say(\"ran\")'"),
+         "ce ran end next",NULL},
+        {"given a src by a reaction to the same write",REACTS("x.src='/js.js'"),
+         "ce end next js",NULL},
+        {"given text by an observer of the write",OBSERVED("x.text='say(\"ran\")'"),
+         "end mo ran next","end next mo ran"},
+        {"given a src by an observer of the write",OBSERVED("x.src='/js.js'"),
+         "end mo next js","end next mo js"},
+        {"given text by an iframe's load in the same write",IFRAMED("x.text='say(\"ran\")'"),
+         "if ran end next",NULL},
+        {"given a src by an iframe's load in the same write",IFRAMED("x.src='/js.js'"),
+         "if end next js",NULL},
+    };
+#undef WROTE_EMPTY
+#undef WROTE_FULL
+#undef WROTE_NO_TYPE
+#undef WROTE_TWO
+#undef WROTE_WRITER
+#undef WRITES
+#undef UNCONNECTED
+#undef REACTS
+#undef OBSERVED
+#undef IFRAMED
+    static const char *const kPlaces[]={"","in a frame, ","in a reopened document, "};
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) for(int place=0;place<(s_frames_switch?3:1);place++) {
+        const char *want=place==2 && rows[i].reopened!=NULL ? rows[i].reopened : rows[i].want;
+        if(!s_frames_switch && strstr(rows[i].body,"<iframe")!=NULL) continue;
+        static char html[2048];     // fake_answer keeps the pointer
+        char page[6144], name[256];
+        fake_fetch_reset();
+        snprintf(html,sizeof(html),"<!DOCTYPE html><head></head><body><p id=out>-</p><script>var got=[];"
+            "function say(w){got.push(w);parent.document.getElementById('out').textContent=got.join(' ')}</script>"
+            "%s<script>say('next')</script>",rows[i].body);
+        if(place==0) load_open(html);
+        else if(place==1) {
+            fake_answer("GET","http://fixture.test/f.html",200,"Content-Type: text/html\r\n",html);
+            load_open("<!DOCTYPE html><body><p id=out>-</p><iframe id=f src=/f.html></iframe>");
+        } else {
+            size_t n=(size_t)snprintf(page,sizeof(page),"<!DOCTYPE html><body><p id=out>-</p><iframe id=f></iframe><textarea id=t>");
+            for(const char *at=html;*at!=0;at++)
+                n+=(size_t)snprintf(page+n,sizeof(page)-n,*at=='<'?"&lt;":*at=='&'?"&amp;":"%c",*at);
+            snprintf(page+n,sizeof(page)-n,"</textarea><script>var fd=document.getElementById('f').contentDocument;"
+                "fd.open();fd.write(document.getElementById('t').value);fd.close()</script>");
+            load_open(page);
+        }
+        bool settled=true;
+        for(int k=0;k<4;k++) {
+            settled=script_ask_settle() && settled;
+            if(place!=0) fload_settle();
+            now_ms+=60; clock_us=(int64_t)now_ms*1000;
+            (void)script_land("/js.js","say('js')");
+        }
+        settled=script_ask_settle() && settled;
+        snprintf(name,sizeof(name),"script written: %s%s: %s",kPlaces[place],rows[i].name,want);
+        bool right=settled && probe_text_is("out",want);
+        if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+        check(right,name);
+        load_drop();
+    }
+}
+
+/* What that callback measures has the sheets above the script in it. */
+static void script_heard_measure_case(void) {
+    load_open("<!DOCTYPE html><body><p id=out>-</p><script>var got=[];"
+        "function say(w){got.push(w);document.getElementById('out').textContent=got.join(' ')}"
+        "new MutationObserver(function(ms){var x=document.getElementById('x');if(x&&!x.seen){x.seen=1;"
+        "say(document.getElementById('b').offsetWidth+' '+getComputedStyle(document.getElementById('b')).paddingLeft)}})"
+        ".observe(document.documentElement,{childList:true,subtree:true})</script>"
+        "<style>#b{width:123px;padding-left:7px;box-sizing:border-box}</style><div id=b>b</div>"
+        "<script id=x async src=/ran.js></script><p>x</p>");
+    bool settled=script_ask_settle(), right=settled && probe_text_is("out","123 7px");
+    if(!right) fprintf(stderr,"script heard, measuring: heard '%s'\n",probe_text_of("out"));
+    check(right,"script heard: the callback measures with the style above the script");
+    load_drop();
+}
+
+/* What a script's end tag costs a page of many scripts, by what the page
+ * listens with: clock reads, allocations and host time for each script,
+ * the page's own load taken off (the same page with a fifth of them). */
+typedef struct { uint64_t reads; size_t made; double us; uint64_t said; } checkpoint_cost_t;
+static checkpoint_cost_t checkpoint_load(const char *listen, const char *script, int scripts) {
+    size_t cap=4096+(size_t)scripts*(strlen(script)+16), n=0;
+    char *html=malloc(cap);
+    n+=(size_t)snprintf(html+n,cap-n,"<!DOCTYPE html><body><p id=out>-</p><script>var heard=0;%s</script>",listen);
+    for(int i=0;i<scripts;i++) n+=(size_t)snprintf(html+n,cap-n,"%s<p>a</p>",script);
+    (void)snprintf(html+n,cap-n,"<script>document.getElementById('out').textContent=heard</script>");
+    struct timespec t0,t1;
+    uint64_t reads=now_reads; size_t made=attempts;
+    clock_gettime(CLOCK_MONOTONIC,&t0);
+    load_open(html);
+    bool settled=false;
+    for(int i=0;i<40 && !settled;i++) settled=script_ask_settle();
+    check(settled,"a page of many scripts settles");
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    checkpoint_cost_t cost={now_reads-reads,attempts-made,
+        (double)(t1.tv_sec-t0.tv_sec)*1e6+(double)(t1.tv_nsec-t0.tv_nsec)/1e3,strtoull(probe_text_of("out"),NULL,10)};
+    load_drop();
+    free(html);
+    return cost;
+}
+static void script_checkpoint_cost_cases(void) {
+    static const struct { const char *name, *listen; int heard; } listens[]={
+        {"no observer","",0},
+        {"an observer of another element","new MutationObserver(function(){heard++}).observe(document.head,{childList:true})",0},
+        {"an observer of the whole page","new MutationObserver(function(){heard++}).observe(document,{childList:true,subtree:true})",1}};
+    static const struct { const char *name, *markup; } scripts[]={
+        {"data scripts","<script type=text/plain>x</script>"},{"inline scripts","<script>;</script>"}};
+    for(size_t k=0;k<sizeof(scripts)/sizeof(*scripts);k++) {
+        double none_reads=0, none_made=0;
+        for(size_t i=0;i<sizeof(listens)/sizeof(*listens);i++) {
+            checkpoint_cost_t few=checkpoint_load(listens[i].listen,scripts[k].markup,100);
+            checkpoint_cost_t many=checkpoint_load(listens[i].listen,scripts[k].markup,500);
+            double reads=(double)(many.reads-few.reads)/400, made=(double)(many.made-few.made)/400;
+            char name[200];
+            printf("checkpoint: %s, %s: a script costs %.2f clock reads, %.2f allocations, %.1f us (host); heard %lu\n",
+                   scripts[k].name,listens[i].name,reads,made,(many.us-few.us)/400,(unsigned long)many.said);
+            if(i==0) { none_reads=reads; none_made=made; }
+            snprintf(name,sizeof(name),"checkpoint: %s, %s: %s",scripts[k].name,listens[i].name,
+                     listens[i].heard ? "heard at each script's end" : "costs what a page that listens to nothing does");
+            check(listens[i].heard ? many.said>=500 : many.said==0 && reads<=none_reads+0.05 && made<=none_made+0.05,name);
+        }
+    }
+}
+
+static void script_heard_cases(void) {
+    script_checkpoint_cost_cases();
+    script_heard_measure_case();
+    script_heard_map_cases();
+    script_written_empty_cases();
+    script_heard_write_cases();
+    script_changed_unread_cases();
+    for(size_t a=0;a<sizeof(kHeardActs)/sizeof(*kHeardActs);a++)
+        for(size_t k=0;k<HEARD_KINDS;k++) {
+            char html[4096], name[256];
+            const char *want=kHeardActs[a].want[k];
+            fake_fetch_reset();
+            fake_answer("GET","http://fixture.test/ran.js",200,MODULE_JS,"say('ran')");
+            fake_answer("GET","http://fixture.test/new.js",200,MODULE_JS,"say('new')");
+            snprintf(html,sizeof(html),SCRIPT_HEARD_PAGE,kHeardActs[a].code,kHeardKinds[k].markup);
+            load_open(html);
+            bool settled=true;
+            for(int i=0;i<4;i++) {
+                settled=script_ask_settle() && settled;
+                now_ms+=20; clock_us=(int64_t)now_ms*1000;
+                (void)script_land("/ran.js","say('ran')");
+                (void)script_land("/new.js","say('new')");
+                (void)request_land("/ran.js");
+                (void)request_land("/new.js");
+            }
+            snprintf(name,sizeof(name),"script heard: %s, %s: %s",kHeardKinds[k].name,kHeardActs[a].name,want);
+            bool right=settled && probe_text_is("out",want);
+            if(!right) fprintf(stderr,"%s: heard '%s'\n",name,probe_text_of("out"));
+            check(right,name);
+            load_drop();
+        }
+}
+
 static void script_ask_cases(void) {
     script_ask_made_cases();
     script_ask_parsed_cases();
     script_ask_map_cases();
     script_ask_lifetime_cases();
+    script_heard_cases();
 }
