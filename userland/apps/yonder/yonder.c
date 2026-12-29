@@ -8931,7 +8931,6 @@ static int64_t frame_written_append(void *opaque, const char *utf8, size_t lengt
     int64_t r = os64_html_parser_append(c->load->parser, utf8, length);
     if (r == OS64_HTML_BAD_ARGUMENT)
         return r;
-    c->load_order.waited |= length != 0;
     if (c->load->stopped)
         return OS64_HTML_SCRIPT;
     return frame_written_parsed(c, r, out);

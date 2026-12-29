@@ -230,6 +230,32 @@ static void order_waited_cases(void) {
     }
 }
 
+/* A frame's document opened, written and closed by its page, whose events
+ * come inside close() but for what a script or a frame holds. Chrome's
+ * orders, but that yonder runs a deferred script in hand after the call and
+ * not inside it (DEBTS.md), so it reads "complete". */
+static void order_written_cases(void) {
+    static const struct { const char *name, *rest, *want; } rows[]={
+        {"nothing held","","rsc(i) DCL(i) rsc(c) load(c) closed(c) t0(c) m(c)"},
+        {"a deferred script in hand","<script defer src=\"data:text/javascript,say(%22js1%22)\"><\\/script>","rsc(i) rsc(c) closed(c) js1(c) DCL(c) load(c) t0(c) m(c)"},
+        {"an inline module","<script type=module>say(\"mod\")<\\/script>","rsc(i) rsc(c) closed(c) t0(c) m(c) mod(c) DCL(c) load(c)"},
+        {"an async script in hand","<script async src=\"data:text/javascript,say(%22js1%22)\"><\\/script>","rsc(i) DCL(i) rsc(c) closed(c) t0(c) m(c) js1(c) load(c)"},
+    };
+    static char page[8192], written[4096];
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        size_t n=0;
+        for(const char *at=ORDER_PRELUDE ORDER_Q;*at!=0;at++)
+            n+=(size_t)snprintf(written+n,sizeof(written)-n,*at=='\'' ? "\\'" : strncmp(at,"</script",8)==0 ? "<\\" : "%c",*at);
+        snprintf(page,sizeof(page),"<!DOCTYPE html><body><p id=out>-</p><iframe id=f></iframe><script>onload=function(){"
+                 "var d=document.getElementById('f').contentDocument;d.open();d.write('%s<\\/script>%s<p>x</p>');d.close();"
+                 "d.defaultView.say('closed')}</script>",written,rows[i].rest);
+        fake_fetch_reset();
+        load_open(page);
+        order_is("a document its page wrote, ",rows[i].name,order_settle(0),rows[i].want);
+        load_drop();
+    }
+}
+
 /* document.open() in a frame whose parse waited starts the bit again: the
  * new document's queued tasks do not come before its load. */
 static void order_reopened_case(void) {
@@ -335,6 +361,7 @@ static void load_order_cases(void) {
     if(s_frames_switch) {
         order_waited_cases();
         order_reopened_case();
+        order_written_cases();
     }
     order_doors_cases();
 }
