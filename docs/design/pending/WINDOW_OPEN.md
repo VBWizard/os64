@@ -704,7 +704,8 @@ Depth has no bound of its own (§ 7). The suite's 200,000-deep list and
 200,000-long cause chain cross in both profiles.
 
 **What a pack costs.** Pack walks the record once into one buffer whose
-first size is 64 bytes, 16 an item and every buffer's, blob's and key's bytes,
+first size is 64 bytes, 16 an item and every buffer's, blob's, key's and
+bitmap's bytes,
 so the common message is one allocation (the suite counts exactly one for
 a hundred numbers). It makes no engine allocation but a temporary for each
 string the engine does not hold as one piece of ASCII and for each BigInt
@@ -716,7 +717,9 @@ and then only what the record holds.
 objects without their page-facing constructors, so unpack holds what a
 constructor guarantees wherever something later relies on it: an
 ImageData's array is a `Uint8ClampedArray` of exactly 4 x width x height
-elements over a buffer that is not resizable; a Blob's or File's type has
+elements over a buffer that is not resizable; an ImageBitmap has a width and
+a height, exactly 4 x width x height bytes, each colour at most its alpha
+(the drawing library's premultiplied form); a Blob's or File's type has
 only bytes some Blob's type can hold, every one an HTTP quoted-string
 token code point (`d_blob_type_holdable`), so no CR or LF reaches the
 header lines XHR and FormData write a type into; a CryptoKey is one an

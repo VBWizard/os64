@@ -1,8 +1,13 @@
-// createImageBitmap(blob)'s pictures (dom/canvas.h, os64_dom_bitmap_decode_t),
-// decoded on two threads of their own so a page's picture never waits for
-// them. A worker owns the bytes and the pixels until the window reaps its
-// result; cancellation hands their disposal to the pool, and the worker
-// never touches a ticket, which is the window's.
+// createImageBitmap(blob)'s pictures (dom/canvas.h, os64_dom_bitmap_decode_t).
+//
+// A window's are decoded on two threads of their own so a page's picture
+// never waits for them. The thread owns the bytes and the pixels until the
+// window reaps its result; cancellation hands their disposal to the pool,
+// and the thread never touches a ticket, which is the window's.
+//
+// A web worker's are decoded on the worker's own thread, which no picture
+// waits for, when it asks how one is getting on: the pool above is one
+// thread's to reap. The worker's next task waits for the decode.
 #include "bitmap_decode.h"
 #include <image/image.h>
 #include <os64/os64.h>
@@ -19,14 +24,14 @@ typedef struct Decode Decode;
 typedef struct {
     os64_work_id_t id;
     Decode *result;
-    bool ok;
 } Ticket;
 
 struct Decode {
-    Ticket *ticket;
-    uint8_t *input;
+    Ticket *ticket;             // the window's; NULL for a worker's
+    uint8_t *input;             // NULL once decoded
     size_t length;
     os64_image_t image;
+    bool ok;
 };
 
 static struct {
@@ -39,16 +44,29 @@ static struct {
 
 // A picture damaged past its first rows is shown in an img and is no bitmap:
 // `why` is what was missing.
-static int64_t run(void *opaque, bool (*cancelled)(void *), void *ctx, void **out)
+static void decode(Decode *d)
 {
-    (void)out;
-    Decode *d = opaque;
-    if (cancelled(ctx)) return -1;
     os64_image_told_t told = {0};
     os64_image_status_t status = os64_image_decode_told(d->input, d->length, 0, &d->image, &told);
     os64_free(d->input);
     d->input = NULL;
-    return status == OS64_IMAGE_OK && told.why == NULL ? 0 : -1;
+    d->ok = status == OS64_IMAGE_OK && told.why == NULL;
+}
+
+static int decoded(const Decode *d, draw2d_surface_t *pixels)
+{
+    if (!d->ok) return -1;
+    const os64_image_t *image = &d->image;
+    *pixels = (draw2d_surface_t){image->pixels, image->width, image->height, (size_t)image->width * 4,
+                                 (size_t)image->width * image->height * 4, DRAW2D_ARGB8_STRAIGHT};
+    return 1;
+}
+
+static int64_t run(void *opaque, bool (*cancelled)(void *), void *ctx, void **out)
+{
+    (void)out;
+    if (!cancelled(ctx)) decode(opaque);
+    return 0;
 }
 
 static void discard(void *opaque, void *product)
@@ -95,14 +113,9 @@ static int poll(void *handle, draw2d_surface_t *pixels)
     while (os64_work_reap(s_decoder.pool, &id, &verdict, &job, &product)) {
         Decode *d = job;
         d->ticket->result = d;
-        d->ticket->ok = verdict == 0;
     }
     if (t->result == NULL) return os64_work_pool_error(s_decoder.pool) ? -1 : 0;
-    if (!t->ok) return -1;
-    const os64_image_t *image = &t->result->image;
-    *pixels = (draw2d_surface_t){image->pixels, image->width, image->height, (size_t)image->width * 4,
-                                 (size_t)image->width * image->height * 4, DRAW2D_ARGB8_STRAIGHT};
-    return 1;
+    return decoded(t->result, pixels);
 }
 
 static void release(void *handle)
@@ -127,3 +140,32 @@ void yonder_bitmap_decode_shutdown(void)
 }
 
 const os64_dom_bitmap_decode_t yonder_bitmap_decode_ops = {submit, poll, release};
+
+static void *here_submit(uint64_t *owner, const uint8_t *bytes, size_t length)
+{
+    (void)owner;
+    if (length == 0 || length > RESERVE) return NULL;
+    Decode *d = os64_calloc(1, sizeof(*d));
+    uint8_t *input = d != NULL ? os64_malloc(length) : NULL;
+    if (input == NULL) {
+        os64_free(d);
+        return NULL;
+    }
+    os64_memcpy(input, bytes, length);
+    *d = (Decode){.input = input, .length = length};
+    return d;
+}
+
+static int here_poll(void *handle, draw2d_surface_t *pixels)
+{
+    Decode *d = handle;
+    if (d->input != NULL) decode(d);
+    return decoded(d, pixels);
+}
+
+static void here_release(void *handle)
+{
+    discard(handle, NULL);
+}
+
+const os64_dom_bitmap_decode_t yonder_bitmap_decode_here_ops = {here_submit, here_poll, here_release};

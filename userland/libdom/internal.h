@@ -3247,6 +3247,18 @@ void d_image_return(DImageLoan *loan, os64_dom_image_view_t *view);
  * its pixels lent until script next runs (none once closed) and whether
  * they may be read back. */
 bool d_image_bitmap_view(JSValueConst value, draw2d_surface_t *surface, bool *origin_clean);
+/* A bitmap as a clone's record holds one (clone.c): what it is made of, the
+ * pixels lent and not referenced (none once closed); a new one, origin
+ * clean, that takes a reference of its own; and one closed, as close()
+ * does. False from the first and the last for a value that is no
+ * ImageBitmap; JS_EXCEPTION from the second with the exception pending. */
+typedef struct {
+    struct DKept *pixels;       /* 4 bytes a pixel, premultiplied ARGB, no row padding */
+    uint32_t width, height;
+} DPicture;
+bool d_image_bitmap_parts(JSValueConst value, DPicture *picture, bool *origin_clean);
+JSValue d_image_bitmap_of(os64_dom_t *dom, JSContext *ctx, const DPicture *picture);
+bool d_image_bitmap_close(JSValueConst value);
 /* A Blob's bitmap ready to settle; settled, as a task; and every one still
  * owed dropped, its promise never settled. */
 bool d_bitmap_jobs_poll(const os64_dom_t *);
@@ -4709,12 +4721,13 @@ bool d_readiness_moved(os64_dom_t *dom, const os64_html_node_t *node, const char
  * exception pending (a DataCloneError, or what a getter or a conversion
  * threw). `transfer` is
  * the transfer list, each an object (d_clone_objects): its ArrayBuffers,
- * whose bytes the record copies, and its MessagePorts, which the record
- * holds. The caller detaches the buffers and ships the ports with
- * d_clone_detach, passing the same list, once the clone has succeeded whole
+ * whose bytes the record copies, its ImageBitmaps, whose pixels it takes a
+ * reference to, and its MessagePorts, which it holds. The caller detaches
+ * the buffers, closes the bitmaps and ships the ports with d_clone_detach,
+ * passing the same list, once the clone has succeeded whole
  * (structuredClone: once the copy is made; postMessage: once the message is
- * committed), so a refusal detaches and ships none; d_clone_detach cannot
- * fail, and the record remembers which ports it shipped. */
+ * committed), so a refusal detaches, closes and ships none; d_clone_detach
+ * cannot fail, and the record remembers which ports it shipped. */
 DClone *d_clone_write(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const JSValue *transfer,
                       size_t transfer_count);
 void d_clone_detach(JSContext *ctx, DClone *clone, const JSValue *transfer, size_t transfer_count);
@@ -4739,9 +4752,9 @@ void d_clone_land(JSContext *ctx, DClone *clone);
  * holds the record. */
 void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark);
 /* A record's transfer slots, 0 when it holds no port, and the port a slot
- * owes: one this record shipped and has not landed (JS_UNDEFINED for a
- * buffer's slot, for a port the post refused before shipping it, and for
- * one this record has landed). */
+ * owes: one this record shipped and has not landed (JS_UNDEFINED for a slot
+ * that is no port's, for a port the post refused before shipping it, and
+ * for one this record has landed). */
 size_t d_clone_port_slots(const DClone *clone);
 JSValueConst d_clone_port(const DClone *clone, size_t slot);
 /* A port this record shipped has been handed on by its sender (to a lane,
@@ -4787,6 +4800,7 @@ typedef enum {
     D_UNPACK_LANE,             /* a port's lane 0, not of the sender's giving (its low bit), already
                                 * live on the link, or a port in a pack that came by no link */
     D_UNPACK_CRYPTO_KEY,       /* a CryptoKey no import or generation here makes */
+    D_UNPACK_PICTURE,          /* an ImageBitmap's pixel with a colour past its alpha */
 } DUnpackRule;
 typedef struct {
     DUnpackRule rule;
@@ -4798,7 +4812,7 @@ typedef struct {
  * past a bound, or holding a MessagePort with `lanes` NULL, a
  * QuotaExceededError when the heap refuses, or what the engine threw
  * reading a string. `lanes` holds a lane for each transfer slot that is a
- * port (indexed by slot; a buffer's is not read): the lane the caller
+ * port (indexed by slot; any other's is not read): the lane the caller
  * reserved for that port on the link the pack crosses. Pack detaches and
  * ships nothing: a caller sending across a link writes, packs, queues the
  * pack, and only then calls d_clone_detach, so a refusal anywhere before
@@ -4818,11 +4832,11 @@ typedef struct {
  * pending, or NULL with D_UNPACK_NONE and the engine's exception pending
  * (memory, the deadline). The bytes are not trusted: any of them may be
  * anything. A record unpacked can still make d_clone_read throw a
- * catchable error (a RegExp's source its constructor refuses), which a
- * receiver treats as it treats a refusal. Each port slot opens its lane in
- * `dom`'s runtime (d_lane_arrive) as a port the record has shipped, which
- * the read's port takes over at d_clone_land; `source` NULL refuses a port
- * slot (D_UNPACK_LANE). */
+ * catchable error (a RegExp's source its constructor refuses, a picture
+ * past the page's memory), which a receiver treats as it treats a refusal.
+ * Each port slot opens its lane in `dom`'s runtime (d_lane_arrive) as a
+ * port the record has shipped, which the read's port takes over at
+ * d_clone_land; `source` NULL refuses a port slot (D_UNPACK_LANE). */
 DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, size_t length,
                        const DLaneSource *source, DUnpackRefusal *refusal);
 /* A message that crossed to `dom` as a pack (window_open.inc): from

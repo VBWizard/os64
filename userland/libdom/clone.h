@@ -30,12 +30,12 @@ static const uint8_t kElementBytes[12] = {1, 1, 1, 2, 2, 4, 4, 8, 8, 2, 4, 8};
 
 enum {
     K_PRIMITIVE, K_REFERENCE, K_OBJECT, K_ARRAY, K_WRAPPER, K_DATE, K_REGEXP, K_BUFFER, K_VIEW, K_MAP, K_SET,
-    K_ERROR, K_BLOB, K_EXCEPTION, K_IMAGE_DATA, K_CRYPTO_KEY
+    K_ERROR, K_BLOB, K_EXCEPTION, K_IMAGE_DATA, K_CRYPTO_KEY, K_IMAGE_BITMAP
 };
 
-/* What a buffer, a blob, an exception, an error or a CryptoKey carries
- * besides its item, and what a transfer slot holds. Engine memory, the
- * record's. */
+/* What a buffer, a blob, an exception, an error, a CryptoKey or an
+ * ImageBitmap carries besides its item, and what a transfer slot holds.
+ * Engine memory, the record's. */
 typedef struct {
     uint8_t *bytes;            /* a CryptoKey's are its material, set after `crypto` so that whatever
                                 * frees them wipes them */
@@ -47,9 +47,14 @@ typedef struct {
     bool file;
     DKeyShape crypto;          /* a CryptoKey's; D_KEY_NONE's zeros for anything else */
     JSValue stack;             /* an error's own stack, a string, or undefined */
+    /* An ImageBitmap's, a reference to its pixels; `width` 0 for anything
+     * else, a transfer slot's too. A picture that crossed a link and that
+     * the page had no room for has its size and no pixels, which the read
+     * refuses. */
+    DPicture picture;
     /* A transfer slot's MessagePort: the port sent, held from the write
      * until the record is freed, and the port the read made for it, held
-     * from the read until then; JS_UNDEFINED in a buffer's slot. `sent`
+     * from the read until then; JS_UNDEFINED in any other slot. `sent`
      * from this record's d_clone_detach until its d_clone_land: while it
      * is set the port's partner and waiting messages are this record's to
      * hand over or give up; before it is set (the post refused before it

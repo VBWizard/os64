@@ -3,6 +3,7 @@
 
 #include "worker.h"
 
+#include "bitmap_decode.h"
 #include "dom/workers.h"
 #include "fetch_pipe.h"
 #include "links.h"
@@ -1511,6 +1512,7 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
     const os64_dom_network_t network = {.start = relay_start, .cancel = relay_cancel, .run = relay_run,
                                         .release = relay_release, .opaque = s, .more = relay_more};
     os64_dom_set_network(dom, &network);
+    os64_dom_set_bitmap_decode(dom, &yonder_bitmap_decode_here_ops);
     if (r->agent != NULL)
         os64_dom_set_user_agent(dom, serving_agent, s);
     os64_dom_set_global_miss(dom, serving_global_miss, s);

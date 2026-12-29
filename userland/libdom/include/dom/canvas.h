@@ -53,12 +53,15 @@ typedef struct {
      * NULL hears none. */
     void (*bitmap_refused)(void *,uint32_t width,uint32_t height,const char *why);
 } os64_dom_image_provider_t;
-/* Pictures decoded from a Blob's bytes, on the owner's thread. submit copies
- * the bytes and answers a handle, or NULL when it takes no more; `owner` is
- * the binding's, zero until submit names it. poll answers 0 while it is
- * decoded, 1 with a whole raster picture's pixels, which stay until
- * release, and -1 for bytes that are none. release ends a handle in any
- * state. */
+/* Pictures decoded from a Blob's bytes, each call made on the binding's
+ * thread. submit copies the bytes and answers a handle, or NULL when it
+ * takes no more; `owner` is the binding's, zero until submit names it. poll
+ * answers 0 while it is decoded, 1 with a whole raster picture's pixels,
+ * which stay until release, and -1 for bytes that are none. release ends a
+ * handle in any state. A window's host may decode elsewhere and turns the
+ * window's media queue (dom/media.h) once one is ready; a worker's decodes
+ * inside poll and never answers 0, since a worker asks once, in the task
+ * that settles the promise. */
 typedef struct {
     void *(*submit)(uint64_t *owner,const uint8_t *bytes,size_t length);
     int (*poll)(void *job,draw2d_surface_t *pixels);

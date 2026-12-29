@@ -206,9 +206,7 @@ static const DModernRow kModern[] = {
      * prototypes and none of window's (as P1-Da's row). */
     {(const char *const[]){NULL}, d_svg_geometry_install, NULL},
     {(const char *const[]){"ImageData", NULL}, d_image_data_install, kSame},
-    /* Image bitmaps (image_bitmap.c): a window's; a worker has none
-     * (IMAGE_BITMAP.md § The slices). */
-    {(const char *const[]){"ImageBitmap", "createImageBitmap", NULL}, d_image_bitmap_install, NULL},
+    {(const char *const[]){"ImageBitmap", "createImageBitmap", NULL}, d_image_bitmap_install, kSame},
     {(const char *const[]){"CanvasRenderingContext2D", "CanvasGradient", "TextMetrics", "Path2D", NULL}, d_canvas_install, NULL},
     {(const char *const[]){"onerror", "onunhandledrejection", "onrejectionhandled", "reportError", "ErrorEvent",
                            "PromiseRejectionEvent", NULL},

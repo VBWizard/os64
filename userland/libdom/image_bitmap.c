@@ -10,10 +10,14 @@
  * bytes the page keeps outside the engine (kept.c), so they are charged to
  * the page's body bound and freed with the binding if no finalizer runs.
  * The block is written once, before the object exists, and only read after:
- * a draw borrows it and copies nothing.
+ * a draw borrows it and copies nothing, and a clone inside the page's
+ * runtime is another reference to it (clone.c). One that crosses to a
+ * worker or another window is a copy (clone_pack.c), charged where it
+ * lands.
  *
- * WHEN IT SETTLES is Chrome 159's: a Blob is decoded on the host's threads
- * and answered in a task of its own, in the order asked; everything else is
+ * WHEN IT SETTLES is Chrome 159's: a Blob is decoded by the host, a
+ * window's on threads of its own and a worker's on the worker's, and
+ * answered in a task of its own, in the order asked; everything else is
  * copied inside the call and its promise fulfilled in a microtask; what is
  * refused is a promise already rejected. A window that has gone answers a
  * Blob undefined and anything else with a promise that waits for good, and
@@ -37,6 +41,7 @@ typedef struct {
 
 /* What one call asked for, its arguments and options converted. */
 typedef struct {
+    const DAsked *as;           /* the function as an error names it */
     int64_t x, y;               /* the rectangle's corner, and its size */
     uint32_t w, h;
     bool cut;                   /* a rectangle was given */
@@ -62,7 +67,8 @@ typedef struct DBitmapJob {
     draw2d_surface_t pixels;
 } DBitmapJob;
 
-static const DAsked kAsked = {"createImageBitmap", "Window", "ImageBitmapOptions", NULL};
+static const DAsked kWindow = {"createImageBitmap", "Window", "ImageBitmapOptions", NULL};
+static const DAsked kWorker = {"createImageBitmap", "WorkerGlobalScope", "ImageBitmapOptions", NULL};
 
 static void bitmap_finalize(JSRuntime *rt, JSValue value)
 {
@@ -87,6 +93,15 @@ bool d_image_bitmap_view(JSValueConst value, draw2d_surface_t *surface, bool *or
         *surface = (draw2d_surface_t){(void *)d_kept_bytes(bitmap->pixels), bitmap->width, bitmap->height,
                                       (size_t)bitmap->width * 4, d_kept_length(bitmap->pixels),
                                       DRAW2D_ARGB8_PREMULTIPLIED};
+    return true;
+}
+
+bool d_image_bitmap_parts(JSValueConst value, DPicture *picture, bool *origin_clean)
+{
+    const DImageBitmap *bitmap = bitmap_of(value);
+    if (bitmap == NULL) return false;
+    *picture = (DPicture){bitmap->pixels, bitmap->width, bitmap->height};
+    *origin_clean = bitmap->origin_clean;
     return true;
 }
 
@@ -226,13 +241,50 @@ static void refusal_told(os64_dom_t *dom, uint32_t width, uint32_t height, const
 
 /* ── The object ────────────────────────────────────────────────────── */
 
-static JSValue refused(JSContext *ctx, const char *name, const char *reason)
+static JSValue refused(JSContext *ctx, const DAsked *as, const char *name, const char *reason)
 {
     char whole[256];
-    bool blink = JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8;
-    os64_snprintf(whole, sizeof(whole), "%s%s", blink ? "Failed to execute 'createImageBitmap' on 'Window': " : "",
-                  reason);
+    if (JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8)
+        os64_snprintf(whole, sizeof(whole), "Failed to execute '%s' on '%s': %s", as->op, as->interface, reason);
+    else os64_snprintf(whole, sizeof(whole), "%s", reason);
     return d_error(ctx, name, whole);
+}
+
+/* A new ImageBitmap in the realm `ctx` of these pixels, whose reference it
+ * takes, or an exception pending and the reference dropped. */
+static JSValue bitmap_wrap(os64_dom_t *dom, JSContext *ctx, DPicture picture, bool origin_clean)
+{
+    JSValue object = JS_NewObjectClass(ctx, os64_js_class_id(&bitmap_slot));
+    DImageBitmap *bitmap = JS_IsException(object) ? NULL : js_mallocz(ctx, sizeof(*bitmap));
+    if (bitmap == NULL) {
+        JS_FreeValue(ctx, object);
+        d_kept_unref(picture.pixels);
+        return JS_EXCEPTION;
+    }
+    *bitmap = (DImageBitmap){dom, picture.pixels, picture.width, picture.height, origin_clean};
+    JS_SetOpaque(object, bitmap);
+    return object;
+}
+
+JSValue d_image_bitmap_of(os64_dom_t *dom, JSContext *ctx, const DPicture *picture)
+{
+    d_kept_ref(picture->pixels);
+    return bitmap_wrap(dom, ctx, *picture, true);
+}
+
+/* close(): the object keeps nothing of its picture. */
+static void bitmap_empty(DImageBitmap *bitmap)
+{
+    d_kept_unref(bitmap->pixels);
+    bitmap->pixels = NULL;
+    bitmap->width = bitmap->height = 0;
+}
+
+bool d_image_bitmap_close(JSValueConst value)
+{
+    DImageBitmap *bitmap = bitmap_of(value);
+    if (bitmap != NULL) bitmap_empty(bitmap);
+    return bitmap != NULL;
 }
 
 /* A new ImageBitmap of `source` in the realm `ctx`, or an exception
@@ -244,18 +296,9 @@ static JSValue bitmap_new(os64_dom_t *dom, JSContext *ctx, const DBitmapSource *
     DKept *pixels = pixels_made(dom, source, asked, &width, &height, &why);
     if (pixels == NULL) {
         refusal_told(dom, width, height, why);
-        return refused(ctx, "InvalidStateError", "The ImageBitmap could not be allocated.");
+        return refused(ctx, asked->as, "InvalidStateError", "The ImageBitmap could not be allocated.");
     }
-    JSValue object = JS_NewObjectClass(ctx, os64_js_class_id(&bitmap_slot));
-    DImageBitmap *bitmap = JS_IsException(object) ? NULL : js_mallocz(ctx, sizeof(*bitmap));
-    if (bitmap == NULL) {
-        JS_FreeValue(ctx, object);
-        d_kept_unref(pixels);
-        return JS_EXCEPTION;
-    }
-    *bitmap = (DImageBitmap){dom, pixels, width, height, source->origin_clean};
-    JS_SetOpaque(object, bitmap);
-    return object;
+    return bitmap_wrap(dom, ctx, (DPicture){pixels, width, height}, source->origin_clean);
 }
 
 static JSValue construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
@@ -274,9 +317,7 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
     if (d_receiver_admit(dom, ctx, bitmap != NULL ? bitmap->dom : NULL, "Illegal invocation") == NULL)
         return JS_EXCEPTION;
     if (magic != B_CLOSE) return JS_NewUint32(ctx, magic == B_WIDTH ? bitmap->width : bitmap->height);
-    d_kept_unref(bitmap->pixels);
-    bitmap->pixels = NULL;
-    bitmap->width = bitmap->height = 0;
+    bitmap_empty(bitmap);
     return JS_UNDEFINED;
 }
 
@@ -284,7 +325,8 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
 
 /* WebIDL's [EnforceRange] unsigned long, where 0 is refused later: *side is
  * left alone, and *zero set, for a side of none. */
-static int side_read(JSContext *ctx, JSValueConst options, const char *name, uint32_t *side, bool *zero)
+static int side_read(JSContext *ctx, const DAsked *as, JSValueConst options, const char *name, uint32_t *side,
+                     bool *zero)
 {
     JSValue value = d_dictionary_get(ctx, options, name);
     if (JS_IsException(value)) return -1;
@@ -302,7 +344,7 @@ static int side_read(JSContext *ctx, JSValueConst options, const char *name, uin
             why = "Value is outside the 'unsigned long' value range.";
     }
     if (why != NULL) {
-        d_asked_member_refused(ctx, &kAsked, name, why);
+        d_asked_member_refused(ctx, as, name, why);
         return -1;
     }
     *side = (uint32_t)number;
@@ -324,29 +366,29 @@ static int options_read(JSContext *ctx, JSValueConst options, DBitmapAsked *aske
     static const char *const qualities[] = {"low", "medium", "high", "pixelated", NULL};
     if (JS_IsUndefined(options) || JS_IsNull(options)) return 0;
     if (!JS_IsObject(options)) {
-        d_asked_not_of_type(ctx, &kAsked);
+        d_asked_not_of_type(ctx, asked->as);
         return -1;
     }
-    if (d_asked_read(ctx, &kAsked, options, "colorSpaceConversion", "ColorSpaceConversion", conversions) < 0)
+    if (d_asked_read(ctx, asked->as, options, "colorSpaceConversion", "ColorSpaceConversion", conversions) < 0)
         return -1;
     JSValue value = d_dictionary_get(ctx, options, "imageOrientation");
     if (JS_IsException(value)) return -1;
     if (!JS_IsUndefined(value)) {
-        int word = d_asked_enum(ctx, &kAsked, "imageOrientation", "ImageOrientation", orientations, value);
+        int word = d_asked_enum(ctx, asked->as, "imageOrientation", "ImageOrientation", orientations, value);
         if (word < 0) return -1;
         asked->flip = word == 1;
     }
-    if (d_asked_read(ctx, &kAsked, options, "premultiplyAlpha", "PremultiplyAlpha", alphas) < 0 ||
-        side_read(ctx, options, "resizeHeight", &asked->to_h, zero) < 0)
+    if (d_asked_read(ctx, asked->as, options, "premultiplyAlpha", "PremultiplyAlpha", alphas) < 0 ||
+        side_read(ctx, asked->as, options, "resizeHeight", &asked->to_h, zero) < 0)
         return -1;
     value = d_dictionary_get(ctx, options, "resizeQuality");
     if (JS_IsException(value)) return -1;
     if (!JS_IsUndefined(value)) {
-        int word = d_asked_enum(ctx, &kAsked, "resizeQuality", "ResizeQuality", qualities, value);
+        int word = d_asked_enum(ctx, asked->as, "resizeQuality", "ResizeQuality", qualities, value);
         if (word < 0) return -1;
         asked->pixelated = word == 3;
     }
-    return side_read(ctx, options, "resizeWidth", &asked->to_w, zero);
+    return side_read(ctx, asked->as, options, "resizeWidth", &asked->to_w, zero);
 }
 
 /* sx, sy, sw and sh, each a WebIDL long: a size below none is measured the
@@ -357,7 +399,7 @@ static int rectangle_asked(JSContext *ctx, JSValueConst *argv, DBitmapAsked *ask
     int32_t n[4];
     for (int i = 0; i < 4; i++) {
         if (JS_IsSymbol(argv[i]) || JS_IsBigInt(ctx, argv[i])) {
-            d_asked_refused(ctx, &kAsked, JS_IsSymbol(argv[i]) ? "Cannot convert a Symbol value to a number"
+            d_asked_refused(ctx, asked->as, JS_IsSymbol(argv[i]) ? "Cannot convert a Symbol value to a number"
                                                                : "Cannot convert a BigInt value to a number");
             return -1;
         }
@@ -401,9 +443,9 @@ static DBitmapKind kind_of(os64_dom_t *dom, JSContext *ctx, JSValueConst value, 
          : (*node)->tag == OS64_HTML_TAG_VIDEO ? S_UNLENT : S_NONE;
 }
 
-static JSValue unusable(JSContext *ctx)
+static JSValue unusable(JSContext *ctx, const DBitmapAsked *asked)
 {
-    return refused(ctx, "InvalidStateError", "The image source is not usable.");
+    return refused(ctx, asked->as, "InvalidStateError", "The image source is not usable.");
 }
 
 /* A bitmap of `source`, whose own size must be some, made in `made`; what
@@ -412,9 +454,9 @@ static JSValue bitmap_from(os64_dom_t *dom, JSContext *ctx, JSContext *made, con
                            const DBitmapAsked *asked)
 {
     if (source->surface.width == 0)
-        return refused(ctx, "InvalidStateError", "The image source's width is 0.");
+        return refused(ctx, asked->as, "InvalidStateError", "The image source's width is 0.");
     if (source->surface.height == 0)
-        return refused(ctx, "InvalidStateError", "The image source's height is 0.");
+        return refused(ctx, asked->as, "InvalidStateError", "The image source's height is 0.");
     return bitmap_new(dom, made, source, asked);
 }
 
@@ -423,22 +465,22 @@ static JSValue from_image(os64_dom_t *dom, JSContext *ctx, JSContext *made, cons
 {
     os64_dom_t *shown = d_owner(dom, node);
     d_owner_t live = d_owner_live(shown, ctx);
-    if (live.is != D_OWNER_LIVE) return live.is == D_OWNER_INERT ? unusable(ctx) : JS_EXCEPTION;
+    if (live.is != D_OWNER_LIVE) return live.is == D_OWNER_INERT ? unusable(ctx, asked) : JS_EXCEPTION;
     os64_dom_image_view_t view;
     DImageLoan loan;
     os64_dom_image_status_t status = d_image_borrow(shown, node, 0, 0, &view, &loan);
     JSValue bitmap;
-    if (view.pending || view.empty || status == OS64_DOM_IMAGE_PENDING) bitmap = unusable(ctx);
+    if (view.pending || view.empty || status == OS64_DOM_IMAGE_PENDING) bitmap = unusable(ctx, asked);
     else if (status == OS64_DOM_IMAGE_BROKEN)
-        bitmap = refused(ctx, "InvalidStateError", "The HTMLImageElement provided is in the 'broken' state.");
+        bitmap = refused(ctx, asked->as, "InvalidStateError", "The HTMLImageElement provided is in the 'broken' state.");
     else if (view.vector && (view.surface.width == 0 || view.surface.height == 0))
         /* One of no width or height is refused as such, whatever is asked
          * of it; its host drew nothing. */
         bitmap = bitmap_from(dom, ctx, made, &(DBitmapSource){view.surface, false, view.origin_clean}, asked);
     else if (status != OS64_DOM_IMAGE_READY || view.rows_missing)
-        bitmap = refused(ctx, "InvalidStateError", "The ImageBitmap could not be allocated.");
+        bitmap = refused(ctx, asked->as, "InvalidStateError", "The ImageBitmap could not be allocated.");
     else if (view.no_size && (asked->to_w == 0 || asked->to_h == 0))
-        bitmap = refused(ctx, "InvalidStateError", "The image element contains an SVG image without natural "
+        bitmap = refused(ctx, asked->as, "InvalidStateError", "The image element contains an SVG image without natural "
                                                    "dimensions, and no resize options are specified.");
     else {
         /* An SVG with a size, whole, is drawn at the size asked. One with
@@ -458,7 +500,7 @@ static JSValue from_image(os64_dom_t *dom, JSContext *ctx, JSContext *made, cons
                 refusal_told(dom, to_w > UINT32_MAX ? UINT32_MAX : (uint32_t)to_w,
                              to_h > UINT32_MAX ? UINT32_MAX : (uint32_t)to_h, "an SVG too large to draw");
                 d_image_return(&loan, &view);
-                return refused(ctx, "InvalidStateError", "The ImageBitmap could not be allocated.");
+                return refused(ctx, asked->as, "InvalidStateError", "The ImageBitmap could not be allocated.");
             }
         }
         bitmap = bitmap_from(dom, ctx, made, &(DBitmapSource){view.surface, false, view.origin_clean}, &rest);
@@ -474,7 +516,7 @@ static JSValue from_canvas(os64_dom_t *dom, JSContext *ctx, JSContext *made, con
     canvas_bitmap_t held;
     if (entry == NULL || d_canvas_prepare(entry) != CANVAS_OK ||
         canvas_bitmap(d_more_peek(entry)->canvas, &held) != CANVAS_OK)
-        return unusable(ctx);
+        return unusable(ctx, asked);
     DBitmapSource source = {{(void *)held.pixels, held.width, held.height, held.stride, held.capacity,
                              DRAW2D_ARGB8_PREMULTIPLIED}, false, canvas_origin_clean(d_more_peek(entry)->canvas)};
     return bitmap_from(dom, ctx, made, &source, asked);
@@ -487,7 +529,7 @@ static JSValue from_data(os64_dom_t *dom, JSContext *ctx, JSContext *made, JSVal
     if (d_image_data_view(dom, ctx, value, &held) < 0) {
         if (!d_exception_catchable(ctx)) return JS_EXCEPTION;
         JS_FreeValue(ctx, JS_GetException(ctx));
-        return refused(ctx, "InvalidStateError", "The source data has been detached.");
+        return refused(ctx, asked->as, "InvalidStateError", "The source data has been detached.");
     }
     DBitmapSource source = {{(void *)held.bytes, held.width, held.height, held.stride, held.capacity,
                              DRAW2D_ARGB8_STRAIGHT}, true, true};
@@ -499,7 +541,7 @@ static JSValue from_bitmap(os64_dom_t *dom, JSContext *ctx, JSContext *made, JSV
 {
     DBitmapSource source = {.rgba = false};
     if (!d_image_bitmap_view(value, &source.surface, &source.origin_clean) || source.surface.pixels == NULL)
-        return unusable(ctx);
+        return unusable(ctx, asked);
     return bitmap_from(dom, ctx, made, &source, asked);
 }
 
@@ -590,6 +632,14 @@ void d_bitmap_jobs_close(os64_dom_t *dom)
     }
 }
 
+/* A worker has no media queue for its host to turn, so each Blob asked puts
+ * one of these among its messages, and it settles the oldest one owed. */
+static void job_message(os64_dom_t *dom, void *native, os64_js_outcome_t *outcome)
+{
+    (void)native;
+    d_bitmap_jobs_fire(dom, outcome);
+}
+
 /* A Blob's bytes are held as the page's bytes are, a reference, so that the
  * Blob's own end changes nothing. */
 static JSValue from_blob(os64_dom_t *dom, JSContext *made, JSValueConst value, const DBitmapAsked *asked)
@@ -606,7 +656,7 @@ static JSValue from_blob(os64_dom_t *dom, JSContext *made, JSValueConst value, c
     if (job == NULL) {
         d_kept_unref(kept);
         refusal_told(dom, 0, 0, "over the page's memory for a Blob's bytes");
-        return refused(made, "InvalidStateError", "The ImageBitmap could not be allocated.");
+        return refused(made, asked->as, "InvalidStateError", "The ImageBitmap could not be allocated.");
     }
     *job = (DBitmapJob){.bytes = kept, .asked = *asked, .resolve = JS_UNDEFINED, .reject = JS_UNDEFINED};
     JSValue resolving[2];
@@ -617,6 +667,11 @@ static JSValue from_blob(os64_dom_t *dom, JSContext *made, JSValueConst value, c
     }
     job->resolve = resolving[0];
     job->reject = resolving[1];
+    if (d_is_worker(dom) && !d_message_native(dom, "createImageBitmap", job_message, NULL, NULL)) {
+        job_drop(dom, job);
+        JS_FreeValue(made, promise);
+        return refused(made, asked->as, "InvalidStateError", "The ImageBitmap could not be allocated.");
+    }
     DBitmapJob **tail = &dom->bitmap_jobs;
     while (*tail != NULL) tail = &(*tail)->next;
     *tail = job;
@@ -633,17 +688,17 @@ static int asked_read(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
                       DBitmapKind *kind, const os64_html_node_t **node)
 {
     if (argc < 1) {
-        d_asked_too_few(ctx, &kAsked, 1, argc);
+        d_asked_too_few(ctx, asked->as, 1, argc);
         return -1;
     }
     if (argc == 3 || argc == 4) {
-        d_asked_refused(ctx, &kAsked, "Overload resolution failed.");
+        d_asked_refused(ctx, asked->as, "Overload resolution failed.");
         return -1;
     }
     *kind = kind_of(dom, ctx, argv[0], node);
     if (*kind == S_NONE) {
         if (!JS_HasException(ctx))
-            d_asked_refused(ctx, &kAsked,
+            d_asked_refused(ctx, asked->as,
                             "The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or "
                             "HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or "
                             "VideoFrame)'.");
@@ -654,8 +709,8 @@ static int asked_read(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     JSValueConst options = argc > 5 ? argv[5] : argc == 2 ? argv[1] : JS_UNDEFINED;
     if (options_read(ctx, options, asked, &zero) < 0) return -1;
     if (asked->cut && (asked->w == 0 || asked->h == 0))
-        refused(ctx, "RangeError", asked->w == 0 ? "The crop rect width is 0." : "The crop rect height is 0.");
-    else if (zero) refused(ctx, "InvalidStateError", "The options's resizeWidth or resizeHeight is 0.");
+        refused(ctx, asked->as, "RangeError", asked->w == 0 ? "The crop rect width is 0." : "The crop rect height is 0.");
+    else if (zero) refused(ctx, asked->as, "InvalidStateError", "The options's resizeWidth or resizeHeight is 0.");
     else return 0;
     return -1;
 }
@@ -690,7 +745,7 @@ static JSValue promised(JSContext *made, JSValue bitmap)
 static JSValue create(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
-    DBitmapAsked asked = {0};
+    DBitmapAsked asked = {.as = dom != NULL && d_is_worker(dom) ? &kWorker : &kWindow};
     DBitmapKind kind = S_NONE;
     const os64_html_node_t *node = NULL;
     if (dom == NULL || asked_read(dom, ctx, argc, argv, &asked, &kind, &node) < 0)
@@ -718,7 +773,7 @@ static JSValue create(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
     case S_BITMAP: bitmap = from_bitmap(dom, ctx, made, argv[0], &asked); break;
     default:
         refusal_told(dom, 0, 0, node->ns == OS64_HTML_NS_SVG ? "from an SVG image element" : "from a video");
-        bitmap = unusable(ctx);
+        bitmap = unusable(ctx, &asked);
     }
     return JS_IsException(bitmap) ? d_promise_settled(ctx, bitmap) : promised(made, bitmap);
 }

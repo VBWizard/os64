@@ -21,6 +21,39 @@ static void bitmap_answers_case(void)
     free(capture);
 }
 
+/* A bitmap cloned and sent, in a window and in a worker, and what a
+ * worker's createImageBitmap answers. WebIDL has the operation a member of
+ * WorkerGlobalScope.prototype, as Chrome has it. */
+static const AnswerDiffers kBitmapCloneDiffer[] = {
+};
+
+static void bitmap_clone_answers_case(void)
+{
+    static const char kBoth[] =
+        "function bitmap_copies(realm,hand){if(realm!=='worker'){bitmap_clones(realm,hand);return}"
+        "bitmap_worker_answers(realm,function(first){bitmap_clones(realm,function(rows){hand(first.concat(rows))})})}";
+    static const AnswersRun run = {
+        "bitmap copies", "tools/bitmap_captures/chrome159_bitmap_clones.txt",
+        "tools/bitmap_captures/bitmap_clones.js", "bitmap_copies", 27,
+        kBitmapCloneDiffer, sizeof(kBitmapCloneDiffer) / sizeof(kBitmapCloneDiffer[0])};
+    size_t length = 0, size = 0, more = 0;
+    char *capture = gpu_read(run.capture, &length), *clones = gpu_read(run.script, &size);
+    char *worker = gpu_read("tools/bitmap_captures/bitmap_worker_answers.js", &more);
+    check(capture != NULL && clones != NULL && worker != NULL, "bitmap copies: the capture and its scripts are read");
+    if (capture != NULL && clones != NULL && worker != NULL) {
+        size_t cap = size + more + sizeof(kBoth) + 3;
+        char *script = malloc(cap);
+        if (script == NULL) abort();
+        snprintf(script, cap, "%s\n%s\n%s", clones, worker, kBoth);
+        for (int realm = 0; realm < 2; realm++)
+            answers_case(&run, "https://page.test/", realm != 0, capture, length, script);
+        free(script);
+    }
+    free(worker);
+    free(clones);
+    free(capture);
+}
+
 /* A decoder of the test's own: a Blob is its first letter, `n` no picture
  * and any other a 2 by 2 one, and it is ready once `bitmap_ready` holds the
  * letter. */
@@ -198,7 +231,11 @@ static void bitmap_origin_cases(void)
         "globalThis.done=0;createImageBitmap((()=>{var i=new Image();i.src='tainted';return i})()).then(b=>{"
         "var c=document.createElement('canvas'),x=c.getContext('2d');x.fillRect(0,0,1,1);x.getImageData(0,0,1,1);"
         "x.drawImage(b,0,0,1,1,0,0,1,1);throws('SecurityError',()=>c.toDataURL());"
-        "throws('DataCloneError',()=>structuredClone(b));throws('DataCloneError',()=>structuredClone({a:[b]}));done++});",
+        "throws('DataCloneError',()=>structuredClone(b));throws('DataCloneError',()=>structuredClone({a:[b]}));"
+        "throws('DataCloneError',()=>structuredClone(5,{transfer:[b]}));"
+        "var m=new MessageChannel();throws('DataCloneError',()=>m.port1.postMessage(b));"
+        "throws('DataCloneError',()=>m.port1.postMessage(5,[b]));throws('DataCloneError',()=>postMessage(b,'*'));"
+        "assert(b.width===2,'and it stays the sender\\'s');done++});",
         "bitmap origins: a clone is asked");
     dom_script(&f, STORAGE_ASSERT "assert(done===1)", "bitmap origins: a draw taints, and no clone is made");
     check(canvas_image_loans == canvas_image_returns, "bitmap origins: every picture is given back");
@@ -268,6 +305,96 @@ static void bitmap_job_cases(void)
     dom_script(&f, "heard=[];b('a');b('b');b('c');", "bitmap jobs: a window is left with three out");
     fixture_free(&f);
     check(bitmap_taken == 2 && bitmap_given_back == 2, "bitmap jobs: and gives back what it had out");
+}
+
+static DomFixture bitmap_worker(void)
+{
+    DomFixture f = {0};
+    os64_js_outcome_t out;
+    os64_js_config_t config = fixture_config();
+    os64_dom_options_t options = worker_options_for_test();
+    os64_dom_worker_settings_t settings = {&options, "", 0, OS64_DOM_NO_LINK, true};
+    p2b_ms = 100;
+    f.runtime = create_fixture(&config);
+    f.binding = os64_dom_create_worker(f.runtime, &settings, &out);
+    check(f.binding != NULL, "bitmap worker: a worker's binding");
+    if (f.binding == NULL) return f;
+    os64_dom_set_bitmap_decode(f.binding, &kBitmapProbe);
+    return f;
+}
+
+/* A worker's Blobs, whose decoder ends inside its poll: each answered in a
+ * message's turn, in the order asked; a worker that ends with some asked
+ * gives every one back; and one with no memory for the message is refused,
+ * its bytes and promise let go. */
+static void bitmap_worker_cases(void)
+{
+    static const char kHeard[] =
+        "globalThis.heard=[];globalThis.b=n=>createImageBitmap(new Blob([n])).then(v=>heard.push(n+v.width),e=>heard.push(n+e.name));";
+    os64_js_outcome_t out;
+    bitmap_probe_reset("abcdefn", 32);
+    DomFixture f = bitmap_worker();
+    if (f.binding == NULL) return worker_fixture_free(&f);
+    dom_script(&f, kHeard, "bitmap worker: one asks");
+    dom_script(&f, "b('a');b('n');b('b');b('c');b('d');b('e');setTimeout(()=>heard.push('timer'),0)", "bitmap worker: six Blobs");
+    check(!os64_dom_media_due(f.binding), "bitmap worker: no media queue holds them");
+    check(os64_dom_message_fire(f.binding, &out), "bitmap worker: the first is a message's turn");
+    dom_script(&f, WORKER_ASSERT "assert(heard.join()==='a2',heard.join())", "bitmap worker: which answers one");
+    answers_pump(f.binding, p2b_ms + 100);
+    dom_script(&f, WORKER_ASSERT "assert(heard.join()==='a2,nInvalidStateError,b2,c2,d2,e2,timer',heard.join())",
+               "bitmap worker: the rest follow in the order asked");
+    check(bitmap_taken == 6 && bitmap_given_back == 6, "bitmap worker: each given back");
+    bitmap_probe_reset("ab", 32);
+    dom_script(&f, "b('a');b('b')", "bitmap worker: ends with two asked");
+    worker_fixture_free(&f);
+    check(bitmap_taken == 2 && bitmap_given_back == 2, "bitmap worker: and gives them back");
+    size_t refused = 0;
+    bool done = false, quiet = true;
+    for (size_t cut = 1; cut < 200 && !done; cut++) {
+        bitmap_probe_reset("a", 4);
+        f = bitmap_worker();
+        if (f.binding == NULL) return worker_fixture_free(&f);
+        JSContext *ctx = gpu_context(&f);
+        static const char kStep[] = "(function(){return globalThis.createImageBitmap(new globalThis.Blob(['a'])).then})";
+        JSValue step = JS_Eval(ctx, kStep, sizeof(kStep) - 1, "bitmap worker", JS_EVAL_TYPE_GLOBAL);
+        cut_arm(&binding_cut, dom_attempts + cut);
+        JSValue value = JS_Call(ctx, step, JS_UNDEFINED, 0, NULL);
+        for (int fired = 0; fired < 8 && os64_dom_message_fire(f.binding, &out); fired++) {}
+        done = !cut_end(&binding_cut);
+        if (!done) refused++;
+        if (JS_IsException(value)) JS_FreeValue(ctx, JS_GetException(ctx));
+        quiet = quiet && !JS_HasException(ctx);
+        JS_FreeValue(ctx, value);
+        JS_FreeValue(ctx, step);
+        worker_fixture_free(&f);
+        quiet = quiet && bitmap_taken == bitmap_given_back;
+    }
+    check(done && quiet, "bitmap worker: the binding's allocations refused");
+    printf("bitmap worker: the binding's allocations refused %zu times\n", refused);
+}
+
+/* A clone in the page's own runtime copies no pixels: the bytes are given
+ * back when the last bitmap of them is closed, and a message never read
+ * lets its go with the window. */
+static void bitmap_shared_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, "createImageBitmap(new ImageData(1024,1024)).then(b=>{globalThis.b=b});", "bitmap shared: one of four megabytes");
+    size_t one = f.binding->body_bytes;
+    check(one >= 4u << 20, "bitmap shared: is charged to the page");
+    dom_script(&f, "globalThis.copy=structuredClone([b,b,new Map([[b,b]])])[0];", "bitmap shared: cloned");
+    check(f.binding->body_bytes == one, "bitmap shared: costs no more");
+    dom_script(&f, "b.close();", "bitmap shared: the first closed");
+    check(f.binding->body_bytes == one, "bitmap shared: the copy holds the pixels");
+    dom_script(&f, "globalThis.moved=structuredClone(copy,{transfer:[copy]});", "bitmap shared: the copy sent");
+    check(f.binding->body_bytes == one, "bitmap shared: costs no more either");
+    dom_script(&f, STORAGE_ASSERT "assert(copy.width===0&&moved.width===1024);moved.close();", "bitmap shared: and the last closed");
+    check(f.binding->body_bytes == 0, "bitmap shared: gives them back");
+    dom_script(&f, "createImageBitmap(new ImageData(64,64)).then(b=>{globalThis.ch=new MessageChannel();"
+                   "ch.port1.postMessage(b);postMessage(b,'*',[b])});", "bitmap shared: two messages nobody reads");
+    check(f.binding->body_bytes >= 64 * 64 * 4, "bitmap shared: hold a bitmap's pixels");
+    fixture_free(&f);
 }
 
 /* What the pixels cost is the page's to bound: a page past its bound is
@@ -344,9 +471,12 @@ static void bitmap_sweep_cases(void)
 static void dom_bitmap_cases(void)
 {
     bitmap_answers_case();
+    bitmap_clone_answers_case();
     bitmap_frame_cases();
     bitmap_origin_cases();
     bitmap_job_cases();
+    bitmap_worker_cases();
+    bitmap_shared_cases();
     bitmap_memory_cases();
     bitmap_sweep_cases();
 }
