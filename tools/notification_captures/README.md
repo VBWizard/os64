@@ -7,16 +7,22 @@ profile's `Default/Preferences`). A row is `realm|question|answer`, for
 `window` and `worker`. On a plain http address the same Chrome gives the same
 rows, all of them, with no setting made.
 
-To make it again, serve this directory from 127.0.0.1 with a server that
-keeps what `notification_answers.html` POSTs to `rows`, and open that page in
-such a profile. `notification_answers.js` is the questions.
+`chrome159_detached.txt` is the same Chrome on `notification_detached.html`, a
+row `question|answer`: a frame's `Notification` in its parent's hand once the
+frame has gone, or as the arguments' own code removes it, and an icon whose
+query is not ASCII on a page in EUC-KR.
 
-It has two readers. `tools/gen_family_tables.py` reads the rows named `ctor`,
-`static` and `proto`, the interface's shape, into
-`userland/libdom/family_tables.inc`. The DOM host's `notification` part
-(`tools/test_dom_notification.inc`) runs the same `notification_answers.js`
-in a window and in a worker, secure and not, and holds each answer to its row
-but for the differences it lists by name.
+To make either again, serve this directory from 127.0.0.1 with a server that
+keeps what the page POSTs to `rows`, and open `notification_answers.html` or
+`notification_detached.html` in such a profile. `notification_answers.js` is
+the first one's questions.
+
+`tools/gen_family_tables.py` reads the rows named `ctor`, `static` and
+`proto`, the interface's shape, into `userland/libdom/family_tables.inc`. The
+DOM host's `notification` part (`tools/test_dom_notification.inc`) runs the
+same `notification_answers.js` in a window and in a worker, secure and not,
+and asks the frame questions of a frame; it holds each answer to its row but
+for the differences it lists by name.
 
 The worker of the capture is made from a `blob:` address, against which no
 relative address parses, so its `icon`, `badge` and `image` rows are empty

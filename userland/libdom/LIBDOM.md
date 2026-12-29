@@ -1772,13 +1772,14 @@ interface, in every realm (§ Notifications, refused).
 - **Adding a family or an interface.** Name it in the generator's
   `FAMILIES` (a parent outside every family in `OUTSIDE` and in
   families.c's `outside_parent`), a constructor in `CONSTRUCTS` and
-  families.c's `constructor_of`, a member with a body in
-  `kBodies` (any other member refuses its receiver, as Chrome refuses a
-  member on what is not its object; one that answers a promise is named in
-  `kPromised`, which rejects instead), and the names in the family's row in
-  `modern.c`; regenerate and run the DOM host's `gpu`, `tt` and
-  `notification` parts. A
-  member the generator cannot say stops it by name.
+  families.c's `constructor_of`, an interface whose objects a page can hold
+  in the generator's `HANDLERS` (its `on<type>` attributes are then event
+  handlers), a member with a body in `kBodies` (any other member refuses its
+  receiver, as Chrome refuses a member on what is not its object; one that
+  answers a promise is named in `kPromised`, which rejects instead), and the
+  names in the family's row in `modern.c`; regenerate and run the DOM host's
+  `gpu`, `tt` and `notification` parts. A member the generator cannot say
+  stops it by name.
 
 ### WebGPU with no adapter
 

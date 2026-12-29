@@ -52,6 +52,7 @@ window|data refused|throws TypeError: Illegal invocation
 window|actions refused|throws TypeError: Illegal invocation
 window|close refused|throws TypeError: Illegal invocation
 window|image refused|throws TypeError: Illegal invocation
+window|onclick set on an AbortSignal|throws TypeError: Illegal invocation
 window|permission|string denied
 window|permission after a write|string denied
 window|permission of nothing|string denied
@@ -131,6 +132,10 @@ window|timestamp 8640000000000000|number 8640000000000000
 window|timestamp 18446744073709552000|number 0
 window|timestamp x|number 0
 window|timestamp null|number 0
+window|timestamp a symbol|throws TypeError: Failed to construct 'Notification': Failed to read the 'timestamp' property from 'NotificationOptions': Cannot convert a Symbol value to a number
+window|timestamp a bigint|throws TypeError: Failed to construct 'Notification': Failed to read the 'timestamp' property from 'NotificationOptions': Cannot convert a BigInt value to a number
+window|vibrate a bigint|throws TypeError: Failed to construct 'Notification': Failed to read the 'vibrate' property from 'NotificationOptions': Cannot convert a BigInt value to a number
+window|vibrate a list with a bigint|throws TypeError: Failed to construct 'Notification': Failed to read the 'vibrate' property from 'NotificationOptions': Cannot convert a BigInt value to a number
 window|timestamp now|boolean true
 window|icon|string ORIGIN/a.png,ORIGIN/a.png,,,data:,x,ORIGIN/b.png
 window|badge|string ORIGIN/a.png,ORIGIN/a.png,,,data:,x,ORIGIN/b.png
@@ -259,6 +264,7 @@ worker|data refused|throws TypeError: Illegal invocation
 worker|actions refused|throws TypeError: Illegal invocation
 worker|close refused|throws TypeError: Illegal invocation
 worker|image refused|throws TypeError: Illegal invocation
+worker|onclick set on an AbortSignal|throws TypeError: Illegal invocation
 worker|permission|string denied
 worker|permission after a write|string denied
 worker|permission of nothing|string denied
@@ -338,6 +344,10 @@ worker|timestamp 8640000000000000|number 8640000000000000
 worker|timestamp 18446744073709552000|number 0
 worker|timestamp x|number 0
 worker|timestamp null|number 0
+worker|timestamp a symbol|throws TypeError: Failed to construct 'Notification': Failed to read the 'timestamp' property from 'NotificationOptions': Cannot convert a Symbol value to a number
+worker|timestamp a bigint|throws TypeError: Failed to construct 'Notification': Failed to read the 'timestamp' property from 'NotificationOptions': Cannot convert a BigInt value to a number
+worker|vibrate a bigint|throws TypeError: Failed to construct 'Notification': Failed to read the 'vibrate' property from 'NotificationOptions': Cannot convert a BigInt value to a number
+worker|vibrate a list with a bigint|throws TypeError: Failed to construct 'Notification': Failed to read the 'vibrate' property from 'NotificationOptions': Cannot convert a BigInt value to a number
 worker|timestamp now|boolean true
 worker|icon|string ,,,,data:,x,
 worker|badge|string ,,,,data:,x,

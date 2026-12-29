@@ -23,22 +23,25 @@ standard gives such a page to go on from.
 | `requestPermission(callback)` | the callback hears `denied` before the promise's reactions; what it throws goes to `window.onerror` and the promise resolves all the same; null and undefined are no callback; anything else that cannot be called rejects at once | the same |
 | `new Notification(title, options)` | an object, whatever the permission. The title is converted first, then each member in the order of its name | the same |
 | refused, in this order | no title; options that are no object; a member that does not convert; any `actions`; `silent` with `vibrate`; `renotify` with no `tag`; `data` that cannot be cloned | the same |
-| then | one `error` event at the object, plain and trusted, neither bubbling nor cancelable, in a task before a `setTimeout(0)` made in the same turn; several objects' in order. Never `show`, `close` or `click`; `close()` first changes nothing | the same |
+| then | one `error` event at the object, plain and trusted, neither bubbling nor cancelable, in a task before a `setTimeout(0)` made in the same turn; several objects' in order. Never `show`, `close` or `click`; `close()` first changes nothing | the same; the event itself has the two gaps every event here has (DEBTS.md, "An event says `[object Object]`") |
 | `icon`, `badge`, `image` | parsed against the page's base; "" for one that does not parse | the same, and "" for one longer than an address here may be (8 KiB, DEBTS.md "An address is at most 8 KiB"). A query is written in UTF-8 whatever the page's encoding, as the standard has it; Chrome writes it in the page's |
 | `vibrate` | a number is a list of one; an entry over 10000 is 10000; 99 entries are kept; an even count loses its last | the same |
 | `data`, `vibrate`, `actions` | the same object at each read, the lists frozen, `data` a clone | the same |
-| a window whose frame has gone | `new` throws, `permission` is `denied`, `requestPermission()` is undefined | the same |
+| a window whose frame has gone | `new` throws once the title and the options are converted and nothing else has refused them, whether the frame went before the call or the page's own code removes it on the way; `permission` is `denied`, `requestPermission()` is undefined | the same |
 
-Firefox agrees on the object, the callback before the promise and the one
+Firefox 161, asked the same questions (its answers are not kept in the
+tree), agrees on the object, the callback before the promise and the one
 `error` event. It has no `badge`, `image`, `vibrate`, `timestamp` or
 `renotify`. Yonder has Chrome's set under every agent, as its other families
 do.
 
-The rows that differ in a word (the engine's message for a constructor called
-without `new`, structuredClone's messages), and the two where the standard
-and Chrome part (a negative `timestamp`; `new.target` with no prototype), are
-listed by name in `tools/test_dom_notification.inc`, and a row outside that
-list that differs fails.
+Every row that differs is listed by name in `tools/test_dom_notification.inc`
+with its reason, and one outside that list fails: rows that differ in a word
+(the engine's message for a constructor called without `new`,
+structuredClone's messages), the two where the standard and Chrome part (a
+negative `timestamp`; `new.target` with no prototype), and yonder's own gaps,
+each a DEBTS row (the event's two; an `on<type>` accessor that takes another
+interface's object).
 
 ## What waits, and when it goes
 

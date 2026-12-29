@@ -271,7 +271,15 @@ static void engine_refusals(const os64_dom_options_t *options, const char *label
             JS_FreeValue(ctx, JS_GetException(ctx));
             queued = queued || os64_dom_message_next(f.binding) != UINT64_MAX;
         }
-        quiet = quiet && !JS_HasException(ctx);
+        if (JS_HasException(ctx)) {
+            JSValue left = JS_GetException(ctx);
+            const char *what = JS_ToCString(ctx, left);
+            fprintf(stderr, "%s: refusal %zu left %s, the step's value tag %d\n", label, cut,
+                    what != NULL ? what : "?", JS_VALUE_GET_TAG(value));
+            JS_FreeCString(ctx, what);
+            JS_FreeValue(ctx, left);
+            quiet = false;
+        }
         JS_FreeValue(ctx, value);
         JS_FreeValue(ctx, call);
         fixture_free(&f);
