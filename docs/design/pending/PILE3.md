@@ -2774,7 +2774,13 @@ costs are outside the timing.
 | S9c.2g Keep the TrueType interpreter enabled and repair autofit recovery. ADDED 2026-12-29 because review found the documented setting disagreed with the build and retries could reuse partial measurements | Verified with `f75a2d684` | — |
 | S9c.2h Restore the four range tests in the mutation harness. ADDED 2026-12-29 because review found stale source matches | Verified locally | — |
 | S9c.2i Accept unmapped axes and distinguish absent from malformed `gvar`. ADDED 2026-12-29 because review identified two preflight errors | Verified locally | — |
-| S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | Planned | — |
+| S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | [Local checks](VARIABLE_FONTS.md#s9c3-host-evidence--2026-12-29), review pending | — |
+| S9c.3a Select the first supported variation record at the normalized coordinates and resolve feature replacements | Verified locally | — |
+| S9c.3b Apply ordered single and ligature passes and isolate unsupported optional rclt lookups | Verified locally | — |
+| S9c.3c Share bounded plans by mask and selected program, including refusal and eviction tests | Verified locally | — |
+| S9c.3d Check generated cases, selection boundaries, resource limits and plan costs | Verified locally | — |
+| S9c.3e Compare original Google Symbols with HarfBuzz and verify native and hosted builds | Verified locally | — |
+| S9c.3f Verify the generated two-axis WOFF2 in guest texttest. ADDED 2026-12-29 to check that the native shared libraries select the same glyphs as the hosted build | Verified locally | — |
 | S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Ship with S9c.5 | — |
 | S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Ship with S9c.4 | — |
 | S9c.6 Verify reference glyphs, layout cost, guest fixtures, hardware and the live menu | Planned | — |

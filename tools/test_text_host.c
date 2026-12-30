@@ -441,7 +441,50 @@ static void glyph_outlines_match_run(const os64_text_run_t *run)
     CHECK(os64_text_glyph_outline(run,0,4096,NULL,NULL,NULL)==OS64_FONT_BAD_ARGUMENT);
 }
 #include "test_text_ligatures.inc"
+#include "test_text_variations.inc"
 #ifdef TEXT_REAL
+#include "font_unwrap.h"
+void *os64_malloc(size_t size) {return malloc(size);}
+void os64_free(void *memory) {free(memory);}
+
+static void real_feature_switch(const char *dir)
+{
+    current="two-axis substitution in SFNT, WOFF and WOFF2";
+    const char *files[]={"switch.ttf","switch.woff","switch.woff2"};
+    os64_text_options_t options={.memory={NULL,alloc,release},.backend=os64_freetype_backend_v1()};
+    CHECK(!os64_text_create(&options,&c));
+    os64_font_face_options_t fo={100,OS64_FONT_HINT_NONE};
+    for (unsigned i=0;i<3;i++) {
+        char path[1024];snprintf(path,sizeof(path),"%s/%s",dir,files[i]);
+        FILE *file=fopen(path,"rb");CHECK(file && !fseek(file,0,SEEK_END));
+        long length=ftell(file);CHECK(length>0);rewind(file);
+        uint8_t *bytes=malloc(length);CHECK(bytes && fread(bytes,1,length,file)==(size_t)length);fclose(file);
+        size_t n=length;
+        uint8_t *sfnt=bytes;
+        if (i==1) CHECK(!yonder_font_unwrap_woff(bytes,length,&sfnt,&n));
+        if (i==2) CHECK(!options.backend->unwrap_woff2(c->engine,bytes,length,&sfnt,&n));
+        os64_text_font_t *base=NULL;
+        CHECK(!os64_text_font_open_base(c,sfnt,n,&fo,&base));
+        if (i==2) text_free(c,sfnt);
+        if (i==1) os64_free(sfnt);
+        free(bytes);
+        axis_shape(base,"A",7,1);
+        const int cases[][3]={{650,32765,1},{649,65536,1},{650,32768,3},{900,65536,3}};
+        for (unsigned j=0;j<4;j++) {
+            os64_font_setting_t settings[]={{0x4c494654,cases[j][1]},{0x77676874,cases[j][0]*65536}};
+            os64_text_font_t *f=NULL;
+            CHECK(!os64_text_font_open_instance(base,&fo,NULL,0,settings,2,&f));
+            axis_shape(f,"A",3,1);
+            os64_text_run_t *r=shaped(f,"A",4);
+            CHECK(r->view.glyph_count==1 && r->view.glyphs[0].glyph_index==(unsigned)cases[j][2]);
+            glyph_outlines_match_run(r);
+            os64_text_run_release(r);os64_text_font_release(f);
+        }
+        os64_text_font_release(base);
+    }
+    CHECK(!os64_text_destroy(c) && !live);
+}
+
 static void real_instances(const char *dir)
 {
     current="retained variable instances";
@@ -705,9 +748,9 @@ int main(int argc,char **argv)
 {
     (void)argc;(void)argv;
     c=create(0,0);frozen_vectors();CHECK(os64_text_destroy(c)==OS64_FONT_OK);CHECK(live==0);
-    ligature_cases();lifetimes();shared_runs();warm_run_allocations();failures();backend_limits();geometry();unicode_profile();bitmap();ranges();outline_compatibility();
+    ligature_cases();axis_cases();axis_limits();lifetimes();shared_runs();warm_run_allocations();failures();backend_limits();geometry();unicode_profile();bitmap();ranges();outline_compatibility();
 #ifdef TEXT_REAL
-    CHECK(argc==2);real_instances(argv[1]);real_fonts(argv[1]);
+    CHECK(argc==2);real_instances(argv[1]);real_feature_switch(argv[1]);real_fonts(argv[1]);
 #endif
     printf("PASS: %zu checks, F2 vectors, ownership, failure, drawing, profile and ranges\n",checks);return 0;
 }

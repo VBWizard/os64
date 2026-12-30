@@ -266,6 +266,43 @@ static void frames_fonts_cases(void) {
     }
     frames_budget(false);
 
+    /* The CSS query, source hint and actual draw must agree. A page that
+     * sees a variation query succeed can discard its static fallback. */
+    {
+        const char *css="<style>@font-face{font-family:Plain;src:url(plain.ttf)}"
+            "@font-face{font-family:Axes;src:url(switch.woff2) format('woff2-variations')}"
+            "#probe{font-family:Plain}@supports (font-variation-settings:normal){#probe{font-family:Axes}}"
+            "</style><p id=probe>A</p><p id=answer>-</p><script>"
+            "document.getElementById('answer').textContent=''+CSS.supports('font-variation-settings','normal')"
+            "+','+CSS.supports('(font-variation-settings:normal)')+','+CSS.supports('font-tech(variations)');"
+            "</script>";
+        char html[1024];
+        snprintf(html,sizeof(html),"%s<iframe id=child src=axes.html " FFONTS_BOX "></iframe>",css);
+        fake_answer(NULL,"https://fixture.test/axes.html",200,html_type,css);
+        frames_load_page(html,"https://fixture.test/page",true);
+        webfonts_feed(&g.page,&s_web,true);
+        frames_scripts_settle();
+        s_frames_owed=true;
+        frames_resources();
+        (void)frames_lay_all();
+        Page *child=frames_of(&g.page,"child");
+        uint64_t root_fallback=frames_text_font(&g.page,"probe"),child_fallback=frames_text_font(child,"probe");
+        check(child && child->web && root_fallback && child_fallback &&
+              os64_streq(frames_text_in(&g.page,"answer"),"false,false,false") &&
+              os64_streq(frames_text_in(child,"answer"),"false,false,false"),
+              "variation queries stay false for the static web opener in root and child");
+        check(nfont_jobs==2 && frames_font_land(0,"plain.ttf","M",NULL) &&
+              child && child->web && frames_font_land(child->web->serial,"plain.ttf","M",NULL),
+              "variation override leaves the static source requested in both documents");
+        pictures_settle();
+        (void)frames_lay_all();
+        child=frames_of(&g.page,"child");
+        uint64_t root_drawn=frames_text_font(&g.page,"probe"),child_drawn=frames_text_font(child,"probe");
+        check(root_drawn && root_drawn!=root_fallback && child_drawn && child_drawn!=child_fallback,
+              "the static face replaces fallback in both documents");
+        frames_fonts_drop();
+    }
+
     // A frame may declare a source the resolver skips. Snapshot the
     // fallback before arrival, then the actual joined run on the next write.
     fake_answer(NULL,"https://fixture.test/face.html",200,html_type,

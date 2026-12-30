@@ -119,7 +119,7 @@ static void ligature_cases(void)
     os64_text_layout_t o={.fonts=&font,.font_count=1,.tab_interval=512};
     os64_text_run_t *r=NULL;
     const uint8_t word[]="iWiW";
-    CHECK(os64_text_layout_features(c,word,4,&o,4,&r)==OS64_FONT_BAD_ARGUMENT && !r);
+    CHECK(os64_text_layout_features(c,word,4,&o,8,&r)==OS64_FONT_BAD_ARGUMENT && !r);
     o.encoding=OS64_TEXT_CP437;o.cell_advance=512;
     CHECK(os64_text_layout_features(c,word,4,&o,1,&r)==OS64_FONT_BAD_ARGUMENT && !r);
     o.encoding=0;o.cell_advance=0;

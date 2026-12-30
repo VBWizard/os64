@@ -24,11 +24,53 @@ static void release(void *unused,void *p,size_t bytes)
     live-=bytes;os64_free(h);
 }
 #define REQUIRE(x) do {if(!(x)){os64_printf("texttest: FAIL line %d\n",__LINE__);return 2;}}while(0)
+/* Keep both runs alive after closing the handles. The file changes A
+ * from bar to tip when both the mapped weight and LIFT reach the switch. */
+static int variable_runs(os64_text_context_t *context,const os64_font_backend_t *backend)
+{
+    uint8_t *bytes=NULL,*sfnt=NULL;
+    size_t length=0,size=0;
+    REQUIRE(os64_slurp("/tests/fonts/switch.woff2",OS64_FONT_FILE_MAX,&bytes,&length)==OS64_SLURP_OK);
+    os64_font_engine_options_t options={.memory={NULL,alloc,release}};
+    os64_font_engine_t *engine=NULL;
+    REQUIRE(backend->struct_size>=offsetof(os64_font_backend_t,unwrap_woff2)+sizeof(backend->unwrap_woff2)
+            && backend->unwrap_woff2);
+    REQUIRE(backend->engine_create(&options,&engine)==OS64_FONT_OK);
+    REQUIRE(backend->unwrap_woff2(engine,bytes,length,&sfnt,&size)==OS64_FONT_OK);
+    REQUIRE(backend->engine_destroy(engine)==OS64_FONT_OK);
+    os64_free(bytes);
+    os64_font_face_options_t fo={100,OS64_FONT_HINT_NONE};
+    os64_text_font_t *fonts[2]={0};
+    REQUIRE(os64_text_font_open_base(context,sfnt,size,&fo,&fonts[0])==OS64_FONT_OK);
+    release(NULL,sfnt,size);
+    os64_font_setting_t settings[]={{0x4c494654,32768},{0x77676874,650*65536}};
+    REQUIRE(os64_text_font_open_instance(fonts[0],&fo,NULL,0,settings,2,&fonts[1])==OS64_FONT_OK);
+    os64_text_run_t *runs[2]={0};
+    for (unsigned i=0;i<2;i++) {
+        os64_text_layout_t layout={.fonts=&fonts[i],.font_count=1,.tab_interval=512};
+        REQUIRE(os64_text_layout_features(context,(const uint8_t *)"A",1,&layout,
+                                          OS64_TEXT_RCLT,&runs[i])==OS64_FONT_OK);
+        os64_text_font_release(fonts[i]);
+    }
+    for (unsigned i=0;i<2;i++) {
+        os64_text_run_view_t view;
+        os64_font_instance_t info;
+        REQUIRE(os64_text_run_view(runs[i],&view)==OS64_FONT_OK && view.glyph_count==1);
+        REQUIRE(view.glyphs[0].glyph_index==(i?3u:1u));
+        REQUIRE(os64_text_glyph_instance(runs[i],0,&info)==OS64_FONT_OK && info.count==2);
+        REQUIRE(info.axes[0].normalized==(i?49152:0) && info.axes[1].normalized==(i?32768:0));
+        os64_text_run_release(runs[i]);
+    }
+    os64_printf("texttest: variable WOFF2 selected glyphs 1 and 3\n");
+    return 0;
+}
+
 int main(void)
 {
     const char *names[]={"DejaVuSans.ttf","DejaVuSansMono.ttf","SourceSans3-Regular.otf","SourceCodePro-Regular.otf"};
     os64_text_options_t options={.memory={NULL,alloc,release},.backend=os64_freetype_backend_v1(),.cache_cap=4096};
     os64_text_context_t *context=NULL;REQUIRE(os64_text_create(&options,&context)==OS64_FONT_OK);
+    REQUIRE(variable_runs(context,options.backend)==0);
     os64_text_run_t *runs[8]={0};
     const uint8_t sample[]="AVATAR  iWiW  caf\xc3\xa9 / cafe\xcc\x81  q\xcc\x81";
     for(size_t f=0;f<4;f++) {

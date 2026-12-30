@@ -122,11 +122,14 @@ typedef struct {
  * pointers remain valid while an owned reference keeps the run alive. */
 os64_font_status_t os64_text_layout(os64_text_context_t *, const uint8_t *,
     size_t length, const os64_text_layout_t *, os64_text_run_t **out);
-/* Optional OpenType ligatures for proportional Western UTF-8. A merged
+/* Optional OpenType substitutions for proportional Western UTF-8. A merged
  * placement has the source bytes and caret endpoints of the whole match.
+ * RCLT selects required contextual alternates on variable faces within
+ * the supported single and ligature lookup profile. Static faces ignore it.
  * Zero features is equivalent to os64_text_layout. */
 #define OS64_TEXT_LIGA 1u
 #define OS64_TEXT_RLIG 2u
+#define OS64_TEXT_RCLT 4u
 os64_font_status_t os64_text_layout_features(os64_text_context_t *, const uint8_t *,
     size_t length, const os64_text_layout_t *, uint32_t features, os64_text_run_t **out);
 os64_font_status_t os64_text_run_view(const os64_text_run_t *, os64_text_run_view_t *out);

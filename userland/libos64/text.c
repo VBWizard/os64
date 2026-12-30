@@ -123,7 +123,7 @@ static os64_font_status_t prepare_span(os64_text_run_t *r, size_t at, text_clust
         d=text_decode(r->view.bytes,r->view.byte_count,at,r->encoding,false);
     }
     if (count) {
-        span->left=plan && count>1?lig_apply(plan,base,count):count;
+        span->left=lig_apply(plan,base,count);
         span->next=base+(count-span->left);
         if (span->left<count) os64_memmove(span->next,base,span->left*sizeof(*base));
     }
@@ -199,7 +199,7 @@ os64_font_status_t os64_text_layout_features(os64_text_context_t *c, const uint8
         o->font_count>OS64_TEXT_FALLBACK_MAX || o->encoding>OS64_TEXT_CP437 ||
         o->encoding<OS64_TEXT_UTF8_WESTERN_V1 || o->tab_interval<=0 || o->cell_advance<0 ||
         (o->cell_advance && o->encoding==OS64_TEXT_UTF8_WESTERN_V1) ||
-        (features & ~(OS64_TEXT_LIGA|OS64_TEXT_RLIG)) ||
+        (features & ~(OS64_TEXT_LIGA|OS64_TEXT_RLIG|OS64_TEXT_RCLT)) ||
         (features && o->encoding!=OS64_TEXT_UTF8_WESTERN_V1) ||
         (o->cell_advance && o->letter_spacing)) return OS64_FONT_BAD_ARGUMENT;
     if (length>OS64_TEXT_BYTES_MAX) return OS64_FONT_LIMIT;

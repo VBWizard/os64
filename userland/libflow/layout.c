@@ -415,7 +415,7 @@ typedef struct {
 // and the suppression of optional ligatures by letter spacing.
 static uint32_t text_features(const flow_style_t *s)
 {
-    uint32_t mask = OS64_TEXT_RLIG;
+    uint32_t mask = OS64_TEXT_RLIG | OS64_TEXT_RCLT;
     if (!s->letter_spacing && s->ligatures != FLOW_LIGATURES_NONE &&
         s->ligatures != FLOW_LIGATURES_NO_COMMON)
         mask |= OS64_TEXT_LIGA;

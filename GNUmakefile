@@ -218,9 +218,9 @@ USERLAND_LIBS := userland/bin/libos64.so userland/bin/libgzip.so userland/bin/li
 # The engine's pinned notice travels with both image copies of libjs.
 QUICKJS_LICENSE := userland/libjs/upstream/LICENSE
 
-# The font fixtures /tests/fonttest reads: two TrueType faces and two
-# OpenType/CFF ones, with their licences beside them. They land in /tests
-# as test inputs. The product selection ships the complete DejaVu serif,
+# The font tests use four licensed static faces and a generated
+# two-axis WOFF2 for texttest. They land in /tests as test inputs.
+# The product selection ships the complete DejaVu serif,
 # sans and mono families as independent copies in /etc/fonts.
 # userland/libfreetype/fixtures/FIXTURES.md records where each file came
 # from, its digest, and what licence it travels under.
@@ -228,7 +228,7 @@ FONT_FIXTURE_DIR   := userland/libfreetype/fixtures
 FONT_FIXTURE_FILES := DejaVuSans.ttf DejaVuSansMono.ttf \
                       SourceSans3-Regular.otf SourceCodePro-Regular.otf \
                       LICENSE-DejaVu.txt LICENSE-SourceCodePro.txt \
-                      LICENSE-SourceSans3.txt
+                      LICENSE-SourceSans3.txt switch.woff2
 FONT_FIXTURES      := $(addprefix $(FONT_FIXTURE_DIR)/,$(FONT_FIXTURE_FILES))
 FONT_PRODUCT       := $(addprefix $(FONT_FIXTURE_DIR)/,DejaVuSerif.ttf DejaVuSerif-Bold.ttf \
                       DejaVuSerif-Italic.ttf DejaVuSerif-BoldItalic.ttf \

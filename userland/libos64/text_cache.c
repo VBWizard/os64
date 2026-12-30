@@ -111,6 +111,11 @@ static void file_release(os64_text_context_t *c, text_file *f)
     while (*at!=f) at=&(*at)->next;
     *at=f->next;
     for (size_t i=0;i<3;i++) text_free(c,f->plans[i]);
+    if (f->variable_plans) {
+        for (size_t i=0;i<f->variable_plans->count;i++)
+            text_free(c,f->variable_plans->entries[i].plan);
+        text_free(c,f->variable_plans);
+    }
     text_free(c,f);
 }
 /* The ranges sorted by first scalar and merged where they touch, so a

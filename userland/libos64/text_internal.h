@@ -14,10 +14,23 @@ typedef struct text_image text_image;
  * from them: a face fixes size, hinting and axes, and a page asks for many sizes
  * of a few files. Freed with the last face. */
 typedef struct text_file text_file;
+/* Most recently used first. Offset zero denotes base features. */
+typedef struct {
+    struct text_ligatures *plan;
+    uint32_t offset, mask;
+    os64_font_status_t reason;
+    bool retry;
+    size_t cost;
+} text_plan_entry;
+typedef struct {
+    size_t count, bytes;
+    text_plan_entry entries[8];
+} text_plan_cache;
 struct text_file {
     text_file *next;
     size_t refs, length;
-    /* Indexed by nonzero feature mask minus one. NULL with a recorded
+    text_plan_cache *variable_plans;
+    /* Static plans indexed by nonzero feature mask minus one. NULL with a recorded
      * reason means the file cannot supply that plan. */
     struct text_ligatures *plans[3];
     os64_font_status_t plan_reason[3];
@@ -42,6 +55,9 @@ struct os64_text_font {
     os64_font_face_options_t options;
     os64_font_instance_t *instance; /* owned, NULL for static and bitmap fonts */
     text_file *file;                /* NULL for the bitmap face */
+    bool selected;
+    os64_font_status_t selection_status;
+    uint32_t substitution;          /* GSUB-relative, independent of cache eviction */
     os64_text_range_t *ranges;      /* sorted, merged; NULL for every scalar */
     size_t range_count;
     uint64_t identity;

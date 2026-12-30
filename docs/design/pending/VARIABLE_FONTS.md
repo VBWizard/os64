@@ -33,7 +33,7 @@ There are three separate decisions in this file.
    S9c.2 passes it through to the face opener. Yonder still uses the static opener.
 2. FreeType can interpolate the outline at the requested coordinate.
    A scratch build with GX enabled and a coordinate set before sizing
-   still produced eight placements for `settings`. The current GSUB reader
+   still produced eight placements for `settings`. The S9b GSUB reader
    declines a nonzero FeatureVariations offset.
 3. Both `latn` and `DFLT` list `rlig` and `rclt`. Lookup 0 forms the icon
    from its name. Near full fill, a condition switches `rclt` to lookups
@@ -251,7 +251,7 @@ unhinted and 2/255 hinted at 650, and 1/255 at the other weights.
 The original Google file opened through the opt-in API. At 24 px
 with normal hinting, the reference glyphs 6743, 6743 and 6744 gave
 262, 254 and 288 nonzero pixels at FILL 0, 0.5 and 1. These IDs were
-supplied directly. Automatic selection belongs to S9c.3. The static
+supplied directly. See S9c.3 below for automatic selection. The static
 FILL 0 WOFF2 produced one visible glyph of the expected ID for all
 5,143 spellings with the increased static limits.
 
@@ -371,6 +371,78 @@ limits or allocation failures this way. Cache deterministic refusals per
 key, propagate transient failures uncached. Test base and alternate type 6
 `rclt` beside a working `fi` ligature, a shared unsupported lookup, a
 required index, and a successful Google single substitution.
+
+### S9c.3 host evidence · 2026-12-29
+
+The original Google Symbols v478 WOFF2 above passed through the Os64
+decoder, base and instance openers and `os64_text_layout_features`
+at 24 px with normal hinting and all three features. A separate host
+run regenerated the five HarfBuzz reference lists. Each of the 25,715
+runs had one visible glyph, the expected ID, the full input byte span
+and two caret endpoints. The two plans selected by the five handles
+were shared across the coordinates on each side of the switch.
+
+| FILL (16.16) | 0 | 32768 | 64876 | 64880 | 65536 |
+|---|---:|---:|---:|---:|---:|
+| `settings` glyph ID | 6743 | 6743 | 6743 | 6744 | 6744 |
+| Nonzero pixels | 262 | 254 | 288 | 288 | 288 |
+
+A host probe compared rounding and record selection for each signed
+16.16 step from −65536 through 65536 on each axis of the synthetic
+two-axis table. Its reference rounded the magnitude with a bias of
+one for negative inputs and two for nonnegative inputs. The inclusive
+interval [−8192,8192] in 2.14 selected the first record. No differences.
+The [generated switch faces](../../../userland/libfreetype/fixtures/FIXTURES.md#generated-inputs)
+exercise real nonalphabetical axes, the nonlinear map, two conditions,
+single glyphs and outline replay in SFNT, WOFF and WOFF2. Run
+`python3 tools/test_text_host.py --real` to include them.
+
+A separate optimized ASan/UBSan probe on CPU 6 measured CPU time
+with leak checks enabled. Google WOFF2 decoding took 63.92 ms and
+base opening 1.80 ms. The table shows one cold build per key and
+the mean of 5,000 warm layouts including run release. Plan bytes
+include the plan header and records. The context also charges the
+cache and allocation headers. Generated cases expand a single range
+and repeat an eight-component ligature in a 1:2 ratio. Their input
+is eight letters i. The Google input is `settings`.
+
+| Case | Records | Plan bytes | Cold ms | Warm µs |
+|---|---:|---:|---:|---:|
+| Generated | 1,536 | 24,680 | 1.50 | 4.32 |
+| Generated | 3,072 | 49,256 | 3.13 | 3.92 |
+| Generated | 6,144 | 98,408 | 6.79 | 3.95 |
+| Generated | 12,288 | 196,712 | 13.89 | 4.04 |
+| Generated at both limits | 24,576 | 393,320 | 29.54 | 4.70 |
+| Google FILL 0 | 5,143 | 82,392 | 3.01 | 4.45 |
+| Google FILL 1 | 8,198 | 131,272 | 3.84 | 4.55 |
+
+Alternating FILL 0 and 1 for 20,000 warm layouts averaged 4.44 µs.
+Five maximum plans shared one file under the byte cap. The next
+evicted the least recently used entry. The static layout benchmark
+above repeated with identical counts. Median and middle 50% were
+52.74 ms (52.36–53.19) for `1e6f67e7b` and 52.02 ms (50.68–52.72)
+for S9c.3.
+
+The scripted frame font suite verifies the pre-integration behavior.
+Both CSS.supports forms for the variation property and the technology
+query return false. Root and child draw the declared static face after
+the fallback. The variation override uses a legacy format hint.
+
+The text harness passed 17,672 checks with the contract backend and
+23,743 with real fonts. Libflow passed 2,057,523 checks. The scripted
+Yonder runs passed 37,493 checks with frames off and 78,712 with
+frames on. The additional root and frame checks ran in the focused
+163-check frame font suite. Leak detection was enabled.
+
+The native image passed `/tests/fonttest` and `/tests/texttest` on
+a QEMU text boot. With both handles released, the generated WOFF2
+runs retained glyphs 1 and 3 and the expected normalized axis pairs.
+The GUI boot mounted the gallery fixtures on ext2. The three rows
+in `ligatures.html` showed the same four icons. In `pile3-fonts.html`
+the WOFF2 rows matched their controls and the deliberate missing.ttf
+case accounted for the fetch failure. Yonder and sync both exited
+zero after each page. These galleries exercise static selection.
+Live variable selection and hardware acceptance remain open.
 
 ## S9c.4 · From CSS to a design vector
 

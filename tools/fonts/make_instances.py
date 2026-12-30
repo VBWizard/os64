@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Generate original TrueType and WOFF2 test inputs. See fixtures/FIXTURES.md."""
+"""Generate original TrueType, WOFF and WOFF2 test inputs. See fixtures/FIXTURES.md."""
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fontTools import varLib
+from fontTools.varLib.featureVars import addFeatureVariations
 from fontTools.designspaceLib import DesignSpaceDocument
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -86,6 +87,14 @@ def instances(tmp):
     font.recalcTimestamp = False
     font.save(dest / "axes.ttf")
     compress(dest / "axes.ttf", dest / "axes.woff2")
+
+    # Conditions use normalized coordinates after avar, in file axis order.
+    addFeatureVariations(font, [([{"wght": (0.75, 1), "LIFT": (0.5, 1)}],
+                                 {"bar": "tip"})], featureTag="rclt")
+    font.save(dest / "switch.ttf")
+    font.flavor = "woff"
+    font.save(dest / "switch.woff")
+    compress(dest / "switch.ttf", dest / "switch.woff2")
 
 
 if __name__ == "__main__":

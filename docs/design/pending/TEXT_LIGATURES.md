@@ -107,7 +107,8 @@ here. Reconsider it before adding contextual substitution, mark handling,
 GPOS or complex scripts to this small implementation.
 
 Add a separate `os64_text_layout_features` entry taking the existing
-layout arguments plus a checked feature mask (`LIGA`, `RLIG`). Keep
+layout arguments plus a checked feature mask (`LIGA`, `RLIG`, and
+`RCLT` on variable faces). Keep
 `os64_text_layout` equivalent to mask zero. Do not extend the caller-sized,
 unversioned `os64_text_layout_t` or change the backend v1 table. Reject
 unknown bits and nonzero features outside proportional UTF-8 Western v1.
@@ -119,8 +120,9 @@ Rebuild libgarb, libflow, libdom and Yonder together.
 
 Compile a read-only plan lazily on the context's `text_file`
 (`text_internal.h`, `text_cache.c`). This object already owns the
-immutable SFNT bytes and is shared across sizes. The supported backend
-opens one static face per file. Verify the glyph count against the opened
+immutable SFNT bytes and is shared across sizes. Static plans use three mask slots.
+[Variable plans](VARIABLE_FONTS.md#s9c3--select-substitutions-for-the-instance)
+also depend on the selected feature substitution table. Verify the glyph count against the opened
 face before using a plan. Keep face identity, CSS ranges, size, raster masks and per-run scratch
 out of the shared index. Cache each nonzero feature mask independently. Initialize
 the new state in `file_take`, release it in `file_release`. No global
@@ -136,7 +138,8 @@ and [standard ligature feature](https://learn.microsoft.com/en-us/typography/ope
    one unambiguous GSUB table. Check offsets against the correct parent,
    array counts against remaining bytes before multiplication, and each
    index before dereference. Accept GSUB 1.0 and 1.1 with null feature
-   variations. Absence is ordinary. Ignore unrelated tables.
+   variations on static faces. Variable instances select the first
+   matching supported record. Absence is ordinary. Ignore unrelated tables.
 2. For this Latin profile use `latn`, falling back to `DFLT` if the script
    is absent. Take the default LangSys. Eligible input is U+0021–007E
    (including digits and underscore) or a decoded W1 Latin letter
@@ -148,12 +151,15 @@ and [standard ligature feature](https://learn.microsoft.com/en-us/typography/ope
    A zero mask bypasses GSUB entirely.
 3. Select reachable `rlig` and `liga` lookups by tag and mask, deduplicate
    shared indices, and run them in LookupList order in one stage. Preserve
-   subtable order and LigatureSet order. Support zero flags, type 4
-   format 1 and type 7 format 1 wrapping type 4 at one level. Validate
+   subtable order and LigatureSet order. Variable faces can also
+   request `rclt`. Support zero flags, type 1 formats 1 and 2, type 4
+   format 1 and type 7 format 1 wrapping either at one level. Validate
    Coverage 1 sorted IDs or Coverage 2 sorted disjoint ranges with
-   consecutive coverage indices, matching set count, component count
-   at least two and nonzero in-range glyph IDs. Reject unsupported
-   selected behavior as a unit. Do not approximate lookup flags.
+   consecutive coverage indices and nonzero in-range glyph IDs.
+   Require matching array counts and at least two components per
+   ligature. An unsupported lookup exclusive to optional `rclt` allows
+   one retry without that bit. Otherwise reject unsupported selected
+   behavior as a unit. Do not approximate lookup flags.
    Unselected scripts and features do not veto a Latin lookup.
 4. Sort each lookup's rule references by glyph sequence with a heap
    sort. Each prefix occupies a contiguous range narrowed by two binary
@@ -166,8 +172,9 @@ and [standard ligature feature](https://learn.microsoft.com/en-us/typography/ope
    without repeatedly moving the suffix.
 
 Ceilings per plan are 1 MiB of GSUB, 4,095 SFNT entries,
-16 active lookups, 256 selected subtables, 16,384 rules, 131,072 total
-components and 64 components per rule. Charge repeated references and
+16 active lookups, 256 selected subtables, 16,384 ligatures,
+8,192 single mappings, 131,072 total ligature components and 64
+components per rule. Charge repeated references and
 expanded ranges as work. Bound directory, language, feature and lookup
 index visits together to 65,536. Cap plan plus builder scratch at 2 MiB
 per file within the context budget. Bound run matching by active passes
