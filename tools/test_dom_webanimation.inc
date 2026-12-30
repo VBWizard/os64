@@ -2319,8 +2319,36 @@ static void wa_replacement_refusals(void)
     printf("Animation replacement allocation cuts: %zu\n", cuts);
 }
 
+/* With Modern Web off, scripts can still register listeners by name.
+ * Neither CSS event interface is installed in that realm. */
+static void wa_classic_listeners(void)
+{
+    p2b_ms = 1000; p2b_us = 1000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    options.modern = false;
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *box = wa_by_id(f.document->document, "box");
+    wa_css_add(7, box, "pulse", 1000, 100, 0, 1);
+    wa_tr_add(8, box, "opacity", 1000, 1016, 0, 100);
+    p2b_script(&f, "var heard=0; document.addEventListener('animationend',()=>heard++);",
+               "classic CSS: animation listener registered");
+    check(os64_dom_web_animations_next(f.binding) == UINT64_MAX,
+          "classic CSS: animation listener cannot request a missing event interface");
+    p2b_script(&f, "document.addEventListener('transitionrun',()=>heard++);",
+               "classic CSS: transition listener registered");
+    check(os64_dom_web_animations_next(f.binding) == UINT64_MAX,
+          "classic CSS: transition listener cannot request a missing event interface");
+    os64_js_outcome_t out;
+    (void)os64_dom_web_animations_update(f.binding, 1200, OS64_DOM_FRAME_NOW, &out);
+    p2b_script(&f, "if(heard)throw Error('unexpected CSS event')", "classic CSS: no internal events dispatched");
+    fixture_free(&f);
+}
+
 static void dom_webanimation_cases(void)
 {
+    wa_classic_listeners();
     wa_composite();
     wa_x_key();
     wa_running();
