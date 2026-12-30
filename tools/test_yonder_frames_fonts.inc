@@ -109,13 +109,20 @@ static bool frames_fonts_cancel_late(os64_work_id_t id) {
         if (font_jobs[i].id==id) { frames_fonts_late_cancels++; return true; }
     return false;
 }
-/* Every table's files counted on the root: what its frames' tables keep. */
+/* Recount what the frames own independently of the charging helpers. */
+static size_t frames_key_bytes(const WebFontKey *key) {
+    return sizeof(*key)+key->nranges*sizeof(garb_unicode_range_t);
+}
 static bool frames_fonts_counts_true(const Page *root) {
     int32_t files=0; size_t held=0, bytes=0;
     for (const Page *p=frames_next_in(root,root);p!=NULL;p=frames_next_in(root,p)) {
         if (p->web==NULL) continue;
         files+=p->web->nfiles; held+=p->web->held_bytes;
-        bytes+=sizeof(*p->web)+(p->web->sets!=NULL ? sizeof(*p->web->sets) : 0);
+        const WebFonts *t=p->web;
+        bytes+=sizeof(*t)+(t->sets!=NULL ? sizeof(*t->sets) : 0);
+        for(int i=0;i<t->nhandles;i++) bytes+=frames_key_bytes(t->handles[i].key);
+        for(int i=0;i<t->nrefused;i++) bytes+=frames_key_bytes(t->refused[i]);
+        for(int i=0;i<t->nretried;i++) bytes+=frames_key_bytes(t->retried[i]);
     }
     return root->frame_font_files==files && root->frame_font_held==held && root->frame_font_bytes==bytes;
 }
@@ -305,6 +312,17 @@ static void frames_fonts_cases(void) {
         diag_frames(&g.page);
         check(frames_record_count("Axes -> Test Sans weight=410.5 web=410.5 run GSUB=absent wght=720.5 LIFT=0.5")==2,
               "root and child report the requested weights and retained file-order axes");
+        if(child && child->web && child->web->nfiles==1 && child->web->files[0].base) {
+            garb_font_face_t face={.weight_unclamped=true};
+            bool room=false;
+            os64_text_font_t *light=webfonts_handle(child,child->web,0,&face,27,OS64_FONT_HINT_NORMAL,
+                                                   flow_legacy_request(false),&room);
+            size_t before=g.page.frame_font_bytes;
+            os64_text_font_t *bold=webfonts_handle(child,child->web,0,&face,27,OS64_FONT_HINT_NORMAL,
+                                                  flow_legacy_request(true),&room);
+            check(light && bold && light!=bold && g.page.frame_font_bytes==before+sizeof(WebFontKey) &&
+                  frames_fonts_counts_true(&g.page),"frames fonts: a distinct weight owns a separate key");
+        } else check(false,"frames fonts: child variable face ready");
         frames_fonts_drop();
     }
 
@@ -631,6 +649,46 @@ static void frames_fonts_cases(void) {
     check(a!=NULL && a->web!=NULL && a->web->sets!=NULL && frames_fonts_counts_true(&g.page) &&
           g.page.frame_font_bytes==sizeof(*a->web)+sizeof(*a->web->sets),
           "frames fonts: a frame's ranged face makes its sets, counted on the root");
+    if(a && a->web && frames_font_land(a->web->serial,"b.ttf","M",NULL)) {
+        WebFonts *t=a->web;
+        garb_unicode_range_t ranges[]={{65,66},{80,90}};
+        garb_font_face_t f={.ranges=ranges,.nranges=2};
+        flow_font_request_t r=flow_legacy_request(false);
+        bool room=false;
+        size_t base=g.page.frame_font_bytes, charge=sizeof(WebFontKey)+sizeof(ranges);
+        fail_size=charge;
+        os64_text_font_t *font=webfonts_handle(a,t,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room);
+        fail_size=0;
+        check(!font && room && g.page.frame_font_bytes==base,"frames fonts: no charge on key allocation failure");
+        font_like_refusals=2;
+        for(int i=0;i<2;i++)
+            check(!webfonts_handle(a,t,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room) && room &&
+                  t->nrefused==1 && g.page.frame_font_bytes==base+charge && frames_fonts_counts_true(&g.page),
+                  "frames fonts: duplicate refusal keeps one charged key with both ranges");
+        font_like_refusals=0;
+        webfonts_feed(a,t,true);
+        check(t->nretried==1 && !t->nrefused && g.page.frame_font_bytes==base+charge && frames_fonts_counts_true(&g.page),
+              "frames fonts: moving the key to retry preserves its charge");
+        webfonts_feed(a,t,true);
+        check(!t->nretried && g.page.frame_font_bytes==base,"frames fonts: clean layout releases retry storage");
+        for(int i=0;i<=WEBFONT_HANDLES_MAX;i++) {
+            f.nranges=i==WEBFONT_HANDLES_MAX ? 1 : 2;
+            font=webfonts_handle(a,t,0,&f,30+i,OS64_FONT_HINT_NORMAL,r,&room);
+            if(!font) break;
+        }
+        check(font && t->nhandles==WEBFONT_HANDLES_MAX && frames_fonts_counts_true(&g.page) &&
+              g.page.frame_font_bytes==base+WEBFONT_HANDLES_MAX*charge-sizeof(*ranges),
+              "frames fonts: eviction replaces the old charge with the new range count");
+        check(webfonts_handle(a,t,0,&f,30+WEBFONT_HANDLES_MAX,OS64_FONT_HINT_NORMAL,r,&room)==font &&
+              frames_fonts_counts_true(&g.page),"frames fonts: a hit adds no charge");
+        ranges[0].last++;
+        os64_text_font_t *other=webfonts_handle(a,t,0,&f,30+WEBFONT_HANDLES_MAX,OS64_FONT_HINT_NORMAL,r,&room);
+        check(other && other!=font && frames_fonts_counts_true(&g.page),
+              "frames fonts: changing a range with the same count creates a new key");
+        webfonts_table_free(a);
+        check(!g.page.frame_font_bytes && frames_fonts_counts_true(&g.page),
+              "frames fonts: departure gives back table, sets and cached keys");
+    } else check(false,"frames fonts: ranged fixture landed");
     frames_fonts_drop();
 
     /* Two frames naming one file: two tables, two fetches (no adoption),

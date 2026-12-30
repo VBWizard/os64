@@ -995,8 +995,10 @@ A page's frames together keep at most `WEBFONT_FILES_MAX` files and
 `WEBFONT_HELD_MAX` held bytes, beside the page on screen's own (the
 root's `frame_font_files` and `frame_font_held`; a source past the files
 is refused with one line on the root's record, `frames_diag`), and the
-bytes of their tables and sets are counted in `frame_font_bytes`, bounded
-by nothing until F.8 (DEBTS.md). The counts move with the frames when a
+bytes of their tables, character sets and owned font keys (including the
+copied ranges) are counted in `frame_font_bytes`. A refusal moved to the
+retry list keeps its charge. Aggregate admission is tracked under F.8 in
+DEBTS.md. The counts move with the frames when a
 page arrives (`page_children_move`), and an arriving page's frames fetch
 their faces from their first layout. A face the page and a frame both
 name is fetched and held by each (ruled: no adoption across tables;

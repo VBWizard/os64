@@ -1927,8 +1927,8 @@ typedef struct Page {
     // it found no memory, so the document draws in the system's faces and
     // its layouts do not ask again. At a root, what its frames' tables hold
     // together: their files and HELD bytes, which the tree's ceiling bounds
-    // (WEBFONT_FILES_MAX, WEBFONT_HELD_MAX), and the bytes of the tables and
-    // their character sets, the number F.8's admission takes.
+    // (WEBFONT_FILES_MAX, WEBFONT_HELD_MAX), and the bytes of the tables,
+    // character sets and owned keys (including ranges) tracked for F.8.
     struct WebFonts *web;
     bool web_refused;
     int32_t frame_font_files;
@@ -18812,37 +18812,54 @@ static bool webfonts_same_key(const WebFontKey *a, const WebFontKey *b)
            (!a->nranges || !os64_memcmp(a->ranges, b->ranges, a->nranges * sizeof(*a->ranges)));
 }
 
-static WebFontKey *webfonts_keep_key(const WebFontKey *key)
+// Charge one allocation from creation through eviction or release. Moving
+// a refusal to the retry list transfers ownership without changing the sum.
+// Resolve the current root at each operation: a frame can move with its
+// page from the stream to the window. NULL excludes the window's own keys.
+static size_t webfonts_key_bytes(const WebFontKey *key)
 {
-    size_t bytes = key->nranges * sizeof(*key->ranges);
-    WebFontKey *copy = os64_malloc(sizeof(*key) + bytes);
+    return sizeof(*key) + key->nranges * sizeof(*key->ranges);
+}
+
+static WebFontKey *webfonts_keep_key(Page *root, const WebFontKey *key)
+{
+    size_t bytes = webfonts_key_bytes(key);
+    WebFontKey *copy = os64_malloc(bytes);
     if (copy) {
         *copy = *key;
         copy->ranges = (const garb_unicode_range_t *)(copy + 1);
-        if (bytes) os64_memcpy(copy + 1, key->ranges, bytes);
+        if (key->nranges) os64_memcpy(copy + 1, key->ranges, bytes - sizeof(*copy));
+        if (root) root->frame_font_bytes += bytes;
     }
     return copy;
 }
 
-static void webfonts_clear_keys(WebFontKey **keys, int32_t *count)
+static void webfonts_free_key(Page *root, WebFontKey *key)
 {
-    while (*count) os64_free(keys[--*count]);
+    if (!key) return;
+    if (root) root->frame_font_bytes -= webfonts_key_bytes(key);
+    os64_free(key);
 }
 
-static void webfonts_drop_handles(WebFonts *t)
+static void webfonts_clear_keys(Page *root, WebFontKey **keys, int32_t *count)
+{
+    while (*count) webfonts_free_key(root, keys[--*count]);
+}
+
+static void webfonts_drop_handles(Page *root, WebFonts *t)
 {
     while (t->nhandles) {
         WebFontHandle *h = &t->handles[--t->nhandles];
         os64_text_font_release(h->font);
-        os64_free(h->key);
+        webfonts_free_key(root, h->key);
     }
-    webfonts_clear_keys(t->refused, &t->nrefused);
-    webfonts_clear_keys(t->retried, &t->nretried);
+    webfonts_clear_keys(root, t->refused, &t->nrefused);
+    webfonts_clear_keys(root, t->retried, &t->nretried);
 }
 
 // A run retains its face across eviction. A refused instance can ask
 // for another layout under the bounded retry policy in webfonts_feed.
-static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_font_face_t *f, uint32_t px,
+static os64_text_font_t *webfonts_handle(Page *p, WebFonts *t, int32_t file, const garb_font_face_t *f, uint32_t px,
                                          os64_font_hint_t hint, flow_font_request_t request, bool *room)
 {
     *room = false;
@@ -18857,6 +18874,7 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
             return h->font;
         }
     }
+    Page *root = t != &s_web ? page_root(p) : NULL;
     // The table full, the least lately used goes first, so its room is
     // there for the open: a run that draws in it holds it.
     if (t->nhandles == WEBFONT_HANDLES_MAX) {
@@ -18865,12 +18883,12 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
             if (t->handles[i].used < t->handles[lru].used)
                 lru = i;
         os64_text_font_release(t->handles[lru].font);
-        os64_free(t->handles[lru].key);
+        webfonts_free_key(root, t->handles[lru].key);
         t->handles[lru] = t->handles[--t->nhandles];
     }
     os64_font_face_options_t o = {px, hint};
     os64_text_font_t *font = NULL;
-    WebFontKey *saved = webfonts_keep_key(&key);
+    WebFontKey *saved = webfonts_keep_key(root, &key);
     if (!saved) {
         t->key_refused = true;
         *room = true;
@@ -18888,7 +18906,7 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
         if (*room && !known && t->nrefused < WEBFONT_REFUSED_MAX)
             t->refused[t->nrefused++] = saved;
         else
-            os64_free(saved);
+            webfonts_free_key(root, saved);
         return NULL;
     }
     t->handles[t->nhandles++] = (WebFontHandle){saved, font, ++t->clock};
@@ -19223,7 +19241,7 @@ static os64_font_status_t page_fonts_resolve(void *ctx, const flow_family_list_t
             if (file < 0)
                 continue;
             bool ready = t->files[file].state == WF_READY, room = false;
-            os64_text_font_t *font = ready ? webfonts_handle(t, file, f, px, hint, request, &room) : NULL;
+            os64_text_font_t *font = ready ? webfonts_handle(p, t, file, f, px, hint, request, &room) : NULL;
             if (ready && face_use != NULL)
                 face_use[i] |= font != NULL ? WF_USE_LISTED : room ? WF_USE_ROOM : WF_USE_REFUSED;
             if (ready && font == NULL && !room)
@@ -19511,8 +19529,9 @@ static void webfonts_feed(Page *p, WebFonts *t, bool laid)
     // zoom and width (a height alone changed, a script's rebuild) forgets
     // nothing, though it may have let the room go: BROWSER_DEBTS.md.
     if (laid) {
+        Page *root = t != &s_web ? page_root(p) : NULL;
         if (p->laid_zoom != t->retried_zoom || p->laid_width != t->retried_width) {
-            webfonts_clear_keys(t->retried, &t->nretried);
+            webfonts_clear_keys(root, t->retried, &t->nretried);
             t->key_retried = false;
             t->retried_zoom = p->laid_zoom;
             t->retried_width = p->laid_width;
@@ -19530,11 +19549,11 @@ static void webfonts_feed(Page *p, WebFonts *t, bool laid)
             }
         }
         if (!t->key_refused && t->nrefused == 0) {
-            webfonts_clear_keys(t->retried, &t->nretried);
+            webfonts_clear_keys(root, t->retried, &t->nretried);
             t->key_retried = false;
         }
         t->key_refused = false;
-        webfonts_clear_keys(t->refused, &t->nrefused);
+        webfonts_clear_keys(root, t->refused, &t->nrefused);
         if (again)
             webfonts_move(p, t);
     }
@@ -19720,7 +19739,7 @@ static void webfonts_leave(void)
         os64_free(s_web.files[i].sfnt);
         os64_free(s_web.files[i].url);
     }
-    webfonts_drop_handles(&s_web);
+    webfonts_drop_handles(NULL, &s_web);
     webfonts_families_free(&s_web.families);
     webfonts_families_free(&s_web.laying);
     os64_free(s_web.files);
@@ -19807,7 +19826,7 @@ static void webfonts_table_free(Page *c)
         os64_free(w->sfnt);
         os64_free(w->url);
     }
-    webfonts_drop_handles(t);
+    webfonts_drop_handles(root, t);
     root->frame_font_files -= t->nfiles;
     root->frame_font_held -= t->held_bytes;
     root->frame_font_bytes -= sizeof(*t) + (t->sets != NULL ? sizeof(*t->sets) : 0);

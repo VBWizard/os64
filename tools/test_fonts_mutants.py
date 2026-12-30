@@ -46,6 +46,7 @@ PNG = 'userland/libpng/png.c'
 UNWRAP = 'userland/apps/yonder/font_unwrap.c'
 TEXT = 'userland/libos64/text.c'
 TEXT_CACHE = 'userland/libos64/text_cache.c'
+LIGATURES = 'userland/libos64/text_ligatures.inc'
 FAMILY = 'userland/libos64/font_family.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 WEBFONT = 'userland/apps/yonder/webfont.c'
@@ -63,6 +64,36 @@ WEBFONTS = 'bash tools/test_webfont_host.sh'
 
 # (name, file, old, new, cases). Each breaks one rule the design states.
 mutants = [
+    # S9c: feature selection, including rounding at negative ties, and
+    # the plan cache shared by multiple instances of one font file.
+    ('axis-tie-rounds-down', LIGATURES,
+     '((int64_t)blend+65536+2)/4', '((int64_t)blend+65536+1)/4', TEXTS),
+    ('axis-excludes-upper-endpoint', LIGATURES,
+     'if (value<lo || value>hi) matches=false;',
+     'if (value<lo || value>=hi) matches=false;', TEXTS),
+    ('axis-selects-later-substitution', LIGATURES,
+     'if (!at) return OS64_FONT_OK;', 'if (!at) continue;', TEXTS),
+    ('axis-skips-first-duplicate', LIGATURES,
+     'lig16(replacements.data+6+6*mid)<idx', 'lig16(replacements.data+6+6*mid)<=idx', TEXTS),
+    ('axis-reuses-other-program', LIGATURES,
+     'cache->entries[i].offset!=font->substitution ||', 'false ||', TEXTS),
+    ('axis-skips-single-substitution', LIGATURES,
+     'format==1?(uint16_t)(id+field):lig16(sub.data+6+2*at)',
+     'format==1?id:lig16(sub.data+6+2*at)', TEXTS),
+    # The root counts the allocation while the key is owned, even on
+    # the refusal and retry lists. Taking a cache hit keeps the same key.
+    ('axis-key-ranges-uncharged', YONDER,
+     'if (root) root->frame_font_bytes += bytes;',
+     'if (root) root->frame_font_bytes += sizeof(*key);', FRAME_FONTS),
+    ('axis-key-ranges-retained', YONDER,
+     'if (root) root->frame_font_bytes -= webfonts_key_bytes(key);',
+     'if (root) root->frame_font_bytes -= sizeof(*key);', FRAME_FONTS),
+    ('axis-key-ignores-settings', YONDER,
+     '!os64_memcmp(a->axes, b->axes, a->naxes * sizeof(*a->axes)) &&',
+     'true &&', FRAME_FONTS),
+    ('axis-key-forgets-ranges', YONDER,
+     '(!a->nranges || !os64_memcmp(a->ranges, b->ranges, a->nranges * sizeof(*a->ranges)))',
+     'true', FRAME_FONTS),
     # libgarb: the faces.
     ('tech-is-taken', CASCADE,
      'i + 1 != n || c->env.modern_off || !font_hint(&v[i], true)',
@@ -408,7 +439,7 @@ mutants = [
      '', WINDOW),
     ('a-refused-size-is-never-retried', YONDER,
      '            t->refused[t->nrefused++] = saved;',
-     '            os64_free(saved);', WINDOW),
+     '            webfonts_free_key(root, saved);', WINDOW),
     ('a-refused-size-is-retried-forever', YONDER,
      '            if (!tried && t->nretried < WEBFONT_REFUSED_MAX) {',
      '            if (t->nretried < WEBFONT_REFUSED_MAX) {', WINDOW),
@@ -416,10 +447,10 @@ mutants = [
      '                tried |= webfonts_same_key(t->retried[j], t->refused[i]);',
      '                tried = true;', WINDOW),
     ('a-new-geometry-keeps-old-retries', YONDER,
-     '        if (p->laid_zoom != t->retried_zoom || p->laid_width != t->retried_width) {\n            webfonts_clear_keys(t->retried, &t->nretried);',
+     '        if (p->laid_zoom != t->retried_zoom || p->laid_width != t->retried_width) {\n            webfonts_clear_keys(root, t->retried, &t->nretried);',
      '        if (p->laid_zoom != t->retried_zoom || p->laid_width != t->retried_width) {\n            (void)0;', WINDOW),
     ('retries-are-never-forgotten', YONDER,
-     '        if (!t->key_refused && t->nrefused == 0) {\n            webfonts_clear_keys(t->retried, &t->nretried);\n            t->key_retried = false;\n        }',
+     '        if (!t->key_refused && t->nrefused == 0) {\n            webfonts_clear_keys(root, t->retried, &t->nretried);\n            t->key_retried = false;\n        }',
      '', WINDOW),
     ('names-past-32-are-dropped', YONDER,
      'italic, want, &pick))\n            rest[nrest++]',
