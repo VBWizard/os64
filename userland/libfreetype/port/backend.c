@@ -750,6 +750,9 @@ static os64_font_status_t check_avar( axis_table t, unsigned axes )
             return OS64_FONT_MALFORMED;
         unsigned count = axis_u16( t.p + at );
         at += 2;
+        /* An axis with no map pairs keeps default normalization. */
+        if ( !count )
+            continue;
         if ( count < 3 || count > (t.len - at) / 4 )
             return OS64_FONT_MALFORMED;
         int from = -16385, to = -16385, zero = 0;
@@ -771,6 +774,8 @@ static os64_font_status_t check_avar( axis_table t, unsigned axes )
 
 static os64_font_status_t check_gvar( axis_table t, unsigned axes, unsigned glyphs )
 {
+    if ( !t.p )
+        return OS64_FONT_UNSUPPORTED;
     if ( t.len < 20 || axis_u16( t.p + 4 ) != axes ||
          !glyphs || axis_u16( t.p + 12 ) != glyphs )
         return OS64_FONT_MALFORMED;

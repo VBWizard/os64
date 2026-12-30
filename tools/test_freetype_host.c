@@ -2524,6 +2524,44 @@ static void test_instances(const char *dir)
     os64_font_setting_t req[]={{lift,65536},{weight,650*65536},{0x61626364,1}};
     check(ft->face_open(engine,vf.bytes,vf.length,&fo,&face)==OS64_FONT_UNSUPPORTED && !face,
           "legacy opens must decline variable files");
+    /* Keep the nonlinear weight map and omit the identity pairs for LIFT.
+     * Its half-way design value should normalize without remapping. */
+    uint32_t avar_length=0;
+    uint32_t avar=find_table(vf.bytes,vf.length,"avar",&avar_length);
+    if (avar && avar_length==40 && (size_t)avar+avar_length<=vf.length) {
+        uint8_t maps[28];
+        memcpy(maps,vf.bytes+avar,sizeof(maps));
+        put_be16(maps+26,0);
+        size_t n=0;
+        uint8_t *copy=replace_table(&vf,"avar",maps,sizeof(maps),&n);
+        const os64_font_setting_t half[]={{weight,650*65536},{lift,32768}};
+        os64_font_status_t st=ft->face_open_instance(engine,copy,n,&fo,half,2,&info,&face);
+        check(st==OS64_FONT_OK && face && info.count==2 && info.axes[0].normalized==49152 &&
+              info.axes[1].normalized==32768,"empty LIFT map: %d",st);
+        ft->face_close(face);
+        free(copy);
+    } else check(0,"axes avar layout");
+
+    /* Rename the table without disturbing directory order. An absent
+     * gvar is outside the profile. A present but empty one is malformed. */
+    uint8_t *entry=NULL;
+    for (unsigned i=0;i<read_be16(vf.bytes+4);i++) {
+        uint8_t *e=vf.bytes+12+16*i;
+        if (!memcmp(e,"gvar",4)) {entry=e;break;}
+    }
+    if (entry) {
+        uint32_t old_length=read_be32(entry+12);
+        memcpy(entry,"gxxx",4);
+        os64_font_status_t st=ft->face_open_instance(engine,vf.bytes,vf.length,&fo,NULL,0,&info,&face);
+        check(st==OS64_FONT_UNSUPPORTED && !face && !info.count,"absent gvar: %d",st);
+        ft->face_close(face);
+        memcpy(entry,"gvar",4);
+        put_be32(entry+12,0);
+        st=ft->face_open_instance(engine,vf.bytes,vf.length,&fo,NULL,0,&info,&face);
+        check(st==OS64_FONT_MALFORMED && !face && !info.count,"empty gvar: %d",st);
+        ft->face_close(face);
+        put_be32(entry+12,old_length);
+    } else check(0,"axes gvar entry");
     size_t size=0;
     uint8_t *sfnt=NULL;
     check(ft->unwrap_woff2(engine,w.bytes,w.length,&sfnt,&size)==OS64_FONT_OK && sfnt,"wrap");
@@ -2650,6 +2688,7 @@ static void test_instances(const char *dir)
         {"gvar",4,3,OS64_FONT_MALFORMED}, {"gvar",12,5,OS64_FONT_MALFORMED},
         {"gvar",16,1,OS64_FONT_MALFORMED}, {"gvar",20,65535,OS64_FONT_MALFORMED},
         {"avar",0,2,OS64_FONT_UNSUPPORTED}, {"avar",6,1,OS64_FONT_MALFORMED},
+        {"avar",8,1,OS64_FONT_MALFORMED}, {"avar",8,2,OS64_FONT_MALFORMED},
         {"avar",8,65535,OS64_FONT_MALFORMED}, {"avar",10,0,OS64_FONT_MALFORMED},
         {"avar",16,1,OS64_FONT_MALFORMED}
     };

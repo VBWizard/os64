@@ -2761,7 +2761,7 @@ costs are outside the timing.
 | S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Design accepted | — |
 | S9c.1a Capture computed settings, weight matching and capability checks. ADDED 2026-12-29 because review requested browser evidence for the CSS contract | [Chrome 159 and Firefox 161 captured](VARIABLE_FONTS_CAPTURES.md) | — |
 | S9c.1b Pin WPT targets and exclusions. ADDED 2026-12-29 because the shared sparse checkout omits css-fonts | [Targets pinned](VARIABLE_FONTS_WPT.md) | — |
-| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | [Local checks](VARIABLE_FONTS.md#s9c2-host-evidence--2026-12-29), review pending | — |
+| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | [Local checks](VARIABLE_FONTS.md#s9c2-host-evidence--2026-12-29), review fixes verified locally | — |
 | S9c.2a Exercise transformed horizontal metrics and malformed streams (S9b.6) | Verified locally | — |
 | S9c.2a.1 Bound transformed metrics and read plain glyph offsets correctly. ADDED 2026-12-29 because the short and extra arrays passed and the plain outline path read the wrong fields | Verified locally | — |
 | S9c.2b Revisit upstream GX changes and verify the import | Verified locally | — |
@@ -2771,6 +2771,9 @@ costs are outside the timing.
 | S9c.2d Add immutable text handles, coordinate queries and lifetime tests | Verified locally | — |
 | S9c.2e Verify hosted and native builds, memory pressure and real font opens | Local sample passed, census unavailable | — |
 | S9c.2f Raise the static ligature limits too. ADDED 2026-12-29 because a pinned static instance carries the same name set | Verified locally | — |
+| S9c.2g Keep the TrueType interpreter enabled and repair autofit recovery. ADDED 2026-12-29 because review found the documented setting disagreed with the build and retries could reuse partial measurements | Verified with `f75a2d684` | — |
+| S9c.2h Restore the four range tests in the mutation harness. ADDED 2026-12-29 because review found stale source matches | Verified locally | — |
+| S9c.2i Accept unmapped axes and distinguish absent from malformed `gvar`. ADDED 2026-12-29 because review identified two preflight errors | Verified locally | — |
 | S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | Planned | — |
 | S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Ship with S9c.5 | — |
 | S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Ship with S9c.4 | — |

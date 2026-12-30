@@ -73,7 +73,9 @@ both field extent and pointer. Ordinary `face_open` refuses `fvar`.
 The optional entry accepts static files and TrueType variable SFNTs
 with ordered directory tags, `glyf`, `loca`, `fvar` and `gvar`. The
 variable profile allows 4,095 tables, 16 axes, 256 named records
-and optional `avar` v1. Preflight runs before FreeType can inspect
+and optional `avar` v1. An axis with zero mapping pairs keeps default
+normalization. An absent `gvar` is UNSUPPORTED, an empty one MALFORMED.
+Preflight runs before FreeType can inspect
 the axes. A malformed variable directory cannot fall back to static.
 An orphan variation table without `fvar` does not select the GX path.
 

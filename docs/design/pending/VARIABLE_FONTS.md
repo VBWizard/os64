@@ -150,9 +150,12 @@ the result and implementing PR on S9b.6.
 - Profile limits are 16 axes and 256 named records in `fvar`.
   Validate version 1.0, record sizes, offsets, count products, unique
   printable tags and ordered signed 16.16 minima/defaults/maxima. Check
-  `gvar` header axis and glyph counts against `fvar` and `maxp`. Support
+  `gvar` header axis and glyph counts against `fvar` and `maxp`. A missing
+  `gvar` is unsupported and an empty one is malformed. Support
   `avar` v1, reject unsupported versions. Bound the segment arrays and
-  verify the ordered mappings and required anchors. Leave tuple unpacking,
+  verify the ordered mappings and required anchors for nonempty maps.
+  [An axis with zero pairs](https://learn.microsoft.com/en-us/typography/opentype/spec/avar)
+  retains default normalization. Leave tuple unpacking,
   interpolation and metric deltas to FreeType. Test HVAR and MVAR with
   independent reference values. Where the pin tolerates bad optional
   data, specify and test the resulting behavior before enabling that path.
@@ -229,6 +232,13 @@ The hosted tests compare the complete metric bytes and check recovery
 after refusal. The [GX review](../../../userland/libfreetype/UPSTREAM_REVIEW.md#s9c2-truetype-variations)
 records the backports. The [contract](../completed/FONT_CONTRACTS.md#immutable-instances)
 covers optional metric fallback and the old backend table.
+
+The combined review build passed 19,926 FreeType and 20,814 real-font
+text checks with leak detection. The two new cases for an unmapped axis
+and an absent `gvar` failed before the fix and passed afterwards. The
+four restored range mutations failed their expected assertions. Both DOM
+profiles and Yonder with frames off and on passed. The manifest matched
+334 files and 34 patches. Yonder, fonttest and texttest cross-built.
 
 A separate host comparison pinned the generated face with fontTools
 at weights 100, 400, 650 and 900, with LIFT 1 except at the default.
