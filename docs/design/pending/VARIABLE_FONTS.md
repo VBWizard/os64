@@ -580,8 +580,10 @@ rest of the matching matrix remain open.
 
 ### Repeating the guest comparison
 
-Run `bash tools/pages/fonts.sh` and stage the pages and their `fonts/`
-subdirectory together. Enable `modern = on` and `frames = on` in
+Run `make stage-pages` for the flat `userland/bin/pages` lot. Keep
+`switch.ttf`, `switch.woff` and `switch.woff2` beside both HTML documents.
+The disk image uses the same layout. For a preview from `tools/pages`,
+run `bash tools/pages/fonts.sh`. Enable `modern = on` and `frames = on` in
 `yonder.conf`. Open `/tests/pages/variable-fonts.html` and check the
 three triangle rows against the frame. A fallback face shows letters.
 With diagnostics enabled the [samples](YONDER_DIAGNOSTICS.md#retained-font-samples)

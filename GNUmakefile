@@ -218,8 +218,8 @@ USERLAND_LIBS := userland/bin/libos64.so userland/bin/libgzip.so userland/bin/li
 # The engine's pinned notice travels with both image copies of libjs.
 QUICKJS_LICENSE := userland/libjs/upstream/LICENSE
 
-# The font tests use four licensed static faces and a generated
-# two-axis WOFF2 for texttest. They land in /tests as test inputs.
+# The font tests use four licensed static faces in /tests/fonts.
+# texttest shares the generated two-axis WOFF2 with the pages below.
 # The product selection ships the complete DejaVu serif,
 # sans and mono families as independent copies in /etc/fonts.
 # userland/libfreetype/fixtures/FIXTURES.md records where each file came
@@ -228,7 +228,7 @@ FONT_FIXTURE_DIR   := userland/libfreetype/fixtures
 FONT_FIXTURE_FILES := DejaVuSans.ttf DejaVuSansMono.ttf \
                       SourceSans3-Regular.otf SourceCodePro-Regular.otf \
                       LICENSE-DejaVu.txt LICENSE-SourceCodePro.txt \
-                      LICENSE-SourceSans3.txt switch.woff2
+                      LICENSE-SourceSans3.txt
 FONT_FIXTURES      := $(addprefix $(FONT_FIXTURE_DIR)/,$(FONT_FIXTURE_FILES))
 FONT_PRODUCT       := $(addprefix $(FONT_FIXTURE_DIR)/,DejaVuSerif.ttf DejaVuSerif-Bold.ttf \
                       DejaVuSerif-Italic.ttf DejaVuSerif-BoldItalic.ttf \
@@ -249,6 +249,11 @@ PAGE_FIXTURES := $(wildcard tools/html_corpus/*.html tools/garb_corpus/*.css too
                             tools/pages/*.mp3 tools/pages/*.wav tools/pages/*.mp4 tools/pages/*.json tools/pages/*.txt \
                             tools/pages/*.js tools/pages/*.css)
 
+# os64serve lists a flat pages lot. Keep the gallery URLs relative to
+# the documents and stage the same fixture bytes for disk and wire.
+VARIABLE_PAGE_FONTS := switch.ttf switch.woff switch.woff2
+PAGE_FIXTURES += $(addprefix $(FONT_FIXTURE_DIR)/,$(VARIABLE_PAGE_FONTS))
+
 # The same fixtures for the wire, staged alone: os64serve serves a directory
 # whole, and tools/html_corpus also holds the host harness's expected dumps,
 # which mean nothing on os64. Served as the `pages` lot (os64get.conf).
@@ -263,6 +268,8 @@ $(PAGES_STAGE)/%: tools/html_corpus/%
 $(PAGES_STAGE)/%: tools/garb_corpus/%
 	@mkdir -p $(PAGES_STAGE) && cp $< $@
 $(PAGES_STAGE)/%: tools/pages/%
+	@mkdir -p $(PAGES_STAGE) && cp $< $@
+$(addprefix $(PAGES_STAGE)/,$(VARIABLE_PAGE_FONTS)): $(PAGES_STAGE)/%: $(FONT_FIXTURE_DIR)/%
 	@mkdir -p $(PAGES_STAGE) && cp $< $@
 .PHONY: stage-pages
 stage-pages: $(PAGES_STAGED)

@@ -2799,6 +2799,7 @@ costs are outside the timing.
 | S9c.6c Run hosted, native and guest regression checks including page exit and sync | Local suites passed, full census and extended coverage open | — |
 | S9c.6d Verify the gallery and signed-in menu on hardware including actions and reopening | Pending hardware | — |
 | S9c.6e Release process-lifetime Canvas test state before checking the gallery heap. ADDED 2026-12-29 because the resolver rebuild reproduced the same final count failure on the parent branch | Heap check passed, eight pixel buffers identical | — |
+| S9c.6f Stage the three variable fonts beside both gallery documents and share the WOFF2 with texttest. ADDED 2026-12-29 because the flat pages lot omitted nested font files on hardware | LIST and GET verified, gallery and texttest passed in QEMU | — |
 
 ### Booked
 

@@ -30,7 +30,7 @@ static int variable_runs(os64_text_context_t *context,const os64_font_backend_t 
 {
     uint8_t *bytes=NULL,*sfnt=NULL;
     size_t length=0,size=0;
-    REQUIRE(os64_slurp("/tests/fonts/switch.woff2",OS64_FONT_FILE_MAX,&bytes,&length)==OS64_SLURP_OK);
+    REQUIRE(os64_slurp("/tests/pages/switch.woff2",OS64_FONT_FILE_MAX,&bytes,&length)==OS64_SLURP_OK);
     os64_font_engine_options_t options={.memory={NULL,alloc,release}};
     os64_font_engine_t *engine=NULL;
     REQUIRE(backend->struct_size>=offsetof(os64_font_backend_t,unwrap_woff2)+sizeof(backend->unwrap_woff2)
