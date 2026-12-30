@@ -1,9 +1,4 @@
 <!doctype html>
-<!-- Web fonts in the guest (PILE3.md § Web fonts, S9a3 and S9b). Run
-     tools/pages/fonts.sh first: it puts the fonts this page names in
-     tools/pages/fonts/. Each row draws in the face its label names; the
-     DejaVu Sans rows are the fallback, which a missing or refused face
-     leaves. -->
 <title>Web fonts</title>
 <style>
 body{margin:8px;font:15px sans-serif;background:#fff;color:#000}
@@ -20,6 +15,11 @@ body{margin:8px;font:15px sans-serif;background:#fff;color:#000}
 @font-face{font-family:W2;src:url(fonts/DejaVuSansMono.woff2) format("woff2")}
 @font-face{font-family:W2Cff;src:url(fonts/SourceCodePro-Regular.woff2)}
 </style>
+<h1>Static web fonts</h1>
+<p>Run <code>bash tools/pages/fonts.sh</code> on the build host. Keep the generated
+<code>fonts/</code> folder beside this page when serving or copying it.</p>
+<p>Expect one failed fetch (row 5) and one missing family (row 7).
+Rows 9 and 10 should match rows 8 and 1 respectively.</p>
 <div class=row><span class=lab>1. an OpenType face (Source Code Pro)</span><span style="font-family:Otf">The quick brown fox 0O1lI</span></div>
 <div class=row><span class=lab>2. a WOFF unwrapped (DejaVu Sans Bold)</span><span style="font-family:Woff">The quick brown fox</span></div>
 <div class=row><span class=lab>3. two ranges: ASCII upright, the rest italic</span><span style="font-family:Halves">Cafe Caf&eacute; na&iuml;ve &AElig;</span></div>

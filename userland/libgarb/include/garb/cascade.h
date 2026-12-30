@@ -664,7 +664,8 @@ garb_cascade_parts_t garb_cascade_parts(const garb_cascade_t *c);
 // the first of a list of strings, as written; NULL with no format()) — or
 // a local() family name, any length; the weights it covers, 1
 // to 1000 as written, fractions and all (one weight is a range of one);
-// its style, ordered variation defaults and the code points it covers, as inclusive ranges, NULL and 0 for all of them. Unsupported
+// its style, ordered variation defaults and the code points it covers
+// as inclusive ranges (NULL and 0 for all code points). Unsupported
 // technology hints and invalid sources are dropped before matching.
 typedef enum { GARB_FACE_URL, GARB_FACE_LOCAL } garb_face_src_kind_t;
 typedef struct {

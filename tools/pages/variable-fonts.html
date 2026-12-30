@@ -2,7 +2,6 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>Variable fonts | Yonder</title>
-<!-- Run tools/pages/fonts.sh to copy the generated fixtures. Enable frames in yonder.conf. -->
 <style>
 @font-face{font-family:Raw;src:url(switch.ttf);font-weight:100 900}
 @font-face{font-family:First;src:url(switch.woff) format("woff-variations");font-weight:100 900}
@@ -32,7 +31,8 @@ iframe{width:100%;height:108px;border:none;display:block;margin:14px 0}
 <main>
 <small>YONDER &nbsp; / &nbsp; TYPE TEST</small>
 <h1>Weight and lift</h1>
-<p>Each row should match across all three formats. The triangles grow wider and taller down the page. A visible letter A means fallback.</p>
+<p>Match the triangles across each row. A letter A means fallback.
+Enable <code>modern</code> and <code>frames</code> in <code>yonder.conf</code>.</p>
 <table>
 <thead><tr><th>Weight / Lift</th><th>TrueType</th><th>WOFF</th><th>WOFF2</th></tr></thead>
 <tr><th>400 / 0</th><td>AAA</td><td>AAA</td><td>AAA</td></tr>
@@ -41,5 +41,7 @@ iframe{width:100%;height:108px;border:none;display:block;margin:14px 0}
 </table>
 <iframe title="WOFF2 in a child document" src="variable-fonts-child.html"></iframe>
 <small id="status"></small>
+<p>Keep switch.ttf, switch.woff and switch.woff2 beside both pages.
+For a source preview, run <code>bash tools/pages/fonts.sh</code> on the build host.</p>
 </main>
 </html>
