@@ -1,18 +1,41 @@
 # S9c WPT expectations
 
-Pin `a699fb16767be39ba3e61a8e8b6bef60383f08ee`. The sparse checkout
-omits these directories. The design review used a separate export of
-the three variation parsing pages, the variations subtree including
-resources, the variation interpolation page and both conditional pages.
-Use an isolated checkout including the support files, resources and
-manifest for the implementation runs. Keep fonts in that checkout.
+Pin `a699fb16767be39ba3e61a8e8b6bef60383f08ee`.
 
-These are design targets. Transcribe actual testharness subtest names
-into `tools/wpt/expected/<directory>.txt` in the combined S9c.4–5 PR.
-Use `[required]` for new gated tests, `[excluded]` with reasons for
-unrunnable pages and generate `[passing]` from the runner. Do not count
-reftests as testharness passes. Record the default and Modern Web off
-runs separately. Preserve existing passes even outside these targets.
+Run `bash tools/wpt_fetch.sh` to stage the pinned CSS Fonts tree, then
+run `bash tools/test_yonder_wpt_host.sh css/css-fonts` and repeat with
+`--modern-off`. The [expectations](../../../tools/wpt/expected/css/css-fonts.txt)
+gate the recorded passes and the 32 selected checks that depend on Modern
+Web. The off run requires those 32 to stay off. Checks shared with classic
+mode, including invalid declarations rejected in both modes, belong in
+`[passing]` when they pass. The two exclusions need a FontFace constructor
+or actual font downloads. Keep the reference pages separate.
+
+### Local results · 2026-12-30
+
+The runner self-test passed. Both runs covered 170 pages at the same pin.
+
+| Modern Web | Pass | Fail | Timeout | Not run | Required passing |
+|---|---:|---:|---:|---:|---:|
+| On | 2,892 | 4,478 | 2 | 118 | 32/32 |
+| Off | 1,208 | 2,820 | 1 | 127 | 0/32 |
+
+The six parsing pages passed 112/115 checks, including all 33 variation
+settings checks. Two weight cases use `sign(20cqw - 10px)`. One serializes
+`calc(100 + 100)` as written where the test expects `calc(200)`.
+Inheritance and weight parsing passed 29/29, serialization and custom
+property substitution 3/3.
+
+Compared with `4a522d842`, 223 checks gained a pass and one lost it.
+In `animations/font-weight-composition.html` the Web Animations case
+with underlying 200, additive 600, replacement 500 and progress -0.3
+expects 889.75. The parent rounded the reference to 890. Preserving
+fractional weights exposes the difference between the reference and
+the sample of 890. A separate local replay returned 890 in Firefox 161
+and 889.75 in Chrome 159. Keep this case visible when reviewing weight
+composition. It remains a failure in the runner.
+
+### Scope
 
 | Directory below `css/` | Required scope | Outside the gate |
 |---|---|---|
@@ -29,3 +52,16 @@ guest after font settlement. Record unsupported prerequisites separately.
 `variations/variable-gsub.html` uses `rvrn`, outside the selected feature
 set. It cannot certify `rclt`. The local axis page and the Google glyph
 matrix exercise that path.
+
+In QEMU, the visible content rectangles of those seven settled pages
+matched their respective references pixel for pixel. Content below the
+viewport was outside the comparison.
+
+A guest replay using the seven downloaded weight faces and 14 requests
+from `variations/font-weight-matching.html` showed the expected face in
+each case. At the test's 48 pt the pairs all measured 180 px instead of
+90 ± 2 px. Each matching pair has a -2,883 unit adjustment, cancelling
+the nominal 2,883 unit first advance. At 64 px per em the adjustment
+exceeds the hinted 90 px advance. The [caret contract](../completed/FONT_CONTRACTS.md)
+suppresses a pair adjustment that erases or reverses a caret interval.
+This exercises face selection but leaves the width assertion failing.
