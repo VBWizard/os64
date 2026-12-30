@@ -442,7 +442,7 @@ in `ligatures.html` showed the same four icons. In `pile3-fonts.html`
 the WOFF2 rows matched their controls and the deliberate missing.ttf
 case accounted for the fetch failure. Yonder and sync both exited
 zero after each page. These galleries exercise static selection.
-Live variable selection and hardware acceptance remain open.
+Live variable selection in the signed-in menu still needs hardware verification.
 
 ## S9c.4 · From CSS to a design vector
 
@@ -602,10 +602,18 @@ should name Axis Test with each of these pairs in file order.
 | 900 | 1 | Wide and tall |
 
 QEMU showed matching rows for SFNT, WOFF and WOFF2. The root recorded
-nine matching samples and the frame recorded three. In a separate local
-page using the original v478 file, the names for settings, home, search,
-favorite and account_circle rendered as icons. The retained root samples
-reported Google Symbols 24pt, joined ASCII, FILL 0 and 1. The frame
+nine matching samples and the frame recorded three.
+
+The hardware gallery passed on 2026-12-29. After the TrueType fixture
+was copied beside the page, one reload in the running browser showed
+matching triangles across all three formats. The first two rows were
+green and the largest was red. The WOFF2 frame repeated the same three
+sizes and colors from left to right.
+
+In a separate local page using the original v478 file, the names for
+settings, home, search, favorite and account_circle rendered as icons.
+The retained root samples reported Google Symbols 24pt, joined ASCII,
+FILL 0 and 1. The frame
 reported the same face with FILL 1. Keep that file outside the tree.
 The signed-in menu needs a separate hardware check.
 
