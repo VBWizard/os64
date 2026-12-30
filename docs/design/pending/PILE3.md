@@ -2800,6 +2800,7 @@ costs are outside the timing.
 | S9c.6d Verify the gallery and signed-in menu on hardware including actions and reopening | Pending hardware | — |
 | S9c.6e Release process-lifetime Canvas test state before checking the gallery heap. ADDED 2026-12-29 because the resolver rebuild reproduced the same final count failure on the parent branch | Heap check passed, eight pixel buffers identical | — |
 | S9c.6f Stage the three variable fonts beside both gallery documents and share the WOFF2 with texttest. ADDED 2026-12-29 because the flat pages lot omitted nested font files on hardware | LIST and GET verified, gallery and texttest passed in QEMU | — |
+| S9c.6g Check gallery font routing after installation. ADDED 2026-12-29 because a local suffix rule separated the TrueType file from the two WOFF files | Shipped routing test passed, installed gallery bytes verified after copying the TrueType fixture | — |
 
 ### Booked
 

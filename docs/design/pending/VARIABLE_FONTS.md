@@ -582,7 +582,13 @@ rest of the matching matrix remain open.
 
 Run `make stage-pages` for the flat `userland/bin/pages` lot. Keep
 `switch.ttf`, `switch.woff` and `switch.woff2` beside both HTML documents.
-The disk image uses the same layout. For a preview from `tools/pages`,
+The disk image uses the same layout. For a network refresh, check the
+active `os64get.conf`, including any override in `/home`. The shipped
+`@pages/* = /tests/pages` rule outranks `*.ttf = /etc/fonts`. An ordinary
+`@pages` rule loses to the suffix rule, leaving just the TrueType column
+showing fallback letters. Check that all three files reached `/tests/pages`.
+
+For a preview from `tools/pages`,
 run `bash tools/pages/fonts.sh`. Enable `modern = on` and `frames = on` in
 `yonder.conf`. Open `/tests/pages/variable-fonts.html` and check the
 three triangle rows against the frame. A fallback face shows letters.
