@@ -447,6 +447,60 @@ static void glyph_outlines_match_run(const os64_text_run_t *run)
 void *os64_malloc(size_t size) {return malloc(size);}
 void os64_free(void *memory) {free(memory);}
 
+/* Replay the backend's known table-version and axis-count cases on
+ * the decoded switch fixture. The text API must still select the heavier
+ * glyph when optional metrics fall back, and reopen the original after
+ * a rejected base. */
+static void real_switch_recovery(uint8_t *sfnt,size_t n,const os64_font_face_options_t *fo)
+{
+    static const struct {
+        const char *tag;
+        unsigned field, value;
+        os64_font_status_t expected;
+    } cases[]={
+        {"avar",6,1,OS64_FONT_MALFORMED},
+        {"gvar",4,3,OS64_FONT_MALFORMED},
+        {"HVAR",0,2,OS64_FONT_OK},
+        {"MVAR",0,2,OS64_FONT_OK}
+    };
+    CHECK(n>=12);
+    unsigned count=sfnt[4]*256u+sfnt[5];
+    CHECK(count<=(n-12)/16);
+    for(size_t i=0;i<sizeof(cases)/sizeof(*cases);i++) {
+        const uint8_t *entry=sfnt+12;
+        unsigned j=0;
+        while(j<count && memcmp(entry,cases[i].tag,4)) {j++;entry+=16;}
+        CHECK(j<count);
+        size_t at=0,len=0;
+        for(unsigned k=0;k<4;k++) {
+            at=at*256+entry[8+k];
+            len=len*256+entry[12+k];
+        }
+        CHECK(at<=n && len<=n-at && cases[i].field+2<=len);
+        uint8_t *field=sfnt+at+cases[i].field, saved[2];
+        memcpy(saved,field,2);
+        lig_word(field,cases[i].value);
+        os64_text_font_t *base=NULL;
+        os64_font_status_t st=os64_text_font_open_base(c,sfnt,n,fo,&base);
+        memcpy(field,saved,2);
+        CHECK(st==cases[i].expected);
+        if(st!=OS64_FONT_OK) {
+            CHECK(!base);
+            CHECK(!os64_text_font_open_base(c,sfnt,n,fo,&base));
+        }
+        axis_shape(base,"A",7,1);
+        os64_font_setting_t settings[]={{0x4c494654,65536},{0x77676874,900*65536}};
+        os64_text_font_t *heavy=NULL;
+        CHECK(!os64_text_font_open_instance(base,fo,NULL,0,settings,2,&heavy));
+        os64_text_font_release(base);
+        os64_text_run_t *run=shaped(heavy,"A",7);
+        os64_text_font_release(heavy);
+        CHECK(run->view.glyph_count==1 && run->view.glyphs[0].glyph_index==3);
+        glyph_outlines_match_run(run);
+        os64_text_run_release(run);
+    }
+}
+
 static void real_feature_switch(const char *dir)
 {
     current="two-axis substitution in SFNT, WOFF and WOFF2";
@@ -462,7 +516,10 @@ static void real_feature_switch(const char *dir)
         size_t n=length;
         uint8_t *sfnt=bytes;
         if (i==1) CHECK(!yonder_font_unwrap_woff(bytes,length,&sfnt,&n));
-        if (i==2) CHECK(!options.backend->unwrap_woff2(c->engine,bytes,length,&sfnt,&n));
+        if (i==2) {
+            CHECK(!options.backend->unwrap_woff2(c->engine,bytes,length,&sfnt,&n));
+            real_switch_recovery(sfnt,n,&fo);
+        }
         os64_text_font_t *base=NULL;
         CHECK(!os64_text_font_open_base(c,sfnt,n,&fo,&base));
         if (i==2) text_free(c,sfnt);
