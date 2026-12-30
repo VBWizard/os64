@@ -795,7 +795,10 @@ typedef struct {
     flow_display_t display;
 
     flow_family_list_t family;
-    uint16_t font_weight;           // 1..1000: 400 normal, 700 bold
+    double font_weight;             // CSS weight, 1..1000
+    double web_weight;              // sampled endpoint for web faces
+    const garb_variation_t *variations;
+    uint32_t nvariations;
     flow_font_style_t font_style;
     flow_ligatures_t ligatures;
     uint32_t nfeatures;
@@ -1095,6 +1098,32 @@ typedef struct {
     flow_place_t justify_items, justify_self;
 } flow_style_t;
 
+// Both weights use signed 16.16. The resolver borrows the computed
+// variation list for the duration of the call.
+#define FLOW_FONT_REQUEST 1
+typedef struct {
+    int32_t weight, web_weight;
+    const garb_variation_t *variations;
+    uint32_t nvariations;
+} flow_font_request_t;
+
+static inline int32_t flow_weight_fixed(double w)
+{
+    return (int32_t)((w < 1 ? 1 : w > 1000 ? 1000 : w) * 65536 + 0.5);
+}
+
+static inline flow_font_request_t flow_font_request(const flow_style_t *s)
+{
+    return (flow_font_request_t){flow_weight_fixed(s->font_weight), flow_weight_fixed(s->web_weight),
+                                 s->variations, s->nvariations};
+}
+
+static inline flow_font_request_t flow_legacy_request(bool bold)
+{
+    int32_t weight = (bold ? 700 : 400) * 65536;
+    return (flow_font_request_t){weight, weight, NULL, 0};
+}
+
 // ── What the face hands in ──────────────────────────────────────────────
 
 /* Optional measurements of one flow_layout call. Times are microseconds
@@ -1127,7 +1156,7 @@ typedef struct {
     // what it needs with one list before it asks again, and a run laid out
     // with the fonts retains them for as long as the run lives.
     os64_font_status_t (*fonts)(void *ctx, const flow_family_list_t *families,
-                                bool bold, bool italic, uint32_t px,
+                                flow_font_request_t request, bool italic, uint32_t px,
                                 os64_text_font_t *const **list, size_t *count,
                                 os64_font_face_info_t *primary);
     // Replaced sizes: the face's oracle, in CSS pixels (zoomed by libflow,

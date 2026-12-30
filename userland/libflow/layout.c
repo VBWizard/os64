@@ -440,7 +440,7 @@ static bool fonts_for(L *l, const flow_style_t *s, Fonts *f)
     if (px > OS64_FONT_PIXEL_MAX)
         px = OS64_FONT_PIXEL_MAX;
     f->features = text_features(s);
-    os64_font_status_t st = l->env->fonts(l->env->ctx, &s->family, s->font_weight >= 600,
+    os64_font_status_t st = l->env->fonts(l->env->ctx, &s->family, flow_font_request(s),
                                           s->font_style == FLOW_FONT_ITALIC, (uint32_t)px,
                                           &f->list, &f->count, &f->info);
     if (st != OS64_FONT_OK || f->list == NULL || f->count == 0) {

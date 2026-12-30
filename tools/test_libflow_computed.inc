@@ -5,7 +5,8 @@
 
 static const char kComputedPage[] =
     "<!doctype html><style>"
-    "body{margin:0;font-variant-ligatures:none;"
+    "body{margin:0;font-variant-ligatures:none;font-weight:410.5;"
+    "--axis:calc(4 - 5.5);font-variation-settings:'wght' 4,'Xtra' var(--axis),'wght' 720.5,'WGHT' 1;"
     "font-feature-settings:'liga' off,'ABcd' 7,'rlig' on}"
     "#box{width:200px;height:50px;padding:10px 5%;margin:4px auto;border:2px solid rgb(10,20,30);"
     "color:rgba(255,0,0,0.5);background-color:#00ff00;font-size:20px}"
@@ -111,6 +112,9 @@ static void computed_cases(void)
     computed_is(c, "computed: max-width none", GARB_MAX_WIDTH, "none");
     computed_is(c, "computed: min-width auto", GARB_MIN_WIDTH, "auto");
     computed_is(c, "computed: inherited ligatures", GARB_FONT_VARIANT_LIGATURES, "none");
+    computed_is(c, "computed: inherited fractional weight", GARB_FONT_WEIGHT, "410.5");
+    computed_is(c, "computed: inherited sorted axes", GARB_FONT_VARIATION_SETTINGS,
+                "\"WGHT\" 1, \"Xtra\" -1.5, \"wght\" 720.5");
     computed_is(c, "computed: preserve ordered tags", GARB_FONT_FEATURE_SETTINGS,
                 "\"liga\" 0, \"ABcd\" 7, \"rlig\"");
     computed_is(c, "computed: caps default",

@@ -140,6 +140,10 @@ os64_font_status_t os64_text_glyph_font_info(const os64_text_run_t *, size_t gly
 /* Applied axes for the retained placement, with the same errors as glyph_font_info. */
 os64_font_status_t os64_text_glyph_instance(const os64_text_run_t *, size_t glyph,
     os64_font_instance_t *out);
+/* First GSUB refusal seen while shaping the run, including an optional
+ * feature dropped before a successful retry. MISSING means no applicable
+ * table or plan. OK also covers runs that did not ask for substitution. */
+os64_font_status_t os64_text_run_plan_reason(const os64_text_run_t *);
 /* Retain an additional owner without allocating. NULL is BAD_ARGUMENT;
  * reference-count overflow is LIMIT. Failure leaves ownership unchanged.
  * Release drops one owner (NULL is harmless); the last release frees the

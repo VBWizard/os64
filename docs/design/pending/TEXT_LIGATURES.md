@@ -85,11 +85,13 @@ for each of 5,143 required ligatures. The type 7 lookup wraps five
 type 4 subtables. Together they use 65,328 of the 131,072 input components
 allowed per plan. Recheck that margin when testing another font version.
 The signed-in menu still needs verification of the selected face,
-spacing and actions after variable fonts are supported.
+spacing and actions on hardware.
 
 Yonder's font worker accepts plain SFNT and unwraps WOFF 1 and
-WOFF2. The resolver skips `woff2-variations`.
-The static face opener rejects collections, `fvar` and CFF2. If the page has
+WOFF2. The [variable resolver](VARIABLE_FONTS.md) accepts the quoted
+`woff2-variations` hint and `tech(variations)`. Its base opener accepts
+TrueType variable outlines. The static API rejects `fvar`. Both exclude
+collections and CFF2. If the page has
 no usable source, record that as a separate loading dependency
 ([PILE3 web fonts](PILE3.md#web-fonts-slice-s9)). A CSS range excluding
 the name's letters, or a face needed solely by generated content that
@@ -432,7 +434,7 @@ Unicode column. All 239 rows matched in both the unpacked WOFF and the
 site's TrueType alternative. With features off, the first four names
 gave 5, 4, 3 and 9 placements respectively. On hardware, the independent
 visual check of the live page passed for every symbol. Google Symbols
-acceptance remains open for variable fonts.
+acceptance remains open for the signed-in menu.
 
 ## Implementation board
 
@@ -452,7 +454,7 @@ acceptance remains open for variable fonts.
 | L3.4 Round-trip computed `font-variant`. ADDED 2026-12-29 after review found an invalid shorthand could drop a ligature opt-out | Verified on host and in QEMU | #1089 |
 | L4 Product proof | In progress | #1089 |
 | L4.1 Exercise static SFNT and WOFF fixtures in the guest | Passed in QEMU | #1089 |
-| L4.2 Check hardware and the live menu separately | Local hardware page passed, live menu blocked on variable fonts | #1089 |
+| L4.2 Check hardware and the live menu separately | Local hardware page passed, signed-in menu pending hardware | #1089 |
 | L4.3 Measure full layout before and after with real fonts. ADDED 2026-12-29 for review of heavy-page cost | Verified locally | #1089 |
 | L4.4 Inspect frame font sources and the faces in retained runs. ADDED 2026-12-29 because the live icon labels persist and the root record omits frame fonts | Verified on hardware, WOFF2 skipped and DejaVu Sans used | #1089 |
 | L4.5 Verify the frame report against hosted frame tests and a native build. ADDED 2026-12-29 to check isolation and fallback reporting | Passed on host and in QEMU | #1089 |

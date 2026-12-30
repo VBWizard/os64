@@ -113,6 +113,7 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_MAX_HEIGHT] = {"max-height", false, false},
     [GARB_BOX_SIZING] = {"box-sizing", false, false},
     [GARB_FONT_VARIANT_LIGATURES] = {"font-variant-ligatures", true, true},
+    [GARB_FONT_VARIATION_SETTINGS] = {"font-variation-settings", true, true},
     [GARB_FONT_FEATURE_SETTINGS] = {"font-feature-settings", true, true},
     [GARB_FONT_FAMILY] = {"font-family", true, false},
     [GARB_FONT_SIZE] = {"font-size", true, false},
@@ -1134,9 +1135,9 @@ static bool families(Sets *s, VCur *c, garb_val_t *out)
     return true;
 }
 
-// CSS Fonts 4 § 6.12. Preserve order, case and unfamiliar tags. An
-// omitted value and on both enable the feature with value one.
-static bool font_features(Sets *s, VCur *c, garb_val_t *out)
+// Preserve order, case and unfamiliar tags in specified values.
+// Feature switches allow an implicit one. A variation requires a number.
+static bool font_settings(Sets *s, VCur *c, garb_val_t *out, bool variations)
 {
     if (vc_keyword(c, kNormal)) {
         *out = kw("normal");
@@ -1147,7 +1148,7 @@ static bool font_features(Sets *s, VCur *c, garb_val_t *out)
     int32_t n = 0;
     for (;;) {
         const garb_value_t *tag = vc_peek(c);
-        if (!tag || tag->kind != GARB_STRING || tag->len != 4 || n == 64)
+        if (!tag || tag->kind != GARB_STRING || tag->len != 4 || n == (variations ? GARB_VARIATIONS_MAX : 64))
             return false;
         for (int i = 0; i < 4; i++)
             if ((unsigned char)tag->text[i] < 32 || (unsigned char)tag->text[i] > 126)
@@ -1155,9 +1156,20 @@ static bool font_features(Sets *s, VCur *c, garb_val_t *out)
         c->i++;
         garb_val_t pair[2] = {{.kind = GARB_V_STRING, .text = tag->text, .len = 4},
                               {.kind = GARB_V_NUMBER, .number = 1}};
-        const char *word = vc_keyword(c, toggle);
+        const char *word = variations ? NULL : vc_keyword(c, toggle);
         const garb_value_t *t = vc_peek(c);
-        if (word)
+        if (variations) {
+            garb_val_t value;
+            bool number;
+            if (!vc_dim(c, ACCEPT_NUMBER, true, false, &s->a, &value))
+                return false;
+            if (value.kind == GARB_V_NUMBER)
+                pair[1].number = value.number;
+            else if (!calc_settled(value.calc, &pair[1].number, &number) || !number)
+                return false;
+            if (!__builtin_isfinite(pair[1].number))
+                return false;
+        } else if (word)
             pair[1].number = os64_streq(word, "on");
         else if (t && t->kind == GARB_NUMBER) {
             if (!t->integer || t->number < 0)
@@ -1194,6 +1206,13 @@ static bool font_weight(Sets *s, VCur *c, garb_val_t *out)
     VCur look = *c;
     if (!vc_dim(&look, ACCEPT_NUMBER, false, false, &s->a, out))
         return false;
+    if (out->kind == GARB_V_CALC) {
+        double value;
+        bool number;
+        if (!calc_settled(out->calc, &value, &number) || !number || !__builtin_isfinite(value))
+            return false;
+        *out = (garb_val_t){.kind = GARB_V_NUMBER, .number = value < 1 ? 1 : value > 1000 ? 1000 : value};
+    }
     if (out->kind == GARB_V_NUMBER && (out->number < 1 || out->number > 1000))
         return false;
     *c = look;
@@ -1247,6 +1266,7 @@ static bool font_shorthand(Sets *s, VCur *c)
         set(s, GARB_LINE_HEIGHT, &normal);
         set(s, GARB_FONT_VARIANT_LIGATURES, &normal);
         set(s, GARB_FONT_FEATURE_SETTINGS, &normal);
+        set(s, GARB_FONT_VARIATION_SETTINGS, &normal);
         return fam.items != NULL;
     }
     garb_val_t style = kw("normal"), variant = kw("normal"), weight = kw("normal");
@@ -1299,6 +1319,7 @@ static bool font_shorthand(Sets *s, VCur *c)
     garb_val_t reset = kw("normal");
     set(s, GARB_FONT_VARIANT_LIGATURES, &reset);
     set(s, GARB_FONT_FEATURE_SETTINGS, &reset);
+    set(s, GARB_FONT_VARIATION_SETTINGS, &reset);
     return true;
 }
 
@@ -2441,7 +2462,7 @@ typedef enum {
     G_MARGIN, G_PADDING, G_BWIDTH, G_BSTYLE, G_BCOLOR,
     G_SIZE,                 // width, height, min-*: auto | lp >= 0 | the content words
     G_MAX,                  // max-*: none | lp >= 0 | the content words
-    G_FAMILY, G_FONT_FEATURES, G_FONT_SIZE, G_FONT_WEIGHT, G_FONT_STYLE, G_LINE_HEIGHT,
+    G_FAMILY, G_FONT_FEATURES, G_FONT_VARIATIONS, G_FONT_SIZE, G_FONT_WEIGHT, G_FONT_STYLE, G_LINE_HEIGHT,
     G_VALIGN, G_DECORATION_LINE, G_INDENT, G_LIST_TYPE, G_LIST_IMAGE, G_BG_IMAGE,
     G_BG_REPEAT, G_BG_POS_X, G_BG_POS_Y, G_BG_SIZE,
     G_BG_BOX,               // background-origin, -clip, and a mask's: a box from `words`
@@ -2586,6 +2607,7 @@ static const Longhand kLonghands[] = {
     {GARB_FONT_FAMILY, G_FAMILY, NULL}, {GARB_FONT_SIZE, G_FONT_SIZE, NULL},
     {GARB_FONT_WEIGHT, G_FONT_WEIGHT, NULL}, {GARB_FONT_STYLE, G_FONT_STYLE, NULL},
     {GARB_FONT_FEATURE_SETTINGS, G_FONT_FEATURES, NULL},
+    {GARB_FONT_VARIATION_SETTINGS, G_FONT_VARIATIONS, NULL},
     {GARB_FONT_VARIANT_LIGATURES, G_KEYWORDS, kLigatures},
     {GARB_FONT_VARIANT_CAPS, G_KEYWORDS, kFontVariant}, {GARB_LINE_HEIGHT, G_LINE_HEIGHT, NULL},
     {GARB_TEXT_ALIGN, G_KEYWORDS, kTextAlign}, {GARB_VERTICAL_ALIGN, G_VALIGN, NULL},
@@ -3984,7 +4006,8 @@ static bool longhand_one(Sets *s, VCur *c, const Longhand *l, garb_val_t *out)
             return true;
         }
         return vc_dim(c, ACCEPT_LENGTH | ACCEPT_PERCENT, false, s->quirks, &s->a, out);
-    case G_FONT_FEATURES: return font_features(s, c, out);
+    case G_FONT_FEATURES: return font_settings(s, c, out, false);
+    case G_FONT_VARIATIONS: return font_settings(s, c, out, true);
     case G_FAMILY: return families(s, c, out);
     case G_FONT_SIZE: return font_size(s, c, out);
     case G_FONT_WEIGHT: return font_weight(s, c, out);
@@ -4364,7 +4387,8 @@ static int shorthand_longhands(Shorthand sh, garb_prop_t *out)
                                       GARB_BACKGROUND_CLIP};
     static const garb_prop_t kFont[] = {GARB_FONT_STYLE, GARB_FONT_VARIANT_CAPS, GARB_FONT_WEIGHT,
                                         GARB_FONT_SIZE, GARB_LINE_HEIGHT, GARB_FONT_FAMILY,
-                                        GARB_FONT_VARIANT_LIGATURES, GARB_FONT_FEATURE_SETTINGS};
+                                        GARB_FONT_VARIANT_LIGATURES, GARB_FONT_FEATURE_SETTINGS,
+                                        GARB_FONT_VARIATION_SETTINGS};
     static const garb_prop_t kList[] = {GARB_LIST_STYLE_TYPE, GARB_LIST_STYLE_POSITION,
                                         GARB_LIST_STYLE_IMAGE};
     int n = 0;
@@ -5692,6 +5716,9 @@ static bool word_in(const char *s, size_t n, const char *const *table)
 static void string_val(Out *o, const garb_val_t *v)
 {
     switch (o->prop) {
+    case GARB_FONT_VARIATION_SETTINGS:
+        garb_out_string(&o->o, v->text, v->len);
+        return;
     case GARB_GRID_ROW_START: case GARB_GRID_ROW_END:
     case GARB_GRID_COLUMN_START: case GARB_GRID_COLUMN_END:
         if (v->len == 0 || ieq(v->text, v->len, "span") || ieq(v->text, v->len, "auto") ||
@@ -5885,6 +5912,9 @@ static bool shorthand_drops(Shorthand sh, bool modern_off)
 // drops more is refused before the writer is asked (garb_decl_splits).
 static bool written_longhand(garb_prop_t prop)
 {
+    // CSSOM serializes the ordered tag/value pairs even on a direct read.
+    if (prop == GARB_FONT_VARIATION_SETTINGS)
+        return true;
     garb_prop_t props[GARB_SETS_MAX];
     for (size_t k = 0; k < sizeof(kShorthands) / sizeof(kShorthands[0]); k++) {
         if (shorthand_drops(kShorthands[k].sh, false))

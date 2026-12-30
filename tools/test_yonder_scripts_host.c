@@ -698,6 +698,13 @@ os64_font_status_t __wrap_os64_text_font_open(os64_text_context_t *c, const uint
     if(font_open_refusals>0) { font_open_refusals--; *out=NULL; return OS64_FONT_LIMIT; }
     return __real_os64_text_font_open(c,bytes,len,o,out);
 }
+os64_font_status_t __real_os64_text_font_open_base(os64_text_context_t *, const uint8_t *, size_t,
+                                              const os64_font_face_options_t *, os64_text_font_t **);
+os64_font_status_t __wrap_os64_text_font_open_base(os64_text_context_t *c, const uint8_t *bytes, size_t len,
+                                              const os64_font_face_options_t *o, os64_text_font_t **out) {
+    if(font_open_refusals>0) { font_open_refusals--; *out=NULL; return OS64_FONT_LIMIT; }
+    return __real_os64_text_font_open_base(c,bytes,len,o,out);
+}
 /* A program that includes this file to drive pages of its own (the replay
  * runner, tools/test_yonder_replay_host.c) may run the pool itself: when
  * set, the first takes every submission, and the second every cancellation
@@ -1361,9 +1368,10 @@ static void probe_free(void *ctx, void *p, size_t n) { (void)ctx; (void)n; os64_
 /* Whether a case's layouts go through yonder's own resolver (page_fonts). */
 static bool probe_web;
 static os64_font_status_t probe_fonts(void *ctx, const flow_family_list_t *family,
-    bool bold, bool italic, uint32_t px, os64_text_font_t *const **fonts, size_t *n,
+    flow_font_request_t request, bool italic, uint32_t px, os64_text_font_t *const **fonts, size_t *n,
     os64_font_face_info_t *info) {
-    if(probe_web) return page_fonts(ctx,family,bold,italic,px,fonts,n,info);
+    bool bold = request.weight >= 600 * 65536;
+    if(probe_web) return page_fonts_request(ctx,family,request,italic,px,fonts,n,info);
     (void)ctx; (void)family; (void)bold; (void)italic; (void)px;
     if(probe_family!=NULL) {
         os64_font_family_list_t list={.generic=OS64_FONT_FAMILY_SERIF};
@@ -1460,6 +1468,13 @@ static void probe_file_page(const char *html, bool scripts) {
     probe_address="file:///page.html";
     probe_page(html,scripts);
     probe_address=PROBE_ADDRESS;
+}
+/* The unseen canvases' list (unseen_canvas_keep) is the program's and
+ * lives as long as it does: freed at the end for the heap's count. */
+static void unseen_canvases_release(void) {
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
 }
 static void probe_drop(void) {
     inputs_drop();
@@ -13075,6 +13090,107 @@ static bool fi_run(const char *id, size_t glyphs, int width) {
            v.caret_count==glyphs+1 && v.glyphs[0].glyph_index==(glyphs==1?'W':'f') &&
            box->rect.w==width;
 }
+static const flow_box_t *web_axis_box(const char *id) {
+    const flow_box_t *box=flow_box_for(g.page.tree,probe_id(id));
+    while(box && box->kind!=FLOW_BOX_TEXT) box=box->first;
+    return box;
+}
+
+static bool web_axes(const os64_text_run_t *run,double weight,double lift) {
+    os64_font_instance_t axes;
+    return os64_text_glyph_instance(run,0,&axes)==OS64_FONT_OK && axes.count==2 &&
+           axes.axes[0].tag==0x77676874 && axes.axes[0].value==weight*65536 &&
+           axes.axes[1].tag==0x4c494654 && axes.axes[1].value==lift*65536;
+}
+
+static void web_axis_cases(void) {
+    web_page_scripted("<style>"
+        "@font-face{font-family:Range;src:url(skip) tech(variations,color-COLRv1),url(axis.woff2) format(woff2) tech(variations),url(next);font-weight:300 600}"
+        "@font-face{font-family:Auto;src:url(axis.woff2) tech(variations);font-weight:auto}"
+        "@font-face{font-family:Explicit;src:url(axis.woff2);font-weight:normal}"
+        "@font-face{font-family:Override;src:url(axis.woff2);font-weight:300 600;font-variation-settings:'wght' 440,'wght' 450,'LIFT' -0.5}"
+        "@font-face{font-family:Pick;src:url(axis.woff2);font-weight:410.5}"
+        "@font-face{font-family:Pick;src:url(axis.woff2);font-weight:410.75}"
+        "div{font:700 16px Range}#auto{font-family:Auto}#normal{font-family:Explicit}"
+        "#face,#element,#clamp{font-family:Override}#element{font-variation-settings:'wght' 720.5,'LIFT' 0.25}"
+        "#clamp{font-variation-settings:'wght' 1100,'LIFT' -5}"
+        "#low{font:410.49 16px Pick}#high{font:410.51 16px Pick}"
+        "#measure{font:410.5 16px Range;width:20px;word-break:break-all}</style>"
+        "<div id=range>A</div><div id=auto>A</div><div id=normal>A</div><div id=face>A</div>"
+        "<div id=element>A</div><div id=clamp>A</div><div id=low>A</div><div id=high>A</div>"
+        "<div id=measure>AA</div>"
+        "<script>var e=document.getElementById('measure'),r=document.createRange();"
+        "r.setStart(e.firstChild,0);r.setEnd(e.firstChild,1);"
+        "if(r.getBoundingClientRect().width!==8)throw Error('before');"
+        "e.style.fontVariationSettings=\"'wght' 200,'LIFT' .25,'wght' 720.5\";"
+        "if(getComputedStyle(e).fontVariationSettings!=='\"LIFT\" 0.25, \"wght\" 720.5')throw Error('axes');"
+        "if(r.getBoundingClientRect().width!==12)throw Error('after');</script>",true);
+    check(nfont_jobs==1 && font_land("axis.woff2","V",NULL),"axes: shared source skips unsupported technology");
+    pictures_settle();
+    static const struct {const char *id; double w,lift;} cases[]={
+        {"range",600,0},{"auto",700,0},{"normal",400,0},{"face",450,-.5},
+        {"element",720.5,.25},{"clamp",900,-1},{"low",410.5,0},{"high",410.75,0},{"measure",410.5,0}
+    };
+    for(size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+        const flow_box_t *box=web_axis_box(cases[i].id);
+        check(box && web_axes(box->run,cases[i].w,cases[i].lift),cases[i].id);
+    }
+    const flow_box_t *old=web_axis_box("measure");
+    os64_text_run_t *held=old ? (os64_text_run_t *)old->run : NULL;
+    if(held && os64_text_run_retain(held)==OS64_FONT_OK) {
+        const garb_font_face_t *faces=NULL;
+        int n=garb_cascade_font_faces(g.page.cascade,&faces,NULL);
+        bool room=false;
+        if(n && s_web.nfiles && s_web.files[0].base) {
+            flow_font_request_t r=flow_legacy_request(false);
+            for(int attempt=0;attempt<2;attempt++) {
+                fail_size=sizeof(WebFontKey);
+                os64_text_font_t *font=webfonts_handle(&s_web,0,faces,27,OS64_FONT_HINT_NORMAL,r,&room);
+                fail_size=0;
+                check(!font && room && s_web.key_refused,"axes: the key itself can be refused");
+                s_web.moved=false;
+                webfonts_feed(&g.page,&s_web,true);
+                check(s_web.moved==(attempt==0),"axes: key storage retries once");
+            }
+            webfonts_feed(&g.page,&s_web,true);
+            check(!s_web.key_retried,"axes: clear the retry after a layout without refusals");
+            int32_t before=s_web.nhandles;
+            bool endpoints=true;
+            for(int ms=0;ms<=300;ms++) {
+                r.weight=(400+ms)*65536;
+                r.web_weight=(ms<150 ? 400 : 700)*65536;
+                os64_text_font_t *font=webfonts_handle(&s_web,0,faces,27,OS64_FONT_HINT_NORMAL,r,&room);
+                os64_font_instance_t axes;
+                endpoints &= font && os64_text_font_instance(font,&axes)==OS64_FONT_OK &&
+                    axes.count==2 && axes.axes[0].value==(ms<150 ? 400 : 600)*65536;
+            }
+            check(endpoints && s_web.nhandles==before+2,"axes: a ranged face uses two handles across 301 samples");
+            garb_font_face_t f=faces[0];
+            garb_unicode_range_t range={65,66};
+            f.ranges=&range; f.nranges=1;
+            os64_text_font_t *one=webfonts_handle(&s_web,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room);
+            range.last=67;
+            os64_text_font_t *two=webfonts_handle(&s_web,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room);
+            range.last=66;
+            check(one && two && one!=two &&
+                  webfonts_handle(&s_web,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room)==one &&
+                  webfonts_handle(&s_web,0,&f,27,OS64_FONT_HINT_NONE,r,&room)!=one,
+                  "axes: cached ranges survive replacement, hinting stays distinct");
+            for(int i=0;i<WEBFONT_HANDLES_MAX;i++)
+                (void)webfonts_handle(&s_web,0,faces,32+i,OS64_FONT_HINT_NORMAL,r,&room);
+        }
+        check(old->rect.w==16 && s_web.nhandles==WEBFONT_HANDLES_MAX,"axes: initial width before eviction");
+        os64_js_outcome_t out;
+        check(yonder_scripts_step(g.page.scripts,&out) && out.status==OS64_JS_OK && script_rebuild(),
+              "axes: range measurement follows variation-only restyle");
+        const flow_box_t *now=web_axis_box("measure");
+        check(now && now->rect.w==12 && web_axes(now->run,720.5,.25) && web_axes(held,410.5,0),
+              "axes: wider instance wraps, old run survives eviction and cascade replacement");
+        os64_text_run_release(held);
+    } else check(false,"axes: retain the original run");
+    web_drop();
+}
+
 static void webfont_cases(void) {
     /* Serif and mono are Test Serif; sans is Test Sans, a system family a
      * page can name apart from the generic. */
@@ -13089,6 +13205,7 @@ static void webfont_cases(void) {
     s_faces.text=probe_text;
     bool had_ranges=s_ranges;
     s_ranges=true;
+    web_axis_cases();
     web_page_scripted("<style>@font-face{font-family:Joined;src:url(join.woff2) format('woff2')}"
              "body{font:16px Joined}#off{font-feature-settings:'liga' off}"
              "#variant{font-variant:no-common-ligatures}#space{letter-spacing:1px}"
@@ -13683,9 +13800,9 @@ static void webfont_cases(void) {
     {
         const garb_font_face_t *faces; bool room;
         check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1,"web fonts: lru: one face");
-        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,OS64_FONT_HINT_NORMAL,&room);
+        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,OS64_FONT_HINT_NORMAL,flow_legacy_request(false),&room);
         font_like_refuse_full=true;
-        check(webfonts_handle(&s_web,0,&faces[0],999,OS64_FONT_HINT_NORMAL,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
+        check(webfonts_handle(&s_web,0,&faces[0],999,OS64_FONT_HINT_NORMAL,flow_legacy_request(false),&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
               "web fonts: a full table lets its least lately used go before the open");
         font_like_refuse_full=false;
     }
@@ -13997,7 +14114,7 @@ static void webfont_cases(void) {
         for(int i=0;i<30;i++) {
             at+=(size_t)snprintf(page+at,sizeof(page)-at,"url(");
             for(int k=0;k<120;k++) page[at++]='a';
-            at+=(size_t)snprintf(page+at,sizeof(page)-at,"%d.woff2) format('woff2-variations'),",i);
+            at+=(size_t)snprintf(page+at,sizeof(page)-at,"%d.woff2) format('woff2-unsupported'),",i);
         }
         snprintf(page+at,sizeof(page)-at,"url(last.ttf)}p{font-family:Web}</style><p>hello");
         web_page(page);
@@ -14084,7 +14201,7 @@ static void webfont_cases(void) {
     web_drop();
     /* A format() yonder does not read is passed over; a failed file sends
      * the next layout to the next source. */
-    web_page("<style>@font-face{font-family:Web;src:url(a.woff2) format('woff2-variations'),url(b.woff2) format('woff2'),url(c.ttf)}"
+    web_page("<style>@font-face{font-family:Web;src:url(a.woff2) format('woff2-unsupported'),url(b.woff2) format('woff2'),url(c.ttf)}"
              "p{font-family:Web}</style><p>hello");
     check(s_web.nfiles==1 && web_file("https://fixture.test/b.woff2")==0,
           "web fonts: an unread format is passed over unfetched");
@@ -14100,7 +14217,7 @@ static void webfont_cases(void) {
           "web fonts: bytes the engine will not open fail too");
     diag_fonts(&g.page);
     yonder_diag_render(g.page.diag,record,sizeof(record));
-    check(strstr(record,"\nfont face 1: Web 400 normal: format(woff2-variations) not read: a.woff2; https://fixture.test/b.woff2 failed; "
+    check(strstr(record,"\nfont face 1: Web 400 normal: format(woff2-unsupported) not read: a.woff2; https://fixture.test/b.woff2 failed; "
                         "https://fixture.test/c.ttf failed\n")!=NULL,
           "web fonts: the record walks a face's sources to where it stands");
     web_drop();
@@ -14313,8 +14430,7 @@ static void webfont_cases(void) {
         pictures_settle();
         check(first_text_font()!=fallback,"web fonts: the retry draws the face");
         /* The sizes the page holds let go, so the next layout opens them. */
-        for(int32_t i=0;i<s_web.nhandles;i++) os64_text_font_release(s_web.handles[i].font);
-        s_web.nhandles=0;
+        webfonts_drop_handles(&s_web);
         font_like_refusals=1000;
         s_web.moved=true;
         pictures_settle();
@@ -14327,7 +14443,7 @@ static void webfont_cases(void) {
         {
             const garb_font_face_t *faces; bool room;
             check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1 &&
-                  webfonts_handle(&s_web,0,&faces[0],77,OS64_FONT_HINT_NORMAL,&room)==NULL && room,"web fonts: a second size is refused for room");
+                  webfonts_handle(&s_web,0,&faces[0],77,OS64_FONT_HINT_NORMAL,flow_legacy_request(false),&room)==NULL && room,"web fonts: a second size is refused for room");
             s_web.moved=false;
             webfonts_feed(&g.page,&s_web,true);
             check(s_web.moved,"web fonts: a second size refused in one geometry gets its own retry");
@@ -14341,7 +14457,8 @@ static void webfont_cases(void) {
         check(!s_web.moved,"web fonts: and refused again, its fallback stands");
         /* The retries spent fill the table: another geometry still gets
          * its own. */
-        for(int32_t r=s_web.nretried;r<WEBFONT_REFUSED_MAX;r++) s_web.retried[r]=0x5eed0000u+(uint64_t)r;
+        for(int32_t r=s_web.nretried;r<WEBFONT_REFUSED_MAX;r++)
+            s_web.retried[r]=webfonts_keep_key(&(WebFontKey){.px=0x5eed0000u+(uint32_t)r});
         s_web.nretried=WEBFONT_REFUSED_MAX;
         g.zoom=1500;
         s_web.moved=true;
@@ -14438,7 +14555,7 @@ static void webfont_cases(void) {
     /* Rules that differ only by where an address ends and its format()
      * begins are different rules: one is readable, the other not. */
     {
-        garb_face_src_t cut={GARB_FACE_URL,"font.",5,"woff2-variations",16}, whole={GARB_FACE_URL,"font.woff2-variations",21,NULL,0};
+        garb_face_src_t cut={GARB_FACE_URL,"font.",5,"woff2-unsupported",17}, whole={GARB_FACE_URL,"font.woff2-unsupported",22,NULL,0};
         garb_font_face_t a={.family="F",.family_len=1,.src=&cut,.nsrc=1,.weight_min=400,.weight_max=400};
         garb_font_face_t b=a;
         b.src=&whole;
@@ -14466,7 +14583,7 @@ static void webfont_cases(void) {
      * yonder cannot read moves nothing when met. */
     web_page("<!doctype html><style>"
         "@font-face{font-family:Web;src:url(cjk.ttf);unicode-range:U+4E00-9FFF}"
-        "@font-face{font-family:Web;src:url(cyr.woff2) format(\"woff2-variations\");unicode-range:U+0400-04FF}"
+        "@font-face{font-family:Web;src:url(cyr.woff2) format(\"woff2-unsupported\");unicode-range:U+0400-04FF}"
         "p{font-family:Web}</style>"
         "<p id=late>latin only</p><p id=still>still here</p><p>padding</p><p>padding</p>");
     check(web_file("https://fixture.test/cjk.ttf")<0 && nfont_jobs==0,
@@ -18942,13 +19059,6 @@ static void document_all_frame_cases(void) {
     frames_load_drop();
 }
 
-/* The unseen canvases' list (unseen_canvas_keep) is the program's and
- * lives as long as it does: freed at the end for the heap's count. */
-static void unseen_canvases_release(void) {
-    os64_free(s_unseen_canvases);
-    s_unseen_canvases=NULL;
-    s_nunseen_canvases=s_unseen_cap=0;
-}
 static bool frames_requested(const char *url) {
     for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return true;
     return false;

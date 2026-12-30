@@ -664,10 +664,8 @@ garb_cascade_parts_t garb_cascade_parts(const garb_cascade_t *c);
 // the first of a list of strings, as written; NULL with no format()) — or
 // a local() family name, any length; the weights it covers, 1
 // to 1000 as written, fractions and all (one weight is a range of one);
-// its style; and the code points
-// it covers, as inclusive ranges, NULL and 0 for all of them. A source
-// with tech() is dropped (this engine supports no font technology), as is
-// one written wrong; a rule left with no family or no source is no face.
+// its style, ordered variation defaults and the code points it covers, as inclusive ranges, NULL and 0 for all of them. Unsupported
+// technology hints and invalid sources are dropped before matching.
 typedef enum { GARB_FACE_URL, GARB_FACE_LOCAL } garb_face_src_kind_t;
 typedef struct {
     garb_face_src_kind_t kind;
@@ -685,7 +683,10 @@ typedef struct {
     size_t family_len;
     const garb_face_src_t *src;
     int32_t nsrc;
-    float weight_min, weight_max;
+    double weight_min, weight_max;
+    bool weight_unclamped;      // omitted or auto selects as 400 without limiting wght
+    const garb_variation_t *variations;
+    uint32_t nvariations;
     garb_face_style_t style;
     const garb_unicode_range_t *ranges;
     int32_t nranges;

@@ -380,7 +380,13 @@ static text_plan_entry *lig_front(text_plan_cache *cache, size_t i)
     return cache->entries;
 }
 
-static os64_font_status_t lig_plan(os64_text_font_t *font, unsigned mask, const LigPlan **out)
+static void lig_note(os64_font_status_t *reason, os64_font_status_t st)
+{
+    if (*reason==OS64_FONT_OK) *reason=st;
+}
+
+static os64_font_status_t lig_plan(os64_text_font_t *font, unsigned mask, const LigPlan **out,
+                                   os64_font_status_t *reason)
 {
     text_file *file=font->file;
     *out=NULL;
@@ -390,7 +396,11 @@ static os64_font_status_t lig_plan(os64_text_font_t *font, unsigned mask, const 
     unsigned visits=0;
     if (!font->instance) {
         mask&=~OS64_TEXT_RCLT;
-        if (!mask || file->plan_reason[mask-1]!=OS64_FONT_OK) return OS64_FONT_OK;
+        if (!mask) return OS64_FONT_OK;
+        if (file->plan_reason[mask-1]!=OS64_FONT_OK) {
+            lig_note(reason,file->plan_reason[mask-1]);
+            return OS64_FONT_OK;
+        }
         const LigPlan *p=file->plans[mask-1];
         if (p) {
             if (p->glyphs==font->info.glyph_count) *out=p;
@@ -403,7 +413,10 @@ static os64_font_status_t lig_plan(os64_text_font_t *font, unsigned mask, const 
                 font->selection_status=lig_variation(g,font->instance,&font->substitution);
             font->selected=true;
         }
-        if (font->selection_status!=OS64_FONT_OK) return OS64_FONT_OK;
+        if (font->selection_status!=OS64_FONT_OK) {
+            lig_note(reason,font->selection_status);
+            return OS64_FONT_OK;
+        }
         cache=file->variable_plans;
         if (!cache) {
             cache=text_alloc(font->context,sizeof(*cache));
@@ -419,6 +432,7 @@ static os64_font_status_t lig_plan(os64_text_font_t *font, unsigned mask, const 
                                      cache->entries[i].mask!=mask)) i++;
             if (i<cache->count) {
                 const text_plan_entry *entry=lig_front(cache,i);
+                lig_note(reason,entry->reason);
                 if (entry->retry) {mask&=~OS64_TEXT_RCLT;continue;}
                 if (entry->plan && entry->plan->glyphs==font->info.glyph_count) *out=entry->plan;
                 return OS64_FONT_OK;
@@ -429,6 +443,7 @@ static os64_font_status_t lig_plan(os64_text_font_t *font, unsigned mask, const 
         LigReader reader={.glyphs=font->info.glyph_count,.visits=visits};
         if (st==OS64_FONT_OK) st=lig_select(&reader,g,mask,font->substitution,font->instance!=NULL);
         if (st==OS64_FONT_OK) st=lig_read(&reader);
+        lig_note(reason,st);
         size_t cost=st==OS64_FONT_OK?sizeof(LigPlan)+reader.rules*sizeof(LigRule):0;
         if (cache) lig_room(font->context,cache,cost);
         LigPlan *p=NULL;

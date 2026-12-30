@@ -271,7 +271,8 @@ static void frames_fonts_cases(void) {
     {
         const char *css="<style>@font-face{font-family:Plain;src:url(plain.ttf)}"
             "@font-face{font-family:Axes;src:url(switch.woff2) format('woff2-variations')}"
-            "#probe{font-family:Plain}@supports (font-variation-settings:normal){#probe{font-family:Axes}}"
+            "#probe{font-family:Plain}@supports (font-variation-settings:normal){"
+            "#probe{font:410.5 16px Axes;font-variation-settings:'wght' 720.5,'LIFT' 0.5}}"
             "</style><p id=probe>A</p><p id=answer>-</p><script>"
             "document.getElementById('answer').textContent=''+CSS.supports('font-variation-settings','normal')"
             "+','+CSS.supports('(font-variation-settings:normal)')+','+CSS.supports('font-tech(variations)');"
@@ -288,31 +289,35 @@ static void frames_fonts_cases(void) {
         Page *child=frames_of(&g.page,"child");
         uint64_t root_fallback=frames_text_font(&g.page,"probe"),child_fallback=frames_text_font(child,"probe");
         check(child && child->web && root_fallback && child_fallback &&
-              os64_streq(frames_text_in(&g.page,"answer"),"false,false,false") &&
-              os64_streq(frames_text_in(child,"answer"),"false,false,false"),
-              "variation queries stay false for the static web opener in root and child");
-        check(nfont_jobs==2 && frames_font_land(0,"plain.ttf","M",NULL) &&
-              child && child->web && frames_font_land(child->web->serial,"plain.ttf","M",NULL),
-              "variation override leaves the static source requested in both documents");
+              os64_streq(frames_text_in(&g.page,"answer"),"true,true,true") &&
+              os64_streq(frames_text_in(child,"answer"),"true,true,true"),
+              "variation queries agree in root and child");
+        check(nfont_jobs==2 && frames_font_land(0,"switch.woff2","V",NULL) &&
+              child && child->web && frames_font_land(child->web->serial,"switch.woff2","V",NULL),
+              "variation override selects the legacy variation source in both documents");
         pictures_settle();
         (void)frames_lay_all();
         child=frames_of(&g.page,"child");
         uint64_t root_drawn=frames_text_font(&g.page,"probe"),child_drawn=frames_text_font(child,"probe");
         check(root_drawn && root_drawn!=root_fallback && child_drawn && child_drawn!=child_fallback,
-              "the static face replaces fallback in both documents");
+              "the variable face replaces fallback in both documents");
+        diag_fonts(&g.page);
+        diag_frames(&g.page);
+        check(frames_record_count("Axes -> Test Sans weight=410.5 web=410.5 run GSUB=absent wght=720.5 LIFT=0.5")==2,
+              "root and child report the requested weights and retained file-order axes");
         frames_fonts_drop();
     }
 
     // A frame may declare a source the resolver skips. Snapshot the
     // fallback before arrival, then the actual joined run on the next write.
     fake_answer(NULL,"https://fixture.test/face.html",200,html_type,
-                "<style>@font-face{font-family:Joined;src:url(hidden.woff2?opaque) format('woff2-variations'),url(join.woff2) format('woff2')}"
+                "<style>@font-face{font-family:Joined;src:url(hidden.woff2?opaque) format('woff2-unsupported'),url(join.woff2) format('woff2')}"
                 "p{font:16px Joined}</style><p>fi</p>");
     frames_fonts_page("<iframe id=sample src=face.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
     Page *sample=frames_of(&g.page,"sample");
     int queued=nfont_jobs;
     diag_frames(&g.page);
-    check(sample && queued==1 && nfont_jobs==queued && frames_record_count("Joined: format(woff2-variations) skipped")==1 &&
+    check(sample && queued==1 && nfont_jobs==queued && frames_record_count("Joined: format(woff2-unsupported) skipped")==1 &&
           frames_record_count("Joined: pending")==1 && frames_record_count("Joined -> Test Sans\n")==1 &&
           frames_record_count("hidden.woff2")==0 && frames_record_count("join.woff2")==0,
           "frame font snapshot: skipped source, pending file and fallback, without fetching or printing URLs");
@@ -335,9 +340,9 @@ static void frames_fonts_cases(void) {
             strcpy(doc,"<style>");
             for (int i=0;i<(frame ? 86 : 73);i++) {
                 if (frame && i==42)
-                    strcat(doc,"@font-face{font-family:Wanted;src:url(real) format('woff2-variations')}");
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(real) format('woff2-unsupported')}");
                 else
-                    strcat(doc,"@font-face{font-family:Wanted;src:url(unused) format('woff2-variations');unicode-range:U+400-4ff}");
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(unused) format('woff2-unsupported');unicode-range:U+400-4ff}");
             }
             strcat(doc,"p{font:16px Wanted}</style><p>fi</p>");
             fake_answer(NULL,frame ? "https://fixture.test/many2.html" : "https://fixture.test/many1.html",
@@ -347,8 +352,8 @@ static void frames_fonts_cases(void) {
                           "<iframe src=many2.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
         diag_frames(&g.page);
         check(nfont_jobs==0 && frames_record_count("source budget reached")==2 &&
-              frames_record_count("Wanted: format(woff2-variations) skipped")==48 &&
-              frames_record_count("face 43 source 1: Wanted: format(woff2-variations) skipped\n")==1,
+              frames_record_count("Wanted: format(woff2-unsupported) skipped")==48 &&
+              frames_record_count("face 43 source 1: Wanted: format(woff2-unsupported) skipped\n")==1,
               "frame font snapshot: each frame gets room for its sampled family and matching range");
         frames_fonts_drop();
     }

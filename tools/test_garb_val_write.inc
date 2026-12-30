@@ -449,8 +449,8 @@ static int val_write_walk(void)
 {
     // The written families' longhands: what each shorthand sets (a
     // declaration of it given `initial` sets them all), but those whose
-    // readings drop a part.
-    bool written[GARB_NPROPS] = {false};
+    // readings drop a part. CSSOM also writes ordered variation lists.
+    bool written[GARB_NPROPS] = {[GARB_FONT_VARIATION_SETTINGS] = true};
     const garb_reading_t standard = {0};
     for (int32_t k = GARB_NPROPS; garb_prop_name_at(k) != NULL; k++) {
         const char *name = garb_prop_name_at(k);
@@ -472,6 +472,7 @@ static int val_write_walk(void)
     static char sample[256];
     for (int q = 0; q < 2; q++) {
         garb_reading_t how = {.quirks = q == 1};
+        walk_decl(&t, how, "font-variation-settings", "'wght' 410.5, 'FILL' 1, 'wght' -0.125", written);
         for (int32_t k = 0; garb_prop_name_at(k) != NULL; k++) {
             const char *name = garb_prop_name_at(k);
             for (size_t i = 0; i < sizeof(kWalkNumbers) / sizeof(kWalkNumbers[0]); i++) {

@@ -30,7 +30,7 @@ CSS axis values still need to be measured on hardware.
 There are three separate decisions in this file.
 
 1. At the S9b baseline the worker rejected `fvar` in the WOFF2 directory.
-   S9c.2 passes it through to the face opener. Yonder still uses the static opener.
+   The worker passes it through to Yonder’s instance-aware base opener.
 2. FreeType can interpolate the outline at the requested coordinate.
    A scratch build with GX enabled and a coordinate set before sizing
    still produced eight placements for `settings`. The S9b GSUB reader
@@ -551,6 +551,79 @@ face, applied tags and values, joined ASCII and plan refusal reason.
 Bound output and omit page text, account information and private URLs.
 Update the unsupported-font message and the S9, diagnostics and ligature
 documents with the implemented scope.
+
+## S9c.4 and S9c.5 local evidence · 2026-12-29
+
+The grammar, capability answers and browser opener form one change.
+The scripted web font test uses two competing weights (410.5 and
+410.75), a range, explicit normal, auto, ordered descriptor settings,
+an element override and clamping. An axis-only change moves the measured
+advance from 8 to 12 px. Two letters in a 20 px block then wrap. A run
+retained across eviction and restyle keeps its original applied values.
+
+The motion test checks both directions at each millisecond of a 300 ms
+linear animation, including inherited bold text, the shorthand reset
+and a discrete list. A separate resolver check supplies all 301 weight
+requests on one ranged face. Two handles cover those requests. The
+midpoint is 550 for computed style and 700 for web selection, clamped
+to 600 by that rule. If allocating an owned key fails, the layout has
+one shared retry for key storage. A successful layout without refusals
+or a change of geometry renews the retry allowance.
+
+A temporary guest page replayed 33 assertions from the [pinned WPT
+sources](VARIABLE_FONTS_WPT.md) for `font-variation-settings`. All seven
+valid, 18 invalid and eight computed cases matched using inline style,
+CSS.supports and getComputedStyle. A second replay also passed the
+17 support and nine computed checks for continuous weights and two
+inheritance assertions (61/61 together). Full WPT automation and the
+rest of the matching matrix remain open.
+
+### Repeating the guest comparison
+
+Run `bash tools/pages/fonts.sh` and stage the pages and their `fonts/`
+subdirectory together. Enable `modern = on` and `frames = on` in
+`yonder.conf`. Open `/tests/pages/variable-fonts.html` and check the
+three triangle rows against the frame. A fallback face shows letters.
+With diagnostics enabled the [samples](YONDER_DIAGNOSTICS.md#retained-font-samples)
+should name Axis Test with each of these pairs in file order.
+
+| Weight | Lift | Shape |
+|---:|---:|---|
+| 400 | 0 | Narrow |
+| 650 | 0.5 | Intermediate |
+| 900 | 1 | Wide and tall |
+
+QEMU showed matching rows for SFNT, WOFF and WOFF2. The root recorded
+nine matching samples and the frame recorded three. In a separate local
+page using the original v478 file, the names for settings, home, search,
+favorite and account_circle rendered as icons. The retained root samples
+reported Google Symbols 24pt, joined ASCII, FILL 0 and 1. The frame
+reported the same face with FILL 1. Keep that file outside the tree.
+The signed-in menu needs a separate hardware check.
+
+A guest with networking and the project’s Mozilla roots loaded
+LigatureSymbols-2.11.woff (62,636 bytes). Yonder and sync exited with
+code 0. The guest font and text probes passed in a text boot.
+The static [layout benchmark](TEXT_LIGATURES.md#layout-cost) used CPU 6,
+six alternating pairs of six warm layouts per build, with other test
+suites active. The baseline median was 77.88 ms (72.23–81.76 ms middle
+half) and the web integration median was 77.49 ms (70.85–80.81 ms).
+Both produced 7,098 runs, 81,751 glyphs and 197 joined Latin f sequences.
+
+### Hosted checks
+
+The scripted Yonder suite passed 37,540 checks with frames off and
+78,767 with frames on. The painter passed 2,921 and matched six corpus
+pages. The standalone Canvas paths gallery matched eight before/after
+buffers from the parent branch and released its process-wide caches.
+The paints gallery passed with the real text backend.
+
+The DOM checks passed 653,619 target and 1,169,077 sanitized assertions
+across 173 parts per profile. After the parallel driver stopped, the
+seven unfinished sanitized parts and the target members check ran on
+the same binaries. The members expectation now reflects support for
+`fontVariationSettings`. The text tests passed 17,672 fake-backend and
+23,743 real-backend assertions. Leak detection stayed enabled.
 
 ## S9c.6 · Acceptance
 

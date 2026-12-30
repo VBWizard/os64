@@ -37,6 +37,7 @@ struct os64_font_engine {
 struct os64_font_face {
     os64_font_engine_t *engine;
     uint8_t kind;
+    bool wide;
     uint32_t px;
 };
 
@@ -115,11 +116,34 @@ static os64_font_status_t face_open(os64_font_engine_t *e, const uint8_t *bytes,
     if (f == NULL)
         return OS64_FONT_NO_MEMORY;
     f->engine = e;
+    f->wide = false;
     f->kind = ligatures ? 'A' : bytes[0];
     f->px = o->pixel_height;
     e->faces++;
     *out = f;
     return OS64_FONT_OK;
+}
+
+// V is the layout fixture's two-axis web font. Its uppercase A grows
+// with weight. The other fixtures keep the static opener's metrics.
+static os64_font_status_t face_open_instance(os64_font_engine_t *e, const uint8_t *bytes, size_t length,
+    const os64_font_face_options_t *o, const os64_font_setting_t *settings, size_t n,
+    os64_font_instance_t *instance, os64_font_face_t **out)
+{
+    *instance = (os64_font_instance_t){0};
+    if (length != 1 || bytes[0] != 'V')
+        return face_open(e, bytes, length, o, out);
+    instance->count = 2;
+    instance->axes[0] = (os64_font_axis_t){0x77676874,100<<16,400<<16,900<<16,400<<16,0};
+    instance->axes[1] = (os64_font_axis_t){0x4c494654,-65536,0,65536,0,0};
+    for (size_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < instance->count; j++)
+            if (settings[i].tag == instance->axes[j].tag)
+                instance->axes[j].value = settings[i].value;
+    os64_font_status_t st = face_open(e, (const uint8_t *)"A", 1, o, out);
+    if (st == OS64_FONT_OK)
+        (*out)->wide = instance->axes[0].value >= 600 * 65536;
+    return st;
 }
 
 static void face_close(os64_font_face_t *f)
@@ -186,7 +210,7 @@ static os64_font_status_t render(os64_font_face_t *f, uint32_t index, os64_font_
     if (g == NULL)
         return OS64_FONT_NO_MEMORY;
     g->engine = f->engine;
-    g->advance = advance(f, index);
+    g->advance = advance(f, f->wide && index == 'A' ? 'W' : index);
     g->px = f->px;
     g->overhangs = index == 0xBF;
     f->engine->glyphs++;
@@ -227,6 +251,7 @@ static const os64_font_backend_t s_backend = {
     .engine_destroy = engine_destroy,
     .engine_stats = engine_stats,
     .face_open = face_open,
+    .face_open_instance = face_open_instance,
     .face_close = face_close,
     .face_info = face_info,
     .lookup = lookup,

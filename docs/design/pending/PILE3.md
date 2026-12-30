@@ -2618,10 +2618,11 @@ nothing until it does (booked below). The test is the whole document's,
 not the family's, so it fetches early, never late. Each face is fetched once a page, through
 the pool as a picture is, under the disk cache, from its first `src`
 yonder can read: a `format()` it cannot read is passed over unfetched
-(Fonts 4 § 4.3) — `woff2-variations` among them, since Yonder uses
-the static face opener — and a `url()` with no `format()` is fetched and known by
+(Fonts 4 § 4.3). The quoted variation format hints and
+`tech(variations)` select the [S9c profile](VARIABLE_FONTS.md).
+A `url()` with no `format()` is fetched and known by
 its signature (`wOFF`, `wOF2`, `0x00010000`, `OTTO`, `true`). A fetch
-that fails, or bytes refused (a variable font, a collection, a broken
+that fails, or bytes refused (an unsupported profile, a collection, a broken
 container), go on to the next `src`.
 
 **Where the bytes become a face.** On the WORKER, the one that fetched
@@ -2674,8 +2675,8 @@ its Brotli option off. The port builds the WOFF2 reader separately in
 `port/woff2.c`, with the adapter and patches documented in
 [UPSTREAM_REVIEW.md](../../../userland/libfreetype/UPSTREAM_REVIEW.md#woff2-source-selection-2026-12-29).
 The reader checks the single-face flavor and rejects `CFF2` before Brotli.
-It retains `fvar` for the face opener. An unhinted variable source can
-therefore reconstruct successfully and still fail a static open.
+It retains `fvar` for the web face opener. The window opens that base at file
+defaults and shares the SFNT across the selected instances.
 
 The decoder uses `BrotliDecoderCreateInstance` with callbacks over
 `FT_Memory`. The stream must consume the compressed block and emit the
@@ -2781,9 +2782,23 @@ costs are outside the timing.
 | S9c.3d Check generated cases, selection boundaries, resource limits and plan costs | Verified locally | — |
 | S9c.3e Compare original Google Symbols with HarfBuzz and verify native and hosted builds | Verified locally | — |
 | S9c.3f Verify the generated two-axis WOFF2 in guest texttest. ADDED 2026-12-29 to check that the native shared libraries select the same glyphs as the hosted build | Verified locally | — |
-| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Ship with S9c.5 | — |
-| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Ship with S9c.4 | — |
-| S9c.6 Verify reference glyphs, layout cost, guest fixtures, hardware and the live menu | Planned | — |
+| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Local implementation with S9c.5, review pending | — |
+| S9c.4a Parse and serialize element settings, descriptors and weight ranges | Verified locally | — |
+| S9c.4b Handle inheritance, shorthand reset, style copies, invalidation and computed lists | Verified locally | — |
+| S9c.4c Carry fractional weight and endpoint samples through motion and resolver requests | Verified locally | — |
+| S9c.4d Test CSS, motion and supported WPT cases | 61 focused assertions passed, broader matrix open | — |
+| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Local implementation with S9c.4, review pending | — |
+| S9c.5a Resolve settings in file order and match web rules at the requested weight | Verified locally | — |
+| S9c.5b Reuse immutable handles with bounded retry and fallback | Verified locally | — |
+| S9c.5c Apply format and technology hints, capabilities and source selection together | Verified locally | — |
+| S9c.5d Verify root and frame selection, retained runs, diagnostics and builds | Verified locally | — |
+| S9c.5e Exercise bounded retries when the cache key allocation itself fails. ADDED 2026-12-29 because the owned key can be refused before a face opens | Verified locally | — |
+| S9c.6 Verify reference glyphs, layout cost, guest fixtures, hardware and the live menu | In progress | — |
+| S9c.6a Compare generated two-axis SFNT, WOFF and WOFF2 in a local root and frame gallery | Verified in QEMU | — |
+| S9c.6b Recheck the pinned Symbols face and cost of alternating layouts and instances | Verified locally | — |
+| S9c.6c Run hosted, native and guest regression checks including page exit and sync | Local suites passed, full census and extended coverage open | — |
+| S9c.6d Verify the gallery and signed-in menu on hardware including actions and reopening | Pending hardware | — |
+| S9c.6e Release process-lifetime Canvas test state before checking the gallery heap. ADDED 2026-12-29 because the resolver rebuild reproduced the same final count failure on the parent branch | Heap check passed, eight pixel buffers identical | — |
 
 ### Booked
 
@@ -2792,7 +2807,7 @@ costs are outside the timing.
 | `font-variant: small-caps` | 6 declarations on 2 census hosts: a face's small capitals, or capitals made smaller, split a run by case at another size | a page whose small capitals matter |
 | Synthetic bold and oblique (04-web-faces) | a family with only a regular face draws its bold regular | a page that asks a weight its faces lack and looks wrong for it |
 | Weights between 400 and 700, and `font-stretch` | the resolver is asked bold or not; stretch, first in Fonts 4's order, is not read | a page whose 300 or 500 or condensed face matters |
-| Variable fonts (`fvar`) | Yonder uses the static opener. Twelve census faces are variable. | [S9c](VARIABLE_FONTS.md) covers the Google profile menu's Google Symbols face (`FILL` axis). |
+| Variable fonts (`fvar`) | The web opener accepts the TrueType variation profile. Twelve census faces are variable. | [S9c](VARIABLE_FONTS.md) covers the Google profile menu's Google Symbols face (`FILL` axis). |
 | Font collections | The backend accepts single faces. | A page that requires a collection. |
 | `font-display` honoured — `block` and `optional` | yonder swaps every face (above) | a page that is worse for it |
 | Ligatures beyond the [Western GSUB profile](TEXT_LIGATURES.md) | Static Material Icons works through `rlig`. Contextual rules, lookup flags and script-specific shaping are outside this profile | a face requiring those rules |
@@ -2831,7 +2846,7 @@ laid out before it was shown laid out again on screen to learn its
 faces, with a linked sheet's face resolved against the sheet; style then
 weight choosing the one face each ask wants, italic falling to normal; a
 composite's latest rules all wanted, later first; a range the text does
-not meet not fetched and one it meets fetched; `woff2-variations` skipped
+not meet not fetched and one it meets fetched; an unknown format skipped
 and `woff2` selected; a failed file on the record and the next source wanted; bytes the
 engine refuses failing too; at most four files out; eight faces and a
 name written twice still one list a layout takes; another page drawing
@@ -2860,7 +2875,7 @@ metrics and rendered coverage with the original faces.
 Brotli's and FreeType's fuzzing upstream (OSS-Fuzz) is support, not the
 proof. In the guest, `tools/pages/pile3-fonts.html` (its fonts put beside it by
 `tools/pages/fonts.sh`): a `.otf`, a `.woff`, a face in two
-`unicode-range` halves, a variable source passed over, two WOFF2 faces, a face never
+`unicode-range` halves, an unknown format passed over, two WOFF2 faces, a face never
 served, a range the page never uses, a family with no face and the
 system's own family by name, each beside its name; then danlegt and a Google
 Fonts page on the P5, by yonder's own agent (S9a) and the Chrome preset

@@ -83,6 +83,7 @@ struct os64_text_run {
     text_image **images;
     os64_font_pos_t cell_advance, cell_ascent, cell_height;
     os64_text_encoding_t encoding;
+    os64_font_status_t plan_reason;
 };
 typedef struct {
     size_t end;

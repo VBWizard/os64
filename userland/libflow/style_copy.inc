@@ -2,7 +2,7 @@
  * sharing within the new arena; no pointer into the old tree is retained. */
 // Size changes require reviewing both the copy and equality inventories.
 // This tripwire does not replace checking pointer fields in a same-size edit.
-_Static_assert(sizeof(flow_style_t) == 1552, "review style copy/equality fields");
+_Static_assert(sizeof(flow_style_t) == 1576, "review style copy/equality fields");
 typedef struct { void *data; size_t bytes; } FCopySlice;
 typedef struct { FArena *arena; FMap slices; size_t bytes; bool budget; } FStyleCopy;
 static void *style_copy_bytes(FStyleCopy *c, const void *from, size_t bytes, bool *fresh)
@@ -94,6 +94,7 @@ static bool style_copy_value(FStyleCopy *c, flow_style_t *s)
         if(!s->field)return false; \
     } else fresh=false; \
 } while(0)
+    COPY(variations,s->nvariations);
     COPY(features,s->nfeatures);
     COPY(family.names,s->family.count);
     if(fresh)for(uint32_t i=0;i<s->family.count;i++) {
@@ -303,6 +304,7 @@ bool f_style_equal(const flow_style_t *a,const flow_style_t *b)
 // apart, by what they hold).
 static void style_flat(flow_style_t *x,flow_style_t *y)
 {
+    x->variations=y->variations=NULL;
     x->features=y->features=NULL;
     x->family.names=y->family.names=NULL;
     x->family.written=y->family.written=NULL;
@@ -369,6 +371,7 @@ static bool style_lists_equal(const flow_style_t *a,const flow_style_t *b)
     if(!style_bytes_equal(a->transitions.delay,b->transitions.delay,(size_t)(a->transitions.ndelay)*sizeof(*a->transitions.delay)))return false;
     if(!style_bytes_equal(a->transitions.easing,b->transitions.easing,(size_t)(a->transitions.neasing)*sizeof(*a->transitions.easing)))return false;
     if(!style_bytes_equal(a->transitions.allow_discrete,b->transitions.allow_discrete,(size_t)(a->transitions.nbehavior)*sizeof(*a->transitions.allow_discrete)))return false;
+    if(!style_bytes_equal(a->variations,b->variations,a->nvariations*sizeof(*a->variations)))return false;
     if(!style_bytes_equal(a->features,b->features,a->nfeatures*sizeof(*a->features)))return false;
     for(uint32_t i=0;i<a->family.count;i++) {
         flow_family_name_t u=a->family.names[i],v=b->family.names[i];

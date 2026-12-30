@@ -109,7 +109,7 @@ static os64_font_status_t prepare_span(os64_text_run_t *r, size_t at, text_clust
         if (st==OS64_FONT_MISSING) break;
         if (st!=OS64_FONT_OK) return st;
         if (!count) {
-            st=lig_plan(font,mask,&plan);
+            st=lig_plan(font,mask,&plan,&r->plan_reason);
             if (st!=OS64_FONT_OK) return st;
             span->font=font;
             if (!plan || !(plan->starters[(id>>6)&3] & (1ull<<(id&63)))) {
@@ -314,6 +314,11 @@ os64_font_status_t os64_text_layout_features(os64_text_context_t *c, const uint8
 fail:
     os64_text_run_release(r);return status;
 }
+os64_font_status_t os64_text_run_plan_reason(const os64_text_run_t *r)
+{
+    return r?r->plan_reason:OS64_FONT_BAD_ARGUMENT;
+}
+
 os64_font_status_t os64_text_run_view(const os64_text_run_t *r, os64_text_run_view_t *out)
 {
     if (out) *out=(os64_text_run_view_t){0};
