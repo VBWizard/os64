@@ -442,7 +442,7 @@ in `ligatures.html` showed the same four icons. In `pile3-fonts.html`
 the WOFF2 rows matched their controls and the deliberate missing.ttf
 case accounted for the fetch failure. Yonder and sync both exited
 zero after each page. These galleries exercise static selection.
-Live variable selection in the signed-in menu still needs hardware verification.
+The effective face and axes in the signed-in menu still need a retained run on hardware.
 
 ## S9c.4 · From CSS to a design vector
 
@@ -613,9 +613,15 @@ sizes and colors from left to right.
 In a separate local page using the original v478 file, the names for
 settings, home, search, favorite and account_circle rendered as icons.
 The retained root samples reported Google Symbols 24pt, joined ASCII,
-FILL 0 and 1. The frame
-reported the same face with FILL 1. Keep that file outside the tree.
-The signed-in menu needs a separate hardware check.
+FILL 0 and 1. The frame reported the same face with FILL 1. Keep that
+file outside the tree.
+
+The signed-in Google profile menu passed visual inspection on hardware.
+The visible rows showed distinct icons aligned beside their labels,
+including the history clock, the bookmarks and the settings gear.
+No icon names appeared as text. A retained run is still needed to confirm
+the live face and axis values. Menu actions and reopening remain to be
+checked.
 
 A guest with networking and the project’s Mozilla roots loaded
 LigatureSymbols-2.11.woff (62,636 bytes). Yonder and sync exited with
