@@ -1000,8 +1000,8 @@ mutants = [
      '        return r->has_block && keyframes_name(r, &name, &len) ? GARB_RULE_KEYFRAMES : GARB_RULE_NONE;',
      '        (void)name;\n        (void)len;\n        return r->has_block ? GARB_RULE_KEYFRAMES : GARB_RULE_NONE;', WRITERS),
     ('kind-a-face-reads-no-src', CASCADE,
-     '{"font-family", "src", "font-weight", "font-style", "unicode-range"}',
-     '{"font-family", "font-weight", "font-style", "unicode-range"}', WRITERS),
+     '{"font-family", "src", "font-weight", "font-style", "unicode-range", "font-variation-settings"}',
+     '{"font-family", "font-weight", "font-style", "unicode-range", "font-variation-settings"}', WRITERS),
     # The placeholder's prefixed name is the placeholder (FORMS_PAINT.md's
     # P2), written back as it was named.
     ('the-prefixed-placeholder-is-unknown', SELECT,

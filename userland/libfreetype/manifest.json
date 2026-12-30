@@ -104,6 +104,126 @@
       "upstream_commit": "",
       "subject": "[os64] Decode static WOFF2 with the engine allocator",
       "sha256": "7986e459899263a67f8a106ef9da87ebb367ea34e4c9262ce6aeaa7b6be60baf"
+    },
+    {
+      "file": "0015-os64-woff2-metrics.patch",
+      "upstream_commit": "",
+      "subject": "[os64] Bound WOFF2 horizontal metrics and pass TrueType variation tables",
+      "sha256": "80639fdd504df4e49641527126da9d67b896301a7676ad15fcea307ceb181253"
+    },
+    {
+      "file": "0016-gx-0d45c7f.patch",
+      "upstream_commit": "0d45c7f1911bc6db0bf072eea0c8cdccd77bc6b3",
+      "subject": "[PATCH] [truetype/GX] Fix signed overflow.",
+      "sha256": "379462a8059c961e3310f31ac6c72cf3bf726cda9fa6e51fb2e834e567590934"
+    },
+    {
+      "file": "0017-gx-6d9fc45.patch",
+      "upstream_commit": "6d9fc45fc4bca8aef0b8f65592520673638c3334",
+      "subject": "[PATCH] * src/truetype/ttgxvar.c (tt_delta_shift): Use unsigned",
+      "sha256": "57640168e3d472623e0593bae03de09656394ca8009130bd7a2215a70da6715f"
+    },
+    {
+      "file": "0018-gx-5178bdc.patch",
+      "upstream_commit": "5178bdc2af099c38d1ca6588904ed7d9ba3f849f",
+      "subject": "[PATCH] [sfnt] Correctly handle HVAR/VVAR advance values for named",
+      "sha256": "f3643dcaa59c8be367fe97529fec67826feb65426e24c1c50fd3f6dcd286cdaa"
+    },
+    {
+      "file": "0019-gx-032c3c5.patch",
+      "upstream_commit": "032c3c5c80a8fc2aad8258a13526dfcbcc0d8dce",
+      "subject": "[PATCH] [truetype] Fix dangling `blend` pointer after failed 'gvar'",
+      "sha256": "9bfb2d3f8aa7c1615c72bc90140194706a6752f1a0f97200ca6b7073bdb02c16"
+    },
+    {
+      "file": "0020-gx-504159f.patch",
+      "upstream_commit": "504159f2735e26d36f1f87e600d245e1f559f9de",
+      "subject": "[PATCH] * src/truetype/ttgxvar.c (ft_var_load_gvar): Fix memory leak.",
+      "sha256": "19fc746519a945ae8db9a6bee1ea7145a0d34af07c18122c494dc8dc226ac6c4"
+    },
+    {
+      "file": "0021-gx-5a0ff8f.patch",
+      "upstream_commit": "5a0ff8f2ed3ab41f8e69f0fea5f320481c6bef86",
+      "subject": "[PATCH] * src/sfnt/sfobjs.c (sfnt_init_face): Initialize `fvar_len`.",
+      "sha256": "a579e1689058952418cd13bbae923ec7f1bbdb482da4f03b711407f694476f9a"
+    },
+    {
+      "file": "0022-gx-f0d3620.patch",
+      "upstream_commit": "f0d362050dc8ab0c781ab2a9295f98adec00467d",
+      "subject": "[PATCH] [truetype] Discard the blend if `TT_Get_MM_Var` fails to set",
+      "sha256": "1cbc81884bea0a967a9ac83c511f1ead77053cef34c2c2c7548d77e52c115221"
+    },
+    {
+      "file": "0023-gx-73f1d0f.patch",
+      "upstream_commit": "73f1d0f51e215671b23e7f5c6d79d4d764fb0c7f",
+      "subject": "[PATCH] [truetype] Don't leave a half-loaded delta-set index map",
+      "sha256": "ddaf4bec50074f0cd24618371493b01b4fbcaca6be23b2119fa214edfc1ac672"
+    },
+    {
+      "file": "0024-gx-a1b8f76.patch",
+      "upstream_commit": "a1b8f761665dd5f746cd25a8a076f71a0c7a87a1",
+      "subject": "[PATCH] [truetype] Fix crash after a failed allocation of blend",
+      "sha256": "a6419c74f2507f7190c8ba1f0abaccac77ca9857dca05beda0f4655e8db05714"
+    },
+    {
+      "file": "0025-gx-teardown.patch",
+      "upstream_commit": "a69e39ad9ed44818ca316683f6984d25b2a7492b",
+      "subject": "[PATCH excerpt] Use the blend axis count in tt_done_blend",
+      "sha256": "9de830efd98a900fff9b05ace7bf609d0d8a1e6343251547b37ae1ca5b5c4fe0"
+    },
+    {
+      "file": "0026-autofit-reverse-charmap-f293db2.patch",
+      "upstream_commit": "f293db217bdaca0b3b137b7034ab268b3efcb972",
+      "subject": "[PATCH] [autofit] Handle a missing reverse character map.",
+      "sha256": "f1ca61fdb01602836269c8c33f1f9c7f4b8d9d815961f4dde396720f23c00aca"
+    },
+    {
+      "file": "0027-tt-interp-7974be7.patch",
+      "upstream_commit": "7974be74d8b5a2fbf99aa88f0461d1f80af51cee",
+      "subject": "[PATCH] * src/truetype/ttinterp.c (Ins_IUP): Use unsigned counter.",
+      "sha256": "7157b8fa39669e529d0c01e3e7f49341a5aa71176634c4495919b6c79540a0a3"
+    },
+    {
+      "file": "0028-tt-interp-1803559.patch",
+      "upstream_commit": "1803559c4ee407d0bcbf2a67dbe96690cee869d2",
+      "subject": "[PATCH] * src/truetype/ttinterp.c (Ins_SHZ): Fix the range limit.",
+      "sha256": "c70a45b1b3c82f4d027ed0f2613f6c5251ce42d2db4f64a7dea00f40259c6f56"
+    },
+    {
+      "file": "0029-tt-interp-7d600a0.patch",
+      "upstream_commit": "7d600a022e1d813e85a8c94ffd395f6135872267",
+      "subject": "[PATCH] * src/truetype/ttinterp.c (Ins_SHZ): Fix the range limit",
+      "sha256": "77243a08f7a710b997cbe1bbfb3afe8ce35a8b43e9b56a0a84f3b18bee829139"
+    },
+    {
+      "file": "0030-tt-interp-6d0ae3a.patch",
+      "upstream_commit": "6d0ae3ae94e4d77d5fb89fe92628300b347c7b64",
+      "subject": "[PATCH] [truetype] Fix SHZ according to specifications.",
+      "sha256": "4f03908dc48f6c6b7a0c2eab8445d22eebfaeb5fe719510f53afbdde742c3642"
+    },
+    {
+      "file": "0031-tt-interp-287206a.patch",
+      "upstream_commit": "287206a96b200f9ab048bb0d83a4dbab8766b9f8",
+      "subject": "[PATCH] * src/truetype/ttinterp.c (Ins_WCVTF): Add missing CVT",
+      "sha256": "310a9a56b4199a62d8a289e7ae5780be6776599979ca2b052fb52a70b85464f1"
+    },
+    {
+      "file": "0032-tt-gs-12f5eb3.patch",
+      "upstream_commit": "12f5eb32aedb3e27d47c22b0447dc4363703ed94",
+      "subject": "[PATCH] [truetype] Fix GS leaks when prep is missing.",
+      "sha256": "2ebd514be5880b61c19c984e62c2426af66923776da62436c65f3991f6cc2c4d"
+    },
+    {
+      "file": "0033-gx-cvt-f239e09.patch",
+      "upstream_commit": "f239e09ac146992c235a56479829f4ee13b9ddc9",
+      "subject": "[PATCH] [truetype] Fix crash after a failed reload of the 'cvt'",
+      "sha256": "e3f2961553988575212b520435f21fb233048b32ac7c7300a5298c920a075507"
+    },
+    {
+      "file": "0034-base-fthash-99aa453.patch",
+      "upstream_commit": "99aa4530326a9a5387cffa1b1acb6b62ca594511",
+      "subject": "[PATCH] * src/base/fthash.c: Handle allocation failures.",
+      "sha256": "3e69f6768571f62c90c860cd390e51a0cd48fe97cb0741a2772196322491a962"
     }
   ],
   "files": {
@@ -235,7 +355,7 @@
     "src/autofit/afhints.h": "1efd0ff9c7b110097598510834ccc6a721ed9bfcb434b0c2f42f932e25eb1e28",
     "src/autofit/afindic.c": "554e25a2a329bed7e5570b63357f43ec74e38b3bd455cba5c5eea5e17517de24",
     "src/autofit/afindic.h": "653db1a786ec97c7437fee306ed6f5cf69de9beae04f2f442920744600b648ec",
-    "src/autofit/aflatin.c": "2a9ef79d5c4a936505e0fd6417ae115e43463d7002ad07eb2fe31ceb7675c519",
+    "src/autofit/aflatin.c": "749d36a805612039adfc2db0f5dfc28261cd3afd5566f5b6e740885ecd1c0065",
     "src/autofit/aflatin.h": "02f973545981ff89066a8a5a382c0588eff0b54f7648e95999d4b8c17bfe930c",
     "src/autofit/afloader.c": "ba8bbf5ae52538474336cd000fadfdaab1ae5ae22c5ea3ccef199a7a9be574f6",
     "src/autofit/afloader.h": "8a93cd0c31fd5ece8d3b6ebe24e10a857a426ead708f921eb6669720c1850723",
@@ -278,7 +398,7 @@
     "src/base/ftgloadr.c": "66265634a5fd49d05c53f22c535f6cd8d774028ee6693babb20dde35bfcf75d4",
     "src/base/ftglyph.c": "0420bd19c41022b017e232ecf5aca3b5907642bc214d57b49da3604ee8afd34e",
     "src/base/ftgxval.c": "ccc12a9c0b928dcf1465c07f331b6754602b0059c31e0c1236634489b6c18153",
-    "src/base/fthash.c": "693e5a54b3ce30140975a94a3369dbe706eb1f280c69e80da426d39cc45b94ef",
+    "src/base/fthash.c": "185cf39bc1fdd37c79b392eaf98b7577ccde1fca7023ced09f38fcc8b31ad044",
     "src/base/ftinit.c": "a612a0b7a3c769bc7ac48b2c959b3ecd3c76d42f355c4c611455b56d473ea237",
     "src/base/ftlcdfil.c": "df5c9f2d63b207da730c3de39da2ee181ed5754523b3dc4ac55be57b3505d9a5",
     "src/base/ftmac.c": "3cd4271a5a2f0b237721f9ad760de9a27ce9afaf6b1e034fac1831d665ea06b2",
@@ -386,11 +506,11 @@
     "src/sfnt/sfdriver.h": "46eee079a34200896605144c2894bc5151548905c17d91f63e148bae01e68d7c",
     "src/sfnt/sferrors.h": "453e1b8a43ec939ace3c2c3048e0676cb807311e71c0d65248b9da75163e7806",
     "src/sfnt/sfnt.c": "412b93ea8bad243ac4491612872c6aafbb92bbef19263d38f0e48a93f94fcbaa",
-    "src/sfnt/sfobjs.c": "056d76df3c5b2cd45f761ce7f4c81d773f5b960c570af4ac6d3ce78b22212de6",
+    "src/sfnt/sfobjs.c": "85ea4b4213c12b6338ae62350c07cca983b4e2606888855a1362b4132d7ad495",
     "src/sfnt/sfobjs.h": "c7e0618c98517a2f1b3ee2977e55b0259fbf6cc3428b809315a96a0e285c28b5",
     "src/sfnt/sfwoff.c": "ee0309112a0e061f2ec60d2d52976c76a881165f36ea1cbc0ed8e1faa8281717",
     "src/sfnt/sfwoff.h": "72cefae962d22b84c06d3a3e4a52c1fbd5fed00484c72b12e730fa431c47fdd8",
-    "src/sfnt/sfwoff2.c": "8151c0f6b5cc9e2eaacfea096842830c93b6fc2ac0de4cd7d546683136cb123b",
+    "src/sfnt/sfwoff2.c": "70a6ac2c5a2ae2a01ec08e5e560ce9cdce5d3320c3d18f843c87f6c2b4268e0e",
     "src/sfnt/sfwoff2.h": "c2d7b11d8e9807c03437a6caf435c5bb4c92e7d7e5a2ecf02a6d42945655b4ef",
     "src/sfnt/ttbdf.c": "2bc05bcbb0805b586c96aa3ec4eb0efbbf9106dcac61e8d3d72552a1ed5d1659",
     "src/sfnt/ttbdf.h": "b46ba30c5321778e1b27e00aac77e6473a967132b4608befbcaaac32479c60d4",
@@ -407,7 +527,7 @@
     "src/sfnt/ttkern.h": "2a5c5417c053b12e8ce9b5b32e58449b34c5b8260e4182f0cb63ee8e6529069f",
     "src/sfnt/ttload.c": "7336ee8e93002611016976208dc92b55da6eb16cc03b08be8a678e3252394eb7",
     "src/sfnt/ttload.h": "9fd2d4dee6dbf4c80e2830c41cf0f485982691406568bd9f08c841fa8830537f",
-    "src/sfnt/ttmtx.c": "65c7522ff2188b4a8c665beebdb6e6ccde8496f6ab480bc1af740aaecd981e2f",
+    "src/sfnt/ttmtx.c": "337a7f119b5328875595aad5c88a6c780060bf7f75ec1ee247651337bbca60b2",
     "src/sfnt/ttmtx.h": "a7c4d3dc26984cf67546715c8fe51d5501799a2f0fd78ab192ac229ad1ee01d8",
     "src/sfnt/ttpost.c": "9d8b3d635e819e2278d0cab60641b95f6795e0b19877e42b3eb130c8f706180c",
     "src/sfnt/ttpost.h": "74ed451e01c3d22fa86bd21c220e207fad07f400c9844f3068d2e0fa4fc8636a",
@@ -433,13 +553,13 @@
     "src/truetype/tterrors.h": "6bda477a55a95d767c2f9873c044b8b31465523e9c4b890333206d312c146fae",
     "src/truetype/ttgload.c": "0c0d584e998a4c8a5d1c8f898e18d59bdd63e64eef10e199d66a2bb049914cf2",
     "src/truetype/ttgload.h": "41a553dc85431295de605e67785ba9b11ffdc67cbeceade458332985027b9652",
-    "src/truetype/ttgxvar.c": "b5ca576f480437e59f84a31ba2b569c7aadd31871f608034f6ea576340b88e10",
+    "src/truetype/ttgxvar.c": "3a24d13a4af938df701d296a885975a1a56e8a5940ba89b2ff718e373cb3ed0d",
     "src/truetype/ttgxvar.h": "23b382b73de0dd46e278c4c6dfbbed6692d250d50d3f1f152f9b8d45e34b60eb",
-    "src/truetype/ttinterp.c": "13374528272f5ff53f543950bfdf0aa5cc8a10eb19d2755fa770ec9e061ddb02",
+    "src/truetype/ttinterp.c": "6bbb4bafc0164e96672e8cb87cfe00c061ff56cdd6f004615c8c036aec139c46",
     "src/truetype/ttinterp.h": "210e2af9d4daa7275befba59a7c2611613796dd8aa3a30a888901631ad14e532",
-    "src/truetype/ttobjs.c": "c381554e81a00f9d5c430e7c51e1d6c289958867426b021a6165eb12b451922d",
+    "src/truetype/ttobjs.c": "d2bfd7aa46dc71f7cbf9b42cea354c99edb4b9a1aab6c3f813f1442544e1288a",
     "src/truetype/ttobjs.h": "b7a1be06a29341d7c525fbeb663d09fc4a265dfb155323b80bb88ad8b19b70ae",
-    "src/truetype/ttpload.c": "668c9627c4634bbb11a6a4f0b616be19826c7ee22af545c45cf5a8dbb90514d7",
+    "src/truetype/ttpload.c": "6b13fcaa9c3168a86a0105e26753f27a18e463f3df2e349f7565cf299f610da9",
     "src/truetype/ttpload.h": "75a23ba770d230c894ecea0c2eabe2dac892b151d0ee1560c5fe75227f02667c"
   }
 }

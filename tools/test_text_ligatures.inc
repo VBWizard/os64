@@ -83,7 +83,7 @@ static void ligature_limits(const os64_font_face_options_t *fo)
 
     // Expand the first set using repeated offsets. Count each reference
     // even though the underlying bytes are shared.
-    const unsigned cases[][2]={{8193,2},{1025,64},{1,65},{1024,64}};
+    const unsigned cases[][2]={{16385,2},{2049,64},{1,65},{2048,64},{16384,2}};
     for (size_t i=0;i<sizeof(cases)/sizeof(*cases);i++) {
         unsigned n=cases[i][0],depth=cases[i][1],at=104+2*n,len=at+2+2*depth;
         memcpy(p,lig_file,104);
@@ -101,7 +101,7 @@ static void ligature_limits(const os64_font_face_options_t *fo)
         CHECK(!os64_text_font_open(c,p,len,fo,&f));
         char word[4096+1];memset(word,'i',4096);word[4096]=0;
         os64_text_run_t *r=shaped(f,word,1);
-        CHECK(r->view.glyph_count==64 && r->view.glyphs[63].byte_begin==4032);
+        CHECK(r->view.glyph_count==4096/depth && r->view.glyphs[4096/depth-1].byte_begin==4096-depth);
         os64_text_run_release(r);os64_text_font_release(f);
     }
     free(p);
@@ -119,7 +119,7 @@ static void ligature_cases(void)
     os64_text_layout_t o={.fonts=&font,.font_count=1,.tab_interval=512};
     os64_text_run_t *r=NULL;
     const uint8_t word[]="iWiW";
-    CHECK(os64_text_layout_features(c,word,4,&o,4,&r)==OS64_FONT_BAD_ARGUMENT && !r);
+    CHECK(os64_text_layout_features(c,word,4,&o,8,&r)==OS64_FONT_BAD_ARGUMENT && !r);
     o.encoding=OS64_TEXT_CP437;o.cell_advance=512;
     CHECK(os64_text_layout_features(c,word,4,&o,1,&r)==OS64_FONT_BAD_ARGUMENT && !r);
     o.encoding=0;o.cell_advance=0;

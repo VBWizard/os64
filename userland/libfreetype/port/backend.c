@@ -38,6 +38,7 @@
 #include <freetype/ftsystem.h>
 #include <freetype/ftoutln.h>
 #include <freetype/ftbbox.h>
+#include <freetype/ftmm.h>
 #include <freetype/ftmodapi.h>
 #include <freetype/ftsnames.h>
 #include <freetype/tttables.h>
@@ -708,10 +709,224 @@ static void face_widths( FT_Face ft, os64_font_face_t *face )
 }
 
 
-static os64_font_status_t face_open( os64_font_engine_t *engine,
+/* The GX driver inspects fvar during FT_New_Memory_Face. Classify the
+ * directory before dispatch, including on the legacy static-only path.
+ * Static files retain the driver's directory tolerance. */
+typedef struct {
+    const uint8_t *p;
+    size_t len;
+} axis_table;
+
+static uint16_t axis_u16( const uint8_t *p )
+{
+    return (uint16_t)( p[0] << 8 | p[1] );
+}
+
+static uint32_t axis_u32( const uint8_t *p )
+{
+    return (uint32_t)axis_u16( p ) << 16 | axis_u16( p + 2 );
+}
+
+static int axis_tag_valid( uint32_t tag )
+{
+    for ( unsigned i = 0; i < 4; ++i, tag >>= 8 )
+        if ( (tag & 255) < 32 || (tag & 255) > 126 )
+            return 0;
+    return 1;
+}
+
+static os64_font_status_t check_avar( axis_table t, unsigned axes )
+{
+    if ( !t.p )
+        return OS64_FONT_OK;
+    if ( t.len < 8 || axis_u16( t.p + 6 ) != axes )
+        return OS64_FONT_MALFORMED;
+    if ( axis_u32( t.p ) != 0x10000 )
+        return OS64_FONT_UNSUPPORTED;
+    size_t at = 8;
+    for ( unsigned i = 0; i < axes; ++i )
+    {
+        if ( t.len - at < 2 )
+            return OS64_FONT_MALFORMED;
+        unsigned count = axis_u16( t.p + at );
+        at += 2;
+        /* An axis with no map pairs keeps default normalization. */
+        if ( !count )
+            continue;
+        if ( count < 3 || count > (t.len - at) / 4 )
+            return OS64_FONT_MALFORMED;
+        int from = -16385, to = -16385, zero = 0;
+        for ( unsigned j = 0; j < count; ++j, at += 4 )
+        {
+            int x = (int16_t)axis_u16( t.p + at );
+            int y = (int16_t)axis_u16( t.p + at + 2 );
+            if ( x <= from || y < to || (!j && (x != -16384 || y != -16384)) )
+                return OS64_FONT_MALFORMED;
+            zero |= x == 0 && y == 0;
+            from = x;
+            to = y;
+        }
+        if ( !zero || from != 16384 || to != 16384 )
+            return OS64_FONT_MALFORMED;
+    }
+    return OS64_FONT_OK;
+}
+
+static os64_font_status_t check_gvar( axis_table t, unsigned axes, unsigned glyphs )
+{
+    if ( !t.p )
+        return OS64_FONT_UNSUPPORTED;
+    if ( t.len < 20 || axis_u16( t.p + 4 ) != axes ||
+         !glyphs || axis_u16( t.p + 12 ) != glyphs )
+        return OS64_FONT_MALFORMED;
+    if ( axis_u32( t.p ) != 0x10000 )
+        return OS64_FONT_UNSUPPORTED;
+    unsigned tuples = axis_u16( t.p + 6 );
+    size_t shared = axis_u32( t.p + 8 ), data = axis_u32( t.p + 16 );
+    unsigned stride = (axis_u16( t.p + 14 ) & 1) ? 4 : 2;
+    size_t end = 20 + (glyphs + 1) * stride;
+    if ( tuples > 4095 || data < end || data > t.len ||
+         ( tuples && (shared < end || shared > t.len || tuples * axes * 2 > t.len - shared) ) )
+        return OS64_FONT_MALFORMED;
+    size_t previous = 0;
+    for ( unsigned i = 0; i <= glyphs; ++i )
+    {
+        const uint8_t *p = t.p + 20 + i * stride;
+        size_t offset = stride == 4 ? axis_u32( p ) : 2u * axis_u16( p );
+        if ( offset < previous || offset > t.len - data )
+            return OS64_FONT_MALFORMED;
+        previous = offset;
+    }
+    return OS64_FONT_OK;
+}
+
+static os64_font_status_t inspect_axes( const uint8_t *bytes, size_t length,
+                                       os64_font_instance_t *instance )
+{
+    if ( length < 12 )
+        return OS64_FONT_OK;
+    unsigned count = axis_u16( bytes + 4 );
+    int variable = 0;
+    for ( unsigned i = 0; i < count && i < (length - 12) / 16; ++i )
+    {
+        uint32_t tag = axis_u32( bytes + 12 + 16 * i );
+        if ( tag == TTAG_CFF2 || tag == FT_MAKE_TAG( 'V','A','R','C' ) )
+            return OS64_FONT_UNSUPPORTED;
+        variable |= tag == TTAG_fvar;
+    }
+    if ( !variable )
+        return OS64_FONT_OK;
+    if ( !instance || (axis_u32( bytes ) != 0x10000 && axis_u32( bytes ) != TTAG_true) )
+        return OS64_FONT_UNSUPPORTED;
+    if ( count > 4095 )
+        return OS64_FONT_LIMIT;
+    size_t end = 12 + 16 * count;
+    if ( end > length )
+        return OS64_FONT_MALFORMED;
+
+    axis_table f = {0}, g = {0}, a = {0}, maxp = {0};
+    int glyf = 0, loca = 0;
+    uint32_t previous = 0;
+    for ( unsigned i = 0; i < count; ++i )
+    {
+        const uint8_t *e = bytes + 12 + 16 * i;
+        uint32_t tag = axis_u32( e );
+        size_t off = axis_u32( e + 8 ), len = axis_u32( e + 12 );
+        /* SFNT directory order makes duplicate detection linear. */
+        if ( tag <= previous || off < end || off > length || len > length - off )
+            return OS64_FONT_MALFORMED;
+        previous = tag;
+        axis_table t = { bytes + off, len };
+        switch ( tag )
+        {
+        case TTAG_fvar: f = t; break;
+        case TTAG_gvar: g = t; break;
+        case TTAG_avar: a = t; break;
+        case TTAG_maxp: maxp = t; break;
+        case TTAG_glyf: glyf = 1; break;
+        case TTAG_loca: loca = len != 0; break;
+        case TTAG_CFF: return OS64_FONT_UNSUPPORTED;
+        }
+    }
+    if ( !glyf || !loca || maxp.len < 6 || f.len < 16 )
+        return OS64_FONT_MALFORMED;
+    if ( axis_u32( f.p ) != 0x10000 )
+        return OS64_FONT_UNSUPPORTED;
+    unsigned off = axis_u16( f.p + 4 ), n = axis_u16( f.p + 8 );
+    unsigned named = axis_u16( f.p + 12 ), size = axis_u16( f.p + 14 );
+    if ( n > OS64_FONT_AXES_MAX || named > 256 )
+        return OS64_FONT_LIMIT;
+    if ( !n || off < 16 || axis_u16( f.p + 10 ) != 20 ||
+         (size != 4 + 4*n && size != 6 + 4*n) ||
+         off + 20*n + named*size > f.len )
+        return OS64_FONT_MALFORMED;
+    instance->count = n;
+    for ( unsigned i = 0; i < n; ++i )
+    {
+        const uint8_t *p = f.p + off + 20*i;
+        os64_font_axis_t *axis = &instance->axes[i];
+        axis->tag = axis_u32( p );
+        axis->minimum = (int32_t)axis_u32( p + 4 );
+        axis->def = (int32_t)axis_u32( p + 8 );
+        axis->maximum = (int32_t)axis_u32( p + 12 );
+        if ( !axis_tag_valid( axis->tag ) || axis->minimum > axis->def ||
+             axis->def > axis->maximum )
+            return OS64_FONT_MALFORMED;
+        for ( unsigned j = 0; j < i; ++j )
+            if ( instance->axes[j].tag == axis->tag )
+                return OS64_FONT_MALFORMED;
+    }
+    os64_font_status_t st = check_gvar( g, n, axis_u16( maxp.p + 4 ) );
+    return st == OS64_FONT_OK ? check_avar( a, n ) : st;
+}
+
+static os64_font_status_t select_instance( os64_font_engine_t *engine, FT_Face face,
+                                           const os64_font_setting_t *settings, size_t count,
+                                           os64_font_instance_t *instance )
+{
+    FT_MM_Var *mm = NULL;
+    FT_Fixed design[OS64_FONT_AXES_MAX], blend[OS64_FONT_AXES_MAX];
+    unsigned n = instance->count;
+    FT_Error error = FT_Get_MM_Var( face, &mm );
+    if ( error )
+        return status_for( engine, error );
+    int valid = mm->num_axis == n;
+    for ( unsigned i = 0; valid && i < n; ++i )
+    {
+        os64_font_axis_t *a = &instance->axes[i];
+        FT_Var_Axis *axis = &mm->axis[i];
+        valid = axis->tag == a->tag && axis->minimum == a->minimum &&
+                axis->def == a->def && axis->maximum == a->maximum;
+        int32_t value = a->def;
+        for ( size_t j = 0; j < count; ++j )
+            if ( settings[j].tag == a->tag )
+                value = settings[j].value;
+        a->value = value < a->minimum ? a->minimum : value > a->maximum ? a->maximum : value;
+        design[i] = a->value;
+    }
+    FT_Done_MM_Var( engine->library, mm );
+    if ( !valid )
+        return OS64_FONT_MALFORMED;
+    error = FT_Set_Var_Design_Coordinates( face, n, design );
+    if ( !error ) error = FT_Get_Var_Design_Coordinates( face, n, design );
+    if ( !error ) error = FT_Get_Var_Blend_Coordinates( face, n, blend );
+    if ( error )
+        return status_for( engine, error );
+    for ( unsigned i = 0; i < n; ++i )
+    {
+        if ( design[i] != instance->axes[i].value || blend[i] < -65536 || blend[i] > 65536 )
+            return OS64_FONT_MALFORMED;
+        instance->axes[i].normalized = (int32_t)blend[i];
+    }
+    return OS64_FONT_OK;
+}
+
+
+static os64_font_status_t open_face( os64_font_engine_t *engine,
                                      const uint8_t *bytes, size_t length,
                                      const os64_font_face_options_t *options,
-                                     os64_font_face_t **out )
+                                     const os64_font_setting_t *settings, size_t count,
+                                     os64_font_instance_t *instance, os64_font_face_t **out )
 {
     os64_font_face_t   *face;
     FT_Face             ft = NULL;
@@ -746,6 +961,10 @@ static os64_font_status_t face_open( os64_font_engine_t *engine,
     if ( length >= 4 && __builtin_memcmp( bytes, "ttcf", 4 ) == 0 )
         return OS64_FONT_UNSUPPORTED;
 
+    status = inspect_axes( bytes, length, instance );
+    if ( status != OS64_FONT_OK )
+        return status;
+
     engine->allocation_failure = OS64_FONT_OK;
     face = engine_alloc( engine, sizeof( *face ) );
     if ( face == NULL )
@@ -758,15 +977,21 @@ static os64_font_status_t face_open( os64_font_engine_t *engine,
         goto fail;
     }
 
-    /* The contract accepts static SFNT outlines. Bare CFF can synthesize a
-     * Unicode map but is outside that container profile. Variation state is
-     * not represented in face identity; bitmap-only faces have no outline
-     * for the selected renderer. */
-    if ( !FT_IS_SFNT( ft ) || ft->num_faces > 1 || has_table( ft, TTAG_fvar ) ||
+    /* Verify that the driver saw the same kind of face as the directory. */
+    int variable = instance && instance->count;
+    if ( !FT_IS_SFNT( ft ) || ft->num_faces > 1 ||
+         !!has_table( ft, TTAG_fvar ) != variable ||
+         !!FT_HAS_MULTIPLE_MASTERS( ft ) != variable ||
          has_table( ft, TTAG_CFF2 ) || !FT_IS_SCALABLE( ft ) )
     {
         status = OS64_FONT_UNSUPPORTED;
         goto fail;
+    }
+    if ( variable )
+    {
+        status = select_instance( engine, ft, settings, count, instance );
+        if ( status != OS64_FONT_OK || engine->allocation_failure != OS64_FONT_OK )
+            goto fail;
     }
 
     /* Without a Unicode map there is no way to answer the only lookup this
@@ -783,6 +1008,19 @@ static os64_font_status_t face_open( os64_font_engine_t *engine,
     {
         status = status_for( engine, error );
         goto fail;
+    }
+
+    /* The driver caches even a failed first HVAR/VVAR read and can
+     * return a successful glyph load. Trigger it while the face is
+     * private so a memory refusal discards the cached fallback too. */
+    if ( variable && (has_table( ft, TTAG_HVAR ) || has_table( ft, TTAG_VVAR )) )
+    {
+        error = FT_Load_Glyph( ft, 0, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_NO_AUTOHINT );
+        if ( error || engine->allocation_failure != OS64_FONT_OK )
+        {
+            status = status_for( engine, error );
+            goto fail;
+        }
     }
 
     face->engine = engine;
@@ -863,6 +1101,41 @@ fail:
     if ( ft != NULL )
         FT_Done_Face( ft );
     engine_free( engine, face );
+    return engine->allocation_failure != OS64_FONT_OK ? engine->allocation_failure : status;
+}
+
+
+static os64_font_status_t face_open( os64_font_engine_t *engine,
+                                     const uint8_t *bytes, size_t length,
+                                     const os64_font_face_options_t *options,
+                                     os64_font_face_t **out )
+{
+    return open_face( engine, bytes, length, options, NULL, 0, NULL, out );
+}
+
+static os64_font_status_t face_open_instance( os64_font_engine_t *engine,
+                                     const uint8_t *bytes, size_t length,
+                                     const os64_font_face_options_t *options,
+                                     const os64_font_setting_t *settings, size_t count,
+                                     os64_font_instance_t *instance, os64_font_face_t **out )
+{
+    if ( out ) *out = NULL;
+    if ( instance ) *instance = (os64_font_instance_t){0};
+    if ( !instance || !out || (count && !settings) )
+        return OS64_FONT_BAD_ARGUMENT;
+    if ( count > OS64_FONT_AXES_MAX )
+        return OS64_FONT_LIMIT;
+    for ( size_t i = 0; i < count; ++i )
+    {
+        if ( !axis_tag_valid( settings[i].tag ) )
+            return OS64_FONT_BAD_ARGUMENT;
+        for ( size_t j = 0; j < i; ++j )
+            if ( settings[i].tag == settings[j].tag )
+                return OS64_FONT_BAD_ARGUMENT;
+    }
+    os64_font_status_t status = open_face( engine, bytes, length, options, settings, count, instance, out );
+    if ( status != OS64_FONT_OK )
+        *instance = (os64_font_instance_t){0};
     return status;
 }
 
@@ -981,7 +1254,24 @@ static os64_font_status_t render( os64_font_face_t *face, uint32_t glyph_index,
     engine = face->engine;
     engine->allocation_failure = OS64_FONT_OK;
 
+    /* The autofitter measures a face, a script at a time, at the first glyph
+     * of the script it hints, and keeps the measurements on the face. A glyph
+     * it cannot load while measuring is left out and the measuring carries
+     * on, so an allocation refused in the middle leaves measurements taken
+     * from part of the face, and every later glyph hinted by them. A refused
+     * load therefore gives up what the face holds, and the next load
+     * measures again. base/ftmm.c discards them the same way when a face's
+     * coordinates change. */
     error = FT_Load_Glyph( face->ft, glyph_index, face->load_flags );
+    if ( engine->allocation_failure != OS64_FONT_OK )
+    {
+        if ( face->ft->autohint.finalizer != NULL )
+        {
+            face->ft->autohint.finalizer( face->ft->autohint.data );
+            face->ft->autohint.data = NULL;
+        }
+        return engine->allocation_failure;
+    }
     if ( error != FT_Err_Ok )
         return status_for( engine, error );
 
@@ -1172,6 +1462,7 @@ static os64_font_status_t outline(os64_font_face_t *face,uint32_t index,size_t l
     if(!face||!bounds||!glyph_index_ok(face,index))return OS64_FONT_BAD_ARGUMENT;
     face->engine->allocation_failure=OS64_FONT_OK;
     FT_Error error=FT_Load_Glyph(face->ft,index,FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP|FT_LOAD_NO_AUTOHINT);
+    if(face->engine->allocation_failure)return face->engine->allocation_failure;
     if(error)return status_for(face->engine,error);
     if(face->ft->glyph->format!=FT_GLYPH_FORMAT_OUTLINE)return OS64_FONT_UNSUPPORTED;
     FT_Outline *shape=&face->ft->glyph->outline;
@@ -1258,6 +1549,7 @@ static const os64_font_backend_t backend = {
     .glyph_release = glyph_release,
     .outline       = outline,
     .unwrap_woff2  = unwrap_woff2,
+    .face_open_instance = face_open_instance,
 };
 
 

@@ -108,9 +108,10 @@ static void text_release(void *opaque, void *memory, size_t size)
     os64_free(memory);
 }
 static os64_font_status_t fonts(void *opaque, const flow_family_list_t *families,
-    bool bold, bool italic, uint32_t px, os64_text_font_t *const **list, size_t *count,
+    flow_font_request_t request, bool italic, uint32_t px, os64_text_font_t *const **list, size_t *count,
     os64_font_face_info_t *primary)
 {
+    bool bold = request.weight >= 600 * 65536;
     (void)families; (void)bold; (void)italic; (void)px;
     GeometryPage *page = opaque;
     sample(page);

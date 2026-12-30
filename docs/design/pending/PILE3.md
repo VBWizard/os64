@@ -2618,10 +2618,11 @@ nothing until it does (booked below). The test is the whole document's,
 not the family's, so it fetches early, never late. Each face is fetched once a page, through
 the pool as a picture is, under the disk cache, from its first `src`
 yonder can read: a `format()` it cannot read is passed over unfetched
-(Fonts 4 § 4.3) — `woff2-variations` among them, since the backend
-refuses `fvar` — and a `url()` with no `format()` is fetched and known by
+(Fonts 4 § 4.3). The quoted variation format hints and
+`tech(variations)` select the [S9c profile](VARIABLE_FONTS.md).
+A `url()` with no `format()` is fetched and known by
 its signature (`wOFF`, `wOF2`, `0x00010000`, `OTTO`, `true`). A fetch
-that fails, or bytes refused (a variable font, a collection, a broken
+that fails, or bytes refused (an unsupported profile, a collection, a broken
 container), go on to the next `src`.
 
 **Where the bytes become a face.** On the WORKER, the one that fetched
@@ -2673,9 +2674,9 @@ does not become the tree's second private copy of it.
 its Brotli option off. The port builds the WOFF2 reader separately in
 `port/woff2.c`, with the adapter and patches documented in
 [UPSTREAM_REVIEW.md](../../../userland/libfreetype/UPSTREAM_REVIEW.md#woff2-source-selection-2026-12-29).
-The reader checks the single-face flavor and rejects `fvar` and `CFF2`
-in the cleartext directory before calling Brotli. This also catches a
-variable face delivered without a format hint.
+The reader checks the single-face flavor and rejects `CFF2` before Brotli.
+It retains `fvar` for the web face opener. The window opens that base at file
+defaults and shares the SFNT across the selected instances.
 
 The decoder uses `BrotliDecoderCreateInstance` with callbacks over
 `FT_Memory`. The stream must consume the compressed block and emit the
@@ -2723,7 +2724,7 @@ serve nothing else, draw their faces — S9b's page uses the preset.
 | S9b.3 Select and decode sources in Yonder and its frames | Done | #1091 |
 | S9b.4 Verify licensed fixtures, allocation recovery and native build | Done | #1091 |
 | S9b.5 Check the guest gallery and live pages on hardware | Passed | #1091 |
-| S9b.6 Test transformed `hmtx` reconstruction. ADDED 2026-12-29 because the four fixtures use untransformed metrics ([review](https://github.com/VBWizard/os64/pull/1091#discussion_r5090710110)). Check advances and side bearings for flags 1, 2 and 3, and rejection of flags 0 and a truncated array. | Deferred to variable WOFF2 | — |
+| S9b.6 Test transformed `hmtx` reconstruction. ADDED 2026-12-29 because the four fixtures use untransformed metrics ([review](https://github.com/VBWizard/os64/pull/1091#discussion_r5090710110)). Check advances and side bearings for flags 1, 2 and 3, and rejection of flags 0 and a truncated array. | Verified in S9c.2 | #1093 |
 
 The S9b guest checks use the Chrome on Windows preset. Open
 `tools/pages/ligatures.html` with the [three Material Icons copies](TEXT_LIGATURES.md#guest-page).
@@ -2753,6 +2754,62 @@ Both produced 7,098 runs, 81,751 glyphs and 197 Latin f ligatures.
 This measures layout with an open face. Network and reconstruction
 costs are outside the timing.
 
+### S9c Variable web fonts
+
+| Task | Status | PR |
+|---|---|---|
+| S9c TrueType variable instances through layout and paint, including the signed-in profile menu | In progress | #1093 |
+| S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Design accepted | #1093 |
+| S9c.1a Capture computed settings, weight matching and capability checks. ADDED 2026-12-29 because review requested browser evidence for the CSS contract | [Chrome 159 and Firefox 161 captured](VARIABLE_FONTS_CAPTURES.md) | #1093 |
+| S9c.1b Pin WPT targets and exclusions. ADDED 2026-12-29 because the shared sparse checkout omits css-fonts | [Targets pinned](VARIABLE_FONTS_WPT.md) | #1093 |
+| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | [Local checks](VARIABLE_FONTS.md#s9c2-host-evidence--2026-12-29), review fixes accepted at `9da6d97e3` | #1093 |
+| S9c.2a Exercise transformed horizontal metrics and malformed streams (S9b.6) | Verified locally | #1093 |
+| S9c.2a.1 Bound transformed metrics and read plain glyph offsets correctly. ADDED 2026-12-29 because the short and extra arrays passed and the plain outline path read the wrong fields | Verified locally | #1093 |
+| S9c.2b Revisit upstream GX changes and verify the import | Verified locally | #1093 |
+| S9c.2b.1 Backport the matching blend cleanup hunk. ADDED 2026-12-29 because an allocation denial left the axis metadata absent during cleanup | Verified locally | #1093 |
+| S9c.2c Preflight variable SFNT and add the backend instance operation | Verified locally | #1093 |
+| S9c.2c.1 Handle lazy variation metrics under memory pressure. ADDED 2026-12-29 because four denied allocations still returned an outline | Verified locally | #1093 |
+| S9c.2d Add immutable text handles, coordinate queries and lifetime tests | Verified locally | #1093 |
+| S9c.2e Verify hosted and native builds, memory pressure and real font opens | Local sample passed, census unavailable | #1093 |
+| S9c.2f Raise the static ligature limits too. ADDED 2026-12-29 because a pinned static instance carries the same name set | Verified locally | #1093 |
+| S9c.2g Keep the TrueType interpreter enabled and repair autofit recovery. ADDED 2026-12-29 because review found the documented setting disagreed with the build and retries could reuse partial measurements | Verified with `f75a2d684` | #1093 |
+| S9c.2h Restore the four range tests in the mutation harness. ADDED 2026-12-29 because review found stale source matches | Verified locally | #1093 |
+| S9c.2i Accept unmapped axes and distinguish absent from malformed `gvar`. ADDED 2026-12-29 because review identified two preflight errors | Verified locally | #1093 |
+| S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | [Local checks](VARIABLE_FONTS.md#s9c3-host-evidence--2026-12-29), accepted at `9da6d97e3` | #1093 |
+| S9c.3a Select the first supported variation record at the normalized coordinates and resolve feature replacements | Verified locally | #1093 |
+| S9c.3b Apply ordered single and ligature passes and isolate unsupported optional rclt lookups | Verified locally | #1093 |
+| S9c.3c Share bounded plans by mask and selected program, including refusal and eviction tests | Verified locally | #1093 |
+| S9c.3d Check generated cases, selection boundaries, resource limits and plan costs | Verified locally | #1093 |
+| S9c.3e Compare original Google Symbols with HarfBuzz and verify native and hosted builds | Verified locally | #1093 |
+| S9c.3f Verify the generated two-axis WOFF2 in guest texttest. ADDED 2026-12-29 to check that the native shared libraries select the same glyphs as the hosted build | Verified locally | #1093 |
+| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Reviewed with S9c.5 at `9da6d97e3`, accepted | #1093 |
+| S9c.4a Parse and serialize element settings, descriptors and weight ranges | Verified locally | #1093 |
+| S9c.4b Handle inheritance, shorthand reset, style copies, invalidation and computed lists | Verified locally | #1093 |
+| S9c.4c Carry fractional weight and endpoint samples through motion and resolver requests | Verified locally | #1093 |
+| S9c.4d Test CSS, motion and supported WPT cases | 61 focused assertions passed. See [automated checks and limitations](VARIABLE_FONTS_WPT.md) | #1093 |
+| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Reviewed with S9c.4 at `9da6d97e3`, accepted | #1093 |
+| S9c.5a Resolve settings in file order and match web rules at the requested weight | Verified locally | #1093 |
+| S9c.5b Reuse immutable handles with bounded retry and fallback | Verified locally | #1093 |
+| S9c.5c Apply format and technology hints, capabilities and source selection together | Verified locally | #1093 |
+| S9c.5d Verify root and frame selection, retained runs, diagnostics and builds | Verified locally | #1093 |
+| S9c.5e Exercise bounded retries when the cache key allocation itself fails. ADDED 2026-12-29 because the owned key can be refused before a face opens | Verified locally | #1093 |
+| S9c.6 Verify reference glyphs, layout cost, guest fixtures, hardware and the live menu | In progress | #1093 |
+| S9c.6a Compare generated two-axis SFNT, WOFF and WOFF2 in a local root and frame gallery | Verified in QEMU | #1093 |
+| S9c.6b Recheck the pinned Symbols face and cost of alternating layouts and instances | Verified locally | #1093 |
+| S9c.6c Run hosted, native and guest regression checks including page exit and sync | Local suites passed, full census and extended coverage open | #1093 |
+| S9c.6d Verify the gallery and signed-in menu on hardware including actions and reopening | Gallery and visible menu icons passed again on hardware at `10aa1e092`. Retained face and axes, actions and reopening pending | #1093 |
+| S9c.6e Release process-lifetime Canvas test state before checking the gallery heap. ADDED 2026-12-29 because the resolver rebuild reproduced the same final count failure on the parent branch | Heap check passed, eight pixel buffers identical | #1093 |
+| S9c.6f Stage the three variable fonts beside both gallery documents and share the WOFF2 with texttest. ADDED 2026-12-29 because the flat pages lot omitted nested font files on hardware | LIST and GET verified, gallery and texttest passed in QEMU | #1093 |
+| S9c.6g Check gallery font routing after installation. ADDED 2026-12-29 because a local suffix rule separated the TrueType file from the two WOFF files | Shipped routing test passed, installed gallery bytes verified after copying the TrueType fixture | #1093 |
+| S9c.6h Account for retained frame font keys and their copied ranges. ADDED 2026-12-30 because review found those allocations missing from the root count | Frame checks and four key mutations passed | #1093 |
+| S9c.6i Explain both font galleries on the pages and record the feature limits. ADDED 2026-12-30 because review found invisible setup instructions and two compatibility gaps | Updated both pages and DEBTS | #1093 |
+| S9c.6j Verify the WPT runner and record remaining coverage. ADDED 2026-12-30 to separate runner checks from the focused CSS assertions after review | Runner self-test and both profiles passed their gates, one composition discrepancy recorded | #1093 |
+| S9c.6k Check the GSUB and resolver rules with targeted mutations. ADDED 2026-12-30 for the review wrap-up | Ten mutations caught | #1093 |
+| S9c.6l Respect the Modern Web switch for CSS event delivery. ADDED 2026-12-30 because the CSS Fonts WPT run with the switch off reached an absent event prototype on both the parent and integration builds | Both DOM profiles and the two WPT switch runs passed their gates | #1093 |
+| S9c.6m Check the variable WOFF2 fixture through the text API after known variation table errors. ADDED 2026-12-30 to test rejection, optional metric fallback and clean reopening together | Four recovery cases passed | #1093 |
+| S9c.6n Recheck the retry mutations after adding root accounting. ADDED 2026-12-30 because a source match still assumed the zoom check came first | Four retry mutations caught, no newly broken matches reported | #1093 |
+| S9c.6o Compare the settled guest weight pairs and references. ADDED 2026-12-30 because the runner skips font downloads | Seven viewport comparisons and 14 face selections matched. Caret constraint on pair width recorded in DEBTS | #1093 |
+
 ### Booked
 
 | Debt | Why it waits | Trigger |
@@ -2760,7 +2817,7 @@ costs are outside the timing.
 | `font-variant: small-caps` | 6 declarations on 2 census hosts: a face's small capitals, or capitals made smaller, split a run by case at another size | a page whose small capitals matter |
 | Synthetic bold and oblique (04-web-faces) | a family with only a regular face draws its bold regular | a page that asks a weight its faces lack and looks wrong for it |
 | Weights between 400 and 700, and `font-stretch` | the resolver is asked bold or not; stretch, first in Fonts 4's order, is not read | a page whose 300 or 500 or condensed face matters |
-| Variable fonts (`fvar`) | The backend refuses them. Twelve census faces are variable. | Triggered by the Google profile menu's Google Symbols face (`FILL` axis). |
+| Variable fonts (`fvar`) | The web opener accepts the TrueType variation profile. Twelve census faces are variable. | [S9c](VARIABLE_FONTS.md) covers the Google profile menu's Google Symbols face (`FILL` axis). |
 | Font collections | The backend accepts single faces. | A page that requires a collection. |
 | `font-display` honoured — `block` and `optional` | yonder swaps every face (above) | a page that is worse for it |
 | Ligatures beyond the [Western GSUB profile](TEXT_LIGATURES.md) | Static Material Icons works through `rlig`. Contextual rules, lookup flags and script-specific shaping are outside this profile | a face requiring those rules |
@@ -2799,7 +2856,7 @@ laid out before it was shown laid out again on screen to learn its
 faces, with a linked sheet's face resolved against the sheet; style then
 weight choosing the one face each ask wants, italic falling to normal; a
 composite's latest rules all wanted, later first; a range the text does
-not meet not fetched and one it meets fetched; `woff2-variations` skipped
+not meet not fetched and one it meets fetched; an unknown format skipped
 and `woff2` selected; a failed file on the record and the next source wanted; bytes the
 engine refuses failing too; at most four files out; eight faces and a
 name written twice still one list a layout takes; another page drawing
@@ -2828,7 +2885,7 @@ metrics and rendered coverage with the original faces.
 Brotli's and FreeType's fuzzing upstream (OSS-Fuzz) is support, not the
 proof. In the guest, `tools/pages/pile3-fonts.html` (its fonts put beside it by
 `tools/pages/fonts.sh`): a `.otf`, a `.woff`, a face in two
-`unicode-range` halves, a variable source passed over, two WOFF2 faces, a face never
+`unicode-range` halves, an unknown format passed over, two WOFF2 faces, a face never
 served, a range the page never uses, a family with no face and the
 system's own family by name, each beside its name; then danlegt and a Google
 Fonts page on the P5, by yonder's own agent (S9a) and the Chrome preset

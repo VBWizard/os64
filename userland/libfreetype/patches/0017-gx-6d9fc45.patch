@@ -1,0 +1,32 @@
+From 6d9fc45fc4bca8aef0b8f65592520673638c3334 Mon Sep 17 00:00:00 2001
+From: Alexei Podtelezhnikov <apodtele@gmail.com>
+Date: Tue, 28 Apr 2026 18:56:18 -0400
+Subject: [PATCH] * src/truetype/ttgxvar.c (tt_delta_shift): Use unsigned
+ references.
+
+---
+ src/truetype/ttgxvar.c | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/truetype/ttgxvar.c b/src/truetype/ttgxvar.c
+index d4543c8..d006dab 100644
+--- a/src/truetype/ttgxvar.c
++++ b/src/truetype/ttgxvar.c
+@@ -4025,13 +4025,13 @@
+   /* modeled after `af_iup_shift' */
+ 
+   static void
+-  tt_delta_shift( int         p1,
+-                  int         p2,
+-                  int         ref,
++  tt_delta_shift( FT_UInt     p1,
++                  FT_UInt     p2,
++                  FT_UInt     ref,
+                   FT_Vector*  in_points,
+                   FT_Vector*  out_points )
+   {
+-    int        p;
++    FT_UInt    p;
+     FT_Vector  delta;
+ 
+ 

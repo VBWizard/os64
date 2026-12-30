@@ -82,12 +82,13 @@ The compiled source inventory is in `sources.mk`: the font engine plus
 `ftstroke.c`, `ftglyph.c` and `ftbitmap.c` for the geometry adapter.
 `src/base/ftsystem.c` is imported but NOT compiled: `port/ftsystem.c` replaces
 it, which is upstream's documented arrangement (`docs/CUSTOMIZE` §III).
-`base/ftbbox.c` supplies outline bounds. The port omits `ftmm.c`. `ftglyph.c` and `ftbitmap.c` satisfy the stroker's glyph-helper
+`base/ftbbox.c` supplies outline bounds. `base/ftmm.c` supplies the axis API.
+`ftglyph.c` and `ftbitmap.c` satisfy the stroker's glyph-helper
 link dependencies; the operation tables do not expose bitmap manipulation.
 
 ## Upstream fixes since the tag
 
-At review time `master` was **107 commits ahead** of the tagged commit, with
+At the initial review `master` was **107 commits ahead** of the tagged commit, with
 no newer release. Every one was read; the ones landing in code this
 configuration compiles are classified below. There are no published CVE
 identifiers for any of them in the repository, and `docs/CHANGES` for 2.14.3
@@ -100,7 +101,7 @@ would be new attack surface accepted to get fixes for old surface.
 ### Backported patches in `patches/`
 
 Upstream backports preserve the original commit SHA in their headers.
-The manifest records these patches and the local adaptation separately.
+The manifest records these patches and the local adaptations separately.
 
 | Patch | Upstream | What it fixes |
 |---|---|---|
@@ -128,7 +129,7 @@ The post-tag histories of `src/sfnt/sfwoff2.c` and `woff2tags.c` through
 December 29 showed one change, [dd5a2c3](https://github.com/freetype/freetype/commit/dd5a2c3f20cbef64106561d1c4a83da67bb92efb).
 Patch 0013 backports it. The WOFF fix `656cb77` below concerns WOFF 1.
 
-Local patch 0014 checks the signature and static single-face policy at
+Local patch 0014 checks the signature and single-face policy at
 the reader entry, uses the WOFF2 minimum directory record size, and
 runs the Brotli stream API with the engine allocator. The reader must
 consume the compressed block and fill the directory-sized buffer.
@@ -145,6 +146,69 @@ library grew from 531,064 to 720,120 bytes on the integration build,
 including the static dictionary. The two exported getters and lack of
 dynamic dependencies are unchanged.
 
+### S9c.2 TrueType variations
+
+The GX review covers the pinned modules through upstream
+[`4f3f5cb`](https://github.com/freetype/freetype/commit/4f3f5cbab74405377918fc6df3178cb741a9402b).
+The patches apply after the S9b import. Replaying 0015–0025 with zero
+fuzz reproduced the checked-in sources. `tools/import_freetype.py --verify`
+checks the sources and the patches against the manifest.
+
+| Patch | Source | Reason |
+|---|---|---|
+| 0015 | local | Pass indexed and explicit `fvar` through reconstruction. Keep the early collection and CFF2 refusals. Check transformed metric lengths, recover plain glyph bearings using `maxp`, `head` and `loca`, then seek back to the metrics. |
+| 0016 | `0d45c7f` | Avoid signed overflow in interpolation. |
+| 0017 | `6d9fc45` | Use unsigned references for delta shifts. |
+| 0018 | `5178bdc` | Correct HVAR/VVAR advances for named instances. |
+| 0019 | `032c3c5` | Clear the blend pointer on teardown after failed gvar setup. |
+| 0020 | `504159f` | Release tuple storage on failed setup. |
+| 0021 | `5a0ff8f` | Initialize the variation table length during SFNT open. |
+| 0022 | `f0d3620` | Discard a partially initialized blend on failure to obtain axis metadata. |
+| 0023 | `73f1d0f` | Discard partially read delta-set index maps. |
+| 0024 | `a1b8f76` | Publish blend state after coordinate allocation. |
+| 0025 | `a69e39a` excerpt | Use the blend's axis count during cleanup. Denying an allocation reproduced a null metadata access under UBSan. This takes the teardown hunk alone from the VARC work. |
+
+The port supplies a full vector of exactly the axis count, so excess
+coordinate handling (`5a280ec`) is unnecessary. The frame sizing changes
+(`f1f3f7d`, `8f4b128`, `7244854`, `95968bb`) concern narrower arithmetic
+or larger dimensions. The pin widens the products to 64 bits here and
+the preflight limits the axis count to 16. The axis region array fits
+in 16 × 32,768 × 6 bytes. Revisit these assumptions for another ABI.
+The port refuses avar v2 (`0436cf3`), links the TrueType MM service
+(`0de64f4`) and omits the post-tag variation caches (`2b26365`,
+`1caa16a`).
+
+### The bytecode interpreter, and a refusal inside the autofitter, 2026-12-29
+
+The interpreter runs (§ Which hinter runs), so its fixes after the pinned
+release are taken. The TrueType driver's post-tag commits through
+[`4f3f5cb`](https://github.com/freetype/freetype/commit/4f3f5cbab74405377918fc6df3178cb741a9402b)
+were read again by subject with the interpreter counted as enabled; the
+rest are refactors, native ClearType behaviour changes, and the `VARC`
+work, none taken.
+
+| Patch | Source | Reason |
+|---|---|---|
+| 0026 | `f293db2` | `autofit/aflatin.c`: a reverse character map that could not be built is `NULL`, and two lookups read through it. Refusing one allocation of a face's first autofitted glyph and rendering again reproduced it under UBSan. |
+| 0027 | `7974be7` | `truetype/ttinterp.c` `Ins_IUP`: unsigned counter. |
+| 0028 | `1803559` | `Ins_SHZ`: the range limit. |
+| 0029 | `7d600a0` | `Ins_SHZ`: the range limit, continued. |
+| 0030 | `6d0ae3a` | `Ins_SHZ` as specified. |
+| 0031 | `287206a` | `Ins_WCVTF`: copy-on-write protection for the control values. |
+| 0032 | `12f5eb3` | `truetype/ttobjs.c`: graphics state leak when `prep` is missing. |
+| 0033 | `f239e09` | `truetype/ttgxvar.c`, `ttpload.c`: crash after a failed reload of `cvt ` when a variable font's coordinates change. Reachable now that `cvar` reaches the interpreter's control values. |
+| 0034 | `99aa453` | `base/fthash.c`: a hash whose table could not be allocated is freed by walking the missing table; a failed rehash loses the old one. The autofitter's reverse character map is such a hash, and the same refusal sweep reproduced the first under UBSan. |
+
+The port does one thing of its own beside them. The autofitter measures a
+face, a script at a time, at the first glyph of the script it hints,
+leaves out what it cannot load, and keeps the result for the face's life,
+so a refusal during that glyph left every later glyph of the script hinted
+from partial measurements. `render` in `port/backend.c` discards the
+face's measurements after a refused load, as `base/ftmm.c` does when
+coordinates change, and the next load measures again.
+`tools/test_freetype_host.c` (`hinters`) refuses each allocation of such a
+glyph in turn and compares what follows with a face never refused.
+
 ### Not backported, and why
 
 | Upstream | Reason |
@@ -154,16 +218,11 @@ dynamic dependencies are unchanged.
 | `09b51e9` `Bump rendering limits` | RELAXES a bound (10 → 16 × ppem) to accommodate decorative glyphs. Not a fix; the tighter limit is the conservative choice and nothing here needs the looser one. |
 | `cbe1276` `Protect FT_LOAD_COLOR` | Unreachable: colour layers are compiled out and the backend never sets `FT_LOAD_COLOR`. |
 | `b6bcd21`, `9a4751a`, `2c041d3` (`FT_Bitmap_Blend`) | `ftbitmap.c` is linked for the stroker's glyph-helper dependencies. Neither the font nor geometry operation table calls bitmap blending. Reassess before exposing bitmap operations. |
-| `12f5eb3` (TrueType GS leak), `287206a` (`Ins_WCVTF` CVT copy-on-write), `1803559`/`7d600a0`/`6d0ae3a` (`Ins_SHZ`), `7974be7` (`Ins_IUP`) | All in `ttinterp.c`, the bytecode interpreter, which is compiled out entirely. |
-| `0d45c7f`, `6d9fc45`, `5178bda` (GX variations, HVAR/VVAR) | Variation support is compiled out. |
 | `867c296` (`sbix`), `b6c6934` (`ttbdf` OOB read) | Embedded bitmaps and the SFNT BDF table are compiled out. |
 | `3221895` (LCD clip box) | Subpixel rendering is not enabled. |
 | `50ef529` (autofit pointer wrap-around) | 32-bit only; os64 is 64-bit. |
 | `e86492e` (pfr), `a3cb585` (winfonts), `f3ca71c` (cid), `ca53609` (pcf), `0d6de69` (sdf), `e8c8c6477` (otvalid), `656cb77` (WOFF) | Modules the shipped font build does not compile. |
 | the `ttvarc`/`hvf` series, `d939d15`, `0c9b8e9` and their follow-ups | New features added after the tag; not present in the pin. |
-
-The disabled bytecode interpreter excludes the instruction-handler fixes
-listed above. The configuration rationale follows below.
 
 ### Residual risk, stated plainly
 
@@ -177,9 +236,10 @@ listed above. The configuration rationale follows below.
 - **Allocation is bounded; CPU time is not.** The engine's memory cap is
   enforced for engine allocations, and the harness proves the engine survives a
   refusal at each. Nothing here bounds how long a pathological outline can
-  spend in the rasterizer. `TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES` — upstream's
-  only work limit — governs the bytecode interpreter, which is off. Malformed
-  -input test runs use timeouts for exactly this reason.
+  spend in the rasterizer. `TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES`, upstream's
+  only work limit, stops one run of the bytecode interpreter at a million
+  instructions and bounds nothing else. Malformed-input test runs use
+  timeouts for exactly this reason.
 
 ## The configuration
 
@@ -189,7 +249,7 @@ consequences.
 
 **Off — parsers and renderers:** embedded bitmap strikes (`EBDT`/`CBDT`/`sbix`),
 colour layers (`COLR`/`CPAL`), SVG glyph documents, the SFNT `BDF` property
-table, font variations (`fvar`/`gvar`/`HVAR`/`avar`), the monochrome and SDF
+table, the monochrome and SDF
 renderers, and every standalone Type 1 / CID / PFR / Windows FON / BDF / PCF
 driver.
 
@@ -199,10 +259,12 @@ and the engine has no way to open anything), environment properties, zlib and
 LZW compression wrappers, legacy Macintosh containers and resource-fork
 guessing, the incremental-face interface, and upstream's inline assembly.
 
-**On:** SFNT + TrueType + CFF outlines, the smooth grayscale rasterizer, the
-autofitter's Latin module (which hints TrueType), the three PostScript
-helpers CFF requires (`pshinter` among them, which hints CFF), GPOS pair
-kerning alongside the legacy `kern` table, and error strings.
+**On:** SFNT + TrueType (including GX) + CFF1 outlines, the TrueType bytecode
+interpreter (which hints a TrueType face that carries instructions), the
+smooth grayscale rasterizer, the autofitter's Latin module (which hints a
+TrueType face that carries none), the three PostScript helpers CFF requires
+(`pshinter` among them, which hints CFF), GPOS pair kerning alongside the
+legacy `kern` table, and error strings.
 
 ### Three findings that shaped the configuration
 
@@ -235,50 +297,54 @@ a guarantee**, and neither table's values are ever summed with the other's:
 upstream prefers `kern` when present and falls back to GPOS, which is the
 precedence the contract asks for.
 
-### Which hinter runs, and why the interpreter is off
+### Which hinter runs
 
-**Two hinters run, split by format**, and this is worth stating exactly
-because it is easy to state wrongly:
+**Three hinters run, chosen by what the face carries**, and this is worth
+stating exactly because it has been stated wrongly:
 
-| Format | Hinted by | Affected by the interpreter switch? |
-|---|---|---|
-| TrueType (`glyf`) | the **autofitter** | yes — it is the reason |
-| OpenType/CFF | the **Adobe CFF engine** (`psaux` + `pshinter`) | **no** |
+| Face | Hinted by |
+|---|---|
+| TrueType (`glyf`) with instructions | its **own instructions**, run by the bytecode interpreter (version 40) |
+| TrueType (`glyf`) without | the **autofitter** |
+| OpenType/CFF | the **Adobe CFF engine** (`psaux` + `pshinter`) |
 
-`FT_Load_Glyph` reaches for the autofitter only when the driver has no hinter
-of its own (`ftobjs.c`, `!FT_DRIVER_HAS_HINTER( driver )`). With
-`TT_CONFIG_OPTION_BYTECODE_INTERPRETER` undefined, `ttdriver.c` sets
-`TT_HINTER_FLAG` to 0 and the TrueType driver advertises none — so TrueType
-autofits. The CFF driver sets `FT_MODULE_DRIVER_HAS_HINTER` unconditionally
-(`cffdrivr.c`) and `cffobjs.c` defaults `hinting_engine` to
-`FT_HINTING_ADOBE`, so an `.otf` is natively hinted either way. Turning the
-interpreter back on would change the TrueType half and nothing else; it
-would still be two hinters.
+With the interpreter compiled in, `ttdriver.c` advertises
+`FT_MODULE_DRIVER_HAS_HINTER`, and `FT_Load_Glyph` (`ftobjs.c`) reaches for
+the autofitter only for a TrueType face with no font program and a control
+value program of seven bytes or fewer, which is what a font shipped
+unhinted carries. DejaVu, the system's text, carries instructions; web
+fonts commonly do not. The CFF driver sets `FT_MODULE_DRIVER_HAS_HINTER`
+unconditionally (`cffdrivr.c`) and `cffobjs.c` defaults `hinting_engine` to
+`FT_HINTING_ADOBE`, so an `.otf` is natively hinted whichever way the
+interpreter is set.
 
-`OS64_FONT_HINT_NONE` is the one setting that reaches both: the backend loads
-with `FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT`, which turns off the native
-hinter and the autofitter together.
+`OS64_FONT_HINT_NONE` is the one setting that reaches all three: the backend
+loads with `FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT`.
 
-**The argument for turning the interpreter off** is parser surface and
-nothing else. It is a stack virtual machine executing instructions out of the
-font file, and it is the piece upstream fixes most often — six of the post-tag
-safety fixes in the enabled module set live in `ttinterp.c` alone, and
-skipping them is why they appear in the "not backported" table. It is not a
-consistency argument: the configuration renders TrueType and CFF through
-different hinters whichever way this switch is set.
+**The interpreter is on by ruling (Chris, 2026-12-29), and it had been on
+all along.** The port was designed with it off, for parser surface, and
+`os64_ftoption.h` undefined `TT_CONFIG_OPTION_BYTECODE_INTERPRETER`. That
+never took effect: upstream's `ftoption.h`, included first, had already
+derived `TT_USE_BYTECODE_INTERPRETER`, the name the driver and the loader
+test. So every build since the port landed has hinted instructed TrueType
+faces with their own programs, while this record said the autofitter did
+and set the interpreter's fixes aside as compiled out. The ruling keeps
+what has been on the screen, makes the header and this record say so, and
+takes the fixes. The header now fails the build if an option and its
+derived name disagree, and the host suite's `hinters` case fails if a
+fixture's instructions stop changing its glyphs.
 
-**Against it:** a well-hinted TrueType face's designer intent at small sizes
-is not honoured. This is the configuration Linux shipped for years and the
-autofitter has improved considerably since, but it is a real quality
-difference, and it is a difference BETWEEN FORMATS as well as against other
-systems — the same design as a `.ttf` and as an `.otf` will not hint
-identically here. F5 should know that before picking default faces.
+**What would reverse it** is the original argument, parser surface: the
+interpreter is a stack virtual machine executing instructions out of the
+font file, and the piece upstream fixes most often. Turning it off means
+undefining both options and both derived names, changes how every
+instructed TrueType face looks, the system's text included, and moves the
+host suite's expectations, so it is a change to make deliberately and
+judge by eye.
 
-**What would reverse it:** a side-by-side comparison at 12–16px on real
-hardware where the autofitter's rendering is judged worse. The change is one
-`#undef` removed in `port/os64_ftoption.h`; the patch list then grows
-by the `ttinterp.c` fixes listed above, which must be backported in the same
-change.
+The same design as a `.ttf` and as an `.otf` does not hint identically
+here, whichever way the interpreter is set: they go through different
+hinters.
 
 The monochrome (`raster1`) renderer is likewise absent: the contract's output
 is 8-bit grayscale coverage and nothing in os64 consumes a 1-bit mask. It is

@@ -40,3 +40,6 @@ net_capture.pcap
 # Python bytecode from running tools/*.py
 __pycache__/
 tools/pages/fonts/
+tools/pages/switch.ttf
+tools/pages/switch.woff
+tools/pages/switch.woff2

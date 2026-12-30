@@ -1,0 +1,52 @@
+From 032c3c5c80a8fc2aad8258a13526dfcbcc0d8dce Mon Sep 17 00:00:00 2001
+From: Mrmaxmeier <Mrmaxmeier@gmail.com>
+Date: Mon, 21 Sep 2026 15:47:51 +0200
+Subject: [PATCH] [truetype] Fix dangling `blend` pointer after failed 'gvar'
+ setup.
+
+Since commit a69e39ad9, `ft_var_load_gvar` creates a private blend for
+fonts with 'gvar' but no 'fvar' (VARC static component axes) and calls
+`tt_done_blend` if loading fails afterwards.  That function freed the
+blend but left `face->blend` pointing to it while the face stays alive,
+causing a heap use-after-free on the next access.
+
+Reported as
+
+  https://issues.oss-fuzz.com/issues/564162766
+
+* src/truetype/ttgxvar.c (tt_done_blend): Reset `face->blend`.
+
+* src/truetype/ttobjs.c (tt_face_done): Remove now-redundant reset.
+
+Assisted-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ src/truetype/ttgxvar.c | 3 +++
+ src/truetype/ttobjs.c  | 1 -
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/truetype/ttgxvar.c b/src/truetype/ttgxvar.c
+index fd39ecf..2b25680 100644
+--- a/src/truetype/ttgxvar.c
++++ b/src/truetype/ttgxvar.c
+@@ -5166,6 +5166,9 @@
+       FT_FREE( blend->tuplecoords );
+       FT_FREE( blend->glyphoffsets );
+       FT_FREE( blend );
++
++      /* the face may outlive its blend (e.g., after a failed setup) */
++      ttface->blend = NULL;
+     }
+   }
+ 
+diff --git a/src/truetype/ttobjs.c b/src/truetype/ttobjs.c
+index 78c2c3b..8c76e23 100644
+--- a/src/truetype/ttobjs.c
++++ b/src/truetype/ttobjs.c
+@@ -853,7 +853,6 @@
+ 
+ #ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
+     tt_done_blend( ttface );
+-    face->blend = NULL;
+ #endif
+   }
+ 

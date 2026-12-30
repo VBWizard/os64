@@ -157,6 +157,21 @@ purpose; ORIGIN.md carries each argument.
 | A 204 with `Content-Disposition: attachment`: Chrome 159 saves an empty file | Nothing is saved; the page or frame keeps its document, as at any 204 | The status says there is no content, and an empty file nobody asked for is no use to a person | libway `load.c` `way_open`; `tools/test_way_fetch_host.c` |
 | A path in a `Content-Disposition` name: Chrome 159 keeps all of it as one name, each slash made `_` (`../../etc/passwd` is `_.._etc_passwd`) | Its last part alone (`passwd`) | RFC 6266 § 4.3 says to take the last path segment; both keep the file inside the folder | `download.c` `yonder_download_name`; `tools/test_yonder_host.c` |
 
+## Variable font coordinates (S9c, 2026-12-29)
+
+For axis-dependent glyph selection use the same 16.16 blend as the
+outlines, rounding once to 2.14 after `avar` as OpenType specifies.
+HarfBuzz 8.3.0 can choose a neighboring value on finer inputs. See the
+[nonlinear sweep and its fixture](docs/design/pending/VARIABLE_FONTS_CAPTURES.md#coordinate-order).
+
+| Design 16.16 | FreeType blend 16.16 | S9c selection 2.14 | HarfBuzz 2.14 |
+|---:|---:|---:|---:|
+| −2 | −2 | 0 | 0 |
+| 1 | 2 | 1 | 0 |
+| 32,767 | 49,151 | 12,288 | 12,288 |
+| 32,769 | 49,153 | 12,288 | 12,288 |
+| 32,770 | 49,153 | 12,288 | 12,289 |
+
 ## The browser's identity (yonder, 2026-10-24)
 
 | The standard / browsers | yonder | Why | Recorded |

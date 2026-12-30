@@ -58,7 +58,10 @@ def main():
                 '-I'+str(ROOT/'userland/libfreetype/port'),'-I'+str(ROOT/'userland/libfreetype/upstream/include'),
                 *extra,'-c',str(source),'-o',str(obj)],check=True)
             objects.append(str(obj))
-        flags += ['-DTEXT_REAL']
+        sources += ['userland/apps/yonder/font_unwrap.c', 'userland/libgzip/zlib.c',
+                    'userland/libgzip/inflate.c']
+        flags += ['-DTEXT_REAL', '-I'+str(ROOT/'userland/apps/yonder'),
+                  '-I'+str(ROOT/'userland/libgzip/include')]
     subprocess.run(['cc',*flags,*[str(ROOT/s) for s in sources],*objects,'-o',str(out/'test_text')],check=True)
     result=subprocess.run([str(out/'test_text'),str(ROOT/'userland/libfreetype/fixtures')],env=os.environ)
     print('Artifacts:',out);return result.returncode

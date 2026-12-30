@@ -180,7 +180,6 @@ static const char *const kUndrawn[] = {
     "font-variant-emoji",
     "font-variant-numeric",
     "font-variant-position",
-    "font-variation-settings",
     "forced-color-adjust",
     "frame-sizing",
     "grid",

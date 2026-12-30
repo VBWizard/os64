@@ -11,6 +11,30 @@ no pinned expected values and cannot be reproduced anywhere else.
 The original TTF and OTF files retain the exact bytes from their release
 archives. The WOFF2 derivatives below use the same licences.
 
+## Generated inputs
+
+`python3 tools/fonts/make_instances.py` regenerates the original four-glyph
+test faces with fontTools 4.69.1 and Brotli 1.2.1. Their outlines are
+triangles drawn by the generator. They contain no third-party font data.
+
+- `axes.ttf` and `axes.woff2` expose `wght` then `LIFT`. The nonlinear
+  map takes 650 to 775, three quarters of the way from 400 to 900.
+  The weight controls outline width and advance. LIFT changes glyph
+  height and ascender. Independently pinning with fontTools gives
+  advances 600, 788, 850 and 450 and triangle widths 200, 388, 450
+  and 50 at weights 400, 650, 900 and 100. The ascender is 800 at
+  LIFT 0 and 900 at LIFT 1.
+- `switch.ttf`, `switch.woff` and `switch.woff2` add an `rclt` single
+  substitution. At a normalized weight of at least 0.75 and LIFT of at
+  least 0.5, A changes from glyph 1 to glyph 3. Weight 650 reaches
+  that boundary through the nonlinear map. The 624-byte guest
+  fixture `switch.woff2` has SHA-256
+  `61ff74b53bfe593b274f8c9351ecfeee471d167328ed0532e5312b4d1c6e1234`.
+- `metrics-*.woff2` use two full horizontal metrics and two trailing
+  bearings. Cases 1, 2 and 3 omit the first, second or both bearing arrays.
+  The plain case combines flag 3 with untransformed glyphs. The remaining
+  variants change flags or the inner array length before compression.
+
 ## The files
 
 | File | SHA-256 | Bytes |

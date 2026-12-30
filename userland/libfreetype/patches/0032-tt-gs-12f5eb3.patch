@@ -1,0 +1,55 @@
+From 12f5eb32aedb3e27d47c22b0447dc4363703ed94 Mon Sep 17 00:00:00 2001
+From: Alexei Podtelezhnikov <apodtele@gmail.com>
+Date: Sun, 28 Jun 2026 07:42:46 -0400
+Subject: [PATCH] [truetype] Fix GS leaks when prep is missing.
+
+* src/truetype/ttobjs.c (tt_size_run_fpgm, tt_size_run_prep): Modify
+GS only when programs have actually been executed.
+
+Otherwise, GS leaks from the last glyf program. Fixes #1443.
+---
+ src/truetype/ttobjs.c | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/src/truetype/ttobjs.c b/src/truetype/ttobjs.c
+index dc8976885..1d03fa222 100644
+--- a/src/truetype/ttobjs.c
++++ b/src/truetype/ttobjs.c
+@@ -909,15 +909,15 @@
+       error = TT_Run_Context( exec, size );
+       FT_TRACE4(( error ? "  failed (error code 0x%x)\n" : "",
+                   error ));
++
++      if ( !error )
++        TT_Save_Context( exec, size );
+     }
+     else
+       error = FT_Err_Ok;
+ 
+     size->bytecode_ready = error;
+ 
+-    if ( !error )
+-      TT_Save_Context( exec, size );
+-
+     return error;
+   }
+ 
+@@ -990,15 +990,15 @@
+       error = TT_Run_Context( exec, size );
+       FT_TRACE4(( error ? "  failed (error code 0x%x)\n" : "",
+                   error ));
++
++      if ( !error )
++        TT_Save_Context( exec, size );
+     }
+     else
+       error = FT_Err_Ok;
+ 
+     size->cvt_ready = error;
+ 
+-    if ( !error )
+-      TT_Save_Context( exec, size );
+-
+     return error;
+   }
+ 

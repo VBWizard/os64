@@ -487,14 +487,19 @@ typedef struct {
     size_t joined;
 } WebFontAsked;
 
-// One face of a file as a layout draws it: at a size and a hinting, with
-// the ranges of the rule that names it (hashed: the rule's own list is the
-// cascade's, and a new cascade is a new list of the same ranges).
+// A lookup borrows the cascade's ranges. A cached handle or refusal
+// owns a copy following the key, so it survives a cascade replacement.
 typedef struct {
     int32_t file;
     uint32_t px;
     os64_font_hint_t hint;
-    uint64_t ranges;
+    uint32_t naxes, nranges;
+    os64_font_setting_t axes[OS64_FONT_AXES_MAX];
+    const garb_unicode_range_t *ranges;
+} WebFontKey;
+
+typedef struct {
+    WebFontKey *key;
     os64_text_font_t *font;
     uint64_t used;
 } WebFontHandle;
@@ -536,12 +541,15 @@ typedef struct WebFonts {
     bool moved;
     // The bytes of the HELD files, held to WEBFONT_HELD_MAX.
     size_t held_bytes;
-    // The sizes of open files refused for room in the last layout
-    // (webfonts_size_key), and the sizes already given their one more
+    // Instances refused for room in the last layout (webfonts_size_key),
+    // and the instances already given their one more
     // layout, forgotten once a layout refuses none or the page is laid
     // out at another zoom or width, the zoom and width they were for.
-    uint64_t refused[WEBFONT_REFUSED_MAX], retried[WEBFONT_REFUSED_MAX];
+    WebFontKey *refused[WEBFONT_REFUSED_MAX], *retried[WEBFONT_REFUSED_MAX];
     int32_t nrefused, nretried;
+    // When even the key is unaffordable, share one retry for that
+    // allocation across the layout. Keep the per-instance ledger intact.
+    bool key_refused, key_retried;
     uint32_t retried_zoom;
     int32_t retried_width;
     // The table's character sets (WebFontSets), NULL in a frame's table
@@ -638,7 +646,7 @@ _Static_assert((int)FLOW_GENERIC_SERIF == (int)OS64_FONT_FAMILY_SERIF &&
 
 // The resolver (the page's web fonts, below): a style's family list,
 // answered with the page's faces of it that are open, then the system's.
-static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t page_fonts_request(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
                                      bool italic, uint32_t px, os64_text_font_t *const **list,
                                      size_t *count, os64_font_face_info_t *primary);
 
@@ -648,7 +656,7 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out);
 
 static flow_env_t s_env = {
-    .fonts = page_fonts,
+    .fonts = page_fonts_request,
     .script_effects = page_script_effects,
     .viewport_font_px = 16,
     .default_generic = FLOW_GENERIC_SERIF,
@@ -1926,8 +1934,8 @@ typedef struct Page {
     // it found no memory, so the document draws in the system's faces and
     // its layouts do not ask again. At a root, what its frames' tables hold
     // together: their files and HELD bytes, which the tree's ceiling bounds
-    // (WEBFONT_FILES_MAX, WEBFONT_HELD_MAX), and the bytes of the tables and
-    // their character sets, the number F.8's admission takes.
+    // (WEBFONT_FILES_MAX, WEBFONT_HELD_MAX), and the bytes of the tables,
+    // character sets and owned keys (including ranges) tracked for F.8.
     struct WebFonts *web;
     bool web_refused;
     int32_t frame_font_files;
@@ -2277,6 +2285,9 @@ static uint64_t font_faces_digest(const garb_font_face_t *faces, int32_t n)
         const garb_font_face_t *f = &faces[i];
         MIX_TEXT(f->family, f->family_len);
         MIX(&f->nsrc, sizeof(f->nsrc));
+        MIX(&f->weight_unclamped, sizeof(f->weight_unclamped));
+        MIX(&f->nvariations, sizeof(f->nvariations));
+        MIX(f->variations, f->nvariations * sizeof(*f->variations));
         MIX(&f->weight_min, sizeof(f->weight_min));
         MIX(&f->weight_max, sizeof(f->weight_max));
         MIX(&f->style, sizeof(f->style));
@@ -18690,7 +18701,8 @@ static bool webfonts_newly_met(WebFonts *t, Page *p, const garb_font_face_t *fac
 // with no hint is fetched and known by its signature (webfont.c).
 static bool webfonts_readable(const garb_face_src_t *s)
 {
-    static const char *const kRead[] = {"truetype", "opentype", "woff", "woff2", NULL};
+    static const char *const kRead[] = {"truetype", "opentype", "woff", "woff2",
+        "truetype-variations", "opentype-variations", "woff-variations", "woff2-variations", NULL};
     if (s->format == NULL)
         return true;
     for (int k = 0; kRead[k] != NULL; k++)
@@ -18823,40 +18835,123 @@ static int32_t webfonts_file(WebFonts *t, Page *p, bool laying, const garb_font_
     return -1;
 }
 
-static uint64_t webfonts_ranges_key(const garb_font_face_t *f)
+static double webfonts_override(uint32_t tag, double value, const garb_variation_t *settings, uint32_t n)
 {
-    uint64_t h = 1469598103934665603ull ^ (uint64_t)f->nranges;
-    for (int32_t i = 0; i < f->nranges; i++) {
-        h = (h ^ f->ranges[i].first) * 1099511628211ull;
-        h = (h ^ f->ranges[i].last) * 1099511628211ull;
+    while (n) {
+        const garb_variation_t *v = &settings[--n];
+        const uint8_t *t = (const uint8_t *)v->tag;
+        if (tag == ((uint32_t)t[0] << 24 | (uint32_t)t[1] << 16 | (uint32_t)t[2] << 8 | t[3]))
+            return v->value;
     }
-    return h;
+    return value;
 }
 
-// One size of one file with one rule's ranges, as a refusal records it.
-static uint64_t webfonts_size_key(int32_t file, uint32_t px, uint64_t ranges)
+// Canonicalize in file order. Clamp before conversion, then round the
+// signed coordinate to nearest, with a tie going to the higher value.
+static bool webfonts_size_key(WebFontKey *key, const os64_text_font_t *base,
+                              const garb_font_face_t *f, flow_font_request_t request)
 {
-    return (ranges ^ ((uint64_t)(uint32_t)file << 32 | px)) * 1099511628211ull;
+    os64_font_instance_t axes;
+    if (os64_text_font_instance(base, &axes) != OS64_FONT_OK)
+        return false;
+    key->naxes = axes.count;
+    for (uint32_t i = 0; i < axes.count; i++) {
+        const os64_font_axis_t *a = &axes.axes[i];
+        double value = a->def / 65536.0;
+        if (a->tag == 0x77676874u) { // wght
+            value = request.web_weight / 65536.0;
+            if (!f->weight_unclamped)
+                value = value < f->weight_min ? f->weight_min : value > f->weight_max ? f->weight_max : value;
+        }
+        value = webfonts_override(a->tag, value, f->variations, f->nvariations);
+        value = webfonts_override(a->tag, value, request.variations, request.nvariations);
+        double fixed = value * 65536.0;
+        int32_t v;
+        if (fixed <= a->minimum)
+            v = a->minimum;
+        else if (fixed >= a->maximum)
+            v = a->maximum;
+        else {
+            v = (int32_t)fixed;
+            if (fixed - v >= 0.5) v++;
+            else if (fixed - v < -0.5) v--;
+        }
+        key->axes[i] = (os64_font_setting_t){a->tag, v};
+    }
+    return true;
 }
 
-// A face of a READY file at `px` and `hint` with the rule's ranges, kept
-// for the layouts after this one; the least lately used goes, before the open,
-// when the table is full (a run that holds it keeps it). NULL when it
-// will not open — and
-// one refused for room (`*room`) is recorded, to ask for a layout after
-// this one (webfonts_feed).
-static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_font_face_t *f, uint32_t px,
-                                         os64_font_hint_t hint, bool *room)
+static bool webfonts_same_key(const WebFontKey *a, const WebFontKey *b)
+{
+    return a->file == b->file && a->px == b->px && a->hint == b->hint &&
+           a->naxes == b->naxes && a->nranges == b->nranges &&
+           !os64_memcmp(a->axes, b->axes, a->naxes * sizeof(*a->axes)) &&
+           (!a->nranges || !os64_memcmp(a->ranges, b->ranges, a->nranges * sizeof(*a->ranges)));
+}
+
+// Charge one allocation from creation through eviction or release. Moving
+// a refusal to the retry list transfers ownership without changing the sum.
+// Resolve the current root at each operation: a frame can move with its
+// page from the stream to the window. NULL excludes the window's own keys.
+static size_t webfonts_key_bytes(const WebFontKey *key)
+{
+    return sizeof(*key) + key->nranges * sizeof(*key->ranges);
+}
+
+static WebFontKey *webfonts_keep_key(Page *root, const WebFontKey *key)
+{
+    size_t bytes = webfonts_key_bytes(key);
+    WebFontKey *copy = os64_malloc(bytes);
+    if (copy) {
+        *copy = *key;
+        copy->ranges = (const garb_unicode_range_t *)(copy + 1);
+        if (key->nranges) os64_memcpy(copy + 1, key->ranges, bytes - sizeof(*copy));
+        if (root) root->frame_font_bytes += bytes;
+    }
+    return copy;
+}
+
+static void webfonts_free_key(Page *root, WebFontKey *key)
+{
+    if (!key) return;
+    if (root) root->frame_font_bytes -= webfonts_key_bytes(key);
+    os64_free(key);
+}
+
+static void webfonts_clear_keys(Page *root, WebFontKey **keys, int32_t *count)
+{
+    while (*count) webfonts_free_key(root, keys[--*count]);
+}
+
+static void webfonts_drop_handles(Page *root, WebFonts *t)
+{
+    while (t->nhandles) {
+        WebFontHandle *h = &t->handles[--t->nhandles];
+        os64_text_font_release(h->font);
+        webfonts_free_key(root, h->key);
+    }
+    webfonts_clear_keys(root, t->refused, &t->nrefused);
+    webfonts_clear_keys(root, t->retried, &t->nretried);
+}
+
+// A run retains its face across eviction. A refused instance can ask
+// for another layout under the bounded retry policy in webfonts_feed.
+static os64_text_font_t *webfonts_handle(Page *p, WebFonts *t, int32_t file, const garb_font_face_t *f, uint32_t px,
+                                         os64_font_hint_t hint, flow_font_request_t request, bool *room)
 {
     *room = false;
-    uint64_t key = webfonts_ranges_key(f);
+    WebFontKey key = {.file=file, .px=px, .hint=hint, .nranges=f->nranges, .ranges=f->ranges};
+    os64_text_font_t *base = t->files[file].base;
+    if (key.nranges > OS64_TEXT_RANGES_MAX || !webfonts_size_key(&key, base, f, request))
+        return NULL;
     for (int32_t i = 0; i < t->nhandles; i++) {
         WebFontHandle *h = &t->handles[i];
-        if (h->file == file && h->px == px && h->hint == hint && h->ranges == key) {
+        if (webfonts_same_key(h->key, &key)) {
             h->used = ++t->clock;
             return h->font;
         }
     }
+    Page *root = t != &s_web ? page_root(p) : NULL;
     // The table full, the least lately used goes first, so its room is
     // there for the open: a run that draws in it holds it.
     if (t->nhandles == WEBFONT_HANDLES_MAX) {
@@ -18865,24 +18960,33 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
             if (t->handles[i].used < t->handles[lru].used)
                 lru = i;
         os64_text_font_release(t->handles[lru].font);
+        webfonts_free_key(root, t->handles[lru].key);
         t->handles[lru] = t->handles[--t->nhandles];
     }
     os64_font_face_options_t o = {px, hint};
     os64_text_font_t *font = NULL;
-    os64_font_status_t st = os64_text_font_open_like(t->files[file].base, &o, (const os64_text_range_t *)f->ranges,
-                                                      (size_t)f->nranges, &font);
-    if (st != OS64_FONT_OK) {
-        // Room the trees may hold: tried again after this layout.
-        uint64_t size = webfonts_size_key(file, px, key);
-        bool known = false;
-        for (int32_t i = 0; i < t->nrefused; i++)
-            known |= t->refused[i] == size;
-        *room = st == OS64_FONT_LIMIT || st == OS64_FONT_NO_MEMORY;
-        if (*room && !known && t->nrefused < WEBFONT_REFUSED_MAX)
-            t->refused[t->nrefused++] = size;
+    WebFontKey *saved = webfonts_keep_key(root, &key);
+    if (!saved) {
+        t->key_refused = true;
+        *room = true;
         return NULL;
     }
-    t->handles[t->nhandles++] = (WebFontHandle){file, px, hint, key, font, ++t->clock};
+    const os64_text_range_t *ranges = (const os64_text_range_t *)f->ranges;
+    os64_font_status_t st = key.naxes ?
+        os64_text_font_open_instance(base, &o, ranges, key.nranges, key.axes, key.naxes, &font) :
+        os64_text_font_open_like(base, &o, ranges, key.nranges, &font);
+    if (st != OS64_FONT_OK) {
+        bool known = false;
+        for (int32_t i = 0; i < t->nrefused; i++)
+            known |= webfonts_same_key(t->refused[i], saved);
+        *room = st == OS64_FONT_LIMIT || st == OS64_FONT_NO_MEMORY;
+        if (*room && !known && t->nrefused < WEBFONT_REFUSED_MAX)
+            t->refused[t->nrefused++] = saved;
+        else
+            webfonts_free_key(root, saved);
+        return NULL;
+    }
+    t->handles[t->nhandles++] = (WebFontHandle){saved, font, ++t->clock};
     return font;
 }
 
@@ -18890,7 +18994,7 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
 // tier, then a distance in it. From 400 to 500 the weights up to 500 come
 // first, then those below, then those above 500; under 400, those below
 // first, then above; over 500, those above first, then below.
-static void webfonts_weight_rank(float w, float want, int *tier, float *dist)
+static void webfonts_weight_rank(double w, double want, int *tier, double *dist)
 {
     if (w == want) {
         *tier = 0, *dist = 0;
@@ -18913,7 +19017,7 @@ static void webfonts_weight_rank(float w, float want, int *tier, float *dist)
     }
 }
 
-static float webfonts_nearest(const garb_font_face_t *f, float want)
+static double webfonts_nearest(const garb_font_face_t *f, double want)
 {
     return want < f->weight_min ? f->weight_min : want > f->weight_max ? f->weight_max : want;
 }
@@ -18922,7 +19026,7 @@ static float webfonts_nearest(const garb_font_face_t *f, float want)
 // (webfonts_match), every face of both being the choice — a composite.
 typedef struct {
     garb_face_style_t style;
-    float weight;
+    double weight;
 } WebFontPick;
 
 // One family's faces chosen as Fonts 4 § 5.2 chooses them: its style,
@@ -18931,7 +19035,7 @@ typedef struct {
 // order. Stretch is not read. Whether the family has a face at all; the
 // choice into `*pick`, its faces told by webfonts_chosen.
 static bool webfonts_match(const garb_font_face_t *faces, int32_t n, const flow_family_name_t *name,
-                           bool italic, bool bold, WebFontPick *pick)
+                           bool italic, double want, WebFontPick *pick)
 {
     const garb_face_style_t kItalic[] = {GARB_FACE_ITALIC, GARB_FACE_OBLIQUE, GARB_FACE_NORMAL};
     const garb_face_style_t kNormal[] = {GARB_FACE_NORMAL, GARB_FACE_OBLIQUE, GARB_FACE_ITALIC};
@@ -18946,16 +19050,16 @@ static bool webfonts_match(const garb_font_face_t *faces, int32_t n, const flow_
     }
     if (style < 0)
         return false;
-    float want = bold ? 700 : 400, best = 0;
+    double best = 0;
     int best_tier = -1;
-    float best_dist = 0;
+    double best_dist = 0;
     for (int32_t i = 0; i < n; i++) {
         if (faces[i].style != order[style] ||
             !fold_eq(faces[i].family, faces[i].family_len, name->name, name->len))
             continue;
-        float w = webfonts_nearest(&faces[i], want);
+        double w = webfonts_nearest(&faces[i], want);
         int tier;
-        float dist;
+        double dist;
         webfonts_weight_rank(w, want, &tier, &dist);
         if (best_tier < 0 || tier < best_tier || (tier == best_tier && dist < best_dist))
             best_tier = tier, best_dist = dist, best = w;
@@ -18965,10 +19069,10 @@ static bool webfonts_match(const garb_font_face_t *faces, int32_t n, const flow_
 }
 
 // Whether `f` is of the family `name` and the choice webfonts_match made.
-static bool webfonts_chosen(const garb_font_face_t *f, const flow_family_name_t *name, bool bold,
+static bool webfonts_chosen(const garb_font_face_t *f, const flow_family_name_t *name, double want,
                             const WebFontPick *pick)
 {
-    return f->style == pick->style && webfonts_nearest(f, bold ? 700 : 400) == pick->weight &&
+    return f->style == pick->style && webfonts_nearest(f, want) == pick->weight &&
            fold_eq(f->family, f->family_len, name->name, name->len);
 }
 
@@ -19095,8 +19199,8 @@ static WebFonts *page_web(const Page *p)
 // (os64_font_family_open), else the generic, which comes last. A face
 // declared by another document of the tree is not in the table, so it
 // serves nothing here. The resolver opens no file: a face is
-// another size of a file the text context already holds, as the system's
-// sizes are the provider's. During layout, what served each name is on
+// an instance of a file the text context already holds. The system
+// provider supplies its own sizes. During layout, what served each name is on
 // the record (webfonts_served), and a name with neither is MISSING there:
 // the shown page's, or a page arriving (s_arriving). Frame samples
 // use retained runs without collecting these per-lookup answers. The metrics are the first font's, as
@@ -19105,12 +19209,14 @@ static WebFonts *page_web(const Page *p)
 // page_fonts at a hinting of the caller's choosing: the page's faces and the
 // system's opened at `hint` (SVG text lays out unhinted, svg.h's
 // yonder_svg_text_t says why).
-static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t page_fonts_resolve(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
                                             bool italic, uint32_t px, os64_font_hint_t hint,
                                             os64_text_font_t *const **list, size_t *count,
                                             os64_font_face_info_t *primary)
 {
     Page *p = ctx;
+    bool bold = request.weight >= 600 * 65536;
+    double want = request.web_weight / 65536.0;
     // Canvas also resolves fonts between layouts. Its owning page keeps
     // the cascade, and its table the sheet mapping, needed for relative
     // font URLs.
@@ -19155,7 +19261,7 @@ static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t 
     uint32_t nrest = 0, nserved = 0;
     for (uint32_t k = 0; k < families->count && nfaces > 0; k++) {
         WebFontPick pick;
-        if (!webfonts_match(faces, nfaces, &families->names[k], italic, bold, &pick))
+        if (!webfonts_match(faces, nfaces, &families->names[k], italic, want, &pick))
             rest[nrest++] = (os64_font_family_name_t){families->names[k].name, families->names[k].len};
         else
             served[nserved++] = (WebFontAsked){families->names[k].name, families->names[k].len, 0};
@@ -19201,18 +19307,18 @@ static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t 
     size_t nmine = 0, npending = 0, places = 0;
     for (uint32_t k = 0; k < families->count && nfaces > 0 && places < keep; k++) {
         WebFontPick pick;
-        if (!webfonts_match(faces, nfaces, &families->names[k], italic, bold, &pick))
+        if (!webfonts_match(faces, nfaces, &families->names[k], italic, want, &pick))
             continue;
         for (int32_t i = nfaces - 1; i >= 0 && places < keep; i--) {
             const garb_font_face_t *f = &faces[i];
-            if (!webfonts_chosen(f, &families->names[k], bold, &pick) || f->nranges > (int32_t)OS64_TEXT_RANGES_MAX ||
+            if (!webfonts_chosen(f, &families->names[k], want, &pick) || f->nranges > (int32_t)OS64_TEXT_RANGES_MAX ||
                 !webfonts_meet(t, f))
                 continue;
             int32_t file = webfonts_file(t, p, laying, f, i, face_use);
             if (file < 0)
                 continue;
             bool ready = t->files[file].state == WF_READY, room = false;
-            os64_text_font_t *font = ready ? webfonts_handle(t, file, f, px, hint, &room) : NULL;
+            os64_text_font_t *font = ready ? webfonts_handle(p, t, file, f, px, hint, request, &room) : NULL;
             if (ready && face_use != NULL)
                 face_use[i] |= font != NULL ? WF_USE_LISTED : room ? WF_USE_ROOM : WF_USE_REFUSED;
             if (ready && font == NULL && !room)
@@ -19271,7 +19377,7 @@ static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t 
         // answer is theirs, none in the list.
         WebFontPick pick;
         bool faced = !shown && own > 0 &&
-                     webfonts_match(faces, own, &(flow_family_name_t){nm->name, (uint32_t)nm->len}, italic, bold, &pick);
+                     webfonts_match(faces, own, &(flow_family_name_t){nm->name, (uint32_t)nm->len}, italic, want, &pick);
         webfonts_served(record, nm->name, nm->len,
                         faced ? WF_SERVED_PAGE_UNLISTED : system ? WF_SERVED_SYSTEM : WF_SERVED_NONE, primary->family);
     }
@@ -19284,6 +19390,22 @@ static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t 
         os64_free(served);
     return OS64_FONT_OK;
 }
+
+static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t *families, bool bold,
+                                            bool italic, uint32_t px, os64_font_hint_t hint,
+                                            os64_text_font_t *const **list, size_t *count,
+                                            os64_font_face_info_t *primary)
+{
+    return page_fonts_resolve(ctx, families, flow_legacy_request(bold), italic, px, hint, list, count, primary);
+}
+
+static os64_font_status_t page_fonts_request(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
+                                             bool italic, uint32_t px, os64_text_font_t *const **list,
+                                             size_t *count, os64_font_face_info_t *primary)
+{
+    return page_fonts_resolve(ctx, families, request, italic, px, OS64_FONT_HINT_NORMAL, list, count, primary);
+}
+
 static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *families, bool bold,
                                      bool italic, uint32_t px, os64_text_font_t *const **list,
                                      size_t *count, os64_font_face_info_t *primary)
@@ -19299,7 +19421,9 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
 typedef struct { const flow_style_t *seen[64]; size_t count; } FontReport;
 static bool font_request_equal(const flow_style_t *a, const flow_style_t *b)
 {
-    if (a->font_size != b->font_size || (a->font_weight >= 600) != (b->font_weight >= 600) ||
+    if (a->font_size != b->font_size || a->font_weight != b->font_weight ||
+        a->web_weight != b->web_weight || a->nvariations != b->nvariations ||
+        (a->nvariations && os64_memcmp(a->variations, b->variations, a->nvariations * sizeof(*a->variations))) ||
         a->font_style != b->font_style || a->family.generic != b->family.generic ||
         a->family.count != b->family.count) return false;
     for (uint32_t i = 0; i < a->family.count; ++i)
@@ -19324,7 +19448,7 @@ static void webfonts_public(Page *p, const flow_box_t *box, FontReport *report)
                 if (px < 1) px = 1;
                 if (px > OS64_FONT_PIXEL_MAX) px = OS64_FONT_PIXEL_MAX;
                 os64_text_font_t *const *list; size_t count; os64_font_face_info_t primary;
-                if (page_fonts(p, &style->family, style->font_weight >= 600,
+                if (page_fonts_request(p, &style->family, flow_font_request(style),
                         style->font_style == FLOW_FONT_ITALIC, (uint32_t)px,
                         &list, &count, &primary) != OS64_FONT_OK) {
                     // The record of the layout it was: the shown page's or
@@ -19367,12 +19491,12 @@ static void webfonts_move(Page *p, WebFonts *t)
 static os64_font_status_t webfonts_open(WebFontFile *w, const uint8_t *sfnt, size_t len)
 {
     os64_font_face_options_t o = {16, OS64_FONT_HINT_NORMAL};
-    return os64_text_font_open(s_faces.text, sfnt, len, &o, &w->base);
+    return os64_text_font_open_base(s_faces.text, sfnt, len, &o, &w->base);
 }
 
 static const char *webfonts_refusal(os64_font_status_t st)
 {
-    return st == OS64_FONT_UNSUPPORTED ? "a font yonder does not draw (a variable font or a collection)"
+    return st == OS64_FONT_UNSUPPORTED ? "unsupported font format or variation profile"
                                        : "would not open";
 }
 
@@ -19482,24 +19606,31 @@ static void webfonts_feed(Page *p, WebFonts *t, bool laid)
     // zoom and width (a height alone changed, a script's rebuild) forgets
     // nothing, though it may have let the room go: BROWSER_DEBTS.md.
     if (laid) {
+        Page *root = t != &s_web ? page_root(p) : NULL;
         if (p->laid_zoom != t->retried_zoom || p->laid_width != t->retried_width) {
-            t->nretried = 0;
+            webfonts_clear_keys(root, t->retried, &t->nretried);
+            t->key_retried = false;
             t->retried_zoom = p->laid_zoom;
             t->retried_width = p->laid_width;
         }
-        bool again = false;
+        bool again = t->key_refused && !t->key_retried;
+        t->key_retried |= t->key_refused;
         for (int32_t i = 0; i < t->nrefused; i++) {
             bool tried = false;
             for (int32_t j = 0; j < t->nretried; j++)
-                tried |= t->retried[j] == t->refused[i];
+                tried |= webfonts_same_key(t->retried[j], t->refused[i]);
             if (!tried && t->nretried < WEBFONT_REFUSED_MAX) {
                 t->retried[t->nretried++] = t->refused[i];
+                t->refused[i] = NULL;
                 again = true;
             }
         }
-        if (t->nrefused == 0)
-            t->nretried = 0;
-        t->nrefused = 0;
+        if (!t->key_refused && t->nrefused == 0) {
+            webfonts_clear_keys(root, t->retried, &t->nretried);
+            t->key_retried = false;
+        }
+        t->key_refused = false;
+        webfonts_clear_keys(root, t->refused, &t->nrefused);
         if (again)
             webfonts_move(p, t);
     }
@@ -19685,8 +19816,7 @@ static void webfonts_leave(void)
         os64_free(s_web.files[i].sfnt);
         os64_free(s_web.files[i].url);
     }
-    for (int32_t i = 0; i < s_web.nhandles; i++)
-        os64_text_font_release(s_web.handles[i].font);
+    webfonts_drop_handles(NULL, &s_web);
     webfonts_families_free(&s_web.families);
     webfonts_families_free(&s_web.laying);
     os64_free(s_web.files);
@@ -19773,8 +19903,7 @@ static void webfonts_table_free(Page *c)
         os64_free(w->sfnt);
         os64_free(w->url);
     }
-    for (int32_t i = 0; i < t->nhandles; i++)
-        os64_text_font_release(t->handles[i].font);
+    webfonts_drop_handles(root, t);
     root->frame_font_files -= t->nfiles;
     root->frame_font_held -= t->held_bytes;
     root->frame_font_bytes -= sizeof(*t) + (t->sets != NULL ? sizeof(*t->sets) : 0);
@@ -19875,16 +20004,9 @@ static void dt_phases(DiagText *t, const char *whose, const forced_phases_t *f)
            (unsigned long)f->copied);
 }
 
-// A weight as the rule wrote it: whole, or to two places.
-static void diag_weight(char *out, size_t cap, float w)
+static void diag_weight(char *out, size_t cap, double w)
 {
-    uint32_t hundredths = (uint32_t)(w * 100.0f + 0.5f);
-    if (hundredths % 100 == 0)
-        os64_snprintf(out, cap, "%u", (unsigned)(hundredths / 100));
-    else if (hundredths % 10 == 0)
-        os64_snprintf(out, cap, "%u.%u", (unsigned)(hundredths / 100), (unsigned)(hundredths % 100 / 10));
-    else
-        os64_snprintf(out, cap, "%u.%02u", (unsigned)(hundredths / 100), (unsigned)(hundredths % 100));
+    garb_css_number(w, out, cap);
 }
 
 // A face's source whose file is open, as the layout of the tree on screen
@@ -19923,7 +20045,7 @@ static void diag_ready(DiagText *t, const char *url, const WebFontFile *w, int32
 static void diag_face(Page *p, int32_t i, const garb_font_face_t *f, bool shown)
 {
     DiagText t = {0};
-    char lo[16], hi[16];
+    char lo[48], hi[48];
     diag_weight(lo, sizeof(lo), f->weight_min);
     diag_weight(hi, sizeof(hi), f->weight_max);
     dt_put(&t, "%.*s %s", (int)f->family_len, f->family, lo);
@@ -21064,12 +21186,45 @@ static bool frame_font_source(const Page *p, const garb_font_face_t *face,
     return w->state != WF_FAILED;
 }
 
+// The retained placement knows its face after fallback. Read it without
+// resolving a family again, even if the cache entry has been evicted.
+static void font_sample_details(char *out, size_t cap, const flow_box_t *b)
+{
+    os64_font_instance_t axes;
+    if (os64_text_glyph_instance(b->run, 0, &axes) != OS64_FONT_OK)
+        return;
+    os64_font_status_t reason = os64_text_run_plan_reason(b->run);
+    if (!axes.count && (reason == OS64_FONT_OK || reason == OS64_FONT_MISSING))
+        return;
+    const char *why = reason == OS64_FONT_MISSING ? "absent" :
+                      reason == OS64_FONT_UNSUPPORTED ? "unsupported" :
+                      reason == OS64_FONT_LIMIT ? "limit" :
+                      reason == OS64_FONT_MALFORMED ? "malformed" : "error";
+    char weight[48], web[48];
+    diag_weight(weight, sizeof(weight), b->style->font_weight);
+    diag_weight(web, sizeof(web), flow_font_request(b->style).web_weight / 65536.0);
+    size_t at = os64_strlen(out);
+    os64_snprintf(out + at, cap - at, " weight=%s web=%s%s%s", weight, web,
+                  reason ? " run GSUB=" : "", reason ? why : "");
+    for (uint32_t i = 0; i < axes.count; i++) {
+        const os64_font_axis_t *axis = &axes.axes[i];
+        char tag[5] = {0}, value[48];
+        for (unsigned j = 0; j < 4; j++) {
+            unsigned c = (axis->tag >> (24 - 8 * j)) & 255;
+            tag[j] = c >= 32 && c <= 126 ? (char)c : '?';
+        }
+        garb_css_number(axis->value / 65536.0, value, sizeof(value));
+        at = os64_strlen(out);
+        os64_snprintf(out + at, cap - at, " %s=%s", tag, value);
+    }
+}
+
 // Sample the first placement of each retained text run. Collapse equal
-// samples within a frame. A multibyte UTF-8 scalar is not a joined name.
-static void frame_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsigned *boxes,
+// samples within a document. A multibyte UTF-8 scalar is not a joined name.
+static void document_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsigned *boxes,
                                const garb_font_face_t *faces, int32_t count, bool *preferred)
 {
-    char seen[12][288];
+    char seen[12][768];
     unsigned n = 0;
     const flow_box_t *b = p->tree ? flow_root(p->tree) : NULL;
     while (b && *boxes && *room && n < 12) {
@@ -21088,11 +21243,15 @@ static void frame_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsign
             os64_snprintf(seen[n], sizeof(seen[n]), "%.*s -> %s%s",
                           (int)(asked->len < 96 ? asked->len : 96), asked->name, drawn,
                           joined ? " (joined ASCII)" : "");
+            font_sample_details(seen[n], sizeof(seen[n]), b);
             unsigned i = 0;
             while (i < n && os64_strcmp(seen[i], seen[n])) i++;
             if (i == n) {
                 char key[64];
-                os64_snprintf(key, sizeof(key), "frame font %u sample %u", (unsigned)p->frame_number, n + 1);
+                if (preferred)
+                    os64_snprintf(key, sizeof(key), "frame font %u sample %u", (unsigned)p->frame_number, n + 1);
+                else
+                    os64_snprintf(key, sizeof(key), "font sample %u", n + 1);
                 yonder_diag_fact(d, key, seen[n++]);
                 (*room)--;
 
@@ -21100,10 +21259,10 @@ static void frame_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsign
                 // rules that could serve this sample first use of the
                 // source budget. These are candidates, not proof of use.
                 WebFontPick pick;
-                bool bold = b->style->font_weight >= 600;
-                if (webfonts_match(faces, count, asked, b->style->font_style == FLOW_FONT_ITALIC, bold, &pick))
+                double want = flow_font_request(b->style).web_weight / 65536.0;
+                if (preferred && webfonts_match(faces, count, asked, b->style->font_style == FLOW_FONT_ITALIC, want, &pick))
                     for (int32_t j = 0; j < count; j++)
-                        if (webfonts_chosen(&faces[j], asked, bold, &pick) &&
+                        if (webfonts_chosen(&faces[j], asked, want, &pick) &&
                             faces[j].nranges <= (int32_t)OS64_TEXT_RANGES_MAX &&
                             (!p->web || webfonts_meet(p->web, &faces[j])))
                             preferred[j] = true;
@@ -21135,7 +21294,7 @@ static void diag_frame_fonts(Page *root)
                       picture_frame(p, frame, sizeof(frame)));
         yonder_diag_fact(d, key, value);
         bool preferred[GARB_FONT_FACES_MAX] = {0};
-        frame_font_samples(d, p, &samples, &boxes, faces, n, preferred);
+        document_font_samples(d, p, &samples, &boxes, faces, n, preferred);
 
         // A document with many font rules must leave room for a sibling.
         // Preserve cascade indices in the report even when visiting the
@@ -21199,6 +21358,10 @@ static void diag_fonts(Page *p)
     yonder_diag_forget(p->diag, "font ");
     if (n == 0 && lost == 0 && fams->n == 0 && !fams->full && !fams->short_of_memory)
         return;
+    if (shown && n) {
+        unsigned samples = 12, boxes = 4096;
+        document_font_samples(p->diag, p, &samples, &boxes, faces, n, NULL);
+    }
     int32_t open = 0, failed = 0, coming = 0, nfiles = shown ? s_web.nfiles : 0;
     for (int32_t i = 0; i < nfiles; i++) {
         open += s_web.files[i].state == WF_READY;
@@ -28893,7 +29056,7 @@ static os64_font_status_t canvas_text_layout(void *opaque,const os64_font_family
     flow_family_list_t names={.names=(const flow_family_name_t *)families->names,
         .count=families->count,.generic=(flow_generic_t)families->generic};
     os64_text_font_t *const *fonts=NULL;size_t count=0;os64_font_face_info_t info;
-    os64_font_status_t status=s_env.fonts(page_of_doc(opaque),&names,bold,italic,px,&fonts,&count,&info);
+    os64_font_status_t status=s_env.fonts(page_of_doc(opaque),&names,flow_legacy_request(bold),italic,px,&fonts,&count,&info);
     if(status!=OS64_FONT_OK)return status;
     os64_text_layout_t options={.fonts=fonts,.font_count=count,.tab_interval=64};
     return os64_text_layout(s_env.text,text,length,&options,out);

@@ -3055,9 +3055,12 @@ static DWaAnimation *tr_wrap(os64_dom_t *dom, JSContext *ctx, const os64_dom_css
 
 /* Whether the CSS animation events are worth making: something listens
  * for one of the four, or for a legacy webkit name it is heard by
- * (d_event_listens answers for the twins). */
+ * (d_event_listens answers for the twins). A classic window can register
+ * those names but has no AnimationEvent interface. Use the same test for
+ * scheduling and sampling so a listener cannot keep asking for a step. */
 static bool css_listening(os64_dom_t *dom)
 {
+    if (dom->wa_css_event_prototype == NULL) return false;
     for (int kind = D_EVENT_ANIMATIONSTART; kind <= D_EVENT_ANIMATIONCANCEL; kind++)
         if (d_event_listens(dom, kind)) return true;
     return false;
@@ -3219,9 +3222,11 @@ static void css_events(os64_dom_t *dom, const os64_dom_css_animation_t *r, int32
 
 /* Whether the transition events are worth making: something listens for
  * one of the four, or for webkitTransitionEnd, which d_event_listens
- * answers for transitionend. */
+ * answers for transitionend. As in css_listening, the event interface
+ * must be installed in this window. */
 static bool tr_listening(os64_dom_t *dom)
 {
+    if (dom->wa_transition_event_prototype == NULL) return false;
     for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)
         if (d_event_listens(dom, kind)) return true;
     return false;

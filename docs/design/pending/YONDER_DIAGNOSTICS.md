@@ -467,7 +467,7 @@ gets plain lines for its fonts at every write, after `sheets:`:
 
     fonts: 3 faces (0 past the most a page keeps), 2 files: 1 open, 1 failed, 0 coming
     font face 1: Web 400 normal: https://site/w.woff listed (WOFF, 34120 bytes)
-    font face 2: Body 400 italic U+0-7F: format(woff2-variations) not read: b.woff2; https://site/b.ttf failed; https://site/c.ttf coming
+    font face 2: Body 400 italic U+0-7F: format(woff2-unsupported) not read: b.woff2; https://site/b.ttf failed; https://site/c.ttf coming
     font face 3: Cjk 400 normal U+4E00-9FFF: not needed: its range is not in the page's text
     font family Web: the page's faces
     font family Body: the page's faces, none in the list, which begins with DejaVu Serif
@@ -535,6 +535,24 @@ gets plain lines for its fonts at every write, after `sheets:`:
   come back (no worker, a job the pool would not take, a held file
   refused again) owes the write too. The departure write is made before
   the page's fonts are let go, so it names them too.
+
+#### Retained font samples
+
+On a shown document with face rules, `font sample <j>` reports up to
+12 distinct samples from the first 4,096 boxes. Child documents use
+`frame font <n> sample <j>`. A variable placement can look like this.
+
+    font sample 1: Sample -> Google Symbols 24pt (joined ASCII) weight=400 web=400 FILL=1
+
+The first name is the CSS request. The next is the face that supplied
+the first glyph of this run. `weight` is the computed weight and `web`
+is the web selection weight. During motion the latter follows the
+eased segment endpoint. The tag values are applied design coordinates
+in file order, including defaults. If present, `run GSUB` describes
+the first unavailable substitution plan in the run, including an
+optional feature omitted on retry. `absent` means no applicable plan.
+Other reported reasons include unsupported, malformed and limit.
+A run can draw ordinary glyphs without a plan.
 
 #### Frame fonts
 

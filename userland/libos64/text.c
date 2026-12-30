@@ -109,7 +109,7 @@ static os64_font_status_t prepare_span(os64_text_run_t *r, size_t at, text_clust
         if (st==OS64_FONT_MISSING) break;
         if (st!=OS64_FONT_OK) return st;
         if (!count) {
-            st=lig_plan(font,mask,&plan);
+            st=lig_plan(font,mask,&plan,&r->plan_reason);
             if (st!=OS64_FONT_OK) return st;
             span->font=font;
             if (!plan || !(plan->starters[(id>>6)&3] & (1ull<<(id&63)))) {
@@ -123,7 +123,7 @@ static os64_font_status_t prepare_span(os64_text_run_t *r, size_t at, text_clust
         d=text_decode(r->view.bytes,r->view.byte_count,at,r->encoding,false);
     }
     if (count) {
-        span->left=plan && count>1?lig_apply(plan,base,count):count;
+        span->left=lig_apply(plan,base,count);
         span->next=base+(count-span->left);
         if (span->left<count) os64_memmove(span->next,base,span->left*sizeof(*base));
     }
@@ -199,7 +199,7 @@ os64_font_status_t os64_text_layout_features(os64_text_context_t *c, const uint8
         o->font_count>OS64_TEXT_FALLBACK_MAX || o->encoding>OS64_TEXT_CP437 ||
         o->encoding<OS64_TEXT_UTF8_WESTERN_V1 || o->tab_interval<=0 || o->cell_advance<0 ||
         (o->cell_advance && o->encoding==OS64_TEXT_UTF8_WESTERN_V1) ||
-        (features & ~(OS64_TEXT_LIGA|OS64_TEXT_RLIG)) ||
+        (features & ~(OS64_TEXT_LIGA|OS64_TEXT_RLIG|OS64_TEXT_RCLT)) ||
         (features && o->encoding!=OS64_TEXT_UTF8_WESTERN_V1) ||
         (o->cell_advance && o->letter_spacing)) return OS64_FONT_BAD_ARGUMENT;
     if (length>OS64_TEXT_BYTES_MAX) return OS64_FONT_LIMIT;
@@ -314,6 +314,11 @@ os64_font_status_t os64_text_layout_features(os64_text_context_t *c, const uint8
 fail:
     os64_text_run_release(r);return status;
 }
+os64_font_status_t os64_text_run_plan_reason(const os64_text_run_t *r)
+{
+    return r?r->plan_reason:OS64_FONT_BAD_ARGUMENT;
+}
+
 os64_font_status_t os64_text_run_view(const os64_text_run_t *r, os64_text_run_view_t *out)
 {
     if (out) *out=(os64_text_run_view_t){0};
@@ -422,6 +427,15 @@ os64_font_status_t os64_text_glyph_font_info(const os64_text_run_t *run, size_t 
     if (!run || !out || glyph>=run->view.glyph_count) return OS64_FONT_BAD_ARGUMENT;
     const os64_text_font_t *font=glyph_font(run,glyph);
     return font?os64_text_font_info(font,out):OS64_FONT_MISSING;
+}
+
+os64_font_status_t os64_text_glyph_instance(const os64_text_run_t *run, size_t glyph,
+    os64_font_instance_t *out)
+{
+    if (out) *out=(os64_font_instance_t){0};
+    if (!run || !out || glyph>=run->view.glyph_count) return OS64_FONT_BAD_ARGUMENT;
+    const os64_text_font_t *font=glyph_font(run,glyph);
+    return font?os64_text_font_instance(font,out):OS64_FONT_MISSING;
 }
 
 /* Glyph `i` of the run, its contours offset by v->x, v->y, its bounds

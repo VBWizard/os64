@@ -566,7 +566,12 @@ static void whole_lot_routing(void)
     assert(!strcmp(conf_route(&shipped, "crontab", NULL), "/etc"));
     assert(!strcmp(conf_route(&shipped, "roots.pem", NULL), "/etc/certs"));
     assert(!strcmp(conf_route(&shipped, "roots.pem", "install"), "/etc/certs"));
-    // The pages lot stays together, pictures and all, as on the image.
+    // The pages lot keeps relative font and image URLs intact even when
+    // those suffixes have their own destinations outside the lot.
+    assert(!strcmp(conf_route(&shipped, "switch.ttf", "pages"), "/tests/pages"));
+    assert(!strcmp(conf_route(&shipped, "switch.woff", "pages"), "/tests/pages"));
+    assert(!strcmp(conf_route(&shipped, "switch.woff2", "pages"), "/tests/pages"));
+    assert(!strcmp(conf_route(&shipped, "switch.ttf", "fonts"), "/etc/fonts"));
     assert(!strcmp(conf_route(&shipped, "banner.png", "pages"), "/tests/pages"));
     assert(!strcmp(conf_route(&shipped, "twinkle.gif", "pages"), "/tests/pages"));
     assert(!strcmp(conf_route(&shipped, "garb.html", "pages"), "/tests/pages"));

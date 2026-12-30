@@ -40,9 +40,9 @@ endif
 # Keep the decoder's private C library shims off FreeType's include path.
 #
 # The -Wno- pair applies to UPSTREAM FILES ONLY, and only because trimming the
-# module set leaves locals behind that a fuller build uses: with the bytecode
-# interpreter and embedded bitmaps compiled out, `TT_Load_Glyph` still declares
-# the face it no longer consults. os64's own code keeps the full alarm.
+# module set leaves locals behind that a fuller build uses: with embedded
+# bitmaps and SVG glyphs compiled out, `TT_Load_Glyph` still declares the
+# face it no longer consults. os64's own code keeps the full alarm.
 FREETYPE_UPSTREAM_FLAGS := -DFT2_BUILD_LIBRARY \
     -Wno-unused-variable -Wno-unused-but-set-variable
 $(OBJ)/freetype/libfreetype/%.c.o: libfreetype/%.c libfreetype/shared.mk \

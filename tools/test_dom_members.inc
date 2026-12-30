@@ -380,15 +380,16 @@ static void members_undrawn_table_cases(void)
         check(strstr(kUndrawn[i], "transition") == NULL || strstr(kUndrawn[i], "view-transition") != NULL,
               "members: no transition name is undrawn");
     }
-    check(count == 380, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
+    check(count == 379, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
                         "names libgarb has learned since");
     check(unsorted == 0, "members: the undrawn table is in strcmp's order, each name once");
     check(known == 0, "members: libgarb knows no undrawn name");
     static const char *const font_controls[] = {
-        "font-variant-caps", "font-variant-ligatures", "font-feature-settings", "-webkit-font-feature-settings"};
+        "font-variant-caps", "font-variant-ligatures", "font-feature-settings", "-webkit-font-feature-settings",
+        "font-variation-settings"};
     for (size_t i = 0; i < sizeof(font_controls) / sizeof(font_controls[0]); i++)
         check(garb_prop_known(font_controls[i], strlen(font_controls[i]), false),
-              "members: the four font controls removed from the undrawn table reach libgarb");
+              "members: the font controls removed from the undrawn table reach libgarb");
     static const char *const kGroupD[] = {
         "grid-column-gap", "grid-row-gap", "-webkit-column-gap", "-webkit-opacity", "-webkit-margin-start",
         "-webkit-border-after-color", "-webkit-logical-width", "-webkit-max-logical-height",
@@ -418,6 +419,16 @@ static void members_alias_cases(void)
         "assert(s[t[0]]===t[2]&&s[t[1]]===t[2],t[0]+' reads back: '+s[t[0]]);"
         "assert(CSS.supports(t[1],t[2]),t[1]+' is supported');});",
         "members: group D's aliases and flow-relative names");
+    dom_script(&f, MEMBERS_ASSERT "var s=document.createElement('p').style;"
+        "assert('fontVariationSettings' in s,'axis property');"
+        "s.fontVariationSettings=\"'wght' 100, 'wdth' 200, 'wght' 300, 'FILL' 1, 'wdth' 400\";"
+        "assert(s.fontVariationSettings==='\"wght\" 100, \"wdth\" 200, \"wght\" 300, \"FILL\" 1, \"wdth\" 400',s.fontVariationSettings);"
+        "var a=Array(32).fill('\"FILL\" 1').join(',');"
+        "assert(CSS.supports('font-variation-settings',a)&&!CSS.supports('font-variation-settings',a+',\"FILL\" 2'),'list cap');"
+        "s.font='16px serif';assert(s.fontVariationSettings==='normal',s.fontVariationSettings);"
+        "assert(CSS.supports('font-tech(variations)')&&CSS.supports('font-format(woff2)')&&"
+        "!CSS.supports('font-format(\"woff2\")')&&!CSS.supports('font-format(woff2-variations)'),'hints');",
+        "members: specified axis order and font shorthand reset");
     fixture_free(&f);
 }
 

@@ -1434,6 +1434,218 @@ static void test_allocation_denial( void )
 }
 
 
+/* ── which hinter a TrueType face gets, and a refusal inside the autofitter ─ */
+
+/* A copy of a TrueType fixture whose font program and control value program
+ * cannot be found: their directory tags are renamed, each to a name that
+ * keeps the directory sorted. FreeType picks the autofitter for a TrueType
+ * face that has neither, so the copy is the same outlines under the other
+ * hinter. The caller frees it. */
+static uint8_t *without_programs( const fixture *f )
+{
+    uint8_t *copy = malloc( f->length );
+    unsigned tables;
+
+    if ( copy == NULL )
+        return NULL;
+    memcpy( copy, f->bytes, f->length );
+    tables = (unsigned)copy[4] << 8 | copy[5];
+    for ( unsigned i = 0; i < tables; i++ )
+    {
+        uint8_t *tag = copy + 12 + 16 * i;
+
+        if ( memcmp( tag, "fpgm", 4 ) == 0 )
+            tag[3] = 'l';
+        if ( memcmp( tag, "prep", 4 ) == 0 )
+            tag[3] = 'o';
+    }
+    return copy;
+}
+
+
+/* One glyph rendered and copied out, so two faces' answers can be compared
+ * after both are closed. `pixels` holds at most its own size; a glyph larger
+ * than that fails the render check instead of being compared in part. */
+typedef struct
+{
+    os64_font_status_t status;
+    os64_font_pos_t    advance;
+    uint32_t           width, height;
+    int32_t            left, top;
+    uint8_t            pixels[4096];
+} rendered;
+
+static void render_into( os64_font_face_t *face, uint32_t index, rendered *out )
+{
+    os64_font_glyph_t     *glyph = NULL;
+    os64_font_glyph_view_t view;
+
+    memset( out, 0, sizeof( *out ) );
+    out->status = ft->render( face, index, &glyph );
+    if ( out->status != OS64_FONT_OK )
+        return;
+    if ( ft->glyph_view( glyph, &view ) != OS64_FONT_OK ||
+         (size_t)view.width * view.height > sizeof( out->pixels ) )
+        out->status = OS64_FONT_ENGINE_ERROR;
+    else
+    {
+        out->advance = view.advance_x;
+        out->width   = view.width;
+        out->height  = view.height;
+        out->left    = view.left;
+        out->top     = view.top;
+        if ( view.coverage != NULL )
+            memcpy( out->pixels, view.coverage, (size_t)view.width * view.height );
+    }
+    ft->glyph_release( glyph );
+}
+
+
+static void test_hinters( void )
+{
+    test_alloc                 a;
+    os64_font_engine_options_t options;
+    os64_font_engine_t        *engine = NULL;
+    os64_font_face_options_t   hinted = { 16, OS64_FONT_HINT_NORMAL };
+    os64_font_face_options_t   plain  = { 16, OS64_FONT_HINT_NONE };
+    os64_font_face_t          *face = NULL;
+    uint8_t                   *bare = without_programs( SANS );
+    uint32_t                   first = 0, second = 0;
+    rendered                   own, fitted, clean_first, clean_second, got;
+    size_t                     idle;
+    long                       base, count;
+
+    begin( "hinters" );
+
+    alloc_init( &a );
+    options = options_for( &a, 0 );
+    if ( bare == NULL || ft->engine_create( &options, &engine ) != OS64_FONT_OK )
+    {
+        check( 0, "setup failed" );
+        free( bare );
+        return;
+    }
+    idle = a.live;
+
+    /* THE FONT'S OWN INSTRUCTIONS RUN. The fixture hinted and its copy
+     * hinted draw the same outline differently, because the first is hinted
+     * by its programs and the second by the autofitter; unhinted they agree.
+     * A build with the interpreter out fails the first check. */
+    check( ft->face_open( engine, SANS->bytes, SANS->length, &hinted, &face ) == OS64_FONT_OK &&
+           ft->lookup( face, 'a', &first ) == OS64_FONT_OK &&
+           ft->lookup( face, 'g', &second ) == OS64_FONT_OK,
+           "the fixture did not open" );
+    render_into( face, first, &own );
+    ft->face_close( face );
+    check( ft->face_open( engine, bare, SANS->length, &hinted, &face ) == OS64_FONT_OK,
+           "the copy without programs did not open" );
+    render_into( face, first, &fitted );
+    ft->face_close( face );
+    check( own.status == OS64_FONT_OK && fitted.status == OS64_FONT_OK &&
+           memcmp( &own, &fitted, sizeof( own ) ) != 0,
+           "the fixture's programs changed nothing: is the interpreter running?" );
+
+    check( ft->face_open( engine, SANS->bytes, SANS->length, &plain, &face ) == OS64_FONT_OK,
+           "the fixture did not open unhinted" );
+    render_into( face, first, &own );
+    ft->face_close( face );
+    check( ft->face_open( engine, bare, SANS->length, &plain, &face ) == OS64_FONT_OK,
+           "the copy did not open unhinted" );
+    render_into( face, first, &fitted );
+    ft->face_close( face );
+    check( own.status == OS64_FONT_OK &&
+           memcmp( &own, &fitted, sizeof( own ) ) == 0,
+           "the copy's outlines differ from the fixture's" );
+
+    /* A REFUSAL AT A FACE'S FIRST HINTED GLYPH. The autofitter measures the
+     * face there and keeps what it measured, and the backend gives up
+     * measurements a refused load left behind. So every allocation of a first
+     * glyph is refused in turn, and then the face is asked again, for that
+     * glyph and for another: the answers are the ones a face never refused
+     * gives. */
+    check( ft->face_open( engine, bare, SANS->length, &hinted, &face ) == OS64_FONT_OK,
+           "the copy did not open" );
+    base = a.allocations;
+    render_into( face, first, &clean_first );
+    count = a.allocations - base;
+    render_into( face, second, &clean_second );
+    ft->face_close( face );
+    check( clean_first.status == OS64_FONT_OK && clean_second.status == OS64_FONT_OK &&
+           count > 0, "no baseline to compare with" );
+
+    for ( long n = 0; n < count; n++ )
+    {
+        if ( ft->face_open( engine, bare, SANS->length, &hinted, &face ) != OS64_FONT_OK )
+        {
+            check( 0, "open before refusal %ld failed", n );
+            break;
+        }
+        a.fail_at = a.allocations + n;
+        render_into( face, first, &got );
+        a.fail_at = -1;
+        check( got.status == OS64_FONT_NO_MEMORY,
+               "refusal %ld of a first glyph answered %s", n, status_name( got.status ) );
+
+        render_into( face, first, &got );
+        check( memcmp( &got, &clean_first, sizeof( got ) ) == 0,
+               "after refusal %ld the same glyph answered %s, or differently",
+               n, status_name( got.status ) );
+        render_into( face, second, &got );
+        check( memcmp( &got, &clean_second, sizeof( got ) ) == 0,
+               "after refusal %ld the next glyph answered %s, or differently",
+               n, status_name( got.status ) );
+
+        ft->face_close( face );
+        check( a.live == idle, "refusal %ld leaked %zu bytes", n, a.live - idle );
+    }
+
+    /* A REFUSAL AT ANOTHER SCRIPT'S FIRST GLYPH. The face has its Latin
+     * measurements by then, and takes the Greek ones during the refused
+     * load. What the load left is given up whole, so both scripts answer
+     * afterwards as they do on a face never refused. */
+    check( ft->face_open( engine, bare, SANS->length, &hinted, &face ) == OS64_FONT_OK &&
+           ft->lookup( face, 0x03B1, &second ) == OS64_FONT_OK,
+           "the copy has no Greek to ask for" );
+    render_into( face, first, &got );
+    base = a.allocations;
+    render_into( face, second, &clean_second );
+    count = a.allocations - base;
+    ft->face_close( face );
+    check( clean_second.status == OS64_FONT_OK && count > 0, "no Greek baseline" );
+
+    for ( long n = 0; n < count; n++ )
+    {
+        if ( ft->face_open( engine, bare, SANS->length, &hinted, &face ) != OS64_FONT_OK )
+        {
+            check( 0, "open before Greek refusal %ld failed", n );
+            break;
+        }
+        render_into( face, first, &got );
+        a.fail_at = a.allocations + n;
+        render_into( face, second, &got );
+        a.fail_at = -1;
+        check( got.status == OS64_FONT_NO_MEMORY,
+               "Greek refusal %ld answered %s", n, status_name( got.status ) );
+
+        render_into( face, second, &got );
+        check( memcmp( &got, &clean_second, sizeof( got ) ) == 0,
+               "after Greek refusal %ld the glyph answered %s, or differently",
+               n, status_name( got.status ) );
+        render_into( face, first, &got );
+        check( memcmp( &got, &clean_first, sizeof( got ) ) == 0,
+               "Greek refusal %ld changed a Latin glyph", n );
+
+        ft->face_close( face );
+        check( a.live == idle, "Greek refusal %ld leaked %zu bytes", n, a.live - idle );
+    }
+
+    check( ft->engine_destroy( engine ) == OS64_FONT_OK, "the engine would not go" );
+    check( a.live == 0 && a.size_mismatches == 0,
+           "%zu bytes left, %d wrong-size frees", a.live, a.size_mismatches );
+    free( bare );
+}
+
+
 /* Budget refusal and callback refusal drive different cache recovery paths.
  * Measure a warmed space glyph through the public table, then fill a cap
  * exactly with owned glyphs: the next render must not reach the allocator. */
@@ -2254,6 +2466,274 @@ static void compare_woff2_glyph(os64_font_engine_t *engine, const fixture *plain
     ft->face_close(b);
 }
 
+static void test_transformed_metrics(const char *dir)
+{
+    /* The second advance repeats for space and tip. The stored arrays
+     * deliberately differ from xMin, so swapping flag bits is observable. */
+    static const uint8_t want[][12] = {
+        {1,194,0,15, 2,88,255,236, 0,0,0,31},
+        {1,194,0,15, 2,88,0,17,    0,0,255,221},
+        {1,194,0,15, 2,88,255,236, 0,0,255,221},
+    };
+    static const char *names[] = {"zero","reserved","short","short2","short3","extra","1","2","3","plain"};
+    begin("WOFF2/transformed hmtx");
+    test_alloc a;
+    alloc_init(&a);
+    os64_font_engine_options_t opt=options_for(&a, OS64_FONT_MEMORY_MAX);
+    os64_font_engine_t *engine=NULL;
+    if (ft->engine_create(&opt,&engine)!=OS64_FONT_OK) {check(0,"metrics engine");return;}
+    size_t idle=a.live;
+    for (size_t i=0;i<sizeof(names)/sizeof(*names);i++) {
+        fixture w={0};
+        char file[64];
+        snprintf(file,sizeof(file),"metrics-%s.woff2",names[i]);
+        if (!load_fixture(&w,dir,file,file,0)) {check(0,"%s missing",file);continue;}
+        size_t n=w.length;
+        uint8_t *p=w.bytes;
+        os64_font_status_t st=ft->unwrap_woff2(engine,w.bytes,w.length,&p,&n);
+        if (i<6)
+            check(st==OS64_FONT_MALFORMED && !p && !n,"%s: expected refusal, got %d",file,st);
+        else {
+            uint32_t len=0,off=p?find_table(p,n,"hmtx",&len):0;
+            check(st==OS64_FONT_OK && off && len==12 && off<=n && n-off>=len &&
+                  !memcmp(p+off,want[i==9?2:i-6],len),"%s: wrong horizontal metrics",file);
+        }
+        if (p && p!=w.bytes) test_free_fn(&a,p,n);
+        free(w.bytes);free((void *)w.path);
+        check(a.live==idle,"%s: retained scratch",file);
+    }
+    check(ft->engine_destroy(engine)==OS64_FONT_OK && !a.live && !a.size_mismatches,"metrics cleanup");
+}
+
+static void test_instances(const char *dir)
+{
+    begin("GX/immutable face");
+    fixture vf={0}, w={0};
+    test_alloc a;
+    alloc_init(&a);
+    os64_font_engine_options_t opt=options_for(&a,OS64_FONT_MEMORY_MAX);
+    os64_font_engine_t *engine=NULL;
+    if (!load_fixture(&vf,dir,"axes.ttf","axes",0) ||
+        !load_fixture(&w,dir,"axes.woff2","wrapped axes",0) ||
+        ft->engine_create(&opt,&engine)!=OS64_FONT_OK) {check(0,"instance setup");goto done;}
+    size_t idle=a.live;
+    os64_font_face_options_t fo={100,OS64_FONT_HINT_NONE};
+    os64_font_instance_t info;
+    os64_font_face_t *face=NULL;
+    const uint32_t weight=0x77676874, lift=0x4c494654;
+    os64_font_setting_t req[]={{lift,65536},{weight,650*65536},{0x61626364,1}};
+    check(ft->face_open(engine,vf.bytes,vf.length,&fo,&face)==OS64_FONT_UNSUPPORTED && !face,
+          "legacy opens must decline variable files");
+    /* Keep the nonlinear weight map and omit the identity pairs for LIFT.
+     * Its half-way design value should normalize without remapping. */
+    uint32_t avar_length=0;
+    uint32_t avar=find_table(vf.bytes,vf.length,"avar",&avar_length);
+    if (avar && avar_length==40 && (size_t)avar+avar_length<=vf.length) {
+        uint8_t maps[28];
+        memcpy(maps,vf.bytes+avar,sizeof(maps));
+        put_be16(maps+26,0);
+        size_t n=0;
+        uint8_t *copy=replace_table(&vf,"avar",maps,sizeof(maps),&n);
+        const os64_font_setting_t half[]={{weight,650*65536},{lift,32768}};
+        os64_font_status_t st=ft->face_open_instance(engine,copy,n,&fo,half,2,&info,&face);
+        check(st==OS64_FONT_OK && face && info.count==2 && info.axes[0].normalized==49152 &&
+              info.axes[1].normalized==32768,"empty LIFT map: %d",st);
+        ft->face_close(face);
+        free(copy);
+    } else check(0,"axes avar layout");
+
+    /* Rename the table without disturbing directory order. An absent
+     * gvar is outside the profile. A present but empty one is malformed. */
+    uint8_t *entry=NULL;
+    for (unsigned i=0;i<read_be16(vf.bytes+4);i++) {
+        uint8_t *e=vf.bytes+12+16*i;
+        if (!memcmp(e,"gvar",4)) {entry=e;break;}
+    }
+    if (entry) {
+        uint32_t old_length=read_be32(entry+12);
+        memcpy(entry,"gxxx",4);
+        os64_font_status_t st=ft->face_open_instance(engine,vf.bytes,vf.length,&fo,NULL,0,&info,&face);
+        check(st==OS64_FONT_UNSUPPORTED && !face && !info.count,"absent gvar: %d",st);
+        ft->face_close(face);
+        memcpy(entry,"gvar",4);
+        put_be32(entry+12,0);
+        st=ft->face_open_instance(engine,vf.bytes,vf.length,&fo,NULL,0,&info,&face);
+        check(st==OS64_FONT_MALFORMED && !face && !info.count,"empty gvar: %d",st);
+        ft->face_close(face);
+        put_be32(entry+12,old_length);
+    } else check(0,"axes gvar entry");
+    size_t size=0;
+    uint8_t *sfnt=NULL;
+    check(ft->unwrap_woff2(engine,w.bytes,w.length,&sfnt,&size)==OS64_FONT_OK && sfnt,"wrap");
+    for (int wrapped=0;wrapped<2;wrapped++) {
+        const uint8_t *bytes=wrapped?sfnt:vf.bytes;
+        size_t length=wrapped?size:vf.length;
+        /* Design 650 maps through avar to 75% of the positive range. */
+        const int cases[][5]={{400,400,0,600,200},{650,650,49152,788,388},
+                              {950,900,65536,850,450},{-1,100,-65536,450,50}};
+        for (size_t i=0;i<4;i++) {
+            req[1].value=cases[i][0]*65536;
+            os64_font_status_t st=ft->face_open_instance(engine,bytes,length,&fo,req,i?3:0,&info,&face);
+            check(!st && face && info.count==2,"instance %d/%zu: %d",wrapped,i,st);
+            if (!face) continue;
+            check(info.axes[0].tag==weight && info.axes[0].value==cases[i][1]*65536 &&
+                  info.axes[0].normalized==cases[i][2] && info.axes[1].tag==lift &&
+                  info.axes[1].value==(i?65536:0),"axis order, mapping or clamp %zu",i);
+            os64_font_face_info_t metrics;
+            check(!ft->face_info(face,&metrics) && metrics.ascent==(i?90:80)*64,
+                  "MVAR ascent %d at %zu",metrics.ascent,i);
+            os64_font_glyph_t *glyph=NULL;
+            os64_font_glyph_view_t view={0};
+            check(!ft->render(face,1,&glyph) && !ft->glyph_view(glyph,&view) && view.coverage &&
+                  abs(view.advance_x-(cases[i][3]*64+5)/10)<=4 && view.height==(i?60u:40u),
+                  "HVAR/gvar case %zu: advance %d, height %u",i,view.advance_x,view.height);
+            os64_geometry_bounds_t box={0};
+            check(!ft->outline(face,1,32,NULL,NULL,&box) && !box.empty &&
+                  (box.x_max-box.x_min)*10>cases[i][4]-2 && (box.x_max-box.x_min)*10<cases[i][4]+2,
+                  "instance outline case %zu: width %f",i,box.x_max-box.x_min);
+            ft->face_close(face);ft->glyph_release(glyph);
+        }
+    }
+    if (sfnt) test_free_fn(&a,sfnt,size);
+    /* With xAvgCharWidth absent, the unhinted '0' must use the same
+     * variation as the rest of the face, even for a hinted opener. */
+    size_t os2=sfnt_table(vf.bytes,vf.length,"OS/2");
+    if (os2 && os2+4<=vf.length) {
+        uint8_t saved[2];
+        memcpy(saved,vf.bytes+os2+2,2);
+        memset(vf.bytes+os2+2,0,2);
+        fo.hint=OS64_FONT_HINT_NORMAL;
+        for (int i=0;i<2;i++) {
+            req[1].value=(i?900:100)*65536;
+            int expected=(i?85:45)*64;
+            os64_font_face_info_t metrics={0};
+            os64_font_glyph_t *glyph=NULL;
+            os64_font_glyph_view_t view={0};
+            check(!ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,2,&info,&face) &&
+                  !ft->face_info(face,&metrics) && !metrics.max_extent && metrics.avg_advance==expected &&
+                  !ft->render(face,1,&glyph) && !ft->glyph_view(glyph,&view) && view.advance_x==expected,
+                  "fallback width %d, hinted %d, expected %d",metrics.avg_advance,view.advance_x,expected);
+            ft->glyph_release(glyph);ft->face_close(face);
+        }
+        fo.hint=OS64_FONT_HINT_NONE;
+        memcpy(vf.bytes+os2+2,saved,2);
+    } else check(0,"axes OS/2");
+    /* The pin ignores an unknown optional metric version. The advance
+     * falls back to gvar phantom points, the ascent to the base metric. */
+    for (int i=0;i<2;i++) {
+        size_t offset=sfnt_table(vf.bytes,vf.length,i?"MVAR":"HVAR");
+        if (!offset || offset+2>vf.length) {check(0,"metric fixture");continue;}
+        vf.bytes[offset+1]=2;
+        req[1].value=900*65536;
+        os64_font_face_info_t metrics={0};
+        os64_font_glyph_t *glyph=NULL;
+        os64_font_glyph_view_t view={0};
+        check(!ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,2,&info,&face) &&
+              !ft->face_info(face,&metrics) && metrics.ascent==(i?80:90)*64 &&
+              !ft->render(face,1,&glyph) && !ft->glyph_view(glyph,&view) && view.advance_x==85*64,
+              "optional metrics %d: ascent %d, advance %d",i,metrics.ascent,view.advance_x);
+        ft->glyph_release(glyph);ft->face_close(face);
+        vf.bytes[offset+1]=1;
+    }
+    req[1].value=650*65536;
+    long base=a.allocations;
+    check(!ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,2,&info,&face),"denial baseline");
+    long count=a.allocations-base;
+    ft->face_close(face);
+    for (long i=0;i<count;i++) {
+        a.fail_at=a.allocations+i;
+        os64_font_status_t st=ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,2,&info,&face);
+        a.fail_at=-1;
+        check(st==OS64_FONT_NO_MEMORY && !face && !info.count && a.live==idle,
+              "instance denial %ld: %d live %zu expected %zu",i,st,a.live,idle);
+        ft->face_close(face);
+    }
+    check(!ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,2,&info,&face),"denial recovery");
+    ft->face_close(face);
+    /* Start with a fresh face so that the first glyph still needs lazy data. */
+    for (int path=0;path<2;path++) {
+        long allocations=0;
+        for (long i=-1;i<allocations;i++) {
+            if (ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,2,&info,&face)) {
+                check(0,"lazy setup");break;
+            }
+            os64_font_glyph_t *glyph=NULL;
+            os64_geometry_bounds_t box={0};
+            base=a.allocations;
+            if (i>=0) a.fail_at=base+i;
+            os64_font_status_t st=path?ft->outline(face,1,32,NULL,NULL,&box):ft->render(face,1,&glyph);
+            a.fail_at=-1;
+            if (i<0) {
+                allocations=a.allocations-base;
+                check(!st && allocations>0,"lazy baseline %d",path);
+            } else {
+                check(st==OS64_FONT_NO_MEMORY && !glyph && (!path || box.empty),
+                      "lazy denial path %d at %ld: %d",path,i,st);
+            }
+            ft->glyph_release(glyph);ft->face_close(face);
+            check(a.live==idle,"lazy cleanup %d at %ld",path,i);
+        }
+    }
+    /* Directory tags must be recognized before the driver reads fvar. */
+    static const struct {
+        const char *table;
+        unsigned at;
+        uint16_t value;
+        os64_font_status_t expected;
+    } bad[]={
+        {"fvar",0,2,OS64_FONT_UNSUPPORTED}, {"fvar",4,0xfffe,OS64_FONT_MALFORMED},
+        {"fvar",8,17,OS64_FONT_LIMIT}, {"fvar",10,16,OS64_FONT_MALFORMED},
+        {"fvar",12,257,OS64_FONT_LIMIT}, {"fvar",14,1,OS64_FONT_MALFORMED},
+        {"fvar",16,0,OS64_FONT_MALFORMED}, {"fvar",20,500,OS64_FONT_MALFORMED},
+        {"gvar",4,3,OS64_FONT_MALFORMED}, {"gvar",12,5,OS64_FONT_MALFORMED},
+        {"gvar",16,1,OS64_FONT_MALFORMED}, {"gvar",20,65535,OS64_FONT_MALFORMED},
+        {"avar",0,2,OS64_FONT_UNSUPPORTED}, {"avar",6,1,OS64_FONT_MALFORMED},
+        {"avar",8,1,OS64_FONT_MALFORMED}, {"avar",8,2,OS64_FONT_MALFORMED},
+        {"avar",8,65535,OS64_FONT_MALFORMED}, {"avar",10,0,OS64_FONT_MALFORMED},
+        {"avar",16,1,OS64_FONT_MALFORMED}
+    };
+    for (size_t i=0;i<sizeof(bad)/sizeof(*bad);i++) {
+        uint32_t len=0,off=find_table(vf.bytes,vf.length,bad[i].table,&len);
+        if (!off || bad[i].at+2>len || (size_t)off+len>vf.length) {check(0,"fixture bounds");continue;}
+        uint8_t *field=vf.bytes+off+bad[i].at, saved[2];
+        memcpy(saved,field,2);
+        field[0]=bad[i].value>>8;field[1]=bad[i].value;
+        base=a.allocations;
+        os64_font_status_t st=ft->face_open_instance(engine,vf.bytes,vf.length,&fo,NULL,0,&info,&face);
+        check(st==bad[i].expected && !face && !info.count && a.allocations==base,
+              "%s at %u: %d",bad[i].table,bad[i].at,st);
+        ft->face_close(face);
+        memcpy(field,saved,2);
+    }
+    static const char *tags[]={"STAT","gvar","avar","cvar","HVAR","VVAR","MVAR","CFF2","VARC","fvar"};
+    uint8_t *tag=SANS->bytes+12;
+    check(!memcmp(tag,"FFTM",4),"static directory fixture");
+    for (size_t i=0;i<sizeof(tags)/sizeof(*tags);i++) {
+        memcpy(tag,tags[i],4);
+        os64_font_status_t st=ft->face_open(engine,SANS->bytes,SANS->length,&fo,&face);
+        check(st==(i<7?OS64_FONT_OK:OS64_FONT_UNSUPPORTED),"static %s: %d",tags[i],st);
+        ft->face_close(face);
+        st=ft->face_open_instance(engine,SANS->bytes,SANS->length,&fo,NULL,0,&info,&face);
+        check(st==(i<7?OS64_FONT_OK:i<9?OS64_FONT_UNSUPPORTED:OS64_FONT_MALFORMED)
+              && !info.count,"opt-in %s: %d",tags[i],st);
+        ft->face_close(face);
+    }
+    memcpy(tag,"FFTM",4);
+    req[1].tag=lift;
+    check(ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,2,&info,&face)==OS64_FONT_BAD_ARGUMENT &&
+          !face && !info.count,"duplicate settings");
+    req[1].tag=0;
+    check(ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,2,&info,&face)==OS64_FONT_BAD_ARGUMENT &&
+          !face && !info.count,"invalid settings");
+    check(ft->face_open_instance(engine,vf.bytes,vf.length,&fo,req,17,&info,&face)==OS64_FONT_LIMIT &&
+          !face && !info.count,"too many settings");
+    check(ft->face_open_instance(engine,vf.bytes,vf.length,&fo,NULL,1,&info,&face)==OS64_FONT_BAD_ARGUMENT &&
+          !face && !info.count,"absent settings");
+    check(ft->engine_destroy(engine)==OS64_FONT_OK && !a.live && !a.size_mismatches,"instance cleanup");
+done:
+    free(vf.bytes);free((void*)vf.path);free(w.bytes);free((void*)w.path);
+}
+
 static void test_woff2(const char *dir)
 {
     const char *names[] = {"DejaVuSans.woff2", "DejaVuSansMono.woff2",
@@ -2303,18 +2783,19 @@ static void test_woff2(const char *dir)
             w.bytes[offset] ^= 1;
         }
         if (i == 0) {
-            /* This fixture starts with an explicit FFTM tag. Both directory
-             * encodings of fvar must stop before a decoder is allocated. */
+            /* Reconstruction passes explicit fvar through even when the
+             * page must reject the table body. CFF2 stops before Brotli. */
             uint8_t saved[5];
             memcpy(saved, w.bytes + 48, 5);
             memcpy(w.bytes + 49, "fvar", 4);
-            for (int explicit_tag = 1; explicit_tag >= 0; explicit_tag--) {
-                w.bytes[48] = explicit_tag ? 63 : 47;
-                start = a.allocations;
-                check(ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_UNSUPPORTED &&
-                      !sfnt && !length && a.allocations - start == 2 && a.live == idle,
-                      "variable face must stop in directory");
-            }
+            check(!ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) && sfnt && length,
+                  "explicit fvar reconstruction");
+            if (sfnt) test_free_fn(&a,sfnt,length);
+            memcpy(w.bytes + 49, "CFF2", 4);
+            start = a.allocations;
+            check(ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_UNSUPPORTED &&
+                  !sfnt && !length && a.allocations - start == 2 && a.live == idle,
+                  "CFF2 must stop in directory");
             memcpy(w.bytes + 48, saved, 5);
             memcpy(w.bytes + 4, "ttcf", 4);
             check(ft->unwrap_woff2(engine, w.bytes, w.length, &sfnt, &length) == OS64_FONT_UNSUPPORTED &&
@@ -2391,6 +2872,8 @@ int main( int argc, char **argv )
 
     test_engine_bounds();
     test_face_open_bounds();
+    test_transformed_metrics(dir);
+    test_instances(dir);
     test_woff2(dir);
 
     for ( size_t f = 0; f < sizeof( fixtures ) / sizeof( fixtures[0] ); f++ )
@@ -2412,6 +2895,7 @@ int main( int argc, char **argv )
     test_truncation();
     test_charmap_validator();
     test_allocation_denial();
+    test_hinters();
     test_budget_status();
     test_name_review();
     test_unicode_map_review();

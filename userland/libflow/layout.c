@@ -415,7 +415,7 @@ typedef struct {
 // and the suppression of optional ligatures by letter spacing.
 static uint32_t text_features(const flow_style_t *s)
 {
-    uint32_t mask = OS64_TEXT_RLIG;
+    uint32_t mask = OS64_TEXT_RLIG | OS64_TEXT_RCLT;
     if (!s->letter_spacing && s->ligatures != FLOW_LIGATURES_NONE &&
         s->ligatures != FLOW_LIGATURES_NO_COMMON)
         mask |= OS64_TEXT_LIGA;
@@ -440,7 +440,7 @@ static bool fonts_for(L *l, const flow_style_t *s, Fonts *f)
     if (px > OS64_FONT_PIXEL_MAX)
         px = OS64_FONT_PIXEL_MAX;
     f->features = text_features(s);
-    os64_font_status_t st = l->env->fonts(l->env->ctx, &s->family, s->font_weight >= 600,
+    os64_font_status_t st = l->env->fonts(l->env->ctx, &s->family, flow_font_request(s),
                                           s->font_style == FLOW_FONT_ITALIC, (uint32_t)px,
                                           &f->list, &f->count, &f->info);
     if (st != OS64_FONT_OK || f->list == NULL || f->count == 0) {

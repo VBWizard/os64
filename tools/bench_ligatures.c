@@ -8,11 +8,21 @@
 static char *font_bytes;
 static size_t font_len;
 
-static os64_font_status_t real_fonts(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t real_fonts(void *ctx, const flow_family_list_t *families,
+#ifdef FLOW_FONT_REQUEST
+                                     flow_font_request_t request,
+#else
+                                     bool bold,
+#endif
                                      bool italic, uint32_t px, os64_text_font_t *const **list,
                                      size_t *count, os64_font_face_info_t *primary)
 {
-    (void)ctx;(void)families;(void)bold;(void)italic;
+#ifdef FLOW_FONT_REQUEST
+    (void)request;
+#else
+    (void)bold;
+#endif
+    (void)ctx;(void)families;(void)italic;
     int i=0;
     while (i<s_nfonts && s_fonts[i].px!=px) i++;
     if (i==s_nfonts) {

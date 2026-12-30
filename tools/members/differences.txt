@@ -174,7 +174,6 @@ yonder	style	absent	fontVariantEastAsian	undrawn, a Chrome agent's name alone (R
 yonder	style	absent	fontVariantEmoji	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontVariantNumeric	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontVariantPosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
-yonder	style	absent	fontVariationSettings	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	forcedColorAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	frameSizing	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	absent	grid	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads

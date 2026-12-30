@@ -225,11 +225,19 @@ typedef enum {
     // and the one an inline aligns to its parent's (not inherited). The
     // last two take Chrome 159's words, `auto` the initial of both.
     GARB_TEXT_ANCHOR, GARB_DOMINANT_BASELINE, GARB_ALIGNMENT_BASELINE,
-    // CSS Fonts 4. A ligature keyword and a list of (STRING tag, NUMBER
-    // value) pairs, or the keyword normal.
-    GARB_FONT_VARIANT_LIGATURES, GARB_FONT_FEATURE_SETTINGS,
+    // CSS Fonts 4. Ligature keywords and two ordered lists of tag/value
+    // pairs. Feature switches are integers, axis coordinates are numbers.
+    GARB_FONT_VARIANT_LIGATURES, GARB_FONT_FEATURE_SETTINGS, GARB_FONT_VARIATION_SETTINGS,
     GARB_NPROPS
 } garb_prop_t;
+
+// Yonder's list limit applies before duplicate tags are removed.
+#define GARB_VARIATIONS_MAX 32
+typedef struct {
+    double value;
+    char tag[4];
+    uint32_t reserved;
+} garb_variation_t;
 
 // The longhand's name, and whether it is inherited by default.
 const char *garb_prop_name(garb_prop_t prop);
@@ -493,7 +501,7 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
 // name (no reading makes one), and any value of a longhand that only a
 // shorthand garb_decl_splits refuses for a reading that knows every
 // property sets (font's, text-decoration's, and every longhand no
-// shorthand sets), which `test_garb_host.sh --val-write` does not prove.
+// shorthand sets, except font-variation-settings), which `test_garb_host.sh --val-write` does not prove.
 // A CSS-wide keyword is written for every
 // longhand. Numbers come back with the fewest digits that read back
 // exactly, a colour as the keyword it was written as or else as rgb(),

@@ -5071,8 +5071,39 @@ static void motion_pseudo_cases(void)
     moving_close(&m);
 }
 
+static void motion_font_axes(void)
+{
+    Moving m;
+    moving_open(&m, MOTION_STYLE
+        "@keyframes axis{from{font-weight:400;font-variation-settings:'LIFT' -1}"
+        "to{font-weight:700;font-variation-settings:'LIFT' 1}}"
+        "div{animation:axis 300ms linear forwards}#reverse{animation-direction:reverse}"
+        "#reset{font:16px serif}</style><div id=forward><b id=heavy>x</b><span id=reset>y</span></div>"
+        "<div id=reverse>z</div>", 1000);
+    for (int ms = 0; ms <= 300; ms++) {
+        if (ms) moving_again(&m, 1000 + ms);
+        const flow_style_t *a = moving_style(&m, "forward"), *b = moving_style(&m, "reverse");
+        const flow_style_t *heavy = moving_style(&m, "heavy"), *reset = moving_style(&m, "reset");
+        expect("motion: computed weight continuous, web weight and list change at the midpoint",
+               a && flow_weight_fixed(a->font_weight) == (400 + ms) * 65536 &&
+               a->web_weight == (ms < 150 ? 400 : 700) && a->nvariations == 1 &&
+               a->variations[0].value == (ms < 150 ? -1 : 1), NULL);
+        expect("motion: reverse follows directed progress",
+               b && flow_weight_fixed(b->font_weight) == (700 - ms) * 65536 &&
+               b->web_weight == (ms <= 150 ? 700 : 400) && b->nvariations == 1 &&
+               b->variations[0].value == (ms <= 150 ? 1 : -1), NULL);
+        expect("motion: bolder resolves each inherited weight",
+               heavy && heavy->web_weight == (ms < 150 ? 700 : 900) &&
+               heavy->font_weight == (ms < 150 ? 700 : 900), NULL);
+        expect("motion: font shorthand resets axes and weight",
+               reset && !reset->nvariations && reset->web_weight == 400, NULL);
+    }
+    moving_close(&m);
+}
+
 static void motion_cases(void)
 {
+    motion_font_axes();
     motion_css_api_cases();
     motion_pseudo_cases();
     motion_batch_a_cases();

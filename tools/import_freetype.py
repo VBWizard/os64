@@ -21,7 +21,7 @@ does not match.
 PATCHES are applied in sorted order with `patch -p1` from inside upstream/,
 which works because the import preserves the archive's `src/` and `include/`
 layout — the same prefix upstream's own commits carry. Upstream backports name
-their commits. The local worker patch leaves upstream_commit empty.
+their commits. Local worker patches leave upstream_commit empty.
 UPSTREAM_REVIEW.md records the reasons for both.
 """
 

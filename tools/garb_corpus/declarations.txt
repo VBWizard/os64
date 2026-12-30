@@ -246,11 +246,11 @@ OUT: line-height: 120%
 IN: line-height: -1
 OUT: invalid
 IN: font: 12px Arial
-OUT: font-style: normal; font-variant-caps: normal; font-weight: normal; font-size: 12px; line-height: normal; font-family: "Arial"; font-variant-ligatures: normal; font-feature-settings: normal
+OUT: font-style: normal; font-variant-caps: normal; font-weight: normal; font-size: 12px; line-height: normal; font-family: "Arial"; font-variant-ligatures: normal; font-feature-settings: normal; font-variation-settings: normal
 IN: font: bold italic 13px/1.4 "MS Sans Serif", Tahoma, sans-serif
-OUT: font-style: italic; font-variant-caps: normal; font-weight: bold; font-size: 13px; line-height: 1.4; font-family: "MS Sans Serif", "Tahoma", sans-serif; font-variant-ligatures: normal; font-feature-settings: normal
+OUT: font-style: italic; font-variant-caps: normal; font-weight: bold; font-size: 13px; line-height: 1.4; font-family: "MS Sans Serif", "Tahoma", sans-serif; font-variant-ligatures: normal; font-feature-settings: normal; font-variation-settings: normal
 IN: font: italic small-caps 700 condensed 16px serif
-OUT: font-style: italic; font-variant-caps: small-caps; font-weight: 700; font-size: 16px; line-height: normal; font-family: serif; font-variant-ligatures: normal; font-feature-settings: normal
+OUT: font-style: italic; font-variant-caps: small-caps; font-weight: 700; font-size: 16px; line-height: normal; font-family: serif; font-variant-ligatures: normal; font-feature-settings: normal; font-variation-settings: normal
 IN: font: 12px
 OUT: invalid
 IN: font: Arial 12px
@@ -258,9 +258,9 @@ OUT: invalid
 IN: font: bold bold 12px x
 OUT: invalid
 IN: font: menu
-OUT: font-family: system-ui; font-size: medium; font-weight: normal; font-style: normal; font-variant-caps: normal; line-height: normal; font-variant-ligatures: normal; font-feature-settings: normal
+OUT: font-family: system-ui; font-size: medium; font-weight: normal; font-style: normal; font-variant-caps: normal; line-height: normal; font-variant-ligatures: normal; font-feature-settings: normal; font-variation-settings: normal
 IN: font: inherit
-OUT: font-style: inherit; font-variant-caps: inherit; font-weight: inherit; font-size: inherit; line-height: inherit; font-family: inherit; font-variant-ligatures: inherit; font-feature-settings: inherit
+OUT: font-style: inherit; font-variant-caps: inherit; font-weight: inherit; font-size: inherit; line-height: inherit; font-family: inherit; font-variant-ligatures: inherit; font-feature-settings: inherit; font-variation-settings: inherit
 
 # ── Text ──
 IN: text-align: center
@@ -1862,4 +1862,16 @@ OUT: invalid
 IN: font-variant: small-caps common-ligatures
 OUT: font-variant-caps: small-caps; font-variant-ligatures: common-ligatures
 IN: font-variant: none small-caps
+OUT: invalid
+IN: font-variation-settings: 'wght' 410.5, "LIFT" -0.25, 'wght' 720
+OUT: font-variation-settings: "wght" 410.5, "LIFT" -0.25, "wght" 720
+IN: font-variation-settings: "wght" calc(500 + 100)
+OUT: font-variation-settings: "wght" 600
+IN: font-variation-settings: "LIFT"
+OUT: invalid
+IN: font-variation-settings: "LIFT" on
+OUT: invalid
+IN: font-variation-settings: "wght" 1px
+OUT: invalid
+IN: font-variation-settings: "wght" 100, "bad" 5
 OUT: invalid

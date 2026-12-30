@@ -204,7 +204,8 @@ static bool covered(const Stands *decl, const Stands *target)
  * that stands for one longhand alone (name_longhand: a longhand, an alias
  * or flow-relative name of one) is answered by every declaration that sets
  * that longhand. One whose own name stands for it gives its text as
- * written; any other, a shorthand, gives the longhand's value as libgarb's
+ * written, except that variation tags are quoted and numbers serialized
+ * in specified order. A shorthand gives the longhand's value as libgarb's
  * writer writes it (garb_val_write). A shorthand that cannot answer, because
  * the writer refuses the value, the shorthand does not split
  * (garb_decl_splits) or it is held for var() with no value to write before
@@ -225,7 +226,7 @@ static JSValue read_walk(const Store *store, JSContext *ctx, const char *name, b
     if (longhand == -2) return d_error(ctx,"QuotaExceededError","Inline style name quota exceeded");
     bool modern_off = !dom->options.modern;
     garb_set_t sets[GARB_SETS_MAX];
-    // The answer when a shorthand gave it: written into `stack`, or into
+    // A serialized answer: written into `stack`, or into
     // `held` when longer. `from_set` says the answer is there, not in `text`.
     char stack[READ_STACK];
     char *held = NULL;
@@ -245,7 +246,7 @@ static JSValue read_walk(const Store *store, JSContext *ctx, const char *name, b
                 name_longhand(dom,parsed.decl.name,parsed.decl.len) : -1;
             if (own == -2) { failed = d_error(ctx,"QuotaExceededError","Inline style name quota exceeded");garb_free(&parsed);break; }
             if (longhand < 0) as_written = equal(parsed.decl.name,parsed.decl.len,name);
-            else if (own == longhand) as_written = true;
+            else if (own == longhand && (longhand != GARB_FONT_VARIATION_SETTINGS || k < 0)) as_written = true;
             else if (k >= 0 || count == GARB_DECL_HELD) {
                 // A held declaration sets the longhand when its name's
                 // longhands include it (d_longhands).
@@ -253,7 +254,8 @@ static JSValue read_walk(const Store *store, JSContext *ctx, const char *name, b
                 if (n_props < 0) { failed = d_error(ctx,"QuotaExceededError","Inline style name quota exceeded");garb_free(&parsed);break; }
                 bool sets_it = k >= 0;
                 for (int32_t i = 0; i < n_props && !sets_it; i++) sets_it = props[i] == longhand;
-                size_t n = k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count) ?
+                size_t n = k >= 0 && (longhand == GARB_FONT_VARIATION_SETTINGS ||
+                    garb_decl_splits(&parsed.decl,modern_off,sets,count)) ?
                     garb_val_write((garb_prop_t)longhand,&sets[k].value,NULL,0) : GARB_WRITE_REFUSED;
                 if (sets_it && n == GARB_WRITE_REFUSED) {
                     // It cannot answer, and what it sets is in force over

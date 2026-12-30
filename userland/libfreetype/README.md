@@ -14,7 +14,7 @@ the property from an intention into a build failure.
 | | |
 |---|---|
 | `upstream/` | the pinned FreeType sources, imported whole per module |
-| `patches/` | upstream backports and the local WOFF2 integration patch, applied in order |
+| `patches/` | upstream backports and local WOFF2 integration patches, applied in order |
 | `manifest.json` | provenance plus a digest for every imported file |
 | `brotli/` | pinned decoder, headers, licence and independent manifest |
 | `port/woff2.c` | worker bridge to the FreeType WOFF2 reader |
@@ -35,7 +35,9 @@ its header is `userland/libos64/include/os64/geometry_backend.h` and its
 [contract and verification](../../docs/design/pending/SVG_GEOMETRY_BACKEND.md)
 cover caller-owned allocation, work limits, precision and cancellation.
 These two getters are the library's exports. The optional `unwrap_woff2` tail member takes a worker-owned engine.
-Only the caller's independent SFNT copy survives its destruction.
+The caller's independent SFNT copy survives destruction of that engine.
+The optional `face_open_instance` operation opens a static or variable SFNT
+at immutable coordinates. Ordinary `face_open` accepts static faces.
 
 ## Building and checking it
 
