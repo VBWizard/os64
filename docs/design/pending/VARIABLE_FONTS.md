@@ -575,8 +575,9 @@ sources](VARIABLE_FONTS_WPT.md) for `font-variation-settings`. All seven
 valid, 18 invalid and eight computed cases matched using inline style,
 CSS.supports and getComputedStyle. A second replay also passed the
 17 support and nine computed checks for continuous weights and two
-inheritance assertions (61/61 together). Full WPT automation and the
-rest of the matching matrix remain open.
+inheritance assertions (61/61 together). The [CSS Fonts runner
+results](VARIABLE_FONTS_WPT.md) distinguish the automated checks from
+the guest comparisons and record the outstanding matching assertion.
 
 ### Repeating the guest comparison
 
@@ -646,6 +647,32 @@ seven unfinished sanitized parts and the target members check ran on
 the same binaries. The members expectation now reflects support for
 `fontVariationSettings`. The text tests passed 17,672 fake-backend and
 23,743 real-backend assertions. Leak detection stayed enabled.
+
+### Review follow-up · 2026-12-30
+
+The root counts owned frame font keys and their copied ranges from
+allocation to disposal. Moving a refusal to the retry list retains one
+charge. The frame tests independently recount the keys on reuse, failure,
+retry, eviction and teardown. The scripted suite passed 37,540 checks
+with frames off and 78,777 with frames on. Six substitution mutations
+and four cache key mutations were caught. The focused web font tests
+also caught four retry mutations after the source matches changed. Include `--with kernel` when
+running the Yonder cases through `tools/mutants_parallel.py`.
+
+The FreeType import matched 334 files and 34 patches. The backend passed
+19,926 checks. The text runs passed 17,672 fake and 24,559 real backend
+checks with leak detection enabled. The real suite replays two rejected
+axis counts and two optional metric version fallbacks on the decoded
+two-axis WOFF2, checking default and heavy glyphs and retained outlines.
+The broader generated input run below remains open.
+
+The CSS Fonts run with Modern Web off also reproduced an event listener
+failure on the parent. The scheduling and sampling paths now check that
+the CSS animation or transition event interface exists. Six affected DOM
+parts passed 2,947 target and 3,358 sanitized checks. See the [WPT
+results](VARIABLE_FONTS_WPT.md) for the remaining differences. The native
+build passed. The guest displayed the static, variable and ligature
+galleries and returned to the shell after exit and sync.
 
 ## S9c.6 · Acceptance
 

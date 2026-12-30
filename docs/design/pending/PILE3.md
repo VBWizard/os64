@@ -2762,7 +2762,7 @@ costs are outside the timing.
 | S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Design accepted | — |
 | S9c.1a Capture computed settings, weight matching and capability checks. ADDED 2026-12-29 because review requested browser evidence for the CSS contract | [Chrome 159 and Firefox 161 captured](VARIABLE_FONTS_CAPTURES.md) | — |
 | S9c.1b Pin WPT targets and exclusions. ADDED 2026-12-29 because the shared sparse checkout omits css-fonts | [Targets pinned](VARIABLE_FONTS_WPT.md) | — |
-| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | [Local checks](VARIABLE_FONTS.md#s9c2-host-evidence--2026-12-29), review fixes verified locally | — |
+| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | [Local checks](VARIABLE_FONTS.md#s9c2-host-evidence--2026-12-29), review fixes accepted at `9da6d97e3` | — |
 | S9c.2a Exercise transformed horizontal metrics and malformed streams (S9b.6) | Verified locally | — |
 | S9c.2a.1 Bound transformed metrics and read plain glyph offsets correctly. ADDED 2026-12-29 because the short and extra arrays passed and the plain outline path read the wrong fields | Verified locally | — |
 | S9c.2b Revisit upstream GX changes and verify the import | Verified locally | — |
@@ -2775,19 +2775,19 @@ costs are outside the timing.
 | S9c.2g Keep the TrueType interpreter enabled and repair autofit recovery. ADDED 2026-12-29 because review found the documented setting disagreed with the build and retries could reuse partial measurements | Verified with `f75a2d684` | — |
 | S9c.2h Restore the four range tests in the mutation harness. ADDED 2026-12-29 because review found stale source matches | Verified locally | — |
 | S9c.2i Accept unmapped axes and distinguish absent from malformed `gvar`. ADDED 2026-12-29 because review identified two preflight errors | Verified locally | — |
-| S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | [Local checks](VARIABLE_FONTS.md#s9c3-host-evidence--2026-12-29), review pending | — |
+| S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | [Local checks](VARIABLE_FONTS.md#s9c3-host-evidence--2026-12-29), accepted at `9da6d97e3` | — |
 | S9c.3a Select the first supported variation record at the normalized coordinates and resolve feature replacements | Verified locally | — |
 | S9c.3b Apply ordered single and ligature passes and isolate unsupported optional rclt lookups | Verified locally | — |
 | S9c.3c Share bounded plans by mask and selected program, including refusal and eviction tests | Verified locally | — |
 | S9c.3d Check generated cases, selection boundaries, resource limits and plan costs | Verified locally | — |
 | S9c.3e Compare original Google Symbols with HarfBuzz and verify native and hosted builds | Verified locally | — |
 | S9c.3f Verify the generated two-axis WOFF2 in guest texttest. ADDED 2026-12-29 to check that the native shared libraries select the same glyphs as the hosted build | Verified locally | — |
-| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Local implementation with S9c.5, review pending | — |
+| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Reviewed with S9c.5 at `9da6d97e3`, accepted | — |
 | S9c.4a Parse and serialize element settings, descriptors and weight ranges | Verified locally | — |
 | S9c.4b Handle inheritance, shorthand reset, style copies, invalidation and computed lists | Verified locally | — |
 | S9c.4c Carry fractional weight and endpoint samples through motion and resolver requests | Verified locally | — |
-| S9c.4d Test CSS, motion and supported WPT cases | 61 focused assertions passed, broader matrix open | — |
-| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Local implementation with S9c.4, review pending | — |
+| S9c.4d Test CSS, motion and supported WPT cases | 61 focused assertions passed. See [automated checks and limitations](VARIABLE_FONTS_WPT.md) | — |
+| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Reviewed with S9c.4 at `9da6d97e3`, accepted | — |
 | S9c.5a Resolve settings in file order and match web rules at the requested weight | Verified locally | — |
 | S9c.5b Reuse immutable handles with bounded retry and fallback | Verified locally | — |
 | S9c.5c Apply format and technology hints, capabilities and source selection together | Verified locally | — |
@@ -2801,6 +2801,14 @@ costs are outside the timing.
 | S9c.6e Release process-lifetime Canvas test state before checking the gallery heap. ADDED 2026-12-29 because the resolver rebuild reproduced the same final count failure on the parent branch | Heap check passed, eight pixel buffers identical | — |
 | S9c.6f Stage the three variable fonts beside both gallery documents and share the WOFF2 with texttest. ADDED 2026-12-29 because the flat pages lot omitted nested font files on hardware | LIST and GET verified, gallery and texttest passed in QEMU | — |
 | S9c.6g Check gallery font routing after installation. ADDED 2026-12-29 because a local suffix rule separated the TrueType file from the two WOFF files | Shipped routing test passed, installed gallery bytes verified after copying the TrueType fixture | — |
+| S9c.6h Account for retained frame font keys and their copied ranges. ADDED 2026-12-30 because review found those allocations missing from the root count | Frame checks and four key mutations passed | — |
+| S9c.6i Explain both font galleries on the pages and record the feature limits. ADDED 2026-12-30 because review found invisible setup instructions and two compatibility gaps | Updated both pages and DEBTS | — |
+| S9c.6j Verify the WPT runner and record remaining coverage. ADDED 2026-12-30 to separate runner checks from the focused CSS assertions after review | Runner self-test and both profiles passed their gates, one composition discrepancy recorded | — |
+| S9c.6k Check the GSUB and resolver rules with targeted mutations. ADDED 2026-12-30 for the review wrap-up | Ten mutations caught | — |
+| S9c.6l Respect the Modern Web switch for CSS event delivery. ADDED 2026-12-30 because the CSS Fonts WPT run with the switch off reached an absent event prototype on both the parent and integration builds | Both DOM profiles and the two WPT switch runs passed their gates | — |
+| S9c.6m Check the variable WOFF2 fixture through the text API after known variation table errors. ADDED 2026-12-30 to test rejection, optional metric fallback and clean reopening together | Four recovery cases passed | — |
+| S9c.6n Recheck the retry mutations after adding root accounting. ADDED 2026-12-30 because a source match still assumed the zoom check came first | Four retry mutations caught, no newly broken matches reported | — |
+| S9c.6o Compare the settled guest weight pairs and references. ADDED 2026-12-30 because the runner skips font downloads | Seven viewport comparisons and 14 face selections matched. Caret constraint on pair width recorded in DEBTS | — |
 
 ### Booked
 
