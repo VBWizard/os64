@@ -620,9 +620,11 @@ file outside the tree.
 The signed-in Google profile menu passed visual inspection on hardware.
 The visible rows showed distinct icons aligned beside their labels,
 including the history clock, the bookmarks and the settings gear.
-No icon names appeared as text. A retained run is still needed to confirm
-the live face and axis values. Menu actions and reopening remain to be
-checked.
+No icon names appeared as text. On 2026-12-30 the variable gallery
+and signed-in menu passed a second hardware visual check at `10aa1e092`
+after the frame accounting and DOM changes. A retained run is still needed
+to confirm the live face and axis values. Menu actions and reopening remain
+to be checked.
 
 A guest with networking and the project’s Mozilla roots loaded
 LigatureSymbols-2.11.woff (62,636 bytes). Yonder and sync exited with
