@@ -2,12 +2,13 @@
 
 | Slice | Work | Status | PR |
 |---|---|---|---|
-| S.1 | Native library and SQL prompt. Run argument, pipeline and interactive queries in Os64 and exchange a standalone database with host SQLite. | done | — |
-| S.1.1 | Pin the SQLite amalgamation and link a freestanding shared library with a memory-only default VFS. | done | — |
-| S.1.2 | Build the sqlite3 client with batch, redirected and interactive input. | done | — |
-| S.1.3 | Export new database snapshots and query closed snapshots read-only. | done | — |
-| S.1.4 | Test errors, transactions, scripts and host interoperability in QEMU. | done | — |
-| S.1.5 | ADDED 2026-12-30. Wait for the kernel teardown measurements before launching any clients. The early workload overlapped the free-memory samples. | done | — |
+| S.1 | Native library and SQL prompt. Run argument, pipeline and interactive queries in Os64 and exchange a standalone database with host SQLite. | done | #1094 |
+| S.1.1 | Pin the SQLite amalgamation and link a freestanding shared library with a memory-only default VFS. | done | #1094 |
+| S.1.2 | Build the sqlite3 client with batch, redirected and interactive input. | done | #1094 |
+| S.1.3 | Export new database snapshots and query closed snapshots read-only. | done | #1094 |
+| S.1.4 | Test errors, transactions, scripts and host interoperability in QEMU. | done | #1094 |
+| S.1.5 | ADDED 2026-12-30. Wait for the kernel teardown measurements before launching any clients. The early workload overlapped the free-memory samples. | done | #1094 |
+| S.1.6 | ADDED 2026-12-30. Record the P5 check of a database saved and queried on hardware to complement QEMU exchange. | done | #1094 |
 | S.2 | Live database files. Prove locking across processes, truncate, sync, rollback recovery and failure handling before allowing in-place edits. | todo | — |
 
 ## S.1 contract
@@ -53,3 +54,12 @@ a host SQLite 3.45.1 integrity check on the guest's 8192-byte database.
 The same two deployed ELFs also passed with the kernel and runtime
 libraries from ab1825974. The initial kernel result measures the whole
 machine during concurrent activity and cannot establish a per-client leak.
+
+## Hardware acceptance
+
+The P5 ran the client and shared library from 246964ed8. The operator
+created a fruit table, inserted Apple and Pear, saved the database and
+successfully queried it after reopening. In hexedit the file showed
+the SQLite header, the table definition and both fruit names. This
+exercised snapshot export and readback on hardware. Live writes and
+crash recovery belong to S.2.
