@@ -270,7 +270,7 @@ mutants = [
     ('map-never-merged', SCRIPTS_C, '    if (!yonder_modules_import_map(s->modules, walk.parsed)) {',
      '    yonder_import_map_free(walk.parsed);\n    if (false) {', (SCRIPTS,)),
     ('map-base-the-documents-url', SCRIPTS_C,
-     '    else if (!os64_page_base_in(s->doc, s->url, base, sizeof(base)) || (it->base = keep(base)) == NULL)',
+     '    else if (!os64_page_base_in(s->doc, fallback_base(s), base, sizeof(base)) || (it->base = keep(base)) == NULL)',
      '    else if ((void)base, (it->base = keep(s->url)) == NULL)', (SCRIPTS,)),
     ('connected-after-the-parse', YONDER_C,
      '            if (yonder_scripts_connected_pending(host))\n                return true;', '', (SCRIPTS,)),
