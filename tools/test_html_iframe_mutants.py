@@ -87,7 +87,9 @@ mutants = [
      '        h_error(p, "missing-doctype");\n        if (!p->opt.srcdoc)\n'
      '            p->status->quirks = OS64_HTML_QUIRKS;'),
     ('arrival-drops-srcdoc', CORE,
-     "    p->opt.srcdoc = asked.srcdoc;\n", ""),
+     "    HNode *document = d_node_new(d, OS64_HTML_DOCUMENT, &why);\n    os64_html_parser_t *p = document ?",
+     "    asked.srcdoc = false;\n"
+     "    HNode *document = d_node_new(d, OS64_HTML_DOCUMENT, &why);\n    os64_html_parser_t *p = document ?"),
 ]
 ARGUMENTS = ["--iframe-count", "--arrival"]
 # What a caught mutant's log shows. A timeout, the file-size signal or an

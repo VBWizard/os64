@@ -46,8 +46,8 @@ MUTANTS = [
      "        while (take && ((unsigned char)utf8[take] & 0xc0) == 0x80)\n            take--;",
      ""),
     ("write-moves-the-version", "core.c",
-     "        return settle(p);\n    p->moved = false;",
-     "        return settle(p);"),
+     "        return p->status->refusal;\n    p->moved = false;\n    /* The first write of a run",
+     "        return p->status->refusal;\n    /* The first write of a run"),
     # A write's cut ends the input: what waited behind it is dropped, each
     # source by name, and nothing later is taken.
     ("cut-ends-the-written-tail", "core.c",
