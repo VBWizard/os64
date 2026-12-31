@@ -184,8 +184,11 @@ mutants = [
      ' || change->nadded == 0) return;',
      ') return;', DOM_DOOR),
     ('act-stamped-disconnected', CONTEXTS,
-     'frame_iframe(change->target) && frame_connected(dom, change->target)) {',
-     'frame_iframe(change->target)) {', DOM_DOOR),
+     # The stamp alone: the same test keeps a frame's blob and policy rows.
+     '        if ((src || srcdoc) && frame_iframe(change->target) && frame_connected(dom, change->target)) {',
+     '        if ((src || srcdoc) && frame_iframe(change->target) && !frame_connected(dom, change->target))\n'
+     '            frame_act_stamp(dom, change->target, &now);\n'
+     '        if ((src || srcdoc) && frame_iframe(change->target) && frame_connected(dom, change->target)) {', DOM_DOOR),
     ('act-take-keeps-the-instant', CONTEXTS,
      '    entry->more->frame_act_us = 0;\n',
      '', DOM_DOOR),
