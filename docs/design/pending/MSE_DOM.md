@@ -293,7 +293,7 @@ is read (§ 9.4c). A string that does not parse as a MIME type → false.
 | — `avc1.PPCCLL` / `avc3.PPCCLL` (six hex digits), PP ∈ {42 Baseline, 4D Main, 64 High}, LL ≤ 0x33 (level 5.1) | true; false for 6E (High 10), 7A, F4, 58 (Extended) and any level above 5.1 (the decoder takes them; the P5's picture path is 8-bit 4:2:0, and 1080p60 is level 4.2) |
 | — a bare `avc1` / `avc3` | false (§ 9.4b) |
 | — `mp4a.40.2` (AAC-LC) | true |
-| — `mp4a.40.5`, `mp4a.40.29` (HE-AAC) | false until MS.3.2 proves them (§ 9.3) |
+| — `mp4a.40.5`, `mp4a.40.29` (HE-AAC) | false until a fed stream proves them (§ 9.3; DEBTS.md's row) |
 | — anything else (`av01`, `vp09`, `vp8`, `opus`, `mp4a.69`, `ec-3`, `av99`…) | false |
 | `audio/mp4` with a video codec | false |
 | `video/mp4` with only an audio codec, or a video and an audio codec (muxed) | true |
@@ -325,7 +325,7 @@ Fable's rule: follow the two if they agree, Chromium if they differ.
 |---|---|---|---|---|
 | 1 | detach with an append in flight | `SourceBuffer::RemovedFromMediaSource` (source_buffer.cc): a pending remove → `CancelRemove()` (updating false, NO events); else `AbortIfUpdating()`: updating false, schedules `abort` then `updateend`. Called per SourceBuffer from `MediaSource::OnReadyStateChange` on close, before `sourceclose` | `SourceBuffer::Detach` → `AbortBufferAppend` → `AbortUpdating`: updating false, queues `abort` then `updateend` | an APPEND in flight: Q `abort`, Q `updateend` at the SB, before the lists' `removesourcebuffer` and `sourceclose`; a REMOVE in flight: cancelled, no events (Chromium's; Firefox's remove not read) |
 | 2 | revoke while attached | `PublicURLManager::Revoke` unregisters the URL; the attachment is dropped only on close (`media_source_attachment_.reset()`) | `RevokeObjectURL` removes the data entry; `MediaSource::Attach/Detach` never touch the URL | revoke removes the registry entry only; the attachment goes on |
-| 3 | HE-AAC (`mp4a.40.5`/`.29`) | — | — | FFmpeg's `aac` decoder carries SBR and PS within it, so the built decoder should take them; still false in MS.3.1, and turned on in MS.3.2 once a stream proves it plays |
+| 3 | HE-AAC (`mp4a.40.5`/`.29`) | — | — | FFmpeg's `aac` decoder carries SBR and PS within it, so the built decoder should take them; false in libdom's answer (`codec_kind`) until a fed stream proves it plays, DEBTS.md's row |
 | 4a | `video/mp4` with no `codecs` | `CheckTypeAndCodecs` (stream_parser_factory.cc): kMaybeSupported, and `isTypeSupported` is true only for kSupported → **false**; `addSourceBuffer` throws NotSupportedError | not rejected in MediaSource.cpp (DecoderTraits not read) | **false** (Chromium) |
 | 4b | a bare `avc1` | patterns `avc1.*`/`avc3.*`: a bare `avc1` matches neither → **false** | delegated, not read | **false** (Chromium) |
 | 4c | parameters other than `codecs` | **ignored**: only the type and `codecs` are read | `width`/`height`/`framerate`/`bitrate` parsed, a missing or odd value becomes −1, **nothing rejected** | **ignored** (both agree) |
