@@ -907,7 +907,7 @@ thread, which is threads meeting the window too: Codex.
 ## What this arc leaves out, on purpose
 
 `<video>`'s picture (the element played sound alone from Y.4; the video
-arc draws its picture since V.5.3, VIDEO.md § 5); Media Source Extensions; WebM, Ogg; Opus, Vorbis (each a
+arc draws its picture since V.5.3, VIDEO.md § 5); Media Source Extensions (built since, MEDIA_SOURCE.md); WebM, Ogg; Opus, Vorbis (each a
 configure switch when a page asks; MP4 and AAC were the first, § Y.5); text tracks; Web Audio
 (`AudioContext`); a playback rate other than 1; picture-in-picture;
 DRM (EME), which os64 will never have: a licensed decryption module is
