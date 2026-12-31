@@ -151,13 +151,16 @@ int64_t os64_linereader_open(os64_linereader_t *lr, const char *path);
 int64_t os64_linereader_line(os64_linereader_t *lr, char *buf, size_t cap);
 void    os64_linereader_close(os64_linereader_t *lr);
 
-// Open the file at `path` (absolute, on the root filesystem) and return a
+// Open an absolute or cwd-relative path and return a
 // handle, or negative on error (no such file, bad mode, out of handles).
 // `mode` is a one-letter string:
 //   "r"  read what exists            "u"  update what exists (read/write)
 //   "a"  append to what exists
 //   "w"/"c"  create (or truncate) for writing
 //   "x"  atomically create a NEW file for writing; refuse if it exists
+//   "L"  lease an existing file for exclusive update on writable NVMe ext2
+//        (OS64_OPEN_ABSENT for a missing leaf, OS64_OPEN_BUSY if open)
+//   "X"  atomically create and lease a new file on the same mounts
 // Pass NULL for "r" — reading is what almost every open is.
 //
 // The handle you get back is the SAME species as 0/1/2 and pipe ends: it
@@ -270,13 +273,13 @@ int64_t os64_tty_handle(void);
 // it had before; one that checks it is told the truth, which `cp` does.
 int64_t os64_close(int32_t handle);
 
-// Commit a written file to the device — its bytes AND the directory entry
-// recording its new length. Until this (or a close) happens, a file you
-// are appending to reads as EMPTY to every other program, because that is
-// where FAT keeps the length. Returns 0, or negative for a handle that
-// isn't a file. A program that writes a file others read WHILE it holds
-// it open — a log daemon, a status file — needs this; a program that
-// writes and closes does not.
+// Resize a file opened with L or X. Return zero on success, negative on error.
+int64_t os64_ftruncate(int32_t handle, uint64_t length);
+
+// Commit written bytes and the directory entry recording their length.
+// On FAT, a growing file can appear empty to fresh readers until sync or
+// close. Leased ext2 handles also flush the device cache. Returns zero
+// on success or a negative value on refusal or reported I/O failure.
 int64_t os64_sync(int32_t handle);
 
 // Sync EVERYTHING: every open file of every task, on every mount — the
@@ -291,9 +294,8 @@ int64_t os64_sync_all(void);
 // The system is going down: the kernel runs the entire descent — retires
 // the log daemon, syncs every open file everywhere (the os64_sync_all
 // above, done for the last time), flushes the drives' own volatile caches
-// (the tier no sync can reach — the reason "sync then power button" was
-// always a ritual rather than a guarantee), and powers off. Does not
-// return; there is nothing to come back to. See SYSCALL_SHUTDOWN in
+// even on devices with no open files, and powers off or restarts.
+// This call does not return. See SYSCALL_SHUTDOWN in
 // syscall_numbers.h for the order and the lineage.
 // `mode` is OS64_SHUTDOWN_POWEROFF or OS64_SHUTDOWN_REBOOT
 // (<os64/syscall_numbers.h>, shared with the kernel so neither side owns a
@@ -326,8 +328,8 @@ int64_t os64_unlink(const char *path);
 // (negative) rather than surprising you: read-only filesystem,
 // missing source, cross-filesystem, a directory on either side of a
 // replacement, an open DIRECTORY on either side, or a directory moved into
-// its own descendant. Open FILES are fine on both sides — replacing one that
-// is being read (or RUN) leaves the reader's copy alive until it closes.
+// its own descendant. Leases also protect the path from rename. Ordinary
+// file readers retain the displaced inode until they close it.
 // This is the call `mv` is built on — within one filesystem.
 int64_t os64_rename(const char *oldpath, const char *newpath);
 
