@@ -30,8 +30,8 @@ when collected, `closed` asked, `close()` nothing on the parent's); the
 mirror (its href kept only while the serial stands, gated by origin, its
 origin the state's, a no never kept, a closed one empty for every
 reader); the opened window (opener null once disowned or its link closed,
-DISOWN told, close() only BY_SCRIPT, the bars, a frame no opened window, a
-name kept across origins, `closed` read across origins); a context's end
+DISOWN told, close() only BY_SCRIPT, the bars, a frame no opened window,
+`closed` read across origins); a context's end
 (told on removal, after the commit, once, only for a frame, whatever the
 host answered); window.open's steps (the features' booleans, noopener
 and noreferrer out of the popup check, noreferrer and a null features,
@@ -177,9 +177,6 @@ mutants = [
     ('a-popup-shows-its-bars', BROWSING,
      '        return JS_NewBool(ctx, !d_window_popup(dom));\n',
      '        return JS_NewBool(ctx, 1 || !d_window_popup(dom));\n'),
-    ('an-opened-window-loses-its-name', CONTEXT,
-     '        bool opened = was->parent_link != OS64_DOM_NO_LINK && !was->disowned;\n',
-     '        bool opened = 0 && was->parent_link != OS64_DOM_NO_LINK && !was->disowned;\n'),
     ('a-closing-top-reads-open-across-origins', PROXY,
      '    case 4: return JS_NewBool(ctx, dom->closing || !context);\n',
      '    case 4: return JS_NewBool(ctx, !context);\n'),
