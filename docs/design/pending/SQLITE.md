@@ -23,6 +23,8 @@ then traces recovery after a writer dies.
 | S.2.7 | ADDED 2026-12-30. Document the storage contract and implementation for review across SQLite, libos64 and the kernel. | done | #1098 |
 | S.2.8 | ADDED 2026-12-31. Measure commit and shrink latency on hardware because the wait counter can omit polling. | done | #1096, #1097, #1098 |
 | S.2.9 | ADDED 2026-12-31. Exercise and fix first-transaction recovery, empty journal reuse, attachment defaults and competing creates after review. | done | #1097, #1098 |
+| S.2.10 | ADDED 2026-12-31. Preserve bytes already read across a failed indirect lookup after review found a cursor mismatch. | done | #1096, #1098 |
+| S.2.11 | ADDED 2026-12-31. Keep live files reopenable after review identified an unrecognizable journal from exclusive pager locking. | done | #1097, #1098 |
 
 ## S.2 contract
 

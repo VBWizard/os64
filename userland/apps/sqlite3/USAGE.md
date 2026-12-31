@@ -47,6 +47,11 @@ a single hard link and space in the path for the `-journal` suffix.
 The file and journal each have the ext2 growth limit of 2 GiB minus one
 byte. Reserve the `-journal`, `-wal` and `-shm` names for SQLite.
 
+Os64 leases the file exclusively while SQLite uses its normal pager
+locking mode. Live files reject `PRAGMA locking_mode=EXCLUSIVE` because
+that mode can leave an unrecognizable journal after a process exits
+without closing the database.
+
 A zero-byte `-journal` beside a committed database is normal on Os64.
 If you remove a clean database, a new live database at that path can
 reuse the empty journal. A nonempty journal blocks creation.

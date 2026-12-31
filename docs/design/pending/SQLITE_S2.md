@@ -5,12 +5,12 @@ Read the diffs in order and use the application branch for combined tests.
 
 | Layer | Review | Implementation |
 |---|---|---|
-| Kernel and ABI | [#1096](https://github.com/VBWizard/os64/pull/1096) | `1ec6fea28` |
-| libos64, SQLite VFS and native fixture | [#1097](https://github.com/VBWizard/os64/pull/1097) | `19065acea`, `682c7d91a` |
+| Kernel and ABI | [#1096](https://github.com/VBWizard/os64/pull/1096) | `1ec6fea28`, `daed80f80` |
+| libos64, SQLite VFS and native fixture | [#1097](https://github.com/VBWizard/os64/pull/1097) | `19065acea`, `682c7d91a`, `ec9ea4be8` |
 | Client and QEMU tests | [#1098](https://github.com/VBWizard/os64/pull/1098) | `0b95bc628` |
 
 The initial three layers reproduce the tested S.2 implementation at
-`d43be5144`. The library follow-up and the expanded QEMU suite on the
+`d43be5144`. The kernel and library fixes and the expanded QEMU suite on the
 application branch cover the review cases in [the verification matrix](#9-reproduce-the-evidence).
 
 The [slice tracker](SQLITE.md) covers both slices. The [client guide](../../../userland/apps/sqlite3/USAGE.md)
@@ -70,11 +70,11 @@ protect a pair from an external edit between processes.
 | F1 | An existing open must prevent a lease. A held lease must prevent competing file opens, including a second reader in the same process. Conflicts must leave the original data intact. |
 | F2 | While leased, prevent unlink, rename, replacement and moves of containing directories. Final close, including task teardown, must release ownership. Outstanding handle references and I/O pins keep the lease alive. |
 | F3 | Distinguish a missing final component from a lookup failure. Exclusive creation must refuse an occupied name. An unreadable journal must never be interpreted as permission to create a replacement. |
-| F4 | Reads must distinguish EOF, sparse holes and I/O failure. Writes must report incomplete transfers. A successful resize must preserve the cursor and retained prefix, release discarded storage and expose zeros on regrowth. |
+| F4 | Reads must distinguish EOF, sparse holes and I/O failure. A partial read must report the bytes consumed by the cursor. Writes must report incomplete transfers. A successful resize must preserve the cursor and retained prefix, release discarded storage and expose zeros on regrowth. |
 | F5 | On a leased file, successful sync must include successful completion of a device Flush. Propagate reported failure to the pager. Keep the existing behavior of ordinary ext2 sync. |
 | F6 | With default rollback journaling, preserve recoverable originals before overwriting database pages. Sync database changes before invalidating the journal. A failed commit must be reported to the caller. |
 | F7 | After a pre-commit writer death with a valid hot journal, refuse live read-only access. A new writable client must restore the committed contents and original length before serving queries. A later read-only client must see the recovered state. |
-| F8 | Preserve standalone SQLite interoperability and memory-mode operation. Refuse unsupported live targets, WAL headers, unrecognized journal headers and SQL attempts to disable journaling on a writable live main database. Attached files must remain read-only. |
+| F8 | Preserve standalone SQLite interoperability and memory-mode operation. Refuse unsupported live targets, WAL headers, unrecognized journal headers and SQL attempts to disable journaling on a writable live main database. Keep SQLite pager locking in NORMAL mode on writable live files. Attached files must remain read-only. |
 
 **A failed operation may have changed the file.** An error after the journal
 length reaches zero can leave the caller uncertain whether commit took
@@ -201,10 +201,16 @@ recycle the file object under the driver.
 **Lookup and I/O errors.** [`ext2_dir_lookup`](../../../kernel/src/driver/filesystem/ext2/ext2.c)
 separates successful lookup with inode zero from a failed scan. The cached
 block-map walker records failure separately from a zero block pointer.
-Buffer allocation failure in the cached walk fails the operation. Checked
-directory scans and file reads inspect the failure flag. A malformed entry
-fails the directory scan. A real sparse
-hole yields zeros. The legacy `ext2_dir_find` interface still collapses
+A failed buffer allocation sets the same flag as a failed pointer read.
+Checked directory scans and file reads inspect that flag. A malformed
+entry fails the directory scan. A real sparse hole yields zeros.
+
+On a map or data error, `ext2_read_body` returns the number of bytes
+already copied, or −1 if the read made no progress. This lets the syscall
+deliver the completed prefix and leaves the cursor at the failed block.
+The SQLite VFS treats a short read before EOF as an error.
+
+The legacy `ext2_dir_find` interface still collapses
 a failed lookup to zero, so callers needing proof of absence must use the
 checked path. [`ext2_write`](../../../kernel/src/driver/filesystem/ext2/ext2_write.c)
 now reports failure when the final inode write fails even if data landed.
@@ -290,8 +296,15 @@ of database file handling.
 | `xWrite` | Seek and require the full count. Report `SQLITE_FULL` on a nonnegative short write and `SQLITE_IOERR_WRITE` on a negative write. |
 | `xFileSize` / `xTruncate` / `xSync` | Seek to end, resize the leased descriptor, or request the same device barrier for all sync flags. Surface failures to SQLite. |
 | `xLock` / `xUnlock` / `xCheckReservedLock` | Track the pager's logical level locally. Report reserved at `RESERVED` or higher. The kernel lease still excludes other opens at `NONE`, including between transactions. |
-| `xFileControl` | Report lock state. Reject assignments to `journal_mode` and `synchronous` on a live file. Return `SQLITE_NOTFOUND` for unhandled controls. |
+| `xFileControl` | Report lock state. Reject assignments to `journal_mode` and `synchronous` and requests for `locking_mode=EXCLUSIVE` on a live file. Return `SQLITE_NOTFOUND` for unhandled controls. |
 | `xSectorSize` / `xDeviceCharacteristics` | Report 4096 bytes and zero capability flags. SQLite cannot assume safe append, sequential writes or atomic page writes. |
+
+The kernel lease already excludes competing opens. SQLite's separate
+`locking_mode=EXCLUSIVE` can call `zeroJournalHdr` on commit even in
+DELETE mode. An abrupt exit can then leave a nonempty journal with
+all 28 header bytes zero, indistinguishable by header from an unrelated
+file. The port refuses that mode and keeps its geometry checks. A file
+pair already in this state still requires separate inspection.
 
 ### 8. Commit and interrupted transaction
 
@@ -361,10 +374,12 @@ tools/test_sqlite_qemu.sh
 |---|---|
 | F1, F2 | [Guest fixture](../../../userland/tests/sqlitetest/sqlitetest.c) starts a child writer. A pipe signals completion of `sqlite3_db_cacheflush`. The parent checks `SQLITE_BUSY`, refused ordinary opens, journal unlink, source move, replacement and containing directory move. After SIGKILL and wait it can reopen both files. |
 | F3, F4, F5 | [Driver fixture](../../../tools/test_ext2_close_host.c) distinguishes a missing leaf from an injected directory read failure. It tests busy and denied opens, a failing and succeeding mock flush, a failed indirect lookup and a failed first truncate write. A sparse write at 80 MiB on 1 KiB blocks reaches triple indirection. Shrink and regrowth verify tail zeros. Free counts return to baseline. |
+| F4 | On a 13 KiB read, inject failures allocating the first indirect buffer, reading the pointer block and reading its data block. Each returns 12 KiB with the cursor at that offset. Retrying the final KiB reconstructs the full input. |
 | F4, F6 | Guest fixture shrinks 409600 bytes to 300001 then 60001, checks cursor preservation and samples the retained byte and 4095 zero bytes after regrowth. The [guest script](../../../tools/test_sqlite_qemu.sh) rolls back a delete, commits another insert, creates and drops a large table, then runs `VACUUM`. Both SQLite engines report `ok` and Apple, Pear, Plum. |
 | F6, F7 | The child changes `committed` to `uncommitted` and inserts a 400000-byte blob without committing. After the kill, the parent verifies size over 400000 and the eight journal magic bytes. A fresh read-only client fails. A writable client reports `ok` and just `committed`. A subsequent read-only client and host SQLite confirm the row. |
 | F3, F7 | A second child spills during its first transaction. The fixture verifies the enlarged file, 20 leading zero bytes and published journal magic. Read-only open fails. Writable recovery returns `ok`, no schema entries and zero pages. Both files measure zero bytes afterward. |
 | F3, F8 | Remove a clean database, leaving its empty journal. Recreate the database and verify new data. Refuse creation beside a nonempty orphan journal. Reject a WAL header even beside a plausible published zero-page journal. Compare rejected inputs byte for byte. |
+| F8 | The native fixture rejects both unqualified and main-qualified EXCLUSIVE pager requests, accepts NORMAL and commits on the same connection. |
 | F8 | The script checks memory SQL, snapshot exchange in both directions, refusal of journal disabling, a device path and a malformed main file. It compares a main and an unrelated zero-prefixed journal byte for byte after refusal. The native fixture tries an unqualified journal change on a memory main, checks the attachment is read-only and expects `SQLITE_READONLY` on deletion. |
 
 A separate host experiment using the pinned engine and a file-call shim
@@ -374,6 +389,12 @@ returned `SQLITE_BUSY` and a released file opened. This deterministic
 injection was separate from the guest suite, which tests contention after
 the writer acquires its leases.
 
+In another host run, a child requested EXCLUSIVE locking, committed a
+row and exited without closing SQLite. Before the guard the 12,304-byte
+journal had 28 leading zero bytes and reopen returned `SQLITE_CANTOPEN`.
+With the guard the request failed, the subsequent commit left an empty
+journal, and reopen returned the row and passed `integrity_check`.
+
 **Recorded results.** The initial S.2 QEMU runs on the S.1 stack and the separate
 `ab1825974` compatibility build passed. The kernel reported 10/10 and
 11/11 late tests respectively. Both exported live and recovered databases
@@ -382,8 +403,9 @@ logs. The script asserts rows and integrity. The stopped data partitions
 passed `e2fsck -fn`. The [host runner](../../../tools/test_ext2_close_host.sh)
 passed with ASan, UBSan, leak detection and its own filesystem check.
 The driver fixture injects a callback failure, without inducing an actual
-NVMe hardware failure. The expanded suite with `682c7d91a` passed on
-the S.1 stack with 10/10 late tests and a clean stopped filesystem.
+NVMe hardware failure. The expanded suite passed on the S.1
+stack with `682c7d91a` and again with kernel `daed80f80` and library
+`ec9ea4be8`. Both runs had 10/10 late tests and a clean stopped filesystem.
 
 **P5 live-file timing, 2026-12-31.** These trials used the installed S.2
 build on `ab1825974` before the library review fixes. It ran SQLite
