@@ -1,5 +1,9 @@
 # SQLite for native applications
 
+For review, read the [S.2 specification and implementation](SQLITE_S2.md).
+It follows a live transaction from SQLite through libos64, ext2 and NVMe,
+then traces recovery after a writer dies.
+
 | Slice | Work | Status | PR |
 |---|---|---|---|
 | S.1 | Native library and SQL prompt. Run argument, pipeline and interactive queries in Os64 and exchange a standalone database with host SQLite. | done | #1094 |
@@ -9,9 +13,27 @@
 | S.1.4 | Test errors, transactions, scripts and host interoperability in QEMU. | done | #1094 |
 | S.1.5 | ADDED 2026-12-30. Wait for the kernel teardown measurements before launching any clients. The early workload overlapped the free-memory samples. | done | #1094 |
 | S.1.6 | ADDED 2026-12-30. Record the P5 check of a database saved and queried on hardware to complement QEMU exchange. | done | #1094 |
-| S.2 | Live database files. Prove locking across processes, truncate, sync, rollback recovery and failure handling before allowing in-place edits. | todo | — |
+| S.2 | Live database files. Prove locking across processes, truncate, sync, rollback recovery and failure handling before allowing in-place edits. | done | — |
+| S.2.1 | Exclude concurrent opens and namespace changes for live files. | done | — |
+| S.2.2 | Support file resizing, device flush and explicit I/O errors. | done | — |
+| S.2.3 | Connect the SQLite rollback pager to Os64 files and the native CLI. | done | — |
+| S.2.4 | Exercise contention, interrupted transactions, rollback, shrink and host interoperability in QEMU. | done | — |
+| S.2.5 | ADDED 2026-12-30. Distinguish an unreadable block map or directory from a hole or absent journal so an I/O error cannot bypass recovery. | done | — |
+| S.2.6 | ADDED 2026-12-30. Check the same storage changes against the alternate thread ABI before hardware testing. | done | — |
+| S.2.7 | ADDED 2026-12-30. Document the storage contract and implementation for review across SQLite, libos64 and the kernel. | done | — |
 
-## S.1 contract
+## S.2 contract
+
+Live files require writable NVMe ext2 and one exclusive connection per
+database, including readers. Keep the database and its journal together.
+After an interrupted write, reopen the original path with a writable client.
+The tested failure model is process death. Power-loss safety remains unproven.
+
+See the [file interface and requirements](SQLITE_S2.md#part-i-specification)
+and the [implementation](SQLITE_S2.md#part-ii-implementation) for ownership,
+ordering, error semantics and native caller responsibilities.
+
+## Building and using SQLite
 
 Build with `make -C userland sqlite3` for the program and its libraries,
 or `make` to put them on the boot image. Include `<sqlite3.h>` from
@@ -20,18 +42,18 @@ or `make` to put them on the boot image. Include `<sqlite3.h>` from
 covers scripting, interactive input and the snapshot format.
 
 Use one calling thread per process (`SQLITE_THREADSAFE=0`), including across
-connections. Use `sqlite3_open(":memory:", ...)`. SQLite manages its own
-in-memory pager, temporary storage and transactions. The Os64 VFS supplies
-UTC time, sleep and a seed from /dev/random. Its filesystem methods refuse
-disk access. Foreign keys default on, double quotes denote identifiers,
+connections. Use `sqlite3_open(":memory:", ...)` for private memory or a
+path for live storage. SQLite manages its pager, temporary storage and
+transactions. The Os64 VFS supplies file operations, UTC time, sleep and
+a seed from /dev/random. Foreign keys default on, double quotes denote identifiers,
 and this build omits WAL, loadable extensions and local-time conversion.
 
-The client exchanges standalone files via SQLite's serialization API.
+The client exchanges standalone files via `-snapshot` and `.save` using SQLite serialization.
 The read-only input buffer belongs to libos64 until connection close.
 Export checks the size before copying pages, writes a new temporary file,
 syncs and closes it, then uses a no-replace rename. A process death can
 leave a temporary file. No recovery or power-loss durability is promised
-by this export path. Opening a live database needs S.2.
+by this export path.
 
 ## Verification
 
@@ -45,6 +67,13 @@ CSV quoting, JSON and refusal paths. For the console, start `sqlite3`,
 enter `.headers on`, then type `SELECT sqlite_version() AS engine,` and
 `6*7 AS answer;` on successive lines. Check the continuation prompt and
 the result `3.55.0|42`, then use `.quit` to return to Husk.
+
+Run `tools/test_ext2_close_host.sh` for the driver checks under ASan,
+UBSan and LeakSanitizer. This uses a private ext2 image without booting QEMU.
+
+The [S.2 verification and review guide](SQLITE_S2.md#part-iii-verification-and-review)
+maps the guest, host and ext2 tests to their requirements. It records the
+SIGKILL recovery result, the injected failure cases and the remaining gaps.
 
 The first S.1 verification ran the SQL workload during the kernel's
 late tests. A repeat boot with the same client and kernel, waiting for

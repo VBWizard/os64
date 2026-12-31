@@ -1,0 +1,363 @@
+# SQLite S.2 — Live database files on Os64
+
+**Review target** · `d43be5144` over S.1 `939a4c5f3` ([#1094](https://github.com/VBWizard/os64/pull/1094)).
+This document records the specification and the implementation at that revision.
+The [slice tracker](SQLITE.md) covers both slices. The [client guide](../../../userland/apps/sqlite3/USAGE.md)
+covers commands and file handling.
+
+S.2 supports **one connection per live database** at a time on writable
+NVMe ext2. SQLite’s rollback pager gets exclusive ownership of the open
+files. A fresh writable client must be able to recover the last committed
+data after a writer dies with uncommitted pages already in the database.
+
+The main review question is whether the pager can rely on the same file
+identity, page contents and write ordering throughout that sequence.
+[Part I](#part-i-specification) defines the contract.
+[Part II](#part-ii-implementation) traces the code.
+[Part III](#part-iii-verification-and-review) separates observations from
+remaining proof obligations.
+
+## Part I. Specification
+
+### 1. Scope and assumptions
+
+S.1 runs the engine in memory and exchanges whole database images. S.2 adds
+in-place updates. The SQL parser, pager, journal format and recovery algorithm
+come from the [pinned SQLite 3.55.0 source](../../../userland/libsqlite3/upstream/SOURCE.md).
+The kernel exposes file operations usable by any native application.
+
+| Entry point | Ownership and lifetime | Behavior |
+|---|---|---|
+| `sqlite3` or `sqlite3 :memory:` | Private memory until close | Use `.save` to export committed main data. |
+| `sqlite3 FILE` | Exclusive live connection | Open or create. Read the schema before accepting commands so recovery can run. |
+| `sqlite3 -readonly FILE` | Same exclusive lease on an existing file | Refuse a nonempty journal and prohibit updates. The backing mount must support leases. |
+| `sqlite3 -snapshot FILE` | Caller-owned memory image until close | S.1's former `-readonly` import. Use a closed, standalone copy. This path does no journal discovery. |
+| `.save FILE` | Temporary sibling followed by no-replace rename | Export a new standalone image in autocommit mode. Reserve a fresh destination with no companion files. |
+
+The snapshot limit is 64 MiB per image. Live files use the ext2 growth ceiling
+of 2,147,483,647 bytes **per file**, including the journal. A transaction may
+need space for both. The client and shared libraries must match a kernel that
+implements the lease modes and syscall 81.
+
+Use one calling thread per process across connections and one writable database
+per transaction. Native clients must apply the same attachment policy as the
+CLI when accepting arbitrary SQL. Keep the default rollback and full sync
+settings. Shared readers, byte-range locks, WAL, multi-database atomic commit,
+network filesystems, browser storage and the graphical client are outside S.2.
+
+The recovery model assumes a running kernel, a structurally sound filesystem,
+successful storage operations and an intact database/journal pair. The writer
+may die without executing any SQLite cleanup. Keep the original paths together
+after a failure. A lease ends with the last kernel reference, so it cannot
+protect a pair from an external edit between processes.
+
+### 2. Required behavior
+
+| ID | Requirement |
+|---|---|
+| F1 | An existing open must prevent a lease. A held lease must prevent competing file opens, including a second reader in the same process. Conflicts must leave the original data intact. |
+| F2 | While leased, prevent unlink, rename, replacement and moves of containing directories. Final close, including task teardown, must release ownership. Outstanding handle references and I/O pins keep the lease alive. |
+| F3 | Distinguish a missing final component from a lookup failure. Exclusive creation must refuse an occupied name. An unreadable journal must never be interpreted as permission to create a replacement. |
+| F4 | Reads must distinguish EOF, sparse holes and I/O failure. Writes must report incomplete transfers. A successful resize must preserve the cursor and retained prefix, release discarded storage and expose zeros on regrowth. |
+| F5 | On a leased file, successful sync must include successful completion of a device Flush. Propagate reported failure to the pager. Keep the existing behavior of ordinary ext2 sync. |
+| F6 | With default rollback journaling, preserve recoverable originals before overwriting database pages. Sync database changes before invalidating the journal. A failed commit must be reported to the caller. |
+| F7 | After a pre-commit writer death with a valid hot journal, refuse live read-only access. A new writable client must restore the committed contents and original length before serving queries. A later read-only client must see the recovered state. |
+| F8 | Preserve standalone SQLite interoperability and memory-mode operation. Refuse unsupported live targets, WAL headers, unrecognized journal headers and attempts to disable the live journal through SQL. |
+
+**A failed operation may have changed the file.** An error after the journal
+length reaches zero can leave the caller uncertain whether commit took
+effect. Reopen and inspect application state before
+retrying a non-idempotent transaction.
+
+### 3. Public file interface
+
+The [ABI header](../../../abi/include/os64/syscall_numbers.h) defines the
+numbers and the [libos64 header](../../../userland/libos64/include/os64/io.h)
+declares the calls. All use existing file handles.
+
+| Operation | Contract |
+|---|---|
+| `os64_open(path, "L")` | Lease an existing single-link regular file for update without truncation. `OS64_OPEN_ABSENT` (−11) means the parent resolved and the leaf was missing. `OS64_OPEN_BUSY` (−12) means the inode was already open. Treat any other negative return as failure. |
+| `os64_open(path, "X")` | Atomically create a new file and lease it. Refuse an existing name. Lowercase `"x"` remains ordinary exclusive creation without a continuing lease. |
+| `os64_ftruncate(fd, length)` | New syscall `SYSCALL_FTRUNCATE` (81). Unsigned byte length, zero on success, negative on failure. Requires a leased file. The cursor may remain beyond EOF. |
+| `os64_sync(fd)` | Existing syscall 32. For leased ext2 handles, flush the NVMe namespace and return zero on success or a negative error. |
+| `os64_close(fd)` | Drop a reference. Existing sharing, deferred close and in-flight operation rules apply. |
+
+A lease belongs to an **open file object**. Another handle sharing that
+object, for example via explicit spawn redirection, shares the cursor and
+authority. Applications must keep SQLite descriptors private. The VFS uses
+seek followed by I/O, two operations that require exclusive cursor use.
+
+## Part II. Implementation
+
+### 4. Responsibilities and call paths
+
+```text
+sqlite3 client or native application
+  SQLite engine and pager                 SQL, pages, transactions, replay
+    os64 sqlite3_vfs and sqlite3_io_methods
+      libos64                             handles, seek, I/O, resize, sync
+        syscall dispatch and kernel VFS   path routing, pins, file operations
+          ext2                            inode leases, block maps, metadata
+            block operations              device I/O and optional flush
+              NVMe                        namespace Flush and completion
+```
+
+The two VFS layers have different responsibilities. SQLite's VFS translates
+pager requests. The kernel VFS resolves a mount and dispatches an operation
+on the selected filesystem. The syscall boundary carries handles, byte buffers, paths and scalar
+arguments.
+
+- [Build](../../../userland/libsqlite3/library.mk) selects `SQLITE_OS_OTHER=1`,
+  `SQLITE_THREADSAFE=0`, `SQLITE_TEMP_STORE=3`, `SQLITE_DEFAULT_FOREIGN_KEYS=1`
+  and `SQLITE_DQS=0` (double quotes denote identifiers). It omits WAL,
+  extension loading and local-time conversion. `SQLITE_MAX_ATTACHED=1`
+  accommodates the temporary copy used by `VACUUM`.
+- [Client](../../../userland/apps/sqlite3/sqlite3.c) calls `sqlite3_open_v2`,
+  sets `SQLITE_DBCONFIG_ENABLE_ATTACH_WRITE` to zero and forces a schema
+  read for live files. The setting belongs to the connection. Linking the
+  shared library alone does not set it for a native caller.
+- [Snapshot exchange](../../../userland/apps/sqlite3/sqlite3.c) uses `load`
+  and `save`. Import checks the header and uses read-only deserialization.
+  Export checks size before copying, writes with `"x"`, syncs, closes and
+  publishes with `OS64_RENAME_NOREPLACE`. A killed exporter can leave a
+  temporary file. Ordinary sync gives this path no device Flush guarantee.
+- [libos64](../../../userland/libos64/io.c) adds one two-argument wrapper.
+  Existing open and sync wrappers pass through their results.
+
+### 5. Lease acquisition and release
+
+**Why exclude readers?** Each ext2 handle caches the inode and file size.
+A second handle could keep a block pointer after shrink returned that block
+to the allocator. Even an idle connection could hold a stale map between
+transactions. A lease covers the lifetime of the handle so ordinary readers
+and SQLite clients follow the same exclusion rule.
+
+[`syscall_open`](../../../kernel/src/syscall.c) validates the mode, resolves
+the mount and rejects lease requests on tables without `truncate` before
+device alias handling. It reserves a task handle before dispatch. The
+[filesystem operations table](../../../kernel/include/driver/filesystem/vfs/vfs.h)
+uses the presence of `truncate` as the lease capability. The
+[read-only paths](../../../kernel/src/driver/filesystem/vfs/vfs.c) strip that
+slot along with write operations. ext2 also strips it for unsupported
+read-only compatibility features.
+
+1. [`ext2_open_rw` and `ext2_lease`](../../../kernel/src/driver/filesystem/ext2/ext2_write.c)
+   allocate the file and handle and reserve an open-inode slot. Under the
+   mount's `write_lock` they recheck writability and require NVMe with a
+   flush callback. `L` checks the leaf, count, type, link count and size.
+   `X` binds the created inode to the reservation before publishing its name.
+2. The [open-reference table](../../../kernel/src/driver/filesystem/ext2/ext2_internal.h)
+   stores a nonzero `lease_parent` in the committed slot before releasing
+   `write_lock`. The handle records `leased`. The caller receives that inode
+   directly. A second path lookup could otherwise bind a different file.
+3. [`ext2_lookup_and_pin` and `ext2_openref_register`](../../../kernel/src/driver/filesystem/ext2/ext2.c)
+   serialize ordinary lookups with lease acquisition and refuse a leased
+   slot. Truncating opens already reject open inodes. Failure paths cancel
+   unused reservations and free the unreturned objects.
+4. `ext2_rm` and `ext2_rename` check leased endpoints. `contains_lease`
+   snapshots parent numbers under `open_lock`, releases it and walks `..`
+   while still holding `write_lock`. Failure to establish safe ancestry
+   refuses the move. Unleased open regular files retain ordinary ext2
+   replacement and orphan handling.
+5. [Task cleanup](../../../kernel/src/task.c) invokes `handle_close_all`.
+   [`handle_file_object_close_verdict`](../../../kernel/src/handle.c) drops
+   shared references and pins. On final close `ext2_close` unregisters the
+   inode under `write_lock` and clears the lease on the zero transition.
+   No process ID or persistent lock file needs scavenging.
+
+**Lock order.** When nested, take `write_lock` before `open_lock`. The
+initial slot reservation releases `open_lock` before waiting for the writer.
+Keep disk I/O outside `open_lock`. Leased reads and seeks use the same
+mount write lock as writes and resize. This protects cached block maps while
+resize frees blocks. The connection holds the lease between operations,
+without holding a spinlock across SQL statements.
+
+### 6. File I/O, resize and device ordering
+
+[`file_control`](../../../kernel/src/syscall.c) handles both sync and
+truncate. It pins a `HANDLE_FILE`, passes a kernel-owned parameter block
+to `call_in_kernel_context`, dispatches through `file_do_sync` or
+`file_do_truncate`, then unpins. A close during the operation cannot
+recycle the file object under the driver.
+
+**Lookup and I/O errors.** [`ext2_dir_lookup`](../../../kernel/src/driver/filesystem/ext2/ext2.c)
+separates successful lookup with inode zero from a failed scan. The cached
+block-map walker records failure separately from a zero block pointer.
+Checked directory scans and file reads inspect that flag. A real sparse
+hole yields zeros. The legacy `ext2_dir_find` interface still collapses
+a failed lookup to zero, so callers needing proof of absence must use the
+checked path. [`ext2_write`](../../../kernel/src/driver/filesystem/ext2/ext2_write.c)
+now reports failure when the final inode write fails even if data landed.
+These changes can affect ordinary files as well as leased files.
+
+**Resize.** In `ext2_resize` the driver checks the lease and size limit,
+takes the mount write lock, rechecks writability and reads the current inode.
+Growth updates the length without allocating intervening data blocks.
+Shrink follows the block map in this order.
+
+1. If EOF falls inside an allocated block, zero the bytes beyond EOF so
+   regrowth cannot expose the discarded tail.
+2. Compute the number of data blocks to retain, rounding up. Walk 12 direct
+   entries and the single, double and triple indirect roots. For the tree
+   crossing EOF, `trim_indirect` descends the boundary child. At each level
+   it clears discarded child pointers on disk before freeing those subtrees.
+3. Remove wholly discarded root pointers from the inode and publish the
+   shorter length and map. Free the detached roots through `ext2_free_chain`.
+4. Finish the allocation bitmap batch. Deduct released blocks, including
+   indirect blocks, in sector units from `i_blocks`. Persist that accounting
+   and refresh the handle's inode and size. Leave its cursor untouched.
+
+The ordering aims to keep freed blocks unreachable. Resize spans several
+writes. Tail clearing or pruning can precede publication of the new size.
+A late failure can leave changes, leaked space or stale counts. The error
+path attempts to reread the inode. It cannot undo the preceding writes.
+
+**Sync.** `ext2_sync` returns success for ordinary write-through handles.
+For leased handles it calls the device's `block_operations.flush`.
+[`nvme_flush_device` and `nvme_flush_controller`](../../../kernel/src/driver/system/nvme.c)
+issue Flush for the selected namespace under the controller I/O lock.
+The driver samples completion status before returning the queue slot.
+A failed completion propagates through sync to `SQLITE_IOERR_FSYNC`.
+This barrier can cover other writes to that namespace. It provides no
+cross-device ordering. System sync visits open files. Shutdown retains
+its separate device sweep.
+
+### 7. SQLite VFS and journal lifetime
+
+The [Os64 port](../../../userland/libsqlite3/port/os64.c) registers a
+version 2 `sqlite3_vfs` named `os64` with version 1 `sqlite3_io_methods`.
+The main `OsFile` owns both descriptors. A process-local list maps a
+journal pathname to its owner. This list depends on single-threaded use.
+
+**Open sequence.** `full_path` makes a relative path absolute using the
+current directory. It reserves eight bytes for `-journal` plus the
+terminator within `OS64_PATH_MAX` (256). It rejects trailing slashes, final
+`.` or `..` components, and the suffixes `-journal`, `-wal` and `-shm`.
+The kernel canonicalizes paths for mount resolution. The port compares
+its own path strings when looking up journal owners.
+
+| Observation in `open_main` | Action |
+|---|---|
+| Main `L` succeeds | Hold it while probing the journal with `L`. |
+| Main missing and create requested | Probe the journal first. Refuse an existing journal, even an empty one. Otherwise atomically create the main with `X`. |
+| Busy during either `L` | Return `SQLITE_BUSY`. Release any descriptors acquired on this attempted open. |
+| Missing main without create, failed lookup or failed `X` | Refuse the open. An exclusive-create race can return `SQLITE_CANTOPEN`. |
+| Nonempty main | Read 20 bytes. Require the 16-byte SQLite signature and rollback format values 1 at offsets 18 and 19. Leave schema validation to SQLite. |
+| Nonempty journal | Require at least 512 bytes. Check the first 28 bytes for rollback magic or eight zero bytes and plausible sector and page sizes at offsets 20 and 24. Each must be a power of two from 512 through 65536. Refuse read-only access even if the prefix is cold. |
+
+A plausible header cannot establish which database a journal belongs to.
+Reserve companion names for SQLite. The two path operations are separate.
+When the journal was absent at open, the main lease does not reserve the
+missing name. On first journal creation `X` must refuse a name claimed
+in the meantime. A malformed or partial header may prevent opening at all.
+Preserve both files for diagnosis if this happens.
+
+**Callback behavior.** The version 1 methods expose no shared-memory WAL
+interface. The VFS supplies UTC time, sleep and a random seed independently
+of database file handling.
+
+| Callback | Behavior at the review revision |
+|---|---|
+| `xOpen` / `xClose` | Admit main database and main rollback journal roles. Journal opens borrow the main owner's descriptor, creating it with `X` if requested. Journal close ends the borrow. Main close removes the list entry, then closes journal and main. |
+| `xAccess` | Answer existence for a known owner's journal from its retained descriptor and length. A missing descriptor or zero length means absent. Reject unrelated probes. |
+| `xDelete` | For the owned, writable journal, truncate to zero then sync. The empty file remains leased. This avoids a close/unlink race and differs from a physical directory removal. |
+| `xRead` | Seek to the absolute offset. For a short transfer, zero-fill the remainder and check EOF. Report `SQLITE_IOERR_SHORT_READ` at EOF and an I/O error on failure or unexpected short transfer before EOF. |
+| `xWrite` | Seek and require the full count. Report `SQLITE_FULL` on a nonnegative short write and `SQLITE_IOERR_WRITE` on a negative write. |
+| `xFileSize` / `xTruncate` / `xSync` | Seek to end, resize the leased descriptor, or request the same device barrier for all sync flags. Surface failures to SQLite. |
+| `xLock` / `xUnlock` / `xCheckReservedLock` | Track the pager's logical level locally. Report reserved at `RESERVED` or higher. The kernel lease still excludes other opens at `NONE`, including between transactions. |
+| `xFileControl` | Report lock state. Reject assignments to `journal_mode` and `synchronous` on a live file. Return `SQLITE_NOTFOUND` for unhandled controls. |
+| `xSectorSize` / `xDeviceCharacteristics` | Report 4096 bytes and zero capability flags. SQLite cannot assume safe append, sequential writes or atomic page writes. |
+
+### 8. Commit and interrupted transaction
+
+Follow `syncJournal`, `sqlite3PagerCommitPhaseOne`,
+`sqlite3PagerCommitPhaseTwo` and `pager_end_transaction` in the
+[amalgamation](../../../userland/libsqlite3/upstream/sqlite3.c).
+The diagram shows a transaction updating existing pages under the default
+DELETE journal mode and FULL synchronization. A cache spill can repeat
+the journal and database write sequence before commit.
+
+```text
+SQLite pager                     Os64 VFS and storage
+------------                     ---------------------
+Record original size and pages -> write journal records
+Sync journal                   -> NVMe Flush
+Publish magic and record count -> write journal header
+Sync journal                   -> NVMe Flush
+Write changed pages            -> main file may grow before COMMIT
+                                  ^ writer killed here in the fixture
+Finish database writes         -> sync main file
+Finalize rollback journal      -> close borrowed view
+                               -> truncate leased journal to zero
+                               -> sync journal
+Return commit result              main and journal leases remain until close
+```
+
+**Interruption points under the default settings**
+
+| Writer stops | What the next opener can infer |
+|---|---|
+| Before the first journal header is published | The pager has not authorized overwriting protected pages. A cold journal with zero magic can remain. The read-only policy still refuses a nonempty journal. |
+| After a database spill with a valid hot journal | Main pages may already contain uncommitted bytes. Replay must restore the originals and remove uncommitted growth. This is the exercised case. |
+| After database sync but before journal invalidation | The rollback information is still live. A completed database Flush alone does not establish commit. |
+| After journal truncation, before the caller receives success | The next opener sees an empty journal if truncation took effect. The transaction may be committed even if the writer never acknowledged it. |
+
+**Recovery.** On the next writable schema read, `sqlite3PagerSharedLock`
+uses `hasHotJournal`. A nonempty file alone does not establish that replay
+is needed. SQLite examines the lock state, database length and journal
+header. For a hot journal it obtains the logical exclusive lock, syncs
+the journal, and uses `pager_playback` to restore the original length and
+pages. Finalization invalidates the journal. The kernel drops file
+references on task death. SQLite performs recovery in the new process.
+
+## Part III. Verification and review
+
+### 9. Reproduce the evidence
+
+Run from the source root with the Os64 build tools, QEMU, host `sqlite3`,
+`debugfs`, `e2fsck` and a data image at `disk/os64_data.img`.
+The guest script uses scratch copies. Leave `KEEP_VM` unset for the
+stopped-image filesystem check.
+
+```sh
+make -j8
+ASAN_OPTIONS=detect_leaks=1 tools/test_ext2_close_host.sh
+tools/test_sqlite_qemu.sh
+```
+
+| Coverage | Evidence and expected observations |
+|---|---|
+| F1, F2 | [Guest fixture](../../../userland/tests/sqlitetest/sqlitetest.c) starts a child writer. A pipe signals completion of `sqlite3_db_cacheflush`. The parent checks `SQLITE_BUSY`, refused ordinary opens, journal unlink, source move, replacement and containing directory move. After SIGKILL and wait it can reopen both files. |
+| F3, F4, F5 | [Driver fixture](../../../tools/test_ext2_close_host.c) distinguishes a missing leaf from an injected directory read failure. It tests busy and denied opens, a failing and succeeding mock flush, a failed indirect lookup and a failed first truncate write. A sparse write at 80 MiB on 1 KiB blocks reaches triple indirection. Shrink and regrowth verify tail zeros. Free counts return to baseline. |
+| F4, F6 | Guest fixture shrinks 409600 bytes to 300001 then 60001, checks cursor preservation and samples the retained byte and 4095 zero bytes after regrowth. The [guest script](../../../tools/test_sqlite_qemu.sh) rolls back a delete, commits another insert, creates and drops a large table, then runs `VACUUM`. Both SQLite engines report `ok` and Apple, Pear, Plum. |
+| F6, F7 | The child changes `committed` to `uncommitted` and inserts a 400000-byte blob without committing. After the kill, the parent verifies size over 400000 and the eight journal magic bytes. A fresh read-only client fails. A writable client reports `ok` and just `committed`. A subsequent read-only client and host SQLite confirm the row. |
+| F8 | The script checks memory SQL, snapshot exchange in both directions, refusal of journal disabling, a device path and a malformed main file. It compares the main and an unrelated zero-prefixed journal byte for byte after refusal. |
+
+The coverage column identifies the requirements exercised by each test.
+For example, F8 includes WAL refusal, which follows from the header check
+in `open_main`. The script has no dedicated WAL input. Likewise, the fixture
+observes the main file after the kill and the script checks the recovered
+rows. Neither records an NVMe command trace.
+
+**Recorded results.** The S.2 QEMU runs on the S.1 stack and the separate
+`ab1825974` compatibility build passed. The kernel reported 10/10 and
+11/11 late tests respectively. Both exported live and recovered databases
+measured 8192 bytes in both runs. These sizes are observations in the run
+logs. The script asserts rows and integrity. The stopped data partitions
+passed `e2fsck -fn`. The [host runner](../../../tools/test_ext2_close_host.sh)
+passed with ASan, UBSan, leak detection and its own filesystem check.
+The driver fixture injects a callback failure, without inducing an actual
+NVMe hardware failure. S.1 hardware snapshot acceptance is separate from
+S.2 live-file testing.
+
+### 10. Review questions and limits of evidence
+
+| Area | What to check beyond the passing cases |
+|---|---|
+| Lease lifetime | Trace reservation failure, read-only demotion, sharing and delayed final unpin. The two-process test does not exercise concurrent last-close races with in-flight I/O. |
+| File identity | Check alternate spellings, mount changes, a competing creator between the two opens and an orphan journal beside a missing main. Header checks cannot pair a valid journal with a particular database. |
+| Partial failures | Check disk exhaustion and failures after pruning, bitmap publication or the final inode update. The injected first-write failure precedes those stages. Check accounting, cached map validity and whether subsequent recovery can proceed. |
+| Commit boundary | Kill at additional points, especially header publication, journal invalidation and replay itself. Check outcomes after a failed final Flush. The demonstrated kill follows a successful spill and precedes commit. |
+| Concurrency and cost | Measure long shrink operations under the mount-wide spinlock and namespace Flush latency. Concurrent readers would require a coherent inode/block map and real shared/reserved/exclusive lock arbitration. |
+| Storage faults | NVMe data read/write completion errors still take the kernel panic path. ext2 metadata has no transactional power-loss guarantee. A process kill leaves the kernel and drive powered. Power interruption, media failure and torn writes require separate evidence. |
