@@ -14,7 +14,7 @@ typedef struct {
 } Shell;
 
 static const char help[] =
-    "Usage: sqlite3 [options] [:memory: | -readonly FILE] [SQL | .command] ...\n"
+    "Usage: sqlite3 [options] [:memory: | FILE | -readonly FILE | -snapshot FILE] [SQL | .command] ...\n"
     "  -batch  -interactive  -header  -noheader  -list  -csv  -separator TEXT\n"
     "  -version  -help\n"
     "Without commands, read SQL from stdin. End a statement with ';'.\n"
@@ -265,7 +265,7 @@ int main(int argc, char **argv)
 {
     Shell sh = { .separator = "|" };
     int mode = -1;
-    bool readonly = false;
+    bool readonly = false, snapshot = false;
     int i = 1;
     for (; i < argc && argv[i][0] == '-'; ++i) {
         const char *opt = argv[i] + 1;
@@ -273,6 +273,7 @@ int main(int argc, char **argv)
         if (os64_streq(opt, "help")) return output(help) ? 0 : 1;
         if (os64_streq(opt, "version")) return output(sqlite3_libversion()) && output("\n") ? 0 : 1;
         if (os64_streq(opt, "readonly")) readonly = true;
+        else if (os64_streq(opt, "snapshot")) snapshot = true;
         else if (os64_streq(opt, "batch")) mode = 0;
         else if (os64_streq(opt, "interactive")) mode = 1;
         else if (os64_streq(opt, "header") || os64_streq(opt, "headers")) sh.headers = true;
@@ -288,14 +289,23 @@ int main(int argc, char **argv)
         }
     }
     const char *file = i < argc ? argv[i++] : NULL;
-    if ((readonly && !file) || (!readonly && file && !os64_streq(file, ":memory:"))) {
-        error("use :memory: or -readonly FILE for a closed snapshot");
+    if ((readonly && snapshot) || ((readonly || snapshot) && (!file || os64_streq(file, ":memory:")))) {
+        error("use -readonly FILE or -snapshot FILE");
         return 2;
     }
     uint8_t *image = NULL;
-    int rc = sqlite3_open(":memory:", &sh.db);
+    int flags = readonly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+    int rc = sqlite3_open_v2(file && !snapshot ? file : ":memory:", &sh.db, flags, NULL);
     bool ok = rc == SQLITE_OK || error(sqlite3_errstr(rc));
-    if (ok && readonly) ok = load(sh.db, file, &image);
+    // Keep transactions on one writable database. SQLite enables its
+    // own temporary attachment internally while running VACUUM.
+    if (ok && sqlite3_db_config(sh.db, SQLITE_DBCONFIG_ENABLE_ATTACH_WRITE, 0, NULL) != SQLITE_OK)
+        ok = error("cannot restrict attached databases");
+    if (ok && snapshot) ok = load(sh.db, file, &image);
+    // Trigger recovery even when the first command does not read a table.
+    if (ok && file && !snapshot && !os64_streq(file, ":memory:") &&
+        sqlite3_exec(sh.db, "SELECT count(*) FROM sqlite_schema", NULL, NULL, NULL) != SQLITE_OK)
+        ok = error(sqlite3_errmsg(sh.db));
     if (ok && i == argc) ok = input(&sh, mode < 0 ? console_input() : mode != 0);
     while (ok && !sh.quit && i < argc) ok = command(&sh, argv[i++]);
     if (sqlite3_close(sh.db) != SQLITE_OK) return 1;
