@@ -104,6 +104,16 @@ regressions. For a desktop check, open Transaction, try clicking Exit on
 the parent, then press Enter. The fixture should report Cancel. Open
 Save script and press Tab then Enter. Expect Don't Save.
 
-To test recovery, run `/tests/msgbox --stall`. This disposable example
-opens a question and pauses polling for 30 seconds. Two distinct Alt+F4
-presses within five seconds during that pause should end the fixture.
+Run `/tests/msgbox --stall` afresh for each recovery test. It pauses
+event polling for 30 seconds starting when the first question opens.
+Keep that question focused.
+
+- **Normal recovery.** Press Alt+F4 once during the pause. When polling
+  resumes, the queued request cancels the question and the parent stays
+  open. Two presses more than five seconds apart during the pause have
+  the same result. The later press starts a fresh five-second interval.
+- **Forced exit.** During the pause, press Alt+F4 twice within five
+  seconds, releasing F4 between presses. The whole fixture should exit.
+
+After the pause the fixture handles input normally. If the question has
+already closed, another Alt+F4 targets the parent.

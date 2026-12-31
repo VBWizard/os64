@@ -271,4 +271,16 @@ desktop run exercised the full-screen override with a pinned clock.
 A temporary primary-window fixture placed a sibling in front, then
 requested a duplicate primary. Creation returned BUSY, the original
 pair came forward and Enter canceled the question.
-The desktop section above remains the hardware acceptance checklist.
+
+On the P5, the controls and message followed frame and appearance
+changes, including a large font. Parent clicks produced no visible flash.
+The prompt moved and resisted interactive resize. Minimization hid the
+pair, and the prompt reflected and changed the parent's pin. With the
+fixture responding, separate close requests dismissed the prompt and
+then the parent.
+
+In QEMU with the same binaries, Alt+F4 presses roughly eight seconds
+apart during the 30-second stall left both windows visible until polling
+resumed. The question then reported Cancel. A later Alt+F4 closed the
+parent with exit code 0. On a fresh launch, presses roughly two seconds
+apart during the stall produced SIGTERM and removed both windows.
