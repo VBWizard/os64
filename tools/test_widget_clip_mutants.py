@@ -90,7 +90,8 @@ mutants = [
      '                 y + h > clip.y &&',
      '    bool shown = (x < (int64_t)clip.x + clip.w || true) && y < (int64_t)clip.y + clip.h + 1000 && x + w > clip.x &&\n'
      '                 y + h > clip.y &&', WINDOW),
-    ('a-widget-is-not-clipped', YONDER, '    fw->w->clipped = true;\n', '', WINDOW),
+    ('a-widget-is-not-clipped', YONDER, '    fw->w->clipped = true;\n    fw->w->clip = clip;\n',
+     '    fw->w->clip = clip;\n', WINDOW),
     ('a-widget-is-clipped-elsewhere', YONDER, '    fw->w->clip = clip;\n', '', WINDOW),
 ]
 

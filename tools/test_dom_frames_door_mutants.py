@@ -715,8 +715,8 @@ mutants = [
     # Where a window ends: a removed frame's subtree, a discarded
     # descendant, a context's own change, and which changes end it.
     ('remove-subtree-keeps-blobs', CONTEXTS,
-     '        at->frame_removed = true;\n        os64_dom_blob_revoke_own(at->active);\n',
-     '        at->frame_removed = true;\n'),
+     '        os64_dom_blob_revoke_own(at->active);\n        context_end_windows(at);\n',
+     '        context_end_windows(at);\n'),
     ('discard-descendants-keep-blobs', CONTEXTS,
      '        if (ends) os64_dom_blob_revoke_own(at->active);\n        context_retire(at->active, removed);',
      '        (void)ends;\n        context_retire(at->active, removed);'),
