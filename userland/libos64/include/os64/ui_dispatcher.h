@@ -47,6 +47,8 @@ os64_ui_status_code_t os64_ui_dispatcher_add(os64_ui_dispatcher_t *, int64_t,
     os64_ui_t *, void (*commands)(void *, const os64_gui_event_t *),
     void (*paint)(void *), void *);
 /* Remove only after native destruction. Failed destroy preserves registration.
+ * A parent with a live modal child returns OS64_GUI_ERR_BUSY. Close the
+ * child through its control between turns before destroying the parent.
  * Actual application teardown is deferred until its event callback returns. */
 int64_t os64_ui_dispatcher_destroy(os64_ui_dispatcher_t *, int64_t);
 bool os64_ui_dispatcher_can_create(const os64_ui_dispatcher_t *);

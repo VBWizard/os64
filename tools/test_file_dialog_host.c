@@ -4,6 +4,7 @@
 #include "test_ui_text_host.c"
 #undef main
 #include "../userland/libos64/ui_file_dialog.c"
+#include "os64/ui_message_box.h"
 #include "os64/work.h"
 #include "os64/date.h"
 #include "os64/conf.h"
@@ -17,6 +18,23 @@ static unsigned minimum_calls, size_writes;
 static char saved_size[64];
 static bool fail_size_write, fail_screen_info;
 static uint32_t native_flags, screen_width = 1600, screen_height = 1000;
+static os64_gui_rect_t parent_area={12,32,780,600};
+static int32_t frame_x,frame_y;
+
+/* Model a fixed title bar and border. Creation and exact sizing fit the
+ * frame. Raising a minimum leaves its origin alone. */
+static bool fit_frame(uint32_t w,uint32_t h)
+{
+    uint32_t fw,fh;
+    os64_gui_frame_for_content(w,h,0,&fw,&fh);
+    if(fw>screen_width || fh>screen_height) return false;
+    if(frame_x<0) frame_x=0;
+    if(frame_y<0) frame_y=0;
+    if((uint32_t)frame_x>screen_width-fw) frame_x=(int32_t)(screen_width-fw);
+    if((uint32_t)frame_y>screen_height-fh) frame_y=(int32_t)(screen_height-fh);
+    return true;
+}
+
 static const char *startup_fonts;
 static uint32_t startup_font_size=32;
 static void native_resize(uint32_t width, uint32_t height)
@@ -80,6 +98,8 @@ uint64_t file_test_syscall(uint64_t nr,uint64_t a,uint64_t b,uint64_t c,
         CHECK(g & OS64_GUI_CREATE_FIT_SCREEN);
         if(e>screen_width)e=screen_width;
         if(f>screen_height)f=screen_height;
+        frame_x=(int32_t)b;frame_y=(int32_t)c;
+        (void)fit_frame(e,f);
         native_resize(e,f);native_flags=0;
         native_owned=true;return 91;
     }
@@ -90,8 +110,14 @@ uint64_t file_test_syscall(uint64_t nr,uint64_t a,uint64_t b,uint64_t c,
         if(destroy_refused)return (uint64_t)OS64_GUI_ERR_BUSY;
         if(native_owned)free(native_surface.pixels);
         native_surface=(os64_gui_surface_t){0};native_owned=false;return 0;
+    case SYSCALL_GUI_WINDOW_GET_CONTENT_RECT:
+        *(os64_gui_rect_t *)(uintptr_t)b=parent_area;return 0;
     case SYSCALL_GUI_WINDOW_GET_STATE:
         *(os64_gui_window_state_t *)(uintptr_t)b=(os64_gui_window_state_t){.flags=native_flags};return 0;
+    case SYSCALL_GUI_WINDOW_SET_CONTENT_SIZE:
+        if(!fit_frame(b,c))return (uint64_t)OS64_GUI_ERR_SCREEN_FIT;
+        native_resize(b,c);
+        return 0;
     case SYSCALL_GUI_WINDOW_SET_MIN_SIZE:
         ++minimum_calls;
         if(b>screen_width || c>screen_height)return (uint64_t)OS64_GUI_ERR_BAD_ARGS;
@@ -191,8 +217,8 @@ struct os64_work_pool {
     struct { os64_work_id_t id; os64_work_t work; int64_t rc; void *product; } slots[8];
 };
 static bool not_cancelled(void *ctx) { (void)ctx;return false; }
-os64_work_pool_t *os64_work_pool_create(int32_t n,size_t cap,int64_t win,uint32_t bit)
-{ (void)n;(void)cap;(void)win;(void)bit;return os64_calloc(1,sizeof(os64_work_pool_t)); }
+os64_work_pool_t *os64_work_pool_create_named(int32_t n,size_t cap,int64_t win,uint32_t bit,const char *prefix)
+{ (void)prefix;(void)n;(void)cap;(void)win;(void)bit;return os64_calloc(1,sizeof(os64_work_pool_t)); }
 os64_work_id_t os64_work_submit(os64_work_pool_t *p,const os64_work_t *work)
 {
     for(size_t i=0;i<8;++i)if(!p->slots[i].id){
@@ -679,6 +705,205 @@ static void placement_dispatch_tests(void)
     CHECK(os64_ui_file_dialog_close(d)==OS64_UI_OK);
     saved_size[0]=0;free(d);
 }
+static int64_t message_target;
+static unsigned parent_backlog;
+static os64_gui_event_t message_event;
+static int64_t message_poll(void *user,int64_t handle,os64_gui_event_t *e)
+{
+    (void)user;
+    if(handle==1 && parent_backlog) {
+        parent_backlog--;
+        *e=(os64_gui_event_t){.type=OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+        return 1;
+    }
+    if(handle!=message_target) return 0;
+    *e=message_event;
+    message_target=0;
+    return 1;
+}
+static void deliver(os64_ui_dispatcher_t *d,int64_t handle,os64_gui_event_t e)
+{
+    message_target=handle;
+    message_event=e;
+    CHECK(os64_ui_dispatcher_turn(d,false)==1 && !message_target);
+}
+static void message_tests(const char *fonts)
+{
+    current="message box validation and modal dispatch";
+    os64_ui_dispatcher_t d;
+    os64_ui_dispatcher_init(&d,NULL);
+    d.native.poll=message_poll;
+    os64_ui_t parent={.menu_event=placement_menu};
+    CHECK(!os64_ui_dispatcher_add(&d,1,&parent,placement_command,NULL,NULL));
+    CHECK(!os64_ui_dispatcher_add(&d,2,NULL,placement_command,NULL,NULL));
+    os64_ui_message_box_t *box=NULL,*second=NULL;
+    char label[]="Commit";
+    os64_ui_message_options_t opts={
+        .title="Transaction", .message="An open transaction needs a decision.",
+        .detail="Commit the changes to fruit.db or roll them back before closing.",
+        .buttons=OS64_UI_MESSAGE_CUSTOM,.labels={label,"Roll Back","Cancel"},
+        .icon=OS64_UI_MESSAGE_WARNING
+    };
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_INVALID && !box);
+    opts.cancel=OS64_UI_REPLY_THIRD;
+    opts.initial=OS64_UI_REPLY_YES;
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_INVALID && !box);
+    opts.initial=OS64_UI_REPLY_PENDING;
+    opts.labels[1]=NULL;
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_INVALID && !box);
+    opts.labels[1]="Roll Back";
+    CHECK(os64_ui_message_box_open(&box,&d,99,&opts)==OS64_UI_INVALID && !box);
+    d.dispatching=true;
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_BUSY && !box);
+    d.dispatching=false;
+    ui_test_deny_all=true;
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_NO_MEMORY && !box);
+    ui_test_deny_all=false;
+    startup_fonts=fonts;
+    CHECK(!os64_ui_message_box_open(&box,&d,1,&opts) && box);
+    CHECK(!os64_ui_message_box_result(box));
+    CHECK(os64_ui_message_box_open(&second,&d,1,&opts)==OS64_UI_BUSY && !second);
+    CHECK(os64_ui_message_box_open(&second,&d,91,&opts)==OS64_UI_BUSY && !second);
+    CHECK(os64_ui_dispatcher_destroy(&d,1)==OS64_GUI_ERR_BUSY);
+    os64_ui_t *ui=d.entries[2].ui;
+    CHECK(ui && ui->focus && !strcmp(ui->focus->text,"Cancel"));
+    CHECK(ui->font!=NULL && ui->focus->bounds.y+ui->focus->bounds.h<=(int)native_surface.height);
+    CHECK(os64_ui_font_row_height(ui,OS64_FONT_ROLE_UI)>16);
+    CHECK(!ui_test_adopt(ui,fonts,18));
+    os64_gui_rect_t good=ui->focus->bounds;
+    CHECK(ui_test_adopt(ui,fonts,96)!=OS64_FONT_OK);
+    CHECK(!memcmp(&good,&ui->focus->bounds,sizeof(good)));
+    label[0]='X';
+    placement_filtered=0;
+    const unsigned blocked[]={OS64_GUI_EVENT_KEY_DOWN,OS64_GUI_EVENT_KEY_UP,
+        OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,OS64_GUI_EVENT_MOUSE_BUTTON_UP,
+        OS64_GUI_EVENT_MOUSE_MOVE,OS64_GUI_EVENT_MOUSE_WHEEL,OS64_GUI_EVENT_POINTER_STATE,
+        OS64_GUI_EVENT_WINDOW_CLOSE,OS64_GUI_EVENT_SETTINGS,OS64_GUI_EVENT_ACTIVATE};
+    for(size_t i=0;i<sizeof(blocked)/sizeof(*blocked);i++)
+        deliver(&d,1,(os64_gui_event_t){.type=blocked[i]});
+    CHECK(!placement_filtered);
+    deliver(&d,1,(os64_gui_event_t){.type=OS64_GUI_EVENT_DOORBELL});
+    deliver(&d,1,(os64_gui_event_t){.type=OS64_GUI_EVENT_WINDOW_RESIZE});
+    deliver(&d,2,(os64_gui_event_t){.type=OS64_GUI_EVENT_KEY_DOWN});
+    CHECK(placement_filtered==3);
+    os64_gui_event_t tab={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='\t',.scancode=15}};
+    deliver(&d,91,tab);
+    CHECK(!strcmp(ui->focus->text,"Commit"));
+    tab.key.modifiers=OS64_GUI_MOD_SHIFT;
+    deliver(&d,91,tab);
+    CHECK(!strcmp(ui->focus->text,"Cancel"));
+    os64_gui_event_t enter={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='\r',.scancode=28}};
+    deliver(&d,91,enter);
+    CHECK(!os64_ui_message_box_result(box));
+    enter.type=OS64_GUI_EVENT_KEY_UP;
+    deliver(&d,91,enter);
+    CHECK(os64_ui_message_box_result(box)==OS64_UI_REPLY_THIRD);
+    destroy_refused=true;
+    CHECK(os64_ui_message_box_close(&box)==OS64_UI_ERROR && box);
+    deliver(&d,1,(os64_gui_event_t){.type=OS64_GUI_EVENT_WINDOW_CLOSE});
+    CHECK(placement_filtered==3 && os64_ui_message_box_result(box)==OS64_UI_REPLY_THIRD);
+    destroy_refused=false;
+    CHECK(!os64_ui_message_box_close(&box) && !box && !native_owned);
+    CHECK(!os64_ui_message_box_close(&box));
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_BUSY);
+    deliver(&d,1,(os64_gui_event_t){.type=OS64_GUI_EVENT_WINDOW_CLOSE});
+    CHECK(placement_filtered==4);
+    startup_fonts=NULL;
+    current="message box standard choices, close and escape";
+    opts=(os64_ui_message_options_t){.title="Question",.message="Save changes?"};
+    const os64_ui_reply_t expected[]={OS64_UI_REPLY_OK,OS64_UI_REPLY_CANCEL,OS64_UI_REPLY_NO,
+                                     OS64_UI_REPLY_CANCEL,OS64_UI_REPLY_CANCEL};
+    for(unsigned i=0;i<5;i++) {
+        opts.buttons=i;
+        opts.icon=i;
+        CHECK(!os64_ui_message_box_open(&box,&d,1,&opts));
+        os64_gui_event_t esc={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii=27,.scancode=1}};
+        if(i%2) esc.type=OS64_GUI_EVENT_WINDOW_CLOSE;
+        deliver(&d,91,esc);
+        CHECK(os64_ui_message_box_result(box)==expected[i]);
+        CHECK(!os64_ui_message_box_close(&box) && !box);
+        CHECK(os64_ui_dispatcher_turn(&d,false)==0);
+    }
+    opts.initial=OS64_UI_REPLY_RETRY;
+    CHECK(!os64_ui_message_box_open(&box,&d,1,&opts));
+    ui=d.entries[2].ui;
+    CHECK(!strcmp(ui->focus->text,"Retry"));
+    os64_gui_rect_t r=ui->focus->bounds;
+    os64_gui_event_t mouse={.type=OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,
+        .mouse={.x=r.x+4,.y=r.y+4,.button=OS64_GUI_MOUSE_LEFT}};
+    deliver(&d,91,mouse);
+    mouse.type=OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+    deliver(&d,91,mouse);
+    deliver(&d,91,(os64_gui_event_t){.type=OS64_GUI_EVENT_WINDOW_CLOSE});
+    CHECK(os64_ui_message_box_result(box)==OS64_UI_REPLY_RETRY);
+    CHECK(!os64_ui_message_box_close(&box));
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    current="a reply must not release queued parent commands";
+    CHECK(!os64_ui_message_box_open(&box,&d,1,&opts));
+    parent_backlog=OS64_UI_DISPATCH_BUDGET+5;
+    message_target=91;
+    message_event=(os64_gui_event_t){.type=OS64_GUI_EVENT_WINDOW_CLOSE};
+    CHECK(os64_ui_dispatcher_turn(&d,false)==OS64_UI_DISPATCH_BUDGET);
+    CHECK(parent_backlog && os64_ui_message_box_result(box)==OS64_UI_REPLY_CANCEL);
+    CHECK(os64_ui_message_box_close(&box)==OS64_UI_BUSY && box);
+    CHECK(os64_ui_dispatcher_turn(&d,false)==6 && placement_filtered==4);
+    CHECK(!os64_ui_message_box_close(&box) && !box);
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    current="wrap unbroken text and reject invalid inputs";
+    char long_text[514];
+    memset(long_text,'a',513); long_text[513]=0;
+    opts.message=long_text;
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_LIMIT && !box);
+    long_text[512]=0;
+    CHECK(!os64_ui_message_box_open(&box,&d,1,&opts));
+    size_t shown=0;
+    for(os64_ui_widget_t *w=d.entries[2].ui->root->first_child;w;w=w->next_sibling)
+        if(w->text && !w->focusable) shown+=strlen(w->text);
+    CHECK(shown==512);
+    CHECK(!os64_ui_message_box_close(&box) && !box);
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    current="fit wrapped text and reply buttons above the bottom edge";
+    screen_width=1024;screen_height=768;
+    parent_area=(os64_gui_rect_t){700,500,300,250};
+    opts.detail=long_text;
+    CHECK(!os64_ui_message_box_open(&box,&d,1,&opts));
+    r=d.entries[2].ui->focus->bounds;
+    CHECK(native_surface.height>188);
+    CHECK(frame_y+OS64_GUI_TITLEBAR_HEIGHT+r.y+r.h<=(int32_t)screen_height);
+    CHECK(frame_y+OS64_GUI_TITLEBAR_HEIGHT+native_surface.height+OS64_GUI_BORDER_WIDTH<=screen_height);
+    CHECK(!os64_ui_message_box_close(&box) && !box);
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    current="refuse an oversized prompt without gating the parent";
+    screen_height=240;
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_LIMIT && !box && !native_owned);
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    screen_height=768;
+    current="fit wide captions at the right edge without shrinking the height";
+    os64_ui_message_options_t wide={.title="Question",.message="Continue?",
+        .buttons=OS64_UI_MESSAGE_CUSTOM,.cancel=OS64_UI_REPLY_THIRD,
+        .labels={"Save a copy of this script","Discard","Cancel"}};
+    CHECK(!os64_ui_message_box_open(&box,&d,1,&wide));
+    CHECK(native_surface.width>520 && native_surface.height==156);
+    CHECK(frame_x+native_surface.width+2*OS64_GUI_BORDER_WIDTH<=screen_width);
+    CHECK(!os64_ui_message_box_close(&box) && !box);
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    screen_width=1600;screen_height=1000;
+    parent_area=(os64_gui_rect_t){12,32,780,600};
+    opts.detail=NULL;
+    current="reject invalid input";
+    opts.message="Invalid\ninput";
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_INVALID && !box);
+    opts.message="Try again?";
+    current="no choice on a failed open";
+    screen_width=160;
+    destroy_refused=true;
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_LIMIT && box);
+    CHECK(!os64_ui_message_box_result(box) && !os64_ui_dispatcher_live(&d,91));
+    destroy_refused=false;
+    CHECK(!os64_ui_message_box_close(&box) && !box && !native_owned);
+    screen_width=1600;
+}
+
 int main(int argc,char **argv)
 {
     add_file("/",true);add_file("/home",true);add_file("/home/existing.txt",false);
@@ -690,6 +915,7 @@ int main(int argc,char **argv)
     application_tests(argc>1?argv[1]:"userland/libfreetype/fixtures");
     review_resize_tests(argc>1?argv[1]:"userland/libfreetype/fixtures");
     layout_tests(argc>1?argv[1]:"userland/libfreetype/fixtures",argc>2?argv[2]:NULL);
-    printf("file dialogs: %lu checks, %d failures\n",checks,failures);
+    message_tests(argc>1?argv[1]:"userland/libfreetype/fixtures");
+    printf("file dialogs and message boxes: %lu checks, %d failures\n",checks,failures);
     return failures?1:0;
 }

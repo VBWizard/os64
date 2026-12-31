@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Save/Open dialogs, browser, and directory policy with real fonts."""
+"""Exercise message boxes, Save/Open dialogs, browser and directory policy with real fonts."""
 import argparse
 import os
 import runpy
@@ -39,7 +39,7 @@ for index, source in enumerate(upstream + port):
     objects.append(str(target))
 sources = ['shared/damage.c', 'tools/test_file_dialog_host.c'] + ['userland/libos64/' + name + '.c' for name in
     ['directory', 'browser', 'ui_browser', 'ui_data', 'ui_dataview', 'ui_menu', 'ui_menu_widget',
-     'ui_dispatcher', 'ui_icon', 'ui_action', 'ui_status', 'ui_font', 'ui',
+     'ui_dispatcher', 'ui_message_box', 'ui_icon', 'ui_action', 'ui_status', 'ui_font', 'ui',
      'ui_controls', 'ui_list', 'ui_text', 'font_provider', 'font_adopt', 'text',
      'text_cache', 'text_decode', 'text_bitmap', 'text_draw', 'draw', 'str',
      'fmt', 'ui_theme', 'ui_window', 'window_placement', 'conf']]

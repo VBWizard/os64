@@ -34,7 +34,11 @@ then traces recovery after a writer dies.
 | S.3.6 | Transaction controls, cancellation and responsive execution. | done | #1100 |
 | S.4 | Refine Quarry after desktop use. Verify scripts, desktop integration and editor recovery. | in progress | — |
 | S.4.1 | ADDED 2026-12-31. Reopen recent databases from Open DB while keeping transaction commands directly accessible. | done | #1101 |
-| S.4.2 | ADDED 2026-12-31. Build a reusable libos64 message box for save and transaction decisions in a separate review. | pending | — |
+| S.4.2 | ADDED 2026-12-31. Build a [reusable libos64 message box](../../MESSAGE_BOX.md) for save and transaction decisions in a separate review. | done | #1102 |
+| S.4.2.1 | Define standard and custom choices, icons, keyboard behavior and typed results. | done | #1102 |
+| S.4.2.2 | Keep parent input modal while dispatching other windows and handling close failures. | done | #1102 |
+| S.4.2.3 | Exercise the control with host tests and a desktop fixture. Document caller responsibilities. | done | #1102 |
+| S.4.2.4 | ADDED 2026-12-31. Review found that wrapped prompts could grow past the screen edge. Fit the final frame and test button visibility. | done | #1102 |
 | S.4.3 | ADDED 2026-12-31. Store Quarry settings, scratchpads, history and recent files in the user's workspace database. | in progress | #1101 |
 | S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | pending | — |
 | S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
