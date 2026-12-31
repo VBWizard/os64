@@ -527,6 +527,7 @@ $(LIBFETCH_SO): $(LIBFETCH_OBJS) $(LIBTLS_SO) $(LIBGZIP_SO) $(LIBOS64_SO) $(CURD
 define APP_RULE
 APP_OBJS_$(1) := $(patsubst %.c,$(OBJ)/%.c.o,$(wildcard $(2)/$(1)/*.c))
 APP_EXTRA_OBJS_$(1) := $(if $(filter $(1),$(PAGER_APPS)),$(PAGER_OBJ)) \
+                       $(if $(filter $(1),quarry),$(OBJ)/apps/scribe/scribe_buf.c.o) \
                        $(if $(filter $(1),webpbench),$(OBJ)/webp-bench-sse2/decoder.o) \
                        $(if $(filter $(1),webpbenchscalar),$(OBJ)/webp-bench-scalar/decoder.o) \
                        $(if $(filter $(1),fonttest),$(OBJ)/freetype/libfreetype/port/runtime.c.o $(OBJ)/freetype/libfreetype/port/nonlocal.S.o) \
@@ -553,7 +554,7 @@ APP_EXTRA_LIBS_$(1) := $(if $(filter $(1),yonder),$(LIBSVG_SO) $(LIBDRAW2D_SO)) 
                        $(if $(filter $(1),jpegtest),$(LIBJPEG_SO)) \
                        $(if $(filter $(1),webptest),$(LIBWEBP_SO)) \
                        $(if $(filter $(1),fonttest texttest flowdump yonder pulse pulsedialtest pulsebench),$(LIBFREETYPE_SO)) \
-                       $(if $(filter $(1),sqlite3 sqlitetest),$(LIBSQLITE3_SO)) \
+                       $(if $(filter $(1),sqlite3 sqlitetest quarry),$(LIBSQLITE3_SO)) \
                        $(if $(filter $(1),js),$(LIBJS_SO)) \
                        $(if $(filter $(1),mathtest yonder resampletest playtest mediatest playertest),$(LIBMATH_SO)) \
                        $(if $(filter $(1),resampletest playtest),$(LIBSOUND_SO)) \
@@ -682,6 +683,10 @@ $(OBJ)/common/wpa2.c.o: CFLAGS += -O2 -I$(CURDIR)/libtls/port/include -I$(CURDIR
 SSH_CFLAGS := -O2 -I$(CURDIR)/libtls/port/include
 $(OBJ)/apps/sshd/%.c.o: CFLAGS += $(SSH_CFLAGS)
 $(OBJ)/tests/sshtest/%.c.o: CFLAGS += $(SSH_CFLAGS)
+$(OBJ)/apps/quarry/%.c.o: CFLAGS += -Ilibsqlite3/upstream
+.PHONY: quarry
+quarry: $(BIN)/quarry
+
 PORTER_CFLAGS := -I$(CURDIR)/libtls/port/include -I$(CURDIR)/libtls/upstream/inc
 $(OBJ)/apps/porter/%.c.o: CFLAGS += $(PORTER_CFLAGS)
 # yonder's --plane-check composes with the kernel's own blend (plane_blend.c
