@@ -91,12 +91,12 @@ mutants = [
     ('clone-checked-dirty', 'base', 'page-state', 'fresh->on_dirty = old != NULL && old->on_dirty;', 'fresh->on_dirty = false;'),
     ('clone-clean-textarea', 'base', 'page-state', 'fresh->text_clean = textarea && !dirty;', 'fresh->text_clean = false;'),
     ('clone-template-descendants', 'base', 'page-state', 'if (source->template_contents != NULL && target->template_contents != NULL &&', 'if (false && source->template_contents != NULL && target->template_contents != NULL &&'),
-    ('comment-parent-notification', 'base', 'page-state', 'tree_plan_textarea(&reserve, node->parent);\n    uint64_t version = os64_html_version(state->doc);', 'tree_plan_textarea(&reserve, node->kind == OS64_HTML_COMMENT ? NULL : node->parent);\n    uint64_t version = os64_html_version(state->doc);'),
+    ('comment-parent-notification', 'base', 'page-state', 'tree_plan_textarea(&reserve, node->parent);\n    uint64_t version = p_version(state->doc);', 'tree_plan_textarea(&reserve, node->kind == OS64_HTML_COMMENT ? NULL : node->parent);\n    uint64_t version = p_version(state->doc);'),
     ('character-data-null', 'base', 'content', 'if (JS_IsNull(value) ||', 'if ((JS_IsNull(value) && property != D_DATA) ||'),
     ('generic-element-control-property', 'base', 'node', 'return D_KIND(D_PROTO_INPUT);', 'return D_KIND(D_PROTO_INPUT) | D_KIND(D_PROTO_ELEMENT);'),
     ('text-element-property', 'base', 'node', 'return D_PROTO_CHARACTER_DATA;', 'return D_PROTO_ELEMENT;'),
     ('wrapper-identity', 'base', 'node', 'if (entry != NULL) return JS_DupValue(ctx, entry->value);', 'if (entry != NULL && false) return JS_DupValue(ctx, entry->value);'),
-    ('closed-callback', 'base', 'core', 'if (dom == NULL || dom->closed || (dom->cluster && (dom->cluster->poisoned || dom->cluster->drained))) {', 'if (dom == NULL) {'),
+    ('closed-callback', 'base', 'core', 'if (d_closed(dom)) return "DOM binding is closed";', 'if (dom == NULL) return "DOM binding is closed";'),
     ('binding-quota', 'base', 'core', 'if (total > dom->options.max_bytes - dom->bytes ||', 'if ((false && total > dom->options.max_bytes - dom->bytes) ||'),
     ('html-quota-name', 'base', 'core', 'else if (status <= OS64_HTML_TOO_LARGE && status >= OS64_HTML_WORK_EXHAUSTED)', 'else if (false && status <= OS64_HTML_TOO_LARGE && status >= OS64_HTML_WORK_EXHAUSTED)'),
     ('state-quota-name', 'base', 'core', 'status == -OS64_PAGE_REASON_NO_MEMORY ? "QuotaExceededError" : "TypeError"', 'status == -OS64_PAGE_REASON_NO_MEMORY ? "TypeError" : "TypeError"'),
@@ -137,7 +137,7 @@ mutants = [
     ('impl-owner-record-read', 'base', 'implementation', 'return os64_html_node_document(node);', 'return node->kind == OS64_HTML_DOCUMENT ? node : window_document(dom);'),
     ('impl-adoption-document', 'base', 'implementation', 'int64_t status = os64_page_node_adopt(dom->state, (os64_html_node_t *)document, (os64_html_node_t *)node);', 'int64_t status = OS64_HTML_OK;'),
     ('impl-made-in-records', 'base', 'implementation', 'if (os64_html_node_document(node) != document)', 'if (false && os64_html_node_document(node) != document)'),
-    ('impl-scripting-per-document', 'base', 'implementation', 'return dom->options.scripting && d_window_document(dom, node);', 'return ((void)node, dom->options.scripting);'),
+    ('impl-scripting-per-document', 'base', 'implementation', 'return dom->options.scripting && !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS) && d_window_document(dom, node);', 'return ((void)node, dom->options.scripting && !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS));'),
     ('impl-xml-keeps-case', 'base', 'node', 'if (type == D_DOCUMENT_HTML) d_fold(string.data);', 'd_fold(string.data);'),
     ('impl-control-type-default', 'base', 'node', 'return JS_NewString(ctx, keywords == kInput ? "text" : "submit");', 'return JS_NewString(ctx, "submit");'),
     # A standalone binding's document origin is worked out at creation and
@@ -219,7 +219,7 @@ mutants = [
     ('body-reflects-window', 'events', 'event', 'return kind == D_EVENT_LOAD || kind == D_EVENT_FOCUS || kind == D_EVENT_BLUR;', 'return kind < 0;'),
     ('load-reads-document', 'events', 'event', 'node == NULL && d_event_kind(ev->type) == D_EVENT_LOAD};', 'false};'),
     ('parser-attribute-first', 'events', 'event', 'return slot_for(dom, ctx, entry, kind, entry != dom->window) != NULL ? 0 : -1;', 'return slot_for(dom, ctx, entry, kind, false) != NULL ? 0 : -1;'),
-    ('window-attribute-before-a-listener', 'events', 'event', '        for (int kind = 0; entry == dom->window && kind < D_EVENT_COUNT; kind++)', '        for (int kind = 0; entry == dom->window && kind < 0; kind++)'),
+    ('window-attribute-before-a-listener', 'events', 'event', '        for (int kind = 0; entry == dom->window && kind < HANDLER_KINDS; kind++)', '        for (int kind = 0; entry == dom->window && kind < 0; kind++)'),
     ('window-late-attribute-last', 'events', 'event', 'return slot_for(dom, ctx, entry, kind, entry != dom->window) != NULL ? 0 : -1;', 'return slot_for(dom, ctx, entry, kind, true) != NULL ? 0 : -1;'),
     ('ancestor-attribute-wrapped', 'events', 'event', 'if (entry == NULL && element_has_handler(at, kind)) {', 'if (entry == NULL && element_has_handler(at, kind) && false) {'),
     ('silent-without-listeners', 'events', 'event', '    if (!os64_dom_listens(dom, ev->type)) return OS64_JS_OK;\n', '\n'),
@@ -258,11 +258,11 @@ mutants = [
     ('round9-intersection-retry', 'realms', 'intersection', '(s->observed != 0 && s->undone) || s->owed != 0', 's->owed != 0'),
     ('round8-view-owner', 'realms', 'mixin', '    dom = owner->dom;\n    os64_js_outcome_t access;', '    os64_js_outcome_t access;'),
     ('round8-view-context', 'realms', 'mixin', '    os64_js_outcome_t access;\n    ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);\n    if (ctx == NULL) return JS_EXCEPTION;', '    (void)0;'),
-    ('round8-sheet-document', 'realms', 'adopted', 'd_node_document(dom, root) != sheet->dom->document->document', 'd_node_document(dom, root) != dom->document->document'),
+    ('round8-sheet-document', 'realms', 'adopted', 'd_node_document(dom, root) != d_more_peek(sheet)->constructed->document', 'd_node_document(dom, root) != dom->document->document'),
     ('round8-sheet-array-owner', 'realms', 'adopted', '    dom = owner->dom;\n    os64_js_outcome_t access;', '    os64_js_outcome_t access;'),
     ('round8-sheet-copy-owner', 'realms', 'adopted', '    dom = entry->dom;\n    if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return JS_EXCEPTION;', '    if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return JS_EXCEPTION;'),
     ('round8-sheet-adoption-scan', 'realms', 'adopted', 'size_t members = dom->cluster != NULL ? dom->cluster->count : 1;', 'size_t members = 1;'),
-    ('round8-sheet-array-touch', 'realms', 'adopted', 'os64_html_touch(d_owner(dom, root)->document, (os64_html_node_t *)root)', 'os64_html_touch(dom->document, (os64_html_node_t *)root)'),
+    ('round8-sheet-array-touch', 'realms', 'adopted', 'os64_html_touch(owner->document, (os64_html_node_t *)root)', 'os64_html_touch(dom->document, (os64_html_node_t *)root)'),
     ('round8-resize-partition', 'realms', 'resize', 'os64_dom_t *owner = dom->cluster != NULL ? dom->cluster->members[i] : dom;', 'os64_dom_t *owner = dom;'),
     ('round8-resize-source-provider', 'realms', 'resize', 'if (out == NULL || s == NULL) return false;', 'if (out == NULL || s == NULL || dom->resizes_provider == NULL) return false;'),
     ('round7-report-owner', 'realms', 'validity', 'static int report(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)\n{\n    dom = d_owner(dom, node);', 'static int report(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)\n{'),
@@ -291,7 +291,7 @@ mutants = [
     ('round4-host-submit-guard', 'realms', 'event', 'os64_dom_t *guard = submitting ? d_creation_owner(dom, node) : dom;', 'os64_dom_t *guard = dom;'),
     ('round4-host-validation-guard', 'realms', 'validity', 'os64_dom_t *guard = d_creation_owner(dom, form);', 'os64_dom_t *guard = dom;'),
     ('round4-event-receiver', 'realms', 'event', '    if (entry != NULL) dom = entry->node ? d_owner(dom, entry->node) : entry->dom;\n    if (magic == M_DISPATCH) {', '    if (magic == M_DISPATCH) {'),
-    ('round4-window-registration', 'realms', 'event', 'for (int kind = 0; entry == dom->window && kind < D_EVENT_COUNT; kind++)', 'for (int kind = 0; entry == registration->window && kind < D_EVENT_COUNT; kind++)'),
+    ('round4-window-registration', 'realms', 'event', 'for (int kind = 0; entry == dom->window && kind < HANDLER_KINDS; kind++)', 'for (int kind = 0; entry == registration->window && kind < HANDLER_KINDS; kind++)'),
     ('round4-window-compilation', 'realms', 'event', '    ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);\n    if (!ctx) return JS_EXCEPTION;\n    if (slot_refresh', '    if (entry->node) ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);\n    if (!ctx) return JS_EXCEPTION;\n    if (slot_refresh'),
     ('round3-base-uri-owner', 'realms', 'mixin', 'JSValue d_base_uri(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *self)\n{\n    dom = d_owner(dom, self);', 'JSValue d_base_uri(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *self)\n{'),
     ('round3-rendered-owner', 'realms', 'webanimation', 'static int target_rendered(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target)\n{\n    dom = d_owner(dom, target);', 'static int target_rendered(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target)\n{'),
@@ -491,7 +491,7 @@ mutants = [
     ('port-detached-transferred', 'messages', 'clone', '            } else if (port < 0) {\n                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");', '            } else if (false) {\n                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");'),
     ('port-ship-leaves-queue', 'messages', 'message', '            if (message->run == NULL && same_object(message->port, port)) {', '            if (false) {'),
     ('port-ship-stays-started', 'messages', 'message', '        p->started = false;\n        DMessage **link', '        DMessage **link'),
-    ('port-land-keeps-partner', 'messages', 'message', '    if (other != NULL) {\n        JSValue old = other->partner;\n        other->partner = JS_DupValue(ctx, arrived);\n        JS_FreeValue(ctx, old);\n    }', '    (void)other;\n    (void)ctx;'),
+    ('port-land-keeps-partner', 'messages', 'message', '        other->partner = JS_DupValue(ctx, arrived);\n        JS_FreeValue(ctx, old);', '        (void)old;\n        (void)ctx;'),
     ('port-arrives-started', 'messages', 'message', '    a->pending_ports = s->pending_ports;\n', '    a->pending_ports = s->pending_ports;\n    a->started = true;\n'),
     ('port-give-up-entangled', 'messages', 'message', '    DMessage *work = pending_take(p, NULL);\n    port_disentangle(rt, p);\n    messages_free(dom, work);', '    (void)rt;\n    DMessage *work = pending_take(p, NULL);\n    messages_free(dom, work);'),
     # The give-up left to the finalizers, one nested in the next: the nest case
@@ -531,24 +531,26 @@ mutants = [
     ('made-dcl-bubbles', 'made', 'implementation', '        {OS64_DOM_INTERACTIVE, "DOMContentLoaded", true},', '        {OS64_DOM_INTERACTIVE, "DOMContentLoaded", false},'),
     ('made-close-completes', 'made', 'implementation', '        {OS64_DOM_COMPLETE, "readystatechange", false},', '        {OS64_DOM_INTERACTIVE, "readystatechange", false},'),
     ('made-closed-mode-kept', 'made', 'implementation', '                                                    : (os64_html_quirks_t)document->quirks;', '                                                    : OS64_HTML_NO_QUIRKS;'),
-    ('made-erase-descendants', 'made', 'event', 'at = os64_html_shadow_including_next(document, at)) {\n        DValue *entry = d_find(dom, at);', 'at = NULL) {\n        DValue *entry = d_find(dom, at);'),
-    ('made-erase-handlers', 'made', 'event', '                slot_state(dom, slot, D_SLOT_EMPTY);', '                (void)slot;'),
+    ('made-erase-descendants', 'made', 'event', 'at = os64_html_shadow_including_next(document, at))\n        erase_entry(dom, d_find(dom, at));', 'at = NULL)\n        erase_entry(dom, d_find(dom, at));'),
+    ('made-erase-handlers', 'made', 'event', '            slot_state(dom, slot, D_SLOT_EMPTY);\n    listeners_changed(dom, entry);', '            (void)slot;\n    listeners_changed(dom, entry);'),
     ('made-erase-ready-attributes', 'made', 'event', '        if (!handler_element(at)) continue;\n        DValue *entry = NULL;', '        if (true) continue;\n        DValue *entry = NULL;'),
-    ('made-foreign-refused', 'made', 'window', '    if (foreign) return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);', '    (void)foreign;'),
+    ('made-foreign-refused', 'made', 'window', '    if (window != dom && (window->options.reopen == NULL ||', '    if (false && window != dom && (window->options.reopen == NULL ||'),
     ('made-window-document-not-made', 'made', 'window', '    if (node != owner->document->document) return node;', '    return node;'),
     ('made-ready-state', 'made', 'document', 'kStates[window ? dom->readiness : d_made_readiness(dom, document)]', 'kStates[dom->readiness]'),
     ('made-compat-mode', 'made', 'document', '(window ? dom->document->quirks : d_made_quirks(dom, document))', '(dom->document->quirks)'),
     ('made-departure-abandons', 'made', 'core', '     * reopens what this closes. */\n    d_writers_abandon(dom);', '     * reopens what this closes. */'),
     ('made-drain-abandons', 'made', 'core', '&closed);\n    }\n    d_writers_abandon(dom);', '&closed);\n    }'),
-    ('made-free-abandons', 'made', 'core', '    d_writers_abandon(dom);\n    for (DQuery *query', '    for (DQuery *query'),
+    ('made-free-abandons', 'made', 'core', '    d_writers_abandon(dom);\n    /* A handle is unlisted when', '    /* A handle is unlisted when'),
     ('made-refused-open-mode-kept', 'made', 'implementation',
      '    if (d_handlers_erase_ready(owner, ctx, document) < 0) {\n        d_free(owner, made);\n        return NULL;\n    }\n'
-     '    int64_t status = OS64_HTML_OK;\n'
-     '    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,\n'
-     '                                                               D_BINDING_STARTED, &status);\n',
-     '    int64_t status = OS64_HTML_OK;\n'
-     '    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,\n'
-     '                                                               D_BINDING_STARTED, &status);\n'
+     '    int64_t status = OS64_HTML_OK;\n    DValue *entry = d_find(owner, document);\n'
+     '    os64_html_parser_t *parser = os64_html_parser_for_document_declarative(\n'
+     '        owner->document, (os64_html_node_t *)document, D_BINDING_STARTED,\n'
+     '        d_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);\n',
+     '    int64_t status = OS64_HTML_OK;\n    DValue *entry = d_find(owner, document);\n'
+     '    os64_html_parser_t *parser = os64_html_parser_for_document_declarative(\n'
+     '        owner->document, (os64_html_node_t *)document, D_BINDING_STARTED,\n'
+     '        d_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);\n'
      '    if (parser != NULL && d_handlers_erase_ready(owner, ctx, document) < 0) {\n'
      '        os64_html_parser_abandon(parser);\n        d_free(owner, made);\n        return NULL;\n    }\n'),
     # A script's text (elements.c): its own accessor, and its child text.
@@ -609,8 +611,8 @@ mutants = [
      '    if (rule->sheet != NULL) sheet_changed'),
     ('sheets-selector-bad-throws', 'sheets', 'rules', '    if (kind != GARB_RULE_STYLE) {\n        result = 0;',
      '    if (kind != GARB_RULE_STYLE) {\n        result = -1;'),
-    ('sheets-style-store-window-reading', 'sheets', 'style', 'return (Store){entry->dom, NULL, rule, d_rule_quirks(rule)};',
-     'return (Store){entry->dom, NULL, rule, entry->dom->document->quirks == OS64_HTML_QUIRKS};'),
+    ('sheets-style-store-window-reading', 'sheets', 'style', 'return (Store){entry->dom, dom, NULL, rule, d_rule_quirks(rule)};',
+     'return (Store){entry->dom, dom, NULL, rule, entry->dom->document->quirks == OS64_HTML_QUIRKS};'),
     ('sheets-detach-children', 'sheets', 'rules',
      '    if ((target->binding & D_BINDING_SHEET) && !link_element(target)) sheet_detach(dom, target);\n}', '}'),
     ('sheets-detach-text', 'sheets', 'rules', '            sheet_detach(dom, parent);\n        return;', '            (void)parent;\n        return;'),
@@ -1113,7 +1115,7 @@ mutants = [
     # Doubles held, and every conversion to the storage a double's.
     ('measure-floats-held-as-doubles', 'measure', 'svg_geometry', 'typedef float SvgFloat;', 'typedef double SvgFloat;'),
     ('measure-rect-takes-past-halfway', 'measure', 'svg_geometry', 'fabs(v) >= 0x1.ffffffp+127', 'fabs(v) >= 0x1p+128'),
-    ('measure-rect-takes-non-finite', 'measure', 'svg_geometry', 'if (!isfinite(v) || fabs(v)', 'if (false || fabs(v)'),
+    ('measure-rect-takes-non-finite', 'measure', 'svg_geometry', '!(!isfinite(v) || fabs(v)', '!(false || fabs(v)'),
     ('measure-rect-unbranded-read', 'measure', 'svg_geometry',
      '    if (r == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");\n    int which',
      '    if (r == NULL) return JS_UNDEFINED;\n    int which'),
@@ -1151,12 +1153,14 @@ mutants = [
      '[TEXT_SELECT] = {"selectSubString", "SVGTextContentElement", OS64_DOM_SVG_SUBSTRING, 2, false}',
      '[TEXT_SELECT] = {"selectSubString", "SVGTextContentElement", OS64_DOM_SVG_COUNT, 2, false}'),
     ('measure-point-unbranded-read', 'measure', 'svg_geometry',
-     '    if (p == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");', '    if (p == NULL) return JS_UNDEFINED;'),
+     '    if (p == NULL) return JS_ThrowTypeError(ctx, "Illegal invocation");\n    int which',
+     '    if (p == NULL) return JS_UNDEFINED;\n    int which'),
     ('measure-point-read-only', 'measure', 'svg_geometry',
      'd_accessor(dom,ctx,point,kPointNames[i],svg_point_member,i,true)', 'd_accessor(dom,ctx,point,kPointNames[i],svg_point_member,i,false)'),
     ('measure-matrix-transform-accepts', 'measure', 'svg_geometry',
-     "    return JS_ThrowTypeError(ctx, \"Failed to execute 'matrixTransform' on 'SVGPoint': parameter 1 is not of type 'SVGMatrix'.\");",
-     '    return JS_DupValue(ctx, self);'),
+     '    SvgMatrix *x = svg_matrix_argument(ctx, argc, argv, "matrixTransform", "SVGPoint");',
+     '    if (argc > 0 && svg_matrix_of(argv[0]) == NULL) return JS_DupValue(ctx, self);\n'
+     '    SvgMatrix *x = svg_matrix_argument(ctx, argc, argv, "matrixTransform", "SVGPoint");'),
     # The outline's members and pathLength's object.
     ('measure-stroke-nowhere-asked', 'measure', 'svg_geometry',
      '        if (how->ask == OS64_DOM_SVG_STROKE && (!isfinite(p[0]) || !isfinite(p[1]))) return JS_UNDEFINED;\n', ''),

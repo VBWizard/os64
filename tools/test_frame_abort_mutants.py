@@ -44,8 +44,8 @@ WINDOW = 'userland/libdom/window.c'
 mutants = [
     # The door is reached, and does each of its steps.
     ('frame-abort-not-called', YONDER,
-     '        verdict = WAY_FRAME_BLANK;\n    }\n    frame_abort(c);',
-     '        verdict = WAY_FRAME_BLANK;\n    }\n    (void)frame_abort;\n    frame_load_end(c, true);', ABORT),
+     '    frame_js_cancel(c);\n    frame_abort(c);\n    frame_count_join(c);',
+     '    frame_js_cancel(c);\n    frame_load_end(c, true);\n    frame_count_join(c);', ABORT),
     ('abort-finishes', YONDER,
      '        page_doc_set(c, os64_html_parser_abandon(l->parser));\n        l->parser = NULL;\n'
      '        frame_parse_end_work(c);\n',
@@ -140,10 +140,10 @@ mutants = [
      '    c->frame_aborted = false;\n}', ABORT),
     # document.open() ends a frame's navigation not yet followed.
     ('open-keeps-frame-request', WINDOW,
-     '        d_navigation_cancel(context);\n        if (context->frame_element)',
-     '        if (context->frame_element)', ABORT),
+     '        d_navigation_cancel(context);\n        d_frame_unmark(context);\n',
+     '        d_frame_unmark(context);\n', ABORT),
     ('open-keeps-src-mark', WINDOW,
-     '        if (context->frame_element) os64_html_iframe_navigate_clear(context->frame_element);\n',
+     '        d_frame_unmark(context);\n',
      '', ABORT),
     # A top-level window's own request is libdom's case alone: yonder's
     # root refuses open() after its parse.
