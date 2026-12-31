@@ -8,7 +8,7 @@
 // Appearance generations coalesce separately and precede input to avoid
 // starvation while a client continuously receives pointer motion.
 // Doorbells and explicit placement edits coalesce outside the ring. A service
-// cursor shares turns with ring/loss; appearance priority and pointer-after-
+// cursor shares turns with ring/loss/close; appearance priority and pointer-after-
 // drain are ordering constraints, not participants in that rotation. A frame
 // answer coalesces too (the newest replaces an unread one) and is served
 // right after appearance: it comes at most once per request, so it cannot
@@ -35,21 +35,29 @@ typedef struct gui_event_queue {
     bool doorbell_pending;
     input_event_t placement;
     bool placement_pending;
-    uint8_t service_next; // doorbell=0, placement=1, ring/loss=2
+    // A modal Alt+F4 request survives ring overflow. close_ahead counts
+    // older ring entries, including controls retained across input loss.
+    uint32_t close_ahead;
+    uint64_t close_tick;
+    bool close_pending, close_armed;
+    uint8_t service_next; // doorbell=0, placement=1, ring/loss/close=2
     // Pending loss purges queued gestures whose transitions may straddle
     // the gap. Window/control records survive and get turns between notices.
     bool lost_pending;
-    // After reporting loss, yield to a retained ring record before reporting
+    // After reporting loss, yield to a retained control before reporting
     // another loss; repeated overflow must not starve close/focus/resize.
     bool lost_yield_control;
 } gui_event_queue_t;
 
 // 0 = dropped, 1 = stored, 2 = stored after evicting the oldest input.
 int gui_event_queue_push(gui_event_queue_t *q, const input_event_t *ev);
+// Called for distinct Alt+F4 presses on a focused dialog. True asks the
+// compositor to terminate the owner after dropping the GUI lock.
+bool gui_event_queue_modal_close(gui_event_queue_t *q, uint64_t now, uint64_t interval);
 bool gui_event_queue_pop(gui_event_queue_t *q, input_event_t *out);
 static inline bool gui_event_queue_pending(const gui_event_queue_t *q)
 {
-    return q->head != q->tail || q->pointer_pending || q->appearance_pending ||
+    return q->close_pending || q->head != q->tail || q->pointer_pending || q->appearance_pending ||
            q->activate_pending || q->frame_pending || q->full_screen_pending || q->doorbell_pending || q->placement_pending ||
            q->lost_pending;
 }

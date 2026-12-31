@@ -49,6 +49,9 @@ static window_t *handle_lookup_owned(int64_t h,int64_t *err)
     if(!owned){*err=GUI_ERR_NOT_OWNER;return NULL;}
     return &window;
 }
+static window_t *modal_parent(const window_t *w){(void)w;return NULL;}
+static window_t *wm_modal_child(const window_t *w){(void)w;return NULL;}
+static bool wm_is_pinned(const window_t *w){return (w->flags&GUI_WINDOW_PINNED)!=0;}
 static bool wm_is_hidden(const window_t *w){(void)w;return false;}
 static void wm_set_minimized(window_t *w,bool value){(void)w;(void)value;assert(0);}
 static void wm_set_maximized(window_t *w,bool value){(void)w;(void)value;assert(0);}
@@ -56,6 +59,8 @@ static bool desktop_declines(window_t *w,const char *verb){(void)verb;return (w-
 static void unlink_window(window_t *w){assert(locked && w==&window);++mutations;}
 static void link_on_top(window_t *w){assert(locked && w==&window);++mutations;}
 static void gui_damage_add_locked(os64_gui_rect_t r){(void)r;assert(locked);++damages;}
+static void restack_pair(window_t *w,window_t *child)
+{assert(!child);unlink_window(w);link_on_top(w);gui_damage_add_locked(w->frame);}
 static void wm_deliver_event(window_t *w,const input_event_t *ev)
 {assert(locked && w==&window && ev->type==INPUT_EVENT_WINDOW_PIN_CHANGED && ev->tick==42);++notifications;}
 '''

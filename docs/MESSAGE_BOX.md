@@ -70,18 +70,30 @@ previous layout.
    if background work could have changed it. A failed open authorizes no
    action. If an open into an empty slot failed and left a box, close it.
 
-The gate covers the parent in this dispatcher. It filters input before
-menu handling and application shortcuts. It also intercepts parent close,
-settings and activation requests. The parent can still repaint, resize,
-receive worker notifications and process appearance changes. Sibling windows
-remain interactive. Close the box before destroying its parent. Nested boxes
-on the same parent or on a box are refused.
+The dispatcher discards queued parent input, close and settings commands
+before menus or shortcuts can act on them. A repeat launch activates the
+pair. Repaints, resize notifications, worker events and appearance changes
+continue. Keep related background commands from bypassing the decision.
+Close the box before destroying its parent. Nested boxes on the same
+parent or on a box are refused.
 
-The dialog is an ordinary window initially positioned relative to its
-parent and inherits its pinned state at creation. Window manager controls,
-task switching and forced process termination remain system operations.
-The application must use the dispatcher for parent input and keep related
-background commands from bypassing the decision.
+## Window behavior
+
+The window manager keeps the prompt above its parent. Clicking the parent,
+including its frame buttons, brings the question forward and consumes the
+click. Other windows remain usable. Alt+Tab lists the pair once. Minimize
+and restore act on both windows. Pinning or unpinning the prompt changes
+the parent's pin and that choice persists after the reply.
+
+Drag the prompt by its title bar. The box sizes itself to its content and
+has no maximize or interactive resize controls. Ctrl+Alt+F can take the
+parent out of full screen. Close the question before entering full screen.
+
+Press Alt+F4 once to cancel. Holding F4 counts as one press. A second
+distinct press within five seconds while the same prompt still has focus
+and the first request is unread can terminate the **whole application**.
+A busy application may also be slow to read a request. Give it time if
+you have unsaved work.
 
 ## Verify
 
@@ -91,3 +103,17 @@ Run `python3 tools/test_ui_action_host.py --menu` for menu and dispatcher
 regressions. For a desktop check, open Transaction, try clicking Exit on
 the parent, then press Enter. The fixture should report Cancel. Open
 Save script and press Tab then Enter. Expect Don't Save.
+
+Run `/tests/msgbox --stall` afresh for each recovery test. It pauses
+event polling for 30 seconds starting when the first question opens.
+Keep that question focused.
+
+- **Normal recovery.** Press Alt+F4 once during the pause. When polling
+  resumes, the queued request cancels the question and the parent stays
+  open. Two presses more than five seconds apart during the pause have
+  the same result. The later press starts a fresh five-second interval.
+- **Forced exit.** During the pause, press Alt+F4 twice within five
+  seconds, releasing F4 between presses. The whole fixture should exit.
+
+After the pause the fixture handles input normally. If the question has
+already closed, another Alt+F4 targets the parent.

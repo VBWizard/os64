@@ -32,13 +32,9 @@ typedef enum input_event_type
     // loop with input avoids a separate geometry channel. This record does
     // not pass through the device-input ring consumed by the compositor.
     INPUT_EVENT_WINDOW_RESIZE,
-    // Synthesized like RESIZE (2026-08-23): the user asked for this window
-    // to go away (Alt+F4). It is a REQUEST, delivered to the owner, because
-    // the window is the app's — an editor with unsaved work gets to say so.
-    // The window system never closes a window itself; what it does if the
-    // request is ignored is escalate (Alt+F4 again = SIGTERM to the task)
-    // for windows without a popup owner. Owned popups repeat the request
-    // without risking the document in their task.
+    // Close asks the client to decide. Repeating Alt+F4 can escalate to
+    // task-wide SIGTERM. An owned menu stays exempt and a modal dialog
+    // requires a second press before the first keyboard close is read.
     INPUT_EVENT_WINDOW_CLOSE,
     // Synthesized (2026-08-25, the root-menu slice): keyboard focus arrived
     // at, or left, this window. GRAPHICS.md § Event delivery had already

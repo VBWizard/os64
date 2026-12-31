@@ -1548,8 +1548,10 @@ static void placement_complete_locked(window_t *w, bool resized)
 	wm_deliver_event(w, &ev);
 }
 
-// An Alt+F4 escalation decided by the router (under kGuiLock) and carried
-// out by the frame loop after the lock drops. The owner's task id, 0 = none.
+// Track F4 through release even if the modal window closes or Alt comes
+// up first. A typematic repeat is not a second request.
+static bool s_modal_f4_held;
+// The router records the task ID under kGuiLock. Signal after unlock.
 static uint64_t s_terminate_owner = 0;
 
 // Double-click detection on titlebars (maximize toggle). By id, not pointer
@@ -1833,6 +1835,7 @@ void gui_cancel_decoration(const struct window *w)
 }
 
 static window_t *s_pointer_window = NULL;
+static uint8_t s_pointer_buttons;
 static window_t *s_hover_window = NULL;
 static int32_t s_hover_x, s_hover_y;
 static int32_t s_hover_w, s_hover_h;
@@ -1844,6 +1847,7 @@ static void control_state_locked(void)
 	uint32_t hit=0;
 	if (gui_owns_glass() && !s_drag_window && !s_wm_buttons && !s_pointer_window) {
 		under=wm_topmost_at(s_cursor_x,s_cursor_y);
+		if (wm_modal_child(under)) under=NULL;
 		if (under) hit=wm_decoration_hit(under,s_cursor_x,s_cursor_y);
 		if (under && (wm_decoration_disabled(under) & (1u<<hit))) hit=0;
 	}
@@ -1871,6 +1875,8 @@ static void pointer_state_locked(void)
 	int32_t width = 0, height = 0;
 	if (gui_owns_glass() && !s_drag_window && !s_wm_buttons && !s_control_capture.buttons) {
 		under = wm_topmost_at(s_cursor_x, s_cursor_y);
+		// Preserve the leave for the old target, even without mouse motion.
+		if (wm_modal_child(under)) under = NULL;
 		if (under && s_pointer_window && under != s_pointer_window) under = NULL;
 		if (under) {
 			rect_t content = wm_content_rect_on_screen(under);
@@ -1897,6 +1903,21 @@ static void pointer_state_locked(void)
 	s_hover_y = y;
 	s_hover_w = width;
 	s_hover_h = height;
+}
+
+void gui_block_parent(const struct window *w)
+{
+	gui_cancel_decoration(w);
+	if (s_titlebar_click_window == w->id) s_titlebar_click_window = 0;
+	if (s_drag_window == w) {
+		s_wm_buttons |= s_drag_buttons;
+		s_drag_window = NULL;
+	}
+	if (s_pointer_window == w) {
+		s_wm_buttons |= s_pointer_buttons;
+		s_pointer_window = NULL;
+	}
+	gui_cancel_resize(w);
 }
 
 void gui_grab_release(const struct window *w)
@@ -1953,6 +1974,7 @@ void gui_geometry_changing(const struct window *w)
 static bool deliver_mouse_to_window(window_t *w, input_event_t ev,
                                     bool require_inside)
 {
+	if (wm_modal_child(w)) return false;
 	rect_t content = wm_content_rect_on_screen(w);
 	if (require_inside && !rect_contains_point(content, ev.mouse.x, ev.mouse.y))
 		return false;
@@ -1979,7 +2001,7 @@ static inline bool wm_chord_held(const input_event_t *ev)
 static void chord_report(const window_t *w, uint32_t bit, bool before,
                          const char *on, const char *off)
 {
-	bool now = (w->flags & bit) != 0;
+	bool now = bit == GUI_WINDOW_PINNED ? wm_is_pinned(w) : (w->flags & bit) != 0;
 	if (now != before)
 		printd(DEBUG_GUI, "guicomp: window %u %s\n", w->id, now ? on : off);
 }
@@ -2093,6 +2115,7 @@ static void route_event_locked(const input_event_t *ev)
 		if (s_band_window || s_drag_window)
 			break;   // a second button during a gesture is not a new gesture
 		if (s_pointer_window) {
+			s_pointer_buttons |= (uint8_t)(1u << ev->mouse.button);
 			// Additional buttons belong to the existing client gesture.
 			deliver_mouse_to_window(s_pointer_window, *ev, false);
 			break;
@@ -2109,6 +2132,14 @@ static void route_event_locked(const input_event_t *ev)
 		// difference between those two, and it costs one printd per click.
 		printd(DEBUG_GUI, "guicomp: button %u down on window %u at (%d,%d), mods 0x%02x\n",
 			ev->mouse.button, w->id, ev->mouse.x, ev->mouse.y, ev->mouse.modifiers);
+		// Decide before either the raise or a frame action. Never replay
+		// a parent press at the same coordinates on the question.
+		if (wm_modal_child(w)) {
+			s_titlebar_click_window = 0;
+			s_wm_buttons = ev->mouse.buttons | (1u << ev->mouse.button);
+			wm_raise(w);
+			break;
+		}
 		wm_raise(w);
 
 		uint32_t action=wm_decoration_hit(w,ev->mouse.x,ev->mouse.y);
@@ -2148,6 +2179,10 @@ static void route_event_locked(const input_event_t *ev)
 				s_drag_dx = ev->mouse.x - w->frame.x;
 				s_drag_dy = ev->mouse.y - w->frame.y;
 			} else if (ev->mouse.button == INPUT_MOUSE_BUTTON_RIGHT) {
+				if (w->flags & GUI_WINDOW_NO_RESIZE) {
+					s_wm_buttons = ev->mouse.buttons | (1u << ev->mouse.button);
+					break;
+				}
 				s_band_window = w;
 				placement_begin_locked(w);
 				s_wm_buttons = ev->mouse.buttons;
@@ -2199,6 +2234,7 @@ static void route_event_locked(const input_event_t *ev)
 			// and only here: a press on chrome belongs to the window system,
 			// and grabbing for it would hand the client a release it never
 			// asked for.
+			s_pointer_buttons = (uint8_t)(1u << ev->mouse.button);
 			s_pointer_window = w;
 		}
 		break;
@@ -2233,6 +2269,7 @@ static void route_event_locked(const input_event_t *ev)
 			// window — that release is the END of its gesture, and an app
 			// that never hears it is an app stuck mid-drag forever.
 			deliver_mouse_to_window(s_pointer_window, *ev, false);
+			s_pointer_buttons &= (uint8_t)~(1u << ev->mouse.button);
 			if (ev->mouse.buttons == 0)
 				s_pointer_window = NULL;   // last button up: the grab ends
 			break;
@@ -2249,11 +2286,12 @@ static void route_event_locked(const input_event_t *ev)
 			ev->type == INPUT_EVENT_KEY_DOWN ? "down" : "up  ",
 			ev->key.scancode, (uint8_t)ev->key.ascii, ev->key.modifiers);
 
-		// The window system's own chords are taken BEFORE delivery, so an
-		// app never sees half a gesture. Alt+Tab is the whole of that set
-		// today (Alt+F1..F8 and Alt+arrows never reach here — the keyboard
-		// driver consumes them for the VT switch).
-		//
+		if (s_modal_f4_held && keyboard_fkey_number(ev->key.scancode, ev->key.modifiers) == 4) {
+			if (ev->type == INPUT_EVENT_KEY_UP) s_modal_f4_held = false;
+			break;
+		}
+
+		// The compositor consumes its keyboard chords before client delivery.
 		// TWO DIALECTS, ONE TEST (the chord-publish lesson of 2026-08-21,
 		// re-learned here the same day Alt+Tab shipped: it worked in QEMU's
 		// PS/2 and did nothing on the P5's USB keyboard). The scancode field
@@ -2323,16 +2361,9 @@ static void route_event_locked(const input_event_t *ev)
 			break;   // the Tab's release is swallowed too: the app never saw the press
 		}
 
-		// Alt+F4: close (1990 again, and the reason the VT switch now wants
-		// Ctrl under the GUI). The first press is a REQUEST to the owner —
-		// INPUT_EVENT_WINDOW_CLOSE on its queue, because the window is the
-		// app's and an editor with unsaved work gets to answer. The second
-		// press within GUI_CLOSE_ESCALATE_TICKS, on a window without a popup
-		// owner, is "I mean it": SIGTERM to its task, carried out by
-		// the frame loop after the lock drops. Explicit rather than timed —
-		// a stuck program is killed by the user's hand, never by a clock.
-		// Owned popups repeat the close request instead: killing their task
-		// would also kill the document whose menu is being dismissed.
+		// Ordinary windows use the two-press close gesture. Menus request
+		// dismissal. A dialog escalates a distinct press while the first
+		// keyboard request is unread. Signal delivery follows unlock.
 		// F-keys have no ASCII, so this is the one chord that reads the
 		// scancode — through keyboard_fkey_number, which knows both
 		// dialects. Both edges swallowed.
@@ -2350,6 +2381,12 @@ static void route_event_locked(const input_event_t *ev)
 				break;
 			}
 			if (focus && ev->type == INPUT_EVENT_KEY_DOWN) {
+				if (focus->modal_owner_id) {
+					s_modal_f4_held = true;
+					if (wm_modal_close(focus, ev->tick))
+						s_terminate_owner = focus->owner;
+					break;
+				}
 				if (!focus->popup_owner_id && focus->closeAskedTick != 0 &&
 				    ev->tick - focus->closeAskedTick <= GUI_CLOSE_ESCALATE_TICKS) {
 					printd(DEBUG_GUI, "guicomp: window %u asked to close twice — terminating owner %lu\n",
@@ -2381,7 +2418,7 @@ static void route_event_locked(const input_event_t *ev)
 					wm_decoration_action(focus,OS64_DECOR_SETTINGS,ev->tick);
 					break;
 				case 0x10: {   // Ctrl+Alt+P: pin on top (toggle)
-					bool was = (focus->flags & GUI_WINDOW_PINNED) != 0;
+					bool was = wm_is_pinned(focus);
 					wm_decoration_action(focus,OS64_DECOR_PIN,ev->tick);
 					chord_report(focus, GUI_WINDOW_PINNED, was, "pinned", "unpinned");
 					break;
@@ -2408,7 +2445,7 @@ static void route_event_locked(const input_event_t *ev)
 				// maximize's question asked of chrome-less content), so a
 				// chord never hands a window a size it cannot take.
 				case 0x06: {
-					focus = wm_focus_root(focus);   // a popup's chord is its window's
+					focus = wm_focus_root(focus);   // Exit applies to the document behind a menu or prompt.
 					bool was = (focus->flags & GUI_WINDOW_FULL_SCREEN) != 0;
 					if (wm_set_full_screen(focus, !was, true) == WM_FULL_SCREEN_NO_FIT)
 						printd(DEBUG_GUI, "guicomp: full screen declined — window %u cannot take the screen's size\n",
@@ -2523,8 +2560,12 @@ bool guicomp_thread(bool daemon)
 		uint64_t irqflags = gui_lock(GUI_LOCK_COMPOSITE);
 		glass_fold_locked();   // the last pass's publish-to-glass waits
 		frame_clock_fold_locked();   // and its copy's verdict
-		// A VT transition can occur without another pointer event.
-		if (!gui_owns_glass() || s_glass_regained) gui_decoration_changed();
+		// A VT transition can consume the matching key release elsewhere.
+		if (!gui_owns_glass() || s_glass_regained) {
+			gui_decoration_changed();
+			s_modal_f4_held = false;
+			if (wm_focused()) wm_focused()->event_queue.close_armed = false;
+		}
 
 		input_event_t ev;
 		while (input_pop(&ev))

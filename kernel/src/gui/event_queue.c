@@ -1,5 +1,19 @@
 #include "gui/event_queue.h"
 
+bool gui_event_queue_modal_close(gui_event_queue_t *q, uint64_t now, uint64_t interval)
+{
+    if (q->close_pending && q->close_armed && now - q->close_tick <= interval) {
+        q->close_armed = false;
+        return true;
+    }
+    if (!q->close_pending)
+        q->close_ahead = (q->head + GUI_WINDOW_EVENTS_MAX - q->tail) % GUI_WINDOW_EVENTS_MAX;
+    q->close_tick = now;
+    q->close_pending = true;
+    q->close_armed = true;
+    return false;
+}
+
 int gui_event_queue_push(gui_event_queue_t *q, const input_event_t *ev)
 {
     if (ev->type == INPUT_EVENT_ACTIVATE) {
@@ -51,7 +65,9 @@ int gui_event_queue_push(gui_event_queue_t *q, const input_event_t *ev)
         // Admit new focus even when full, but report the lost history: the
         // evicted record can itself be focus. Other records drop newest.
         q->lost_pending = true;
+        q->close_armed = false;
         if (ev->type != INPUT_EVENT_WINDOW_FOCUS) return 0;
+        if (q->close_ahead) --q->close_ahead;
         q->tail = (q->tail + 1) % GUI_WINDOW_EVENTS_MAX;
         result = 2;
     }
@@ -82,20 +98,20 @@ bool gui_event_queue_pop(gui_event_queue_t *q, input_event_t *out)
         q->activate_pending = false;
         return true;
     }
-    // Rotate eligible doorbell/placement/ring-loss turns: a member that stays
-    // eligible is served before another gets a second turn. Appearance above
+    // Rotate doorbell, placement and ring turns. The pending keyboard close
+    // shares the ring turn at its original position. Appearance above
     // has priority, and pointer below waits for the ring's drain. A loss plus
     // its retained control form one ring turn, so repeated overflow cannot
     // postpone that control. Preserve the legacy empty-ring doorbell priority
-    // when there is no placement; a loss alone then waits behind doorbells.
+    // without a placement or keyboard close. A lone loss waits behind doorbells.
     unsigned source = 3;
-    if (q->doorbell_pending && q->head == q->tail && !q->placement_pending)
+    if (q->doorbell_pending && q->head == q->tail && !q->close_pending && !q->placement_pending)
         source = 0;
     else for (unsigned i = 0; i < 3; ++i) {
         unsigned candidate = (q->service_next + i) % 3;
         if ((candidate == 0 && q->doorbell_pending) ||
             (candidate == 1 && q->placement_pending) ||
-            (candidate == 2 && (q->lost_pending || q->head != q->tail))) {
+            (candidate == 2 && (q->lost_pending || q->close_pending || q->head != q->tail))) {
             source = candidate;
             break;
         }
@@ -119,26 +135,40 @@ bool gui_event_queue_pop(gui_event_queue_t *q, input_event_t *out)
         // Compact in ring order. Removing queued downs as well as ups keeps
         // a pre-loss gesture from re-arming a client after INPUT_LOST.
         uint32_t read = q->tail, write = q->tail;
+        uint32_t older = q->close_ahead;
         while (read != q->head) {
             input_event_t ev = q->events[read];
             read = (read + 1) % GUI_WINDOW_EVENTS_MAX;
             if ((ev.type >= INPUT_EVENT_KEY_DOWN && ev.type <= INPUT_EVENT_MOUSE_BUTTON_UP) ||
-                ev.type == INPUT_EVENT_MOUSE_WHEEL) continue;
+                ev.type == INPUT_EVENT_MOUSE_WHEEL) {
+                if (older) { --q->close_ahead; --older; }
+                continue;
+            }
+            if (older) --older;
             q->events[write] = ev;
             write = (write + 1) % GUI_WINDOW_EVENTS_MAX;
         }
         q->head = write;
         // A retained control must get a turn between loss notifications.
         // Still purge gestures above on every new loss, before that turn.
-        if (!q->lost_yield_control || q->head == q->tail) {
+        bool control = q->head != q->tail || q->close_pending;
+        if (!q->lost_yield_control || !control) {
             q->lost_pending = false;
-            q->lost_yield_control = q->head != q->tail;
-            q->service_next = q->head != q->tail ? 2 : 0;
+            q->lost_yield_control = control;
+            q->service_next = control ? 2 : 0;
             *out = (input_event_t){.type = INPUT_EVENT_INPUT_LOST};
             return true;
         }
     }
+    if (q->close_pending && !q->close_ahead) {
+        *out = (input_event_t){.type=INPUT_EVENT_WINDOW_CLOSE, .tick=q->close_tick};
+        q->close_pending = q->close_armed = false;
+        q->lost_yield_control = false;
+        q->service_next = 0;
+        return true;
+    }
     if (q->head != q->tail) {
+        if (q->close_ahead) --q->close_ahead;
         *out = q->events[q->tail];
         q->tail = (q->tail + 1) % GUI_WINDOW_EVENTS_MAX;
         q->service_next = 0;

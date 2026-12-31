@@ -323,17 +323,16 @@ os64_ui_status_code_t os64_ui_message_box_open(os64_ui_message_box_t **out,
     rc=configure(b,o);
     if(rc) { os64_free(b); return rc; }
     os64_gui_rect_t area;
-    os64_gui_window_state_t state;
-    if(os64_gui_window_get_content_rect(parent,&area) || os64_gui_window_get_state(parent,&state)) {
+    if(os64_gui_window_get_content_rect(parent,&area)) {
         os64_free(b);
         return OS64_UI_ERROR;
     }
     int width=520,height=*b->detail ? 188 : 156;
     b->dispatcher=d;
     b->link=(ui_modal_link){.parent=parent,.event=event,.user=b};
-    b->window=os64_gui_window_create_content(o->title,area.x+(area.w-width)/2,
+    b->window=os64_gui_modal_create(o->title,parent,area.x+(area.w-width)/2,
         area.y+(area.h-height)/2,width,height,
-        OS64_GUI_CREATE_FIT_SCREEN | (state.flags & OS64_GUI_WINDOW_PINNED));
+        OS64_GUI_CREATE_FIT_SCREEN | OS64_GUI_WINDOW_NO_MAXIMIZE | OS64_GUI_WINDOW_NO_RESIZE);
     if(b->window<=0) { os64_free(b); return OS64_UI_ERROR; }
     *out=b;
     if(os64_draw_ctx_init(&b->draw,b->window)) rc=OS64_UI_ERROR;

@@ -20,6 +20,13 @@ static unsigned publications, ui_inits, creates;
 static uint32_t screen_w=1024, screen_h=768;
 static os64_window_geometry_t created;
 void *os64_malloc(size_t n) { return no_memory ? NULL : malloc(n); }
+void *os64_realloc(void *p,size_t n) { return no_memory ? NULL : realloc(p,n); }
+int64_t os64_seek(int32_t fd,int64_t offset,int32_t whence)
+{
+    assert(fd==11 && !offset && (whence==OS64_SEEK_END || whence==OS64_SEEK_SET));
+    cursor=whence==OS64_SEEK_END?data_len:0;
+    return (int64_t)cursor;
+}
 void os64_free(void *p) { free(p); }
 uint64_t os64_taskid(void) { return 42; }
 int64_t os64_open(const char *path,const char *mode)

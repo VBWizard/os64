@@ -39,6 +39,16 @@ then traces recovery after a writer dies.
 | S.4.2.2 | Keep parent input modal while dispatching other windows and handling close failures. | done | #1102 |
 | S.4.2.3 | Exercise the control with host tests and a desktop fixture. Document caller responsibilities. | done | #1102 |
 | S.4.2.4 | ADDED 2026-12-31. Review found that wrapped prompts could grow past the screen edge. Fit the final frame and test button visibility. | done | #1102 |
+| S.4.2a | ADDED 2026-12-31. Desktop testing exposed parent activation over a message box and unintended maximization. Cover both in [one window manager change](DIALOGS.md). | done | #1103 |
+| S.4.2a.1 | Define the window policy, ownership, event routing and acceptance tests for review. | done | #1103 |
+| S.4.2a.2 | Enforce interactive resize and maximize restrictions in the window manager and frame controls. | done | #1103 |
+| S.4.2a.3 | Bind the prompt to its parent through creation, focus changes, stacking, input and teardown. | done | #1103 |
+| S.4.2a.4 | Adopt the native behavior in libos64 message boxes and document caller responsibilities. | done | #1103 |
+| S.4.2a.5 | Exercise the policy and dialog lifetime in host tests, QEMU and desktop testing. | done | #1103 |
+| S.4.2a.6 | ADDED 2026-12-31. Design review identified ambiguous focus, background, pin and close behavior. Specify ownership readers, transitions and regression cases. | done | #1103 |
+| S.4.2a.7 | ADDED 2026-12-31. Preserve desktop recovery for a stalled prompt after review identified the loss of Alt+F4 escalation. Test unread, consumed and repeated requests. | done | #1103 |
+| S.4.2a.8 | ADDED 2026-12-31. Placement and sizing regression fixtures lack current file and corner policy dependencies. Refresh their test doubles and run both suites. | done | #1103 |
+| S.4.2a.9 | ADDED 2026-12-31. A hardware run left the parent open after a delay. Check the five-second retry window against the 30-second fixture pause and document both outcomes. | done | #1103 |
 | S.4.3 | ADDED 2026-12-31. Store Quarry settings, scratchpads, history and recent files in the user's workspace database. | in progress | #1101 |
 | S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | pending | — |
 | S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |

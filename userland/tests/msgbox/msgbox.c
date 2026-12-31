@@ -1,6 +1,8 @@
 // Interactive fixture. Choices report a reply without touching files or databases.
 #include "os64/ui_message_box.h"
 #include "os64/ui_window.h"
+#include "os64/args.h"
+#include "os64/proc.h"
 #include "os64/fmt.h"
 
 static const os64_ui_message_options_t examples[]={
@@ -45,9 +47,19 @@ static void layout(os64_ui_t *owner)
     os64_ui_mark_dirty(owner,&root);
 }
 
-int main(void)
+int main(int argc,char **argv)
 {
-    os64_ui_window_options_t opts={.title="Message box examples",.x=120,.y=132,
+    bool stall=false;
+    const os64_optspec_t specs[]={
+        {'s',"stall",false,"pause for 30 seconds with an open prompt to test Alt+F4",.flag=&stall}
+    };
+    os64_args_t args={0};
+    os64_args_init(&args,argc,argv,specs,1);
+    int32_t parsed=os64_args_parse(&args,"msgbox [--stall]",NULL,0);
+    if(parsed==OS64_ARG_HELP) return 0;
+    if(parsed<0) return 2;
+    if(stall) pending=0;
+    os64_ui_window_options_t opts={.title=stall?"Paused dialog test":"Message box examples",.x=120,.y=132,
         .content_width=740,.content_height=310};
     int64_t parent=0;
     if(os64_ui_window_open(&ui,&draw,&parent,&opts)) return 1;
@@ -78,7 +90,12 @@ int main(void)
         if(!box) {
             if(!os64_ui_dispatcher_can_create(&dispatcher)) continue;
             os64_ui_status_code_t rc=os64_ui_message_box_open(&box,&dispatcher,parent,examples+pending);
-            if(!rc) continue;
+            if(!rc) {
+                // Leave the first keyboard close unread. Resume normally
+                // after the timeout if the user chooses not to escalate.
+                if(stall) { stall=false; os64_sleep(30000); }
+                continue;
+            }
             if(os64_ui_message_box_close(&box)) return 1;
             os64_snprintf(report,sizeof(report),"Open failed (%d)",(int)rc);
         } else {

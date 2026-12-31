@@ -60,6 +60,7 @@ extern bool test_window_title(void);
 extern bool test_planes(void);
 extern bool test_bell(void);
 extern bool test_wait_if(void);
+extern bool test_window_modal(void);
 extern bool test_window_maximized(void);
 extern bool test_surface_blit(void);
 extern volatile uint64_t kTicksSinceStart;
@@ -6458,6 +6459,7 @@ static void register_builtin_tests(void)
     test_register("window_opacity", test_window_opacity, TEST_PHASE_LATE);
     test_register("window_title", test_window_title, TEST_PHASE_LATE);
     test_register("planes", test_planes, TEST_PHASE_LATE);
+    test_register("window_modal", test_window_modal, TEST_PHASE_LATE);
     test_register("window_maximized", test_window_maximized, TEST_PHASE_LATE);
     test_register("ext2_real_partition", test_ext2_real_partition, TEST_PHASE_POSTBOOT);
     test_register("mount_table", test_mount_table, TEST_PHASE_POSTBOOT);

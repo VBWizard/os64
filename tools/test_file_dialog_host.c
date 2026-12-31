@@ -14,6 +14,8 @@
 
 static os64_gui_surface_t native_surface;
 static bool native_owned, destroy_refused;
+static uint64_t created_flags, focus_target;
+static unsigned focus_calls;
 static unsigned minimum_calls, size_writes;
 static char saved_size[64];
 static bool fail_size_write, fail_screen_info;
@@ -95,6 +97,7 @@ uint64_t file_test_syscall(uint64_t nr,uint64_t a,uint64_t b,uint64_t c,
         if(screen_height>limit)limit=screen_height;
         if(e>limit || f>limit)return (uint64_t)OS64_GUI_ERR_BAD_ARGS;
         CHECK(!native_owned);
+        created_flags=g;
         CHECK(g & OS64_GUI_CREATE_FIT_SCREEN);
         if(e>screen_width)e=screen_width;
         if(f>screen_height)f=screen_height;
@@ -126,6 +129,7 @@ uint64_t file_test_syscall(uint64_t nr,uint64_t a,uint64_t b,uint64_t c,
                 c>native_surface.height?c:native_surface.height);
         return 0;
     case SYSCALL_GUI_WINDOW_FOCUS:
+        ++focus_calls;focus_target=a;return 0;
     case SYSCALL_GUI_WINDOW_PUBLISH:
     case SYSCALL_GUI_EVENT_POLL: return 0;
     default: return (uint64_t)-1;
@@ -761,6 +765,10 @@ static void message_tests(const char *fonts)
     ui_test_deny_all=false;
     startup_fonts=fonts;
     CHECK(!os64_ui_message_box_open(&box,&d,1,&opts) && box);
+    CHECK((created_flags & OS64_GUI_CREATE_OWNER_MASK)==(UINT64_C(1)<<OS64_GUI_CREATE_OWNER_SHIFT));
+    uint64_t policy=OS64_GUI_CREATE_MODAL|OS64_GUI_WINDOW_NO_RESIZE|OS64_GUI_WINDOW_NO_MAXIMIZE;
+    CHECK((created_flags&policy)==policy && !(created_flags&OS64_GUI_WINDOW_PINNED));
+    CHECK(os64_gui_modal_create("bad",65537,0,0,300,160,0)==OS64_GUI_ERR_BAD_ARGS);
     CHECK(!os64_ui_message_box_result(box));
     CHECK(os64_ui_message_box_open(&second,&d,1,&opts)==OS64_UI_BUSY && !second);
     CHECK(os64_ui_message_box_open(&second,&d,91,&opts)==OS64_UI_BUSY && !second);
@@ -778,9 +786,15 @@ static void message_tests(const char *fonts)
     const unsigned blocked[]={OS64_GUI_EVENT_KEY_DOWN,OS64_GUI_EVENT_KEY_UP,
         OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,OS64_GUI_EVENT_MOUSE_BUTTON_UP,
         OS64_GUI_EVENT_MOUSE_MOVE,OS64_GUI_EVENT_MOUSE_WHEEL,OS64_GUI_EVENT_POINTER_STATE,
-        OS64_GUI_EVENT_WINDOW_CLOSE,OS64_GUI_EVENT_SETTINGS,OS64_GUI_EVENT_ACTIVATE};
+        OS64_GUI_EVENT_WINDOW_CLOSE,OS64_GUI_EVENT_SETTINGS};
+    unsigned old_focus_calls=focus_calls;
+    os64_ui_widget_t hovered={.hovered=true};
+    parent.hover=&hovered;
     for(size_t i=0;i<sizeof(blocked)/sizeof(*blocked);i++)
         deliver(&d,1,(os64_gui_event_t){.type=blocked[i]});
+    CHECK(!parent.hover && !hovered.hovered && focus_calls==old_focus_calls);
+    deliver(&d,1,(os64_gui_event_t){.type=OS64_GUI_EVENT_ACTIVATE});
+    CHECK(focus_calls==old_focus_calls+1 && focus_target==1);
     CHECK(!placement_filtered);
     deliver(&d,1,(os64_gui_event_t){.type=OS64_GUI_EVENT_DOORBELL});
     deliver(&d,1,(os64_gui_event_t){.type=OS64_GUI_EVENT_WINDOW_RESIZE});

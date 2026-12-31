@@ -64,8 +64,8 @@ bool test_window_maximized(void)
         ok=gui_window_destroy(unfocused)==0 && ok;
     }
     ok=gui_window_destroy(handle)==0 && ok;
-    // A popup or desktop cannot acquire ordinary maximization semantics.
-    uint64_t invalid[]={OS64_GUI_WINDOW_DESKTOP,
+    // Reject incompatible creation modes before publishing a window.
+    uint64_t invalid[]={OS64_GUI_WINDOW_NO_MAXIMIZE,OS64_GUI_WINDOW_DESKTOP,
         OS64_GUI_WINDOW_NO_DECORATIONS|OS64_GUI_WINDOW_PINNED,
         OS64_GUI_CREATE_POPUP_CAPACITY|OS64_GUI_WINDOW_NO_DECORATIONS|OS64_GUI_WINDOW_PINNED};
     for (unsigned i=0;i<sizeof(invalid)/sizeof(*invalid);++i) {

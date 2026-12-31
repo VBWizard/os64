@@ -82,28 +82,29 @@ os64_ui_status_code_t ui_modal_add(os64_ui_dispatcher_t *d,int64_t window,
 {
     os64_ui_status_code_t rc=ui_modal_check(d,link->parent);
     if(rc) return rc;
-    link->child=window;
     return os64_ui_dispatcher_add(d,window,ui,modal_event,NULL,link);
 }
 
 // Filter before the menu hook and application shortcuts. Lifecycle events,
 // worker notifications and painting still reach the parent.
-static bool modal_input(int64_t child,const os64_gui_event_t *e)
+static bool modal_input(int64_t parent,os64_ui_t *ui,const os64_gui_event_t *e)
 {
     switch(e->type) {
     case OS64_GUI_EVENT_KEY_DOWN: case OS64_GUI_EVENT_KEY_UP:
     case OS64_GUI_EVENT_MOUSE_BUTTON_DOWN: case OS64_GUI_EVENT_MOUSE_BUTTON_UP:
     case OS64_GUI_EVENT_MOUSE_MOVE: case OS64_GUI_EVENT_MOUSE_WHEEL:
-    case OS64_GUI_EVENT_POINTER_STATE: case OS64_GUI_EVENT_WINDOW_CLOSE:
-    case OS64_GUI_EVENT_SETTINGS: case OS64_GUI_EVENT_ACTIVATE:
-        break;
+    case OS64_GUI_EVENT_WINDOW_CLOSE: case OS64_GUI_EVENT_SETTINGS:
+        return true;
+    case OS64_GUI_EVENT_POINTER_STATE:
+        if(ui && !e->pointer.inside) os64_ui_clear_hover(ui);
+        return true;
+    case OS64_GUI_EVENT_ACTIVATE:
+        // A repeat launch requests activation. Old input may predate a
+        // switch to another application and must not steal focus back.
+        (void)os64_gui_window_focus(parent);
+        return true;
     default: return false;
     }
-    if(e->type==OS64_GUI_EVENT_MOUSE_BUTTON_DOWN || e->type==OS64_GUI_EVENT_KEY_DOWN ||
-       e->type==OS64_GUI_EVENT_WINDOW_CLOSE || e->type==OS64_GUI_EVENT_SETTINGS ||
-       e->type==OS64_GUI_EVENT_ACTIVATE)
-        (void)os64_gui_window_focus(child);
-    return true;
 }
 
 int64_t os64_ui_dispatcher_destroy(os64_ui_dispatcher_t *d,int64_t h)
@@ -157,7 +158,7 @@ int64_t os64_ui_dispatcher_turn(os64_ui_dispatcher_t *d,bool wait)
         if(rc==0) { d->entries[i].drained=true; ++idle; continue; }
         idle=0; ++events;
         if(d->observe) d->observe(d->observe_user,entry.handle,&e);
-        if(blocked[i] && modal_input(blocked[i]->child,&e)) continue;
+        if(blocked[i] && modal_input(entry.handle,entry.ui,&e)) continue;
         bool consumed=entry.ui && e.type==OS64_GUI_EVENT_WINDOW_PLACEMENT &&
             entry.ui->placement_event && entry.ui->placement_event(entry.ui,&e);
         if(!consumed) consumed=entry.ui&&entry.ui->menu_event&&entry.ui->menu_event(entry.ui,&e);
