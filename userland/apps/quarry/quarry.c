@@ -1,0 +1,555 @@
+#include "workbench.h"
+#include "os64/ui_window.h"
+#include "os64/ui_action.h"
+
+enum action {
+    NONE, OPEN_DB, NEW_DB, OPEN_SQL, SAVE_SQL, EXPORT, BEGIN, COMMIT, ROLLBACK,
+    DESCRIBE, RECALL, RUN, STOP, DISCONNECT, DISCARD, KEEP, QUIT
+};
+static const char *const commands[QUIT] = {
+    NULL, "Open DB", "New DB", "Open SQL", "Save SQL", "CSV", "Begin", "Commit",
+    "Rollback", "Inspect", "Recall", "Run  F5", "Stop", "Close DB", "Discard", "Keep"
+};
+enum { HISTORY = 20 };
+static struct {
+    os64_ui_t ui;
+    os64_draw_ctx_t draw;
+    int64_t window;
+    os64_ui_dispatcher_t dispatcher;
+    os64_ui_file_dialog_t dialog;
+    os64_ui_widget_t root, buttons[QUIT], connection, status, schema, history, query, results;
+    os64_ui_class_t banner;
+    os64_ui_listbox_t objects, recent;
+    os64_ui_textview_t editor;
+    os64_ui_scrollbar_t vertical, horizontal;
+    os64_ui_textbuf_t text;
+    sbuf_t buffer;
+    grid table;
+    const q_provider *provider;
+    void *db;
+    q_catalog catalog;
+    q_result *result;
+    char *entries[HISTORY];
+    char previews[HISTORY][80];
+    size_t count;
+    char path[OS64_DIRECTORY_PATH], heading[384], message[Q_ERROR], query_name[300];
+    char script[OS64_DIRECTORY_PATH];
+    enum action pending, picking, confirm;
+    bool closing_dialog, running, busy, cancel, exportable, transaction;
+    // Track physical key edges so autorepeat cannot run a write twice.
+    bool held[512];
+    int64_t last_pump;
+} app;
+
+static void note(const char *s)
+{
+    os64_strcopy(app.message, sizeof(app.message), s);
+    os64_ui_mark_dirty(&app.ui, &app.status);
+}
+
+static void captions(void)
+{
+    os64_snprintf(app.heading, sizeof(app.heading), "%s   /   %s%s",
+        app.provider->name, app.transaction ? "[ Transaction open ]   " : "",
+        app.db ? app.path : "Choose Open DB or New DB");
+    os64_snprintf(app.query_name, sizeof(app.query_name), "SQL%s    %s",
+                  app.buffer.dirty ? " *" : "", app.script);
+    os64_ui_mark_dirty(&app.ui, &app.connection);
+    os64_ui_mark_dirty(&app.ui, &app.query);
+}
+
+static void banner(os64_ui_widget_t *w, os64_draw_ctx_t *d, const os64_ui_theme_t *t)
+{
+    os64_gui_rect_t b = w->bounds;
+    os64_draw_fill_rect(&d->surf, b, t->menu_hi_bg);
+    int h = os64_ui_font_row_height(&app.ui, OS64_FONT_ROLE_UI);
+    os64_ui_draw_text(&app.ui, &w->run, OS64_FONT_ROLE_UI, &d->surf, b,
+        b.x+9, b.y+(b.h-h)/2, w->text, os64_strlen(w->text), t->menu_hi_fg, t->menu_hi_bg);
+}
+
+static bool enabled(enum action a)
+{
+    if (app.picking) return false;
+    if (app.busy) return a == STOP || a == QUIT;
+    if (app.confirm) return a == DISCARD || a == KEEP;
+    switch (a) {
+    case OPEN_DB: case NEW_DB: return !app.transaction;
+    case DISCONNECT: case BEGIN: return app.db && !app.transaction;
+    case COMMIT: case ROLLBACK: return app.transaction;
+    case DESCRIBE: return app.db && app.objects.selected >= 0;
+    case RECALL: return app.recent.selected >= 0;
+    case RUN: return app.db != NULL;
+    case EXPORT: return app.exportable;
+    case STOP: case DISCARD: case KEEP: return false;
+    default: return true;
+    }
+}
+
+static void controls(void)
+{
+    bool edit = !app.confirm && !app.picking && !app.busy;
+    for (int i = 1; i < QUIT; i++)
+        os64_ui_set_enabled(&app.ui, &app.buttons[i], enabled(i));
+    os64_ui_set_enabled(&app.ui, &app.editor.w, edit);
+    os64_ui_set_enabled(&app.ui, &app.objects.w, edit);
+    os64_ui_set_enabled(&app.ui, &app.recent.w, edit);
+    os64_ui_set_hidden(&app.ui, &app.buttons[DISCARD], !app.confirm);
+    os64_ui_set_hidden(&app.ui, &app.buttons[KEEP], !app.confirm);
+}
+
+static void sync_scroll(os64_ui_textview_t *v, void *user)
+{
+    (void)user;
+    int64_t width = 0;
+    os64_ui_scrollbar_set(&app.ui, &app.vertical, app.buffer.count,
+                          os64_ui_textview_rows(v, &app.ui.theme), v->top);
+    if (os64_ui_textview_shown_width(&app.ui, v, &width) == OS64_FONT_OK)
+        os64_ui_scrollbar_set(&app.ui, &app.horizontal, width,
+                              os64_ui_textview_width(v), v->left_px);
+}
+
+static void changed(os64_ui_textview_t *v, void *user)
+{
+    sync_scroll(v, user);
+    captions();
+}
+
+static void scroll(os64_ui_scrollbar_t *s, void *user)
+{
+    (void)user;
+    if (s->horizontal) os64_ui_textview_scroll_left(&app.ui, &app.editor, s->pos);
+    else os64_ui_textview_scroll_to(&app.ui, &app.editor, s->pos);
+}
+
+static void place(os64_ui_widget_t *w, int x, int y, int width, int height)
+{
+    w->bounds = (os64_gui_rect_t){x, y, width > 0 ? width : 1, height > 0 ? height : 1};
+}
+
+static void layout(os64_ui_t *ui)
+{
+    int w = app.draw.surf.width, h = app.draw.surf.height;
+    int bh = os64_ui_control_min_height(ui);
+    int bar = ui->theme.scroll_w;
+    int inset = 8, gap = 6;
+    int side = w / 4, right = side + gap, rw = w - right - inset;
+    int top = bh + inset * 2, head = top + bh + gap;
+    int body = head + bh + gap, bottom = h - bh - inset;
+    int split = body + (bottom - body) * 43 / 100;
+    int lower = body + (bottom - body) * 57 / 100;
+    place(&app.root, 0, 0, w, h);
+    int toolbar[] = {OPEN_DB, NEW_DB, DISCONNECT, OPEN_SQL, SAVE_SQL, BEGIN, COMMIT, ROLLBACK};
+    int bw = (w - 2 * inset - 7 * gap - 16) / 8;
+    int x = inset;
+    for (unsigned i = 0; i < 8; i++) {
+        if (i == 3 || i == 5) x += 8;
+        place(&app.buttons[toolbar[i]], x, inset, bw, bh);
+        x += bw + gap;
+    }
+    place(&app.connection, 0, top, w, bh);
+    place(&app.schema, inset, head, side - inset - 84, bh);
+    place(&app.buttons[DESCRIBE], side-78, head, 78, bh);
+    place(&app.objects.w, inset, body, side-inset, lower-body-gap);
+    place(&app.history, inset, lower, side-inset-84, bh);
+    place(&app.buttons[RECALL], side-78, lower, 78, bh);
+    place(&app.recent.w, inset, lower+bh+gap, side-inset, bottom-lower-bh-gap*2);
+    place(&app.query, right, head, rw-184, bh);
+    place(&app.buttons[RUN], w-inset-174, head, 100, bh);
+    place(&app.buttons[STOP], w-inset-68, head, 68, bh);
+    place(&app.editor.w, right, body, rw-bar, split-body-gap-bar);
+    place(&app.vertical.w, right+rw-bar, body, bar, split-body-gap-bar);
+    place(&app.horizontal.w, right, split-gap-bar, rw-bar, bar);
+    place(&app.results, right, split, rw-84, bh);
+    place(&app.buttons[EXPORT], w-inset-78, split, 78, bh);
+    place(&app.table.view.w, right, split+bh+gap, rw, bottom-split-bh-gap*2);
+    place(&app.status, inset, bottom, w-inset*2-(app.confirm ? 180 : 0), bh);
+    place(&app.buttons[DISCARD], w-inset-174, bottom, 90, bh);
+    place(&app.buttons[KEEP], w-inset-78, bottom, 78, bh);
+    sync_scroll(&app.editor, NULL);
+    if (app.table.view.state) (void)os64_ui_dataview_layout(&app.table.view);
+    os64_ui_mark_dirty(ui, &app.root);
+}
+
+static void reset_editor(const char *path)
+{
+    os64_strcopy(app.script, sizeof(app.script), path);
+    app.editor.sel = false;
+    app.editor.top = app.editor.cur_line = app.editor.cur_col = 0;
+    app.editor.win_line = app.editor.win_from = 0;
+    app.editor.left_px = app.editor.goal_x = 0;
+    os64_ui_textview_goto(&app.ui, &app.editor, 0, 0, false);
+    os64_ui_mark_dirty(&app.ui, &app.editor.w);
+    changed(&app.editor, NULL);
+}
+
+static const char *list_label(size_t i, void *user)
+{
+    return user == &app.objects ? app.catalog.objects[i].label : app.previews[i];
+}
+
+static void selected(os64_ui_listbox_t *list, void *user)
+{
+    (void)list; (void)user;
+    controls();
+}
+
+static void remember(char *sql)
+{
+    if (app.count && os64_streq(sql, app.entries[0])) { os64_free(sql); return; }
+    if (app.count == HISTORY) os64_free(app.entries[--app.count]);
+    for (size_t i = app.count; i; i--) {
+        app.entries[i] = app.entries[i-1];
+        os64_strcopy(app.previews[i], sizeof(app.previews[i]), app.previews[i-1]);
+    }
+    app.count++;
+    app.entries[0] = sql;
+    size_t n = 0;
+    for (; sql[n] && n+1 < sizeof(app.previews[0]); n++)
+        app.previews[0][n] = (unsigned char)sql[n] < 32 ? ' ' : sql[n];
+    app.previews[0][n] = 0;
+    os64_ui_listbox_set(&app.ui, &app.recent, app.count, 0);
+    os64_ui_listbox_scroll_to(&app.ui, &app.recent, 0);
+    os64_ui_mark_dirty(&app.ui, &app.recent.w);
+}
+
+static void refresh(void)
+{
+    app.transaction = app.db && app.provider->transaction(app.db);
+    app.catalog.count = 0;
+    app.catalog.clipped = false;
+    app.catalog.error[0] = 0;
+    if (app.db) app.provider->catalog(app.db, &app.catalog);
+    app.schema.text = app.catalog.clipped ? "Schema +" : "Schema";
+    os64_ui_listbox_set(&app.ui, &app.objects, app.catalog.count, -1);
+    os64_ui_mark_dirty(&app.ui, &app.objects.w);
+    os64_ui_mark_dirty(&app.ui, &app.schema);
+    captions();
+    if (*app.catalog.error) note(app.catalog.error);
+}
+
+static void show(const char *msg, bool rows)
+{
+    app.exportable = false;
+    if (!grid_show(&app.table, rows ? app.result : NULL, msg)) {
+        note("Grid unavailable. Previous display is stale.");
+        return;
+    }
+    note(msg);
+    app.exportable = rows && !app.result->clipped;
+}
+
+static void connect_to(const char *path, bool create)
+{
+    char error[Q_ERROR];
+    void *next = app.provider->connect(path, create, error);
+    if (!next) {
+        char message[Q_ERROR];
+        os64_snprintf(message, sizeof(message), "%s%s",
+                      app.db ? "Connection unchanged. " : "Open failed. ", error);
+        note(message);
+        return;
+    }
+    if (app.db) app.provider->disconnect(app.db);
+    app.db = next;
+    os64_strcopy(app.path, sizeof(app.path), path);
+    show("Connected. Run the selection or the entire script with F5.", false);
+    refresh();
+}
+
+// SQL runs between dispatcher turns. Progress calls can repaint and
+// request cancellation, but cannot start a second provider operation.
+static bool pump(void *user)
+{
+    (void)user;
+    int64_t now = os64_micros();
+    if (now - app.last_pump >= 16000) {
+        app.last_pump = now;
+        if (os64_ui_dispatcher_turn(&app.dispatcher, false) < 0) app.cancel = true;
+    }
+    return app.cancel;
+}
+
+static void run(enum action a)
+{
+    char *sql = a == RUN ? editor_sql(&app.buffer, &app.editor) : NULL;
+    if (a == RUN && !sql) { note("Cannot read SQL. Select up to 1 MiB of text."); return; }
+    const q_object *obj = a == DESCRIBE ? &app.catalog.objects[app.objects.selected] : NULL;
+    q_operation op = a == BEGIN ? Q_BEGIN : a == COMMIT ? Q_COMMIT :
+                     a == ROLLBACK ? Q_ROLLBACK : a == DESCRIBE ? Q_DESCRIBE : Q_SQL;
+    app.busy = true;
+    app.cancel = false;
+    controls();
+    note("Running...   Esc to stop");
+    os64_ui_paint(&app.ui);
+    int64_t start = app.last_pump = os64_micros();
+    bool ok = app.provider->execute(app.db, op, sql, obj, app.result, pump, NULL);
+    int64_t elapsed = os64_micros() - start;
+    app.busy = false;
+    if (sql) remember(sql);
+    q_result *r = app.result;
+    char summary[Q_ERROR];
+    if (ok) {
+        os64_snprintf(summary, sizeof(summary),
+            "%s%lu row%s    %lu change%s    %u statement%s    %ld.%03ld ms",
+            r->clipped ? "Limited preview / " : "", r->total, r->total == 1 ? "" : "s",
+            r->changes, r->changes == 1 ? "" : "s", r->statements, r->statements == 1 ? "" : "s",
+            elapsed/1000, elapsed%1000);
+        show(summary, r->columns != 0);
+    } else show(r->error, false);
+    if (a != DESCRIBE) refresh();
+}
+
+static void request(enum action a)
+{
+    if (!enabled(a)) return;
+    if (app.busy) {
+        app.cancel = true;
+        return;
+    }
+    if (!app.pending) app.pending = a;
+}
+
+static void clicked(os64_ui_widget_t *w, void *user)
+{
+    (void)user;
+    request(w - app.buttons);
+}
+
+static void close_window(os64_ui_t *ui)
+{
+    (void)ui;
+    request(QUIT);
+}
+
+static void perform(enum action a, bool discard)
+{
+    if (!enabled(a)) return;
+    if (a == KEEP || a == DISCARD) {
+        enum action saved = app.confirm;
+        app.confirm = NONE;
+        layout(&app.ui);
+        if (a == DISCARD) perform(saved, true);
+        else note("Kept current SQL");
+        return;
+    }
+    if (a == QUIT && app.transaction) {
+        note("Commit or roll back the open transaction before closing.");
+        return;
+    }
+    if (!discard && app.buffer.dirty && (a == OPEN_SQL || a == RECALL || a == QUIT)) {
+        app.confirm = a;
+        note("Discard unsaved SQL?");
+        layout(&app.ui);
+        return;
+    }
+    switch (a) {
+    case QUIT: app.running = false; break;
+    case OPEN_DB: case NEW_DB: case OPEN_SQL: case SAVE_SQL: case EXPORT:
+        os64_ui_cancel_interaction(&app.ui);
+        app.picking = a;
+        break;
+    case DISCONNECT:
+        app.provider->disconnect(app.db);
+        app.db = NULL;
+        show("Disconnected. Open or create a database to run SQL.", false);
+        refresh();
+        break;
+    case RECALL:
+        if (recall_sql(&app.buffer, app.entries[app.recent.selected])) {
+            reset_editor("");
+            note("Recalled SQL. Press F5 to run.");
+        } else note("Cannot recall SQL");
+        break;
+    case RUN: case DESCRIBE: case BEGIN: case COMMIT: case ROLLBACK: run(a); break;
+    default: break;
+    }
+}
+
+static void file_step(void)
+{
+    os64_ui_file_dialog_t *d = &app.dialog;
+    enum action a = app.picking;
+    if (!d->window && !app.closing_dialog) {
+        if (!os64_ui_dispatcher_can_create(&app.dispatcher)) return;
+        os64_ui_file_options_t opts = {
+            .title = commands[a],
+            .mode = a == OPEN_DB || a == OPEN_SQL ? OS64_UI_FILE_OPEN : OS64_UI_FILE_SAVE,
+            .filename = a == EXPORT ? "results.csv" : a == SAVE_SQL ? "query.sql" :
+                        a == NEW_DB ? "quarry.db" : NULL
+        };
+        if (!os64_ui_file_dialog_open(d, &app.dispatcher, app.window, &opts)) return;
+        note("Cannot open file dialog");
+        app.closing_dialog = true;
+    }
+    if (!app.closing_dialog && d->result == OS64_UI_FILE_PENDING) return;
+    bool accepted = !app.closing_dialog && d->result == OS64_UI_FILE_ACCEPTED;
+    bool replace = d->replace_existing;
+    char path[OS64_DIRECTORY_PATH];
+    os64_strcopy(path, sizeof(path), d->path);
+    if (os64_ui_file_dialog_close(d)) return;
+    app.closing_dialog = false;
+    app.picking = NONE;
+    if (!accepted) return;
+    char error[Q_ERROR];
+    if (a == OPEN_DB || a == NEW_DB) {
+        if (a == NEW_DB && replace) note("File exists. Use Open DB to open it.");
+        else connect_to(path, a == NEW_DB);
+    } else if (a == OPEN_SQL) {
+        if (!load_sql(&app.buffer, path, error)) note(error);
+        else { reset_editor(path); note("Loaded SQL. Press F5 to run."); }
+    } else {
+        bool csv = a == EXPORT;
+        if (!save_document(&app.buffer, csv ? app.result : NULL, path, replace)) {
+            note("Cannot save file. Check the path, permissions and available space.");
+            return;
+        }
+        if (!csv) {
+            os64_strcopy(app.script, sizeof(app.script), path);
+            captions();
+        }
+        note(csv ? "CSV exported" : "SQL saved");
+    }
+}
+
+static void event(void *user, const os64_gui_event_t *e)
+{
+    (void)user;
+    if (e->type == OS64_GUI_EVENT_INPUT_LOST || e->type == OS64_GUI_EVENT_WINDOW_FOCUS ||
+        e->type == OS64_GUI_EVENT_WINDOW_COVERED)
+        os64_memset(app.held, 0, sizeof(app.held));
+    unsigned key = 0;
+    if (e->type == OS64_GUI_EVENT_KEY_DOWN || e->type == OS64_GUI_EVENT_KEY_UP) {
+        key = e->key.scancode + ((e->key.modifiers & OS64_GUI_MOD_HID) ? 256u : 0u);
+        if (app.held[key]) {
+            if (e->type == OS64_GUI_EVENT_KEY_UP) app.held[key] = false;
+            return;
+        }
+    }
+    if (app.picking && e->type != OS64_GUI_EVENT_WINDOW_RESIZE &&
+        e->type != OS64_GUI_EVENT_APPEARANCE && e->type != OS64_GUI_EVENT_WINDOW_FOCUS &&
+        e->type != OS64_GUI_EVENT_WINDOW_COVERED && e->type != OS64_GUI_EVENT_WINDOW_UNCOVERED &&
+        e->type != OS64_GUI_EVENT_INPUT_LOST) return;
+    if (e->type == OS64_GUI_EVENT_KEY_DOWN) {
+        if (os64_ui_key_is_esc(e) && (app.confirm || app.busy)) {
+            request(app.confirm ? KEEP : STOP);
+            return;
+        }
+        static const struct { os64_ui_shortcut_t key; enum action action; } keys[] = {
+            {{OS64_UI_KEY_F5, 0}, RUN}, {{OS64_UI_KEY_ENTER, OS64_GUI_MOD_CTRL}, RUN},
+            {{'o', OS64_GUI_MOD_CTRL}, OPEN_SQL}, {{'s', OS64_GUI_MOD_CTRL}, SAVE_SQL},
+            {{'q', OS64_GUI_MOD_CTRL}, QUIT}
+        };
+        for (size_t i = 0; i < sizeof(keys)/sizeof(keys[0]); i++) {
+            if (os64_ui_shortcut_match(keys[i].key, e)) {
+                app.held[key] = true;
+                request(keys[i].action);
+                return;
+            }
+        }
+    }
+    os64_ui_dispatch(&app.ui, e);
+}
+
+static void label(os64_ui_widget_t *w, const char *title)
+{
+    os64_ui_label(w, title);
+    os64_ui_add_child(&app.root, w);
+}
+
+static bool build(void)
+{
+    app.result = os64_malloc(sizeof(*app.result));
+    if (!app.result || !sbuf_init(&app.buffer)) return false;
+    app.ui.on_resize = layout;
+    app.ui.on_close = close_window;
+    os64_ui_panel(&app.root);
+    app.text = sbuf_textbuf_template;
+    app.text.user = &app.buffer;
+    os64_ui_textview(&app.editor, &app.text, changed, sync_scroll, NULL);
+    os64_ui_scrollbar(&app.vertical, scroll, NULL);
+    os64_ui_scrollbar(&app.horizontal, scroll, NULL);
+    app.horizontal.horizontal = true;
+    os64_ui_listbox(&app.objects, 0, list_label, selected, &app.objects);
+    os64_ui_listbox(&app.recent, 0, list_label, selected, &app.recent);
+    os64_ui_selection_init(&app.table.selection);
+    os64_ui_dataview_init(&app.table.view);
+    label(&app.connection, app.heading);
+    app.banner = *app.connection.cls;
+    app.banner.paint = banner;
+    app.connection.cls = &app.banner;
+    label(&app.query, app.query_name);
+    label(&app.schema, "Schema");
+    label(&app.history, "History");
+    label(&app.results, "Results");
+    label(&app.status, app.message);
+    for (int i = 1; i < QUIT; i++) {
+        os64_ui_button(&app.buttons[i], commands[i], clicked, NULL);
+        os64_ui_add_child(&app.root, &app.buttons[i]);
+    }
+    os64_ui_add_child(&app.root, &app.editor.w);
+    os64_ui_add_child(&app.root, &app.vertical.w);
+    os64_ui_add_child(&app.root, &app.horizontal.w);
+    os64_ui_add_child(&app.root, &app.objects.w);
+    os64_ui_add_child(&app.root, &app.recent.w);
+    os64_ui_add_child(&app.root, &app.table.view.w);
+    os64_ui_set_root(&app.ui, &app.root);
+    layout(&app.ui);
+    controls();
+    captions();
+    note("F5 runs the selection or script. Esc stops a running query.");
+    os64_ui_set_focus(&app.ui, &app.editor.w);
+    return grid_show(&app.table, NULL, "Open a database or create one to get started.");
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 2 || (argc == 2 && os64_strlen(argv[1]) >= sizeof(app.path)) || (argc == 2 && os64_streq(argv[1], "--help"))) {
+        os64_printf("Usage: quarry [database]\n");
+        return argc == 2 && os64_streq(argv[1], "--help") ? 0 : 1;
+    }
+    app.provider = &q_sqlite;
+    os64_ui_window_options_t opts = {
+        .title="Quarry", .x=60, .y=48, .content_width=980, .content_height=640,
+        .remember={"quarry-window.conf", OS64_WINDOW_REMEMBER_POSITION_AND_SIZE}
+    };
+    if (os64_ui_window_open(&app.ui, &app.draw, &app.window, &opts)) {
+        os64_hprintf(OS64_STDERR, "Quarry requires the Os64 desktop.\n");
+        if (app.window > 0) os64_gui_window_destroy(app.window);
+        return 1;
+    }
+    os64_gui_window_set_min_size(app.window, 760, 430);
+    os64_ui_dispatcher_init(&app.dispatcher, NULL);
+    bool registered = !os64_ui_dispatcher_add(&app.dispatcher, app.window, &app.ui, event, NULL, NULL);
+    int rc = 1;
+    if (registered && build()) {
+        rc = 0;
+        (void)os64_ui_font_follow(&app.ui);
+        if (argc == 2) connect_to(argv[1], false);
+        controls();
+        app.running = true;
+        os64_ui_paint(&app.ui);
+        while (app.running && !app.ui.quit) {
+            if (os64_ui_dispatcher_turn(&app.dispatcher, true) < 0) { rc = 1; break; }
+            if (!app.pending && !app.picking) continue;
+            if (app.pending) {
+                enum action a = app.pending;
+                app.pending = NONE;
+                perform(a, false);
+            }
+            if (app.picking) file_step();
+            controls();
+            if (!app.picking && !app.confirm) os64_ui_set_focus(&app.ui, &app.editor.w);
+            os64_ui_paint(&app.ui);
+        }
+    } else os64_hprintf(OS64_STDERR, "Quarry could not initialize the workbench.\n");
+    if (app.db) app.provider->disconnect(app.db);
+    if (os64_ui_file_dialog_close(&app.dialog)) return 1;
+    if (os64_ui_font_release(&app.ui) != OS64_FONT_OK) return 1;
+    os64_ui_selection_dispose(&app.table.selection);
+    sbuf_free(&app.buffer);
+    for (size_t i = 0; i < app.count; i++) os64_free(app.entries[i]);
+    os64_free(app.result);
+    if (registered) os64_ui_dispatcher_destroy(&app.dispatcher, app.window);
+    else os64_gui_window_destroy(app.window);
+    return rc;
+}

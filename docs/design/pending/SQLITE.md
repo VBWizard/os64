@@ -25,6 +25,28 @@ then traces recovery after a writer dies.
 | S.2.9 | ADDED 2026-12-31. Exercise and fix first-transaction recovery, empty journal reuse, attachment defaults and competing creates after review. | done | #1097, #1098 |
 | S.2.10 | ADDED 2026-12-31. Preserve bytes already read across a failed indirect lookup after review found a cursor mismatch. | done | #1096, #1098 |
 | S.2.11 | ADDED 2026-12-31. Keep live files reopenable after review identified an unrecognizable journal from exclusive pager locking. | done | #1097, #1098 |
+| S.3 | Quarry graphical SQL workbench. Exercise the native client with SQLite and document the workflow for users. | done | `codex/quarry-s3` |
+| S.3.1 | Window, provider interface, open and create connections. | done | `codex/quarry-s3` |
+| S.3.2 | Multiline SQL editor and statement execution. | done | `codex/quarry-s3` |
+| S.3.3 | Results grid, errors and execution statistics. | done | `codex/quarry-s3` |
+| S.3.4 | Explore tables, columns, views, indexes and triggers. | done | `codex/quarry-s3` |
+| S.3.5 | SQL files, query history and CSV export. | done | `codex/quarry-s3` |
+| S.3.6 | Transaction controls, cancellation and responsive execution. | done | `codex/quarry-s3` |
+
+## S.3 desktop client
+
+Read the [Quarry user manual](../../../userland/apps/quarry/USAGE.md) for a
+walkthrough, keyboard shortcuts and result limits. Build the program with
+`make -C userland quarry` or use the full image for the Tools menu entry.
+
+Run `tools/test_quarry_host.sh` for the provider and CSV regressions with
+the pinned engine and host filesystem. The desktop checks use the real
+Os64 library. Both the S.2 stack and the `ab1825974` compatibility build
+opened the fruit database in QEMU and ran a script through the GUI.
+The S.2 stack also exercised a new file, schema inspection, rollback,
+commit and reopen, selection execution, history recall, script save,
+CSV export, cancellation and the unsaved-text prompt. Both builds passed
+`tools/test_sqlite_qemu.sh` with clean stopped filesystems.
 
 ## S.2 contract
 
