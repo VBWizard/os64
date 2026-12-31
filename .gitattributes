@@ -20,3 +20,6 @@ userland/tests/webpbench/fixtures.h linguist-generated
 
 # Preserve exact QuickJS patch context, including space-prefixed blank lines.
 userland/libjs/patches/*.patch -text -whitespace
+
+# Keep the SQLite amalgamation and public header identical to the release.
+userland/libsqlite3/upstream/sqlite3.[ch] -text -whitespace linguist-vendored
