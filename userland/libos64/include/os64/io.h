@@ -276,13 +276,10 @@ int64_t os64_close(int32_t handle);
 // Resize a file opened with L or X. Return zero on success, negative on error.
 int64_t os64_ftruncate(int32_t handle, uint64_t length);
 
-// Leased ext2 files also flush the device cache. Commit the bytes and the directory entry
-// recording its new length. Until this (or a close) happens, a file you
-// are appending to reads as EMPTY to every other program, because that is
-// where FAT keeps the length. Returns 0, or negative for a handle that
-// isn't a file. A program that writes a file others read WHILE it holds
-// it open — a log daemon, a status file — needs this; a program that
-// writes and closes does not.
+// Commit written bytes and the directory entry recording their length.
+// On FAT, a growing file can appear empty to fresh readers until sync or
+// close. Leased ext2 handles also flush the device cache. Returns zero
+// on success or a negative value on refusal or reported I/O failure.
 int64_t os64_sync(int32_t handle);
 
 // Sync EVERYTHING: every open file of every task, on every mount — the

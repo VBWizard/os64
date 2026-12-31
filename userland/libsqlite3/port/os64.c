@@ -137,60 +137,93 @@ static bool valid_size(const unsigned char *p)
     return n >= 512 && n <= 65536 && !(n & (n - 1));
 }
 
-static int open_main(OsFile *f, const char *path, int flags)
+// The main file owns both leases. A missed main and a successful journal
+// probe do not form an atomic snapshot. After a lost create race, probe
+// both names again in main-first order, with creation disabled.
+static int lease_pair(OsFile *f, const char *path, int flags)
+{
+    bool create = (flags & SQLITE_OPEN_CREATE) != 0;
+    for (;;) {
+        f->fd = os64_open(path, "L");
+        if (f->fd < 0 && !(create && f->fd == OS64_OPEN_ABSENT))
+            return f->fd == OS64_OPEN_BUSY ? SQLITE_BUSY : SQLITE_CANTOPEN;
+
+        f->journal = os64_open(f->sidecar, "L");
+        if (f->journal < 0 && f->journal != OS64_OPEN_ABSENT)
+            return f->journal == OS64_OPEN_BUSY ? SQLITE_BUSY : SQLITE_CANTOPEN;
+        if (f->fd >= 0) return SQLITE_OK;
+
+        // An empty journal is the normal result of xDelete. Retain its
+        // lease through creation. Never adopt nonempty or unreadable data.
+        if (f->journal >= 0 && os64_seek(f->journal, 0, OS64_SEEK_END) != 0)
+            return SQLITE_CANTOPEN;
+        f->fd = os64_open(path, "X");
+        if (f->fd >= 0) return SQLITE_OK;
+        if (flags & SQLITE_OPEN_EXCLUSIVE) return SQLITE_CANTOPEN;
+        if (f->journal >= 0) {
+            int fd = f->journal;
+            f->journal = -1;
+            if (os64_close(fd)) return SQLITE_IOERR_CLOSE;
+        }
+        create = false;
+    }
+}
+
+static int check_pair(OsFile *f)
 {
     static const unsigned char magic[] = {0xd9,0xd5,0x05,0xf9,0x20,0xa1,0x63,0xd7};
-    static const unsigned char zeros[8] = {0};
-    int n = os64_snprintf(f->sidecar, sizeof(f->sidecar), "%s-journal", path);
-    if (n < 0 || (size_t)n >= sizeof(f->sidecar)) return SQLITE_CANTOPEN;
-    f->readonly = (flags & SQLITE_OPEN_READONLY) != 0;
-    f->fd = os64_open(path, "L");
-    bool create = f->fd == OS64_OPEN_ABSENT && (flags & SQLITE_OPEN_CREATE);
-    if (f->fd < 0 && !create)
-        return f->fd == OS64_OPEN_BUSY ? SQLITE_BUSY : SQLITE_CANTOPEN;
-
-    int rc = SQLITE_CANTOPEN;
-    f->journal = os64_open(f->sidecar, "L");
-    if (f->journal == OS64_OPEN_BUSY) rc = SQLITE_BUSY;
-    if (f->journal < 0 && f->journal != OS64_OPEN_ABSENT) goto fail;
-    if (create) {
-        // Never associate an orphan journal with a newly created database.
-        if (f->journal >= 0) goto fail;
-        f->fd = os64_open(path, "X");
-        if (f->fd < 0) goto fail;
-    }
-    sqlite3_int64 size;
-    if (file_size(&f->base, &size)) goto fail;
-    if (size) {
-        unsigned char header[20];
-        if (read_at(&f->base, header, sizeof(header), 0)) goto fail;
-        rc = SQLITE_NOTADB;
-        if (os64_memcmp(header, "SQLite format 3", 16) || header[18] != 1 || header[19] != 1)
-            goto fail;
-    }
+    static const unsigned char zeros[20] = {0};
+    bool first_spill = false;
     if (f->journal >= 0) {
-        // Protect unrelated files using the reserved suffix. A new journal
-        // starts with zero magic until SQLite syncs the rollback records.
-        rc = SQLITE_CANTOPEN;
         int64_t bytes = os64_seek(f->journal, 0, OS64_SEEK_END);
-        if (bytes < 0) goto fail;
+        if (bytes < 0) return SQLITE_IOERR_FSTAT;
         if (bytes) {
             unsigned char prefix[28];
             if (bytes < 512 || os64_seek(f->journal, 0, OS64_SEEK_SET) ||
-                os64_read(f->journal, prefix, sizeof(prefix)) != sizeof(prefix)) goto fail;
-            if (os64_memcmp(prefix, magic, 8) && os64_memcmp(prefix, zeros, 8)) goto fail;
-            if (!valid_size(prefix + 20) || !valid_size(prefix + 24)) goto fail;
-            if (f->readonly) { rc = SQLITE_READONLY_RECOVERY; goto fail; }
+                os64_read(f->journal, prefix, sizeof(prefix)) != sizeof(prefix))
+                return SQLITE_CANTOPEN;
+            bool published = !os64_memcmp(prefix, magic, 8);
+            if ((!published && os64_memcmp(prefix, zeros, 8)) ||
+                !valid_size(prefix + 20) || !valid_size(prefix + 24))
+                return SQLITE_CANTOPEN;
+            if (f->readonly) return SQLITE_READONLY_RECOVERY;
+            // Bytes 16..19 hold the original database length in pages.
+            first_spill = published && !os64_memcmp(prefix + 16, zeros, 4);
         }
+    }
+
+    sqlite3_int64 size;
+    int rc = file_size(&f->base, &size);
+    if (rc || !size) return rc;
+    unsigned char header[20];
+    rc = read_at(&f->base, header, sizeof(header), 0);
+    if (rc) return rc == SQLITE_IOERR_SHORT_READ ? SQLITE_NOTADB : rc;
+    // A first transaction can spill pages past a still-sparse page one.
+    // Let the pager roll back to zero without admitting a WAL header or
+    // relaxing the signature check for an unrelated nonzero file.
+    if (first_spill && !os64_memcmp(header, zeros, sizeof(header))) return SQLITE_OK;
+    if (os64_memcmp(header, "SQLite format 3", 16) || header[18] != 1 || header[19] != 1)
+        return SQLITE_NOTADB;
+    return SQLITE_OK;
+}
+
+static int open_main(OsFile *f, const char *path, int flags)
+{
+    int n = os64_snprintf(f->sidecar, sizeof(f->sidecar), "%s-journal", path);
+    if (n < 0 || (size_t)n >= sizeof(f->sidecar)) return SQLITE_CANTOPEN;
+    f->readonly = (flags & SQLITE_OPEN_READONLY) != 0;
+    f->journal = -1;
+    int rc = lease_pair(f, path, flags);
+    if (rc == SQLITE_OK) rc = check_pair(f);
+    if (rc != SQLITE_OK) {
+        if (f->journal >= 0) os64_close(f->journal);
+        if (f->fd >= 0) os64_close(f->fd);
+        return rc;
     }
     f->main = true;
     f->next = connections;
     connections = f;
     return SQLITE_OK;
-fail:
-    if (f->journal >= 0) os64_close(f->journal);
-    if (f->fd >= 0) os64_close(f->fd);
-    return rc;
 }
 
 static int open_file(sqlite3_vfs *vfs, const char *path, sqlite3_file *file, int flags, int *out)
@@ -321,9 +354,20 @@ static sqlite3_vfs os64_vfs = {
     .xCurrentTime = julian_day, .xCurrentTimeInt64 = julian_ms, .xGetLastError = last_error,
 };
 
+// With an in-memory main database, an unqualified journal_mode assignment
+// skips our file control but reaches attached pagers. Give native callers
+// the same read-only attachment default as the shell. SQLite enables its
+// own transient attachment during VACUUM.
+static int connection_defaults(sqlite3 *db, char **error, const sqlite3_api_routines *api)
+{
+    (void)error; (void)api;
+    return sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_ATTACH_WRITE, 0, NULL);
+}
+
 int sqlite3_os_init(void)
 {
-    return sqlite3_vfs_register(&os64_vfs, 1);
+    int rc = sqlite3_auto_extension((void (*)(void))connection_defaults);
+    return rc == SQLITE_OK ? sqlite3_vfs_register(&os64_vfs, 1) : rc;
 }
 
 int sqlite3_os_end(void)
